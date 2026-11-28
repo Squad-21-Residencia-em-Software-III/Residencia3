@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Layer, Marker, Source } from 'react-map-gl/maplibre';
 import { X } from 'lucide-react';
 import { PIN_FSPH_URL } from '../../config/mapas';
@@ -9,13 +10,18 @@ import {
   type GeoJsonFeatureCollectionPoligonos,
 } from '../../utils/geometriaRota';
 
+export interface PontoRotaNormalizado extends PontoRotaMapa {
+  chave: string;
+  sigla: string;
+}
+
 export interface ItemSelecionadoMapa {
   tipo: 'ponto' | 'checkpoint';
   chave: string;
 }
 
 export interface CamadasRotaMapaProps {
-  pontosComCoordenadas: PontoRotaMapa[];
+  pontosComCoordenadas: PontoRotaNormalizado[];
   rotaPlanejadaGeoJson: GeoJsonFeatureCollectionLinhas | null;
   ligacaoAproximadaGeoJson: GeoJsonFeatureCollectionLinhas | null;
   observadoGeoJson: GeoJsonFeatureCollectionLinhas | null;
@@ -30,13 +36,6 @@ export interface CamadasRotaMapaProps {
     observada: string;
     estimada: string;
   };
-}
-
-function siglaPonto(ponto: PontoRotaMapa, indiceParada: number): string {
-  if (ponto.tipo === 'ORIGEM') return 'O';
-  if (ponto.tipo === 'DESTINO') return 'D';
-  if (ponto.tipo === 'RETORNO') return 'R';
-  return String(ponto.ordem ?? indiceParada);
 }
 
 function corBadgePonto(ponto: PontoRotaMapa, corPlanejada: string): string {
@@ -55,6 +54,28 @@ function pontosCoincidentes(
   );
 }
 
+function resolverPontoAssociado(
+  cp: CheckpointGpsMapa,
+  pontos: PontoRotaNormalizado[],
+): PontoRotaNormalizado | undefined {
+  const coincidentes = pontos.filter(
+    (ponto) => ponto.coordenadas && pontosCoincidentes(ponto.coordenadas, cp.coordenadas),
+  );
+  if (coincidentes.length === 0) return undefined;
+  if (coincidentes.length === 1) return coincidentes[0];
+
+  if (cp.tipo === 'CHEGADA') {
+    const retornoOuDestino = [...coincidentes]
+      .reverse()
+      .find((p) => p.tipo === 'RETORNO' || p.tipo === 'DESTINO');
+    return retornoOuDestino ?? coincidentes[coincidentes.length - 1];
+  }
+  if (cp.tipo === 'SAIDA') {
+    return coincidentes.find((p) => p.tipo === 'ORIGEM') ?? coincidentes[0];
+  }
+  return coincidentes[0];
+}
+
 export default function CamadasRotaMapa({
   pontosComCoordenadas,
   rotaPlanejadaGeoJson,
@@ -67,32 +88,41 @@ export default function CamadasRotaMapa({
   onSelecionar,
   cores,
 }: CamadasRotaMapaProps) {
+  const dialogoAtivoRef = useRef<HTMLDivElement | null>(null);
+  const botoesRef = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const ultimoSelecionadoRef = useRef<ItemSelecionadoMapa | null>(null);
+
+  useEffect(() => {
+    if (selecionado) {
+      ultimoSelecionadoRef.current = selecionado;
+      dialogoAtivoRef.current?.focus();
+    } else if (ultimoSelecionadoRef.current) {
+      const anterior = ultimoSelecionadoRef.current;
+      ultimoSelecionadoRef.current = null;
+      botoesRef.current.get(`${anterior.tipo}:${anterior.chave}`)?.focus();
+    }
+  }, [selecionado]);
+
   const temHistorico = Boolean(
     (observadoGeoJson && observadoGeoJson.features.length > 0) ||
     (estimadoGeoJson && estimadoGeoJson.features.length > 0) ||
     checkpoints.length > 0,
   );
 
-  // Associa checkpoints coincidentes ao respectivo pin FSPH e mantém os demais como marcadores próprios
+  // Associa checkpoints coincidentes ao respectivo pin FSPH (considerando tipo SAIDA/CHEGADA em ida e volta)
   const checkpointsPorPonto = new Map<string, CheckpointGpsMapa[]>();
   const checkpointsIndependentes: CheckpointGpsMapa[] = [];
 
   for (const cp of checkpoints) {
-    const pontoAssociado = pontosComCoordenadas.find(
-      (ponto) => ponto.coordenadas && pontosCoincidentes(ponto.coordenadas, cp.coordenadas),
-    );
+    const pontoAssociado = resolverPontoAssociado(cp, pontosComCoordenadas);
     if (pontoAssociado) {
-      const indice = pontosComCoordenadas.indexOf(pontoAssociado);
-      const chave = pontoAssociado.id ?? `ponto-${pontoAssociado.tipo}-${indice}`;
-      const lista = checkpointsPorPonto.get(chave) ?? [];
+      const lista = checkpointsPorPonto.get(pontoAssociado.chave) ?? [];
       lista.push(cp);
-      checkpointsPorPonto.set(chave, lista);
+      checkpointsPorPonto.set(pontoAssociado.chave, lista);
     } else {
       checkpointsIndependentes.push(cp);
     }
   }
-
-  let contadorParada = 0;
 
   return (
     <>
@@ -234,9 +264,11 @@ export default function CamadasRotaMapa({
             <div className="relative flex items-center justify-center">
               {ativo && (
                 <div
+                  ref={dialogoAtivoRef}
+                  tabIndex={-1}
                   role="dialog"
                   aria-label={`Detalhes do checkpoint ${cp.rotulo}`}
-                  className="absolute bottom-full left-1/2 z-40 mb-2 w-56 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg"
+                  className="absolute bottom-full left-1/2 z-40 mb-2 w-56 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg focus:outline-none"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="font-display leading-snug font-bold text-text">{cp.rotulo}</p>
@@ -252,12 +284,12 @@ export default function CamadasRotaMapa({
                       <X size={13} aria-hidden="true" />
                     </button>
                   </div>
-                  <p className="mt-1 text-[11px] text-text-secondary">
+                  <p className="mt-1 text-[0.6875rem] text-text-secondary">
                     Horário: <strong>{horario}</strong>
                     {precisaoTexto ? ` · Precisão: ${precisaoTexto}` : ''}
                   </p>
                   {baixaPrecisao && (
-                    <p className="mt-0.5 text-[11px] font-medium text-amber-800">
+                    <p className="mt-0.5 text-[0.6875rem] font-medium text-amber-800">
                       Círculo de incerteza exibido (&gt; {LIMITE_PRECISAO_CIRCULO_METROS}m)
                     </p>
                   )}
@@ -265,6 +297,9 @@ export default function CamadasRotaMapa({
               )}
 
               <button
+                ref={(el) => {
+                  botoesRef.current.set(`checkpoint:${chave}`, el);
+                }}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -284,12 +319,10 @@ export default function CamadasRotaMapa({
       })}
 
       {/* Pins FSPH oficiais (Origem, Paradas numeradas 1..N, Destino/Retorno) */}
-      {pontosComCoordenadas.map((ponto, indice) => {
+      {pontosComCoordenadas.map((ponto) => {
         if (!ponto.coordenadas) return null;
-        if (ponto.tipo === 'PARADA') contadorParada += 1;
-        const sigla = siglaPonto(ponto, contadorParada);
         const corBadge = corBadgePonto(ponto, cores.planejada);
-        const chave = ponto.id ?? `ponto-${ponto.tipo}-${indice}`;
+        const { chave, sigla } = ponto;
         const ativo = selecionado?.tipo === 'ponto' && selecionado.chave === chave;
         const checkpointsAssociados = checkpointsPorPonto.get(chave) ?? [];
 
@@ -304,9 +337,11 @@ export default function CamadasRotaMapa({
             <div className="relative inline-flex items-end select-none">
               {ativo && (
                 <div
+                  ref={dialogoAtivoRef}
+                  tabIndex={-1}
                   role="dialog"
                   aria-label={`Detalhes do ponto ${ponto.rotulo}`}
-                  className="absolute bottom-full left-1/2 z-40 mb-2 w-64 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg"
+                  className="absolute bottom-full left-1/2 z-40 mb-2 w-64 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg focus:outline-none"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="font-display leading-snug font-bold text-text">{ponto.rotulo}</p>
@@ -323,11 +358,11 @@ export default function CamadasRotaMapa({
                     </button>
                   </div>
                   {ponto.endereco && (
-                    <p className="mt-1 text-[11px] leading-snug text-text-secondary">
+                    <p className="mt-1 text-[0.6875rem] leading-snug text-text-secondary">
                       {ponto.endereco}
                     </p>
                   )}
-                  <p className="mt-1 font-mono text-[10.5px] text-text-muted">
+                  <p className="mt-1 font-mono text-[0.6875rem] text-text-muted">
                     {ponto.coordenadas.latitude.toFixed(5)},{' '}
                     {ponto.coordenadas.longitude.toFixed(5)}
                   </p>
@@ -345,12 +380,12 @@ export default function CamadasRotaMapa({
                           cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS;
                         return (
                           <div key={`unificado-${cp.id}`} className="mt-1 first:mt-0">
-                            <p className="text-[11px] font-semibold text-text">
+                            <p className="text-[0.6875rem] font-semibold text-text">
                               GPS: {cp.rotulo} ({horario}
                               {precisaoTexto})
                             </p>
                             {baixaPrecisao && (
-                              <p className="text-[10.5px] font-medium text-amber-800">
+                              <p className="text-[0.6875rem] font-medium text-amber-800">
                                 Círculo de incerteza exibido (&gt; {LIMITE_PRECISAO_CIRCULO_METROS}
                                 m)
                               </p>
@@ -364,6 +399,9 @@ export default function CamadasRotaMapa({
               )}
 
               <button
+                ref={(el) => {
+                  botoesRef.current.set(`ponto:${chave}`, el);
+                }}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -382,7 +420,7 @@ export default function CamadasRotaMapa({
                 />
                 <span
                   aria-hidden="true"
-                  className="absolute -top-1 -right-1 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full border-2 border-white px-1 text-[10px] font-bold text-white shadow-xs"
+                  className="absolute -top-1 -right-1 inline-flex h-[1.125rem] min-w-[1.125rem] items-center justify-center rounded-full border-2 border-white px-1 text-[0.625rem] font-bold text-white shadow-xs"
                   style={{ backgroundColor: corBadge }}
                 >
                   {sigla}

@@ -20,9 +20,11 @@ import {
   formatarDistanciaKm,
   formatarHorarioCheckpoint,
   gerarCirculoGeoJson,
+  movimentoReduzidoAtivo,
+  ordenarLinhaDoTempoGps,
 } from '../../utils/geometriaRota';
 import { Alert } from '../ui/Alert';
-import type { ItemSelecionadoMapa } from './CamadasRotaMapa';
+import type { ItemSelecionadoMapa, PontoRotaNormalizado } from './CamadasRotaMapa';
 import { MapaBase } from './MapaBase';
 
 const CamadasRotaMapaLazy = lazy(() => import('./CamadasRotaMapa'));
@@ -116,7 +118,10 @@ export function VisualizadorRotaMapa({
   const [animacaoAberta, setAnimacaoAberta] = useState(exibicaoMapa === 'aberto');
   const [cores, setCores] = useState(obterCoresPorPaletaAtiva);
   const [selecionado, setSelecionado] = useState<ItemSelecionadoMapa | null>(null);
-  const [focoManual, setFocoManual] = useState<CoordenadaMapa | null>(null);
+  const [focoManual, setFocoManual] = useState<{
+    coordenada: CoordenadaMapa;
+    revisao: number;
+  } | null>(null);
   const timerFechamentoRef = useRef<number | undefined>(undefined);
   const rafAberturaRef = useRef<number | undefined>(undefined);
 
@@ -143,10 +148,7 @@ export function VisualizadorRotaMapa({
       rafAberturaRef.current = undefined;
     }
 
-    const movimentoReduzido =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const movimentoReduzido = movimentoReduzidoAtivo();
 
     setExpandido(abrir);
     if (abrir) {
@@ -201,22 +203,37 @@ export function VisualizadorRotaMapa({
     setFocoManual(null);
   }, [assinaturaPontos]);
 
-  // Permite fechar o card flutuante de pin/checkpoint pela tecla Escape
+  // Permite fechar o card flutuante pela tecla Escape sem fechar um Modal pai (fase de captura)
   useEffect(() => {
     if (!selecionado) return;
     const aoPressionarTecla = (evento: KeyboardEvent) => {
       if (evento.key === 'Escape') {
+        evento.preventDefault();
+        evento.stopPropagation();
         setSelecionado(null);
         setFocoManual(null);
       }
     };
-    window.addEventListener('keydown', aoPressionarTecla);
-    return () => window.removeEventListener('keydown', aoPressionarTecla);
+    document.addEventListener('keydown', aoPressionarTecla, true);
+    return () => document.removeEventListener('keydown', aoPressionarTecla, true);
   }, [selecionado]);
 
+  // Normaliza chave e sigla uma única vez sobre toda a lista para manter paridade exata entre lista e mapa
+  const pontosNormalizados = useMemo<PontoRotaNormalizado[]>(() => {
+    let contadorParada = 0;
+    return pontos.map((ponto, indice) => {
+      if (ponto.tipo === 'PARADA') contadorParada += 1;
+      return {
+        ...ponto,
+        chave: ponto.id ?? `ponto-${ponto.tipo}-${indice}`,
+        sigla: siglaPontoLista(ponto, contadorParada),
+      };
+    });
+  }, [pontos]);
+
   const pontosComCoordenadas = useMemo(
-    () => pontos.filter((ponto) => coordenadaMapaValida(ponto.coordenadas)),
-    [pontos],
+    () => pontosNormalizados.filter((ponto) => coordenadaMapaValida(ponto.coordenadas)),
+    [pontosNormalizados],
   );
 
   const decode = useMemo(() => {
@@ -334,7 +351,10 @@ export function VisualizadorRotaMapa({
     return `${trajeto}${dist}`;
   }, [pontos, rotaPlanejada?.distanciaMetros, metodoPlanejado]);
 
-  let contadorParadaLista = 0;
+  const linhaDoTempoGps = useMemo(
+    () => ordenarLinhaDoTempoGps(checkpointsValidos, lacunas),
+    [checkpointsValidos, lacunas],
+  );
 
   return (
     <section
@@ -397,7 +417,7 @@ export function VisualizadorRotaMapa({
                 >
                   {typeof rotaPlanejada?.distanciaMetros === 'number' && (
                     <div className="rounded-lg border border-border bg-surface-alt px-3 py-2.5">
-                      <p className="text-[11px] font-semibold tracking-wide text-text-muted uppercase">
+                      <p className="text-[0.6875rem] font-semibold tracking-wide text-text-muted uppercase">
                         {rotaPlanejada.aproximada || metodoPlanejado === 'HAVERSINE_APROXIMADO'
                           ? 'Distância estimada'
                           : 'Distância planejada'}
@@ -405,7 +425,7 @@ export function VisualizadorRotaMapa({
                       <p className="mt-0.5 font-display text-base font-bold text-text">
                         {formatarDistanciaKm(rotaPlanejada.distanciaMetros)}
                       </p>
-                      <p className="text-[11px] text-text-muted">
+                      <p className="text-[0.6875rem] text-text-muted">
                         Método: {ROTULO_METODO[metodoPlanejado]}
                       </p>
                     </div>
@@ -413,7 +433,7 @@ export function VisualizadorRotaMapa({
 
                   {distanciaOdometroKm !== null && odometro && (
                     <div className="rounded-lg border border-border bg-surface-alt px-3 py-2.5">
-                      <p className="text-[11px] font-semibold tracking-wide text-text-muted uppercase">
+                      <p className="text-[0.6875rem] font-semibold tracking-wide text-text-muted uppercase">
                         Distância por odômetro
                       </p>
                       <p className="mt-0.5 font-display text-base font-bold text-text">
@@ -423,7 +443,7 @@ export function VisualizadorRotaMapa({
                         })}{' '}
                         km
                       </p>
-                      <p className="text-[11px] text-text-muted">
+                      <p className="text-[0.6875rem] text-text-muted">
                         {odometro.kmInicial?.toLocaleString('pt-BR')} km →{' '}
                         {odometro.kmFinal?.toLocaleString('pt-BR')} km · informativo
                       </p>
@@ -480,9 +500,10 @@ export function VisualizadorRotaMapa({
                   centroControlado={
                     focoManual
                       ? {
-                          latitude: focoManual.latitude,
-                          longitude: focoManual.longitude,
+                          latitude: focoManual.coordenada.latitude,
+                          longitude: focoManual.coordenada.longitude,
                           zoom: 15,
+                          revisao: focoManual.revisao,
                         }
                       : enquadramento.centroUnico
                         ? {
@@ -492,9 +513,10 @@ export function VisualizadorRotaMapa({
                           }
                         : null
                   }
-                  limitesControlados={focoManual ? null : enquadramento.limites}
+                  limitesControlados={enquadramento.limites}
                   onClickMapa={() => {
                     setSelecionado(null);
+                    setFocoManual(null);
                   }}
                   mensagemFallback={mensagemFallback}
                   tituloAcessivel={`Mapa: ${titulo}`}
@@ -605,11 +627,9 @@ export function VisualizadorRotaMapa({
                       Pontos do roteiro
                     </h4>
                     <ol className="flex flex-col gap-2">
-                      {pontos.map((ponto, indice) => {
-                        if (ponto.tipo === 'PARADA') contadorParadaLista += 1;
-                        const sigla = siglaPontoLista(ponto, contadorParadaLista);
+                      {pontosNormalizados.map((ponto) => {
+                        const { chave, sigla } = ponto;
                         const temCoord = coordenadaMapaValida(ponto.coordenadas);
-                        const chave = ponto.id ?? `ponto-${ponto.tipo}-${indice}`;
                         const ativo = selecionado?.tipo === 'ponto' && selecionado.chave === chave;
 
                         return (
@@ -617,13 +637,17 @@ export function VisualizadorRotaMapa({
                             {temCoord && temCoordenadasParaMapa ? (
                               <button
                                 type="button"
+                                aria-pressed={ativo}
                                 onClick={() => {
                                   if (ativo) {
                                     setSelecionado(null);
                                     setFocoManual(null);
                                   } else {
                                     setSelecionado({ tipo: 'ponto', chave });
-                                    setFocoManual(ponto.coordenadas);
+                                    setFocoManual((anterior) => ({
+                                      coordenada: ponto.coordenadas!,
+                                      revisao: (anterior?.revisao ?? 0) + 1,
+                                    }));
                                   }
                                 }}
                                 className={cn(
@@ -634,7 +658,7 @@ export function VisualizadorRotaMapa({
                                 <span
                                   aria-hidden="true"
                                   className={cn(
-                                    'mt-0.5 inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-bold',
+                                    'mt-0.5 inline-flex h-[1.375rem] min-w-[1.375rem] shrink-0 items-center justify-center rounded-full px-1 text-[0.6875rem] font-bold',
                                     classeBadgePonto(ponto.tipo),
                                   )}
                                 >
@@ -642,7 +666,7 @@ export function VisualizadorRotaMapa({
                                 </span>
                                 <div className="min-w-0 flex-1">
                                   <p className="font-semibold text-text">{ponto.rotulo}</p>
-                                  <p className="text-[11.5px] text-text-muted">
+                                  <p className="text-[0.75rem] text-text-muted">
                                     {ponto.endereco ??
                                       `${ponto.coordenadas!.latitude.toFixed(6)}, ${ponto.coordenadas!.longitude.toFixed(6)}`}
                                   </p>
@@ -653,7 +677,7 @@ export function VisualizadorRotaMapa({
                                 <span
                                   aria-hidden="true"
                                   className={cn(
-                                    'mt-0.5 inline-flex h-[22px] min-w-[22px] shrink-0 items-center justify-center rounded-full px-1 text-[11px] font-bold',
+                                    'mt-0.5 inline-flex h-[1.375rem] min-w-[1.375rem] shrink-0 items-center justify-center rounded-full px-1 text-[0.6875rem] font-bold',
                                     classeBadgePonto(ponto.tipo),
                                   )}
                                 >
@@ -661,7 +685,7 @@ export function VisualizadorRotaMapa({
                                 </span>
                                 <div className="min-w-0 flex-1">
                                   <p className="font-semibold text-text">{ponto.rotulo}</p>
-                                  <p className="text-[11.5px] text-text-muted">
+                                  <p className="text-[0.75rem] text-text-muted">
                                     {ponto.endereco ?? 'Sem coordenadas cadastradas'}
                                   </p>
                                 </div>
@@ -674,13 +698,36 @@ export function VisualizadorRotaMapa({
                   </div>
                 )}
 
-                {(checkpointsValidos.length > 0 || lacunas.length > 0) && (
+                {linhaDoTempoGps.length > 0 && (
                   <div className="rounded-lg border border-border bg-surface px-3.5 py-3">
                     <h4 className="mb-2 font-display text-xs font-bold text-text">
                       Linha do tempo GPS (checkpoints)
                     </h4>
                     <ol className="flex flex-col gap-2">
-                      {checkpointsValidos.map((cp) => {
+                      {linhaDoTempoGps.map((evento) => {
+                        if (evento.tipo === 'lacuna') {
+                          const { lacuna } = evento;
+                          return (
+                            <li
+                              key={`lista-lacuna-${lacuna.id}`}
+                              className="flex items-start gap-2 rounded-lg border border-dashed border-amber-400 bg-amber-50 px-2.5 py-2 text-xs text-amber-900"
+                            >
+                              <WifiOff size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+                              <span>
+                                <strong>
+                                  Sinal GPS interrompido (
+                                  {formatarHorarioCheckpoint(lacuna.inicioEm)}–
+                                  {formatarHorarioCheckpoint(lacuna.fimEm)})
+                                </strong>
+                                {' · '}
+                                {lacuna.motivo ??
+                                  'Sem registro de localização neste intervalo (não ligado no mapa)'}
+                              </span>
+                            </li>
+                          );
+                        }
+
+                        const cp = evento.checkpoint;
                         const baixaPrecisao =
                           typeof cp.precisaoMetros === 'number' &&
                           cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS;
@@ -700,7 +747,7 @@ export function VisualizadorRotaMapa({
                               <p className="font-semibold text-text">
                                 {cp.rotulo} — {formatarHorarioCheckpoint(cp.horario)}
                               </p>
-                              <p className="text-[11.5px] text-text-muted">
+                              <p className="text-[0.75rem] text-text-muted">
                                 {typeof cp.precisaoMetros === 'number'
                                   ? `Precisão: ±${Math.round(cp.precisaoMetros)}m${
                                       baixaPrecisao
@@ -713,24 +760,6 @@ export function VisualizadorRotaMapa({
                           </li>
                         );
                       })}
-
-                      {lacunas.map((lacuna) => (
-                        <li
-                          key={`lista-lacuna-${lacuna.id}`}
-                          className="flex items-start gap-2 rounded-lg border border-dashed border-amber-400 bg-amber-50 px-2.5 py-2 text-xs text-amber-900"
-                        >
-                          <WifiOff size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                          <span>
-                            <strong>
-                              Sinal GPS interrompido ({formatarHorarioCheckpoint(lacuna.inicioEm)}–
-                              {formatarHorarioCheckpoint(lacuna.fimEm)})
-                            </strong>
-                            {' · '}
-                            {lacuna.motivo ??
-                              'Sem registro de localização neste intervalo (não ligado no mapa)'}
-                          </span>
-                        </li>
-                      ))}
                     </ol>
                   </div>
                 )}

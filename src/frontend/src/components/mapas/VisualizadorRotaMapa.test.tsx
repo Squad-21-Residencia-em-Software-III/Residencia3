@@ -182,15 +182,22 @@ describe('VisualizadorRotaMapa', () => {
     expect(screen.getByLabelText('Legenda do mapa')).toHaveTextContent('Rota planejada (OSRM)');
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Clicar no pin FSPH abre o balão de identificação do local e Escape fecha
-    fireEvent.click(screen.getByRole('button', { name: /Ver detalhes de Parada 1/i }));
-    expect(screen.getByRole('dialog', { name: /Detalhes do ponto Parada 1/i })).toHaveTextContent(
-      'Rua Capucho, 100',
-    );
-    fireEvent.keyDown(window, { key: 'Escape' });
+    // Clicar no pin FSPH abre o balão de identificação, move foco e Escape fecha sem propagar para um modal pai
+    const listenerModalPai = vi.fn();
+    document.addEventListener('keydown', listenerModalPai);
+    const botaoPin = screen.getByRole('button', { name: /Ver detalhes de Parada 1/i });
+    fireEvent.click(botaoPin);
+    const dialogoPin = screen.getByRole('dialog', { name: /Detalhes do ponto Parada 1/i });
+    expect(dialogoPin).toHaveTextContent('Rua Capucho, 100');
+    expect(dialogoPin).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(
       screen.queryByRole('dialog', { name: /Detalhes do ponto Parada 1/i }),
     ).not.toBeInTheDocument();
+    expect(listenerModalPai).not.toHaveBeenCalled();
+    expect(botaoPin).toHaveFocus();
+    document.removeEventListener('keydown', listenerModalPai);
   });
 
   it('no modo expansivel inicia recolhido com resumo e abre o mapa sob demanda', async () => {
@@ -353,5 +360,99 @@ describe('VisualizadorRotaMapa', () => {
     expect(screen.getByText('HEMOSE — Origem Sintética')).toBeInTheDocument();
     expect(screen.getByText(/Sinal GPS interrompido/i)).toBeInTheDocument();
     expect(screen.getByLabelText('Legenda do mapa')).toBeInTheDocument();
+  });
+
+  it('mantém paridade de chave e numeração entre lista e mapa quando há pontos sem coordenadas e sem id', async () => {
+    render(
+      <VisualizadorRotaMapa
+        pontos={[
+          { tipo: 'ORIGEM', rotulo: 'Origem Manual', endereco: 'Sem GPS', coordenadas: null },
+          { tipo: 'PARADA', rotulo: 'Parada Sem Coord', endereco: 'Manual', coordenadas: null },
+          {
+            tipo: 'PARADA',
+            rotulo: 'Parada Com Coord',
+            endereco: 'Av. Beira Mar, 200',
+            coordenadas: { latitude: -10.922, longitude: -37.058 },
+          },
+          {
+            tipo: 'DESTINO',
+            rotulo: 'Destino Com Coord',
+            endereco: 'Rua Final, 99',
+            coordenadas: { latitude: -10.9167, longitude: -37.0512 },
+          },
+        ]}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Ver detalhes de Parada Com Coord/i }),
+      ).toBeInTheDocument();
+    });
+
+    // O badge no pin da segunda parada deve exibir "2" (igual à lista), não "1"
+    const botaoPinParada2 = screen.getByRole('button', {
+      name: /Ver detalhes de Parada Com Coord/i,
+    });
+    expect(botaoPinParada2).toHaveTextContent('2');
+
+    // Clicar no Destino na lista deve abrir o card correspondente no mapa mesmo sem `id`
+    const botaoListaDestino = screen.getByRole('button', { name: /^Destino Com Coord/i });
+    fireEvent.click(botaoListaDestino);
+    expect(botaoListaDestino).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      screen.getByRole('dialog', { name: /Detalhes do ponto Destino Com Coord/i }),
+    ).toHaveTextContent('Rua Final, 99');
+  });
+
+  it('em viagem ida e volta associa checkpoint de CHEGADA ao RETORNO e não à ORIGEM', async () => {
+    const coordBase = { latitude: -10.9472, longitude: -37.0731 };
+    render(
+      <VisualizadorRotaMapa
+        pontos={[
+          { id: 'orig', tipo: 'ORIGEM', rotulo: 'Sede Saída', coordenadas: coordBase },
+          {
+            id: 'dest',
+            tipo: 'DESTINO',
+            rotulo: 'Unidade Destino',
+            coordenadas: { latitude: -10.9167, longitude: -37.0512 },
+          },
+          { id: 'ret', tipo: 'RETORNO', rotulo: 'Sede Retorno', coordenadas: coordBase },
+        ]}
+        historico={{
+          checkpoints: [
+            {
+              id: 'cp-s',
+              tipo: 'SAIDA',
+              rotulo: 'Início da viagem',
+              horario: '08:00',
+              coordenadas: coordBase,
+              precisaoMetros: 15,
+            },
+            {
+              id: 'cp-c',
+              tipo: 'CHEGADA',
+              rotulo: 'Retorno concluído',
+              horario: '09:30',
+              coordenadas: coordBase,
+              precisaoMetros: 14,
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Ver detalhes de Sede Retorno/i }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalhes de Sede Retorno/i }));
+    const dialogoRetorno = screen.getByRole('dialog', { name: /Detalhes do ponto Sede Retorno/i });
+    expect(dialogoRetorno).toHaveTextContent(/Retorno concluído/i);
+    expect(dialogoRetorno).not.toHaveTextContent(/Início da viagem/i);
   });
 });
