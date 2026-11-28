@@ -12,6 +12,7 @@ import {
   type TemaMapa,
   type VisaoInicialMapa,
 } from '../../config/mapas';
+import { movimentoReduzidoAtivo } from '../../utils/geometriaRota';
 
 // O Vite publica o worker e suas dependências junto aos chunks do build.
 setWorkerUrl(workerUrl);
@@ -24,10 +25,15 @@ export interface MarcadorMapaPadrao extends CoordenadaMapa {
 
 export type LimitesMapa = [[number, number], [number, number]];
 
+export interface CentroControladoMapa extends Partial<VisaoInicialMapa> {
+  /** Incremento opcional para re-centralizar no mesmo ponto após o usuário mover o mapa. */
+  revisao?: number;
+}
+
 export interface MapaBaseCanvasProps {
   centroInicial?: Partial<VisaoInicialMapa>;
   /** Quando atualizado, centraliza o mapa suavemente no novo ponto (sem bloquear pan/zoom do usuário). */
-  centroControlado?: Partial<VisaoInicialMapa> | null;
+  centroControlado?: CentroControladoMapa | null;
   /** Quando informado, enquadra todos os pontos via `fitBounds` (respeitando `prefers-reduced-motion`). */
   limitesControlados?: LimitesMapa | null;
   paddingLimites?: number;
@@ -154,15 +160,13 @@ export default function MapaBaseCanvas({
   const latControlada = centroControlado?.latitude;
   const lonControlada = centroControlado?.longitude;
   const zoomControlado = centroControlado?.zoom;
+  const revisaoCentro = centroControlado?.revisao;
 
   useEffect(() => {
     if (latControlada === undefined || lonControlada === undefined) return;
     const instancia = mapaRef.current;
     if (!instancia) return;
-    const movimentoReduzido =
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const movimentoReduzido = movimentoReduzidoAtivo();
     const opcoes = {
       center: [lonControlada, latControlada] as [number, number],
       ...(zoomControlado !== undefined ? { zoom: zoomControlado } : {}),
@@ -172,17 +176,17 @@ export default function MapaBaseCanvas({
     } else if (typeof instancia.flyTo === 'function') {
       instancia.flyTo({ ...opcoes, duration: 350 });
     }
-  }, [latControlada, lonControlada, zoomControlado]);
+  }, [latControlada, lonControlada, zoomControlado, revisaoCentro]);
+
+  const limitesRef = useRef<LimitesMapa | null>(limitesControlados);
+  limitesRef.current = limitesControlados;
 
   const aplicarFitBounds = useCallback(
     (limites: LimitesMapa | null) => {
       if (!limites) return;
       const instancia = mapaRef.current;
       if (!instancia || typeof instancia.fitBounds !== 'function') return;
-      const movimentoReduzido =
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const movimentoReduzido = movimentoReduzidoAtivo();
       instancia.fitBounds(limites, {
         padding: paddingLimites,
         maxZoom: 16,
@@ -196,8 +200,8 @@ export default function MapaBaseCanvas({
 
   useEffect(() => {
     if (!chaveLimites) return;
-    aplicarFitBounds(limitesControlados);
-  }, [chaveLimites, aplicarFitBounds, limitesControlados]);
+    aplicarFitBounds(limitesRef.current);
+  }, [chaveLimites, aplicarFitBounds]);
 
   useEffect(() => {
     const elemento = containerRef.current;
@@ -235,7 +239,7 @@ export default function MapaBaseCanvas({
         }
         onLoad={() => {
           registrarEstilo();
-          aplicarFitBounds(limitesControlados);
+          aplicarFitBounds(limitesRef.current);
         }}
         onSourceData={(evento) => {
           if (

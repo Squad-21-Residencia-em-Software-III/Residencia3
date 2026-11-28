@@ -1,4 +1,9 @@
-import type { CoordenadaMapa, OdometroRotaMapa } from '../types/mapa';
+import type {
+  CheckpointGpsMapa,
+  CoordenadaMapa,
+  LacunaGpsMapa,
+  OdometroRotaMapa,
+} from '../types/mapa';
 
 export const LIMITE_PRECISAO_CIRCULO_METROS = 150;
 const RAIO_TERRA_METROS = 6_371_000;
@@ -245,6 +250,20 @@ export function calcularDistanciaOdometroKm(odometro?: OdometroRotaMapa | null):
   return kmFinal - kmInicial;
 }
 
+export function movimentoReduzidoAtivo(): boolean {
+  if (
+    typeof document !== 'undefined' &&
+    document.documentElement.dataset.movimento === 'reduzido'
+  ) {
+    return true;
+  }
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 export function formatarHorarioCheckpoint(valor: string): string {
   const limpo = valor.trim();
   if (!limpo) return '—';
@@ -253,5 +272,60 @@ export function formatarHorarioCheckpoint(valor: string): string {
   }
   const data = new Date(limpo);
   if (Number.isNaN(data.getTime())) return limpo;
-  return data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return data.toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'America/Maceio',
+  });
+}
+
+export type EventoLinhaDoTempoGps =
+  { tipo: 'checkpoint'; checkpoint: CheckpointGpsMapa } | { tipo: 'lacuna'; lacuna: LacunaGpsMapa };
+
+function minutosDoDiaParaOrdenacao(valor: string): number | null {
+  const horario = formatarHorarioCheckpoint(valor);
+  const match = /^(\d{2}):(\d{2})$/.exec(horario);
+  if (!match) return null;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+/**
+ * Intercala checkpoints e lacunas em ordem cronológica (mantendo a ordem original em empates,
+ * com lacunas posicionadas logo após o checkpoint de início).
+ */
+export function ordenarLinhaDoTempoGps(
+  checkpoints: CheckpointGpsMapa[],
+  lacunas: LacunaGpsMapa[],
+): EventoLinhaDoTempoGps[] {
+  const itens: {
+    evento: EventoLinhaDoTempoGps;
+    chaveTempo: number | null;
+    prioridade: number;
+    indice: number;
+  }[] = [
+    ...checkpoints.map((checkpoint, indice) => ({
+      evento: { tipo: 'checkpoint' as const, checkpoint },
+      chaveTempo: minutosDoDiaParaOrdenacao(checkpoint.horario),
+      prioridade: 0,
+      indice,
+    })),
+    ...lacunas.map((lacuna, indice) => ({
+      evento: { tipo: 'lacuna' as const, lacuna },
+      chaveTempo: minutosDoDiaParaOrdenacao(lacuna.inicioEm),
+      prioridade: 1,
+      indice,
+    })),
+  ];
+
+  itens.sort((a, b) => {
+    if (a.chaveTempo !== null && b.chaveTempo !== null && a.chaveTempo !== b.chaveTempo) {
+      return a.chaveTempo - b.chaveTempo;
+    }
+    if (a.chaveTempo !== null && b.chaveTempo === null) return -1;
+    if (a.chaveTempo === null && b.chaveTempo !== null) return 1;
+    if (a.prioridade !== b.prioridade) return a.prioridade - b.prioridade;
+    return a.indice - b.indice;
+  });
+
+  return itens.map((item) => item.evento);
 }

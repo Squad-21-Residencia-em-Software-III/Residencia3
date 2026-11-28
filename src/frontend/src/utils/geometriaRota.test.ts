@@ -7,6 +7,8 @@ import {
   formatarDistanciaKm,
   formatarHorarioCheckpoint,
   gerarCirculoGeoJson,
+  movimentoReduzidoAtivo,
+  ordenarLinhaDoTempoGps,
 } from './geometriaRota';
 
 function codificarValorPolyline5(valor: number): string {
@@ -118,8 +120,36 @@ describe('geometriaRota', () => {
     expect(formatarDistanciaKm(14800)).toBe('14,8 km');
     expect(formatarDistanciaKm(null)).toBe('—');
     expect(formatarHorarioCheckpoint('08:22')).toBe('08:22');
+    // Horário UTC convertido para o fuso oficial de Sergipe (America/Maceio, UTC-3)
+    expect(formatarHorarioCheckpoint('2026-11-28T11:05:00Z')).toBe('08:05');
     expect(calcularDistanciaOdometroKm({ kmInicial: 42110, kmFinal: 42126 })).toBe(16);
     expect(calcularDistanciaOdometroKm({ kmInicial: 42126, kmFinal: 42110 })).toBeNull();
     expect(calcularDistanciaOdometroKm({ kmInicial: 42110, kmFinal: null })).toBeNull();
+  });
+
+  it('respeita data-movimento="reduzido" do app e ordena cronologicamente checkpoints e lacunas', () => {
+    document.documentElement.dataset.movimento = 'reduzido';
+    expect(movimentoReduzidoAtivo()).toBe(true);
+    delete document.documentElement.dataset.movimento;
+
+    const linha = ordenarLinhaDoTempoGps(
+      [
+        {
+          id: 'c1',
+          rotulo: 'Saída',
+          horario: '08:05',
+          coordenadas: { latitude: -10.94, longitude: -37.07 },
+        },
+        {
+          id: 'c2',
+          rotulo: 'Retomada',
+          horario: '08:41',
+          coordenadas: { latitude: -10.92, longitude: -37.05 },
+        },
+      ],
+      [{ id: 'l1', inicioEm: '08:16', fimEm: '08:41' }],
+    );
+
+    expect(linha.map((e) => e.tipo)).toEqual(['checkpoint', 'lacuna', 'checkpoint']);
   });
 });
