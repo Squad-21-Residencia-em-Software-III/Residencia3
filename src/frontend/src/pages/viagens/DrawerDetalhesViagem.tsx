@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Camera, Download, Flag, MapPin, Play } from 'lucide-react';
 import { Alert, Avatar, Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
-import { rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } from '../../types/viagem';
+import { chaveViagem, rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } from '../../types/viagem';
+import { useAuth } from '../../contexts/AuthContext';
+import { HistoricoGeograficoViagem, podeVerHistorico, viagemTemHistorico } from './HistoricoGeograficoViagem';
 
 import { PainelRoteiroSvo, type AcessoRoteiroSvo } from './PainelRoteiroSvo';
 import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
@@ -92,6 +94,7 @@ export function DrawerDetalhesViagem({
   const { usuario } = useAuth();
   const gestorDaFrota = usuario?.perfil === PERFIS.ADMINISTRADOR || usuario?.perfil === PERFIS.GESTOR_FROTA;
   const [viagemState, setViagemState] = useState<Viagem | null>(viagemProp);
+  const { usuario } = useAuth();
 
   useEffect(() => {
     if (viagemProp) {
@@ -101,6 +104,9 @@ export function DrawerDetalhesViagem({
 
   const viagem = viagemProp ?? viagemState;
   if (!viagem) return null;
+
+  // Histórico geográfico (SCRUM-294): nunca na visão de quem só pediu a viagem (Q55)
+  const exibirHistorico = !somentePropria && viagemTemHistorico(viagem) && podeVerHistorico(usuario?.perfil, viagem);
 
   const kmRodados =
     viagem.km_final !== null &&
@@ -407,6 +413,14 @@ export function DrawerDetalhesViagem({
             </div>
           </div>
         </div>}
+
+        {exibirHistorico && (
+          <>
+            <div className="h-px w-full bg-slate-100" />
+            {/* A chave zera o histórico ao trocar de viagem ou de conta */}
+            <HistoricoGeograficoViagem key={`${usuario?.id}:${chaveViagem(viagem)}`} viagem={viagem} />
+          </>
+        )}
       </div>
     </Drawer>
   );
