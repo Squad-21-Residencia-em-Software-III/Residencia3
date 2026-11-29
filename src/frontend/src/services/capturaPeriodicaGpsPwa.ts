@@ -1,8 +1,4 @@
-export type MotivoLacunaPwa =
-  | 'GPS_INDISPONIVEL'
-  | 'PWA_SUSPENSO'
-  | 'SEM_PERMISSAO_GPS'
-  | 'SINAL_PERDIDO';
+export type MotivoLacunaPwa = 'GPS_INDISPONIVEL' | 'PWA_SUSPENSO' | 'SEM_PERMISSAO_GPS' | 'SINAL_PERDIDO';
 
 export interface PontoPwa {
   tipo: 'PONTO';
@@ -21,117 +17,205 @@ export interface LacunaPwa {
 }
 
 export type AmostraPwa = PontoPwa | LacunaPwa;
+export interface AlvoCapturaPwa {
+  operacao: 'ADMINISTRATIVA' | 'SVO';
+  viagemId: number;
+  sessao: string;
+}
+export interface ContextoCapturaPwa extends AlvoCapturaPwa {
+  iniciadaEm: string;
+  sessaoExpiraEm: string;
+  parametros: { intervaloSegundos: number; deslocamentoMetros: number; continuidadeSegundos: number };
+}
 
-/**
- * Controlador de captura periódica no PWA (SCRUM-291):
- * - Ativo apenas durante viagem em andamento com PWA visível (não promete coleta em background).
- * - Para imediatamente em logout, encerramento ou troca de viagem.
- * - Registra lacunas honestas em suspensão (visibilitychange) ou indisponibilidade de GPS.
- */
+function mesmoAlvo(a: AlvoCapturaPwa | null, b: AlvoCapturaPwa | null) {
+  return a?.operacao === b?.operacao && a?.viagemId === b?.viagemId && a?.sessao === b?.sessao;
+}
+
+function deslocamentoMetros(a: PontoPwa['coordenadas'], b: PontoPwa['coordenadas']) {
+  const rad = Math.PI / 180;
+  const h = Math.sin((b.latitude - a.latitude) * rad / 2) ** 2 +
+    Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) *
+    Math.sin((b.longitude - a.longitude) * rad / 2) ** 2;
+  return 12_742_000 * Math.asin(Math.sqrt(Math.min(1, h)));
+}
+
 export function criarControladorCapturaPeriodicaPwa(deps: {
-  aoEmitirAmostra: (amostra: AmostraPwa) => void;
-  agora?: () => Date;
+  obterContexto: (signal: AbortSignal) => Promise<ContextoCapturaPwa | null>;
+  sessaoValida: () => boolean;
+  aoEmitirAmostra: (contexto: ContextoCapturaPwa, geracao: string, amostra: AmostraPwa) => void;
+  agora?: () => number;
+  geo?: Pick<Geolocation, 'watchPosition' | 'clearWatch'>;
+  documento?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
+  janela?: Pick<Window, 'addEventListener' | 'removeEventListener'>;
+  online?: () => boolean;
+  ehFalhaDeConexao?: (erro: unknown) => boolean;
+  novaGeracao?: () => string;
 }) {
-  const agora = deps.agora ?? (() => new Date());
-  let watchId: number | null = null;
-  let sequencia = 0;
-  let suspensoEm: string | null = null;
+  const agora = deps.agora ?? Date.now;
+  const documento = deps.documento ?? document;
+  const janela = deps.janela ?? window;
+  const geo = deps.geo ?? navigator.geolocation;
+  const online = deps.online ?? (() => navigator.onLine);
+  const novaGeracao = deps.novaGeracao ?? (() => crypto.randomUUID());
   let ativo = false;
+  let contexto: ContextoCapturaPwa | null = null;
+  let geracao = '';
+  let sequencia = 0;
+  let watchId: number | null = null;
+  let cicloWatcher = 0;
+  let revalidacao: AbortController | null = null;
+  let validade: ReturnType<typeof setTimeout> | undefined;
+  let suspensoEm: number | null = null;
+  let lacuna: { inicio: number; motivo: MotivoLacunaPwa } | null = null;
+  let ultimoPonto: PontoPwa | null = null;
+  let ultimoInstante = 0;
+
+  const visivel = () => documento.visibilityState === 'visible';
+  const podeCapturar = () => ativo && visivel() && deps.sessaoValida() && contexto !== null &&
+    agora() < Date.parse(contexto.sessaoExpiraEm);
 
   function pararWatcher() {
-    if (watchId !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchId);
-    }
+    cicloWatcher++;
+    if (watchId !== null) geo?.clearWatch(watchId);
     watchId = null;
   }
 
-  function iniciarWatcher() {
-    if (!ativo || watchId !== null) return;
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      const ts = agora().toISOString();
-      deps.aoEmitirAmostra({
-        tipo: 'LACUNA',
-        sequencia: ++sequencia,
-        motivo: 'GPS_INDISPONIVEL',
-        inicioEm: ts,
-        fimEm: ts,
+  function fecharLacuna(fim: number) {
+    if (lacuna && contexto && fim > lacuna.inicio && deps.sessaoValida()) {
+      deps.aoEmitirAmostra(contexto, geracao, {
+        tipo: 'LACUNA', sequencia: ++sequencia, motivo: lacuna.motivo,
+        inicioEm: new Date(lacuna.inicio).toISOString(), fimEm: new Date(fim).toISOString(),
       });
-      return;
+      ultimoInstante = fim;
+      ultimoPonto = null;
     }
-
-    watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        if (!ativo) return;
-        deps.aoEmitirAmostra({
-          tipo: 'PONTO',
-          sequencia: ++sequencia,
-          coordenadas: {
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-          },
-          precisaoMetros: pos.coords.accuracy,
-          capturadoEm: new Date(pos.timestamp || agora().getTime()).toISOString(),
-        });
-      },
-      (err) => {
-        if (!ativo) return;
-        const ts = agora().toISOString();
-        const motivo: MotivoLacunaPwa =
-          err.code === 1 ? 'SEM_PERMISSAO_GPS' : 'GPS_INDISPONIVEL';
-        deps.aoEmitirAmostra({
-          tipo: 'LACUNA',
-          sequencia: ++sequencia,
-          motivo,
-          inicioEm: ts,
-          fimEm: ts,
-        });
-      },
-      { enableHighAccuracy: true, maximumAge: 15000, timeout: 10000 }
-    );
+    lacuna = null;
   }
 
-  function aoMudarVisibilidade() {
-    if (!ativo || typeof document === 'undefined') return;
-    if (document.visibilityState === 'hidden') {
-      suspensoEm = agora().toISOString();
-      pararWatcher();
-    } else if (document.visibilityState === 'visible') {
-      if (suspensoEm) {
-        deps.aoEmitirAmostra({
-          tipo: 'LACUNA',
-          sequencia: ++sequencia,
-          motivo: 'PWA_SUSPENSO',
-          inicioEm: suspensoEm,
-          fimEm: agora().toISOString(),
-        });
+  function abrirLacuna(motivo: MotivoLacunaPwa, instante = agora()) {
+    if (lacuna?.motivo === motivo) return;
+    fecharLacuna(instante);
+    lacuna = { inicio: Math.max(ultimoInstante, instante), motivo };
+  }
+
+  function iniciarWatcher() {
+    if (!podeCapturar() || watchId !== null) return;
+    if (!geo) {
+      abrirLacuna('GPS_INDISPONIVEL');
+      return;
+    }
+    const ciclo = ++cicloWatcher;
+    const atual = () => ciclo === cicloWatcher && podeCapturar();
+    const registrado = geo.watchPosition((pos) => {
+      if (!atual() || !contexto) return;
+      const { latitude, longitude, accuracy } = pos.coords;
+      const instante = pos.timestamp;
+      if (![latitude, longitude, accuracy, instante].every(Number.isFinite) ||
+          Math.abs(latitude) > 90 || Math.abs(longitude) > 180 || accuracy < 0 ||
+          instante < Math.max(Date.parse(contexto.iniciadaEm), ultimoInstante, lacuna?.inicio ?? 0) ||
+          instante > agora()) return;
+
+      const coordenadas = { latitude, longitude };
+      if (ultimoPonto && !lacuna) {
+        const intervalo = instante - Date.parse(ultimoPonto.capturadoEm);
+        const parametros = contexto.parametros;
+        if (intervalo < 1000 || (intervalo < parametros.intervaloSegundos * 1000 &&
+          deslocamentoMetros(ultimoPonto.coordenadas, coordenadas) < parametros.deslocamentoMetros)) return;
+      }
+      fecharLacuna(instante);
+      ultimoPonto = {
+        tipo: 'PONTO', sequencia: ++sequencia, coordenadas, precisaoMetros: accuracy,
+        capturadoEm: new Date(instante).toISOString(),
+      };
+      ultimoInstante = instante;
+      deps.aoEmitirAmostra(contexto, geracao, ultimoPonto);
+    }, (erro) => {
+      if (!atual()) return;
+      abrirLacuna(erro.code === 1 ? 'SEM_PERMISSAO_GPS' : ultimoPonto ? 'SINAL_PERDIDO' : 'GPS_INDISPONIVEL');
+    }, { enableHighAccuracy: true, maximumAge: 0 });
+    if (atual()) watchId = registrado;
+    else geo.clearWatch(registrado);
+  }
+
+  function limparAlvo() {
+    pararWatcher();
+    clearTimeout(validade);
+    contexto = null;
+    suspensoEm = null;
+    ultimoPonto = null;
+    ultimoInstante = 0;
+    lacuna = null;
+  }
+
+  async function revalidar() {
+    if (!ativo || !visivel() || !deps.sessaoValida() || !online()) return;
+    revalidacao?.abort();
+    const consulta = new AbortController();
+    revalidacao = consulta;
+    try {
+      const proximo = await deps.obterContexto(consulta.signal);
+      if (consulta.signal.aborted || revalidacao !== consulta || !visivel() || !deps.sessaoValida()) return;
+      if (!mesmoAlvo(contexto, proximo)) {
+        limparAlvo();
+        sequencia = 0;
+        geracao = proximo ? novaGeracao() : '';
+      }
+      if (!proximo) return;
+      contexto = proximo;
+      clearTimeout(validade);
+      const restante = Date.parse(proximo.sessaoExpiraEm) - agora();
+      if (!Number.isFinite(restante) || restante <= 0) {
+        limparAlvo();
+        return;
+      }
+      validade = setTimeout(limparAlvo, restante);
+      if (suspensoEm !== null) {
+        abrirLacuna('PWA_SUSPENSO', suspensoEm);
+        fecharLacuna(agora());
         suspensoEm = null;
       }
       iniciarWatcher();
+    } catch (erro) {
+      if (!consulta.signal.aborted && online() && !deps.ehFalhaDeConexao?.(erro)) limparAlvo();
+    } finally {
+      if (revalidacao === consulta) revalidacao = null;
     }
   }
+
+  function suspender() {
+    revalidacao?.abort();
+    pararWatcher();
+    if (contexto && suspensoEm === null) {
+      suspensoEm = agora();
+      fecharLacuna(suspensoEm);
+    }
+  }
+  const aoMudarVisibilidade = () => visivel() ? void revalidar() : suspender();
+  const aoConectar = () => { void revalidar(); };
+  const aoOcultarPagina = () => suspender();
 
   return {
     iniciar() {
       if (ativo) return;
       ativo = true;
-      suspensoEm = null;
-      if (typeof document !== 'undefined') {
-        document.addEventListener('visibilitychange', aoMudarVisibilidade);
-        if (document.visibilityState === 'visible') iniciarWatcher();
-        else suspensoEm = agora().toISOString();
-      } else {
-        iniciarWatcher();
-      }
+      documento.addEventListener('visibilitychange', aoMudarVisibilidade);
+      janela.addEventListener('online', aoConectar);
+      janela.addEventListener('pageshow', aoConectar);
+      janela.addEventListener('pagehide', aoOcultarPagina);
+      void revalidar();
     },
+    revalidar,
+    suspender,
     parar() {
       if (!ativo) return;
       ativo = false;
-      pararWatcher();
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', aoMudarVisibilidade);
-      }
-      suspensoEm = null;
+      revalidacao?.abort();
+      limparAlvo();
+      documento.removeEventListener('visibilitychange', aoMudarVisibilidade);
+      janela.removeEventListener('online', aoConectar);
+      janela.removeEventListener('pageshow', aoConectar);
+      janela.removeEventListener('pagehide', aoOcultarPagina);
     },
-    estaAtivo: () => ativo,
   };
 }

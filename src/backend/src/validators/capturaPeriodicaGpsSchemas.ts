@@ -2,7 +2,10 @@ import { z } from 'zod';
 import { coordenadasSchema } from './mapasSchemas';
 
 export const LIMITE_AMOSTRAS_POR_LOTE_GPS = 50;
-export const INTERVALO_MAXIMO_CONTINUIDADE_SEGUNDOS = 120;
+const inteiroPostgres = z.number().int().positive().max(2_147_483_647);
+const instanteGps = z.iso.datetime({ offset: true })
+  .refine((valor) => Number.isFinite(Date.parse(valor)) && !/\.\d{4}/.test(valor), 'Instante GPS inválido.')
+  .transform((valor) => new Date(valor).toISOString());
 
 export const MOTIVOS_LACUNA_GPS = [
   'GPS_INDISPONIVEL',
@@ -15,26 +18,26 @@ export type MotivoLacunaGps = (typeof MOTIVOS_LACUNA_GPS)[number];
 
 const pontoAmostraSchema = z.strictObject({
   tipo: z.literal('PONTO'),
-  sequencia: z.number().int().positive(),
-  coordenadas: coordenadasSchema,
-  precisaoMetros: z.number().nonnegative().max(10000),
-  capturadoEm: z.iso.datetime({ offset: true }),
+  sequencia: inteiroPostgres,
+  coordenadas: coordenadasSchema.strict(),
+  precisaoMetros: z.number().finite().nonnegative(),
+  capturadoEm: instanteGps,
 });
 
 const lacunaAmostraSchema = z
   .strictObject({
     tipo: z.literal('LACUNA'),
-    sequencia: z.number().int().positive(),
+    sequencia: inteiroPostgres,
     motivo: z.enum(MOTIVOS_LACUNA_GPS),
-    inicioEm: z.iso.datetime({ offset: true }),
-    fimEm: z.iso.datetime({ offset: true }),
+    inicioEm: instanteGps,
+    fimEm: instanteGps,
   })
   .superRefine((lacuna, ctx) => {
-    if (Date.parse(lacuna.fimEm) < Date.parse(lacuna.inicioEm)) {
+    if (Date.parse(lacuna.fimEm) <= Date.parse(lacuna.inicioEm)) {
       ctx.addIssue({
         code: 'custom',
         path: ['fimEm'],
-        message: 'O término da lacuna não pode ser anterior ao início.',
+        message: 'O término da lacuna deve ser posterior ao início.',
       });
     }
   });
@@ -47,13 +50,10 @@ export const amostraPercursoGpsSchema = z.discriminatedUnion('tipo', [
 export const batchCapturaPeriodicaGpsSchema = z
   .strictObject({
     operacao: z.enum(['ADMINISTRATIVA', 'SVO']),
-    viagemId: z.number().int().positive(),
-    chaveLote: z
-      .string()
-      .trim()
-      .min(8, 'A chave de idempotência do lote deve ter ao menos 8 caracteres.')
-      .max(120, 'A chave de idempotência do lote deve ter no máximo 120 caracteres.')
-      .regex(/^[A-Za-z0-9._:-]+$/, 'Formato inválido de chave do lote.'),
+    viagemId: inteiroPostgres,
+    chaveLote: z.uuid().transform((valor) => valor.toLowerCase()),
+    geracao: z.uuid().transform((valor) => valor.toLowerCase()),
+    sessao: z.uuid().transform((valor) => valor.toLowerCase()),
     amostras: z
       .array(amostraPercursoGpsSchema)
       .min(1, 'O lote deve conter ao menos uma amostra.')

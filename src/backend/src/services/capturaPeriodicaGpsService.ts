@@ -1,33 +1,9 @@
-import { AppError } from '../errors/AppError';
-import {
-  INTERVALO_MAXIMO_CONTINUIDADE_SEGUNDOS,
-  batchCapturaPeriodicaGpsSchema,
-  type AmostraPercursoGps,
-  type BatchCapturaPeriodicaGpsInput,
-  type MotivoLacunaGps,
-} from '../validators/capturaPeriodicaGpsSchemas';
-
-export interface ContextoIngestaoPercurso {
-  motoristaAutenticadoId: number;
-  motoristaAtribuidoId: number;
-  operacaoAtiva: boolean;
-  recebidoEm: Date;
-  chavesJaProcessadas?: ReadonlySet<string>;
-}
-
-export interface ResultadoIngestaoPercurso {
-  duplicado: boolean;
-  chaveLote: string;
-  recebidoEm: string;
-  pontosAceitos: number;
-  lacunasAceitas: number;
-  amostrasOrdenadas: AmostraPercursoGps[];
-}
+import type { AmostraPercursoGps, MotivoLacunaGps } from '../validators/capturaPeriodicaGpsSchemas';
 
 export type SegmentoPercurso =
   | {
-      classificacao: 'OBSERVADO';
-      provaDePresenca: true;
+      classificacao: 'LIGACAO_VISUAL';
+      provaDePresenca: false;
       inicioEm: string;
       fimEm: string;
       origem: { latitude: number; longitude: number };
@@ -36,7 +12,7 @@ export type SegmentoPercurso =
   | {
       classificacao: 'LACUNA';
       provaDePresenca: false;
-      motivo: MotivoLacunaGps | 'INTERVALO_EXCEDIDO';
+      motivo: MotivoLacunaGps | 'INTERVALO_EXCEDIDO' | 'CONTINUIDADE_INDETERMINADA';
       inicioEm: string;
       fimEm: string;
     }
@@ -54,74 +30,13 @@ function instanteAmostra(amostra: AmostraPercursoGps): number {
   return Date.parse(amostra.tipo === 'PONTO' ? amostra.capturadoEm : amostra.inicioEm);
 }
 
-/**
- * Valida autorização do motorista atribuído, estado ativo da operação, idempotência do lote
- * e ordenação determinística das amostras (SCRUM-291).
- */
-export function prepararIngestaoLotePercursoGps(
-  entrada: unknown,
-  contexto: ContextoIngestaoPercurso
-): ResultadoIngestaoPercurso {
-  const lote: BatchCapturaPeriodicaGpsInput = batchCapturaPeriodicaGpsSchema.parse(entrada);
-
-  if (contexto.motoristaAutenticadoId !== contexto.motoristaAtribuidoId) {
-    throw new AppError(
-      'Apenas o motorista atribuído à operação ativa pode enviar amostras de percurso.',
-      403,
-      'GPS_ATOR_INDEVIDO'
-    );
-  }
-
-  if (!contexto.operacaoAtiva) {
-    throw new AppError(
-      'Captura periódica só é aceita enquanto a viagem ou deslocamento estiver ativo.',
-      409,
-      'OPERACAO_NAO_ATIVA'
-    );
-  }
-
-  if (contexto.chavesJaProcessadas?.has(lote.chaveLote)) {
-    return {
-      duplicado: true,
-      chaveLote: lote.chaveLote,
-      recebidoEm: contexto.recebidoEm.toISOString(),
-      pontosAceitos: 0,
-      lacunasAceitas: 0,
-      amostrasOrdenadas: [],
-    };
-  }
-
-  const ordenadas = [...lote.amostras].sort(
-    (a, b) => instanteAmostra(a) - instanteAmostra(b) || a.sequencia - b.sequencia
-  );
-
-  let pontosAceitos = 0;
-  let lacunasAceitas = 0;
-  for (const amostra of ordenadas) {
-    if (amostra.tipo === 'PONTO') pontosAceitos += 1;
-    else lacunasAceitas += 1;
-  }
-
-  return {
-    duplicado: false,
-    chaveLote: lote.chaveLote,
-    recebidoEm: contexto.recebidoEm.toISOString(),
-    pontosAceitos,
-    lacunasAceitas,
-    amostrasOrdenadas: ordenadas,
-  };
-}
-
-/**
- * Separa segmentos OBSERVADOS (entre pontos reais contínuos) de LACUNAS e eventual
- * trecho ESTIMADO (nunca prova de presença; jamais consumível por SCRUM-285).
- */
+/** Produz representações para o histórico. A SCRUM-285 deve consumir as amostras GPS originais. */
 export function classificarSegmentosPercurso(
   amostras: readonly AmostraPercursoGps[],
   opcoes?: { intervaloMaximoSegundos?: number; incluirEstimativaLacuna?: boolean }
 ): SegmentoPercurso[] {
-  const limiteMs =
-    (opcoes?.intervaloMaximoSegundos ?? INTERVALO_MAXIMO_CONTINUIDADE_SEGUNDOS) * 1000;
+  const limite = opcoes?.intervaloMaximoSegundos;
+  const limiteMs = limite !== undefined && Number.isFinite(limite) && limite > 0 ? limite * 1000 : null;
   const ordenadas = [...amostras].sort(
     (a, b) => instanteAmostra(a) - instanteAmostra(b) || a.sequencia - b.sequencia
   );
@@ -144,10 +59,10 @@ export function classificarSegmentosPercurso(
 
     if (ultimoPonto) {
       const deltaMs = Date.parse(item.capturadoEm) - Date.parse(ultimoPonto.capturadoEm);
-      if (deltaMs <= limiteMs) {
+      if (limiteMs !== null && deltaMs <= limiteMs) {
         segmentos.push({
-          classificacao: 'OBSERVADO',
-          provaDePresenca: true,
+          classificacao: 'LIGACAO_VISUAL',
+          provaDePresenca: false,
           inicioEm: ultimoPonto.capturadoEm,
           fimEm: item.capturadoEm,
           origem: ultimoPonto.coordenadas,
@@ -157,7 +72,7 @@ export function classificarSegmentosPercurso(
         segmentos.push({
           classificacao: 'LACUNA',
           provaDePresenca: false,
-          motivo: 'INTERVALO_EXCEDIDO',
+          motivo: limiteMs === null ? 'CONTINUIDADE_INDETERMINADA' : 'INTERVALO_EXCEDIDO',
           inicioEm: ultimoPonto.capturadoEm,
           fimEm: item.capturadoEm,
         });

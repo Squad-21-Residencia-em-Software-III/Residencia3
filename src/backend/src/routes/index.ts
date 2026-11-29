@@ -23,6 +23,7 @@ import { evidenciaOdometroRoutes } from './evidenciaOdometroRoutes';
 import { notificacaoPushRoutes } from './notificacaoPushRoutes';
 import { notificacaoRoutes } from './notificacaoRoutes';
 import { mapasRoutes } from './mapasRoutes';
+import { capturaPeriodicaGpsRoutes } from './capturaPeriodicaGpsRoutes';
 import { logFalha } from '../middlewares/logRequisicao';
 
 export const routes = Router();
@@ -57,6 +58,7 @@ routes.use('/equipes-svo', equipeSvoRoutes);
 routes.use('/relatorios', relatorioRoutes);
 routes.use('/diagnostico', diagnosticoRoutes);
 routes.use('/mapas', mapasRoutes);
+routes.use('/percurso-gps', capturaPeriodicaGpsRoutes);
 routes.use('/evidencias-odometro', evidenciaOdometroRoutes);
 routes.use('/notificacoes', notificacaoPushRoutes);
 routes.use('/notificacoes', notificacaoRoutes);
