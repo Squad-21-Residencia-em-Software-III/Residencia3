@@ -73,27 +73,49 @@ async function executarValidacaoParadasRoteiroAdm() {
         })
       );
 
-      // Insercao valida + decisao + protecao por trigger (Q17)
-      const [{ id: paradaId }] = await trx('solicitacoes_viagem_paradas')
+      // Insercao valida de 2 paradas + reordenacao DEFERRABLE na mesma transacao (1 <-> 2)
+      const [{ id: p1 }] = await trx('solicitacoes_viagem_paradas')
         .insert({
           solicitacao_id: 1, ordem: 1, endereco: 'Hospital Urgencia', latitude: -10.91, longitude: -37.06,
         })
         .returning('id');
+      const [{ id: p2 }] = await trx('solicitacoes_viagem_paradas')
+        .insert({
+          solicitacao_id: 1, ordem: 2, endereco: 'Clinica Central', latitude: -10.92, longitude: -37.05,
+        })
+        .returning('id');
 
+      await trx('solicitacoes_viagem_paradas').where({ id: p1 }).update({ ordem: 2 });
+      await trx('solicitacoes_viagem_paradas').where({ id: p2 }).update({ ordem: 1 });
+
+      // NAO_REALIZADA exige justificativa_decisao
+      await falha(() =>
+        trx('solicitacoes_viagem_paradas')
+          .where({ id: p2 })
+          .update({ estado: 'NAO_REALIZADA', decidido_em: trx.fn.now(), decidido_por: 1 })
+      );
+
+      // Decisao + protecao total por trigger (Q17), inclusive contra reversao para PENDENTE
       await trx('solicitacoes_viagem_paradas')
-        .where({ id: paradaId })
+        .where({ id: p1 })
         .update({ estado: 'REALIZADA', decidido_em: trx.fn.now(), decidido_por: 1 });
 
       await falha(() =>
-        trx('solicitacoes_viagem_paradas').where({ id: paradaId }).update({ ordem: 2 })
+        trx('solicitacoes_viagem_paradas').where({ id: p1 }).update({ ordem: 3 })
       );
       await falha(() =>
-        trx('solicitacoes_viagem_paradas').where({ id: paradaId }).update({ endereco: 'Outro local' })
+        trx('solicitacoes_viagem_paradas').where({ id: p1 }).update({ endereco: 'Outro local' })
       );
       await falha(() =>
-        trx('solicitacoes_viagem_paradas').where({ id: paradaId }).del()
+        trx('solicitacoes_viagem_paradas')
+          .where({ id: p1 })
+          .update({ estado: 'PENDENTE', decidido_em: null, decidido_por: null, justificativa_decisao: null })
       );
-      relatorio.push('2. Limite de 8 paradas, pares de coordenadas e trigger de imutabilidade de parada decidida: OK');
+      await falha(() =>
+        trx('solicitacoes_viagem_paradas').where({ id: p1 }).del()
+      );
+      const paradaId = p1;
+      relatorio.push('2. Limite de 8 paradas, reordenacao DEFERRABLE, justificativa em NAO_REALIZADA e imutabilidade de parada decidida: OK');
 
       // Versao de roteiro + unicidade + rollback bloqueado com dados
       await trx('solicitacoes_viagem_roteiro_versoes').insert({

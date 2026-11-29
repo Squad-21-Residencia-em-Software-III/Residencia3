@@ -7,11 +7,10 @@ exports.up = async (knex) => {
 
   await knex.raw(`
     ALTER TABLE solicitacoes_viagem
-      ADD COLUMN IF NOT EXISTS retornar_origem boolean NOT NULL DEFAULT false,
-      ADD COLUMN IF NOT EXISTS versao_roteiro integer NOT NULL DEFAULT 1;
+      ADD COLUMN retornar_origem boolean NOT NULL DEFAULT false,
+      ADD COLUMN versao_roteiro integer NOT NULL DEFAULT 1;
 
     ALTER TABLE solicitacoes_viagem
-      DROP CONSTRAINT IF EXISTS chk_solicitacoes_viagem_versao_roteiro,
       ADD CONSTRAINT chk_solicitacoes_viagem_versao_roteiro CHECK (versao_roteiro >= 1);
 
     CREATE TABLE solicitacoes_viagem_paradas (
@@ -27,7 +26,7 @@ exports.up = async (knex) => {
       justificativa_decisao varchar(500) NULL,
       criado_em timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
       atualizado_em timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      CONSTRAINT uq_solicitacoes_viagem_paradas_ordem UNIQUE (solicitacao_id, ordem),
+      CONSTRAINT uq_solicitacoes_viagem_paradas_ordem UNIQUE (solicitacao_id, ordem) DEFERRABLE INITIALLY DEFERRED,
       CONSTRAINT chk_solicitacoes_viagem_paradas_ordem CHECK (ordem >= 1 AND ordem <= 8),
       CONSTRAINT chk_solicitacoes_viagem_paradas_endereco CHECK (length(btrim(endereco)) >= 1),
       CONSTRAINT chk_solicitacoes_viagem_paradas_coordenadas CHECK (
@@ -43,13 +42,12 @@ exports.up = async (knex) => {
       ),
       CONSTRAINT chk_solicitacoes_viagem_paradas_decisao CHECK (
         (estado = 'PENDENTE' AND decidido_em IS NULL AND decidido_por IS NULL AND justificativa_decisao IS NULL)
-        OR (estado IN ('REALIZADA', 'NAO_REALIZADA') AND decidido_em IS NOT NULL AND decidido_por IS NOT NULL)
+        OR (estado = 'REALIZADA' AND decidido_em IS NOT NULL AND decidido_por IS NOT NULL)
+        OR (estado = 'NAO_REALIZADA' AND decidido_em IS NOT NULL AND decidido_por IS NOT NULL
+          AND justificativa_decisao IS NOT NULL AND length(btrim(justificativa_decisao)) >= 1)
       ),
       CONSTRAINT chk_solicitacoes_viagem_paradas_datas CHECK (atualizado_em >= criado_em)
     );
-
-    CREATE INDEX idx_solicitacoes_viagem_paradas_sol_ordem
-      ON solicitacoes_viagem_paradas (solicitacao_id, ordem);
 
     CREATE FUNCTION proteger_parada_decidida_adm()
     RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
@@ -67,9 +65,15 @@ exports.up = async (knex) => {
         OR NEW.endereco IS DISTINCT FROM OLD.endereco
         OR NEW.latitude IS DISTINCT FROM OLD.latitude
         OR NEW.longitude IS DISTINCT FROM OLD.longitude
+        OR NEW.estado IS DISTINCT FROM OLD.estado
+        OR NEW.decidido_em IS DISTINCT FROM OLD.decidido_em
+        OR NEW.decidido_por IS DISTINCT FROM OLD.decidido_por
+        OR NEW.justificativa_decisao IS DISTINCT FROM OLD.justificativa_decisao
       ) THEN
-        RAISE EXCEPTION 'Parada decidida deve preservar posição e local registrados.' USING ERRCODE = '23514';
+        RAISE EXCEPTION 'Parada decidida deve preservar estado, decisão, posição e local registrados.' USING ERRCODE = '23514';
       END IF;
+
+      NEW.atualizado_em := CURRENT_TIMESTAMP;
       RETURN NEW;
     END $$;
 
@@ -97,6 +101,14 @@ exports.up = async (knex) => {
     CREATE INDEX idx_solicitacoes_viagem_roteiro_versoes_sol
       ON solicitacoes_viagem_roteiro_versoes (solicitacao_id, versao DESC);
   `);
+
+  const appUser = process.env.POSTGRES_APP_USER;
+  if (appUser && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(appUser)) {
+    const { rows: [role] } = await knex.raw('SELECT 1 FROM pg_roles WHERE rolname = ?', [appUser]);
+    if (role) {
+      await knex.raw('REVOKE UPDATE, DELETE ON TABLE ?? FROM ??', [VERSOES, appUser]);
+    }
+  }
 };
 
 exports.down = async (knex) => {

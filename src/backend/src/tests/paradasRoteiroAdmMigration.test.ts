@@ -28,8 +28,9 @@ describe('Migration de paradas e versões de roteiro administrativo (SCRUM-280)'
     await migration.up(knex);
 
     const ddl = sqls.join('\n');
-    expect(ddl).toContain('ADD COLUMN IF NOT EXISTS retornar_origem boolean NOT NULL DEFAULT false');
-    expect(ddl).toContain('ADD COLUMN IF NOT EXISTS versao_roteiro integer NOT NULL DEFAULT 1');
+    expect(ddl).toContain('ADD COLUMN retornar_origem boolean NOT NULL DEFAULT false');
+    expect(ddl).toContain('ADD COLUMN versao_roteiro integer NOT NULL DEFAULT 1');
+    expect(ddl).toContain('DEFERRABLE INITIALLY DEFERRED');
     expect(ddl).toContain('CREATE TABLE solicitacoes_viagem_paradas');
     expect(ddl).toContain('CHECK (ordem >= 1 AND ordem <= 8)');
     expect(ddl).toContain('trg_proteger_parada_decidida_adm');
