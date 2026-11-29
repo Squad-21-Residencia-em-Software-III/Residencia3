@@ -2,7 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AcompanharSolicitacaoPage from './AcompanharSolicitacaoPage'
-import { correcaoExternaApi, type ConsultaComAcoes } from '../../services/api/correcaoExternaApi'
+import { correcaoExternaApi } from '../../services/api/correcaoExternaApi'
+import type { ConsultaPublica } from '../../services/api/solicitacaoExternaApi'
 import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi'
 import { ApiError } from '../../services/api/http'
 
@@ -18,7 +19,7 @@ vi.mock('../../services/api/correcaoExternaApi', async (original) => ({
 }))
 
 const SEGREDO = 'segredo-so-de-teste'
-const emAnalise = (versao: number, podeCorrigir = true): ConsultaComAcoes => ({
+const emAnalise = (versao: number, podeCorrigir = true): ConsultaPublica => ({
   protocolo: 'DEMO-0002',
   estado: 'EM_ANALISE',
   mensagemPublica: '',

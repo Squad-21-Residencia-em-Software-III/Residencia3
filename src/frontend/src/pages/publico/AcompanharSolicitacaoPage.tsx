@@ -6,8 +6,8 @@ import type { BadgeTone } from '../../components/ui'
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { ApiError, CODIGO_CANCELADO } from '../../services/api/http'
 import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi'
-import type { EstadoPublico } from '../../services/api/solicitacaoExternaApi'
-import { correcaoExternaApi, mesmoProtocolo, type ConsultaComAcoes } from '../../services/api/correcaoExternaApi'
+import type { ConsultaPublica, EstadoPublico } from '../../services/api/solicitacaoExternaApi'
+import { correcaoExternaApi, mesmoProtocolo } from '../../services/api/correcaoExternaApi'
 import { recursoAtivo } from '../../config/recursosBackend'
 import { comPrazoAcompanhamento, esperaAposLimite, ESPERA_PADRAO_SEGUNDOS } from './requisicaoAcompanhamento'
 import { AcoesSolicitacaoExterna } from './AcoesSolicitacaoExterna'
@@ -87,7 +87,7 @@ export default function AcompanharSolicitacaoPage() {
   const [contexto, setContexto] = useState(0)
   const [gravando, setGravando] = useState(false)
   const [precisaRevalidar, setPrecisaRevalidar] = useState(false)
-  const [resultado, setResultado] = useState<ConsultaComAcoes | null>(null)
+  const [resultado, setResultado] = useState<ConsultaPublica | null>(null)
   // SCRUM-269: correção e pedido de cancelamento, só com as rotas da SCRUM-268 publicadas.
   const correcaoAtiva = recursoAtivo('correcaoExternaSvo')
   const [falha, setFalha] = useState<Falha | null>(null)

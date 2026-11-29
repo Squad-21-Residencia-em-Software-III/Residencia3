@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AcoesSolicitacaoExterna } from './AcoesSolicitacaoExterna'
-import { correcaoExternaApi, type AcoesPublicas, type ConsultaComAcoes } from '../../services/api/correcaoExternaApi'
+import { correcaoExternaApi } from '../../services/api/correcaoExternaApi'
+import type { AcoesPublicas, ConsultaPublica } from '../../services/api/solicitacaoExternaApi'
 import { ApiError } from '../../services/api/http'
 
 vi.mock('../../services/api/correcaoExternaApi', async (original) => {
@@ -53,7 +54,7 @@ describe('AcoesSolicitacaoExterna', () => {
   })
 
   it('envia só o que foi preenchido, com a versão, e avisa o sucesso', async () => {
-    const atualizada = consulta({ versao: 4 }) as ConsultaComAcoes
+    const atualizada = consulta({ versao: 4 }) as ConsultaPublica
     vi.mocked(correcaoExternaApi.corrigir).mockResolvedValue(atualizada)
     const { onAtualizada } = montar()
     await userEvent.click(screen.getByRole('button', { name: 'Corrigir dados' }))
@@ -79,7 +80,7 @@ describe('AcoesSolicitacaoExterna', () => {
   it('falha de rede: reenviar usa a mesma chave, sem duplicar', async () => {
     vi.mocked(correcaoExternaApi.corrigir)
       .mockRejectedValueOnce(new ApiError('Sem conexão', 0))
-      .mockResolvedValueOnce(consulta({ versao: 4 }) as ConsultaComAcoes)
+      .mockResolvedValueOnce(consulta({ versao: 4 }) as ConsultaPublica)
     montar()
     await userEvent.click(screen.getByRole('button', { name: 'Corrigir dados' }))
     await userEvent.type(screen.getByLabelText('E-mail novo'), 'novo@exemplo.com')
@@ -123,7 +124,7 @@ describe('AcoesSolicitacaoExterna', () => {
 
   it('pedir cancelamento exige motivo e ciência, e não diz que cancelou', async () => {
     vi.mocked(correcaoExternaApi.pedirCancelamento).mockResolvedValue(
-      consulta({ versao: 4, podePedirCancelamento: false, pedidoCancelamento: { estado: 'PENDENTE', solicitadoEm: null, respostaPublica: null } }) as ConsultaComAcoes,
+      consulta({ versao: 4, podePedirCancelamento: false, pedidoCancelamento: { estado: 'PENDENTE', solicitadoEm: null, respostaPublica: null } }) as ConsultaPublica,
     )
     montar()
     await userEvent.click(screen.getByRole('button', { name: 'Pedir cancelamento' }))

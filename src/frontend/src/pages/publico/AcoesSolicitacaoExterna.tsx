@@ -8,21 +8,20 @@ import {
   normalizarMotivo,
   correcaoExternaApi,
   limparCorrecao,
-  type AcoesPublicas,
-  type ConsultaComAcoes,
   type CorrecaoExterna,
 } from '../../services/api/correcaoExternaApi'
+import type { AcoesPublicas, ConsultaPublica } from '../../services/api/solicitacaoExternaApi'
 import { comPrazoAcompanhamento, esperaAposLimite } from './requisicaoAcompanhamento'
 
 interface Props {
-  consulta: ConsultaComAcoes & { acoes: AcoesPublicas }
+  consulta: ConsultaPublica & { acoes: AcoesPublicas }
   protocolo: string
   credencial: string
   online: boolean
   bloqueada: boolean
   onOcupar: (controle: AbortController) => boolean
   onLiberar: (controle: AbortController) => void
-  onAtualizada: (consulta: ConsultaComAcoes) => void
+  onAtualizada: (consulta: ConsultaPublica) => void
   onCredencialRecusada: () => void
   onRecarregar: (controle: AbortController) => Promise<boolean>
   onRestaurarFoco: () => void

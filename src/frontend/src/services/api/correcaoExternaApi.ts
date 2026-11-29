@@ -1,5 +1,5 @@
 import { ApiError, request } from './http'
-import { normalizarConsulta, type ConsultaPublica } from './solicitacaoExternaApi'
+import { normalizarConsulta, solicitacaoExternaApi } from './solicitacaoExternaApi'
 
 /**
  * Correção de contato e local e pedido de cancelamento no portal público (SCRUM-269).
@@ -13,22 +13,6 @@ import { normalizarConsulta, type ConsultaPublica } from './solicitacaoExternaAp
  * - Quem decide se pode corrigir ou cancelar é o servidor; a tela só esconde o que ele disse que não pode.
  */
 
-export type EstadoPedidoCancelamento = 'PENDENTE' | 'ACEITO' | 'NEGADO'
-
-export interface PedidoCancelamento {
-  estado: EstadoPedidoCancelamento
-  solicitadoEm: string | null
-  /** Resposta escrita para o público; nunca o motivo interno. */
-  respostaPublica: string | null
-}
-
-export interface AcoesPublicas {
-  versao: number
-  podeCorrigir: boolean
-  podePedirCancelamento: boolean
-  pedidoCancelamento: PedidoCancelamento | null
-}
-
 /** Campos que o público pode corrigir. Vazio ou ausente = não muda. */
 export interface CorrecaoExterna {
   telefone_solicitante?: string
@@ -40,57 +24,7 @@ export interface CorrecaoExterna {
   ponto_referencia?: string
 }
 
-export type ConsultaComAcoes = ConsultaPublica & { acoes?: AcoesPublicas }
-
-const ESTADOS_PEDIDO: EstadoPedidoCancelamento[] = ['PENDENTE', 'ACEITO', 'NEGADO']
 const inesperada = () => new ApiError('Resposta inesperada do servidor.', 502, [], 'RESPOSTA_PUBLICA_INVALIDA')
-
-const textoOuNulo = (valor: unknown): string | null => {
-  if (valor === undefined || valor === null) return null
-  if (typeof valor !== 'string') throw inesperada()
-  return valor.trim() === '' ? null : valor
-}
-
-/** Lê as ações da resposta. Sem nenhum dos campos novos, devolve `undefined` (back antigo). */
-export function normalizarAcoes(dados: unknown): AcoesPublicas | undefined {
-  if (typeof dados !== 'object' || dados === null) return undefined
-  const b = dados as Record<string, unknown>
-  if (!['versao', 'pode_corrigir', 'pode_pedir_cancelamento', 'pedido_cancelamento'].some((campo) => campo in b)) return undefined
-  if (typeof b.versao !== 'number' || !Number.isSafeInteger(b.versao) || b.versao < 1 ||
-      typeof b.pode_corrigir !== 'boolean' || typeof b.pode_pedir_cancelamento !== 'boolean' || !('pedido_cancelamento' in b)) {
-    throw inesperada()
-  }
-  let pedido: PedidoCancelamento | null = null
-  if (b.pedido_cancelamento !== null) {
-    if (typeof b.pedido_cancelamento !== 'object' || b.pedido_cancelamento === null || Array.isArray(b.pedido_cancelamento)) throw inesperada()
-    const p = b.pedido_cancelamento as Record<string, unknown>
-    const estado = ESTADOS_PEDIDO.find((e) => e === p.estado)
-    if (!estado || !('solicitado_em' in p) || !('resposta_publica' in p)) throw inesperada()
-    const solicitadoEm = textoOuNulo(p.solicitado_em)
-    if (solicitadoEm && !Number.isFinite(Date.parse(solicitadoEm))) throw inesperada()
-    pedido = { estado, solicitadoEm, respostaPublica: textoOuNulo(p.resposta_publica) }
-  }
-  return {
-    versao: b.versao as number,
-    podeCorrigir: b.pode_corrigir,
-    podePedirCancelamento: b.pode_pedir_cancelamento,
-    pedidoCancelamento: pedido,
-  }
-}
-
-export function normalizarConsultaComAcoes(dados: unknown): ConsultaComAcoes {
-  const consulta = normalizarConsulta(dados)
-  const acoes = normalizarAcoes(dados)
-  if (!acoes) return consulta
-  if ((acoes.podeCorrigir && consulta.estado !== 'EM_ANALISE') ||
-      (acoes.podePedirCancelamento && (
-        ['CANCELADA', 'CONCLUIDA', 'NAO_ACOLHIDA'].includes(consulta.estado) ||
-        acoes.pedidoCancelamento?.estado === 'PENDENTE' || acoes.pedidoCancelamento?.estado === 'ACEITO'
-      ))) throw inesperada()
-  if (acoes.pedidoCancelamento?.estado === 'ACEITO' && consulta.estado !== 'CANCELADA') throw inesperada()
-  if (acoes.pedidoCancelamento?.estado === 'PENDENTE' && consulta.estado === 'CANCELADA') throw inesperada()
-  return { ...consulta, acoes }
-}
 
 const CAMPOS_TEXTO = {
   telefone_solicitante: { min: 8, max: 30 },
@@ -169,7 +103,7 @@ async function enviar(
   if (!protocolo.trim() || !credencial || !Number.isSafeInteger(versao) || versao < 1 || !chaveIdempotencia) {
     throw new ApiError('Confira os dados da operação.', 400)
   }
-  const consulta = normalizarConsultaComAcoes(await request<unknown>('POST', '/solicitacoes-svo/externas/' + tipo, {
+  const consulta = normalizarConsulta(await request<unknown>('POST', '/solicitacoes-svo/externas/' + tipo, {
     body: { ...corpo, protocolo, credencial, versao },
     headers: { 'Idempotency-Key': chaveIdempotencia },
     publico: true,
@@ -182,12 +116,8 @@ async function enviar(
 
 export const correcaoExternaApi = {
   /** Mesma consulta da SCRUM-267, incluindo as ações quando presentes. */
-  consultar: async (protocolo: string, credencial: string, signal?: AbortSignal): Promise<ConsultaComAcoes> => {
-    const consulta = normalizarConsultaComAcoes(await request<unknown>('POST', '/solicitacoes-svo/externas/acompanhamento', {
-      body: { protocolo, credencial },
-      publico: true,
-      signal,
-    }))
+  consultar: async (protocolo: string, credencial: string, signal?: AbortSignal) => {
+    const consulta = await solicitacaoExternaApi.consultar(protocolo, credencial, signal, true)
     if (!mesmoProtocolo(protocolo, consulta.protocolo)) throw inesperada()
     return consulta
   },

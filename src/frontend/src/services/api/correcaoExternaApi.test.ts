@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { correcaoExternaApi, limparCorrecao, normalizarAcoes, normalizarConsultaComAcoes } from './correcaoExternaApi'
+import { correcaoExternaApi, limparCorrecao } from './correcaoExternaApi'
+import { normalizarConsulta } from './solicitacaoExternaApi'
 
 const BASE = { protocolo: 'SVO-20261127-ABCDEF123456', status: 'EM_ANALISE', mensagem_publica: null, atualizada_em: null }
 const ACOES = { versao: 3, pode_corrigir: true, pode_pedir_cancelamento: true, pedido_cancelamento: null }
@@ -12,18 +13,17 @@ describe('correcaoExternaApi', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('sem os campos novos (back antigo), não há ações', () => {
-    expect(normalizarAcoes(BASE)).toBeUndefined()
-    expect(normalizarConsultaComAcoes(BASE)).not.toHaveProperty('acoes')
+    expect(normalizarConsulta(BASE)).not.toHaveProperty('acoes')
   })
 
   it('lê versão, permissões e pedido de cancelamento', () => {
     expect(
-      normalizarAcoes({
+      normalizarConsulta({
         ...BASE,
         ...ACOES,
         pode_corrigir: false,
         pedido_cancelamento: { estado: 'NEGADO', solicitado_em: '2026-11-28T10:00:00-03:00', resposta_publica: 'O atendimento já saiu.' },
-      }),
+      }).acoes,
     ).toEqual({
       versao: 3,
       podeCorrigir: false,
@@ -33,13 +33,13 @@ describe('correcaoExternaApi', () => {
   })
 
   it('campos novos fora do contrato viram resposta inesperada', () => {
-    expect(() => normalizarAcoes({ ...BASE, ...ACOES, versao: '3' })).toThrow('Resposta inesperada')
-    expect(() => normalizarAcoes({ ...BASE, ...ACOES, pode_corrigir: 'sim' })).toThrow('Resposta inesperada')
-    expect(() => normalizarAcoes({ ...BASE, ...ACOES, pedido_cancelamento: { estado: 'CANCELADO' } })).toThrow('Resposta inesperada')
+    expect(() => normalizarConsulta({ ...BASE, ...ACOES, versao: '3' })).toThrow('Resposta inesperada')
+    expect(() => normalizarConsulta({ ...BASE, ...ACOES, pode_corrigir: 'sim' })).toThrow('Resposta inesperada')
+    expect(() => normalizarConsulta({ ...BASE, ...ACOES, pedido_cancelamento: { estado: 'CANCELADO' } })).toThrow('Resposta inesperada')
   })
 
   it('a consulta com ações não traz campos extras da API', () => {
-    const consulta = normalizarConsultaComAcoes({ ...BASE, ...ACOES, motorista: 'X', telefone_solicitante: '79999999999' })
+    const consulta = normalizarConsulta({ ...BASE, ...ACOES, motorista: 'X', telefone_solicitante: '79999999999' })
     expect(Object.keys(consulta).sort()).toEqual(['acoes', 'atualizadoEm', 'estado', 'expiraEm', 'mensagemPublica', 'protocolo'])
   })
 
