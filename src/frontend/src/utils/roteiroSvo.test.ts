@@ -31,9 +31,10 @@ describe('roteiroSvo', () => {
     expect(r.origem).not.toBe(r.destinoFinal);
   });
 
-  it('entrega sem destino informado começa vazia', () => {
+  it('entrega sem destino usa cópia da sede disponível', () => {
     const r = roteiroSvoInicial([{ ordemId: 5, localOcorrencia: local('X') }], SEDE);
-    expect(r.etapas[1]).toMatchObject({ tipo: 'ENTREGA', endereco: '', coordenadas: null });
+    expect(r.etapas[1]).toMatchObject({ tipo: 'ENTREGA', ...SEDE });
+    expect(r.etapas[1]?.coordenadas).not.toBe(r.destinoFinal.coordenadas);
   });
 
   it('permite compartilhar o deslocamento: duas coletas antes das entregas', () => {
@@ -78,6 +79,20 @@ describe('roteiroSvo', () => {
 
   it('lista os pontos do percurso com null onde falta coordenada', () => {
     const r = roteiroSvoInicial([{ ordemId: 5, localOcorrencia: local('X') }], SEDE);
+    r.etapas[1]!.coordenadas = null;
     expect(pontosDoRoteiroSvo(r)).toEqual([SEDE.coordenadas, local('X').coordenadas, null, SEDE.coordenadas]);
+  });
+
+  it('verifica o conjunto autorizado e a identidade das etapas', () => {
+    const r = duasOrdens();
+    const ordens = new Set([1, 2]);
+    expect(validarRoteiroSvo(r, ordens)).toEqual([]);
+    expect(validarRoteiroSvo({ ...r, etapas: [] }, ordens)).toHaveLength(3);
+    expect(validarRoteiroSvo(r, new Set([1, 3])).map((p) => p.mensagem)).toEqual(expect.arrayContaining([
+      'Há uma ordem fora do deslocamento.', 'A ordem #3 precisa de uma coleta e uma entrega.',
+    ]));
+    expect(validarRoteiroSvo({ ...r, etapas: [...r.etapas, r.etapas[0]!] }, ordens).map((p) => p.mensagem))
+      .toContain('As etapas precisam ter identificadores únicos.');
+    for (const indice of [-1, 4, 0.5, Number.NaN]) expect(moverEtapa(r, indice, 1)).toBe(r);
   });
 });

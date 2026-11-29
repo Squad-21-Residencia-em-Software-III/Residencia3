@@ -78,7 +78,7 @@ describe('BL27 — análise SVO', () => {
   it('expõe os dados da ocorrência e a ordem atual para análise', async () => {
     const resposta = await request(app).get('/api/solicitacoes-svo/7').set('Authorization', token);
     expect(resposta.status).toBe(200);
-    expect(resposta.body).toEqual({ ...solicitacao, ordem: null });
+    expect(resposta.body).toEqual({ ...solicitacao, ordem: null, analise_iniciada_em: null });
     vi.mocked(model.buscarPorId).mockResolvedValue(confirmada);
     vi.mocked(model.buscarOrdemAtiva).mockResolvedValue(ordem);
     const confirmadaResposta = await request(app).get('/api/solicitacoes-svo/7').set('Authorization', token);

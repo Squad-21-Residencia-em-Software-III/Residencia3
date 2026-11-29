@@ -9,6 +9,7 @@ import { recursoAtivo } from '../../config/recursosBackend';
 vi.mock('../../services/api/solicitacoesSvoApi', () => ({
   solicitacoesSvoApi: { criar: vi.fn() },
 }));
+vi.mock('../../services/api/mapasApi', () => ({ mapasApi: { buscar: vi.fn(async () => ({ resultados: [], degradado: false })) } }));
 vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: vi.fn(() => false) }));
 // Com a chave de mapas SVO, o seletor real busca endereços; aqui basta um campo de texto.
 vi.mock('../../components/mapas/SeletorLocalMapa', () => ({

@@ -1,3 +1,4 @@
+import { coordenadaMapaValida } from './geometriaRota';
 import type { CoordenadaMapa } from '../types/mapa';
 
 // Roteiro de um deslocamento SVO compartilhado (SCRUM-284). Cada ordem tem a coleta (local da ocorrência)
@@ -36,19 +37,22 @@ export interface OrdemParaRoteiro {
 const chaveEtapa = (tipo: TipoEtapaSvo, ordemId: number) => `${tipo.toLowerCase()}-${ordemId}`;
 
 /** Roteiro inicial: sai da sede, coleta e entrega de cada ordem na ordem recebida, volta à sede. */
-export function roteiroSvoInicial(ordens: OrdemParaRoteiro[], sede: LocalSvo): RoteiroSvo {
+export function roteiroSvoInicial(ordens: OrdemParaRoteiro[], sede: LocalSvo | null): RoteiroSvo {
+  const padrao = sede ?? { endereco: '', coordenadas: null };
+  const copiar = ({ endereco, coordenadas }: LocalSvo): LocalSvo =>
+    ({ endereco, coordenadas: coordenadas ? { ...coordenadas } : null });
   return {
-    origem: { ...sede },
+    origem: copiar(padrao),
     etapas: ordens.flatMap((o) => [
-      { ...o.localOcorrencia, chave: chaveEtapa('COLETA', o.ordemId), tipo: 'COLETA' as const, ordemId: o.ordemId },
+      { ...copiar(o.localOcorrencia), chave: chaveEtapa('COLETA', o.ordemId), tipo: 'COLETA' as const, ordemId: o.ordemId },
       {
-        ...(o.destino ?? { endereco: '', coordenadas: null }),
+        ...copiar(o.destino ?? padrao),
         chave: chaveEtapa('ENTREGA', o.ordemId),
         tipo: 'ENTREGA' as const,
         ordemId: o.ordemId,
       },
     ]),
-    destinoFinal: { ...sede },
+    destinoFinal: copiar(padrao),
   };
 }
 
@@ -74,9 +78,12 @@ export function moverEtapa(
 ): RoteiroSvo {
   const alvo = indice + direcao;
   const { etapas } = roteiro;
-  if (alvo < 0 || alvo >= etapas.length) return roteiro;
+  if (!Number.isInteger(indice) || (direcao !== -1 && direcao !== 1)) return roteiro;
+  const etapa = etapas[indice];
+  const vizinha = etapas[alvo];
+  if (!etapa || !vizinha) return roteiro;
   const fixa = (e: EtapaSvo) => e.id !== undefined && realizadas.has(e.id);
-  if (fixa(etapas[indice]!) || fixa(etapas[alvo]!)) return roteiro;
+  if (fixa(etapa) || fixa(vizinha)) return roteiro;
   const novas = [...etapas];
   [novas[indice], novas[alvo]] = [novas[alvo]!, novas[indice]!];
   if (!sequenciaValida(novas)) return roteiro;
@@ -89,12 +96,15 @@ export const rotuloEtapa = (etapa: Pick<EtapaSvo, 'tipo' | 'ordemId'>) =>
   `${etapa.tipo === 'COLETA' ? 'Coleta' : 'Entrega'} da ordem #${etapa.ordemId}`;
 
 /** Avisos antes de enviar. O servidor continua decidindo. */
-export function validarRoteiroSvo(roteiro: RoteiroSvo): ProblemaRoteiroSvo[] {
+export function validarRoteiroSvo(roteiro: RoteiroSvo, ordensEsperadas?: ReadonlySet<number>): ProblemaRoteiroSvo[] {
   const problemas: ProblemaRoteiroSvo[] = [];
   const conferir = (local: LocalSvo, campo: string, nome: string) => {
     const texto = local.endereco.trim();
     if (!texto) problemas.push({ campo, mensagem: `Informe o endereço ${nome}.` });
     else if (texto.length > 255) problemas.push({ campo, mensagem: `O endereço ${nome} passa de 255 caracteres.` });
+    if (local.coordenadas !== null && !coordenadaMapaValida(local.coordenadas)) {
+      problemas.push({ campo, mensagem: 'Informe um par de coordenadas válido ou deixe-o vazio.' });
+    }
   };
   conferir(roteiro.origem, 'origem', 'de origem');
   roteiro.etapas.forEach((e) => conferir(e, e.chave, `da ${rotuloEtapa(e).toLowerCase()}`));
@@ -103,7 +113,25 @@ export function validarRoteiroSvo(roteiro: RoteiroSvo): ProblemaRoteiroSvo[] {
   const contagem = new Map<string, number>();
   roteiro.etapas.forEach((e) => contagem.set(chaveEtapa(e.tipo, e.ordemId), (contagem.get(chaveEtapa(e.tipo, e.ordemId)) ?? 0) + 1));
   const ordens = new Set(roteiro.etapas.map((e) => e.ordemId));
-  for (const ordemId of ordens) {
+  if (ordens.size === 0) problemas.push({ campo: 'etapas', mensagem: 'Inclua pelo menos uma ordem.' });
+  const chaves = new Set<string>();
+  const ids = new Set<number>();
+  for (const { chave, id, ordemId } of roteiro.etapas) {
+    if (!chave.trim() || chaves.has(chave) || (id !== undefined && ids.has(id))) {
+      problemas.push({ campo: 'etapas', mensagem: 'As etapas precisam ter identificadores únicos.' });
+    }
+    chaves.add(chave);
+    if (id !== undefined) ids.add(id);
+    if (!Number.isSafeInteger(ordemId) || ordemId < 1) {
+      problemas.push({ campo: 'etapas', mensagem: 'Há uma etapa com identificador de ordem inválido.' });
+    }
+  }
+  if (ordensEsperadas) {
+    for (const ordem of ordens) {
+      if (!ordensEsperadas.has(ordem)) problemas.push({ campo: 'etapas', mensagem: 'Há uma ordem fora do deslocamento.' });
+    }
+  }
+  for (const ordemId of ordensEsperadas ? new Set([...ordensEsperadas, ...ordens]) : ordens) {
     if (contagem.get(chaveEtapa('COLETA', ordemId)) !== 1 || contagem.get(chaveEtapa('ENTREGA', ordemId)) !== 1) {
       problemas.push({ campo: 'etapas', mensagem: `A ordem #${ordemId} precisa de uma coleta e uma entrega.` });
     }

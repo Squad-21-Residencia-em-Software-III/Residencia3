@@ -1,12 +1,18 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Alert, Button, Input, Modal, Textarea } from '../../components/ui';
+import { Alert, Button, Input, Modal, ModalFooter, Textarea } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
 import { solicitacoesSvoApi } from '../../services/api/solicitacoesSvoApi';
 import { mensagemDeErro } from '../../services/api/http';
-import { createPortal } from 'react-dom';
 import { SeletorLocalMapa } from '../../components/mapas/SeletorLocalMapa';
-import { roteiroSvoDisponivel } from '../../components/roteiro/EditorRoteiroSvo';
+import { recursoAtivo } from '../../config/recursosBackend';
+import { mapasApi } from '../../services/api/mapasApi';
+import { formatarEnderecoMapa } from '../../utils/localizacaoMapa';
+import type { LocalSvo } from '../../utils/roteiroSvo';
+
+const LOCAL_VAZIO: LocalSvo = { endereco: '', coordenadas: null };
+const LIMITE_LOCAL = 255;
+
 
 export function ModalNovaSolicitacaoSvo({
   onClose,
@@ -17,30 +23,47 @@ export function ModalNovaSolicitacaoSvo({
 }) {
   const { usuario } = useAuth();
   const [solicitante, setSolicitante] = useState('');
-  const [local, setLocal] = useState('');
-  const [destino, setDestino] = useState('');
+  const [local, setLocal] = useState<LocalSvo>(LOCAL_VAZIO);
+  const [destino, setDestino] = useState<LocalSvo>(LOCAL_VAZIO);
   const [saida, setSaida] = useState('');
   const [retorno, setRetorno] = useState('');
   const [finalidade, setFinalidade] = useState('');
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const trava = useRef(false);
-  // SCRUM-284: com a chave de mapas SVO, os dois locais usam o seletor com mapa. O envio continua em texto
-  // até a SCRUM-283 receber as coordenadas e o destino estruturado.
-  const comMapa = roteiroSvoDisponivel();
+  const comMapa = recursoAtivo('mapasSvo');
+
+  useEffect(() => {
+    if (!comMapa) return;
+    const controle = new AbortController();
+    void mapasApi.buscar({ operacao: 'SVO', unidade: 'SVO', signal: controle.signal })
+      .then(({ resultados }) => {
+        const sede = resultados.find((resultado) => resultado.fonte === 'unidade');
+        if (controle.signal.aborted || !sede) return;
+        const endereco = formatarEnderecoMapa(sede);
+        if (!endereco || endereco.length > LIMITE_LOCAL) return;
+        setDestino((atual) => atual === LOCAL_VAZIO ? { endereco, coordenadas: sede.coordenadas } : atual);
+      })
+      .catch(() => { /* O preenchimento manual continua disponível. */ });
+    return () => controle.abort();
+  }, [comMapa]);
 
   async function enviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (trava.current) return;
-    if (!solicitante.trim() || !local.trim() || !destino.trim() || !saida || !finalidade.trim()) {
+    if (!solicitante.trim() || !local.endereco.trim() || !destino.endereco.trim() || !saida || !finalidade.trim()) {
       setErro('Preencha os campos obrigatórios da solicitação.');
+      return;
+    }
+    if (local.endereco.length > LIMITE_LOCAL || destino.endereco.length > LIMITE_LOCAL) {
+      setErro('Os endereços devem ter até 255 caracteres.');
       return;
     }
     if (retorno && retorno <= saida) {
       setErro('O horário de retorno previsto deve ser posterior à saída.');
       return;
     }
-    const detalhes = `${solicitante.trim()}\nDestino: ${destino.trim()}\nSaída desejada: ${saida}\n${retorno ? `Retorno previsto: ${retorno}\n` : ''}Finalidade: ${finalidade.trim()}`;
+    const detalhes = `${solicitante.trim()}\nDestino: ${destino.endereco.trim()}\nSaída desejada: ${saida}\n${retorno ? `Retorno previsto: ${retorno}\n` : ''}Finalidade: ${finalidade.trim()}`;
     if (detalhes.length > 2000) {
       setErro('Os dados da solicitação excedem o limite permitido.');
       return;
@@ -51,7 +74,7 @@ export function ModalNovaSolicitacaoSvo({
     try {
       const criada = await solicitacoesSvoApi.criar({
         dados_solicitante: detalhes,
-        local_ocorrencia: local.trim(),
+        local_ocorrencia: local.endereco.trim(),
       });
       onCriada(criada.id);
     } catch (error) {
@@ -61,8 +84,8 @@ export function ModalNovaSolicitacaoSvo({
     }
   }
 
-  return createPortal(
-    <Modal title="Nova solicitação SVO" maxWidth="560px" onClose={enviando ? () => {} : onClose} hideFooter>
+  return (
+    <Modal title="Nova solicitação SVO" maxWidth="560px" onClose={onClose} bloquearFechamento={enviando}>
       <form onSubmit={enviar} className="grid gap-4">
         {erro && <Alert tone="danger">{erro}</Alert>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -85,8 +108,11 @@ export function ModalNovaSolicitacaoSvo({
             <SeletorLocalMapa
               id="local-ocorrencia-svo"
               label="Local de origem da ocorrência"
-              valor={local}
-              onChange={(valor) => setLocal(valor)}
+              valor={local.endereco}
+              coordenadas={local.coordenadas}
+              onChange={(endereco, coordenadas) => setLocal({ endereco, coordenadas })}
+              maxLength={LIMITE_LOCAL}
+              erro={local.endereco.length > LIMITE_LOCAL ? 'O endereço deve ter até 255 caracteres.' : undefined}
               operacao="SVO"
               exibicaoMapa="expansivel"
               obrigatorio
@@ -95,28 +121,32 @@ export function ModalNovaSolicitacaoSvo({
             <SeletorLocalMapa
               id="destino-svo"
               label="Local de destino"
-              valor={destino}
-              onChange={(valor) => setDestino(valor)}
+              valor={destino.endereco}
+              coordenadas={destino.coordenadas}
+              onChange={(endereco, coordenadas) => setDestino({ endereco, coordenadas })}
+              maxLength={LIMITE_LOCAL}
+              erro={destino.endereco.length > LIMITE_LOCAL ? 'O endereço deve ter até 255 caracteres.' : undefined}
               operacao="SVO"
               exibicaoMapa="expansivel"
               obrigatorio
               desabilitado={enviando}
             />
+            <p className="text-xs text-text-muted">O registro salva os endereços em texto. As coordenadas ficam disponíveis durante o preenchimento.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             id="local-ocorrencia-svo"
             label="Local de origem da ocorrência *"
-            value={local}
-            onChange={(e) => setLocal(e.target.value)}
+            value={local.endereco}
+            onChange={(e) => setLocal({ endereco: e.target.value, coordenadas: null })}
             required
             maxLength={255}
             placeholder="Informe o local de origem da ocorrência"
             className="text-ellipsis"
             disabled={enviando}
           />
-          <Input label="Local de Destino *" placeholder="Informe o destino da ocorrência" className="text-ellipsis" value={destino} onChange={(e) => setDestino(e.target.value)} required maxLength={255} disabled={enviando} />
+          <Input label="Local de Destino *" placeholder="Informe o destino da ocorrência" className="text-ellipsis" value={destino.endereco} onChange={(e) => setDestino({ endereco: e.target.value, coordenadas: null })} required maxLength={255} disabled={enviando} />
           </div>
         )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -124,15 +154,15 @@ export function ModalNovaSolicitacaoSvo({
           <Input type="datetime-local" label="Retorno Previsto (Opcional)" value={retorno} onChange={(e) => setRetorno(e.target.value)} disabled={enviando} />
         </div>
         <Textarea label="Finalidade Institucional *" placeholder="Descreva a finalidade da viagem" value={finalidade} onChange={(e) => setFinalidade(e.target.value)} required rows={3} maxLength={1500} disabled={enviando} />
-        <div className="mt-2 flex justify-end gap-2 border-t border-slate-100 pt-3">
+        <ModalFooter>
           <Button type="button" variant="ghost" onClick={onClose} disabled={enviando}>
             Cancelar
           </Button>
           <Button type="submit" disabled={enviando}>
             {enviando ? 'Enviando...' : 'Registrar solicitação'}
           </Button>
-        </div>
+        </ModalFooter>
       </form>
-    </Modal>, document.body
+    </Modal>
   );
 }

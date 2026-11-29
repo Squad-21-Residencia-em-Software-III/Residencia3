@@ -3,16 +3,21 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EditorRoteiroSvo } from './EditorRoteiroSvo';
 import { ATRASO_PREVIA_MS } from '../../hooks/usePreviaRota';
+import { recursoAtivo } from '../../config/recursosBackend';
 import { mapasApi } from '../../services/api/mapasApi';
 import { roteiroSvoInicial, type RoteiroSvo } from '../../utils/roteiroSvo';
 
+vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: vi.fn(() => true) }));
+vi.mock('../mapas/VisualizadorRotaMapa', () => ({ VisualizadorRotaMapa: () => null }));
 vi.mock('../../services/api/mapasApi', () => ({ mapasApi: { calcularRota: vi.fn() } }));
+const callbacks = new Map<string, (v: string, c: typeof C | null) => void>();
 vi.mock('../mapas/SeletorLocalMapa', () => ({
   SeletorLocalMapa: ({ label, valor, onChange, desabilitado, erro }: {
     label: string; valor: string; desabilitado?: boolean; erro?: string;
     onChange: (v: string, c: { latitude: number; longitude: number } | null) => void;
-  }) => (
-    <label>
+  }) => {
+    callbacks.set(label, onChange);
+    return <label>
       {label}
       <input
         value={valor}
@@ -20,8 +25,8 @@ vi.mock('../mapas/SeletorLocalMapa', () => ({
         onChange={(e) => onChange(e.target.value, e.target.value ? { latitude: -10.9, longitude: -37 } : null)}
       />
       {erro && <span>{erro}</span>}
-    </label>
-  ),
+    </label>;
+  },
 }));
 
 const C = { latitude: -10.9, longitude: -37 };
@@ -41,7 +46,7 @@ function Montar({ roteiro, ...props }: { roteiro: RoteiroSvo } & Partial<Paramet
   const [valor, setValor] = useState(roteiro);
   return (
     <>
-      <EditorRoteiroSvo roteiro={valor} onChange={setValor} {...props} />
+      <EditorRoteiroSvo chaveRegistro="r1" roteiro={valor} onChange={setValor} {...props} />
       <div data-testid="seq">{valor.etapas.map((e) => `${e.tipo[0]}${e.ordemId}`).join(' ')}</div>
     </>
   );
@@ -52,6 +57,8 @@ const previa = () => screen.getByTestId('previa-roteiro-svo').textContent;
 
 describe('EditorRoteiroSvo', () => {
   beforeEach(() => {
+    callbacks.clear();
+    vi.mocked(recursoAtivo).mockReturnValue(true);
     vi.useFakeTimers();
     vi.mocked(mapasApi.calcularRota).mockReset();
   });
@@ -76,7 +83,7 @@ describe('EditorRoteiroSvo', () => {
     render(<Montar roteiro={inicial()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Subir coleta da ordem #2' }));
     expect(seq()).toBe('C1 C2 E1 E2');
-    expect(screen.getByRole('status')).toHaveTextContent('Coleta da ordem #2 movida para a posição 2 de 4.');
+    expect(screen.getByText('Coleta da ordem #2 movida para a posição 2 de 4.')).toBeInTheDocument();
     // Ainda pode subir (passar à frente da coleta #1), então o foco continua em "Subir".
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Subir coleta da ordem #2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Subir coleta da ordem #2' }));
@@ -97,6 +104,7 @@ describe('EditorRoteiroSvo', () => {
     const r = inicial();
     render(
       <EditorRoteiroSvo
+        chaveRegistro="r1"
         roteiro={r}
         onChange={() => {}}
         problemas={[
@@ -127,5 +135,38 @@ describe('EditorRoteiroSvo', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(ATRASO_PREVIA_MS); });
     expect(mapasApi.calcularRota).not.toHaveBeenCalled();
     expect(previa()).toMatch(/Escolha todos os locais/);
+  });
+
+  it('mantém os endereços corretos após reordenar com consultas em andamento', () => {
+    render(<Montar roteiro={inicial()} />);
+    const coleta = callbacks.get('3. Coleta da ordem #2')!;
+    const entrega = callbacks.get('2. Entrega da ordem #1')!;
+    fireEvent.click(screen.getByRole('button', { name: 'Subir coleta da ordem #2' }));
+    act(() => {
+      entrega('Entrega alterada', C);
+      coleta('Coleta alterada', C);
+    });
+    expect(screen.getByLabelText('2. Coleta da ordem #2')).toHaveValue('Coleta alterada');
+    expect(screen.getByLabelText('3. Entrega da ordem #1')).toHaveValue('Entrega alterada');
+  });
+
+  it('invalida seleções e cancela a prévia ao trocar de revisão e revogar edição', async () => {
+    vi.mocked(mapasApi.calcularRota).mockImplementation(() => new Promise(() => {}));
+    const roteiro = inicial();
+    const onChange = vi.fn();
+    const view = render(<EditorRoteiroSvo chaveRegistro="a" roteiro={roteiro} onChange={onChange} />);
+    const antiga = callbacks.get('1. Coleta da ordem #1')!;
+    await act(async () => { await vi.advanceTimersByTimeAsync(ATRASO_PREVIA_MS); });
+    const signal = vi.mocked(mapasApi.calcularRota).mock.calls[0]![0].signal;
+    view.rerender(<EditorRoteiroSvo chaveRegistro="b" roteiro={roteiro} onChange={onChange} desabilitado />);
+    expect(signal?.aborted).toBe(true);
+    view.rerender(<EditorRoteiroSvo chaveRegistro="a" roteiro={roteiro} onChange={onChange} />);
+    act(() => antiga('Resposta antiga', C));
+    expect(onChange).not.toHaveBeenCalled();
+    vi.mocked(recursoAtivo).mockReturnValue(false);
+    view.rerender(<EditorRoteiroSvo chaveRegistro="a" roteiro={roteiro} onChange={onChange} />);
+    expect(previa()).toMatch(/desativada/);
+    await act(async () => { await vi.advanceTimersByTimeAsync(ATRASO_PREVIA_MS); });
+    expect(mapasApi.calcularRota).toHaveBeenCalledTimes(1);
   });
 });

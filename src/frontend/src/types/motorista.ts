@@ -6,13 +6,47 @@ export type TipoMotorista = 'FROTA' | 'SVO';
 // Status controlado pelo backend (viagemService): DESIGNADO ao criar viagem, EM_VIAGEM ao iniciar.
 export type StatusMotorista = 'DISPONIVEL' | 'DESIGNADO' | 'EM_VIAGEM' | 'AFASTADO' | 'INATIVO';
 
-export interface Motorista {
+/** Campos comuns à lista e ao próprio perfil, sem a CNH. */
+export interface MotoristaBase {
   id: number;
   usuario_id: number;
   nome: string; // vem de usuarios.nome (join)
-  numero_cnh: string; // varchar(20), único
   categoria_cnh: string; // varchar(5)
   validade_cnh: string; // date (AAAA-MM-DD)
   tipo_motorista: TipoMotorista; // varchar(20)
   status: StatusMotorista; // padrão no banco: DISPONIVEL
 }
+
+/** Item de `GET /motoristas`: a CNH vem só com os 4 dígitos finais (SCRUM-308). */
+export interface Motorista extends MotoristaBase {
+  cnh_final: string;
+}
+
+/** Identificação usada pelo condutor no abastecimento. */
+export type MotoristaIdentificacao = Pick<MotoristaBase, 'id' | 'nome'>;
+
+export interface MotoristaGravado extends MotoristaBase {
+  cnh_vencida: boolean;
+}
+
+/** GET /motoristas/:id, disponível no formulário autorizado. */
+export interface MotoristaDetalhe extends MotoristaGravado {
+  numero_cnh: string;
+  versao_cnh: string;
+}
+
+/** `GET /motoristas/usuarios-elegiveis`: usuários motoristas ainda sem registro. */
+export interface UsuarioElegivel {
+  id: number;
+  nome: string;
+  perfil: 'MOTORISTA_FROTA' | 'MOTORISTA_SVO';
+}
+
+export interface CriarMotoristaInput {
+  usuario_id: number;
+  numero_cnh: string;
+  categoria_cnh: string;
+  validade_cnh: string;
+}
+
+export type AtualizarMotoristaInput = Partial<Omit<CriarMotoristaInput, 'usuario_id'>>;

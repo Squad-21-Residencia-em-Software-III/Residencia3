@@ -28,6 +28,7 @@ export const CABECALHOS_CORS = [
   'Idempotency-Key',
   'X-Prova-Tentativa',
   'X-Credencial-Acompanhamento',
+  'X-Versao-CNH',
 ];
 
 // Apenas as origens de CORS_ORIGIN (por ambiente), nunca "*", pois as rotas de sessão usam cookie

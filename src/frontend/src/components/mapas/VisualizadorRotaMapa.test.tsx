@@ -1,0 +1,530 @@
+import { Modal } from '../ui/Modal';
+import { useState } from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { VisualizadorRotaMapa } from './VisualizadorRotaMapa';
+import type { HistoricoGeograficoMapa, PontoRotaMapa, RotaPlanejadaMapa } from '../../types/mapa';
+import * as suporteWebgl from '../../utils/suporteWebgl';
+
+function codificarValorPolyline5(valor: number): string {
+  let v = valor < 0 ? ~(valor << 1) : valor << 1;
+  let saida = '';
+  while (v >= 0x20) {
+    saida += String.fromCharCode((0x20 | (v & 0x1f)) + 63);
+    v >>= 5;
+  }
+  saida += String.fromCharCode(v + 63);
+  return saida;
+}
+
+function codificarPolyline5(pontos: { latitude: number; longitude: number }[]): string {
+  let anteriorLat = 0;
+  let anteriorLon = 0;
+  let encoded = '';
+  for (const ponto of pontos) {
+    const lat = Math.round(ponto.latitude * 1e5);
+    const lon = Math.round(ponto.longitude * 1e5);
+    encoded += codificarValorPolyline5(lat - anteriorLat);
+    encoded += codificarValorPolyline5(lon - anteriorLon);
+    anteriorLat = lat;
+    anteriorLon = lon;
+  }
+  return encoded;
+}
+
+// Fixture sintética (dados fictícios em Aracaju/SE)
+const PONTOS_FIXTURE: PontoRotaMapa[] = [
+  {
+    id: 'orig',
+    tipo: 'ORIGEM',
+    rotulo: 'HEMOSE — Origem Sintética',
+    endereco: 'Av. Tancredo Neves, Aracaju - SE',
+    coordenadas: { latitude: -10.9472, longitude: -37.0731 },
+  },
+  {
+    id: 'p1',
+    tipo: 'PARADA',
+    ordem: 1,
+    rotulo: 'Parada 1 — Unidade Sintética A',
+    endereco: 'Rua Capucho, 100',
+    coordenadas: { latitude: -10.931, longitude: -37.065 },
+  },
+  {
+    id: 'p2',
+    tipo: 'PARADA',
+    ordem: 2,
+    rotulo: 'Parada 2 — Unidade Sintética B',
+    endereco: 'Av. Augusto Franco, 500',
+    coordenadas: { latitude: -10.922, longitude: -37.058 },
+  },
+  {
+    id: 'dest',
+    tipo: 'DESTINO',
+    rotulo: 'LACEN — Destino Sintético',
+    endereco: 'Av. Beira Mar, Aracaju - SE',
+    coordenadas: { latitude: -10.9167, longitude: -37.0512 },
+  },
+];
+
+const POLYLINE_VALIDA = codificarPolyline5([
+  { latitude: -10.9472, longitude: -37.0731 },
+  { latitude: -10.931, longitude: -37.065 },
+  { latitude: -10.922, longitude: -37.058 },
+  { latitude: -10.9167, longitude: -37.0512 },
+]);
+
+const ROTA_PLANEJADA_OSRM: RotaPlanejadaMapa = {
+  geometria: POLYLINE_VALIDA,
+  formatoGeometria: 'polyline5',
+  distanciaMetros: 14800,
+  metodo: 'OSRM',
+  aproximada: false,
+};
+
+const HISTORICO_FIXTURE: HistoricoGeograficoMapa = {
+  checkpoints: [
+    {
+      id: 'cp-1',
+      rotulo: 'Saída',
+      horario: '2026-11-28T08:05:00-03:00',
+      coordenadas: { latitude: -10.9472, longitude: -37.0731 },
+      precisaoMetros: 18,
+      tipo: 'SAIDA',
+    },
+    {
+      id: 'cp-2',
+      rotulo: 'Retomada do sinal',
+      horario: '2026-11-28T08:41:00-03:00',
+      coordenadas: { latitude: -10.922, longitude: -37.058 },
+      precisaoMetros: 220,
+      tipo: 'INTERMEDIARIO',
+    },
+    {
+      id: 'cp-3',
+      rotulo: 'Chegada',
+      horario: '2026-11-28T08:58:00-03:00',
+      coordenadas: { latitude: -10.9167, longitude: -37.0512 },
+      precisaoMetros: 12,
+      tipo: 'CHEGADA',
+    },
+  ],
+  trechos: [
+    {
+      id: 'obs-1',
+      tipo: 'OBSERVADO',
+      pontos: [
+        { latitude: -10.9472, longitude: -37.0731 },
+        { latitude: -10.935, longitude: -37.068 },
+      ],
+    },
+    {
+      id: 'est-1',
+      tipo: 'ESTIMADO',
+      pontos: [
+        { latitude: -10.922, longitude: -37.058 },
+        { latitude: -10.919, longitude: -37.054 },
+      ],
+    },
+    {
+      id: 'obs-2',
+      tipo: 'OBSERVADO',
+      pontos: [
+        { latitude: -10.919, longitude: -37.054 },
+        { latitude: -10.9167, longitude: -37.0512 },
+      ],
+    },
+  ],
+  lacunas: [
+    {
+      id: 'lac-1',
+      inicioEm: '08:22',
+      fimEm: '08:41',
+    },
+  ],
+};
+
+const fetchSpy = vi.fn();
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubGlobal('fetch', fetchSpy);
+  vi.spyOn(suporteWebgl, 'verificarSuporteWebgl').mockReturnValue(true);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('VisualizadorRotaMapa', () => {
+  it('renderiza polyline5, pins FSPH numerados, legenda e não chama OSRM/fetch', async () => {
+    render(
+      <VisualizadorRotaMapa
+        titulo="Rota planejada"
+        pontos={PONTOS_FIXTURE}
+        rotaPlanejada={ROTA_PLANEJADA_OSRM}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+
+    await waitFor(() => {
+      const sourcePlanejada = document.querySelector('[data-source-id="rota-planejada"]');
+      expect(sourcePlanejada).toBeInTheDocument();
+      expect(sourcePlanejada).toHaveAttribute('data-features-count', '1');
+    });
+
+    // 4 pins FSPH oficiais (Origem, Parada 1, Parada 2, Destino)
+    const pinsFsph = screen.getAllByRole('img', { name: /Sintétic/i });
+    expect(pinsFsph).toHaveLength(4);
+    expect(pinsFsph[0]).toHaveAttribute('src', '/assets/FSPH_PIN.png');
+
+    expect(screen.getByText('14,8 km')).toBeInTheDocument();
+    expect(screen.getByText(/Método: OSRM/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Legenda do mapa')).toHaveTextContent('Rota planejada (OSRM)');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Clicar no pin FSPH abre o balão de identificação, move foco e Escape fecha sem propagar para um modal pai
+    const listenerModalPai = vi.fn();
+    document.addEventListener('keydown', listenerModalPai);
+    const botaoPin = screen.getByRole('button', { name: /Ver detalhes de Parada 1/i });
+    fireEvent.click(botaoPin);
+    const dialogoPin = screen.getByRole('dialog', { name: /Detalhes do ponto Parada 1/i });
+    expect(dialogoPin).toHaveTextContent('Rua Capucho, 100');
+    expect(dialogoPin).toHaveFocus();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(
+      screen.queryByRole('dialog', { name: /Detalhes do ponto Parada 1/i }),
+    ).not.toBeInTheDocument();
+    expect(listenerModalPai).not.toHaveBeenCalled();
+    expect(botaoPin).toHaveFocus();
+    document.removeEventListener('keydown', listenerModalPai);
+  });
+
+  it('no modo expansivel inicia recolhido com resumo e abre o mapa sob demanda', async () => {
+    render(
+      <VisualizadorRotaMapa
+        titulo="Rota da solicitação"
+        pontos={PONTOS_FIXTURE}
+        rotaPlanejada={ROTA_PLANEJADA_OSRM}
+        exibicaoMapa="expansivel"
+      />,
+    );
+
+    expect(screen.queryByTestId('mock-maplibre')).not.toBeInTheDocument();
+    const botaoAbrir = screen.getByRole('button', { name: /Ver mapa da rota/i });
+    expect(botaoAbrir).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(botaoAbrir);
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Ocultar mapa/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('mock-maplibre')).not.toBeInTheDocument();
+    });
+  });
+
+  it('usa linha tracejada de ligação aproximada quando não há polyline5', async () => {
+    render(
+      <VisualizadorRotaMapa
+        pontos={[PONTOS_FIXTURE[0]!, PONTOS_FIXTURE[3]!]}
+        rotaPlanejada={{ distanciaMetros: 8300, metodo: 'HAVERSINE_APROXIMADO', aproximada: true }}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    await waitFor(() => {
+      const layerAproximada = document.querySelector('[data-layer-id="rota-aproximada-linha"]');
+      expect(layerAproximada).toBeInTheDocument();
+      expect(layerAproximada).toHaveAttribute('data-dasharray', '4,3');
+    });
+
+    expect(document.querySelector('[data-source-id="rota-planejada"]')).not.toBeInTheDocument();
+    expect(screen.getByText(/Traçado rodoviário indisponível/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Legenda do mapa')).toHaveTextContent('Ligação aproximada');
+  });
+
+  it('descarta polyline5 inválida sem quebrar e faz fallback para ligação aproximada', async () => {
+    render(
+      <VisualizadorRotaMapa
+        pontos={[PONTOS_FIXTURE[0]!, PONTOS_FIXTURE[3]!]}
+        rotaPlanejada={{ geometria: '!!!corrompida!!!', formatoGeometria: 'polyline5' }}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    expect(screen.getByText(/geometria salva da rota está inválida/i)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(document.querySelector('[data-source-id="rota-aproximada"]')).toBeInTheDocument();
+    });
+  });
+
+  it('trata 1 ponto centralizado e 0 pontos ocultando o mapa com resumo textual', async () => {
+    const { rerender } = render(<VisualizadorRotaMapa pontos={[PONTOS_FIXTURE[0]!]} />);
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByTestId('mock-maplibre-marker')).toHaveLength(1);
+    });
+    expect(document.querySelector('[data-source-id="rota-aproximada"]')).not.toBeInTheDocument();
+
+    rerender(
+      <VisualizadorRotaMapa
+        pontos={[
+          {
+            tipo: 'ORIGEM',
+            rotulo: 'Sede sem coord',
+            endereco: 'Rua Manual, 10',
+            coordenadas: null,
+          },
+          {
+            tipo: 'DESTINO',
+            rotulo: 'Destino sem coord',
+            endereco: 'Av. Manual, 20',
+            coordenadas: null,
+          },
+        ]}
+      />,
+    );
+
+    expect(screen.queryByTestId('mock-maplibre')).not.toBeInTheDocument();
+    expect(screen.getByText(/Nenhum ponto possui coordenadas cadastradas/i)).toBeInTheDocument();
+    expect(screen.getByText('Sede sem coord')).toBeInTheDocument();
+    expect(screen.getByText('Destino sem coord')).toBeInTheDocument();
+  });
+
+  it('renderiza histórico completo com observados, estimados, círculo >150m, lacunas sem linha, odômetro neutro e zero OSRM', async () => {
+    render(
+      <VisualizadorRotaMapa
+        titulo="Histórico da viagem #418"
+        pontos={[PONTOS_FIXTURE[0]!, PONTOS_FIXTURE[3]!]}
+        rotaPlanejada={ROTA_PLANEJADA_OSRM}
+        historico={HISTORICO_FIXTURE}
+        odometro={{ kmInicial: 42110, kmFinal: 42126 }}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+
+    await waitFor(() => {
+      // 2 trechos observados separados (lacuna NÃO foi ligada em 1 única linha!)
+      const sourceObs = document.querySelector('[data-source-id="rota-observada"]');
+      expect(sourceObs).toHaveAttribute('data-features-count', '2');
+      expect(document.querySelector('[data-layer-id="rota-planejada-linha"]')).toHaveAttribute('data-dasharray', '');
+      expect(document.querySelector('[data-layer-id="rota-observada-linha"]')).toHaveAttribute('data-dasharray', '4,4,1,4');
+      expect(document.querySelector('[data-layer-id="rota-observada-halo"]')).toHaveAttribute('data-dasharray', '2.4,2.4,0.6,2.4');
+
+      // 1 trecho estimado pontilhado
+      const layerEst = document.querySelector('[data-layer-id="rota-estimada-linha"]');
+      expect(layerEst).toHaveAttribute('data-dasharray', '1,2.5');
+
+      // Apenas 1 círculo de incerteza (> 150m: 220m sim; 18m e 12m não)
+      const sourceIncerteza = document.querySelector('[data-source-id="rota-incerteza"]');
+      expect(sourceIncerteza).toHaveAttribute('data-features-count', '1');
+    });
+
+    // Aviso claro de interrupção de sinal GPS + item na linha do tempo
+    expect(screen.getByText(/Interrupção de sinal GPS registrada/i)).toBeInTheDocument();
+    expect(screen.getByText(/Sinal GPS interrompido \(08:22–08:41\)/i)).toBeInTheDocument();
+
+    // Checkpoints com precisão e horário acessíveis
+    expect(screen.getByText(/Precisão: ±220m/i)).toBeInTheDocument();
+    expect(screen.getByText(/Precisão: ±18m/i)).toBeInTheDocument();
+
+    // Comparativo neutro com odômetro (sem role="alert" de divergência)
+    expect(screen.getByText('14,8 km')).toBeInTheDocument();
+    expect(screen.getByText('16,0 km')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Zero chamadas OSRM/rede na renderização histórica
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Checkpoint coincidente com o destino é unificado no card do próprio pin FSPH
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalhes de LACEN/i }));
+    const dialogoDestino = screen.getByRole('dialog', { name: /Detalhes do ponto LACEN/i });
+    expect(dialogoDestino).toHaveTextContent('Av. Beira Mar, Aracaju - SE');
+    expect(dialogoDestino).toHaveTextContent(/GPS: Chegada/i);
+  });
+
+  it('apresenta fallback textual completo quando WebGL não está disponível', () => {
+    vi.spyOn(suporteWebgl, 'verificarSuporteWebgl').mockReturnValue(false);
+
+    render(
+      <VisualizadorRotaMapa
+        titulo="Rota sem WebGL"
+        pontos={PONTOS_FIXTURE}
+        rotaPlanejada={ROTA_PLANEJADA_OSRM}
+        historico={HISTORICO_FIXTURE}
+      />,
+    );
+
+    expect(screen.queryByTestId('mock-maplibre')).not.toBeInTheDocument();
+    expect(screen.getByText(/Mapa indisponível no momento/i)).toBeInTheDocument();
+    // Pontos, horários, precisão e legenda continuam acessíveis fora do canvas
+    expect(screen.getByText('HEMOSE — Origem Sintética')).toBeInTheDocument();
+    expect(screen.getByText(/Sinal GPS interrompido/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Legenda do mapa')).toBeInTheDocument();
+  });
+
+  it('mantém paridade de chave e numeração entre lista e mapa quando há pontos sem coordenadas e sem id', async () => {
+    render(
+      <VisualizadorRotaMapa
+        pontos={[
+          { tipo: 'ORIGEM', rotulo: 'Origem Manual', endereco: 'Sem GPS', coordenadas: null },
+          { tipo: 'PARADA', rotulo: 'Parada Sem Coord', endereco: 'Manual', coordenadas: null },
+          {
+            tipo: 'PARADA',
+            rotulo: 'Parada Com Coord',
+            endereco: 'Av. Beira Mar, 200',
+            coordenadas: { latitude: -10.922, longitude: -37.058 },
+          },
+          {
+            tipo: 'DESTINO',
+            rotulo: 'Destino Com Coord',
+            endereco: 'Rua Final, 99',
+            coordenadas: { latitude: -10.9167, longitude: -37.0512 },
+          },
+        ]}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Ver detalhes de Parada Com Coord/i }),
+      ).toBeInTheDocument();
+    });
+
+    // O badge no pin da segunda parada deve exibir "2" (igual à lista), não "1"
+    const botaoPinParada2 = screen.getByRole('button', {
+      name: /Ver detalhes de Parada Com Coord/i,
+    });
+    expect(botaoPinParada2).toHaveTextContent('2');
+
+    // Clicar no Destino na lista deve abrir o card correspondente no mapa mesmo sem `id`
+    const botaoListaDestino = screen.getByRole('button', { name: /^Destino Com Coord/i });
+    fireEvent.click(botaoListaDestino);
+    expect(botaoListaDestino).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      screen.getByRole('dialog', { name: /Detalhes do ponto Destino Com Coord/i }),
+    ).toHaveTextContent('Rua Final, 99');
+  });
+
+  it('em viagem ida e volta associa checkpoint de CHEGADA ao RETORNO e não à ORIGEM', async () => {
+    const coordBase = { latitude: -10.9472, longitude: -37.0731 };
+    render(
+      <VisualizadorRotaMapa
+        pontos={[
+          { id: 'orig', tipo: 'ORIGEM', rotulo: 'Sede Saída', coordenadas: coordBase },
+          {
+            id: 'dest',
+            tipo: 'DESTINO',
+            rotulo: 'Unidade Destino',
+            coordenadas: { latitude: -10.9167, longitude: -37.0512 },
+          },
+          { id: 'ret', tipo: 'RETORNO', rotulo: 'Sede Retorno', coordenadas: coordBase },
+        ]}
+        historico={{
+          checkpoints: [
+            {
+              id: 'cp-s',
+              tipo: 'SAIDA',
+              rotulo: 'Início da viagem',
+              horario: '08:00',
+              coordenadas: coordBase,
+              precisaoMetros: 15,
+            },
+            {
+              id: 'cp-c',
+              tipo: 'CHEGADA',
+              rotulo: 'Retorno concluído',
+              horario: '09:30',
+              coordenadas: coordBase,
+              precisaoMetros: 14,
+            },
+          ],
+        }}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Ver detalhes de Sede Retorno/i }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalhes de Sede Retorno/i }));
+    const dialogoRetorno = screen.getByRole('dialog', { name: /Detalhes do ponto Sede Retorno/i });
+    expect(dialogoRetorno).toHaveTextContent(/Retorno concluído/i);
+    expect(dialogoRetorno).not.toHaveTextContent(/Início da viagem/i);
+  });
+});
+
+it('mantém a parada ausente na sequência e não mostra uma geometria ou distância parcial', async () => {
+  const pontos = PONTOS_FIXTURE.map((p) => p.id === 'p1' ? { ...p, coordenadas: null } : p);
+  render(<VisualizadorRotaMapa pontos={pontos} rotaPlanejada={ROTA_PLANEJADA_OSRM} />);
+  expect(screen.getByText('Roteiro incompleto')).toBeInTheDocument();
+  expect(screen.getByText('Parada 1 — Unidade Sintética A')).toBeInTheDocument();
+  await screen.findByRole('button', { name: /Ver detalhes de Parada 2/i });
+  expect(document.querySelector('[data-source-id="rota-planejada"], [data-source-id="rota-aproximada"]')).toBeNull();
+  expect(screen.queryByText('14,8 km')).not.toBeInTheDocument();
+});
+
+it('preserva lacunas e separa pontos inválidos sem criar linhas com pontos isolados', async () => {
+  const [a, b, c, d] = PONTOS_FIXTURE.map((p) => p.coordenadas!);
+  const invalido = { latitude: Number.NaN, longitude: 0 };
+  render(<VisualizadorRotaMapa pontos={PONTOS_FIXTURE} historico={{
+    lacunas: HISTORICO_FIXTURE.lacunas,
+    trechos: [
+      { id: 'separado', tipo: 'OBSERVADO', pontos: [a!, b!, invalido, c!, invalido, c!, d!] },
+      { id: 'solto', tipo: 'OBSERVADO', pontos: [a!] },
+      { id: 'estimado', tipo: 'ESTIMADO', pontos: [a!, invalido, d!] },
+    ],
+  }} />);
+  expect(screen.getByText('Interrupção de sinal GPS registrada')).toBeInTheDocument();
+  await waitFor(() => expect(document.querySelector('[data-source-id="rota-observada"]'))
+    .toHaveAttribute('data-features-count', '2'));
+  expect(document.querySelector('[data-source-id="rota-estimada"]')).toBeNull();
+});
+
+it('restaura foco ao botão da lista textual que abriu o card', async () => {
+  render(<VisualizadorRotaMapa pontos={PONTOS_FIXTURE} />);
+  await screen.findByRole('button', { name: /Ver detalhes de Parada 1/i });
+  const lista = screen.getByRole('button', { name: /Parada 1 — Unidade Sintética A Rua Capucho/i });
+  fireEvent.click(lista);
+  const card = screen.getByRole('dialog', { name: /Detalhes do ponto Parada 1/i });
+  expect(card).toHaveFocus();
+  card.focus();
+  fireEvent.keyDown(card, { key: 'Escape' });
+  expect(card).not.toBeInTheDocument();
+  expect(lista).toHaveFocus();
+});
+
+it('deixa Escape fechar primeiro o diálogo superior e só então o card do mapa', async () => {
+  function Pilha() {
+    const [aberto, setAberto] = useState(false);
+    return <Modal title="Roteiro no formulário" onClose={() => {}}>
+      <button type="button" onClick={() => setAberto(true)}>Conferir</button>
+      <VisualizadorRotaMapa pontos={PONTOS_FIXTURE} />
+      <Modal title="Confirmação superior" isOpen={aberto} onClose={() => setAberto(false)}>
+        <button type="button">Confirmar</button>
+      </Modal>
+    </Modal>;
+  }
+  render(<Pilha />);
+  const pin = await screen.findByRole('button', { name: /Ver detalhes de Parada 1/i });
+  fireEvent.click(pin);
+  const card = screen.getByRole('dialog', { name: /Detalhes do ponto Parada 1/i });
+  const conferir = screen.getByRole('button', { name: 'Conferir' });
+  conferir.focus();
+  fireEvent.click(conferir);
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Confirmar' }), { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Confirmação superior' })).not.toBeInTheDocument();
+  expect(card).toBeInTheDocument();
+  card.focus();
+  fireEvent.keyDown(card, { key: 'Escape' });
+  expect(card).not.toBeInTheDocument();
+  expect(pin).toHaveFocus();
+});

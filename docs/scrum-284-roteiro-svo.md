@@ -10,7 +10,7 @@
   - cada ordem tem uma coleta (local da ocorrência) e uma entrega (destino próprio, que pode ser diferente entre ordens);
   - o gestor define a sequência à mão, mas a entrega nunca vem antes da coleta da mesma ordem;
   - etapa já realizada não muda de lugar;
-  - saída e destino final começam na sede do SVO e podem ser trocados.
+  - saída, destino final e entregas sem destino específico usam a referência da sede quando disponível. As localizações podem ser editadas independentemente.
 - **Editor** (`components/roteiro/EditorRoteiroSvo.tsx`): componente controlado com:
   - saída e destino final;
   - etapas numeradas com Subir e Descer, que ficam desabilitados quando a troca quebraria a regra;
@@ -21,11 +21,11 @@
   - Falta coordenada: não calcula.
   - Serviço de rotas fora: mostra a distância aproximada.
   - Erro: deixa continuar.
-  - O mesmo hook serve para a SCRUM-282 depois que os dois PRs entrarem.
+  - ADM e SVO usam o mesmo hook. Cada prévia pertence à revisão e à sequência dos pontos, com validação e cancelamento de consultas obsoletas.
 
 ## O que falta (depende do back)
 
-1. **Salvar o roteiro do deslocamento** no agendamento (`ModalAgendarColetaSvo`): depende do contrato da **SCRUM-283** (banco e back, Gabriel, não começada).
+1. **Consultar e salvar o roteiro** no agendamento depende da API HTTP autorizada e versionada da SCRUM-283. O SHA `3f630b5` de #259 contém migration, schemas e validações de serviço.
 2. **Integrante SVO:** ver só os locais da própria designação. O back tem que enviar só isso; esconder na tela não basta (regra da 284).
 3. **Motorista pede correção do roteiro:** depende da rota da 283.
-4. **Desenho da rota no mapa:** com o `VisualizadorRotaMapa` do #249 (SCRUM-292).
+4. **Visualização operacional:** o editor usa o `VisualizadorRotaMapa` do #249. A exibição nas outras telas depende dos DTOs autorizados da SCRUM-283.
