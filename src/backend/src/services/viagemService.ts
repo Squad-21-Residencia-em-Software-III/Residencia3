@@ -15,7 +15,7 @@ import { unidadeModel } from '../models/unidadeModel';
 import type { CriarViagemInput, ReprogramarViagemAdministrativaInput, TipoOperacao } from '../validators/viagemSchemas';
 import { travarAgendaSvo, validarAgendaSvo } from './agendaSvoService';
 import { garantirPerfilOperacional } from './autorizacaoOperacionalSvo';
-import { concluirOperacao, deslocamentoDaOrdem, registrarEvidenciaNaTransicao } from './evidenciaOdometroTransicao';
+import { concluirOperacao, deslocamentoDaOrdem, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
 import { reavaliarFilaSvo } from './filaSvoService';
 import { notificacaoSvoService } from './notificacaoSvoService';
 import { publicarNotificacao } from './publicacaoNotificacoes';
@@ -807,7 +807,10 @@ export const viagemService = {
         throw new AppError('Informe a foto de chegada somente na finalização física do deslocamento', 409);
       }
       const evidenciaChegada = deslocamento?.tem_roteiro ? undefined : await registrarEvidenciaNaTransicao(trx, transicao);
-      if (deslocamento?.tem_roteiro) await registrarEtapaRoteiroSvo(trx, deslocamento.id, viagemId, 'ENTREGA', autor.id);
+      if (deslocamento?.tem_roteiro) {
+        await validarProgressaoOdometroSvo(trx, deslocamento, kmFinal);
+        await registrarEtapaRoteiroSvo(trx, deslocamento.id, viagemId, 'ENTREGA', autor.id);
+      }
 
       // Atualiza a viagem
       const agoraConclusao = new Date();
@@ -882,9 +885,7 @@ export const viagemService = {
         .where('d.id', id).forUpdate('d').first('d.id', 'd.status', 'd.km_inicial', 'd.veiculo_id', 'd.motorista_id');
       if (!deslocamento) throw new AppError('Deslocamento com roteiro não encontrado', 404);
       await garantirAcessoAoRegistro(trx, autor, 'SVO', deslocamento);
-      if (deslocamento.status !== 'EM_CURSO' || kmFinal < deslocamento.km_inicial) {
-        throw new AppError('Deslocamento encerrado ou odômetro incompatível', 409);
-      }
+      if (deslocamento.status !== 'EM_CURSO') throw new AppError('Deslocamento não está em curso', 409);
 
       const ordens = trx('ordens_svo as o').join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
         .where('v.deslocamento_svo_id', id);
@@ -893,8 +894,10 @@ export const viagemService = {
       }
       const ultima = await ordens.clone().where('o.status', 'CONCLUIDA')
         .orderBy('o.data_hora_conclusao', 'desc', 'last').orderBy('o.id', 'desc').first('o.*');
-      if (!ultima || kmFinal < ultima.km_final) throw new AppError('Odômetro final incompatível com a última entrega', 409);
-      const transicao = { tipo: 'SVO' as const, viagemId: ultima.id, viagem: ultima, fase: 'CHEGADA' as const,
+      const referencia = ultima ?? await ordens.clone().where('o.status', 'CANCELADA')
+        .orderBy('o.id').first('o.id');
+      if (!referencia) throw new AppError('Deslocamento sem ordens vinculadas', 409);
+      const transicao = { tipo: 'SVO' as const, viagemId: referencia.id, viagem: deslocamento, fase: 'CHEGADA' as const,
         km: kmFinal, evidenciaId, autorId: autor.id };
       await registrarEvidenciaNaTransicao(trx, transicao);
       const conclusao = await concluirOperacao(trx, transicao, true);
@@ -902,7 +905,7 @@ export const viagemService = {
       await trx('veiculos').where({ id: deslocamento.veiculo_id })
         .update({ km_atual: trx.raw('GREATEST(km_atual, ?)', [kmFinal]) });
       await sincronizarStatus(trx, deslocamento.veiculo_id, deslocamento.motorista_id);
-      await notificacaoSvoService.publicarConclusaoColeta(conclusao, ultima.id, autor.id, trx);
+      if (ultima) await notificacaoSvoService.publicarConclusaoColeta(conclusao, ultima.id, autor.id, trx);
       await reavaliarFilaSvo(trx, autor.id);
       await registrarAuditoria(trx, autor.id, 'FINALIZOU_DESLOCAMENTO_SVO id=' + id);
       return { deslocamentoId: id, status: 'CONCLUIDO' };

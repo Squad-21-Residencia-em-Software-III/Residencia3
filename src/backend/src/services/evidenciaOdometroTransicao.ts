@@ -106,6 +106,28 @@ export async function evidenciaDaFase(
     .first();
 }
 
+/** Consultar após bloquear o deslocamento e antes de gravar qualquer etapa ou evidência. */
+export async function validarProgressaoOdometroSvo(
+  trx: Knex.Transaction,
+  deslocamento: DeslocamentoSvo,
+  km: number,
+): Promise<void> {
+  const ordens = await trx('ordens_svo as o')
+    .join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
+    .where('v.deslocamento_svo_id', deslocamento.id)
+    .whereNotNull('o.data_hora_saida')
+    .first(trx.raw(`MAX(o.km_inicial) AS saida,
+      MAX(o.km_final) FILTER (WHERE o.status = 'CONCLUIDA') AS entrega`));
+  const evidencia = await trx('evidencias_odometro')
+    .where({ tipo_operacao: 'SVO', deslocamento_svo_id: deslocamento.id })
+    .whereIn('status', STATUS_DA_FASE)
+    .max('km_registrado as km').first();
+  const minimo = Math.max(deslocamento.km_inicial, ordens?.saida ?? 0, ordens?.entrega ?? 0, evidencia?.km ?? 0);
+  if (km < minimo) {
+    throw new AppError(`O odômetro não pode ser menor que o último marco válido do deslocamento (${minimo} km)`, 409);
+  }
+}
+
 interface ViagemEmTransicao {
   veiculo_id: number;
   motorista_id: number;
@@ -139,6 +161,7 @@ async function confirmarProvisoria(trx: Knex.Transaction, t: Transicao, deslocam
   if (
     !evidencia ||
     !daViagem ||
+    (t.tipo === 'SVO' && evidencia.deslocamento_svo_id !== null && evidencia.deslocamento_svo_id !== deslocamentoId) ||
     evidencia.tipo_operacao !== t.tipo ||
     evidencia.fase !== t.fase ||
     evidencia.modalidade !== 'FOTO' ||
@@ -277,6 +300,7 @@ export async function registrarEvidenciaNaTransicao(trx: Knex.Transaction, t: Tr
     return cobrirFase(trx, t, t.viagemId);
   }
   const deslocamento = await vincularDeslocamento(trx, t);
+  await validarProgressaoOdometroSvo(trx, deslocamento, t.km);
   return cobrirFase(trx, t, deslocamento.id, deslocamento.id);
 }
 
@@ -328,7 +352,9 @@ export async function concluirOperacao(trx: Knex.Transaction, t: Transicao, conc
       data_hora_conclusao: trx.fn.now(),
     });
   await iniciarRetencao(trx('evidencias_odometro').where({ tipo_operacao: 'SVO', deslocamento_svo_id: deslocamento.id }));
-  const ordens: number[] = await trx('deslocamentos_svo_ordens')
-    .where({ deslocamento_svo_id: deslocamento.id }).orderBy('ordem_svo_id').pluck('ordem_svo_id');
+  const ordens: number[] = await trx('deslocamentos_svo_ordens as v')
+    .join('ordens_svo as o', 'o.id', 'v.ordem_svo_id')
+    .where('v.deslocamento_svo_id', deslocamento.id).where('o.status', 'CONCLUIDA')
+    .orderBy('v.ordem_svo_id').pluck('v.ordem_svo_id');
   return { deslocamentoId: deslocamento.id, ordens };
 }

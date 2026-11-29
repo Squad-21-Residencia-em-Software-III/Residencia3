@@ -143,8 +143,8 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect((await porOrdem(a.ordemId, integrante.token)).status).toBe(404);
     await db('ordens_svo').whereIn('id', [a.ordemId, b.ordemId]).update({ inicio_previsto: instante(-1) });
 
-    const iniciar = (ordemId: number) => request(app).patch('/api/viagens/' + ordemId + '/iniciar')
-      .set('Authorization', condutor.token).send({ tipo_operacao: 'SVO', km_inicial: 1000 });
+    const iniciar = (ordemId: number, km = 1000) => request(app).patch('/api/viagens/' + ordemId + '/iniciar')
+      .set('Authorization', condutor.token).send({ tipo_operacao: 'SVO', km_inicial: km });
     const chegar = (ordemId: number) => request(app).patch('/api/viagens/ordens-svo/' + ordemId + '/chegar-local')
       .set('Authorization', condutor.token);
     const entregar = (ordemId: number, km: number) => request(app).patch('/api/viagens/' + ordemId + '/finalizar')
@@ -158,15 +158,36 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     const executado = await alterar(4, { ...revisado, destinoFinal: local('Pátio revisto') });
     expect(executado.status, JSON.stringify(executado.body)).toBe(200);
     expect(executado.body.versaoSaida).toBe(4);
-    expect((await entregar(b.ordemId, 1000)).status).toBe(200);
-    expect((await iniciar(a.ordemId)).status).toBe(200);
+    expect((await entregar(b.ordemId, 1005)).status).toBe(200);
+    expect((await iniciar(a.ordemId, 1005)).status).toBe(200);
     expect((await chegar(a.ordemId)).status).toBe(200);
-    expect((await entregar(a.ordemId, 1010)).status).toBe(200);
+    // Uma ordem legada pode ter saída inferior a uma entrega anterior do mesmo deslocamento.
+    await db('ordens_svo').where({ id: a.ordemId }).update({ km_inicial: 1000 });
+    expect((await entregar(a.ordemId, 1003)).status).toBe(409);
+    expect((await db('ordens_svo').where({ id: a.ordemId }).first()).km_final).toBeNull();
+    const entregas = await Promise.all([entregar(a.ordemId, 1003), entregar(a.ordemId, 1010)]);
+    expect(entregas[0]?.status).toBeGreaterThanOrEqual(400);
+    expect(entregas[1]?.status).toBe(200);
+    expect((await db('ordens_svo').where({ id: a.ordemId }).first()).km_final).toBe(1010);
     expect((await db('deslocamentos_svo').where({ id }).first()).status).toBe('EM_CURSO');
     expect((await db('veiculos').where({ id: v.id }).first()).status).toBe('EM_USO');
     expect((await db('motoristas').where({ id: m.id }).first()).status).toBe('EM_VIAGEM');
     expect((await alocar(alheia.solicitacaoId)).status).toBe(409);
-    const final = await request(app).patch(url + '/finalizar').set('Authorization', condutor.token).send({ km_final: 1020 });
+    // Simula dados anteriores à validação, com uma entrega mais antiga acima da última.
+    await db('ordens_svo').where({ id: b.ordemId }).update({ km_final: 1015 });
+    const finalizar = (km: number) => request(app).patch(url + '/finalizar')
+      .set('Authorization', condutor.token).send({ km_final: km });
+    expect((await finalizar(1012)).status).toBe(409);
+    expect((await db('deslocamentos_svo').where({ id }).first()).status).toBe('EM_CURSO');
+    const recursos = env.recursosOperacionais;
+    const final = await (async () => {
+      env.recursosOperacionais = { ...recursos, flags: { ...recursos.flags, mapasSvo: false } };
+      try {
+        return await finalizar(1020);
+      } finally {
+        env.recursosOperacionais = recursos;
+      }
+    })();
     expect(final.status, JSON.stringify(final.body)).toBe(200);
     expect((await db('veiculos').where({ id: v.id }).first()).status).toBe('DISPONIVEL');
     expect((await db('motoristas').where({ id: m.id }).first()).status).toBe('DISPONIVEL');

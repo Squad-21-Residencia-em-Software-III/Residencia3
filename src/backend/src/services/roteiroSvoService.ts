@@ -8,6 +8,7 @@ import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import type { Usuario } from '../models/usuarioModel';
 import { travarAgendaSvo } from './agendaSvoService';
 import { validarLotacaoCabineSvo } from './designacoesSvoService';
+import { STATUS_DA_FASE } from './evidenciaOdometroTransicao';
 import { criarMapasService } from './mapasService';
 import { AppError } from '../errors/AppError';
 import {
@@ -418,7 +419,7 @@ export const roteiroSvoService = {
       if (atual?.versao !== dados.versao) throw new AppError('Versão do roteiro SVO desatualizada', 409);
       if (dados.evidenciaId && !await trx('evidencias_odometro')
         .where({ id: dados.evidenciaId, deslocamento_svo_id: id, motorista_usuario_id: autor.id })
-        .whereIn('status', ['ATIVA', 'EXPURGADA']).first('id')) {
+        .where('tipo_operacao', 'SVO').whereIn('status', STATUS_DA_FASE).first('id')) {
         throw new AppError('Evidência não pertence ao deslocamento e motorista', 400);
       }
       const [pedido] = await trx(CORRECOES).insert({

@@ -85,7 +85,7 @@ async function criarProvisoria(
 
   const statusEsperado = dados.fase === 'SAIDA' ? operacao.agendada : operacao.emAndamento;
   const noLocal = dados.tipo_operacao === 'SVO' && dados.fase === 'CHEGADA' && viagem.status === 'NO_LOCAL';
-  const chegadaDoRoteiro = tipo === 'SVO' && dados.fase === 'CHEGADA' && viagem.status === 'CONCLUIDA'
+  const chegadaDoRoteiro = tipo === 'SVO' && dados.fase === 'CHEGADA' && ['CONCLUIDA', 'CANCELADA'].includes(viagem.status)
     ? await deslocamentoDaOrdem(trx, dados.viagem_id)
     : undefined;
   if (viagem.status !== statusEsperado && !noLocal
@@ -304,7 +304,7 @@ export const evidenciaOdometroService = {
       const deslocamento = (await deslocamentoDaOrdem(db, viagemId)) ??
         (viagem.status === 'AGENDADA'
           ? await deslocamentoEmCursoDoVeiculo(db, viagem.veiculo_id).then((d) =>
-              d && d.motorista_id === viagem.motorista_id ? d : undefined)
+              d && !d.tem_roteiro && d.motorista_id === viagem.motorista_id ? d : undefined)
           : undefined);
       if (deslocamento) evidencias = await evidenciasComNomes(tipo, deslocamento.id);
     }
