@@ -1,0 +1,87 @@
+const DEFINER = 'fsph_retencao_fase3_definer';
+const FUNCAO = 'retencao_fase3.aplicar(text, integer, text, integer)';
+
+const DADOS_A_REMOVER = [
+  'nome_solicitante', 'telefone_solicitante', 'email_solicitante', 'cpf_solicitante', 'nome_instituicao',
+  'nome_falecido', 'documento_falecido', 'numero_imovel', 'complemento_ocorrencia', 'ponto_referencia',
+  'latitude_ocorrencia', 'longitude_ocorrencia', 'descricao_ocorrencia', 'informacoes_medicas',
+  'data_hora_ocorrencia', 'motivo_recusa_publico', 'cancelamento_status', 'cancelamento_solicitado_em',
+  'cancelamento_motivo', 'cancelamento_decidido_em', 'cancelamento_decidido_por',
+  'cancelamento_justificativa_decisao', 'cancelamento_mensagem_publica',
+];
+const ATUALIZACAO_DADOS = ['retencao_ate', 'expurgado_em', 'expurgado_por', 'expurgo_motivo',
+  'atualizado_em', ...DADOS_A_REMOVER];
+const CAMPOS_GEOS_SOLICITACAO = [
+  'observacoes', 'motivo_recusa',
+  'local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng',
+];
+
+async function concederColunas(trx, operacao, tabela, colunas) {
+  await trx.raw(`GRANT ${operacao} (${colunas.map(() => '??').join(', ')}) ON ??.?? TO ??`,
+    [...colunas, 'public', tabela, DEFINER]);
+}
+
+/** Executar com a conta de administração do schema, somente para um login exclusivo do job. */
+async function provisionarRetencaoFase3(trx, login) {
+  const { rows: papeis } = await trx.raw(`
+    SELECT r.rolname, r.rolcanlogin,
+      r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls
+        OR EXISTS (SELECT FROM pg_auth_members m WHERE m.member = r.oid)
+        OR EXISTS (SELECT FROM pg_class c WHERE c.relowner = r.oid)
+        OR has_schema_privilege(r.oid, 'public', 'CREATE') AS excessivo,
+      EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'p')
+          AND (has_table_privilege(r.oid, c.oid, 'DELETE, TRUNCATE, TRIGGER, REFERENCES')
+            OR has_any_column_privilege(r.oid, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES'))) AS acesso_direto
+    FROM pg_roles r WHERE r.rolname IN (?, ?)
+  `, [DEFINER, login]);
+  const definer = papeis.find((r) => r.rolname === DEFINER);
+  const executor = papeis.find((r) => r.rolname === login);
+  if (!definer || definer.rolcanlogin || definer.excessivo || !executor?.rolcanlogin || executor.excessivo
+    || executor.acesso_direto || login === process.env.POSTGRES_APP_USER) {
+    throw new Error('Retenção requer roles dedicadas de menor privilégio');
+  }
+  const { rows: [banco] } = await trx.raw('SELECT current_database() AS nome');
+  await trx.raw('GRANT CONNECT ON DATABASE ?? TO ??', [banco.nome, login]);
+  await trx.raw('GRANT USAGE ON SCHEMA public TO ??', [DEFINER]);
+  await trx.raw('GRANT USAGE ON SCHEMA retencao_fase3 TO ??, ??', [DEFINER, login]);
+  await trx.raw('GRANT SELECT, UPDATE (autorizada_ate) ON retencao_fase3.autorizacoes TO ??', [DEFINER]);
+
+  await trx.raw(`GRANT SELECT ON public.retencao_fase3_checkpoints, public.retencao_fase3_externa,
+    public.solicitacoes_svo, public.solicitacoes_svo_dados_externos TO ??`, [DEFINER]);
+  await concederColunas(trx, 'SELECT', 'usuarios', ['id', 'ativo', 'perfil']);
+  await concederColunas(trx, 'SELECT', 'checkpoints_gps', ['id', 'viagem_frota_id', 'deslocamento_svo_id']);
+  await concederColunas(trx, 'SELECT', 'viagens_frota', ['id']);
+  await concederColunas(trx, 'SELECT', 'deslocamentos_svo', ['id']);
+  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_ordens', ['deslocamento_svo_id', 'ordem_svo_id']);
+  await concederColunas(trx, 'SELECT', 'ordens_svo', ['id', 'solicitacao_id']);
+  await concederColunas(trx, 'SELECT', 'solicitacoes_svo_recuperacoes_tentativa', ['solicitacao_id']);
+  await concederColunas(trx, 'SELECT', 'solicitacoes_svo_credenciais_externas', ['solicitacao_id']);
+  // PostgreSQL exige UPDATE em pelo menos uma coluna para obter bloqueios de linha.
+  await concederColunas(trx, 'UPDATE', 'usuarios', ['ativo']);
+  await concederColunas(trx, 'UPDATE', 'viagens_frota', ['id']);
+  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo', ['id']);
+  await concederColunas(trx, 'UPDATE', 'checkpoints_gps', ['preservacao_legal']);
+  await concederColunas(trx, 'UPDATE', 'solicitacoes_svo',
+    ['local_ocorrencia', 'dados_solicitante', ...CAMPOS_GEOS_SOLICITACAO]);
+  await concederColunas(trx, 'UPDATE', 'solicitacoes_svo_dados_externos',
+    ATUALIZACAO_DADOS);
+
+  if (await trx.schema.withSchema('public').hasTable('deslocamentos_svo_roteiros')) {
+    await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiros', ['deslocamento_id']);
+  }
+  await trx.raw(`GRANT DELETE ON public.checkpoints_gps, public.solicitacoes_svo_credenciais_externas,
+    public.solicitacoes_svo_recuperacoes_tentativa TO ??`, [DEFINER]);
+  await concederColunas(trx, 'INSERT', 'auditorias', ['usuario_id', 'acao', 'modulo']);
+  const { rows: [sequencia] } = await trx.raw(`
+    SELECT n.nspname, c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = pg_get_serial_sequence('public.auditorias', 'id')::regclass
+  `);
+  await trx.raw('GRANT USAGE ON SEQUENCE ??.?? TO ??', [sequencia.nspname, sequencia.relname, DEFINER]);
+  await trx.raw('GRANT CREATE ON SCHEMA retencao_fase3 TO ??', [DEFINER]);
+  await trx.raw(`ALTER FUNCTION ${FUNCAO} OWNER TO ??`, [DEFINER]);
+  await trx.raw('REVOKE CREATE ON SCHEMA retencao_fase3 FROM ??', [DEFINER]);
+  await trx.raw(`GRANT EXECUTE ON FUNCTION ${FUNCAO} TO ??`, [login]);
+}
+
+module.exports = { provisionarRetencaoFase3, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };
