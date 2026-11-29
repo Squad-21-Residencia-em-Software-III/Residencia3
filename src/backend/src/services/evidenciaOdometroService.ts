@@ -85,7 +85,11 @@ async function criarProvisoria(
 
   const statusEsperado = dados.fase === 'SAIDA' ? operacao.agendada : operacao.emAndamento;
   const noLocal = dados.tipo_operacao === 'SVO' && dados.fase === 'CHEGADA' && viagem.status === 'NO_LOCAL';
-  if (viagem.status !== statusEsperado && !noLocal) {
+  const chegadaDoRoteiro = tipo === 'SVO' && dados.fase === 'CHEGADA' && viagem.status === 'CONCLUIDA'
+    ? await deslocamentoDaOrdem(trx, dados.viagem_id)
+    : undefined;
+  if (viagem.status !== statusEsperado && !noLocal
+    && !(chegadaDoRoteiro?.tem_roteiro && chegadaDoRoteiro.status === 'EM_CURSO')) {
     throw new AppError(
       dados.fase === 'SAIDA'
         ? 'A foto de saída só pode ser enviada para viagens agendadas'
@@ -100,7 +104,7 @@ async function criarProvisoria(
   if (tipo === 'SVO') {
     const deslocamento = dados.fase === 'SAIDA'
       ? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id)
-      : await deslocamentoDaOrdem(trx, dados.viagem_id);
+      : chegadaDoRoteiro ?? await deslocamentoDaOrdem(trx, dados.viagem_id);
     alvoId = deslocamento?.id;
     // Na chegada, a foto já nasce ligada ao deslocamento da ordem
     if (dados.fase === 'CHEGADA') deslocamentoId = deslocamento?.id ?? null;

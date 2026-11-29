@@ -74,6 +74,7 @@ vi.mock('../services/notificacaoSvoService', () => ({
 // O vínculo das fotos do odômetro tem testes próprios (evidenciaOdometroTransicao.test.ts)
 vi.mock('../services/evidenciaOdometroTransicao', () => ({
   registrarEvidenciaNaTransicao: vi.fn(async () => undefined),
+  deslocamentoDaOrdem: vi.fn().mockResolvedValue(undefined),
   concluirOperacao: vi.fn(async () => undefined),
 }));
 

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { PERFIS } from '../constants/perfis';
+import { roteiroSvoController } from '../controllers/roteiroSvoController';
 import { viagemController } from '../controllers/viagemController';
 import { autenticar } from '../middlewares/autenticar';
 import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
@@ -45,6 +46,19 @@ viagemRoutes.patch(
 
 viagemRoutes.patch('/administrativas/:id/reprogramar',
   autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA), viagemController.reprogramarAdministrativa);
+
+const gestoresSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO);
+const leitoresRoteiroSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO, PERFIS.INTEGRANTE_SVO);
+const operadoresSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO);
+viagemRoutes.get('/deslocamentos-svo/sede', gestoresSvo, roteiroSvoController.sede);
+viagemRoutes.get('/ordens-svo/:id/roteiro', leitoresRoteiroSvo, roteiroSvoController.consultarPorOrdem);
+viagemRoutes.get('/deslocamentos-svo/:id/roteiro', leitoresRoteiroSvo, roteiroSvoController.consultar);
+viagemRoutes.put('/deslocamentos-svo/:id/roteiro', gestoresSvo, roteiroSvoController.publicar);
+viagemRoutes.get('/deslocamentos-svo/:id/roteiro/versoes', gestoresSvo, roteiroSvoController.historico);
+viagemRoutes.get('/deslocamentos-svo/:id/roteiro/correcoes', operadoresSvo, roteiroSvoController.listarCorrecoes);
+viagemRoutes.post('/deslocamentos-svo/:id/roteiro/correcoes', autorizar(PERFIS.MOTORISTA_SVO), roteiroSvoController.solicitarCorrecao);
+viagemRoutes.patch('/deslocamentos-svo/:id/roteiro/correcoes/:pedidoId', gestoresSvo, roteiroSvoController.decidirCorrecao);
+viagemRoutes.patch('/deslocamentos-svo/:id/finalizar', operadoresSvo, roteiroSvoController.finalizar);
 
 viagemRoutes.post('/', gestores, viagemController.criar);
 

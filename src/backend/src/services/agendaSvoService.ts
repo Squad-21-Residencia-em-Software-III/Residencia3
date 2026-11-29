@@ -35,6 +35,8 @@ export interface DadosAgendaSvo {
   inicio: Date;
   fim: Date;
   confirmar?: boolean;
+  deslocamentoId?: number;
+  ordensCompartilhadas?: readonly number[];
   token?: string;
 }
 
@@ -59,6 +61,7 @@ function assinatura(dados: DadosAgendaSvo, conflitos: Conflito[]): string {
     motorista: dados.motoristaId, equipe: dados.equipeId ?? null,
     integrantes: [...(dados.integrantesIds ?? [])].sort((a, b) => a - b),
     inicio: dados.inicio.toISOString(), fim: dados.fim.toISOString(), conflitos,
+    deslocamento: dados.deslocamentoId,
   })).digest('hex');
 }
 
@@ -67,6 +70,16 @@ export async function validarAgendaSvo(trx: Knex.Transaction, dados: DadosAgenda
   if (!Number.isFinite(dados.inicio.getTime()) || !Number.isFinite(dados.fim.getTime()) ||
       dados.fim <= dados.inicio || dados.inicio.getTime() <= Date.now()) {
     throw new AppError('Informe um período futuro válido para a coleta', 400);
+  }
+
+  const deslocamentoAtivo = await trx('deslocamentos_svo as d')
+    .join('deslocamentos_svo_roteiros as r', 'r.deslocamento_id', 'd.id')
+    .where('d.status', 'EM_CURSO')
+    .andWhere((q) => q.where('d.veiculo_id', dados.veiculoId).orWhere('d.motorista_id', dados.motoristaId))
+    .modify((q) => { if (dados.deslocamentoId !== undefined) q.whereNot('d.id', dados.deslocamentoId); })
+    .first('d.id');
+  if (deslocamentoAtivo) {
+    throw new AppError('Um recurso está em deslocamento físico SVO', 409, 'CONFLITO_AGENDA');
   }
 
   const designacoes: { ordem_id: number; usuario_id: number }[] = dados.integrantesIds?.length
@@ -87,6 +100,7 @@ export async function validarAgendaSvo(trx: Knex.Transaction, dados: DadosAgenda
 
   const conflitos: Conflito[] = [];
   for (const reserva of reservas) {
+    if (dados.ordensCompartilhadas?.includes(reserva.id)) continue;
     const recursos: [Recurso, number | null][] = [
       ['VEICULO', reserva.veiculo_id === dados.veiculoId ? dados.veiculoId : null],
       ['MOTORISTA', reserva.motorista_id === dados.motoristaId ? dados.motoristaId : null],

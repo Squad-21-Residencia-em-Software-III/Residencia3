@@ -14,7 +14,7 @@ import { unidadeModel } from '../models/unidadeModel';
 import type { CriarViagemInput, ReprogramarViagemAdministrativaInput, TipoOperacao } from '../validators/viagemSchemas';
 import { travarAgendaSvo, validarAgendaSvo } from './agendaSvoService';
 import { garantirPerfilOperacional } from './autorizacaoOperacionalSvo';
-import { concluirOperacao, registrarEvidenciaNaTransicao } from './evidenciaOdometroTransicao';
+import { concluirOperacao, deslocamentoDaOrdem, registrarEvidenciaNaTransicao } from './evidenciaOdometroTransicao';
 import { reavaliarFilaSvo } from './filaSvoService';
 import { notificacaoSvoService } from './notificacaoSvoService';
 import { publicarNotificacao } from './publicacaoNotificacoes';
@@ -26,6 +26,7 @@ import {
   montarAvisosViagemReprogramada,
 } from './eventosViagemAdministrativa';
 import { prepararEventoViagem } from './publicacaoEventosViagem';
+import { contextoAgendaRoteiroSvo, registrarEtapaRoteiroSvo, salvarRoteiroNoAgendamentoSvo } from './roteiroSvoService';
 import { atualizarDesignacoesSvo } from './designacoesSvoService';
 import {
   periodoDaSolicitacao,
@@ -161,9 +162,11 @@ async function situacaoDoRecurso(
       SELECT status FROM viagens_frota WHERE ${coluna} = ?
       UNION ALL
       SELECT status FROM ordens_svo WHERE ${coluna} = ?
+      UNION ALL
+      SELECT 'EM_ANDAMENTO' FROM deslocamentos_svo WHERE ${coluna} = ? AND status = 'EM_CURSO'
     ) AS viagens
     `,
-    [...ORDENS_SVO_EM_CURSO, id, id]
+    [...ORDENS_SVO_EM_CURSO, id, id, id]
   );
 
   return {
@@ -356,15 +359,24 @@ async function alocarOrdemSvo(trx: Knex.Transaction, dados: AlocarOrdemSvoInput,
     .andWhere((q) => q.where('vf.veiculo_id', dados.veiculo_id).orWhere('vf.motorista_id', dados.motorista_id))
     .first('vf.id');
   if (conflitoAdministrativo) throw new AppError('Um recurso já está reservado no período solicitado', 409, 'CONFLITO_AGENDA');
+  const roteiro = dados.roteiro_svo;
+  const vinculado = ordemReprogramada ? await deslocamentoDaOrdem(trx, ordemReprogramada, true) : undefined;
+  if (vinculado?.tem_roteiro && roteiro?.deslocamentoId !== vinculado.id) {
+    throw new AppError('Reprograme a ordem junto ao roteiro que a contém', 409);
+  }
+  const ordensCompartilhadas = roteiro?.deslocamentoId
+    ? await contextoAgendaRoteiroSvo(trx, roteiro.deslocamentoId, dados.veiculo_id, dados.motorista_id)
+    : undefined;
   const conflitos = await validarAgendaSvo(trx, {
     ordemId: ordemPendente.id, autorId, veiculoId: dados.veiculo_id,
     motoristaId: dados.motorista_id, equipeId: dados.equipe_id, integrantesIds: integrantes, inicio, fim,
     confirmar: dados.confirmar_intervalo_reduzido, token: dados.token_confirmacao,
+    deslocamentoId: roteiro?.deslocamentoId, ordensCompartilhadas,
   });
 
   if (dados.equipe_id || integrantes.length || ordemReprogramada) {
     await atualizarDesignacoesSvo(trx, { ordemId: ordemPendente.id, equipeId: dados.equipe_id ?? null,
-      integrantes, lotacao: veiculo.lotacao_cabine, inicio, fim, autorId });
+      integrantes, lotacao: veiculo.lotacao_cabine, inicio, fim, autorId, ordensCompartilhadas });
   }
 
   // 5. Aloca a ordem gerada na confirmação, preservando seu identificador.
@@ -381,6 +393,9 @@ async function alocarOrdemSvo(trx: Knex.Transaction, dados: AlocarOrdemSvoInput,
       status: 'ALOCADA',
     });
 
+  if (roteiro) {
+    await salvarRoteiroNoAgendamentoSvo(trx, ordemPendente.id, dados.veiculo_id, dados.motorista_id, roteiro, autorId);
+  }
   if (conflitos.length) {
     await registrarAuditoria(trx, autorId, `CONFIRMOU_INTERVALO_SVO ordem=${ordemPendente.id} inicio=${inicio.toISOString()} fim=${fim.toISOString()}`);
     for (const conflito of conflitos) {
@@ -434,6 +449,8 @@ export const viagemService = {
         );
       }
 
+      const deslocamento = await deslocamentoDaOrdem(trx, ordemId, true);
+      if (deslocamento?.tem_roteiro) await registrarEtapaRoteiroSvo(trx, deslocamento.id, ordemId, 'COLETA', autor.id);
       await trx('ordens_svo')
         .where({ id: ordemId })
         .update({ status: 'NO_LOCAL' });
@@ -777,7 +794,12 @@ export const viagemService = {
       const transicao = {
         tipo, viagemId, viagem, fase: 'CHEGADA' as const, km: kmFinal, evidenciaId, autorId: autor.id,
       };
-      const evidenciaChegada = await registrarEvidenciaNaTransicao(trx, transicao);
+      const deslocamento = tipo === 'SVO' ? await deslocamentoDaOrdem(trx, viagemId, true) : undefined;
+      if (deslocamento?.tem_roteiro && evidenciaId !== undefined) {
+        throw new AppError('Informe a foto de chegada somente na finalização física do deslocamento', 409);
+      }
+      const evidenciaChegada = deslocamento?.tem_roteiro ? undefined : await registrarEvidenciaNaTransicao(trx, transicao);
+      if (deslocamento?.tem_roteiro) await registrarEtapaRoteiroSvo(trx, deslocamento.id, viagemId, 'ENTREGA', autor.id);
 
       // Atualiza a viagem
       const agoraConclusao = new Date();
@@ -840,6 +862,42 @@ export const viagemService = {
       }
 
       return detalhar(trx, tipo, viagemId);
+    });
+  },
+
+  async finalizarDeslocamentoSvo(id: number, kmFinal: number, autor: Autor, evidenciaId?: number) {
+    garantirPerfilOperacional('SVO', autor);
+    return db.transaction(async (trx) => {
+      await travarAgendaSvo(trx);
+      const deslocamento = await trx('deslocamentos_svo as d')
+        .join('deslocamentos_svo_roteiros as r', 'r.deslocamento_id', 'd.id')
+        .where('d.id', id).forUpdate('d').first('d.id', 'd.status', 'd.km_inicial', 'd.veiculo_id', 'd.motorista_id');
+      if (!deslocamento) throw new AppError('Deslocamento com roteiro não encontrado', 404);
+      await garantirAcessoAoRegistro(trx, autor, 'SVO', deslocamento);
+      if (deslocamento.status !== 'EM_CURSO' || kmFinal < deslocamento.km_inicial) {
+        throw new AppError('Deslocamento encerrado ou odômetro incompatível', 409);
+      }
+
+      const ordens = trx('ordens_svo as o').join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
+        .where('v.deslocamento_svo_id', id);
+      if (await ordens.clone().whereNotIn('o.status', ['CONCLUIDA', 'CANCELADA']).first('o.id')) {
+        throw new AppError('Conclua as ordens pendentes antes da finalização física', 409);
+      }
+      const ultima = await ordens.clone().where('o.status', 'CONCLUIDA')
+        .orderBy('o.data_hora_conclusao', 'desc', 'last').orderBy('o.id', 'desc').first('o.*');
+      if (!ultima || kmFinal < ultima.km_final) throw new AppError('Odômetro final incompatível com a última entrega', 409);
+      const transicao = { tipo: 'SVO' as const, viagemId: ultima.id, viagem: ultima, fase: 'CHEGADA' as const,
+        km: kmFinal, evidenciaId, autorId: autor.id };
+      await registrarEvidenciaNaTransicao(trx, transicao);
+      const conclusao = await concluirOperacao(trx, transicao, true);
+      if (!conclusao) throw new AppError('O deslocamento não pode ser finalizado', 409);
+      await trx('veiculos').where({ id: deslocamento.veiculo_id })
+        .update({ km_atual: trx.raw('GREATEST(km_atual, ?)', [kmFinal]) });
+      await sincronizarStatus(trx, deslocamento.veiculo_id, deslocamento.motorista_id);
+      await notificacaoSvoService.publicarConclusaoColeta(conclusao, ultima.id, autor.id, trx);
+      await reavaliarFilaSvo(trx, autor.id);
+      await registrarAuditoria(trx, autor.id, 'FINALIZOU_DESLOCAMENTO_SVO id=' + id);
+      return { deslocamentoId: id, status: 'CONCLUIDO' };
     });
   },
 

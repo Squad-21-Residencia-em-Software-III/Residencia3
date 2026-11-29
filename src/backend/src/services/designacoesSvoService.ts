@@ -24,6 +24,13 @@ export function consultarOcupacaoIndividualSvo(
 interface Designacao {
   ordemId: number; equipeId: number | null; integrantes: number[]; lotacao: number | null;
   inicio: Date; fim: Date; autorId: number;
+  ordensCompartilhadas?: readonly number[];
+}
+
+export function validarLotacaoCabineSvo(lotacao: number | null, integrantes: number): void {
+  if (!Number.isInteger(lotacao) || lotacao! < 1 || integrantes > lotacao! - 1) {
+    throw new AppError('A lotação da cabine não comporta os integrantes selecionados', 409);
+  }
 }
 
 /** Deve ser executado na transação que já detém a trava global da agenda SVO. */
@@ -32,9 +39,7 @@ export async function atualizarDesignacoesSvo(trx: Knex.Transaction, dados: Desi
   if (new Set(integrantes).size !== integrantes.length) throw new AppError('Integrante informado mais de uma vez', 400);
   if (!equipeId && integrantes.length) throw new AppError('Selecione uma equipe para designar integrantes', 400);
   if (equipeId && integrantes.length === 0) throw new AppError('Selecione pelo menos um integrante da equipe', 400);
-  if (equipeId && (!Number.isInteger(lotacao) || lotacao! < 1 || integrantes.length > lotacao! - 1)) {
-    throw new AppError('A lotação da cabine não comporta os integrantes selecionados', 409);
-  }
+  if (equipeId) validarLotacaoCabineSvo(lotacao, integrantes.length);
   const ordem = await trx('ordens_svo').where({ id: ordemId }).forUpdate().first('data_hora_saida');
   if (!ordem) throw new AppError('Ordem SVO não encontrada', 404);
   if (ordem.data_hora_saida) throw new AppError('Não é possível alterar designações após o início real', 409);
@@ -47,7 +52,9 @@ export async function atualizarDesignacoesSvo(trx: Knex.Transaction, dados: Desi
     if (new Set(vinculados.map((v: { id: number }) => v.id)).size !== integrantes.length) {
       throw new AppError('Todos os integrantes devem possuir vínculo ativo com a equipe', 409);
     }
-    const conflito = await consultarOcupacaoIndividualSvo(trx, integrantes, inicio, fim, ordemId).first('d.id');
+    const conflito = await consultarOcupacaoIndividualSvo(trx, integrantes, inicio, fim, ordemId)
+      .modify((q) => { if (dados.ordensCompartilhadas?.length) q.whereNotIn('d.ordem_id', dados.ordensCompartilhadas); })
+      .first('d.id');
     if (conflito) throw new AppError('Um integrante já está ocupado no período solicitado', 409, 'CONFLITO_AGENDA');
   }
   for (const anterior of anteriores) {

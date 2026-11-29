@@ -1,6 +1,20 @@
+import type { Knex } from 'knex';
+import type { z } from 'zod';
+import { db } from '../config/database';
+import { env } from '../config/env';
+import { PERFIS } from '../constants/perfis';
+import { ORDENS_SVO_COM_RESERVA } from '../constants/statusOrdemSvo';
+import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
+import type { Usuario } from '../models/usuarioModel';
+import { travarAgendaSvo } from './agendaSvoService';
+import { validarLotacaoCabineSvo } from './designacoesSvoService';
+import { criarMapasService } from './mapasService';
 import { AppError } from '../errors/AppError';
 import {
   atualizacaoRoteiroSvoSchema,
+  roteiroAgendamentoSvoSchema,
+  pedidoCorrecaoSvoSchema,
+  decisaoCorrecaoSvoSchema,
   roteiroSvoSchema,
   type AtualizacaoRoteiroSvoInput,
   type EtapaSvoInput,
@@ -63,3 +77,376 @@ export function filtrarRoteiroParaIntegrante(
     etapas: roteiro.etapas.filter((etapa) => ordensDesignadasIds.has(etapa.ordemId)),
   };
 }
+
+const ROTEIROS = 'deslocamentos_svo_roteiros';
+const ETAPAS = 'deslocamentos_svo_roteiro_etapas';
+const VERSOES = 'deslocamentos_svo_roteiro_versoes';
+const CORRECOES = 'deslocamentos_svo_solicitacoes_correcao';
+const VINCULOS = 'deslocamentos_svo_ordens';
+const mapas = criarMapasService(env.mapas);
+
+type AutorRoteiro = Pick<Usuario, 'id' | 'perfil'>;
+interface DeslocamentoRoteiro {
+  id: number;
+  veiculo_id: number;
+  motorista_id: number;
+  status: 'PLANEJADO' | 'EM_CURSO' | 'CONCLUIDO' | 'CANCELADO';
+  versao_roteiro_saida: number | null;
+}
+interface EtapaPersistida {
+  id: number;
+  deslocamento_id: number;
+  ordem_id: number;
+  tipo: EtapaSvoInput['tipo'];
+  sequencia: number;
+  endereco: string;
+  latitude: number | null;
+  longitude: number | null;
+  realizada_em: Date | null;
+  realizada_por: number | null;
+}
+
+const chaveEtapa = (tipo: string, ordemId: number) => tipo.toLowerCase() + '-' + ordemId;
+const ponto = (endereco: string, latitude: number | null, longitude: number | null) => ({
+  endereco, coordenadas: latitude === null || longitude === null ? null : { latitude, longitude },
+});
+const dto = (etapa: EtapaPersistida) => ({
+  id: etapa.id,
+  ordemId: etapa.ordem_id,
+  tipo: etapa.tipo,
+  chave: chaveEtapa(etapa.tipo, etapa.ordem_id),
+  ...ponto(etapa.endereco, etapa.latitude, etapa.longitude),
+  realizadaEm: etapa.realizada_em,
+});
+
+function exigirGestor(autor: AutorRoteiro) {
+  if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_SVO) {
+    throw new AppError('Somente a gestão autorizada pode editar o roteiro SVO', 403);
+  }
+}
+
+async function exigirMotorista(trx: Knex, deslocamento: DeslocamentoRoteiro, autor: AutorRoteiro) {
+  if (autor.perfil !== PERFIS.MOTORISTA_SVO || !await trx('motoristas')
+    .where({ id: deslocamento.motorista_id, usuario_id: autor.id }).first('id')) {
+    throw new AppError('Roteiro não vinculado ao motorista autenticado', 403);
+  }
+}
+
+async function carregarDeslocamento(trx: Knex.Transaction, id: number, escrita = false): Promise<DeslocamentoRoteiro> {
+  const consulta = trx<DeslocamentoRoteiro>('deslocamentos_svo').where({ id });
+  const deslocamento = await (escrita ? consulta.forUpdate() : consulta.forShare()).first(
+    'id', 'veiculo_id', 'motorista_id', 'status', 'versao_roteiro_saida',
+  );
+  if (!deslocamento) throw new AppError('Deslocamento SVO não encontrado', 404);
+  return deslocamento;
+}
+
+async function auditar(trx: Knex.Transaction, autorId: number, acao: string) {
+  await auditoriaModel.registrar({ usuario_id: autorId, modulo: MODULOS_AUDITORIA.VIAGENS, acao }, trx);
+}
+
+async function estimativa(roteiro: RoteiroSvoInput) {
+  const pontos = [roteiro.origem, ...roteiro.etapas, roteiro.destinoFinal].map((p) => p.coordenadas ?? null);
+  const indisponivel = { metodo_calculo_distancia: 'INDISPONIVEL', distancia_estimada_metros: null, geometria_roteiro: null };
+  if (pontos.some((coordenadas) => !coordenadas)) return indisponivel;
+  try {
+    const rota = await mapas.rota({ operacao: 'SVO', pontos, retornarOrigem: roteiro.retornarOrigem ?? false }, {
+      sinal: new AbortController().signal, prazoMs: Math.min(env.mapas.orcamentoMs, 3500),
+    });
+    return { metodo_calculo_distancia: rota.metodo, distancia_estimada_metros: rota.distanciaMetros, geometria_roteiro: rota.geometria };
+  } catch (erro) {
+    if (erro instanceof AppError && [422, 503, 504].includes(erro.statusCode)) return indisponivel;
+    throw erro;
+  }
+}
+
+async function carregarOrdens(trx: Knex.Transaction, deslocamento: DeslocamentoRoteiro) {
+  return trx('ordens_svo as o')
+    .join(VINCULOS + ' as v', 'v.ordem_svo_id', 'o.id')
+    .where('v.deslocamento_svo_id', deslocamento.id)
+    .orderBy('o.id').forUpdate('o')
+    .select('o.id', 'o.status', 'o.veiculo_id', 'o.motorista_id', 'o.inicio_previsto', 'o.fim_previsto', 'o.capacidade_utilizada');
+}
+
+async function validarRecursos(trx: Knex.Transaction, deslocamento: DeslocamentoRoteiro, roteiro: RoteiroSvoInput) {
+  const ordens = await carregarOrdens(trx, deslocamento);
+  const porId = new Map(ordens.map((o) => [o.id, o]));
+  if (roteiro.etapas.length !== ordens.length * 2 || roteiro.etapas.some((etapa) => !porId.has(etapa.ordemId))) {
+    throw new AppError('O roteiro deve incluir exatamente as ordens vinculadas ao deslocamento', 409);
+  }
+  if (ordens.some((o) => o.veiculo_id !== deslocamento.veiculo_id || o.motorista_id !== deslocamento.motorista_id
+    || !o.inicio_previsto || !o.fim_previsto || new Date(o.fim_previsto) <= new Date(o.inicio_previsto))) {
+    throw new AppError('Ordens do roteiro precisam dos mesmos recursos e de reservas válidas', 409);
+  }
+  const veiculo = await trx('veiculos').where({ id: deslocamento.veiculo_id })
+    .forUpdate().first('capacidade_maxima', 'lotacao_cabine', 'tipo_frota', 'status');
+  const motorista = await trx('motoristas').where({ id: deslocamento.motorista_id })
+    .forUpdate().first('tipo_motorista', 'status');
+  if (veiculo?.tipo_frota !== 'SVO' || ['MANUTENCAO', 'INATIVO'].includes(veiculo.status)
+    || motorista?.tipo_motorista !== 'SVO' || ['AFASTADO', 'INATIVO'].includes(motorista.status)) {
+    throw new AppError('Recursos indisponíveis para o roteiro SVO', 409);
+  }
+
+  let ocupacao = 0;
+  for (const etapa of roteiro.etapas) {
+    const ordem = porId.get(etapa.ordemId)!;
+    if (ordem.status === 'CANCELADA') continue;
+    ocupacao += Number(ordem.capacidade_utilizada) * (etapa.tipo === 'COLETA' ? 1 : -1);
+    if (ocupacao > veiculo.capacidade_maxima) throw new AppError('Capacidade insuficiente na sequência proposta', 409);
+  }
+  const idsComReserva = ordens.filter((o) => ORDENS_SVO_COM_RESERVA.includes(o.status)).map((o) => o.id);
+  const integrantes = await trx('ordens_svo_integrantes').whereIn('ordem_id', idsComReserva)
+    .whereNull('revogado_em').distinct('usuario_id');
+  if (integrantes.length) validarLotacaoCabineSvo(veiculo.lotacao_cabine, integrantes.length);
+}
+
+async function publicar(
+  trx: Knex.Transaction, deslocamento: DeslocamentoRoteiro,
+  entrada: AtualizacaoRoteiroSvoInput, autorId: number,
+) {
+  if (!['PLANEJADO', 'EM_CURSO'].includes(deslocamento.status)) {
+    throw new AppError('O deslocamento já foi encerrado', 409);
+  }
+
+  const anterior = await trx(ROTEIROS).where({ deslocamento_id: deslocamento.id }).forUpdate().first();
+  const existentes = await trx<EtapaPersistida>(ETAPAS)
+    .where({ deslocamento_id: deslocamento.id }).orderBy('sequencia').forUpdate();
+  const atual = anterior?.versao ?? 0;
+  const { roteiro, justificativa } = validarAtualizacaoRoteiroSvo(entrada, { versao: atual, etapas: existentes.map(dto) });
+  if (deslocamento.status === 'EM_CURSO' && !anterior) {
+    throw new AppError('Planeje o roteiro antes da saída física', 409);
+  }
+  if (deslocamento.status === 'EM_CURSO' && anterior
+    && (origemAlterada(anterior, roteiro.origem))) {
+    throw new AppError('Preserve a origem da saída física já registrada', 409);
+  }
+  await validarRecursos(trx, deslocamento, roteiro);
+
+  const versao = atual + 1;
+  const dados = {
+    versao, atualizado_por: autorId, atualizado_em: trx.fn.now(),
+    origem_endereco: roteiro.origem.endereco,
+    origem_lat: roteiro.origem.coordenadas?.latitude ?? null,
+    origem_lng: roteiro.origem.coordenadas?.longitude ?? null,
+    destino_final_endereco: roteiro.destinoFinal.endereco,
+    destino_final_lat: roteiro.destinoFinal.coordenadas?.latitude ?? null,
+    destino_final_lng: roteiro.destinoFinal.coordenadas?.longitude ?? null,
+    retornar_origem: roteiro.retornarOrigem ?? false,
+    ...await estimativa(roteiro),
+  };
+  const filtro = { deslocamento_id: deslocamento.id };
+  if (anterior) await trx(ROTEIROS).where(filtro).update(dados);
+  else await trx(ROTEIROS).insert({ ...filtro, ...dados });
+
+  await trx.raw('SET CONSTRAINTS uq_deslocamentos_svo_etapas_seq DEFERRED');
+  const atuais = new Map(existentes.map((p) => [chaveEtapa(p.tipo, p.ordem_id), p]));
+  for (const [indice, etapa] of roteiro.etapas.entries()) {
+    const existente = atuais.get(chaveEtapa(etapa.tipo, etapa.ordemId));
+    if (etapa.id !== undefined && etapa.id !== existente?.id) {
+      throw new AppError('Identificador de etapa incompatível com a ordem e o deslocamento', 400);
+    }
+    if (existente?.realizada_em) continue;
+    const local = {
+      sequencia: indice + 1, endereco: etapa.endereco,
+      latitude: etapa.coordenadas?.latitude ?? null, longitude: etapa.coordenadas?.longitude ?? null,
+    };
+    if (existente) await trx(ETAPAS).where({ id: existente.id }).update(local);
+    else await trx(ETAPAS).insert({ ...filtro, ...local, ordem_id: etapa.ordemId, tipo: etapa.tipo });
+  }
+  const etapas = await trx<EtapaPersistida>(ETAPAS).where(filtro).orderBy('sequencia').select();
+  const resposta = {
+    deslocamentoId: deslocamento.id,
+    versao, versaoOriginal: 1, versaoSaida: deslocamento.versao_roteiro_saida,
+    roteiro: {
+      origem: roteiro.origem, etapas: etapas.map(dto), destinoFinal: roteiro.destinoFinal,
+      retornarOrigem: dados.retornar_origem,
+    },
+    distanciaMetros: dados.distancia_estimada_metros,
+    metodo: dados.metodo_calculo_distancia,
+    geometria: dados.geometria_roteiro,
+  };
+  await trx(VERSOES).insert({
+    ...filtro, versao, autor_id: autorId, justificativa,
+    snapshot: {
+      ...resposta, statusFisico: deslocamento.status,
+      roteiro: { ...resposta.roteiro, etapas: etapas.map((p) => ({
+        ...dto(p), sequencia: p.sequencia, realizadaPor: p.realizada_por,
+      })) },
+    },
+  });
+  await auditar(trx, autorId, 'PUBLICOU_ROTEIRO_SVO deslocamento=' + deslocamento.id + ' versao=' + versao);
+  return resposta;
+}
+
+function origemAlterada(anterior: { origem_endereco: string; origem_lat: number | null; origem_lng: number | null }, origem: RoteiroSvoInput['origem']) {
+  return anterior.origem_endereco !== origem.endereco
+    || anterior.origem_lat !== (origem.coordenadas?.latitude ?? null)
+    || anterior.origem_lng !== (origem.coordenadas?.longitude ?? null);
+}
+
+export async function contextoAgendaRoteiroSvo(
+  trx: Knex.Transaction, id: number, veiculoId: number, motoristaId: number,
+): Promise<number[]> {
+  const deslocamento = await carregarDeslocamento(trx, id, true);
+  if (deslocamento.veiculo_id !== veiculoId || deslocamento.motorista_id !== motoristaId
+    || !['PLANEJADO', 'EM_CURSO'].includes(deslocamento.status)) {
+    throw new AppError('O deslocamento selecionado não usa os recursos informados ou foi encerrado', 409);
+  }
+  return trx(VINCULOS).where({ deslocamento_svo_id: id }).pluck('ordem_svo_id');
+}
+
+export async function salvarRoteiroNoAgendamentoSvo(
+  trx: Knex.Transaction, ordemId: number, veiculoId: number, motoristaId: number,
+  { deslocamentoId, ...entrada }: z.infer<typeof roteiroAgendamentoSvoSchema>,
+  autorId: number,
+) {
+  if (deslocamentoId === undefined) {
+    if (entrada.versao !== 0) throw new AppError('A primeira versão esperada é 0', 409);
+    const [novo] = await trx('deslocamentos_svo').insert({
+      status: 'PLANEJADO', veiculo_id: veiculoId, motorista_id: motoristaId,
+      km_inicial: null, data_hora_saida: null, iniciado_por: null,
+    }).returning('id');
+    deslocamentoId = novo.id as number;
+  }
+  const deslocamento = await carregarDeslocamento(trx, deslocamentoId, true);
+  const vinculo = await trx(VINCULOS).where({ ordem_svo_id: ordemId }).first('deslocamento_svo_id');
+  if (vinculo && vinculo.deslocamento_svo_id !== deslocamentoId) {
+    throw new AppError('Ordem já pertence a outro deslocamento', 409);
+  }
+  if (!vinculo) await trx(VINCULOS).insert({
+    deslocamento_svo_id: deslocamentoId, ordem_svo_id: ordemId, vinculado_por: autorId,
+  });
+  return publicar(trx, deslocamento, entrada, autorId);
+}
+
+export async function registrarEtapaRoteiroSvo(
+  trx: Knex.Transaction, deslocamentoId: number, ordemId: number,
+  tipo: EtapaSvoInput['tipo'], autorId: number,
+): Promise<void> {
+  const proxima = await trx<EtapaPersistida>(ETAPAS + ' as e')
+    .join('ordens_svo as o', 'o.id', 'e.ordem_id')
+    .where('e.deslocamento_id', deslocamentoId)
+    .whereNull('e.realizada_em').whereNot('o.status', 'CANCELADA')
+    .orderBy('e.sequencia').forUpdate('e').first('e.id', 'e.ordem_id', 'e.tipo');
+  if (!proxima || proxima.ordem_id !== ordemId || proxima.tipo !== tipo) {
+    throw new AppError('A etapa deve seguir a sequência autorizada do roteiro', 409);
+  }
+  await trx(ETAPAS).where({ id: proxima.id }).update({ realizada_em: trx.fn.now(), realizada_por: autorId });
+}
+
+export const roteiroSvoService = {
+  async consultarSede(autor: AutorRoteiro) {
+    exigirGestor(autor);
+    const sede = await db('unidades as u').where('u.nome', 'SVO').first(
+      db.raw("to_jsonb(u)->>'endereco' as endereco"),
+      db.raw("(to_jsonb(u)->>'latitude')::double precision as latitude"),
+      db.raw("(to_jsonb(u)->>'longitude')::double precision as longitude"),
+    );
+    return sede?.endereco ? ponto(sede.endereco, sede.latitude, sede.longitude) : null;
+  },
+
+  async consultar(id: number, autor: AutorRoteiro, porOrdem = false) {
+    return db.transaction(async (trx) => {
+      const ordemConsultada = porOrdem ? id : undefined;
+      if (porOrdem) {
+        const vinculo = await trx(VINCULOS).where({ ordem_svo_id: id }).first('deslocamento_svo_id');
+        if (!vinculo) throw new AppError('Roteiro SVO não encontrado', 404);
+        id = vinculo.deslocamento_svo_id;
+      }
+      const deslocamento = await carregarDeslocamento(trx, id);
+      if (autor.perfil === PERFIS.INTEGRANTE_SVO) {
+        const designada = trx('ordens_svo_integrantes as i')
+          .whereRaw('i.ordem_id = e.ordem_id').where('i.usuario_id', autor.id).whereNull('i.revogado_em');
+        const etapas = await trx<EtapaPersistida>(ETAPAS + ' as e').where('e.deslocamento_id', id)
+          .whereExists(designada)
+          .modify((q) => { if (ordemConsultada !== undefined) q.where('e.ordem_id', ordemConsultada); })
+          .orderBy('e.sequencia').select<EtapaPersistida[]>('e.*');
+        if (!etapas.length) throw new AppError('Roteiro SVO não disponível para esta designação', 404);
+        return { etapas: etapas.map(({ ordem_id, tipo, endereco, latitude, longitude }) => ({
+          ordemId: ordem_id, tipo, ...ponto(endereco, latitude, longitude),
+        })) };
+      }
+      if (autor.perfil === PERFIS.MOTORISTA_SVO) await exigirMotorista(trx, deslocamento, autor);
+      else exigirGestor(autor);
+      const rota = await trx(ROTEIROS).where({ deslocamento_id: id }).first();
+      if (!rota) throw new AppError('Roteiro SVO não encontrado', 404);
+      const etapas = await trx<EtapaPersistida>(ETAPAS).where({ deslocamento_id: id }).orderBy('sequencia').select();
+      return {
+        deslocamentoId: id, status: deslocamento.status, versao: rota.versao, versaoSaida: deslocamento.versao_roteiro_saida,
+        roteiro: {
+          origem: ponto(rota.origem_endereco, rota.origem_lat, rota.origem_lng),
+          destinoFinal: ponto(rota.destino_final_endereco, rota.destino_final_lat, rota.destino_final_lng),
+          retornarOrigem: rota.retornar_origem, etapas: etapas.map(dto),
+        },
+        distanciaMetros: rota.distancia_estimada_metros, metodo: rota.metodo_calculo_distancia, geometria: rota.geometria_roteiro,
+      };
+    });
+  },
+
+  async salvar(id: number, entrada: AtualizacaoRoteiroSvoInput, autor: AutorRoteiro) {
+    exigirGestor(autor);
+    return db.transaction(async (trx) => {
+      await travarAgendaSvo(trx);
+      return publicar(trx, await carregarDeslocamento(trx, id, true), entrada, autor.id);
+    });
+  },
+
+  async historico(id: number, autor: AutorRoteiro) {
+    exigirGestor(autor);
+    return db(VERSOES).where({ deslocamento_id: id }).orderBy('versao', 'desc')
+      .select('versao', 'autor_id', 'justificativa', 'criado_em', 'snapshot');
+  },
+
+  async listarCorrecoes(id: number, autor: AutorRoteiro) {
+    return db.transaction(async (trx) => {
+      const deslocamento = await carregarDeslocamento(trx, id);
+      const consulta = trx(CORRECOES).where({ deslocamento_id: id });
+      if (autor.perfil === PERFIS.MOTORISTA_SVO) {
+        await exigirMotorista(trx, deslocamento, autor);
+        consulta.where({ solicitante_id: autor.id });
+      } else exigirGestor(autor);
+      return consulta.orderBy('id', 'desc').select();
+    });
+  },
+
+  async solicitarCorrecao(id: number, dados: z.infer<typeof pedidoCorrecaoSvoSchema>, autor: AutorRoteiro) {
+    return db.transaction(async (trx) => {
+      const deslocamento = await carregarDeslocamento(trx, id, true);
+      await exigirMotorista(trx, deslocamento, autor);
+      if (!['PLANEJADO', 'EM_CURSO'].includes(deslocamento.status)) throw new AppError('Deslocamento encerrado', 409);
+      const atual = await trx(ROTEIROS).where({ deslocamento_id: id }).first('versao');
+      if (atual?.versao !== dados.versao) throw new AppError('Versão do roteiro SVO desatualizada', 409);
+      if (dados.evidenciaId && !await trx('evidencias_odometro')
+        .where({ id: dados.evidenciaId, deslocamento_svo_id: id, motorista_usuario_id: autor.id })
+        .whereIn('status', ['ATIVA', 'EXPURGADA']).first('id')) {
+        throw new AppError('Evidência não pertence ao deslocamento e motorista', 400);
+      }
+      const [pedido] = await trx(CORRECOES).insert({
+        deslocamento_id: id, solicitante_id: autor.id, versao_solicitada: dados.versao,
+        motivo: dados.motivo, evidencia_id: dados.evidenciaId ?? null,
+      }).returning('*');
+      await auditar(trx, autor.id, 'SOLICITOU_CORRECAO_SVO deslocamento=' + id + ' pedido=' + pedido.id);
+      return pedido;
+    });
+  },
+
+  async decidirCorrecao(id: number, pedidoId: number, dados: z.infer<typeof decisaoCorrecaoSvoSchema>, autor: AutorRoteiro) {
+    exigirGestor(autor);
+    return db.transaction(async (trx) => {
+      await travarAgendaSvo(trx);
+      const deslocamento = await carregarDeslocamento(trx, id, true);
+      const consulta = trx(CORRECOES).where({ deslocamento_id: id, id: pedidoId });
+      const pedido = await consulta.clone().forUpdate().first('status');
+      if (!pedido) throw new AppError('Pedido de correção não encontrado', 404);
+      if (pedido.status !== 'PENDENTE') throw new AppError('Pedido já decidido', 409);
+      const publicada = dados.status === 'ATENDIDA' ? await publicar(trx, deslocamento, dados.revisao, autor.id) : null;
+      const [decidido] = await consulta.update({
+        status: dados.status, decidido_por: autor.id, decidido_em: trx.fn.now(),
+        versao_atendida: publicada?.versao ?? null,
+        justificativa_decisao: dados.status === 'ATENDIDA' ? dados.revisao.justificativa : dados.justificativa,
+      }).returning('*');
+      await auditar(trx, autor.id, 'DECIDIU_CORRECAO_SVO deslocamento=' + id + ' pedido=' + pedidoId + ' status=' + dados.status);
+      return decidido;
+    });
+  },
+};
