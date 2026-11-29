@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
 import {
@@ -53,11 +53,14 @@ export function ModalUsuario({
   const [ativo, setAtivo] = useState(usuarioEditando?.ativo ?? true);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const envioAtivo = useRef(false);
+  const fechar = () => { if (!envioAtivo.current) onClose(); };
 
   const isProprioUsuario = isEdicao && usuarioEditando?.id === usuarioLogadoId;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (envioAtivo.current) return;
     setErro('');
 
     const nomeTrim = nome.trim();
@@ -107,6 +110,7 @@ export function ModalUsuario({
     }
 
     try {
+      envioAtivo.current = true;
       setSalvando(true);
       await onSalvar({
         nome: nomeTrim,
@@ -118,6 +122,7 @@ export function ModalUsuario({
     } catch (err) {
       setErro(mensagemDeErro(err));
     } finally {
+      envioAtivo.current = false;
       setSalvando(false);
     }
   };
@@ -125,7 +130,7 @@ export function ModalUsuario({
   const tipoPrevisao = tipoUsuarioDoPerfil(perfil);
 
   return (
-    <Modal title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'} onClose={onClose}>
+    <Modal title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'} onClose={fechar} bloquearFechamento={salvando}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -219,8 +224,8 @@ export function ModalUsuario({
           </div>
         )}
 
-        <div className="mt-4 flex flex-col-reverse justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={onClose}>
+        <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
+          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
             Cancelar
           </Button>
           <Button type="submit" disabled={salvando}>

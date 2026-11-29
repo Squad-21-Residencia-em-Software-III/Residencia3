@@ -12,6 +12,21 @@ interface DialogoAtivo {
 
 export const ContextoDialogo = createContext<readonly string[]>([]);
 const pilha: DialogoAtivo[] = [];
+const ouvintes = new Set<() => void>();
+let revisaoPilha = 0;
+
+export function dialogoSuperior() {
+  return pilha.at(-1)?.elemento ?? null;
+}
+
+export function revisaoDosDialogos() {
+  return revisaoPilha;
+}
+
+export function observarDialogoSuperior(ouvinte: () => void) {
+  ouvintes.add(ouvinte);
+  return () => { ouvintes.delete(ouvinte); };
+}
 const isolados = new Map<HTMLElement, { inert: boolean; ariaHidden: string | null }>();
 let desbloquearRolagem: (() => void) | undefined;
 let observador: MutationObserver | undefined;
@@ -32,9 +47,11 @@ function bloquearRolagem() {
 
 function atualizarCamadas() {
   // Menu móvel (100) e aviso de atualização da PWA (110) ficam abaixo dos diálogos.
+  revisaoPilha += 1;
   pilha.forEach(({ camada }, indice) => {
     camada?.style.setProperty('z-index', String(120 + indice));
   });
+  ouvintes.forEach((ouvinte) => ouvinte());
 }
 
 const FOCAVEIS = [
@@ -144,7 +161,7 @@ export function useDialogoAcessivel({ aberto, dialogo, camada, aoFechar, fecharC
       }
     };
     const aoPressionar = (evento: KeyboardEvent) => {
-      if (!noTopo()) return;
+      if (!noTopo() || evento.defaultPrevented) return;
       if (evento.key === 'Escape') {
         evento.stopPropagation();
         if (opcoes.current.fecharComEscape) opcoes.current.aoFechar();
@@ -165,7 +182,8 @@ export function useDialogoAcessivel({ aberto, dialogo, camada, aoFechar, fecharC
       document.removeEventListener('keydown', aoPressionar);
       const estavaNoTopo = noTopo();
       pilha.splice(pilha.indexOf(ativo), 1);
-      if (estavaNoTopo) ativo.camada?.style.removeProperty('z-index');
+      ativo.camada?.style.removeProperty('z-index');
+      atualizarCamadas();
       if (!pilha.length) {
         observador?.disconnect();
         observador = undefined;

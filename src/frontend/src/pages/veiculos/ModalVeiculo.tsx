@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useRef, useState, useEffect } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
@@ -34,6 +34,8 @@ export function ModalVeiculo({
   const comCabine = isSvo && recursoAtivo('lotacaoCabine');
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const envioAtivo = useRef(false);
+  const fechar = () => { if (!envioAtivo.current) onClose(); };
 
   useEffect(() => {
     if (veiculoParaEditar) {
@@ -50,6 +52,7 @@ export function ModalVeiculo({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (envioAtivo.current) return;
     setErro('');
 
     const capacidadeNum = Number(capacidade);
@@ -83,6 +86,7 @@ export function ModalVeiculo({
       return;
     }
 
+    envioAtivo.current = true;
     setSalvando(true);
     try {
       await onSalvar({
@@ -97,6 +101,7 @@ export function ModalVeiculo({
       onClose();
     } catch (error) {
       setErro(mensagemDeErro(error));
+      envioAtivo.current = false;
       setSalvando(false);
     }
   };
@@ -104,7 +109,7 @@ export function ModalVeiculo({
   const isEdicao = Boolean(veiculoParaEditar);
 
   return (
-    <Modal title={isEdicao ? `Editar Veículo — ${veiculoParaEditar?.placa}` : 'Cadastrar Veículo'} onClose={onClose}>
+    <Modal title={isEdicao ? `Editar Veículo — ${veiculoParaEditar?.placa}` : 'Cadastrar Veículo'} onClose={fechar} bloquearFechamento={salvando}>
       <form onSubmit={handleSubmit} noValidate>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -182,8 +187,8 @@ export function ModalVeiculo({
           onChange={(e: ChangeEvent<HTMLInputElement>) => setKmAtual(e.target.value)}
         />
 
-        <div className="mt-4 flex flex-col-reverse justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={onClose}>
+        <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
+          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
             Cancelar
           </Button>
           <Button type="submit" disabled={salvando}>

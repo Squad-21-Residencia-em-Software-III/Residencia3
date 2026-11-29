@@ -90,8 +90,10 @@ export function Modal({
       ref={fundo}
       className={cn(
         'fixed inset-0 z-120 flex items-center justify-center overscroll-none bg-[#0d1b35]/45 backdrop-blur-[3px]',
-        'pt-[max(0.75rem,env(safe-area-inset-top))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]',
-        folhaInferior ? 'items-end pb-0' : 'pb-[max(0.75rem,env(safe-area-inset-bottom))]',
+        'pt-[max(0.75rem,env(safe-area-inset-top))]',
+        folhaInferior
+          ? 'items-end pb-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]'
+          : 'pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]',
       )}
       onClick={(e) => !bloquearFechamento && e.target === e.currentTarget && onClose()}
     >
@@ -127,7 +129,7 @@ export function Modal({
           data-corpo-modal
           className={cn(
             'min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5',
-            folhaInferior && 'pb-[max(1rem,env(safe-area-inset-bottom))]',
+            folhaInferior && '[--espaco-inferior-folha:max(1rem,env(safe-area-inset-bottom))] pb-[var(--espaco-inferior-folha)] sm:pb-[var(--espaco-inferior-folha)]',
           )}
         >
           <ContextoDialogo value={contexto}>{children}</ContextoDialogo>

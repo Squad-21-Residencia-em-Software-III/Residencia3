@@ -306,3 +306,24 @@ describe('Drawer', () => {
     expect(abrir).toHaveFocus();
   });
 });
+
+it('limpa a camada de um drawer que fecha por baixo e renumera o diálogo ativo', () => {
+  const { rerender } = render(<>
+    <Drawer isOpen onClose={() => {}} title="Drawer inferior"><button type="button">Ação inferior</button></Drawer>
+    <Modal title="Modal superior" onClose={() => {}}><button type="button">Ação superior</button></Modal>
+  </>);
+  const topo = screen.getByRole('dialog', { name: 'Modal superior' });
+  const camadaSuperior = topo.parentElement!;
+  const camadaInferior = [...document.body.children].find((el) => el.querySelector('[data-fundo-dialogo]')) as HTMLElement;
+  expect(camadaInferior.style.zIndex).toBe('120');
+  expect(camadaSuperior.style.zIndex).toBe('121');
+
+  rerender(<>
+    <Drawer isOpen={false} onClose={() => {}} title="Drawer inferior"><button type="button">Ação inferior</button></Drawer>
+    <Modal title="Modal superior" onClose={() => {}}><button type="button">Ação superior</button></Modal>
+  </>);
+  expect(camadaInferior).toBeInTheDocument();
+  expect(camadaInferior.style.zIndex).toBe('');
+  expect(camadaSuperior.style.zIndex).toBe('120');
+  expect(screen.getByRole('button', { name: 'Ação superior' })).toHaveFocus();
+});

@@ -64,7 +64,8 @@ export function Drawer({
   if (!mounted) return null;
 
   return createPortal(
-    <div ref={camada} className="pointer-events-none fixed inset-0 z-120 flex justify-end overflow-hidden">
+    <div ref={camada} className="pointer-events-none fixed inset-0 z-119 flex justify-end overflow-hidden">
+      {/* A camada inline da pilha substitui a classe base enquanto o drawer está ativo. */}
       {/* Backdrop com transição fade-in / fade-out suave */}
       <div
         className={cn(
