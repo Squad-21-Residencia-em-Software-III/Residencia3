@@ -2,6 +2,7 @@ const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
 const knex = require('knex');
 const { aplicarPrivilegiosSolicitacoesExternasSvo, DADOS } = require('../database/privilegiosSolicitacoesExternasSvo.cjs');
+const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
 const knexConfig = require('../knexfile');
 
 /**
@@ -442,6 +443,8 @@ async function provisionarUsuarioAplicacao() {
           .first('id');
         await aplicarPrivilegiosSolicitacoesExternasSvo(trx, 'public', appUser, corrigida, Boolean(acompanhamento));
       }
+
+      await aplicarPrivilegiosGps(trx, appUser);
 
       // Validacao obrigatoria dos atributos efetivos e privilegios antes de confirmar a transacao
       const estado = await inspecionarEstadoRole(trx, appUser);

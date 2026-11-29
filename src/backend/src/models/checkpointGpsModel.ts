@@ -11,6 +11,7 @@ export interface CheckpointGpsRow {
   viagem_frota_id: number | null;
   deslocamento_svo_id: number | null;
   ordem_svo_id: number | null;
+  solicitacao_id: number | null;
   parada_id: number | null;
   versao_roteiro: number | null;
   etapa: EtapaGps;
@@ -32,7 +33,7 @@ export interface CheckpointGpsRow {
 
 const COLUNAS_CHECKPOINT = [
   'id', 'operacao', 'viagem_frota_id', 'deslocamento_svo_id', 'ordem_svo_id',
-  'parada_id', 'versao_roteiro', 'etapa', 'origem', 'latitude', 'longitude',
+  'solicitacao_id', 'parada_id', 'versao_roteiro', 'etapa', 'origem', 'latitude', 'longitude',
   'precisao_metros', 'baixa_precisao', 'motivo', 'autorizacao_excecao_id',
   'revisao_pendente', 'revisado_em', 'revisado_por', 'justificativa_revisao',
   'autor_id', 'capturado_em', 'recebido_em',
@@ -46,7 +47,7 @@ export const checkpointGpsModel = {
     return conexao<CheckpointGpsRow>('checkpoints_gps')
       .select(...COLUNAS_CHECKPOINT)
       .where({ operacao: 'ADMINISTRATIVA', viagem_frota_id: viagemFrotaId })
-      .orderBy('recebido_em', 'asc');
+      .orderBy('recebido_em', 'asc').orderBy('id', 'asc');
   },
 
   async listarPorDeslocamentoSvo(
@@ -56,6 +57,6 @@ export const checkpointGpsModel = {
     return conexao<CheckpointGpsRow>('checkpoints_gps')
       .select(...COLUNAS_CHECKPOINT)
       .where({ operacao: 'SVO', deslocamento_svo_id: deslocamentoSvoId })
-      .orderBy('recebido_em', 'asc');
+      .orderBy('recebido_em', 'asc').orderBy('id', 'asc');
   },
 };
