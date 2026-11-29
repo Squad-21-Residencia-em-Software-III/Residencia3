@@ -15,6 +15,8 @@ export interface NovaSolicitacaoViagem {
   material_sensivel?: boolean;
   data_saida_desejada: string;
   data_chegada_desejada?: string | null;
+  retornar_origem?: boolean;
+  versao_roteiro?: number;
 }
 
 export interface SolicitacaoViagem extends Omit<NovaSolicitacaoViagem, 'unidade_id'> {
