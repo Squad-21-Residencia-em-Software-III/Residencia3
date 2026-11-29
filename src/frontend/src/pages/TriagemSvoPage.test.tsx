@@ -521,6 +521,36 @@ describe('TriagemSvoPage: chamados externos (SCRUM-270)', () => {
     expect(within(painel).getByRole('button', { name: 'Iniciar análise' })).toBeEnabled();
   });
 
+  it('carrega o marco persistido no detalhe mesmo antes de clicar em iniciar', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: '2026-11-28T15:00:00.000Z' });
+    const { unmount } = render(<TriagemSvoPage />);
+    expect(await within(await abrirSolicitacao(5)).findByText(/Análise iniciada em/)).toBeInTheDocument();
+    unmount();
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    expect(await within(painel).findByText(/Análise iniciada em/)).toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Iniciar análise' })).not.toBeInTheDocument();
+    expect(api.iniciarAnalise).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia as demais decisões enquanto inicia e revalida se o marco retornou nulo', async () => {
+    RECURSOS_BACKEND.recusaSvo = true;
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: null });
+    let responder!: (valor: { solicitacao: SolicitacaoSvo; analise_iniciada_em: null }) => void;
+    api.iniciarAnalise.mockImplementation(() => new Promise((resolve) => { responder = resolve; }));
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+    expect(within(painel).getByRole('button', { name: 'Confirmar e gerar ordem' })).toBeDisabled();
+    expect(within(painel).getByRole('button', { name: 'Recusar' })).toBeDisabled();
+    responder({ solicitacao: externa(5), analise_iniciada_em: null });
+    expect(await within(painel).findByText(/O servidor não registrou/)).toBeInTheDocument();
+    expect(api.buscarPorId).toHaveBeenCalledTimes(2);
+    expect(within(painel).getByRole('button', { name: 'Iniciar análise' })).toBeEnabled();
+  });
+
   it('solicitação interna não oferece iniciar análise', async () => {
     api.listar.mockResolvedValue(lista([solicitacao(4)]));
     api.buscarPorId.mockResolvedValue({ ...solicitacao(4), ordem: null });

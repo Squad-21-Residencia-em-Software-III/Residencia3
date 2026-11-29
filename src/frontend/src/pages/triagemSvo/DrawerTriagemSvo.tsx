@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarClock, CheckCircle2 } from 'lucide-react';
@@ -61,13 +61,12 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [erroRecusa, setErroRecusa] = useState<string | null>(null);
   const [recusadaAgora, setRecusadaAgora] = useState(false);
   const [iniciandoAnalise, setIniciandoAnalise] = useState(false);
-  const [analiseIniciadaEm, setAnaliseIniciadaEm] = useState<string | null>(null);
   const [erroAnalise, setErroAnalise] = useState<string | null>(null);
 
   // Só a resposta da solicitação aberta por último é aplicada
   const ultimaConsulta = useRef(0);
-  const ultimaConfirmacao = useRef(0);
-  const ultimaAnalise = useRef(0);
+  const ultimaAcao = useRef(0);
+  const acaoAtiva = useRef(false);
 
   const carregar = useCallback(async (id: number) => {
     const consulta = ++ultimaConsulta.current;
@@ -85,12 +84,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     }
   }, []);
 
-  useEffect(() => {
-    ++ultimaConsulta.current;
-    ++ultimaConfirmacao.current;
-    ++ultimaAnalise.current;
+  useLayoutEffect(() => {
+    acaoAtiva.current = false;
     setIniciandoAnalise(false);
-    setAnaliseIniciadaEm(null);
     setErroAnalise(null);
     setDetalhe(null);
     setErroCarga(null);
@@ -104,33 +100,40 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setRecusadaAgora(false);
     setEnviando(false);
     if (solicitacaoId !== null) void carregar(solicitacaoId);
+    return () => {
+      ++ultimaConsulta.current;
+      ++ultimaAcao.current;
+    };
   }, [solicitacaoId, carregar]);
 
   async function confirmar() {
-    if (!detalhe || enviando) return;
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;
 
     const id = detalhe.id;
-    const confirmacao = ++ultimaConfirmacao.current;
+    acaoAtiva.current = true;
+    const confirmacao = ++ultimaAcao.current;
     setEnviando(true);
     setErroConfirmacao(null);
 
     try {
       const { solicitacao, ordem } = await solicitacoesSvoApi.confirmar(id);
-      if (confirmacao !== ultimaConfirmacao.current) return;
+      if (confirmacao !== ultimaAcao.current) return;
 
       // A ordem exibida é sempre a devolvida pela API
-      setDetalhe({ ...solicitacao, ordem });
+      setDetalhe({ ...solicitacao, ordem, analise_iniciada_em: detalhe.analise_iniciada_em });
       setConfirmadaAgora(true);
+      setErroAnalise(null);
       onAtualizada();
     } catch (error) {
-      if (confirmacao !== ultimaConfirmacao.current) return;
+      if (confirmacao !== ultimaAcao.current) return;
 
       setErroConfirmacao(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) {
         void carregar(id);
       }
     } finally {
-      if (confirmacao === ultimaConfirmacao.current) {
+      if (confirmacao === ultimaAcao.current) {
+        acaoAtiva.current = false;
         setEnviando(false);
         setDialogoAberto(false);
       }
@@ -139,28 +142,38 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
 
   // Marco verificável de início da análise de chamado externo (SCRUM-266); repetir é seguro
   async function iniciarAnalise() {
-    if (!detalhe || iniciandoAnalise) return;
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || !chamadoExterno ||
+        detalhe.analise_iniciada_em || acaoAtiva.current || modoRecusa || dialogoAberto) return;
+    acaoAtiva.current = true;
 
     const id = detalhe.id;
-    const acao = ++ultimaAnalise.current;
+    const acao = ++ultimaAcao.current;
     setIniciandoAnalise(true);
     setErroAnalise(null);
 
     try {
       const resposta = await solicitacoesSvoApi.iniciarAnalise(id);
-      if (acao !== ultimaAnalise.current) return;
-      setAnaliseIniciadaEm(resposta.analise_iniciada_em);
+      if (acao !== ultimaAcao.current) return;
+      if (!resposta.analise_iniciada_em) {
+        setErroAnalise('O servidor não registrou o início da análise desta solicitação.');
+        void carregar(id);
+        return;
+      }
+      setDetalhe({ ...detalhe, analise_iniciada_em: resposta.analise_iniciada_em });
     } catch (error) {
-      if (acao !== ultimaAnalise.current) return;
+      if (acao !== ultimaAcao.current) return;
       setErroAnalise(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) void carregar(id);
     } finally {
-      if (acao === ultimaAnalise.current) setIniciandoAnalise(false);
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setIniciandoAnalise(false);
+      }
     }
   }
 
   async function recusar() {
-    if (!detalhe || enviando) return;
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;
     const erroJustificativa = erroDaJustificativa(motivo, MAX_JUSTIFICATIVA_RECUSA_SVO);
     if (erroJustificativa) {
       setErroMotivo(erroJustificativa);
@@ -168,26 +181,31 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     }
 
     const id = detalhe.id;
-    const acao = ++ultimaConfirmacao.current;
+    acaoAtiva.current = true;
+    const acao = ++ultimaAcao.current;
     setEnviando(true);
     setErroMotivo(null);
     setErroRecusa(null);
 
     try {
       await solicitacoesSvoApi.recusar(id, motivo.trim());
-      if (acao !== ultimaConfirmacao.current) return;
+      if (acao !== ultimaAcao.current) return;
       // Status e motivo exibidos são os gravados pelo servidor
       setModoRecusa(false);
       setMotivo('');
       setRecusadaAgora(true);
+      setErroAnalise(null);
       onAtualizada();
       void carregar(id);
     } catch (error) {
-      if (acao !== ultimaConfirmacao.current) return;
+      if (acao !== ultimaAcao.current) return;
       setErroRecusa(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) void carregar(id);
     } finally {
-      if (acao === ultimaConfirmacao.current) setEnviando(false);
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+      }
     }
   }
 
@@ -216,12 +234,12 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                     setModoRecusa(true);
                     setErroRecusa(null);
                   }}
-                  disabled={enviando}
+                  disabled={enviando || iniciandoAnalise}
                 >
                   Recusar
                 </Button>
               )}
-              <Button onClick={() => setDialogoAberto(true)} disabled={enviando}>
+              <Button onClick={() => setDialogoAberto(true)} disabled={enviando || iniciandoAnalise}>
                 {enviando ? 'Confirmando...' : 'Confirmar e gerar ordem'}
               </Button>
             </div>
@@ -269,7 +287,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               </Alert>
             )}
 
-            {erroAnalise && (
+            {erroAnalise && detalhe.status === 'EM_TRIAGEM' && (
               <Alert tone="danger" title="Não foi possível iniciar a análise">
                 {erroAnalise}
               </Alert>
@@ -319,7 +337,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               )}
             </dl>
 
-            {chamadoExterno && detalhe.status === 'EM_TRIAGEM' && podeAnalisar && (
+            {chamadoExterno && podeAnalisar && (detalhe.analise_iniciada_em || detalhe.status === 'EM_TRIAGEM') && (
               <section
                 aria-labelledby="analise-externa"
                 className="rounded-lg border border-divider p-4"
@@ -327,9 +345,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                 <h3 id="analise-externa" className="text-sm font-bold text-slate-900">
                   Chamado externo
                 </h3>
-                {analiseIniciadaEm ? (
+                {detalhe.analise_iniciada_em ? (
                   <p className="mt-2 text-sm text-slate-700">
-                    Análise iniciada em {formatarDataHora(analiseIniciadaEm)}.
+                    Análise iniciada em {formatarDataHora(detalhe.analise_iniciada_em)}.
                   </p>
                 ) : (
                   <>
@@ -341,7 +359,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                       variant="outline"
                       className="mt-3"
                       onClick={() => void iniciarAnalise()}
-                      disabled={iniciandoAnalise || enviando}
+                      disabled={iniciandoAnalise || enviando || carregando || modoRecusa || dialogoAberto}
                     >
                       {iniciandoAnalise ? 'Iniciando...' : 'Iniciar análise'}
                     </Button>
@@ -389,7 +407,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               )}
             </section>
 
-            {modoRecusa && (
+            {modoRecusa && podeConfirmar && (
               <section
                 aria-labelledby="recusa-svo"
                 className="rounded-lg border border-divider bg-slate-50 p-4"
@@ -411,7 +429,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                   maxLength={MAX_JUSTIFICATIVA_RECUSA_SVO}
                   rows={3}
                   className="bg-white text-[0.8125rem]"
-                  disabled={enviando}
+                  disabled={enviando || iniciandoAnalise}
                 />
                 {erroMotivo && (
                   <p
@@ -434,7 +452,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                         setModoRecusa(false);
                         setErroMotivo(null);
                       }}
-                      disabled={enviando}
+                      disabled={enviando || iniciandoAnalise}
                     >
                       Voltar
                     </Button>
@@ -442,7 +460,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                       size="sm"
                       variant="danger"
                       onClick={() => void recusar()}
-                      disabled={enviando}
+                      disabled={enviando || iniciandoAnalise}
                     >
                       {enviando ? 'Recusando...' : 'Confirmar recusa'}
                     </Button>

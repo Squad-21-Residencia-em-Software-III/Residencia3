@@ -40,6 +40,7 @@ export interface OrdemSvo {
 
 /** GET /solicitacoes-svo/:id: a solicitação com a ordem ativa, quando houver. */
 export interface SolicitacaoSvoDetalhada extends SolicitacaoSvo {
+  analise_iniciada_em?: string | null;
   ordem: OrdemSvo | null;
 }
 
