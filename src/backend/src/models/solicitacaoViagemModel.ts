@@ -10,7 +10,12 @@ export interface NovaSolicitacaoViagem {
   solicitante_id: number;
   unidade_id: number;
   origem: string;
+  origem_lat?: number | null;
+  origem_lng?: number | null;
   destino: string;
+  destino_lat?: number | null;
+  destino_lng?: number | null;
+  distancia_estimada_metros?: number | null;
   finalidade: string;
   material_sensivel?: boolean;
   data_saida_desejada: string;

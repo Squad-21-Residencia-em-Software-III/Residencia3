@@ -6,7 +6,12 @@ export interface Unidade {
   id: number;
   nome: NomeUnidade;
   tipo: TipoUnidade;
+  endereco?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
+
+const COLUNAS_UNIDADE = ['id', 'nome', 'tipo', 'endereco', 'latitude', 'longitude'] as const;
 
 export interface GestorAssociado {
   id: number;
@@ -21,7 +26,7 @@ export interface UnidadeComGestores extends Unidade {
 
 export const unidadeModel = {
   async listar(conexao: Knex = db): Promise<Unidade[]> {
-    return conexao<Unidade>('unidades').select('id', 'nome', 'tipo').orderBy('id');
+    return conexao<Unidade>('unidades').select(...COLUNAS_UNIDADE).orderBy('id');
   },
 
   async listarComGestores(conexao: Knex = db): Promise<UnidadeComGestores[]> {
@@ -42,7 +47,7 @@ export const unidadeModel = {
   },
 
   async buscarPorId(id: number, conexao: Knex = db): Promise<Unidade | undefined> {
-    return conexao<Unidade>('unidades').select('id', 'nome', 'tipo').where({ id }).first();
+    return conexao<Unidade>('unidades').select(...COLUNAS_UNIDADE).where({ id }).first();
   },
 
   async buscarComGestores(id: number, conexao: Knex = db): Promise<UnidadeComGestores | undefined> {
