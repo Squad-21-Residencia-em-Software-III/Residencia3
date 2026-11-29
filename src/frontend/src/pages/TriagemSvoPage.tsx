@@ -13,14 +13,11 @@ import {
 import { solicitacoesSvoApi } from '../services/api/solicitacoesSvoApi';
 import { ApiError, mensagemDeErro } from '../services/api/http';
 import type { SolicitacaoSvo, StatusSolicitacaoSvo } from '../types/solicitacaoSvo';
-import {
-  canalDaSolicitacaoSvo,
-  LABELS_CANAL_ORIGEM_SVO,
-  LABELS_STATUS_SOLICITACAO_SVO,
-} from '../types/solicitacaoSvo';
+import { LABELS_STATUS_SOLICITACAO_SVO } from '../types/solicitacaoSvo';
 import { cn } from '../utils/cn';
 import { DrawerTriagemSvo } from './triagemSvo/DrawerTriagemSvo';
-import { formatarDataHora, toneCanalOrigem, toneStatusSolicitacao } from './triagemSvo/formatacao';
+import { formatarDataHora, toneStatusSolicitacao } from './triagemSvo/formatacao';
+import { SeloCanalSvo } from './triagemSvo/SeloCanalSvo';
 import { ModalNovaSolicitacaoSvo } from './triagemSvo/ModalNovaSolicitacaoSvo';
 import { useMarcarReferenciaLida } from '../contexts/NotificacoesContext';
 
@@ -183,9 +180,7 @@ export default function TriagemSvoPage() {
                       <IdBadge id={`#${s.id}`} />
                     </td>
                     <td className="whitespace-nowrap">
-                      <Badge tone={toneCanalOrigem(canalDaSolicitacaoSvo(s))}>
-                        {LABELS_CANAL_ORIGEM_SVO[canalDaSolicitacaoSvo(s)]}
-                      </Badge>
+                      <SeloCanalSvo solicitacao={s} />
                     </td>
                     <td className="whitespace-nowrap">{formatarDataHora(s.criado_em)}</td>
                     <td>
