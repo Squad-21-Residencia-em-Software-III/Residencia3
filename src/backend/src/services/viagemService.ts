@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { ORDENS_SVO_EM_CURSO, ordemSvoEmCurso } from '../constants/statusOrdemSvo';
@@ -360,6 +361,13 @@ async function alocarOrdemSvo(trx: Knex.Transaction, dados: AlocarOrdemSvoInput,
     .first('vf.id');
   if (conflitoAdministrativo) throw new AppError('Um recurso já está reservado no período solicitado', 409, 'CONFLITO_AGENDA');
   const roteiro = dados.roteiro_svo;
+  if (roteiro && !env.recursosOperacionais.flags.mapasSvo) {
+    throw new AppError(
+      'O roteiro compartilhado SVO está desativado neste ambiente.',
+      404,
+      'RECURSO_DESATIVADO'
+    );
+  }
   const vinculado = ordemReprogramada ? await deslocamentoDaOrdem(trx, ordemReprogramada, true) : undefined;
   if (vinculado?.tem_roteiro && roteiro?.deslocamentoId !== vinculado.id) {
     throw new AppError('Reprograme a ordem junto ao roteiro que a contém', 409);

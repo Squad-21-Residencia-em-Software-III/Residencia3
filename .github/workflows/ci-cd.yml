@@ -126,6 +126,7 @@ jobs:
         run: |
           npm run db:provisionar-app-user
           npm run migrate
+          npm run db:validar-checkpoints-gps
           npm run db:provisionar-app-user
           npm run db:validar-solicitacoes-externas-svo
 
