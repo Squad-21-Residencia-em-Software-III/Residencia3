@@ -163,3 +163,17 @@ A SCRUM-303 segue em andamento. A develop integrada e a busca por branches com a
 | PWA instalada | Use um perfil de teste do Chrome ou Edge e abra a origem local do build. Instale pelo ícone da barra de endereço ou pela opção de instalar o site como aplicativo. Abra pelo atalho do aplicativo e salve alto contraste, texto 150%, tritanopia e animações reduzidas. Feche a janela do app e encerre todos os processos do navegador desse perfil. Reabra pelo atalho, registre a primeira pintura e confirme o modo standalone com `matchMedia('(display-mode: standalone)').matches`. Repita com o servidor local inacessível depois que o service worker controlar a página. Confira a abertura do shell e as preferências disponíveis offline. Em seguida reconecte, entre na conta sintética A, reabra o aplicativo e verifique a sessão. Saia, entre na conta B e confirme o isolamento das preferências, depois retorne à conta A para conferir a recuperação. A instalação pela interface foi interrompida na rodada anterior. Nesta rodada, o Chrome do perfil descartável retornou comando indisponível para `PWA.install` no DevTools Protocol. |
 | Cores forçadas do Windows | Em Configurações → Acessibilidade → Temas de contraste, aplique um tema, abra a aplicação de teste e confirme `matchMedia('(forced-colors: active)').matches`. Percorra com Tab os focos de preferências, diálogo de viagem, controles de foto e seletor de endereço. Confira o contorno de foco, selos, a barra de consumo e a ocupação. Registre uma captura e restaure o tema do sistema. O controle do Windows não apresentou uma janela de Configurações para interagir nesta sessão. A matriz existente cobre cores forçadas emuladas. |
 | Dispositivos físicos | Use um aparelho de teste para fotografar um odômetro sintético e um dispositivo com GPS para os fluxos disponíveis. Registre modelo, SO, navegador e estado de permissão. A matriz existente usou arquivos sintéticos e geolocalização emulada. |
+
+### Notificações durante diálogos e folhas inferiores
+
+Com um diálogo ativo, o aviso de nova notificação aparece na região de status
+do diálogo no topo. A ação de abrir e o botão de dispensar ficam disponíveis
+no toast após o fechamento do último diálogo. Seus oito segundos de exibição
+começam quando ele volta a ficar disponível. A abertura do aviso é descartada
+se a pilha de diálogos mudar durante a consulta do destino.
+
+As folhas inferiores ocupam a largura da área segura até a largura máxima
+do componente. O corpo e a barra de ações usam o mesmo recuo inferior e
+acompanham a viewport visual quando o teclado reduz a área disponível. Nos
+rodapés compartilhados, Cancelar precede a confirmação tanto na tela quanto
+na navegação por teclado.

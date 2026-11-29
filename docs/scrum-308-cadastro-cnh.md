@@ -1,180 +1,89 @@
-# SCRUM-308: cadastro e edição de CNH de motoristas
+# SCRUM-308 — Cadastro e edição da CNH
 
-Com esta entrega, o perfil competente registra e corrige a CNH de um usuário-motorista que já existe. Os zeros à esquerda são preservados, cadastros duplicados são barrados no banco e a auditoria não guarda o número.
+Na aba Motoristas (`/equipe?aba=motoristas`), o perfil competente cadastra a CNH de um usuário-motorista existente e corrige os campos do cadastro. A operação preserva zeros à esquerda, impede duplicidade e grava o dado e a auditoria na mesma transação.
 
-Dependências: SCRUM-15, SCRUM-63 e SCRUM-64 (contrato), SCRUM-301 (história), SCRUM-297 (homologação).
+Dependências de contrato em SCRUM-15, SCRUM-63 e SCRUM-64, história SCRUM-301 e homologação SCRUM-297.
 
-## Ativação
+## Competência e ativação
 
-A escrita fica **desligada por padrão**. Ela depende da confirmação institucional da matriz por ação e por unidade.
+A [regra 6 da matriz](matriz-de-acesso.md) prevê as seguintes competências, sujeitas à confirmação institucional por ação e unidade.
 
-| Camada | Variável | Desligada |
+| Perfil | Frota Administrativa | SVO |
 |---|---|---|
-| Backend | `MOTORISTAS_ESCRITA_ATIVA=true\|false` | As quatro rotas novas respondem 404 aos perfis permitidos e 403 aos demais. |
-| Frontend | `VITE_MOTORISTAS_ESCRITA_ATIVA=true\|false` | O botão "Cadastrar motorista" e a coluna "Ações" não aparecem. |
+| Administrador | Cadastro, consulta para edição e correção | Cadastro, consulta para edição e correção |
+| Gestor de Frota | Cadastro, consulta para edição e correção | Fora da competência |
+| Gestor SVO com associação à unidade SVO | Fora da competência | Cadastro, consulta para edição e correção |
+| Gestor SVO sem associação e demais perfis | Fora da competência | Fora da competência |
 
-Na variável do backend, qualquer valor diferente de `true` ou `false` impede a inicialização. Ligue as duas variáveis juntas, e só depois da migration desta issue.
+O servidor deriva o tipo do cadastro do perfil atual do usuário selecionado. Para acessar o detalhe de edição, o registro precisa estar vinculado a um usuário com perfil correspondente ao tipo do motorista. Um vínculo divergente exige revisão pelo responsável cadastral.
 
-## Competência
+As flags `MOTORISTAS_ESCRITA_ATIVA` e `VITE_MOTORISTAS_ESCRITA_ATIVA` iniciam desligadas. A flag do frontend controla as ações da tela. O backend bloqueia as quatro rotas de gestão enquanto sua flag estiver desligada. A listagem e a identificação usada no abastecimento funcionam independentemente das flags.
 
-Esta é a regra 6 de `docs/matriz-de-acesso.md`:
+Confirme a competência e as regras de categoria e validade antes de ativar as flags no ambiente institucional. As migrations têm um procedimento próprio e podem rodar com as flags desligadas.
 
-| Perfil | Motoristas FROTA | Motoristas SVO |
-|---|---|---|
-| Administrador | cadastra, lê o número integral, corrige | cadastra, lê o número integral, corrige |
-| Gestor de Frota | cadastra, lê o número integral, corrige | 403 |
-| Gestor SVO (associado à unidade SVO) | 403 | cadastra, lê o número integral, corrige |
-| Gestor SVO sem associação | 403 | 403 |
-| Demais perfis | 403 | 403 |
+## Contrato HTTP
 
-O `tipo_motorista` é derivado do perfil do usuário selecionado (`MOTORISTA_FROTA` vira `FROTA`, `MOTORISTA_SVO` vira `SVO`). O cliente não envia esse campo.
-
-## Contrato
-
-### Rotas
-
-- `GET /api/motoristas`: lista sem o número integral. Cada item traz `cnh_final` (os 4 dígitos finais) no lugar de `numero_cnh`. A busca da tela vale só pelo nome.
-- `GET /api/motoristas/me`: o próprio motorista vê a própria CNH. Sem mudança.
-- `GET /api/motoristas/usuarios-elegiveis`: devolve `[{ id, nome, perfil }]`. Lista usuários ativos com perfil de motorista que o autor pode gerir e que ainda não têm registro.
-- `GET /api/motoristas/:id`: devolve `MotoristaDetalhe`, com o número integral e `Cache-Control: no-store`.
-- `POST /api/motoristas`: responde 201 com `Location` e devolve `MotoristaDetalhe`.
-- `PATCH /api/motoristas/:id`: altera só os campos enviados e devolve `MotoristaDetalhe`.
-
-### Corpos e DTO
-
-```ts
-// POST (.strict(): qualquer outro campo, como tipo_motorista, status, perfil, unidade_id ou id → 400)
-{ usuario_id: number; numero_cnh: string; categoria_cnh: string; validade_cnh: 'AAAA-MM-DD' }
-// PATCH (.strict(), ao menos um campo; usuario_id, tipo_motorista e status não podem ser alterados)
-{ numero_cnh?: string; categoria_cnh?: string; validade_cnh?: 'AAAA-MM-DD' }
-// MotoristaDetalhe
-{ id, usuario_id, nome, numero_cnh, categoria_cnh, validade_cnh, tipo_motorista, status, cnh_vencida: boolean }
-```
-
-### Erros
-
-| Status | Corpo | Quando |
-|---|---|---|
-| 400 | `{ erro: 'Dados inválidos', detalhes: [{ campo, mensagem }] }` | Validação Zod; `campo` é `numero_cnh`, `categoria_cnh`, `validade_cnh`, `usuario_id` ou o campo indevido |
-| 400 | `{ erro: 'ID do motorista inválido' }` | `:id` não é um inteiro entre 1 e 2147483647 |
-| 403 | `{ erro }` | Perfil sem permissão, operação de outra competência ou Gestor SVO sem associação |
-| 404 | `{ erro }` | Motorista inexistente ou escrita desligada |
-| 409 | `{ erro: 'Já existe um motorista cadastrado com esta CNH', codigo: 'CNH_DUPLICADA' }` | CNH equivalente já cadastrada |
-| 409 | `{ erro: 'Este usuário já possui cadastro de motorista', codigo: 'MOTORISTA_JA_CADASTRADO' }` | O usuário já tem registro |
-| 422 | `{ erro, codigo: 'USUARIO_NAO_ELEGIVEL' }` | Usuário inexistente, inativo ou sem perfil de motorista |
-
-Nenhuma resposta 409 revela id, nome ou outro dado do titular do registro em conflito.
-
-## Regras de validação
-
-As regras estão em `src/backend/src/constants/cnh.ts`, e o espelho do cliente em `src/frontend/src/utils/cnh.ts`.
-
-**Número**
-- É sempre texto: um número JSON é rejeitado, porque perderia os zeros à esquerda.
-- A normalização remove **apenas** espaços, pontos e hífens.
-- Depois de normalizado, precisa ter exatamente 11 dígitos.
-- Números manifestamente inválidos, com todos os dígitos iguais, são rejeitados.
-
-**Dígito verificador: não implementado.** O art. 10, inciso I, da Resolução CONTRAN 1.020/2025 descreve o Registro Nacional como nove caracteres mais dois dígitos verificadores, mas não especifica o algoritmo. Sem a especificação oficial vigente e exemplos confiáveis, a validação fica só estrutural, isolada em `validarEstruturaCnh`. Qualquer verificação de DV no futuro precisa registrar a evidência normativa no PR.
-
-**Categoria**
-- Recebe `trim` e é convertida para maiúsculas.
-- Precisa estar na lista aprovada: `A, B, C, D, E, AB, AC, AD, AE`, como string ordenada.
-- `ACC` fica fora porque não habilita veículos da frota.
-- A lista ainda depende de confirmação institucional.
-
-**Validade**
-- Data civil estrita no formato `AAAA-MM-DD`: confere dias do mês e ano bissexto, sem passar por `Date`, sem rolagem de dia e sem timestamp.
-- Limites: de 2000-01-01 a 2099-12-31.
-- Ela é gravada em coluna `date` e lida com `to_char`.
-
-**CNH vencida** é aceita. A resposta traz `cnh_vencida: true`, comparando datas civis no fuso America/Sao_Paulo. É uma condição distinta de dado malformado.
-
-## Banco
-
-A migration `20261128120000_scrum_308_unicidade_cnh_motoristas.js` é não destrutiva:
-
-1. Faz uma pré-checagem só de leitura dos grupos de CNH equivalente e dos `usuario_id` duplicados. Se encontrar algum, **aborta**: a transação é desfeita, nenhuma linha muda, e a mensagem traz as contagens.
-2. Cria `uq_motoristas_numero_cnh_canonico` sobre `regexp_replace(numero_cnh, '[[:space:].-]', '', 'g')`.
-3. Cria `uq_motoristas_usuario_id` em `(usuario_id) WHERE usuario_id IS NOT NULL`.
-4. O `down` remove os dois índices.
-
-Não altera nenhuma linha nem FK. Viagens, ordens, abastecimentos, multas e evidências continuam com os vínculos.
-
-## Concorrência
-
-O cadastro roda numa única transação:
-
-1. `SELECT ... FOR UPDATE` no usuário.
-2. `pg_advisory_xact_lock(hashtext('motoristas.cnh:' || canônico))`.
-3. Pré-checagem canônica.
-4. INSERT.
-5. Auditoria.
-
-Uma corrida que passe da pré-checagem é barrada pelos índices únicos, e o erro 23505 vira 409 pelo nome da restrição.
-
-## Auditoria e minimização
-
-- As ações de auditoria são `CADASTROU_MOTORISTA id=<id> usuario_id=<id>` e `ATUALIZOU_MOTORISTA id=<id> campos=<nomes>`, no módulo `MOTORISTAS`. Ficam no mesmo commit do dado: se a auditoria falhar, o cadastro é desfeito. **O número nunca entra na auditoria.**
-- `GET /documentos/vencimentos` passou a mostrar a CNH como `•••••••1234`.
-- O log de requisição registra só método, status, duração e requestId, nunca corpo nem caminho.
-- O número integral aparece apenas em `GET/POST/PATCH /motoristas/:id`, com `no-store`, no formulário de edição.
-
-## Inventário de legado e saneamento
-
-O comando `npm run db:inventariar-cnh` (em `src/backend`) é somente leitura. Ele reporta:
-- formatos (11 dígitos, com separadores, comprimento diferente, caracteres não numéricos, dígitos repetidos);
-- categorias fora da lista;
-- validades fora dos limites e vencidas;
-- registros sem usuário;
-- colisões, mostradas só com ids e os 4 dígitos finais.
-
-A fixture sintética de legado está em `src/backend/src/tests/fixtures/motoristasLegado.ts`.
-
-Se a migration abortar:
-1. Rode o inventário e leve os grupos de colisão (ids) ao responsável pelos dados.
-2. Para cada grupo, decida com aprovação qual registro permanece. Os demais podem estar referenciados por viagens ou abastecimentos (FK `RESTRICT`), por isso **não apague linhas**. A correção é o número do registro errado.
-3. Faça as correções aprovadas e rode o inventário de novo até `podeAplicarRestricao: true`. Depois disso, aplique a migration.
-
-## Evidências desta entrega
-
-Ambiente: Windows 10, Node local, PostgreSQL 15 descartável em container (`frotas_teste`, porta 55433, role de aplicação `frotas_app` criada por `database/init/01-criar-usuario-app.sh`). Todos os dados são sintéticos.
-
-| Cenário | Resultado |
+| Rota | Resposta |
 |---|---|
-| Migrations do zero em banco vazio (37, incluindo a 308) | ✅ |
-| `down` e `up` da 308 em banco com as seeds; hash md5 das linhas de `motoristas` antes e depois | ✅ idêntico (`5fb998a2…`, 2 linhas) |
-| Inventário em banco com as seeds | ✅ `podeAplicarRestricao: true` |
-| `motoristaCnhPostgres.test.ts` (`MOTORISTAS_CNH_POSTGRES_TESTS=1`) | ✅ 16/16 |
-| Testes de rota, serviço e validação do backend (`motoristaRoutes`, `motoristaService`, `cnhValidacao`, `matrizAcesso`) | ✅ |
-| Suíte completa do backend sem banco | ✅ 94 arquivos, 2273 testes |
-| Suítes PostgreSQL existentes com role de superusuário | ✅ sem regressão, exceto as anotadas abaixo |
-| Frontend: `ModalMotorista`, `MotoristasPage`, `permissoes` | ✅ 47 testes |
-| `npm run build` do frontend | ✅ |
+| GET /api/motoristas | Listagem com os quatro dígitos finais para números com 11 dígitos após normalização. Legados estruturalmente incompletos ficam sem final. |
+| GET /api/motoristas/me | Identificação do motorista vinculado ao usuário autenticado (`id` e `nome`), consumida no abastecimento. |
+| GET /api/motoristas/usuarios-elegiveis | `[{ id, nome, perfil }]` de usuários ativos, dentro da competência e sem motorista vinculado. |
+| GET /api/motoristas/:id | Detalhe autorizado com `numero_cnh`, `versao_cnh` e os demais dados cadastrais. |
+| POST /api/motoristas | 201, `Location` para o detalhe e dados do cadastro sem o número. |
+| PATCH /api/motoristas/:id | 200 com os dados atualizados sem o número. O formulário envia a revisão do detalhe em `X-Versao-CNH`. |
 
-O teste PostgreSQL cobre:
-- gravação do HTTP até o banco;
-- zeros preservados;
-- validade sem timestamp;
-- auditoria sem o número;
-- lista, vencimentos e `/auditorias` sem o número;
-- CNH vencida aceita;
-- dois cadastros concorrentes com representação equivalente (resultado `[201, 409]`, uma linha);
-- índice canônico sem a pré-checagem;
-- a mesma pessoa cadastrada em paralelo (`[201, 409]`);
-- edição que preserva campos;
-- 409 na edição sem identificar o terceiro;
-- competência FROTA/SVO;
-- Gestor SVO sem associação;
-- usuário sem perfil de motorista (422);
-- rollback quando a auditoria falha;
-- migration em esquema vazio e populado, com abort por CNH equivalente e por usuário duplicado, preservando as linhas;
-- vínculos de viagens e abastecimentos.
+O POST recebe `usuario_id`, `numero_cnh`, `categoria_cnh` e `validade_cnh`. O PATCH aceita um ou mais campos de CNH. Ambos rejeitam campos extras, incluindo perfil, tipo, unidade, status e identificadores fora do contrato. O cabeçalho X-Versao-CNH é obrigatório e recebe o valor de versao_cnh obtido no detalhe. O servidor verifica essa revisão na transação depois de autorizar e travar o registro.
 
-**Não executados ou com ressalva:**
-- `agendaSvoPostgres` e `chegadaColetaSvoPostgres` exigem um container com porta interna 55432 e IP fixo, e não rodaram. Pela leitura do código, elas criam um condutor novo por motorista, então o índice por usuário não as afeta.
-- `evidenciaOdometroPostgres` falhou num cenário de retenção quando rodou em paralelo com as demais suítes. Isolada, passou (10/10).
-- Com a role de aplicação real, várias suítes antigas falham por permissão (DROP/CREATE ROLE, DELETE em tabelas de notificação). Isso não tem relação com esta issue.
-- No frontend, `relatoriosApi.test.ts` falha também em `develop` (`object.stream is not a function`, ambiente jsdom), e `SessaoPush.test.tsx` é instável (passa isolado).
-- Capturas de tela anonimizadas e validação manual no navegador não foram feitas nesta sessão.
-- SHA, PR e CI: registrar no PR para `develop`.
+| Status | Condição |
+|---|---|
+| 400 | Corpo, identificador ou revisão inválidos. Cabeçalho ausente, vazio ou malformado retorna VERSAO_CNH_INVALIDA. |
+| 403 | Perfil sem competência de gestão ou Gestor SVO sem associação. |
+| 404 | Identificador inexistente ou fora da operação autorizada no GET/PATCH. Aplica-se também às rotas de gestão com a flag desligada. |
+| 409 | `CNH_DUPLICADA`, `MOTORISTA_JA_CADASTRADO` ou `CNH_DESATUALIZADA`. Em caso de revisão desatualizada, recarregue o detalhe. |
+| 422 | `USUARIO_NAO_ELEGIVEL`. Abrange usuário inexistente, inativo, fora da competência, com perfil não elegível ou vínculo divergente. |
+
+O servidor filtra pela operação antes de consultar ou travar o alvo. Durante a transação, confirma o perfil ativo, estabiliza a associação do Gestor SVO e protege o vínculo do alvo quando aplicável. O cadastro trava o usuário elegível. A gravação do número usa a chave canônica na trava transacional e na consulta de duplicidade. Os índices únicos também protegem gravações externas a esse fluxo.
+
+## Validação e correção de legado
+
+- O número é sempre texto, com 11 dígitos ASCII após normalização e sem repetição de um único dígito. Os separadores aceitos são ponto e hífen ASCII e os espaços da gramática ECMAScript, incluindo NBSP, figure space, narrow NBSP e BOM. Outros caracteres, como barra, hífen tipográfico e U+0085, permanecem disponíveis para revisão.
+- A validação é estrutural. O art. 10, inciso I, da Resolução CONTRAN 1.020/2025 descreve a composição do Registro Nacional. A inclusão de cálculo dos dígitos verificadores depende de especificação oficial vigente e exemplos verificáveis.
+- As categorias aceitas são A, B, C, D, E, AB, AC, AD e AE. O formulário reconhece diferenças de caixa e espaços externos. A pessoa pode confirmar a padronização separadamente. Caracteres desconhecidos, espaços internos e combinações incompatíveis exigem escolha explícita após conferir a habilitação.
+- A validade é uma data civil `AAAA-MM-DD` de 2000-01-01 a 2099-12-31. A validação inclui ano bissexto e rejeita datas impossíveis. Uma CNH vencida dentro dessa regra pode ser salva. O aviso usa o fuso America/Sao_Paulo.
+- Em edição, campos omitidos mantêm o valor original. Um número legado equivalente com separadores permanece como gravado. Um campo legado fora do padrão recebe aviso e pode ser corrigido independentemente dos demais.
+- Uma falha na carga do detalhe bloqueia o formulário até a recuperação. Se a gravação for confirmada e a lista falhar, a tela mantém a confirmação de gravação e oferece nova tentativa para a lista.
+
+## Vencimentos documentais
+
+A consulta mantém o limite de 200 registros. Validades de CNH fora da faixa institucional, infinitas ou ausentes aparecem como REVISAO_CADASTRAL, com data e dias nulos. A ordenação é determinística, com vencidos e próximos do vencimento primeiro, seguidos pelos registros a revisar e depois pelos demais. Dentro das faixas com data, vale a ordem crescente de vencimento. A tela de Multas mostra um aviso cadastral separado do alerta de vencimento, para conferência humana.
+
+## Proteção de dados
+
+O número integral é retornado somente no GET do detalhe de edição. As rotas de motoristas e vencimentos usam `Cache-Control: no-store`. O cliente consulta motoristas com cache desabilitado. O service worker usa `NetworkOnly` nas rotas da API. A tela é reinicializada quando muda a conta, a revisão da sessão ou o perfil. A auditoria registra a ação, os identificadores e os campos efetivamente alterados. O log da requisição registra metadados técnicos, sem o corpo.
+
+## Procedimento para o responsável pelo banco
+
+1. Confirme o ambiente e a role de migração. Confira `current_database()`, `current_user` e o endereço da conexão. Consulte na tabela `knex_migrations` se a migration `20261128120000_scrum_308_unicidade_cnh_motoristas.js` já está registrada.
+2. Em `src/backend`, rode `DB_ROLE=migration npm run db:inventariar-cnh`. O inventário é somente leitura. Agrupa colisões pela expressão SQL do índice corretivo e inclui o pré-requisito da expressão original caso ela ainda esteja pendente. A saída apresenta contagens, identificadores e classes de categoria.
+3. Encaminhe os grupos de colisão ao responsável pelos dados. Corrija apenas o que ele aprovar com base na fonte cadastral. Repita o inventário até obter `podeAplicarRestricao: true`. Preserve os registros e vínculos de viagens, coletas, abastecimentos e demais fluxos.
+4. Agende uma janela para a troca que bloqueia temporariamente a tabela `motoristas`. Se a aquisição do lock superar cinco segundos, a corretiva aborta e pode ser retomada em outra janela. Com a role de migração, rode `npm run migrate:status`, `npm run migrate` e `npm run migrate:status`.
+5. Confirme as duas migrations e os índices `uq_motoristas_numero_cnh_canonico` e `uq_motoristas_usuario_id`. Repita o inventário. Use a role restrita no serviço. Mantenha as duas flags desligadas até a autorização institucional.
+
+A migration original permanece íntegra. A corretiva `20261128120100_scrum_308_cnh_canonica_independente_locale.js` troca o índice canônico em uma transação, usando `translate` com separadores enumerados e comparação na collation C. A existência de colisão conserva a definição anterior. O rollback confere a canônica anterior antes de restaurar o índice. As operações preservam as linhas e as chaves estrangeiras.
+
+## Integração e validação
+
+O formulário funciona com o contrato atual e com o contrato proposto no [PR #247](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/pull/247). Usa portal no `document.body` e os mecanismos de foco, isolamento e fechamento do modal compartilhado.
+
+Na CI, `motoristaCnhPostgres.test.ts` usa o PostgreSQL de serviço e confirma a role restrita. A suíte verifica fluxo HTTP, equivalência Unicode sob duas collations, persistência parcial, concorrência, rollback da auditoria, inventário e migrations vazias, populadas e com colisões. As evidências anteriores à revisão constam na descrição original do [PR #250](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/pull/250).
+
+### Evidência da revisão
+
+- PostgreSQL 17.12 descartável em 127.0.0.1:55438, banco frotas_teste. A role postgres aplicou 38 migrations do zero. A role de aplicação frotas_app_scrum308 executou a suíte específica. Cenários de upgrade populado, rollback e colisões foram exercitados em esquemas temporários.
+- Edge com API e PostgreSQL reais na composição local com o head 58e699f do PR #247. Validados cadastro, edição com PATCH parcial, conflito 409, falha de detalhe e falha de recarga da lista com recuperação, escopo do Gestor de Frota, navegação por teclado, retorno de foco e rolagem interna a 320 CSS px. As falhas de rede foram simuladas em duas consultas, com as gravações e a concorrência validadas no backend real.
+- Capturas com dados sintéticos e o número de CNH ocultado. [Desktop](evidencias/scrum-308/desktop-edicao.png) e [320 CSS px](evidencias/scrum-308/mobile-320.png).
+
+### Finalização da revisão independente
+
+- 147 testes dirigidos no backend, com PostgreSQL descartável já migrado e role restrita. O PATCH com revisão ausente ou malformada não alterou dados nem gerou auditoria. Datas infinitas e fora da faixa permaneceram visíveis para revisão, diferenciadas de uma CNH vencida válida.
+- Composição local com c8bad18 do PR #247, que permanece aberto. Build com typecheck e testes do modal, da pilha de diálogos e das notificações. No Edge, verificados abertura, foco contido, Escape, restauração de foco e rolagem interna a 320 CSS px.

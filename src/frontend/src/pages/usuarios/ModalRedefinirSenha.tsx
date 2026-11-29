@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
-import { Alert, Button, Input, Modal } from '../../components/ui';
+import { Alert, Button, Input, Modal, ModalFooter } from '../../components/ui';
 import type { Usuario } from '../../types/usuario';
 import { mensagemDeErro } from '../../services/api/http';
 
@@ -26,9 +26,11 @@ export function ModalRedefinirSenha({ usuario, onClose, onSalvar }: ModalRedefin
   const [confirmarSenha, setConfirmarSenha] = useState('');
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const envioAtivo = useRef(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (envioAtivo.current) return;
     setErro('');
 
     const erroValidacao = validarSenhaForte(senha);
@@ -42,6 +44,7 @@ export function ModalRedefinirSenha({ usuario, onClose, onSalvar }: ModalRedefin
       return;
     }
 
+    envioAtivo.current = true;
     try {
       setSalvando(true);
       await onSalvar(senha);
@@ -49,13 +52,15 @@ export function ModalRedefinirSenha({ usuario, onClose, onSalvar }: ModalRedefin
     } catch (err) {
       setErro(mensagemDeErro(err));
     } finally {
+      envioAtivo.current = false;
       setSalvando(false);
     }
   };
 
   return (
-    <Modal title="Redefinir Senha do Usuário" onClose={onClose}>
+    <Modal title="Redefinir Senha do Usuário" onClose={() => { if (!envioAtivo.current) onClose(); }} bloquearFechamento={salvando}>
       <form onSubmit={handleSubmit}>
+        <span role="status" className="sr-only">{salvando ? 'Salvando nova senha.' : ''}</span>
         {erro && (
           <Alert tone="danger" className="mb-4">
             {erro}
@@ -75,6 +80,7 @@ export function ModalRedefinirSenha({ usuario, onClose, onSalvar }: ModalRedefin
           placeholder="Mínimo 8 dígitos (ex: Senha@Nova123)"
           value={senha}
           onChange={(e: ChangeEvent<HTMLInputElement>) => setSenha(e.target.value)}
+          disabled={salvando}
           required
         />
         <div className="-mt-2 mb-3.5 text-[0.6875rem] text-slate-500">
@@ -88,17 +94,18 @@ export function ModalRedefinirSenha({ usuario, onClose, onSalvar }: ModalRedefin
           placeholder="Repita a nova senha"
           value={confirmarSenha}
           onChange={(e: ChangeEvent<HTMLInputElement>) => setConfirmarSenha(e.target.value)}
+          disabled={salvando}
           required
         />
 
-        <div className="mt-4 flex flex-col-reverse justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={onClose}>
+        <ModalFooter>
+          <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
             Cancelar
           </Button>
           <Button type="submit" disabled={salvando}>
             {salvando ? 'Salvando...' : 'Salvar Nova Senha'}
           </Button>
-        </div>
+        </ModalFooter>
       </form>
     </Modal>
   );

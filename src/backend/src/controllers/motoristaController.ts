@@ -35,20 +35,18 @@ export const motoristaController = {
 
   async buscar(req: Request, res: Response): Promise<void> {
     const id = idDaRota(req);
-    res.set('Cache-Control', 'no-store');
     res.json(await motoristaService.buscarDetalhe(id, usuarioAutenticado(req)));
   },
 
   async criar(req: Request, res: Response): Promise<void> {
     const dados = criarMotoristaSchema.parse(req.body);
     const motorista = await motoristaService.criar(dados, usuarioAutenticado(req));
-    res.status(201).location(`/api/motoristas/${motorista.id}`).set('Cache-Control', 'no-store').json(motorista);
+    res.status(201).location(`/api/motoristas/${motorista.id}`).json(motorista);
   },
 
   async atualizar(req: Request, res: Response): Promise<void> {
     const id = idDaRota(req);
     const dados = atualizarMotoristaSchema.parse(req.body);
-    res.set('Cache-Control', 'no-store');
-    res.json(await motoristaService.atualizar(id, dados, usuarioAutenticado(req)));
+    res.json(await motoristaService.atualizar(id, dados, usuarioAutenticado(req), req.get('X-Versao-CNH')));
   },
 };

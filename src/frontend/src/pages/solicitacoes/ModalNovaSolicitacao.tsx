@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select, Textarea } from '../../components/ui';
 import type { NovaSolicitacaoApiInput } from '../../types/solicitacao';
@@ -28,6 +28,8 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
   const [dataChegada, setDataChegada] = useState(padraoChegada);
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
+  const envioAtivo = useRef(false);
+  const fechar = () => { if (!envioAtivo.current) onClose(); };
 
   useEffect(() => {
     let ativo = true;
@@ -46,6 +48,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (envioAtivo.current) return;
     setErro(null);
 
     const orig = origem.trim();
@@ -87,18 +90,20 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
       data_chegada_desejada: dataChegada ? new Date(dataChegada).toISOString() : undefined,
     };
 
+    envioAtivo.current = true;
     setSalvando(true);
     try {
       await onSalvar(nova);
       onClose();
     } catch (error) {
       setErro(mensagemDeErro(error));
+      envioAtivo.current = false;
       setSalvando(false);
     }
   };
 
   return (
-    <Modal onClose={onClose} title="Nova Solicitação de Viagem" maxWidth="560px" telaInteira>
+    <Modal onClose={fechar} bloquearFechamento={salvando} title="Nova Solicitação de Viagem" maxWidth="560px">
       <form onSubmit={handleSubmit} className="grid gap-4">
         {erro && <Alert tone="danger">{erro}</Alert>}
 
@@ -174,7 +179,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
           Transporte de material sensível
         </label>
         <div className="mt-2 flex justify-end gap-2 border-t border-slate-100 pt-3">
-          <Button variant="ghost" type="button" onClick={onClose}>
+          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
             Cancelar
           </Button>
           <Button variant="primary" type="submit" disabled={salvando}>

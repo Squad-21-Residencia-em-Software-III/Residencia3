@@ -1,6 +1,6 @@
 import { hojeCivil } from '../constants/cnh';
-import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
 import {
+  DIAS_ALERTA_VENCIMENTO,
   documentoModel,
   type DocumentoComVencimento,
 } from '../models/documentoModel';
@@ -8,16 +8,15 @@ import {
 export type StatusVencimento =
   | 'VENCIDO'
   | 'PROXIMO_VENCIMENTO'
-  | 'VALIDO';
+  | 'VALIDO'
+  | 'REVISAO_CADASTRAL';
 
 export interface DocumentoComAlerta extends DocumentoComVencimento {
   status_vencimento: StatusVencimento;
 }
 
-// RN15: mesma janela do aviso de CNH a vencer (SCRUM-309); novos intervalos dependem de aprovação.
-const DIAS_ALERTA_VENCIMENTO = DIAS_AVISO_CNH;
-
-function definirStatus(dias: number): StatusVencimento {
+function definirStatus(dias: number | null): StatusVencimento {
+  if (dias === null) return 'REVISAO_CADASTRAL';
   if (dias < 0) {
     return 'VENCIDO';
   }
@@ -36,10 +35,7 @@ export const documentoService = {
 
     return documentos.map((documento) => ({
       ...documento,
-      dias_para_vencimento: Number(documento.dias_para_vencimento),
-      status_vencimento: definirStatus(
-        Number(documento.dias_para_vencimento)
-      ),
+      status_vencimento: definirStatus(documento.dias_para_vencimento),
     }));
   },
 };

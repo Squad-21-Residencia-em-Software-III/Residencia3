@@ -218,13 +218,22 @@ export default function MultasPage() {
     }
   };
 
+  const paraRevisao = documentosAlerta.filter((d) => d.status_vencimento === 'REVISAO_CADASTRAL').length;
+  const alertasVencimento = documentosAlerta.length - paraRevisao;
+
   return (
     <div className="grid gap-6">
       {feedback && <Alert tone={feedback.erro ? 'danger' : 'success'}>{feedback.msg}</Alert>}
       {avisoDependencias && <Alert tone="warning">{avisoDependencias}</Alert>}
 
       {/* Alerta Preventivo de Vencimento de CNH/CRLV (RN15) */}
-      {documentosAlerta.length > 0 && (
+      {paraRevisao > 0 && (
+        <Alert tone="warning">
+          <strong>Revisão cadastral de documentos</strong>
+          <p>{paraRevisao} documento(s) com validade que precisa ser conferida.</p>
+        </Alert>
+      )}
+      {alertasVencimento > 0 && (
         <Alert tone={alertaDocumentos.vencidos > 0 ? 'danger' : 'warning'}>
           <strong>Atenção operacional (RN15):</strong>{' '}
           {alertaDocumentos.vencidos} documento(s) vencido(s) e {alertaDocumentos.proximos} com vencimento em até 30

@@ -41,14 +41,17 @@ export interface Motorista extends MotoristaBase {
   cnh_final: string;
 }
 
-/** `GET /motoristas/me`: o próprio motorista vê a CNH completa. */
-export interface MotoristaComCnh extends MotoristaBase {
-  numero_cnh: string; // texto: preserva zeros à esquerda
+/** Identificação usada pelo condutor no abastecimento. */
+export type MotoristaIdentificacao = Pick<MotoristaBase, 'id' | 'nome'>;
+
+export interface MotoristaGravado extends MotoristaBase {
+  cnh_vencida: boolean;
 }
 
-/** `GET/POST/PATCH /motoristas/:id`: fluxo de edição autorizado (SCRUM-308). */
-export interface MotoristaDetalhe extends MotoristaComCnh {
-  cnh_vencida: boolean;
+/** GET /motoristas/:id, disponível no formulário autorizado. */
+export interface MotoristaDetalhe extends MotoristaGravado {
+  numero_cnh: string;
+  versao_cnh: string;
 }
 
 /** `GET /motoristas/usuarios-elegiveis`: usuários motoristas ainda sem registro. */

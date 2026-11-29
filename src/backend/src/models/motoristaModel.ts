@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { sqlCnhCanonica, sqlNumeroCnhEstrutural } from '../constants/cnh';
+import { sqlCnhCanonica, sqlFinalCnh, sqlNumeroCnhEstrutural } from '../constants/cnh';
 import type { ListarMotoristasFiltros } from '../validators/motoristaSchemas';
 
 export type StatusMotorista = 'DISPONIVEL' | 'EM_VIAGEM' | 'INATIVO' | 'AFASTADO' | 'DESIGNADO';
@@ -30,6 +30,8 @@ export interface MotoristaResumoBruto extends MotoristaResumo {
   numero_estrutural: boolean;
 }
 
+export type MotoristaIdentificacao = Pick<MotoristaComNome, 'id' | 'nome'>;
+
 export interface UsuarioElegivel {
   id: number;
   nome: string;
@@ -39,7 +41,6 @@ export interface UsuarioElegivel {
 export interface UsuarioParaMotorista {
   id: number;
   perfil: string;
-  ativo: boolean;
 }
 
 export interface DadosNovoMotorista {
@@ -62,7 +63,7 @@ function colunasDetalhe(conexao: Knex | Knex.Transaction) {
     'm.numero_cnh',
     'm.categoria_cnh',
     // Mantém a data no formato AAAA-MM-DD, sem conversão de fuso
-    conexao.raw("to_char(m.validade_cnh, 'YYYY-MM-DD') as validade_cnh"),
+    conexao.raw("coalesce(to_char(m.validade_cnh, 'YYYY-MM-DD'), m.validade_cnh::text) as validade_cnh"),
     'm.tipo_motorista',
     'm.status',
   ];
@@ -75,11 +76,11 @@ export const motoristaModel = {
       .select(
         'm.id',
         'm.usuario_id',
-        'u.nome',
-        db.raw(`right(${sqlCnhCanonica('m.numero_cnh')}, 4) as cnh_final`),
+        db.raw("coalesce(u.nome, 'Motorista sem vínculo') as nome"),
+        db.raw(`${sqlFinalCnh('m.numero_cnh')} as cnh_final`),
         db.raw(`${sqlNumeroCnhEstrutural('m.numero_cnh')} as numero_estrutural`),
         'm.categoria_cnh',
-        db.raw("to_char(m.validade_cnh, 'YYYY-MM-DD') as validade_cnh"),
+        db.raw("coalesce(to_char(m.validade_cnh, 'YYYY-MM-DD'), m.validade_cnh::text) as validade_cnh"),
         'm.tipo_motorista',
         'm.status'
       )
@@ -100,36 +101,42 @@ export const motoristaModel = {
     return conexao('motoristas').where({ id }).first();
   },
 
-  /** Detalhe com o número integral: só para o fluxo de edição autorizado. */
-  buscarDetalhe(id: number, trx?: Knex.Transaction): Promise<MotoristaComNome | undefined> {
-    const conexao = trx || db;
-    return conexao('motoristas as m')
-      .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
-      .select(colunasDetalhe(conexao))
+  /** Escopo e vínculo são parte da consulta, inclusive antes de adquirir travas. */
+  buscarDetalhe(id: number, tipos: TipoMotorista[], trx: Knex.Transaction, travar = false): Promise<MotoristaComNome | undefined> {
+    const linha = trx('motoristas as m')
+      .join('usuarios as u', 'u.id', 'm.usuario_id')
+      .select(colunasDetalhe(trx))
       .where('m.id', id)
+      .where((q) => {
+        for (const tipo of tipos) q.orWhere({ 'm.tipo_motorista': tipo, 'u.perfil': PERFIL_DO_TIPO[tipo] });
+      })
+      .whereIn('m.tipo_motorista', tipos)
       .first();
+
+    return travar ? linha.forUpdate('u', 'm') : linha;
   },
 
-  buscarParaAtualizar(id: number, trx: Knex.Transaction): Promise<Pick<Motorista, 'id' | 'tipo_motorista'> | undefined> {
-    return trx('motoristas').select('id', 'tipo_motorista').where({ id }).forUpdate().first();
-  },
-
-  buscarPorUsuarioId(usuarioId: number, trx?: Knex.Transaction): Promise<MotoristaComNome | undefined> {
-    const conexao = trx || db;
-    return conexao('motoristas as m')
-      .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
-      .select(colunasDetalhe(conexao))
+  buscarPorUsuarioId(usuarioId: number): Promise<MotoristaIdentificacao | undefined> {
+    return db('motoristas as m')
+      .join('usuarios as u', 'u.id', 'm.usuario_id')
+      .select('m.id', 'u.nome')
       .where('m.usuario_id', usuarioId)
       .first();
   },
 
-  /** Trava o usuário para serializar cadastros concorrentes da mesma pessoa. */
-  travarUsuario(usuarioId: number, trx: Knex.Transaction): Promise<UsuarioParaMotorista | undefined> {
-    return trx('usuarios').select('id', 'perfil', 'ativo').where({ id: usuarioId }).forUpdate().first();
+  async travarAutorAtivo(id: number, perfil: string, trx: Knex.Transaction): Promise<boolean> {
+    return Boolean(await trx('usuarios').where({ id, perfil, ativo: true }).forShare().first('id'));
   },
 
-  async existeParaUsuario(usuarioId: number, trx: Knex.Transaction): Promise<boolean> {
-    return Boolean(await trx('motoristas').where({ usuario_id: usuarioId }).first('id'));
+  /** Serializa cadastros concorrentes da mesma pessoa apenas dentro do escopo do autor. */
+  travarUsuarioElegivel(id: number, tipos: TipoMotorista[], trx: Knex.Transaction): Promise<UsuarioParaMotorista | undefined> {
+    return trx('usuarios').select('id', 'perfil').where({ id, ativo: true })
+      .whereIn('perfil', tipos.map((tipo) => PERFIL_DO_TIPO[tipo])).forUpdate().first();
+  },
+
+  async tipoCadastradoParaUsuario(usuarioId: number, trx: Knex.Transaction): Promise<TipoMotorista | undefined> {
+    const motorista = await trx('motoristas').where({ usuario_id: usuarioId }).first('tipo_motorista');
+    return motorista?.tipo_motorista;
   },
 
   /** Serializa, até o fim da transação, gravações que usem o mesmo número canônico. */
@@ -153,8 +160,8 @@ export const motoristaModel = {
   },
 
   /** Usuários ativos com perfil de motorista do tipo permitido e ainda sem registro em motoristas. */
-  listarUsuariosElegiveis(tipos: TipoMotorista[]): Promise<UsuarioElegivel[]> {
-    return db('usuarios as u')
+  listarUsuariosElegiveis(tipos: TipoMotorista[], conexao: Knex = db): Promise<UsuarioElegivel[]> {
+    return conexao('usuarios as u')
       .leftJoin('motoristas as m', 'm.usuario_id', 'u.id')
       .select('u.id', 'u.nome', 'u.perfil')
       .where('u.ativo', true)

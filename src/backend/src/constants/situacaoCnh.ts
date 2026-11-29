@@ -17,9 +17,9 @@ export type ConferenciaCnh = 'NAO_REALIZADA';
 
 export interface IndicacaoCnh {
   situacao: SituacaoCnh;
-  /** AAAA-MM-DD; null quando a validade gravada não é uma data civil legível. */
+  /** AAAA-MM-DD; null quando a validade gravada é ilegível ou fora dos limites do cadastro. */
   validade: string | null;
-  /** Dias civis até a validade (0 = vence hoje, negativo = vencida); null sem validade legível. */
+  /** Dias civis até a validade (0 = vence hoje, negativo = vencida); null sem validade utilizável. */
   dias_para_vencimento: number | null;
   pendencias: PendenciaCadastroCnh[];
   /** Dia civil (Brasília) usado no cálculo. */
@@ -79,10 +79,11 @@ export interface DadosCadastroCnh {
 
 /**
  * Precedência:
- * 1. sem data de validade legível → INCOMPLETA (não se infere vencimento);
- * 2. validade anterior a hoje → VENCIDA: é a mesma comparação que já bloqueia as operações,
- *    então lista, dashboard e bloqueio concordam mesmo para validade fora dos limites do cadastro;
- * 3. qualquer pendência cadastral (número, categoria, validade fora dos limites) → INCOMPLETA;
+ * 1. validade ilegível ou fora dos limites do cadastro (2000-01-01 a 2099-12-31) → INCOMPLETA, sem
+ *    inferir vencimento; é o mesmo critério da "revisão cadastral" de /documentos/vencimentos e de
+ *    `cnhVencida` (SCRUM-308). O bloqueio das operações continua comparando a data gravada;
+ * 2. validade anterior a hoje → VENCIDA;
+ * 3. outra pendência cadastral (número ou categoria) → INCOMPLETA;
  * 4. senão A_VENCER (até DIAS_AVISO_CNH dias, inclusive) ou VALIDA.
  */
 export function indicarCnh(dados: DadosCadastroCnh, hoje: string = hojeCivil()): IndicacaoCnh {
@@ -91,8 +92,8 @@ export function indicarCnh(dados: DadosCadastroCnh, hoje: string = hojeCivil()):
   if (!dados.categoria_cnh || !(CATEGORIAS_CNH_APROVADAS as readonly string[]).includes(dados.categoria_cnh)) {
     pendencias.push('CATEGORIA');
   }
-  const validade = typeof dados.validade_cnh === 'string' && dataCivilValida(dados.validade_cnh) ? dados.validade_cnh : null;
-  if (!validadeUtilizavel(validade)) pendencias.push('VALIDADE');
+  const validade = validadeUtilizavel(dados.validade_cnh) ? dados.validade_cnh : null;
+  if (!validade) pendencias.push('VALIDADE');
 
   const dias = validade ? diasEntreDatasCivis(hoje, validade) : null;
   let situacao: SituacaoCnh;

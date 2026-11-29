@@ -6,15 +6,16 @@ vi.mock('../models/auditoriaModel', () => ({
   auditoriaModel: { registrar: vi.fn() },
   MODULOS_AUDITORIA: { MOTORISTAS: 'MOTORISTAS' },
 }));
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
 vi.mock('../models/motoristaModel', () => ({
   motoristaModel: {
-    travarUsuario: vi.fn(),
-    existeParaUsuario: vi.fn(),
+    travarUsuarioElegivel: vi.fn(),
+    tipoCadastradoParaUsuario: vi.fn(),
     travarNumeroCnh: vi.fn(),
     existeCnhCanonica: vi.fn(),
     criar: vi.fn(),
     buscarDetalhe: vi.fn(),
-    buscarParaAtualizar: vi.fn(),
+    travarAutorAtivo: vi.fn(),
     atualizarCnh: vi.fn(),
     listarUsuariosElegiveis: vi.fn(),
   },
@@ -35,12 +36,12 @@ const erroUnique = (constraint: string) => Object.assign(new Error('duplicate ke
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(motoristaModel.travarUsuario).mockResolvedValue({ id: 5, perfil: 'MOTORISTA_FROTA', ativo: true });
-  vi.mocked(motoristaModel.existeParaUsuario).mockResolvedValue(false);
+  vi.mocked(motoristaModel.travarAutorAtivo).mockResolvedValue(true);
+  vi.mocked(motoristaModel.travarUsuarioElegivel).mockResolvedValue({ id: 5, perfil: 'MOTORISTA_FROTA' });
+  vi.mocked(motoristaModel.tipoCadastradoParaUsuario).mockResolvedValue(undefined);
   vi.mocked(motoristaModel.existeCnhCanonica).mockResolvedValue(false);
   vi.mocked(motoristaModel.criar).mockResolvedValue(9);
   vi.mocked(motoristaModel.buscarDetalhe).mockResolvedValue(detalhe);
-  vi.mocked(motoristaModel.buscarParaAtualizar).mockResolvedValue({ id: 9, tipo_motorista: 'FROTA' });
 });
 
 describe('tiposGerenciaveis', () => {
@@ -76,32 +77,29 @@ describe('motoristaService.criar', () => {
 
   it.each([
     ['inexistente', undefined],
-    ['inativo', { id: 5, perfil: 'MOTORISTA_FROTA', ativo: false }],
-    ['sem perfil de motorista', { id: 5, perfil: 'SOLICITANTE', ativo: true }],
+
+    ['sem perfil de motorista', { id: 5, perfil: 'SOLICITANTE' }],
   ])('recusa usuário %s com 422', async (_caso, usuario) => {
-    vi.mocked(motoristaModel.travarUsuario).mockResolvedValue(usuario);
+    vi.mocked(motoristaModel.travarUsuarioElegivel).mockResolvedValue(usuario);
 
     await expect(motoristaService.criar(novo, ADM)).rejects.toMatchObject({ statusCode: 422, codigo: 'USUARIO_NAO_ELEGIVEL' });
     expect(motoristaModel.criar).not.toHaveBeenCalled();
   });
 
-  it('Gestor de Frota não cadastra motorista SVO', async () => {
-    vi.mocked(motoristaModel.travarUsuario).mockResolvedValue({ id: 5, perfil: 'MOTORISTA_SVO', ativo: true });
-
-    await expect(motoristaService.criar(novo, GF)).rejects.toMatchObject({ statusCode: 403 });
+  it('envia apenas tipos da operação do autor para a consulta de elegibilidade', async () => {
+    vi.mocked(motoristaModel.travarUsuarioElegivel).mockResolvedValueOnce(undefined);
+    await expect(motoristaService.criar(novo, GF)).rejects.toMatchObject({ statusCode: 422, codigo: 'USUARIO_NAO_ELEGIVEL' });
+    expect(motoristaModel.travarUsuarioElegivel).toHaveBeenCalledWith(novo.usuario_id, ['FROTA'], trx);
     expect(motoristaModel.criar).not.toHaveBeenCalled();
-  });
 
-  it('Gestor SVO não cadastra motorista FROTA, mas cadastra SVO', async () => {
-    await expect(motoristaService.criar(novo, GS)).rejects.toMatchObject({ statusCode: 403 });
-
-    vi.mocked(motoristaModel.travarUsuario).mockResolvedValue({ id: 5, perfil: 'MOTORISTA_SVO', ativo: true });
+    vi.mocked(motoristaModel.travarUsuarioElegivel).mockResolvedValueOnce({ id: 5, perfil: 'MOTORISTA_SVO' });
     await motoristaService.criar(novo, GS);
+    expect(motoristaModel.travarUsuarioElegivel).toHaveBeenCalledWith(novo.usuario_id, ['SVO'], trx);
     expect(motoristaModel.criar).toHaveBeenCalledWith(expect.objectContaining({ tipo_motorista: 'SVO' }), trx);
   });
 
   it('pré-checagem: usuário já cadastrado vira 409', async () => {
-    vi.mocked(motoristaModel.existeParaUsuario).mockResolvedValue(true);
+    vi.mocked(motoristaModel.tipoCadastradoParaUsuario).mockResolvedValue('FROTA');
 
     await expect(motoristaService.criar(novo, ADM)).rejects.toMatchObject({ statusCode: 409, codigo: 'MOTORISTA_JA_CADASTRADO' });
   });
@@ -133,7 +131,7 @@ describe('motoristaService.criar', () => {
 
 describe('motoristaService.atualizar', () => {
   it('atualiza só os campos enviados e audita os nomes dos campos', async () => {
-    await motoristaService.atualizar(9, { validade_cnh: '2031-01-15' }, GF);
+    await motoristaService.atualizar(9, { validade_cnh: '2031-01-15' }, GF, (await motoristaService.buscarDetalhe(9, GF)).versao_cnh);
 
     expect(motoristaModel.atualizarCnh).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, trx);
     expect(motoristaModel.travarNumeroCnh).not.toHaveBeenCalled();
@@ -144,35 +142,47 @@ describe('motoristaService.atualizar', () => {
   });
 
   it('troca de número verifica duplicidade ignorando o próprio registro', async () => {
-    await motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM);
+    await motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM, (await motoristaService.buscarDetalhe(9, ADM)).versao_cnh);
 
     expect(motoristaModel.travarNumeroCnh).toHaveBeenCalledWith('00011122233', trx);
     expect(motoristaModel.existeCnhCanonica).toHaveBeenCalledWith('00011122233', trx, 9);
     expect(JSON.stringify(vi.mocked(auditoriaModel.registrar).mock.calls)).not.toContain('00011122233');
   });
 
-  it('404 quando o motorista não existe', async () => {
-    vi.mocked(motoristaModel.buscarParaAtualizar).mockResolvedValue(undefined);
+  it.each([undefined, '', 'A'.repeat(42) + 'B', 'inválida'])('rejeita revisão ausente ou malformada (%s)', async (versao) => {
+    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, ADM, versao))
+      .rejects.toMatchObject({ statusCode: 400, codigo: 'VERSAO_CNH_INVALIDA' });
+    expect(motoristaModel.buscarDetalhe).toHaveBeenCalledWith(9, ['FROTA', 'SVO'], trx, true);
+    expect(motoristaModel.atualizarCnh).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+  });
 
-    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, ADM)).rejects.toMatchObject({ statusCode: 404 });
+  it('404 quando o motorista não existe', async () => {
+    vi.mocked(motoristaModel.buscarDetalhe).mockResolvedValue(undefined);
+
+    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, ADM, undefined)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('Gestor SVO não edita motorista FROTA', async () => {
-    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, GS)).rejects.toMatchObject({ statusCode: 403 });
+    vi.mocked(motoristaModel.buscarDetalhe).mockResolvedValueOnce(undefined);
+    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, GS, undefined)).rejects.toMatchObject({ statusCode: 404 });
+    expect(motoristaModel.buscarDetalhe).toHaveBeenCalledWith(9, ['SVO'], trx, true);
     expect(motoristaModel.atualizarCnh).not.toHaveBeenCalled();
   });
 
   it('CNH de outro motorista vira 409', async () => {
     vi.mocked(motoristaModel.existeCnhCanonica).mockResolvedValue(true);
 
-    await expect(motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM, (await motoristaService.buscarDetalhe(9, ADM)).versao_cnh)).rejects.toMatchObject({ statusCode: 409 });
     expect(motoristaModel.atualizarCnh).not.toHaveBeenCalled();
   });
 });
 
 describe('motoristaService.buscarDetalhe e elegíveis', () => {
   it('aplica a competência ao detalhe', async () => {
-    await expect(motoristaService.buscarDetalhe(9, GS)).rejects.toMatchObject({ statusCode: 403 });
+    vi.mocked(motoristaModel.buscarDetalhe).mockResolvedValueOnce(undefined);
+    await expect(motoristaService.buscarDetalhe(9, GS)).rejects.toMatchObject({ statusCode: 404 });
+    expect(motoristaModel.buscarDetalhe).toHaveBeenCalledWith(9, ['SVO'], trx);
     await expect(motoristaService.buscarDetalhe(9, GF)).resolves.toMatchObject({ numero_cnh: '01234567890' });
   });
 
@@ -185,6 +195,6 @@ describe('motoristaService.buscarDetalhe e elegíveis', () => {
   it('elegíveis filtrados pelos tipos que o autor gerencia', async () => {
     await motoristaService.listarUsuariosElegiveis(GS);
 
-    expect(motoristaModel.listarUsuariosElegiveis).toHaveBeenCalledWith(['SVO']);
+    expect(motoristaModel.listarUsuariosElegiveis).toHaveBeenCalledWith(['SVO'], trx);
   });
 });

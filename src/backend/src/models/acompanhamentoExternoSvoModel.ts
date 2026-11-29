@@ -298,6 +298,15 @@ export const acompanhamentoExternoSvoModel = {
       .update({ descartada_em: conexao.raw('clock_timestamp()') });
   },
 
+  async buscarInicioAnalise(solicitacaoId: number, conexao: Knex = db): Promise<string | null> {
+    const registro = await conexao('solicitacoes_svo_dados_externos')
+      .where({ solicitacao_id: solicitacaoId })
+      .first<{ analise_iniciada_em: Date | string | null }>('analise_iniciada_em');
+    return registro?.analise_iniciada_em
+      ? new Date(registro.analise_iniciada_em).toISOString()
+      : null;
+  },
+
   async registrarInicioAnalise(
     solicitacaoId: number,
     autorId: number,

@@ -78,10 +78,16 @@ describe('indicarCnh', () => {
     expect(foraDoLimite).toMatchObject({ situacao: 'INCOMPLETA', pendencias: ['VALIDADE'] });
   });
 
-  it('vencida tem precedência sobre pendência, como o bloqueio das operações', () => {
-    const r = indicarCnh({ numero_estrutural: false, categoria_cnh: 'X', validade_cnh: '1999-01-01' }, hoje);
+  it('vencida tem precedência sobre pendência de número e categoria', () => {
+    const r = indicarCnh({ numero_estrutural: false, categoria_cnh: 'X', validade_cnh: '2020-01-01' }, hoje);
     expect(r.situacao).toBe('VENCIDA');
-    expect(r.pendencias).toEqual(['NUMERO', 'CATEGORIA', 'VALIDADE']);
+    expect(r.pendencias).toEqual(['NUMERO', 'CATEGORIA']);
+  });
+
+  it('validade fora dos limites do cadastro é revisão (incompleta), sem inferir vencimento', () => {
+    // Mesmo critério de REVISAO_CADASTRAL em /documentos/vencimentos (SCRUM-308)
+    const r = indicarCnh(completo('1999-01-01'), hoje);
+    expect(r).toMatchObject({ situacao: 'INCOMPLETA', validade: null, dias_para_vencimento: null, pendencias: ['VALIDADE'] });
   });
 
   it('declara a fonte e que não houve conferência oficial', () => {

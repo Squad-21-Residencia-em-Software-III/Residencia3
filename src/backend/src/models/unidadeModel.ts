@@ -59,13 +59,13 @@ export const unidadeModel = {
   },
 
   // Associação do gestor a uma unidade identificada pelo nome (ex.: SVO)
-  async estaAssociadoPorNome(nome: string, usuarioId: number, conexao: Knex = db): Promise<boolean> {
-    const encontrado = await conexao('gestores_unidades as gu')
+  async estaAssociadoPorNome(nome: string, usuarioId: number, conexao: Knex = db, travar = false): Promise<boolean> {
+    const consulta = conexao('gestores_unidades as gu')
       .join('unidades as u', 'u.id', 'gu.unidade_id')
       .select('gu.unidade_id')
-      .where({ 'u.nome': nome, 'gu.usuario_id': usuarioId })
-      .first();
-    return Boolean(encontrado);
+      .where({ 'u.nome': nome, 'gu.usuario_id': usuarioId });
+    if (travar) consulta.forShare('gu', 'u');
+    return Boolean(await consulta.first());
   },
 
   async idsDasUnidadesDoGestor(usuarioId: number, conexao: Knex = db): Promise<number[]> {

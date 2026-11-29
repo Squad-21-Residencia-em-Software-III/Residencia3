@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../../services/api/http';
@@ -22,6 +22,7 @@ const detalhe: MotoristaDetalhe = {
   tipo_motorista: 'FROTA',
   status: 'DISPONIVEL',
   cnh_vencida: false,
+  versao_cnh: 'versao-sintetica',
 };
 
 const campo = (rotulo: RegExp) => screen.getByLabelText(rotulo) as HTMLInputElement;
@@ -157,7 +158,7 @@ describe('ModalMotorista: edição', () => {
     digitar(/Validade da CNH/, '2031-01-15');
     salvar(/Salvar alterações/);
 
-    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }));
+    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, detalhe.versao_cnh));
   });
 
   it('não chama o servidor sem alteração', async () => {
@@ -176,13 +177,131 @@ describe('ModalMotorista: edição', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'B' }));
     salvar(/Salvar alterações/);
 
-    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { categoria_cnh: 'A' }));
+    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { categoria_cnh: 'A' }, detalhe.versao_cnh));
+  });
+});
+
+describe('ModalMotorista: recuperação e concorrência', () => {
+  it.each([403, 404, 503])('bloqueia a edição após falha %s e permite recarregar', async (status) => {
+    vi.mocked(motoristasApi.buscar).mockRejectedValueOnce(new ApiError('Cadastro indisponível', status));
+    render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cadastro indisponível');
+    expect(campo(/Número da CNH/)).toBeDisabled();
+    expect(screen.getByRole('checkbox', { name: 'B' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeDisabled();
+    fireEvent.submit(campo(/Número da CNH/).form!);
+    expect(motoristasApi.atualizar).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    await waitFor(() => expect(campo(/Número da CNH/)).toHaveValue(detalhe.numero_cnh));
+    expect(campo(/Número da CNH/)).toBeEnabled();
+  });
+
+  it('ignora respostas atrasadas ao trocar de motorista e limpa os campos imediatamente', async () => {
+    let resolver!: (valor: MotoristaDetalhe) => void;
+    vi.mocked(motoristasApi.buscar).mockReturnValueOnce(new Promise((resolve) => { resolver = resolve; }));
+    const segundo = { ...detalhe, id: 10, nome: 'Segundo Sintético', numero_cnh: '09876543210' };
+    vi.mocked(motoristasApi.buscar).mockResolvedValueOnce(segundo);
+    const props = { modo: 'editar' as const, onClose: vi.fn(), onSalvo: vi.fn() };
+    const { rerender } = render(<ModalMotorista {...props} motoristaId={9} />);
+    const sinal = vi.mocked(motoristasApi.buscar).mock.calls[0][1];
+
+    rerender(<ModalMotorista {...props} motoristaId={10} />);
+    expect(sinal?.aborted).toBe(true);
+    await screen.findByDisplayValue(segundo.nome);
+    await act(async () => resolver(detalhe));
+    expect(campo(/Número da CNH/)).toHaveValue(segundo.numero_cnh);
+    expect(screen.queryByDisplayValue(detalhe.nome)).toBeNull();
+    expect(screen.getByRole('dialog').parentElement?.parentElement).toBe(document.body);
+  });
+
+  it('cancela uma consulta estagnada e mantém o formulário bloqueado', () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(motoristasApi.buscar).mockReturnValueOnce(new Promise(() => undefined));
+      render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
+      act(() => { vi.advanceTimersByTime(15_000); });
+      expect(screen.getByRole('alert')).toHaveTextContent('O carregamento demorou');
+      expect(vi.mocked(motoristasApi.buscar).mock.calls[0][1]?.aborted).toBe(true);
+      expect(campo(/Número da CNH/)).toBeDisabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bloqueia submissão repetida, campos, Escape e cancelamento durante a gravação', async () => {
+    let concluir!: (valor: MotoristaDetalhe) => void;
+    vi.mocked(motoristasApi.atualizar).mockReturnValueOnce(new Promise((resolve) => { concluir = resolve; }));
+    const props = { modo: 'editar' as const, motoristaId: 9, onClose: vi.fn(), onSalvo: vi.fn() };
+    render(<ModalMotorista {...props} />);
+    await screen.findByDisplayValue(detalhe.nome);
+    digitar(/Validade da CNH/, '2031-01-15');
+
+    act(() => {
+      fireEvent.submit(campo(/Número da CNH/).form!);
+      fireEvent.submit(campo(/Número da CNH/).form!);
+    });
+    expect(motoristasApi.atualizar).toHaveBeenCalledTimes(1);
+    expect(campo(/Validade da CNH/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Fechar' })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(props.onClose).not.toHaveBeenCalled();
+
+    await act(async () => concluir(detalhe));
+    expect(props.onClose).toHaveBeenCalledTimes(1);
+    expect(props.onSalvo).toHaveBeenCalledTimes(1);
+  });
+
+  it('limpa os dados sensíveis e pede recarga depois de um conflito de versão', async () => {
+    vi.mocked(motoristasApi.atualizar).mockRejectedValueOnce(new ApiError('Recarregue o cadastro', 409, [], 'CNH_DESATUALIZADA'));
+    render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    await screen.findByDisplayValue(detalhe.nome);
+    digitar(/Validade da CNH/, '2031-01-15');
+    salvar(/Salvar alterações/);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Recarregue o cadastro');
+    expect(campo(/Número da CNH/)).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Salvar alterações' })).toBeDisabled();
+  });
+
+  it.each([['b', 'B'], ['B ', 'B'], ['ab', 'AB']])('apresenta categoria legada %s e só a envia mediante confirmação', async (bruta, esperada) => {
+    vi.mocked(motoristasApi.buscar).mockResolvedValueOnce({ ...detalhe, categoria_cnh: bruta });
+    render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    const confirmar = await screen.findByRole('button', { name: 'Confirmar categoria ' + esperada });
+    for (const letra of esperada) expect(screen.getByRole('checkbox', { name: letra })).toBeChecked();
+    fireEvent.click(confirmar);
+    salvar(/Salvar alterações/);
+    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { categoria_cnh: esperada }, detalhe.versao_cnh));
+  });
+
+  it.each(['012.345.678-90', '01\u00a02345\u200767890', '01234/567890'])('corrige somente a validade de registros com número legado', async (numero_cnh) => {
+    vi.mocked(motoristasApi.buscar).mockResolvedValueOnce({ ...detalhe, categoria_cnh: 'b ', numero_cnh });
+    render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    await screen.findByDisplayValue(detalhe.nome);
+    digitar(/Validade da CNH/, '2031-01-15');
+    salvar(/Salvar alterações/);
+    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, detalhe.versao_cnh));
+  });
+
+  it.each(['B/X', 'BC', 'ACC'])('exige decisão explícita para a categoria legada %s', async (categoria_cnh) => {
+    vi.mocked(motoristasApi.buscar).mockResolvedValueOnce({ ...detalhe, categoria_cnh });
+    render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    expect(await screen.findByText(/Confirme a habilitação/)).toHaveTextContent(categoria_cnh);
+    const categoriaB = screen.getByRole('checkbox', { name: 'B' });
+    expect(categoriaB).not.toBeChecked();
+    fireEvent.click(categoriaB);
+    salvar(/Salvar alterações/);
+    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { categoria_cnh: 'B' }, detalhe.versao_cnh));
   });
 });
 
 describe('regras de CNH no cliente', () => {
   it('espelham as do servidor', () => {
     expect(normalizarCnh(' 000.123.456-78 ')).toBe('00012345678');
+    expect(normalizarCnh('\ufeff000\u00a0123\u2007456\u202f78')).toBe('00012345678');
+    expect(normalizarCnh('000123\u008545678')).toBe('000123\u008545678');
+    expect(erroValidadeCnh('2030-12-31\n')).toBe('Data de validade inválida.');
     expect(erroNumeroCnh('00012345678')).toBeNull();
     expect(erroNumeroCnh('00000000000')).toBe('Número de CNH inválido.');
     expect(erroNumeroCnh('0001234567A')).toMatch(/11 dígitos/);

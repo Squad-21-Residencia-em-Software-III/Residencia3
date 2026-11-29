@@ -1,11 +1,12 @@
 import { db } from '../config/database';
-import { sqlCategoriaCnhAprovada, sqlNumeroCnhEstrutural, VALIDADE_CNH_MAXIMA } from '../constants/cnh';
+import { sqlCategoriaCnhAprovada, sqlNumeroCnhEstrutural, VALIDADE_CNH_MAXIMA, VALIDADE_CNH_MINIMA } from '../constants/cnh';
 import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
 import { INICIO_PLANEJADO_SQL } from './periodoViagemAdministrativa';
 
-// Mesma precedência de indicarCnh (constants/situacaoCnh.ts): vencida primeiro; depois pendência
-// cadastral (incompleta); depois a janela do aviso (a vencer).
-const CNH_COM_PENDENCIA = `(NOT ${sqlNumeroCnhEstrutural()} OR NOT ${sqlCategoriaCnhAprovada()} OR validade_cnh > DATE '${VALIDADE_CNH_MAXIMA}')`;
+// Mesma precedência de indicarCnh (constants/situacaoCnh.ts): validade fora dos limites é
+// incompleta (sem inferir vencimento); depois vencida; depois número/categoria; depois a vencer.
+const VALIDADE_NOS_LIMITES = `(validade_cnh BETWEEN DATE '${VALIDADE_CNH_MINIMA}' AND DATE '${VALIDADE_CNH_MAXIMA}')`;
+const CNH_COM_PENDENCIA = `(NOT ${sqlNumeroCnhEstrutural()} OR NOT ${sqlCategoriaCnhAprovada()})`;
 
 export interface FiltrosIndicadores {
   // AAAA-MM-DD, inclusivos; ausentes deixam o lado do período aberto
@@ -74,12 +75,14 @@ export const dashboardModel = {
       ) v
       CROSS JOIN (
         SELECT
-          COUNT(*) FILTER (WHERE validade_cnh < CAST(? AS date)) AS motoristas_cnh_vencida,
+          COUNT(*) FILTER (WHERE ${VALIDADE_NOS_LIMITES} AND validade_cnh < CAST(? AS date)) AS motoristas_cnh_vencida,
           COUNT(*) FILTER (
             WHERE validade_cnh >= CAST(? AS date) AND validade_cnh <= CAST(? AS date) + ${DIAS_AVISO_CNH}
               AND NOT ${CNH_COM_PENDENCIA}
           ) AS motoristas_cnh_a_vencer,
-          COUNT(*) FILTER (WHERE validade_cnh >= CAST(? AS date) AND ${CNH_COM_PENDENCIA}) AS motoristas_cnh_incompleta
+          COUNT(*) FILTER (
+            WHERE NOT ${VALIDADE_NOS_LIMITES} OR (validade_cnh >= CAST(? AS date) AND ${CNH_COM_PENDENCIA})
+          ) AS motoristas_cnh_incompleta
         FROM motoristas
       ) m
       `,

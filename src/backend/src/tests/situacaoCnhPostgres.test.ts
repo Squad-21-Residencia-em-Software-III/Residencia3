@@ -199,7 +199,11 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     expect((await request(app).patch(`/api/viagens/${id}/finalizar`).set('Authorization', m.condutor.token).send({ tipo_operacao: 'ADMINISTRATIVA', km_final: 1010 })).status).toBe(200);
     const antes = await db('viagens_frota').where({ id }).first();
 
-    const edicao = await request(app).patch(`/api/motoristas/${m.id}`).set('Authorization', admin.token).send({ validade_cnh: '2001-01-01' });
+    // SCRUM-308: a edição exige a revisão da CNH lida no detalhe
+    const detalhe = await request(app).get(`/api/motoristas/${m.id}`).set('Authorization', admin.token);
+    expect(detalhe.body.situacao_cnh).toMatchObject({ situacao: 'VALIDA', fonte: 'CADASTRO' });
+    const edicao = await request(app).patch(`/api/motoristas/${m.id}`).set('Authorization', admin.token)
+      .set('X-Versao-CNH', detalhe.body.versao_cnh).send({ validade_cnh: '2001-01-01' });
     expect(edicao.status, JSON.stringify(edicao.body)).toBe(200);
     expect(edicao.body.situacao_cnh).toMatchObject({ situacao: 'VENCIDA', fonte: 'CADASTRO', conferencia: 'NAO_REALIZADA' });
 
@@ -214,6 +218,7 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     await motorista('FROTA', somarDias(hoje, 31)); // válida
     await motorista('FROTA', somarDias(hoje, 200), { categoria_cnh: 'ACC' }); // incompleta
     await motorista('SVO', somarDias(hoje, 200), { numero_cnh: `${nonce()}-x` }); // incompleta
+    await motorista('FROTA', '1999-01-01'); // fora dos limites: revisão cadastral, sem inferir vencimento
 
     const lista = await request(app).get('/api/motoristas').set('Authorization', admin.token);
     const dashboard = await request(app).get('/api/dashboard').set('Authorization', admin.token);
@@ -231,6 +236,8 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     const cnhs = vencimentos.body.filter((d: { origem: string }) => d.origem === 'MOTORISTA');
     if (cnhs.length < 200) {
       expect(cnhs.filter((d: { status_vencimento: string }) => d.status_vencimento === 'VENCIDO').length).toBe(conta('VENCIDA'));
+      const revisaoValidade = lista.body.filter((m: { situacao_cnh: { pendencias: string[] } }) => m.situacao_cnh.pendencias.includes('VALIDADE')).length;
+      expect(cnhs.filter((d: { status_vencimento: string }) => d.status_vencimento === 'REVISAO_CADASTRAL').length).toBe(revisaoValidade);
     }
     const doDia = lista.body.find((m: { validade_cnh: string; situacao_cnh: { dias_para_vencimento: number } }) => m.validade_cnh === hoje);
     expect(doDia.situacao_cnh).toMatchObject({ situacao: 'A_VENCER', dias_para_vencimento: 0, referencia: hoje });

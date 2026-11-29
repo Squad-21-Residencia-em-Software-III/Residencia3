@@ -21,10 +21,12 @@ situacao_cnh: {
 ```
 
 Precedência (`indicarCnh`):
-1. **INCOMPLETA** quando não há data de validade legível. Nesse caso nenhum vencimento é inferido.
-2. **VENCIDA** quando a validade é anterior a hoje. É a mesma comparação que já bloqueia as operações, então lista, dashboard e bloqueio concordam até para uma validade fora dos limites do cadastro.
-3. **INCOMPLETA** quando há alguma pendência cadastral: número sem 11 dígitos ou com todos iguais, categoria fora da lista aprovada, ou validade acima de 2099-12-31.
+1. **INCOMPLETA** quando a validade é ilegível ou está fora dos limites do cadastro (2000-01-01 a 2099-12-31). Nesse caso nenhum vencimento é inferido. É o mesmo critério da "revisão cadastral" (`REVISAO_CADASTRAL`) que a SCRUM-308 aplica em `/documentos/vencimentos` e em `cnhVencida`.
+2. **VENCIDA** quando a validade é anterior a hoje.
+3. **INCOMPLETA** quando há outra pendência cadastral: número sem 11 dígitos ou com todos iguais, ou categoria fora da lista aprovada.
 4. **A_VENCER** quando faltam até 30 dias, inclusive; acima disso, **VALIDA**.
+
+O bloqueio das operações não muda: continua comparando a data gravada. Uma validade legada anterior a 2000 aparece como "Cadastro incompleto (revise validade)" e o agendamento é recusado com a mensagem de CNH vencida no período.
 
 ### Conceitos separados
 
@@ -66,13 +68,13 @@ A recusa agora explica o motivo, sem mudar o critério:
 
 | Ponto | Mudança |
 |---|---|
-| `GET /motoristas`, `GET /motoristas/me`, `GET/POST/PATCH /motoristas/:id` | Incluem `situacao_cnh`. A lista continua sem o número: a checagem estrutural é feita no SQL (`sqlNumeroCnhEstrutural`) e não sai na resposta. |
+| `GET /motoristas`, `GET /motoristas/:id`, `POST/PATCH /motoristas` | Incluem `situacao_cnh`. `GET /motoristas/me` segue devolvendo só a identificação (SCRUM-308). A lista continua sem o número: a checagem estrutural é feita no SQL (`sqlNumeroCnhEstrutural`) e não sai na resposta. |
 | `GET /dashboard` | `alertas` ganha `motoristas_cnh_a_vencer`, `motoristas_cnh_incompleta`, `dias_aviso_cnh` e `referencia_cnh`. O `total` segue contando só os impedimentos (manutenção + CNH vencida). |
-| `GET /documentos/vencimentos` | Usa o dia de Brasília no lugar de `CURRENT_DATE`, que dependia do fuso da sessão do banco. A janela de 30 dias é a mesma constante (`DIAS_AVISO_CNH`). |
+| `GET /documentos/vencimentos` | Usa o dia de Brasília no lugar de `CURRENT_DATE`, que dependia do fuso da sessão do banco, no cálculo dos dias e na ordenação. A janela de 30 dias é a mesma constante (`DIAS_AVISO_CNH`). A `REVISAO_CADASTRAL` da SCRUM-308 foi mantida. |
 | `GET /solicitacoes-viagem/:id/disponibilidade` | Inclui `ultimo_dia` e `motoristas_impedidos: [{ id, nome, motivo, mensagem }]`: motoristas FROTA livres no período que ficaram de fora só pela CNH. A rota continua restrita a ADM e GF. A lista de disponíveis não muda. |
 | Tela de motoristas | Selo com ícone e texto por situação ("Válida", "Vence hoje", "Vence em N dias", "Vencida", "Cadastro incompleto", "Situação indisponível"), detalhe para leitor de tela e aviso da fonte. O cartão "CNH Vencida" mostra também a vencer e incompletas. |
 | Início (dashboard) | O bloco de CNH mostra a vencer e incompletas como informação. |
-| Multas (RN15) | O alerta separa vencidos de a vencer e destaca as CNHs. |
+| Multas (RN15) | O alerta separa vencidos de a vencer e destaca as CNHs. O aviso de revisão cadastral da SCRUM-308 continua separado. |
 | Nova Viagem e Agendar Coleta SVO | Motorista com CNH vencida aparece como "— CNH vencida", desabilitado e nunca pré-selecionado. Na reprogramação SVO, o motorista atual continua selecionável para o gestor ver o motivo. |
 | Análise da solicitação | Lista "Motoristas impedidos pela CNH" com a mensagem do backend. |
 
@@ -105,16 +107,17 @@ Ambiente: Windows 10, Node local e PostgreSQL 15 descartável em container (`fro
 
 | Cenário | Resultado |
 |---|---|
-| `situacaoCnh.test.ts`, com relógio fixo: virada 23:59:59 → 00:00 em Brasília, virada de ano, dia da validade, data anterior e futura, fim previsto que atravessa a meia-noite, janela de 30 dias, incompletos, precedência, vencimentos e lista com `setSystemTime` | ✅ 18/18 |
-| `situacaoCnhPostgres.test.ts` (`SITUACAO_CNH_POSTGRES_TESTS=1`): ADM disponibilidade, agendamento e reprogramação; fim previsto após a meia-noite; SVO alocação e liberação na fila; edição concorrente da CNH sob lock; viagem concluída intacta; lista, dashboard e vencimentos concordando | ✅ 7/7 |
-| `motoristaCnhPostgres.test.ts` (SCRUM-308), no mesmo banco | ✅ 16/16 |
+| `situacaoCnh.test.ts`, com relógio fixo: virada 23:59:59 → 00:00 em Brasília, virada de ano, dia da validade, data anterior e futura, fim previsto que atravessa a meia-noite, janela de 30 dias, incompletos, validade legada fora dos limites, precedência, vencimentos e lista com `setSystemTime` | ✅ 19/19 |
+| `situacaoCnhPostgres.test.ts` (`SITUACAO_CNH_POSTGRES_TESTS=1`), com a role de aplicação: ADM disponibilidade, agendamento e reprogramação; fim previsto após a meia-noite; SVO alocação e liberação na fila; edição concorrente da CNH sob lock; viagem concluída intacta; lista, dashboard e vencimentos concordando, incluindo a revisão cadastral | ✅ 7/7 |
+| `motoristaCnhPostgres.test.ts` (SCRUM-308, versão de `develop`), no mesmo banco e com a role de aplicação | ✅ 26/26 |
 | `reprogramacaoAdministrativaPostgres.test.ts` (regressão) | ✅ 8/8 |
-| Suíte completa do backend sem banco | ✅ 95 arquivos, 2293 testes |
+| Suíte completa do backend sem banco, após o merge de `develop` | ✅ 95 arquivos, 2296 testes |
 | Frontend: `situacaoCnh.test.ts` e `situacaoCnhTelas.test.tsx` (lista, Nova Viagem, análise, Multas) | ✅ 9 testes |
-| Suíte completa do frontend | ✅ 904; ❌ 2 em `relatoriosApi.test.ts`, que já falham em `develop` (jsdom) |
+| Suíte completa do frontend, após o merge de `develop` | ✅ 998; ❌ 2 em `relatoriosApi.test.ts`, que já falham em `develop` (jsdom); `SessaoPush.test.tsx` é instável (26/26 isolado) |
 | `npm run build` do frontend | ✅ |
 
 **Não executados ou com ressalva:**
+- Rodadas em paralelo no mesmo banco, `reprogramacaoAdministrativaPostgres` e `situacaoCnhPostgres` interferem uma na outra. Em sequência, as duas passam.
 - `agendaSvoPostgres` e `chegadaColetaSvoPostgres` exigem um container com porta interna 55432 e IP fixo, e não rodaram. A alocação e a liberação SVO estão cobertas em `situacaoCnhPostgres`.
 - Validação visual no navegador em tema escuro e nas paletas inclusivas: não feita nesta sessão. Os estados usam o `Badge` da SCRUM-307, já coberto por esses modos.
 - Capturas de tela dos motivos e estados, sem dados pessoais: pendentes.

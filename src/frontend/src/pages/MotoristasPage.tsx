@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Avatar,
   Badge,
   Button,
@@ -16,12 +17,13 @@ import {
 import type { BadgeTone, MetricTone } from '../components/ui';
 import type { Motorista, StatusMotorista, TipoMotorista } from '../types/motorista';
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
-import { mensagemDeErro } from '../services/api/http';
+import { ApiError, mensagemDeErro } from '../services/api/http';
 import { motoristasApi } from '../services/api/motoristasApi';
 import { IndicadorCnh } from '../components/IndicadorCnh';
-import { mascararCnh } from '../utils/cnh';
+import { dataCivilValida, mascararCnh } from '../utils/cnh';
 import { AVISO_FONTE_CNH } from '../utils/situacaoCnh';
 import { usePermissao } from '../utils/permissoes';
+import { useAuth } from '../contexts/AuthContext';
 import { ModalMotorista } from './motoristas/ModalMotorista';
 
 type FiltroTipo = 'TODOS' | TipoMotorista;
@@ -65,11 +67,20 @@ const STATUS_MAP: Record<
 };
 
 function formatarData(iso: string) {
+  if (!dataCivilValida(iso)) return '—';
   const [ano, mes, dia] = iso.split('-');
   return `${dia}/${mes}/${ano}`;
 }
 
 export default function MotoristasPage() {
+  const { usuario, versaoSessao } = useAuth();
+  return usuario && <ListagemMotoristas key={[usuario.id, usuario.perfil, versaoSessao].join(':')} />;
+}
+
+function ListagemMotoristas() {
+  const consulta = useRef<AbortController | null>(null);
+  const [listaAutorizada, setListaAutorizada] = useState(false);
+  const [gravacaoConfirmada, setGravacaoConfirmada] = useState(false);
   const [motoristas, setMotoristas] = useState<Motorista[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
@@ -80,20 +91,41 @@ export default function MotoristasPage() {
   const [modal, setModal] = useState<{ modo: 'criar' } | { modo: 'editar'; motoristaId: number } | null>(null);
   const { pode, podeGerenciarMotorista } = usePermissao();
   // SCRUM-308: a escrita depende da flag e da competência; o servidor repete as duas checagens.
-  const escritaAtiva = RECURSOS_BACKEND.escritaMotoristas && pode('motoristas.gerenciar');
+  const escritaAtiva = RECURSOS_BACKEND.escritaMotoristas && listaAutorizada && pode('motoristas.gerenciar');
 
-  const carregar = useCallback(() => {
-    motoristasApi
-      .listar()
-      .then((lista) => {
-        setMotoristas(lista);
-        setErroCarga(null);
-      })
-      .catch((error) => setErroCarga(mensagemDeErro(error)))
-      .finally(() => setCarregando(false));
+  const carregar = useCallback(async () => {
+    consulta.current?.abort();
+    const atual = new AbortController();
+    consulta.current = atual;
+    setCarregando(true);
+    try {
+      const lista = await motoristasApi.listar(atual.signal);
+      if (atual.signal.aborted) return;
+      setMotoristas(lista);
+      setListaAutorizada(true);
+      setErroCarga(null);
+    } catch (erro) {
+      if (atual.signal.aborted) return;
+      if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403)) {
+        setMotoristas([]);
+        setListaAutorizada(false);
+        setModal(null);
+      }
+      setErroCarga(mensagemDeErro(erro));
+    } finally {
+      if (!atual.signal.aborted) setCarregando(false);
+    }
   }, []);
 
-  useEffect(carregar, [carregar]);
+  useEffect(() => {
+    void carregar();
+    return () => consulta.current?.abort();
+  }, [carregar]);
+
+  const aoSalvar = () => {
+    setGravacaoConfirmada(true);
+    void carregar();
+  };
 
   const totais = useMemo(
     () => ({
@@ -127,6 +159,18 @@ export default function MotoristasPage() {
 
   return (
     <div className="grid gap-6">
+      {gravacaoConfirmada && (
+        <Alert tone="success" onClose={() => setGravacaoConfirmada(false)}>Dados da CNH salvos.</Alert>
+      )}
+      {erroCarga && (
+        <Alert tone="danger">
+          <p>Não foi possível atualizar a listagem. {erroCarga}</p>
+          {motoristas.length > 0 && <p>Os dados exibidos podem estar desatualizados.</p>}
+          <Button type="button" variant="ghost" size="sm" onClick={carregar} disabled={carregando} className="mt-2">
+            {carregando ? 'Atualizando…' : 'Tentar atualizar'}
+          </Button>
+        </Alert>
+      )}
       {/* ── Cards de Resumo (Clicáveis como Filtros Rápidos) ── */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 lg:gap-4">
         <MetricCard
@@ -255,7 +299,7 @@ export default function MotoristasPage() {
             {filtrados.length === 0 ? (
               <tr>
                 <td colSpan={escritaAtiva ? 7 : 6} className="p-8 text-center text-slate-500">
-                  {carregando ? 'Carregando motoristas...' : erroCarga ?? 'Nenhum motorista encontrado para este filtro.'}
+                  {carregando ? 'Carregando motoristas...' : erroCarga ? 'Listagem indisponível.' : 'Nenhum motorista encontrado para este filtro.'}
                 </td>
               </tr>
             ) : (
@@ -276,6 +320,7 @@ export default function MotoristasPage() {
                     <td>
                       <span className="flex items-center gap-2">
                         {formatarData(m.validade_cnh)}
+                        {/* SCRUM-309: validade fora dos limites aparece como "Cadastro incompleto" (revise validade) */}
                         <IndicadorCnh indicacao={m.situacao_cnh} />
                       </span>
                     </td>
@@ -287,7 +332,7 @@ export default function MotoristasPage() {
                     </td>
                     {escritaAtiva && (
                       <td>
-                        {podeGerenciarMotorista(m.tipo_motorista) && (
+                        {m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -309,11 +354,11 @@ export default function MotoristasPage() {
         <Pagination showing={`1–${filtrados.length}`} total={filtrados.length} />
       </Card>
 
-      {modal && (
+      {escritaAtiva && modal && (
         <ModalMotorista
           {...modal}
           onClose={() => setModal(null)}
-          onSalvo={carregar}
+          onSalvo={aoSalvar}
         />
       )}
     </div>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Modal, Select } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
@@ -91,6 +91,8 @@ export function ModalNovaViagem({
   });
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
+  const envioAtivo = useRef(false);
+  const fechar = () => { if (!envioAtivo.current) onClose(); };
   const [ocupacoes, setOcupacoes] = useState<OcupacaoVeiculoSvo[]>([]);
   const [erroOcupacao, setErroOcupacao] = useState<string | null>(null);
   const [carregandoOcupacao, setCarregandoOcupacao] = useState(tipoInicial === 'SVO');
@@ -224,6 +226,7 @@ export function ModalNovaViagem({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (envioAtivo.current) return;
     setErro('');
 
     if (bloqueioSvo) {
@@ -245,6 +248,7 @@ export function ModalNovaViagem({
       return;
     }
 
+    envioAtivo.current = true;
     setSalvando(true);
     try {
       await onSalvar({
@@ -258,20 +262,21 @@ export function ModalNovaViagem({
     } catch (error) {
       if (error instanceof ApiError && error.codigo === 'SOLICITACAO_EXPIRADA') setSolicitacaoId('');
       setErro(mensagemDeErro(error));
+      envioAtivo.current = false;
       setSalvando(false);
     }
   };
 
   if (!autorizado) {
     return (
-      <Modal title="Agendar Viagem" onClose={onClose} telaInteira>
+      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
         <Alert tone="warning">Seu perfil não tem permissão para agendar viagens.</Alert>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Agendar Viagem" onClose={onClose} telaInteira>
+    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -405,8 +410,8 @@ export function ModalNovaViagem({
           />
         )}
 
-        <div className="mt-4 flex flex-col-reverse justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={onClose}>
+        <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
+          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
             Cancelar
           </Button>
           <Button type="submit" disabled={!podeSalvar || salvando || Boolean(bloqueioSvo)}>

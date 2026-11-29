@@ -109,7 +109,7 @@ describe('alerta de vencimentos em Multas', () => {
   it('separa vencidos e a vencer, e destaca as CNHs', async () => {
     vi.mocked(motoristasApi.listar).mockResolvedValue([]);
     const doc = (id: number, tipo: string, status: DocumentoComAlerta['status_vencimento']) =>
-      ({ id, tipo_documento: tipo, status_vencimento: status, data_vencimento: '2026-11-28', dias_para_vencimento: 0 }) as DocumentoComAlerta;
+      ({ id, tipo_documento: tipo, status_vencimento: status, data_vencimento: '2026-11-28', dias_para_vencimento: 0 }) as unknown as DocumentoComAlerta;
     vi.mocked(documentosApi.listarVencimentos).mockResolvedValue([
       doc(1, 'CNH', 'VENCIDO'), doc(2, 'CNH', 'PROXIMO_VENCIMENTO'), doc(3, 'CRLV', 'PROXIMO_VENCIMENTO'), doc(4, 'CNH', 'VALIDO'),
     ]);

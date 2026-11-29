@@ -2,19 +2,26 @@ import type {
   AtualizarMotoristaInput,
   CriarMotoristaInput,
   Motorista,
-  MotoristaComCnh,
   MotoristaDetalhe,
+  MotoristaGravado,
+  MotoristaIdentificacao,
   UsuarioElegivel,
 } from '../../types/motorista';
 import { request } from './http';
 
 export const motoristasApi = {
-  listar: () => request<Motorista[]>('GET', '/motoristas'),
-  buscarMeuPerfil: () => request<MotoristaComCnh>('GET', '/motoristas/me'),
-  // SCRUM-308 (atrás de RECURSOS_BACKEND.escritaMotoristas)
-  listarUsuariosElegiveis: () => request<UsuarioElegivel[]>('GET', '/motoristas/usuarios-elegiveis'),
-  buscar: (id: number) => request<MotoristaDetalhe>('GET', `/motoristas/${id}`),
-  criar: (dados: CriarMotoristaInput) => request<MotoristaDetalhe>('POST', '/motoristas', { body: dados }),
-  atualizar: (id: number, dados: AtualizarMotoristaInput) =>
-    request<MotoristaDetalhe>('PATCH', `/motoristas/${id}`, { body: dados }),
+  listar: (signal?: AbortSignal) => request<Motorista[]>('GET', '/motoristas', { signal, cache: 'no-store' }),
+  buscarMeuPerfil: () => request<MotoristaIdentificacao>('GET', '/motoristas/me', { cache: 'no-store' }),
+  listarUsuariosElegiveis: (signal?: AbortSignal) =>
+    request<UsuarioElegivel[]>('GET', '/motoristas/usuarios-elegiveis', { signal, cache: 'no-store' }),
+  buscar: (id: number, signal?: AbortSignal) =>
+    request<MotoristaDetalhe>('GET', '/motoristas/' + id, { signal, cache: 'no-store' }),
+  criar: (dados: CriarMotoristaInput) =>
+    request<MotoristaGravado>('POST', '/motoristas', { body: dados, cache: 'no-store' }),
+  atualizar: (id: number, dados: AtualizarMotoristaInput, versao: string) =>
+    request<MotoristaGravado>('PATCH', '/motoristas/' + id, {
+      body: dados,
+      headers: { 'X-Versao-CNH': versao },
+      cache: 'no-store',
+    }),
 };
