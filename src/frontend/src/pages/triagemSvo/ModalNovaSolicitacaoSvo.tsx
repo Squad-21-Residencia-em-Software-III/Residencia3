@@ -5,6 +5,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { solicitacoesSvoApi } from '../../services/api/solicitacoesSvoApi';
 import { mensagemDeErro } from '../../services/api/http';
 import { createPortal } from 'react-dom';
+import { SeletorLocalMapa } from '../../components/mapas/SeletorLocalMapa';
+import { roteiroSvoDisponivel } from '../../components/roteiro/EditorRoteiroSvo';
 
 export function ModalNovaSolicitacaoSvo({
   onClose,
@@ -23,6 +25,9 @@ export function ModalNovaSolicitacaoSvo({
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const trava = useRef(false);
+  // SCRUM-284: com a chave de mapas SVO, os dois locais usam o seletor com mapa. O envio continua em texto
+  // até a SCRUM-283 receber as coordenadas e o destino estruturado.
+  const comMapa = roteiroSvoDisponivel();
 
   async function enviar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
@@ -75,20 +80,45 @@ export function ModalNovaSolicitacaoSvo({
           rows={3}
           disabled={enviando}
         />
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Input
-          id="local-ocorrencia-svo"
-          label="Local de origem da ocorrência *"
-          value={local}
-          onChange={(e) => setLocal(e.target.value)}
-          required
-          maxLength={255}
-          placeholder="Informe o local de origem da ocorrência"
-          className="text-ellipsis"
-          disabled={enviando}
-        />
-        <Input label="Local de Destino *" placeholder="Informe o destino da ocorrência" className="text-ellipsis" value={destino} onChange={(e) => setDestino(e.target.value)} required maxLength={255} disabled={enviando} />
-        </div>
+        {comMapa ? (
+          <div className="grid gap-3">
+            <SeletorLocalMapa
+              id="local-ocorrencia-svo"
+              label="Local de origem da ocorrência"
+              valor={local}
+              onChange={(valor) => setLocal(valor)}
+              operacao="SVO"
+              exibicaoMapa="expansivel"
+              obrigatorio
+              desabilitado={enviando}
+            />
+            <SeletorLocalMapa
+              id="destino-svo"
+              label="Local de destino"
+              valor={destino}
+              onChange={(valor) => setDestino(valor)}
+              operacao="SVO"
+              exibicaoMapa="expansivel"
+              obrigatorio
+              desabilitado={enviando}
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Input
+            id="local-ocorrencia-svo"
+            label="Local de origem da ocorrência *"
+            value={local}
+            onChange={(e) => setLocal(e.target.value)}
+            required
+            maxLength={255}
+            placeholder="Informe o local de origem da ocorrência"
+            className="text-ellipsis"
+            disabled={enviando}
+          />
+          <Input label="Local de Destino *" placeholder="Informe o destino da ocorrência" className="text-ellipsis" value={destino} onChange={(e) => setDestino(e.target.value)} required maxLength={255} disabled={enviando} />
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input type="datetime-local" label="Data/Hora de Saída Desejada *" value={saida} onChange={(e) => setSaida(e.target.value)} required disabled={enviando} />
           <Input type="datetime-local" label="Retorno Previsto (Opcional)" value={retorno} onChange={(e) => setRetorno(e.target.value)} disabled={enviando} />
