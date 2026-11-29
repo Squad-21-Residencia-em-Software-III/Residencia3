@@ -2,8 +2,8 @@ import { createHmac } from 'node:crypto';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
-import { cnhVencida, normalizarCnh, validarEstruturaCnh } from '../constants/cnh';
-import { indicarCnh, type IndicacaoCnh } from '../constants/situacaoCnh';
+import { cnhVencida, hojeCivil, normalizarCnh, validarEstruturaCnh } from '../constants/cnh';
+import { dataCivilDoBanco, indicarCnh, mensagemCnhVencidaNoPeriodo, type IndicacaoCnh } from '../constants/situacaoCnh';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
@@ -39,6 +39,7 @@ export interface MotoristaDetalhe extends MotoristaComNome {
 /** Item da lista com a indicação cadastral calculada no backend (SCRUM-309). */
 export interface MotoristaResumoComSituacao extends MotoristaResumo {
   situacao_cnh: IndicacaoCnh;
+  impedimento_cnh_no_periodo?: string | null;
 }
 
 /** Indicação para quem tem o número integral em mãos (detalhe e gravação). */
@@ -103,9 +104,14 @@ function respostaGravacao(motorista: MotoristaComNome): MotoristaGravado {
 
 export const motoristaService = {
   async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumoComSituacao[]> {
-    const linhas = await motoristaModel.listar(filtros);
-    return linhas.map(({ numero_estrutural, ...motorista }) => ({
+    const ultimoDia = filtros.fim_previsto && hojeCivil(new Date(filtros.fim_previsto));
+    const linhas = ultimoDia ? await motoristaModel.listar(filtros, ultimoDia) : await motoristaModel.listar(filtros);
+    return linhas.map(({ numero_estrutural, cnh_cobre_periodo, ...motorista }) => ({
       ...motorista,
+      ...(ultimoDia && {
+        impedimento_cnh_no_periodo: cnh_cobre_periodo === true
+          ? null : mensagemCnhVencidaNoPeriodo(dataCivilDoBanco(motorista.validade_cnh), ultimoDia),
+      }),
       situacao_cnh: indicarCnh({
         numero_estrutural: Boolean(numero_estrutural),
         categoria_cnh: motorista.categoria_cnh,

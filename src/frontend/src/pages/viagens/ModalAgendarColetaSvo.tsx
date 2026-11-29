@@ -5,13 +5,14 @@ import { Alert, Button, Checkbox, IdBadge, Input, Modal, ModalFooter, Select } f
 import { recursoAtivo } from '../../config/recursosBackend';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { equipesSvoApi, type IntegranteSvo } from '../../services/api/equipesSvoApi';
+import { motoristasApi } from '../../services/api/motoristasApi';
 import type { EquipeSvo } from '../../types/equipeSvo';
 import { periodoConsultaEquipes } from '../../utils/periodoEquipesSvo';
 import { SeletorEquipeSvo } from './SeletorEquipeSvo';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista, StatusMotorista } from '../../types/motorista';
-import { motivoImpedimentoCnh } from '../../utils/situacaoCnh';
+import { AGUARDANDO_CNH_NO_PERIODO, motivoImpedimentoCnh } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, Veiculo } from '../../types/veiculo';
 import {
   CODIGO_CONFIRMAR_INTERVALO,
@@ -89,11 +90,31 @@ export function ModalAgendarColetaSvo({
   const [inicio, setInicio] = useState(() => paraCampoLocal(viagemReprogramar?.inicio_previsto));
   const [fim, setFim] = useState(() => paraCampoLocal(viagemReprogramar?.fim_previsto));
   const [veiculoId, setVeiculoId] = useState(viagemReprogramar ? String(viagemReprogramar.veiculo_id) : veiculosSvo[0] ? String(veiculosSvo[0].id) : '');
-  // SCRUM-309: CNH vencida aparece com o motivo e não é sugerida nem selecionável (o backend já recusa)
-  const primeiroEscalavel = motoristasSvo.find((m) => !motivoImpedimentoCnh(m));
-  const [motoristaId, setMotoristaId] = useState(
-    viagemReprogramar ? String(viagemReprogramar.motorista_id) : primeiroEscalavel ? String(primeiroEscalavel.id) : '',
+  const [motoristaEscolhido, setMotoristaEscolhido] = useState(
+    viagemReprogramar ? String(viagemReprogramar.motorista_id) : null,
   );
+  const [cnhNoPeriodo, setCnhNoPeriodo] = useState<{
+    inicio: string; fim: string; impedimentos: Map<number, string | null>;
+  } | null>(null);
+  const [erroCnhNoPeriodo, setErroCnhNoPeriodo] = useState<string | null>(null);
+  const periodoValido = inicio && fim && new Date(inicio) < new Date(fim);
+  const impedimentosCnh = cnhNoPeriodo?.inicio === inicio && cnhNoPeriodo.fim === fim
+    ? cnhNoPeriodo.impedimentos : null;
+  const impedimentoMotorista = (m: Motorista) => {
+    if (!comPeriodo) return motivoImpedimentoCnh(m);
+    if (!periodoValido) return 'Informe um período válido.';
+    if (erroCnhNoPeriodo) return erroCnhNoPeriodo;
+    if (!impedimentosCnh) return AGUARDANDO_CNH_NO_PERIODO;
+    const motivo = impedimentosCnh.get(m.id);
+    return motivo === undefined ? 'Motorista indisponível para o período.' : motivo;
+  };
+  const motoristaSelecionado = motoristaEscolhido === null
+    ? motoristasSvo.find((m) => !impedimentoMotorista(m))
+    : motoristasSvo.find((m) => String(m.id) === motoristaEscolhido);
+  const impedimentoSelecionado = motoristaSelecionado && impedimentoMotorista(motoristaSelecionado);
+  const motoristaId = motoristaSelecionado && !impedimentoSelecionado ? String(motoristaSelecionado.id) : '';
+  const motoristaAnterior = motoristasSvo.find((m) => m.id === viagemReprogramar?.motorista_id);
+  const impedimentoAnterior = motoristaAnterior ? impedimentoMotorista(motoristaAnterior) : 'Motorista indisponível.';
   const [equipes, setEquipes] = useState<EquipeSvo[]>([]);
   const [revisaoEquipes, setRevisaoEquipes] = useState(0);
   const [equipeId, setEquipeId] = useState(viagemReprogramar?.equipe_id ? String(viagemReprogramar.equipe_id) : '');
@@ -117,6 +138,24 @@ export function ModalAgendarColetaSvo({
   const [conflitos, setConflitos] = useState<ConflitoIntervaloSvo[] | null>(null);
   const [ciente, setCiente] = useState(false);
   const [tokenConfirmacao, setTokenConfirmacao] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!comPeriodo || !periodoValido) return;
+    const controle = new AbortController();
+    motoristasApi.consultarCnhNoPeriodo('SVO', paraIso(fim), controle.signal)
+      .then((dados) => {
+        if (controle.signal.aborted) return;
+        const impedimentos = new Map<number, string | null>();
+        for (const m of dados) {
+          if (m.impedimento_cnh_no_periodo !== undefined) impedimentos.set(m.id, m.impedimento_cnh_no_periodo);
+        }
+        setCnhNoPeriodo({ inicio, fim, impedimentos });
+      })
+      .catch((erro) => {
+        if (!controle.signal.aborted) setErroCnhNoPeriodo(mensagemDeErro(erro));
+      });
+    return () => controle.abort();
+  }, [comPeriodo, periodoValido, inicio, fim]);
 
   useEffect(() => {
     let ativo = true;
@@ -206,6 +245,12 @@ export function ModalAgendarColetaSvo({
 
   function validar(): string | null {
     if (aguardandoDesignacoes) return erroDesignacoes ?? 'Aguarde o carregamento das designações atuais.';
+    if (comPeriodo) {
+      if (!inicio || !fim) return 'Informe o início e o término previstos da coleta.';
+      if (!periodoValido) return 'O término previsto deve ser depois do início.';
+      if (new Date(inicio) < new Date(Date.now() - 60_000)) return 'O início previsto não pode estar no passado.';
+    }
+    if (impedimentoSelecionado) return impedimentoSelecionado;
     if (!veiculosSvo.some((v) => String(v.id) === veiculoId) || !motoristasSvo.some((m) => String(m.id) === motoristaId)) return 'Selecione o veículo e o motorista da coleta.';
     if (bloqueio) return bloqueio;
     if (equipeId && lotacaoCabine == null) return CABINE_NAO_CADASTRADA;
@@ -216,12 +261,6 @@ export function ModalAgendarColetaSvo({
     if (equipeId && selecionados.some((id) => disponibilidade?.[id] !== true)) return 'Um integrante selecionado está indisponível no período.';
     if (equipeId && selecionados.length < 1) return 'Selecione pelo menos um integrante da equipe.';
     if (equipeId && selecionados.length > maxIntegrantes) return 'A lotação da cabine não comporta os integrantes selecionados.';
-    if (!comPeriodo) return null;
-    if (!inicio || !fim) return 'Informe o início e o término previstos da coleta.';
-    if (new Date(fim) <= new Date(inicio)) return 'O término previsto deve ser depois do início.';
-    if (new Date(inicio) < new Date(Date.now() - 60_000)) {
-      return 'O início previsto não pode estar no passado.';
-    }
     return null;
   }
 
@@ -311,7 +350,11 @@ export function ModalAgendarColetaSvo({
               label="Início previsto *"
               type="datetime-local"
               value={inicio}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => alterar(setInicio)(e.target.value)}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                setCnhNoPeriodo(null);
+                setErroCnhNoPeriodo(null);
+                alterar(setInicio)(e.target.value);
+              }}
               required
             />
             <Input
@@ -319,7 +362,11 @@ export function ModalAgendarColetaSvo({
               type="datetime-local"
               value={fim}
               min={inicio || undefined}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => alterar(setFim)(e.target.value)}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                setCnhNoPeriodo(null);
+                setErroCnhNoPeriodo(null);
+                alterar(setFim)(e.target.value);
+              }}
               required
             />
           </div>
@@ -352,23 +399,29 @@ export function ModalAgendarColetaSvo({
             label="Motorista SVO *"
             value={motoristaId}
             onChange={(e: ChangeEvent<HTMLSelectElement>) =>
-              alterar(setMotoristaId)(e.target.value)
+              alterar((valor) => setMotoristaEscolhido(valor))(e.target.value)
             }
             required
           >
-            {motoristasSvo.length === 0 && <option value="">Nenhum motorista SVO disponível</option>}
+            <option value="">{motoristasSvo.length === 0 ? 'Nenhum motorista SVO disponível' : 'Selecione um motorista'}</option>
             {motoristasSvo.map((m) => {
-              const impedimento = motivoImpedimentoCnh(m);
-              // Na reprogramação, o motorista atual continua na lista para o gestor ver o motivo
+              const impedimento = impedimentoMotorista(m);
               const atual = viagemReprogramar?.motorista_id === m.id;
               return (
-                <option key={m.id} value={m.id} disabled={Boolean(impedimento) && !atual}>
-                  {m.nome} (CNH {m.categoria_cnh}){impedimento ? ` — ${impedimento}` : ''}
+                <option key={m.id} value={m.id} disabled={Boolean(impedimento)}>
+                  {m.nome} (CNH {m.categoria_cnh}){atual ? ' — designado anteriormente' : ''}{impedimento ? ` — ${impedimento}` : ''}
                 </option>
               );
             })}
           </Select>
         </div>
+
+        {viagemReprogramar && impedimentoAnterior && (
+          <Alert tone="warning" className="mb-3.5">
+            Motorista designado anteriormente: {viagemReprogramar.motorista_nome}. {impedimentoAnterior}
+          </Alert>
+        )}
+        {erroCnhNoPeriodo && <Alert tone="warning" className="mb-3.5">{erroCnhNoPeriodo}</Alert>}
 
         <SeletorEquipeSvo equipes={equipes} carregando={carregandoEquipes} erro={erroEquipes}
           valor={equipeId} onChange={(valor) => {
@@ -451,12 +504,13 @@ export function ModalAgendarColetaSvo({
             <Button
               type="button"
               onClick={() => void enviar(true)}
-              disabled={!ciente || !tokenConfirmacao || salvando || aguardandoDesignacoes}
+              disabled={!ciente || !tokenConfirmacao || salvando || aguardandoDesignacoes || !motoristaId}
             >
               {salvando ? 'Agendando...' : 'Confirmar agendamento'}
             </Button>
           ) : (
-            <Button type="submit" disabled={salvando || aguardandoDesignacoes || Boolean(bloqueio) || veiculosSvo.length === 0 || motoristasSvo.length === 0}>
+            <Button type="submit" disabled={salvando || aguardandoDesignacoes || Boolean(bloqueio) || veiculosSvo.length === 0 ||
+              motoristasSvo.length === 0 || ((!comPeriodo || Boolean(periodoValido)) && !motoristaId)}>
               {salvando ? 'Agendando...' : viagemReprogramar ? 'Reagendar coleta' : 'Agendar coleta'}
             </Button>
           )}

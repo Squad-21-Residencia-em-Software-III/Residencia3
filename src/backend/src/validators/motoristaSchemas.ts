@@ -17,6 +17,7 @@ export const listarMotoristasSchema = z.object({
   tipo_motorista: z
     .enum(['FROTA', 'SVO'], { error: 'Tipo de motorista inválido. Valores aceitos: FROTA, SVO' })
     .optional(),
+  fim_previsto: z.iso.datetime({ offset: true }).optional(),
 });
 
 export type ListarMotoristasFiltros = z.infer<typeof listarMotoristasSchema>;

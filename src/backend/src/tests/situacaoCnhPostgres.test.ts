@@ -145,10 +145,19 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
         inicio_previsto: inicio.toISOString(), fim_previsto: fim.toISOString() });
     };
 
-    const vencida = await alocar((await motorista('SVO', somarDias(diaFim, -1))).id);
+    const venceAntes = await motorista('SVO', somarDias(diaFim, -1));
+    const validoNoFim = await motorista('SVO', diaFim);
+    const consulta = await request(app).get('/api/motoristas').set('Authorization', gestorSvo.token)
+      .query({ tipo_motorista: 'SVO', fim_previsto: fim.toISOString() });
+    expect(consulta.status).toBe(200);
+    expect(consulta.body).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: venceAntes.id, impedimento_cnh_no_periodo: expect.stringContaining('antes do fim previsto') }),
+      expect.objectContaining({ id: validoNoFim.id, impedimento_cnh_no_periodo: null }),
+    ]));
+    const vencida = await alocar(venceAntes.id);
     expect(vencida.status).toBe(400);
     expect(vencida.body).toMatchObject({ codigo: 'CNH_VENCIDA_NO_PERIODO', contexto: { ultimo_dia: diaFim } });
-    const noDia = await alocar((await motorista('SVO', diaFim)).id);
+    const noDia = await alocar(validoNoFim.id);
     expect(noDia.status, JSON.stringify(noDia.body)).toBe(200);
 
     // Liberação: ordens alocadas com início já alcançado; validade hoje libera, ontem não

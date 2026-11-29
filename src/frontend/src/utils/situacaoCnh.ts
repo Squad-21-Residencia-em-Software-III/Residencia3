@@ -1,5 +1,6 @@
 import type { BadgeTone } from '../components/ui/Badge';
 import type { IndicacaoCnh, Motorista, PendenciaCadastroCnh } from '../types/motorista';
+import type { DisponibilidadeSolicitacao } from '../types/solicitacao';
 
 /**
  * Apresentação da situação da CNH (SCRUM-309). Quem decide é o backend (`situacao_cnh`); aqui só se
@@ -54,11 +55,16 @@ export function apresentarCnh(indicacao: IndicacaoCnh | undefined): Apresentacao
   }
 }
 
-/**
- * Motivo para desabilitar o motorista na seleção. Só antecipa o bloqueio que o backend já aplica:
- * CNH vencida hoje não cobre nenhum período futuro. Outros casos (validade antes do fim previsto)
- * o backend recusa com a mensagem própria.
- */
+export const AGUARDANDO_CNH_NO_PERIODO = 'Aguarde a confirmação da elegibilidade no período.';
+
+export function impedimentoNoPeriodoAdministrativo(disponibilidade: DisponibilidadeSolicitacao, motoristaId: number): string | null {
+  const impedido = disponibilidade.motoristas_impedidos?.find((m) => m.id === motoristaId);
+  if (impedido) return impedido.mensagem;
+  return disponibilidade.motoristas_disponiveis.some((m) => m.id === motoristaId)
+    ? null : 'Motorista indisponível no período.';
+}
+
+/** Motivo da indisponibilidade de CNH na alocação imediata, sem período previsto no formulário. */
 export function motivoImpedimentoCnh(motorista: Pick<Motorista, 'situacao_cnh'>): string | null {
   return motorista.situacao_cnh?.situacao === 'VENCIDA' ? 'CNH vencida' : null;
 }

@@ -28,6 +28,7 @@ export interface MotoristaResumo extends Omit<MotoristaComNome, 'numero_cnh'> {
 /** Linha da lista como lida do banco: a checagem estrutural do número é feita no SQL (SCRUM-309). */
 export interface MotoristaResumoBruto extends MotoristaResumo {
   numero_estrutural: boolean;
+  cnh_cobre_periodo?: boolean | null;
 }
 
 export type MotoristaIdentificacao = Pick<MotoristaComNome, 'id' | 'nome'>;
@@ -70,7 +71,7 @@ function colunasDetalhe(conexao: Knex | Knex.Transaction) {
 }
 
 export const motoristaModel = {
-  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumoBruto[]> {
+  async listar(filtros: ListarMotoristasFiltros, ultimoDia?: string): Promise<MotoristaResumoBruto[]> {
     const consulta = db('motoristas as m')
       .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
       .select(
@@ -85,6 +86,8 @@ export const motoristaModel = {
         'm.status'
       )
       .orderBy('u.nome', 'asc');
+
+    if (ultimoDia) consulta.select(db.raw('m.validade_cnh >= ?::date as cnh_cobre_periodo', [ultimoDia]));
 
     if (filtros.status) {
       consulta.where('m.status', filtros.status);

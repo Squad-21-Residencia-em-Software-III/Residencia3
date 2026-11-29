@@ -89,6 +89,8 @@ O `Badge` (SCRUM-307) usa uma forma de ícone por tom e cores por token. Por iss
 | A fila SVO convertia a validade com `toISOString()`. Num processo com fuso positivo, o `Date` do driver (meia-noite local) recuava um dia. | `dataCivilDoBanco` usa os componentes locais. Não muda nada com o fuso de Brasília ou UTC. |
 | A liberação da fila SVO confere **hoje**, enquanto a alocação confere o **fim previsto**. | **Mantido.** O fim previsto já foi conferido na alocação ou reprogramação, e uma edição posterior da CNH com data entre hoje e o fim previsto só seria barrada por um bloqueio novo. Fica pendente (abaixo). |
 
+Na criação administrativa, o formulário lê disponíveis e impedidos na resposta de disponibilidade da solicitação. O backend classifica os motoristas a partir de uma única consulta. A programação SVO e a reprogramação administrativa consultam `/motoristas` com o tipo de motorista e o `fim_previsto` em ISO 8601. O campo contextual `impedimento_cnh_no_periodo` contém a mensagem do servidor ou `null` quando a CNH cobre o último dia civil em Brasília. A escrita continua revalidando sob lock.
+
 ## Políticas pendentes (documentadas e desativadas)
 
 Nenhuma delas tem efeito no sistema até a aprovação da liderança e do setor competente, registrada em SCRUM-298:

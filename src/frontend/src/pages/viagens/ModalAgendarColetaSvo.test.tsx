@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { ApiError } from '../../services/api/http';
 import { equipesSvoApi } from '../../services/api/equipesSvoApi';
+import { motoristasApi } from '../../services/api/motoristasApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista } from '../../types/motorista';
@@ -14,6 +15,7 @@ import { ModalAgendarColetaSvo } from './ModalAgendarColetaSvo';
 
 vi.mock('../../services/api/equipesSvoApi', () => ({ equipesSvoApi: { listarDisponiveis: vi.fn(), integrantesEquipe: vi.fn(), disponibilidadeIntegrantes: vi.fn(), designacoes: vi.fn() } }));
 vi.mock('../../services/api/viagensApi', () => ({ viagensApi: { agendarColetaSvo: vi.fn(), reprogramarColetaSvo: vi.fn() } }));
+vi.mock('../../services/api/motoristasApi', () => ({ motoristasApi: { consultarCnhNoPeriodo: vi.fn() } }));
 vi.mock('../../services/api/veiculosApi', () => ({
   veiculosApi: { listarOcupacaoSvo: vi.fn() },
 }));
@@ -62,6 +64,9 @@ function daquiA(horas: number) {
 describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(motoristasApi.consultarCnhNoPeriodo).mockResolvedValue([
+      { ...motoristas[0], impedimento_cnh_no_periodo: null },
+    ]);
     vi.mocked(veiculosApi.listarOcupacaoSvo).mockResolvedValue([]);
     vi.mocked(equipesSvoApi.listarDisponiveis).mockResolvedValue({ periodo: { inicio: '', fim: '' }, equipes: [{ id: 12, nome_equipe: 'Equipe 12' }] });
     vi.mocked(equipesSvoApi.integrantesEquipe).mockResolvedValue([{ id: 22, nome: 'Maria', email: 'maria@exemplo.com' }]);
@@ -176,7 +181,9 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
       vi.mocked(veiculosApi.listarOcupacaoSvo).mockRejectedValueOnce(new Error('Falha na consulta'));
       abrir();
       expect(await screen.findByText(/Não foi possível carregar a ocupação dos veículos/)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Agendar coleta' })).toBeEnabled();
+      fireEvent.change(screen.getByLabelText(/Início previsto/), { target: { value: daquiA(24) } });
+      fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(25) } });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Agendar coleta' })).toBeEnabled());
     });
 
     const viagem = {
@@ -204,6 +211,26 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
       vi.mocked(equipesSvoApi.integrantesEquipe).mockResolvedValue([maria, joao]);
       vi.mocked(equipesSvoApi.disponibilidadeIntegrantes).mockResolvedValue([maria, joao].map((i) => ({ ...i, disponivel: true })));
     }
+
+    it('retira a seleção do motorista anterior quando a CNH não cobre o novo período', async () => {
+      carregarComposicao();
+      const consultar = vi.mocked(motoristasApi.consultarCnhNoPeriodo);
+      const motivo = 'A CNH do motorista vence antes do fim previsto.';
+      consultar
+        .mockResolvedValueOnce([{ ...motoristas[0], impedimento_cnh_no_periodo: null }])
+        .mockResolvedValueOnce([{ ...motoristas[0], impedimento_cnh_no_periodo: motivo }]);
+      abrirReagendamento();
+      const motorista = screen.getByLabelText('Motorista SVO *');
+      await waitFor(() => expect(motorista).toHaveValue('5'));
+
+      fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(30) } });
+
+      expect(await screen.findByRole('option', { name: /designado anteriormente.*vence antes/ })).toBeDisabled();
+      expect(motorista).toHaveValue('');
+      expect(screen.getByText(/Motorista designado anteriormente: Ana\./)).toHaveTextContent(motivo);
+      expect(screen.getByRole('button', { name: 'Reagendar coleta' })).toBeDisabled();
+      expect(api.reprogramarColetaSvo).not.toHaveBeenCalled();
+    });
 
     it('altera apenas o horário e preserva a composição persistida', async () => {
       carregarComposicao();

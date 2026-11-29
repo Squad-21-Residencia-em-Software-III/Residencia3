@@ -64,7 +64,13 @@ describe('MotoristasPage', () => {
 });
 
 describe('seleção de motorista na Nova Viagem', () => {
-  it('CNH vencida aparece com o motivo, desabilitada e não é sugerida', () => {
+  it('usa o último dia do período informado pelo backend para oferecer motoristas', async () => {
+    const mensagem = 'A CNH do motorista vale até 29/11/2026, antes do fim previsto (30/11/2026).';
+    vi.mocked(solicitacoesApi.consultarDisponibilidade).mockResolvedValue({
+      veiculos_disponiveis: [],
+      motoristas_disponiveis: [{ id: 2 }],
+      motoristas_impedidos: [{ id: 3, nome: 'Caio Vencido', motivo: 'CNH_VENCIDA_NO_PERIODO', mensagem }],
+    });
     const veiculo: Veiculo = { id: 11, placa: 'ABC1D23', modelo: 'Sintético', tipo_frota: 'ADMINISTRATIVA', capacidade_maxima: 4, km_atual: 1000, status: 'DISPONIVEL' };
     const aprovada = { id: 7, status: 'APROVADA', origem: 'A', destino: 'B' } as unknown as SolicitacaoViagem;
     render(
@@ -77,7 +83,7 @@ describe('seleção de motorista na Nova Viagem', () => {
       />,
     );
 
-    const vencido = screen.getByRole('option', { name: /Caio Vencido .* — CNH vencida/ }) as HTMLOptionElement;
+    const vencido = await screen.findByRole('option', { name: /Caio Vencido .* — A CNH do motorista vale até/ }) as HTMLOptionElement;
     expect(vencido.disabled).toBe(true);
     expect((screen.getByRole('option', { name: /Beto Hoje/ }) as HTMLOptionElement).disabled).toBe(false);
     expect((screen.getByLabelText('Motorista Responsável *') as HTMLSelectElement).value).toBe('2');

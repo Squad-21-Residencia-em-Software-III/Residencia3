@@ -48,11 +48,12 @@ export function diasEntreDatasCivis(de: string, ate: string): number {
  */
 export function dataCivilDoBanco(valor: Date | string | null | undefined): string | null {
   if (valor instanceof Date) {
-    if (Number.isNaN(valor.getTime())) return null;
+    if (!Number.isFinite(valor.getTime())) return null;
     const doisDigitos = (n: number) => String(n).padStart(2, '0');
-    return `${valor.getFullYear()}-${doisDigitos(valor.getMonth() + 1)}-${doisDigitos(valor.getDate())}`;
+    const dia = `${String(valor.getFullYear()).padStart(4, '0')}-${doisDigitos(valor.getMonth() + 1)}-${doisDigitos(valor.getDate())}`;
+    return dataCivilValida(dia) ? dia : null;
   }
-  if (typeof valor === 'string' && /^\d{4}-\d{2}-\d{2}/.test(valor)) return valor.slice(0, 10);
+  if (typeof valor === 'string' && dataCivilValida(valor)) return valor;
   return null;
 }
 

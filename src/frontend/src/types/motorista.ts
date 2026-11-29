@@ -38,6 +38,7 @@ export interface MotoristaBase {
 
 /** Item de `GET /motoristas`: a CNH vem só com os 4 dígitos finais (SCRUM-308). */
 export interface Motorista extends MotoristaBase {
+  impedimento_cnh_no_periodo?: string | null;
   cnh_final: string;
 }
 
