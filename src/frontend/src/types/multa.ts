@@ -32,6 +32,9 @@ export interface Multa {
   /** Frota do veículo (usada na regra de permissão por frota). */
   veiculo_tipo_frota?: string;
   motorista_nome?: string | null;
+
+  /** Versão da decisão de vínculo exibida; enviada de volta para detectar decisão concorrente. */
+  versao_vinculo?: number;
 }
 
 export interface NovaMultaInput {
@@ -45,6 +48,104 @@ export interface NovaMultaInput {
   valor: number;
   descricao?: string;
   pontos: number;
+  /** Obrigatório quando já se informa `motorista_id` ao registrar a multa. */
+  vinculo?: VinculoNaCriacao;
 }
 
 export type AtualizarMultaInput = Partial<NovaMultaInput>;
+
+// --- BL25/RN17: sugestão de motorista e auditoria da decisão de vínculo -----------------------
+
+/** `MANUAL` é a decisão humana sem evidência de viagem ou ordem. */
+export type OrigemEvidenciaVinculo = 'VIAGEM_ADMINISTRATIVA' | 'ORDEM_SVO' | 'MANUAL';
+export type OrigemJanela = Exclude<OrigemEvidenciaVinculo, 'MANUAL'>;
+
+export const LABELS_ORIGEM_EVIDENCIA: Record<OrigemEvidenciaVinculo, string> = {
+  VIAGEM_ADMINISTRATIVA: 'Viagem administrativa',
+  ORDEM_SVO: 'Ordem SVO',
+  MANUAL: 'Decisão manual',
+};
+
+export type ConfiancaCandidato = 'JANELA_COMPLETA' | 'JANELA_INCOMPLETA';
+
+export const LABELS_CONFIANCA_CANDIDATO: Record<ConfiancaCandidato, string> = {
+  JANELA_COMPLETA: 'Janela completa',
+  JANELA_INCOMPLETA: 'Dados insuficientes',
+};
+
+export interface EvidenciaCandidato {
+  origem: OrigemJanela;
+  registro_id: number;
+}
+
+export interface CandidatoMotorista {
+  motorista_id: number;
+  motorista_nome: string | null;
+  confianca: ConfiancaCandidato;
+  no_limite_da_janela: boolean;
+  origem: OrigemJanela;
+  janela: { inicio: string; fim: string | null };
+  evidencias: EvidenciaCandidato[];
+  justificativa: string;
+}
+
+export type CodigoAvisoSugestao =
+  | 'NENHUM_CANDIDATO'
+  | 'CANDIDATO_UNICO'
+  | 'MULTIPLOS_CANDIDATOS'
+  | 'JANELA_INCOMPLETA'
+  | 'SOMENTE_PLANEJAMENTO';
+
+export interface AvisoSugestao {
+  codigo: CodigoAvisoSugestao;
+  mensagem: string;
+}
+
+/** Resposta de GET /multas/candidatos-motorista. Somente sugestão: nada é vinculado por ela. */
+export interface SugestaoMotoristas {
+  veiculo_id: number;
+  modo: 'ADMINISTRATIVA' | 'SVO';
+  instante_consultado: string;
+  fuso: string;
+  candidatos: CandidatoMotorista[];
+  avisos: AvisoSugestao[];
+  decisao_humana_obrigatoria: true;
+}
+
+export interface VinculoNaCriacao {
+  origem_evidencia: OrigemEvidenciaVinculo;
+  evidencia_id?: number | null;
+  motivo?: string | null;
+}
+
+/** `motorista_id: null` remove o vínculo ou mantém a multa sem condutor (sempre manual). */
+export interface DecisaoVinculoInput extends VinculoNaCriacao {
+  motorista_id: number | null;
+  versao_vinculo: number;
+}
+
+export type TipoDecisaoVinculo = 'VINCULO' | 'CORRECAO' | 'REMOCAO' | 'SEM_VINCULO';
+
+export const LABELS_TIPO_DECISAO_VINCULO: Record<TipoDecisaoVinculo, string> = {
+  VINCULO: 'Vínculo',
+  CORRECAO: 'Correção',
+  REMOCAO: 'Remoção do vínculo',
+  SEM_VINCULO: 'Mantida sem vínculo',
+};
+
+export interface HistoricoVinculo {
+  id: number;
+  tipo_decisao: TipoDecisaoVinculo;
+  origem_evidencia: OrigemEvidenciaVinculo;
+  evidencia_id: number | null;
+  motivo: string | null;
+  versao_anterior: number;
+  versao_nova: number;
+  decidido_em: string;
+  motorista_anterior_id: number | null;
+  motorista_anterior_nome: string | null;
+  motorista_novo_id: number | null;
+  motorista_novo_nome: string | null;
+  autor_id: number;
+  autor_nome: string | null;
+}

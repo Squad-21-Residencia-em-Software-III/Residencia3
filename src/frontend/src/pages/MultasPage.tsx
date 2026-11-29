@@ -15,7 +15,7 @@ import {
   TableToolbar,
 } from '../components/ui';
 import { LABELS_STATUS_MULTA } from '../types/multa';
-import type { Multa, NovaMultaInput, StatusPagamentoMulta } from '../types/multa';
+import type { DecisaoVinculoInput, Multa, NovaMultaInput, StatusPagamentoMulta } from '../types/multa';
 import { multasApi } from '../services/api/multasApi';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { motoristasApi } from '../services/api/motoristasApi';
@@ -190,6 +190,19 @@ export default function MultasPage() {
       carregarDados();
     } catch (error) {
       exibirFeedback(mensagemDeErro(error), true);
+      throw error;
+    }
+  };
+
+  // Decisão de vínculo (BL25/RN17): a tela do modal trata o conflito de versão; aqui só avisa e recarrega.
+  const handleDecidirVinculo = async (id: number, dados: DecisaoVinculoInput): Promise<Multa> => {
+    try {
+      const atualizada = await multasApi.decidirVinculo(id, dados);
+      exibirFeedback(`Vínculo da multa MLT-${String(id).padStart(4, '0')} registrado com sucesso.`);
+      carregarDados();
+      return atualizada;
+    } catch (error) {
+      carregarDados();
       throw error;
     }
   };
@@ -436,6 +449,7 @@ export default function MultasPage() {
           filtrarVeiculo={(v) => podeNaFrota('multas.gerenciar', v.tipo_frota)}
           onClose={() => setModalAberto(false)}
           onSalvar={handleSalvar}
+          onDecidirVinculo={handleDecidirVinculo}
         />
       )}
 
