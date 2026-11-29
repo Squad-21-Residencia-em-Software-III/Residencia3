@@ -1,3 +1,5 @@
+import { Modal } from '../ui/Modal';
+import { useState } from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VisualizadorRotaMapa } from './VisualizadorRotaMapa';
@@ -455,4 +457,71 @@ describe('VisualizadorRotaMapa', () => {
     expect(dialogoRetorno).toHaveTextContent(/Retorno concluído/i);
     expect(dialogoRetorno).not.toHaveTextContent(/Início da viagem/i);
   });
+});
+
+it('mantém a parada ausente na sequência e não mostra uma geometria ou distância parcial', async () => {
+  const pontos = PONTOS_FIXTURE.map((p) => p.id === 'p1' ? { ...p, coordenadas: null } : p);
+  render(<VisualizadorRotaMapa pontos={pontos} rotaPlanejada={ROTA_PLANEJADA_OSRM} />);
+  expect(screen.getByText('Roteiro incompleto')).toBeInTheDocument();
+  expect(screen.getByText('Parada 1 — Unidade Sintética A')).toBeInTheDocument();
+  await screen.findByRole('button', { name: /Ver detalhes de Parada 2/i });
+  expect(document.querySelector('[data-source-id="rota-planejada"], [data-source-id="rota-aproximada"]')).toBeNull();
+  expect(screen.queryByText('14,8 km')).not.toBeInTheDocument();
+});
+
+it('preserva lacunas e separa pontos inválidos sem criar linhas com pontos isolados', async () => {
+  const [a, b, c, d] = PONTOS_FIXTURE.map((p) => p.coordenadas!);
+  const invalido = { latitude: Number.NaN, longitude: 0 };
+  render(<VisualizadorRotaMapa pontos={PONTOS_FIXTURE} historico={{
+    lacunas: HISTORICO_FIXTURE.lacunas,
+    trechos: [
+      { id: 'separado', tipo: 'OBSERVADO', pontos: [a!, b!, invalido, c!, invalido, c!, d!] },
+      { id: 'solto', tipo: 'OBSERVADO', pontos: [a!] },
+      { id: 'estimado', tipo: 'ESTIMADO', pontos: [a!, invalido, d!] },
+    ],
+  }} />);
+  expect(screen.getByText('Interrupção de sinal GPS registrada')).toBeInTheDocument();
+  await waitFor(() => expect(document.querySelector('[data-source-id="rota-observada"]'))
+    .toHaveAttribute('data-features-count', '2'));
+  expect(document.querySelector('[data-source-id="rota-estimada"]')).toBeNull();
+});
+
+it('restaura foco ao botão da lista textual que abriu o card', async () => {
+  render(<VisualizadorRotaMapa pontos={PONTOS_FIXTURE} />);
+  await screen.findByRole('button', { name: /Ver detalhes de Parada 1/i });
+  const lista = screen.getByRole('button', { name: /Parada 1 — Unidade Sintética A Rua Capucho/i });
+  fireEvent.click(lista);
+  const card = screen.getByRole('dialog', { name: /Detalhes do ponto Parada 1/i });
+  expect(card).toHaveFocus();
+  card.focus();
+  fireEvent.keyDown(card, { key: 'Escape' });
+  expect(card).not.toBeInTheDocument();
+  expect(lista).toHaveFocus();
+});
+
+it('deixa Escape fechar primeiro o diálogo superior e só então o card do mapa', async () => {
+  function Pilha() {
+    const [aberto, setAberto] = useState(false);
+    return <Modal title="Roteiro no formulário" onClose={() => {}}>
+      <button type="button" onClick={() => setAberto(true)}>Conferir</button>
+      <VisualizadorRotaMapa pontos={PONTOS_FIXTURE} />
+      <Modal title="Confirmação superior" isOpen={aberto} onClose={() => setAberto(false)}>
+        <button type="button">Confirmar</button>
+      </Modal>
+    </Modal>;
+  }
+  render(<Pilha />);
+  const pin = await screen.findByRole('button', { name: /Ver detalhes de Parada 1/i });
+  fireEvent.click(pin);
+  const card = screen.getByRole('dialog', { name: /Detalhes do ponto Parada 1/i });
+  const conferir = screen.getByRole('button', { name: 'Conferir' });
+  conferir.focus();
+  fireEvent.click(conferir);
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Confirmar' }), { key: 'Escape' });
+  expect(screen.queryByRole('dialog', { name: 'Confirmação superior' })).not.toBeInTheDocument();
+  expect(card).toBeInTheDocument();
+  card.focus();
+  fireEvent.keyDown(card, { key: 'Escape' });
+  expect(card).not.toBeInTheDocument();
+  expect(pin).toHaveFocus();
 });

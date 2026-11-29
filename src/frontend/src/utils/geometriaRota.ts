@@ -329,3 +329,19 @@ export function ordenarLinhaDoTempoGps(
 
   return itens.map((item) => item.evento);
 }
+
+/** Mantém apenas sequências contíguas, sem ligar os lados de uma amostra inválida. */
+export function separarTrechoPorCoordenadasInvalidas(pontos: readonly CoordenadaMapa[]): CoordenadaMapa[][] {
+  const segmentos: CoordenadaMapa[][] = [];
+  let atual: CoordenadaMapa[] = [];
+  for (const ponto of pontos) {
+    if (coordenadaMapaValida(ponto)) {
+      atual.push(ponto);
+    } else {
+      if (atual.length >= 2) segmentos.push(atual);
+      atual = [];
+    }
+  }
+  if (atual.length >= 2) segmentos.push(atual);
+  return segmentos;
+}

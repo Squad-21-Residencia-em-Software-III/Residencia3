@@ -29,7 +29,7 @@ export interface CamadasRotaMapaProps {
   circulosIncertezaGeoJson: GeoJsonFeatureCollectionPoligonos | null;
   checkpoints: CheckpointGpsMapa[];
   selecionado: ItemSelecionadoMapa | null;
-  onSelecionar: (item: ItemSelecionadoMapa | null) => void;
+  onSelecionar: (item: ItemSelecionadoMapa | null, botao?: HTMLButtonElement) => void;
   cores: {
     planejada: string;
     aproximada: string;
@@ -89,17 +89,10 @@ export default function CamadasRotaMapa({
   cores,
 }: CamadasRotaMapaProps) {
   const dialogoAtivoRef = useRef<HTMLDivElement | null>(null);
-  const botoesRef = useRef<Map<string, HTMLButtonElement | null>>(new Map());
-  const ultimoSelecionadoRef = useRef<ItemSelecionadoMapa | null>(null);
-
   useEffect(() => {
-    if (selecionado) {
-      ultimoSelecionadoRef.current = selecionado;
-      dialogoAtivoRef.current?.focus();
-    } else if (ultimoSelecionadoRef.current) {
-      const anterior = ultimoSelecionadoRef.current;
-      ultimoSelecionadoRef.current = null;
-      botoesRef.current.get(`${anterior.tipo}:${anterior.chave}`)?.focus();
+    const card = dialogoAtivoRef.current;
+    if (selecionado && card?.isConnected && !card.closest('[inert], [hidden], [aria-hidden="true"]')) {
+      card.focus({ preventScroll: true });
     }
   }, [selecionado]);
 
@@ -169,6 +162,7 @@ export default function CamadasRotaMapa({
             paint={{
               'line-color': cores.planejada,
               'line-width': 4.5,
+              'line-dasharray': [4, 4.3, 0.9, 4.3],
               'line-opacity': temHistorico ? 0.45 : 1,
             }}
           />
@@ -228,6 +222,7 @@ export default function CamadasRotaMapa({
               'line-color': '#ffffff',
               'line-width': 7.5,
               'line-opacity': 0.88,
+              'line-dasharray': [3, 2, 0.5, 2],
             }}
           />
           <Layer
@@ -237,6 +232,7 @@ export default function CamadasRotaMapa({
             paint={{
               'line-color': cores.observada,
               'line-width': 4.5,
+              'line-dasharray': [4, 4.3, 0.9, 4.3],
             }}
           />
         </Source>
@@ -297,13 +293,10 @@ export default function CamadasRotaMapa({
               )}
 
               <button
-                ref={(el) => {
-                  botoesRef.current.set(`checkpoint:${chave}`, el);
-                }}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelecionar(ativo ? null : { tipo: 'checkpoint', chave });
+                  onSelecionar(ativo ? null : { tipo: 'checkpoint', chave }, e.currentTarget);
                 }}
                 title={`${cp.rotulo} (${horario}${precisaoTexto ? `, ${precisaoTexto}` : ''})`}
                 aria-label={`Checkpoint ${cp.rotulo}, ${horario}${precisaoTexto ? `, precisão ${precisaoTexto}` : ''}`}
@@ -399,13 +392,10 @@ export default function CamadasRotaMapa({
               )}
 
               <button
-                ref={(el) => {
-                  botoesRef.current.set(`ponto:${chave}`, el);
-                }}
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onSelecionar(ativo ? null : { tipo: 'ponto', chave });
+                  onSelecionar(ativo ? null : { tipo: 'ponto', chave }, e.currentTarget);
                 }}
                 title={`${ponto.rotulo}${ponto.endereco ? ` — ${ponto.endereco}` : ''}`}
                 aria-label={`Ver detalhes de ${ponto.rotulo}`}

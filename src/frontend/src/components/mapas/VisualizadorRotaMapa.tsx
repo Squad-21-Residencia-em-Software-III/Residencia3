@@ -22,6 +22,7 @@ import {
   gerarCirculoGeoJson,
   movimentoReduzidoAtivo,
   ordenarLinhaDoTempoGps,
+  separarTrechoPorCoordenadasInvalidas,
 } from '../../utils/geometriaRota';
 import { Alert } from '../ui/Alert';
 import type { ItemSelecionadoMapa, PontoRotaNormalizado } from './CamadasRotaMapa';
@@ -122,6 +123,18 @@ export function VisualizadorRotaMapa({
     coordenada: CoordenadaMapa;
     revisao: number;
   } | null>(null);
+  const secao = useRef<HTMLElement>(null);
+  const acionador = useRef<HTMLElement | null>(null);
+  const fecharCard = (restaurarFoco: boolean) => {
+    setSelecionado(null);
+    setFocoManual(null);
+    const botao = acionador.current;
+    acionador.current = null;
+    if (restaurarFoco && botao?.isConnected && !botao.closest('[inert], [hidden], [aria-hidden="true"]') &&
+        (typeof botao.checkVisibility !== 'function' || botao.checkVisibility({ visibilityProperty: true }))) {
+      botao.focus({ preventScroll: true });
+    }
+  };
   const timerFechamentoRef = useRef<number | undefined>(undefined);
   const rafAberturaRef = useRef<number | undefined>(undefined);
 
@@ -199,20 +212,20 @@ export function VisualizadorRotaMapa({
   );
 
   useEffect(() => {
-    setSelecionado(null);
-    setFocoManual(null);
+    fecharCard(false);
   }, [assinaturaPontos]);
 
   // Permite fechar o card flutuante pela tecla Escape sem fechar um Modal pai (fase de captura)
   useEffect(() => {
     if (!selecionado) return;
     const aoPressionarTecla = (evento: KeyboardEvent) => {
-      if (evento.key === 'Escape') {
-        evento.preventDefault();
-        evento.stopPropagation();
-        setSelecionado(null);
-        setFocoManual(null);
-      }
+      const elemento = secao.current;
+      if (evento.key !== 'Escape' || evento.defaultPrevented || !elemento ||
+          elemento.closest('[inert], [hidden], [aria-hidden="true"]') ||
+          !elemento.contains(document.activeElement)) return;
+      evento.preventDefault();
+      evento.stopPropagation();
+      fecharCard(true);
     };
     document.addEventListener('keydown', aoPressionarTecla, true);
     return () => document.removeEventListener('keydown', aoPressionarTecla, true);
@@ -244,8 +257,12 @@ export function VisualizadorRotaMapa({
     return decodificarPolyline5(rotaPlanejada.geometria);
   }, [rotaPlanejada?.geometria, rotaPlanejada?.formatoGeometria]);
 
-  const temPolylineValida = decode.pontos.length >= 2;
-  const usarLigacaoAproximada = !temPolylineValida && pontosComCoordenadas.length >= 2;
+  const roteiroIncompleto = pontosComCoordenadas.length < pontosNormalizados.length;
+  const temPolylineValida = !roteiroIncompleto && decode.pontos.length >= 2;
+  const usarLigacaoAproximada = !roteiroIncompleto && !temPolylineValida && pontosComCoordenadas.length >= 2;
+  const distanciaPlanejada = !roteiroIncompleto && Number.isFinite(rotaPlanejada?.distanciaMetros)
+    ? rotaPlanejada?.distanciaMetros
+    : null;
 
   const rotaPlanejadaGeoJson = useMemo(
     () => (temPolylineValida ? criarFeatureCollectionLinhas([decode.pontos]) : null),
@@ -269,8 +286,7 @@ export function VisualizadorRotaMapa({
     () =>
       (historico?.trechos ?? [])
         .filter((t) => t.tipo === 'OBSERVADO')
-        .map((t) => t.pontos.filter(coordenadaMapaValida))
-        .filter((pts) => pts.length >= 2),
+        .flatMap((t) => separarTrechoPorCoordenadasInvalidas(t.pontos)),
     [historico?.trechos],
   );
 
@@ -278,8 +294,7 @@ export function VisualizadorRotaMapa({
     () =>
       (historico?.trechos ?? [])
         .filter((t) => t.tipo === 'ESTIMADO')
-        .map((t) => t.pontos.filter(coordenadaMapaValida))
-        .filter((pts) => pts.length >= 2),
+        .flatMap((t) => separarTrechoPorCoordenadasInvalidas(t.pontos)),
     [historico?.trechos],
   );
 
@@ -313,7 +328,7 @@ export function VisualizadorRotaMapa({
       ...pontosComCoordenadas
         .map((p) => p.coordenadas)
         .filter((c): c is CoordenadaMapa => coordenadaMapaValida(c)),
-      ...decode.pontos,
+      ...(temPolylineValida ? decode.pontos : []),
       ...trechosObservados.flat(),
       ...trechosEstimados.flat(),
       ...checkpointsValidos.map((cp) => cp.coordenadas),
@@ -322,6 +337,7 @@ export function VisualizadorRotaMapa({
   }, [
     pontosComCoordenadas,
     decode.pontos,
+    temPolylineValida,
     trechosObservados,
     trechosEstimados,
     checkpointsValidos,
@@ -337,19 +353,18 @@ export function VisualizadorRotaMapa({
         ? 'HAVERSINE_APROXIMADO'
         : 'INDISPONIVEL');
   const exibirComparativoDistancia =
-    (typeof rotaPlanejada?.distanciaMetros === 'number' &&
-      Number.isFinite(rotaPlanejada.distanciaMetros)) ||
+    typeof distanciaPlanejada === 'number' ||
     distanciaOdometroKm !== null;
 
   const resumoCompacto = useMemo(() => {
     const nomes = pontos.map((p) => p.rotulo).filter(Boolean);
     const trajeto = nomes.length > 0 ? nomes.join(' → ') : 'Roteiro sem pontos informados';
     const dist =
-      typeof rotaPlanejada?.distanciaMetros === 'number'
-        ? ` · ${formatarDistanciaKm(rotaPlanejada.distanciaMetros)} (${ROTULO_METODO[metodoPlanejado]})`
+      typeof distanciaPlanejada === 'number'
+        ? ` · ${formatarDistanciaKm(distanciaPlanejada)} (${ROTULO_METODO[metodoPlanejado]})`
         : '';
     return `${trajeto}${dist}`;
-  }, [pontos, rotaPlanejada?.distanciaMetros, metodoPlanejado]);
+  }, [pontos, distanciaPlanejada, metodoPlanejado]);
 
   const linhaDoTempoGps = useMemo(
     () => ordenarLinhaDoTempoGps(checkpointsValidos, lacunas),
@@ -358,6 +373,7 @@ export function VisualizadorRotaMapa({
 
   return (
     <section
+      ref={secao}
       aria-label={titulo}
       className={cn(
         'flex flex-col rounded-xl border border-border transition-colors duration-200',
@@ -415,15 +431,15 @@ export function VisualizadorRotaMapa({
                   className="grid grid-cols-1 gap-2.5 sm:grid-cols-2"
                   aria-label="Comparativo informativo de distância"
                 >
-                  {typeof rotaPlanejada?.distanciaMetros === 'number' && (
+                  {typeof distanciaPlanejada === 'number' && (
                     <div className="rounded-lg border border-border bg-surface-alt px-3 py-2.5">
                       <p className="text-[0.6875rem] font-semibold tracking-wide text-text-muted uppercase">
-                        {rotaPlanejada.aproximada || metodoPlanejado === 'HAVERSINE_APROXIMADO'
+                        {rotaPlanejada?.aproximada || metodoPlanejado === 'HAVERSINE_APROXIMADO'
                           ? 'Distância estimada'
                           : 'Distância planejada'}
                       </p>
                       <p className="mt-0.5 font-display text-base font-bold text-text">
-                        {formatarDistanciaKm(rotaPlanejada.distanciaMetros)}
+                        {formatarDistanciaKm(distanciaPlanejada)}
                       </p>
                       <p className="text-[0.6875rem] text-text-muted">
                         Método: {ROTULO_METODO[metodoPlanejado]}
@@ -458,6 +474,12 @@ export function VisualizadorRotaMapa({
                   {lacunas.length === 1
                     ? `Houve 1 período sem captura de localização durante o percurso (${formatarHorarioCheckpoint(lacunas[0]!.inicioEm)}–${formatarHorarioCheckpoint(lacunas[0]!.fimEm)}). Esse intervalo não foi ligado no mapa para evitar indicar um trajeto não confirmado.`
                     : `Houve ${lacunas.length} períodos sem captura de localização durante o percurso. Esses intervalos não foram ligados no mapa para evitar indicar trajetos não confirmados.`}
+                </Alert>
+              )}
+
+              {roteiroIncompleto && (
+                <Alert tone="info" title="Roteiro incompleto">
+                  Faltam coordenadas em um ou mais pontos. A sequência está disponível na lista.
                 </Alert>
               )}
 
@@ -514,10 +536,7 @@ export function VisualizadorRotaMapa({
                         : null
                   }
                   limitesControlados={enquadramento.limites}
-                  onClickMapa={() => {
-                    setSelecionado(null);
-                    setFocoManual(null);
-                  }}
+                  onClickMapa={() => fecharCard(true)}
                   mensagemFallback={mensagemFallback}
                   tituloAcessivel={`Mapa: ${titulo}`}
                 >
@@ -531,9 +550,14 @@ export function VisualizadorRotaMapa({
                       circulosIncertezaGeoJson={circulosIncertezaGeoJson}
                       checkpoints={checkpointsValidos}
                       selecionado={selecionado}
-                      onSelecionar={(item) => {
+                      onSelecionar={(item, botao) => {
+                        if (!item) {
+                          fecharCard(true);
+                          return;
+                        }
+                        acionador.current = botao ?? null;
                         setSelecionado(item);
-                        if (!item) setFocoManual(null);
+                        setFocoManual(null);
                       }}
                       cores={cores}
                     />
@@ -585,8 +609,8 @@ export function VisualizadorRotaMapa({
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <span
                         aria-hidden="true"
-                        className="inline-block w-5 border-t-[4px] border-solid"
-                        style={{ borderTopColor: cores.observada }}
+                        className="inline-block h-1 w-5"
+                        style={{ background: `repeating-linear-gradient(90deg, ${cores.observada} 0 7px, transparent 7px 11px, ${cores.observada} 11px 13px, transparent 13px 17px)` }}
                       />
                       Trecho observado (GPS real)
                     </span>
@@ -638,11 +662,11 @@ export function VisualizadorRotaMapa({
                               <button
                                 type="button"
                                 aria-pressed={ativo}
-                                onClick={() => {
+                                onClick={(evento) => {
                                   if (ativo) {
-                                    setSelecionado(null);
-                                    setFocoManual(null);
+                                    fecharCard(true);
                                   } else {
+                                    acionador.current = evento.currentTarget;
                                     setSelecionado({ tipo: 'ponto', chave });
                                     setFocoManual((anterior) => ({
                                       coordenada: ponto.coordenadas!,

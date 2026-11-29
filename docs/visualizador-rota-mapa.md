@@ -32,7 +32,7 @@ Componente puro, reutilizável e acessível de visualização de rotas planejada
 - **Separação inequívoca entre camadas (padrão de traço + cor + legenda):**
   - **Rota planejada (OSRM):** linha sólida com halo branco.
   - **Ligação aproximada (sem `polyline5`):** linha tracejada (`[4, 3]`) + `Alert` informativo.
-  - **Trecho observado (GPS real):** linha sólida distinta com halo branco.
+  - **Trecho observado (GPS real):** linha de traço e ponto com halo branco segmentado. Os intervalos deixam a rota planejada visível quando os traçados coincidem.
   - **Trecho estimado:** linha pontilhada (`[1, 2.5]`).
   - **Lacunas (interrupção de sinal GPS):** **nunca** são ligadas no mapa como percurso confirmado; o traçado interrompe naturalmente e a perda de sinal é comunicada em `Alert` (`tone="warning"`) acima do mapa + item dedicado na linha do tempo dos checkpoints.
   - **Círculo de incerteza:** desenhado automaticamente ao redor de qualquer checkpoint com `precisaoMetros > 150`.
@@ -50,3 +50,5 @@ Componente puro, reutilizável e acessível de visualização de rotas planejada
 | Detalhes da Viagem / Coleta (agendada ou em curso) | `SCRUM-282`/`284` | `aberto` | Planejado salvo |
 | Detalhes da Viagem / Coleta Concluída (histórico) | `SCRUM-294` | `aberto` | Planejado + Histórico + Odômetro |
 | Área do Motorista (`CartaoViagem`) e `MinhasColetasSvoPage` | `SCRUM-284`/`294` | `expansivel` | Planejado / Histórico próprio |
+
+Quando faltar coordenada em um ponto do roteiro, o visualizador preserva a sequência e os pins válidos e indica roteiro incompleto. A geometria e a distância planejadas ficam indisponíveis nesse caso. No histórico, cada trecho do backend permanece separado e uma coordenada inválida interrompe a linha.
