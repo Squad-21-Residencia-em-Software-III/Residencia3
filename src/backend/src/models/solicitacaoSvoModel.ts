@@ -21,6 +21,11 @@ export interface NovaSolicitacaoSvo {
   protocolo?: string | null;
   dados_solicitante: string;
   local_ocorrencia: string;
+  local_lat?: number | null;
+  local_lng?: number | null;
+  destino?: string | null;
+  destino_lat?: number | null;
+  destino_lng?: number | null;
   material_sensivel: boolean;
   status: StatusSolicitacaoSvo;
 }
