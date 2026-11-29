@@ -10,6 +10,14 @@ import {
   type GeoJsonFeatureCollectionPoligonos,
 } from '../../utils/geometriaRota';
 
+const LARGURA_OBSERVADO = 4.5;
+const LARGURA_HALO_OBSERVADO = 7.5;
+const TRACEJADO_OBSERVADO = [4, 4, 1, 4];
+// MapLibre mede o tracejado em unidades da largura de cada linha.
+const TRACEJADO_HALO_OBSERVADO = TRACEJADO_OBSERVADO.map(
+  (parte) => parte * LARGURA_OBSERVADO / LARGURA_HALO_OBSERVADO,
+);
+
 export interface PontoRotaNormalizado extends PontoRotaMapa {
   chave: string;
   sigla: string;
@@ -162,7 +170,6 @@ export default function CamadasRotaMapa({
             paint={{
               'line-color': cores.planejada,
               'line-width': 4.5,
-              'line-dasharray': [4, 4.3, 0.9, 4.3],
               'line-opacity': temHistorico ? 0.45 : 1,
             }}
           />
@@ -211,7 +218,7 @@ export default function CamadasRotaMapa({
         </Source>
       )}
 
-      {/* Trechos observados (GPS real — linha sólida de destaque; lacunas não são ligadas) */}
+      {/* Traço e ponto: os intervalos mantêm o planejado visível quando ambos coincidem. */}
       {observadoGeoJson && observadoGeoJson.features.length > 0 && (
         <Source id="rota-observada" type="geojson" data={observadoGeoJson}>
           <Layer
@@ -220,9 +227,9 @@ export default function CamadasRotaMapa({
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
             paint={{
               'line-color': '#ffffff',
-              'line-width': 7.5,
+              'line-width': LARGURA_HALO_OBSERVADO,
               'line-opacity': 0.88,
-              'line-dasharray': [3, 2, 0.5, 2],
+              'line-dasharray': TRACEJADO_HALO_OBSERVADO,
             }}
           />
           <Layer
@@ -231,8 +238,8 @@ export default function CamadasRotaMapa({
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
             paint={{
               'line-color': cores.observada,
-              'line-width': 4.5,
-              'line-dasharray': [4, 4.3, 0.9, 4.3],
+              'line-width': LARGURA_OBSERVADO,
+              'line-dasharray': TRACEJADO_OBSERVADO,
             }}
           />
         </Source>

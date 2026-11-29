@@ -311,6 +311,9 @@ describe('VisualizadorRotaMapa', () => {
       // 2 trechos observados separados (lacuna NÃO foi ligada em 1 única linha!)
       const sourceObs = document.querySelector('[data-source-id="rota-observada"]');
       expect(sourceObs).toHaveAttribute('data-features-count', '2');
+      expect(document.querySelector('[data-layer-id="rota-planejada-linha"]')).toHaveAttribute('data-dasharray', '');
+      expect(document.querySelector('[data-layer-id="rota-observada-linha"]')).toHaveAttribute('data-dasharray', '4,4,1,4');
+      expect(document.querySelector('[data-layer-id="rota-observada-halo"]')).toHaveAttribute('data-dasharray', '2.4,2.4,0.6,2.4');
 
       // 1 trecho estimado pontilhado
       const layerEst = document.querySelector('[data-layer-id="rota-estimada-linha"]');
