@@ -1,5 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
+import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { request } from '../services/api/http';
 import MinhasColetasSvoPage from './MinhasColetasSvoPage';
 
@@ -25,4 +26,34 @@ it('mantém a mesma coleta visível e somente para consulta após a chegada ao l
   expect(screen.queryByRole('button', { name: /iniciar|chegar|finalizar|reagendar/i })).not.toBeInTheDocument();
   expect(vi.mocked(request).mock.calls).toEqual(Array.from({ length: 2 }, () =>
     ['GET', '/viagens/coletas-svo/minhas', { query: { pagina: 1, limite: 20 } }]));
+});
+
+it.each([
+  ['ALOCADA', true, true],
+  ['EM_DESLOCAMENTO', true, true],
+  ['NO_LOCAL', true, false],
+  ['CONCLUIDA', true, false],
+  ['ALOCADA', false, false],
+] as const)('oferece navegação da coleta atribuída conforme status %s e flag %s', async (status, flag, visivel) => {
+  const anterior = RECURSOS_BACKEND.mapasSvo;
+  RECURSOS_BACKEND.mapasSvo = flag;
+  try {
+    vi.mocked(request).mockResolvedValueOnce({ dados: [{
+      id: 912, origem: 'Rua Érica, 3 & 4', status, motorista_nome: 'Nome protegido',
+    }], paginacao: { pagina: 1, totalPaginas: 1 } });
+    render(<MinhasColetasSvoPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Ver detalhes' }));
+    const link = screen.queryByRole('link', { name: /abrir local da coleta no Google Maps/i });
+    if (visivel) {
+      const url = new URL(link!.getAttribute('href')!);
+      expect(url.searchParams.get('destination')).toBe('Rua Érica, 3 & 4');
+      expect(url.href).not.toMatch(/912|protegido/);
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    } else {
+      expect(link).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Waze/i })).not.toBeInTheDocument();
+    }
+  } finally {
+    RECURSOS_BACKEND.mapasSvo = anterior;
+  }
 });

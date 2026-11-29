@@ -184,7 +184,7 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
       capacidade_maxima: 4, km_atual: 100, status: 'DISPONIVEL',
     }]);
     vi.mocked(motoristasApi.listar).mockResolvedValueOnce([{
-      id: 1, nome: 'Marcos', usuario_id: 10, numero_cnh: '1234', categoria_cnh: 'B',
+      id: 1, nome: 'Marcos', usuario_id: 10, cnh_final: '1234', categoria_cnh: 'B',
       validade_cnh: '2099-12-31', tipo_motorista: 'FROTA', status: 'DISPONIVEL',
     }]);
     api.criar.mockRejectedValueOnce(new ApiError('A solicitação expirou.', 409, [], 'SOLICITACAO_EXPIRADA'));
@@ -446,7 +446,8 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
     expect(drawer.getByText('A caminho')).toBeInTheDocument();
     expect(linha.getByText('A caminho')).toBeInTheDocument();
     expect(drawer.getByRole('button', { name: 'Registrando chegada…' })).toBeDisabled();
-    expect(linha.getByRole('button', { name: 'Registrando chegada…' })).toBeDisabled();
+    expect(detalhes.closest('[inert]')).not.toBeNull();
+    expect(linha.getByText('Registrando chegada…', { selector: 'button' })).toBeDisabled();
 
     await act(async () => confirmar(coleta('NO_LOCAL')));
     expect(drawer.getByText('No local')).toBeInTheDocument();
@@ -454,11 +455,12 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
     expect(drawer.queryByRole('button', { name: 'Cheguei ao local' })).not.toBeInTheDocument();
     expect(drawer.getByRole('button', { name: 'Finalizar viagem' })).toBeEnabled();
     expect(linha.getByText('No local')).toBeInTheDocument();
-    expect(linha.getByRole('button', { name: 'Finalizar' })).toBeEnabled();
+    expect(linha.queryByRole('button', { name: 'Finalizar' })).not.toBeInTheDocument();
     expect(api.listar).toHaveBeenCalledTimes(1);
 
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(linha.getByRole('button', { name: 'Finalizar' })).toBeEnabled();
     await userEvent.click(detalhes);
     expect(within(await screen.findByRole('dialog')).getByText('No local')).toBeInTheDocument();
   });

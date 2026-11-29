@@ -10,6 +10,10 @@ documentoRoutes.use(autenticar);
 
 documentoRoutes.get(
   '/vencimentos',
+  (_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  },
   autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
   documentoController.listarVencimentos
 );

@@ -46,15 +46,7 @@ describe('ModalAbastecimento', () => {
 
   it('deve associar o motorista real quando buscarMeuPerfil retorna com sucesso', async () => {
     vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({
-      id: 5,
-      usuario_id: 99,
-      nome: 'João Motorista',
-      numero_cnh: '12345678900',
-      categoria_cnh: 'D',
-      validade_cnh: '2028-10-10',
-      tipo_motorista: 'FROTA',
-      status: 'DISPONIVEL',
-    });
+      id: 5, nome: 'João Motorista', });
 
     render(<ModalAbastecimento onClose={vi.fn()} onSalvar={vi.fn()} />);
 

@@ -1,4 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
+import { dialogoSuperior, observarDialogoSuperior, revisaoDosDialogos } from '../../hooks/useDialogoAcessivel';
 import { AlertOctagon, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
@@ -28,33 +30,56 @@ export function ToastNotificacao() {
   const ctx = useNotificacoesOpcional();
   const { usuario } = useAuth();
   const navigate = useNavigate();
+  const dialogo = useSyncExternalStore(observarDialogoSuperior, dialogoSuperior);
 
   const toast = ctx?.toastAtivo ?? null;
+  const toastAtual = useRef(toast);
+  useLayoutEffect(() => {
+    toastAtual.current = toast;
+    return () => { toastAtual.current = null; };
+  }, [toast]);
   const fecharToast = ctx?.fecharToast;
   const marcarLida = ctx?.marcarLida;
 
   useEffect(() => {
-    if (!toast || !fecharToast) return;
-    const timer = window.setTimeout(() => fecharToast(), DURACAO_TOAST_MS);
+    if (!toast || !fecharToast || dialogo) return;
+    const timer = window.setTimeout(() => {
+      if (!dialogoSuperior() && toastAtual.current === toast) fecharToast();
+    }, DURACAO_TOAST_MS);
     return () => window.clearTimeout(timer);
-  }, [toast, fecharToast]);
+  }, [toast, fecharToast, dialogo]);
+
+  if (dialogo) {
+    return createPortal(
+      <div role="status" aria-live="polite" aria-atomic="true" className={cn(toast && 'shrink-0')}>
+        {toast && (
+          <p className="border-b border-divider bg-surface-alt px-4 py-2 text-xs text-text" key={toast.id}>
+            Nova notificação. As ações ficam disponíveis ao fechar os diálogos.
+          </p>
+        )}
+      </div>,
+      dialogo,
+    );
+  }
 
   if (!toast || !fecharToast) return null;
 
   const { caixa, Icone } = ESTILO_TOAST[toast.severidade ?? 'info'] ?? ESTILO_TOAST.info;
 
   const aoAbrir = async () => {
-    if (!usuario || !idNotificacao(toast.id)) return;
+    if (dialogoSuperior() || !usuario || !idNotificacao(toast.id)) return;
+    const revisao = revisaoDosDialogos();
+    const acaoValida = () => toastAtual.current === toast && revisaoDosDialogos() === revisao;
     const id = toast.id;
     const sinal = sinalDaSessao();
     try {
       const item = await comLimite(sinal, (signal) => notificacoesApi.obter(id, signal));
-      if (sinal.aborted || item.id !== id) return;
+      if (sinal.aborted || !acaoValida() || item.id !== id) return;
       fecharToast();
       navigate(resolverDestinoNotificacao(item.acesso_revogado ? null : item.url_destino, usuario.perfil).url);
       if (!item.acesso_revogado) void marcarLida?.(id);
     } catch (erro) {
-      if (!sinal.aborted && erro instanceof ApiError && [400, 403, 404].includes(erro.status)) {
+      if (!sinal.aborted && acaoValida() && erro instanceof ApiError && [400, 403, 404].includes(erro.status)) {
         fecharToast();
         navigate(resolverDestinoNotificacao(null, usuario.perfil).url);
       }

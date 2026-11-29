@@ -1,6 +1,7 @@
 import { db } from '../config/database';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
+import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import {
   solicitacaoSvoModel,
@@ -18,7 +19,7 @@ import type { ListaPaginada } from './usuarioService';
 type Autor = { id: number; perfil: Perfil };
 
 // Solicitação com a ordem de coleta ativa, quando houver (BL27)
-export type SolicitacaoSvoDetalhada = SolicitacaoSvo & { ordem: OrdemSvo | null };
+export type SolicitacaoSvoDetalhada = SolicitacaoSvo & { ordem: OrdemSvo | null; analise_iniciada_em: string | null };
 
 interface ConfirmacaoSvo {
   solicitacao: SolicitacaoSvo;
@@ -102,8 +103,60 @@ export const solicitacaoSvoService = {
     if (!solicitacao) {
       throw new AppError('Solicitação SVO não encontrada', 404);
     }
-    const ordem = await solicitacaoSvoModel.buscarOrdemAtiva(id);
-    return { ...solicitacao, ordem: ordem ?? null };
+    const [ordem, analiseIniciadaEm] = await Promise.all([
+      solicitacaoSvoModel.buscarOrdemAtiva(id),
+      solicitacao.canal_origem === 'EXTERNA'
+        ? acompanhamentoExternoSvoModel.buscarInicioAnalise(id)
+        : Promise.resolve(null),
+    ]);
+    return { ...solicitacao, ordem: ordem ?? null, analise_iniciada_em: analiseIniciadaEm };
+  },
+
+  // Marca início verificável da análise na triagem para solicitações externas (RECEBIDA -> EM_ANALISE)
+  async iniciarAnalise(
+    id: number,
+    autor: Autor
+  ): Promise<{ solicitacao: SolicitacaoSvo; analise_iniciada_em: string }> {
+    garantirAcessoTriagem(autor);
+    return db.transaction(async (trx) => {
+      const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
+      if (!solicitacao) {
+        throw new AppError('Solicitação SVO não encontrada', 404);
+      }
+      if (solicitacao.canal_origem !== 'EXTERNA') {
+        throw new AppError(
+          'Somente solicitações externas possuem etapa pública de início de análise',
+          409
+        );
+      }
+      if (solicitacao.status !== 'EM_TRIAGEM') {
+        throw new AppError('Somente solicitações em triagem podem iniciar análise', 409);
+      }
+
+      const agora = new Date();
+      const iniciadaAgora = await acompanhamentoExternoSvoModel.registrarInicioAnalise(
+        id,
+        autor.id,
+        agora,
+        trx
+      );
+      if (iniciadaAgora) {
+        await auditoriaModel.registrar(
+          {
+            usuario_id: autor.id,
+            acao: `INICIOU_ANALISE_SOLICITACAO_EXTERNA_SVO id=${id}`,
+            modulo: MODULOS_AUDITORIA.SOLICITACOES_SVO,
+          },
+          trx
+        );
+      }
+
+      const analiseIniciadaEm = await acompanhamentoExternoSvoModel.buscarInicioAnalise(id, trx);
+      if (!analiseIniciadaEm) {
+        throw new AppError('O servidor não registrou o início da análise desta solicitação', 409);
+      }
+      return { solicitacao, analise_iniciada_em: analiseIniciadaEm };
+    });
   },
 
   // Confirma a solicitação em triagem e gera a ordem de coleta na mesma transação (RF20/RF21/RN09).
@@ -169,6 +222,14 @@ export const solicitacaoSvoService = {
       }
 
       const recusada = await solicitacaoSvoModel.recusar(id, motivoSanitizado, trx);
+      if (recusada.canal_origem === 'EXTERNA') {
+        const agora = new Date();
+        await acompanhamentoExternoSvoModel.registrarEncerramentoOperacional(
+          id,
+          agora,
+          trx
+        );
+      }
       const resumoMotivo =
         motivoSanitizado.length > 180 ? `${motivoSanitizado.slice(0, 177)}...` : motivoSanitizado;
 
