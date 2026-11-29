@@ -127,15 +127,16 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
     expect(chain.limit).toHaveBeenCalledWith(LIMITE_MAXIMO_VIAGENS);
   });
 
-  it('documentoModel.listarVencimentos parametriza LIMIT no SQL de vencimentos', async () => {
+  it('documentoModel.listarVencimentos parametriza a faixa de validade da CNH e o limite da consulta', async () => {
     dbMock.raw.mockResolvedValueOnce({ rows: [] });
 
     await documentoModel.listarVencimentos();
 
     expect(dbMock.raw).toHaveBeenCalledOnce();
-    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, number[]];
+    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, [string, string, number]];
+    expect(sql).toContain('WHERE m.validade_cnh BETWEEN ?::date AND ?::date');
     expect(sql).toContain('LIMIT ?');
-    expect(bindings).toEqual([LIMITE_MAXIMO_DOCUMENTOS]);
+    expect(bindings).toEqual(['2000-01-01', '2099-12-31', LIMITE_MAXIMO_DOCUMENTOS]);
   });
 
   it('mantém integridade e respeita o teto de conexões simultâneas do pool sob rajada de carga (30 requisições / max=10)', async () => {
