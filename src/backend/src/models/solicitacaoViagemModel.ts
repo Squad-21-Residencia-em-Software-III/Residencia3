@@ -10,7 +10,14 @@ export interface NovaSolicitacaoViagem {
   solicitante_id: number;
   unidade_id: number;
   origem: string;
+  origem_lat?: number | null;
+  origem_lng?: number | null;
   destino: string;
+  destino_lat?: number | null;
+  destino_lng?: number | null;
+  distancia_estimada_metros?: number | null;
+  metodo_calculo_distancia?: 'OSRM' | 'HAVERSINE_APROXIMADO' | 'INDISPONIVEL' | null;
+  geometria_roteiro?: string | null;
   finalidade: string;
   material_sensivel?: boolean;
   data_saida_desejada: string;
@@ -49,6 +56,13 @@ export interface FiltrosSolicitacoesViagem {
   // undefined: todas as unidades, inclusive as solicitações sem unidade
   unidadeIds?: number[];
 }
+
+// DTO legado: a geografia sai pelos fluxos autorizados de roteiro.
+const COLUNAS_SOLICITACAO = [
+  'id', 'solicitante_id', 'unidade_id', 'origem', 'destino', 'finalidade',
+  'data_saida_desejada', 'data_chegada_desejada', 'status', 'motivo_recusa', 'material_sensivel',
+];
+const COLUNAS_SOLICITACAO_SV = COLUNAS_SOLICITACAO.map((coluna) => 'sv.' + coluna);
 
 const TOLERANCIA_SQL = "interval '30 minutes'";
 
@@ -95,7 +109,7 @@ export const solicitacaoViagemModel = {
         .clone()
         .leftJoin('unidades as un', 'un.id', 'sv.unidade_id')
         .join('usuarios as u', 'u.id', 'sv.solicitante_id')
-        .select('sv.*', 'un.nome as unidade_nome', 'u.nome as solicitante_nome')
+        .select(...COLUNAS_SOLICITACAO_SV, 'un.nome as unidade_nome', 'u.nome as solicitante_nome')
         .select(db.raw(`(SELECT ${INICIO_PLANEJADO_SQL} FROM viagens_frota vf
           WHERE vf.solicitacao_id = sv.id AND vf.status <> 'CANCELADA' ORDER BY vf.id DESC LIMIT 1) AS inicio_planejado`))
         .select(db.raw(`(SELECT ${FIM_PLANEJADO_SQL} FROM viagens_frota vf
@@ -139,7 +153,7 @@ export const solicitacaoViagemModel = {
           ) AS viagem ON TRUE`
         )
         .select(
-          'sv.*',
+          ...COLUNAS_SOLICITACAO_SV,
           'un.nome as unidade_nome',
           'viagem.id as viagem_id',
           'viagem.status as viagem_status',
@@ -169,7 +183,7 @@ export const solicitacaoViagemModel = {
 
     const [solicitacao] = await conexao('solicitacoes_viagem')
       .insert(dados)
-      .returning('*');
+      .returning(COLUNAS_SOLICITACAO);
 
     return solicitacao;
   },
@@ -203,7 +217,7 @@ export const solicitacaoViagemModel = {
     const [solicitacao] = await conexao('solicitacoes_viagem')
       .where({ id })
       .update(dadosAtualizacao)
-      .returning('*');
+      .returning(COLUNAS_SOLICITACAO);
 
     return solicitacao;
   },
