@@ -234,7 +234,7 @@ async function executarValidacaoCheckpointsGps() {
       relatorio.push('1. Legado, FKs ADM/SVO, unicidade de marco, precisão, dispensa, imutabilidade e lacuna: OK');
 
       await assert.rejects(() => migration.down(trx), /Rollback bloqueado/);
-      await assert.rejects(() => integridade.down(trx), /roll-forward/);
+      await assert.rejects(() => trx.transaction((sp) => integridade.down(sp)), /roll-forward/);
       relatorio.push('2. Bloqueio de rollback com dados GPS persistidos e estratégia roll-forward: OK');
 
       if (process.env.POSTGRES_APP_USER) {

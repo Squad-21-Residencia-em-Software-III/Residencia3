@@ -243,7 +243,7 @@ exports.up = async (knex) => {
     CREATE TRIGGER trg_20_preparar_checkpoint_gps BEFORE INSERT ON checkpoints_gps
       FOR EACH ROW EXECUTE FUNCTION preparar_checkpoint_gps();
 
-    CREATE OR REPLACE FUNCTION validar_consumir_excecao_gps()
+    CREATE FUNCTION consumir_excecao_checkpoint_gps()
     RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path FROM CURRENT AS $$
     DECLARE
       autorizacao excecoes_gps_autorizacoes%ROWTYPE;
@@ -275,7 +275,7 @@ exports.up = async (knex) => {
 
     DROP TRIGGER trg_validar_consumir_excecao_gps ON checkpoints_gps;
     CREATE TRIGGER trg_validar_consumir_excecao_gps AFTER INSERT ON checkpoints_gps
-      FOR EACH ROW EXECUTE FUNCTION validar_consumir_excecao_gps();
+      FOR EACH ROW EXECUTE FUNCTION consumir_excecao_checkpoint_gps();
 
     CREATE FUNCTION proteger_revisao_checkpoint_gps()
     RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
@@ -354,13 +354,56 @@ exports.up = async (knex) => {
       FOR EACH ROW EXECUTE FUNCTION carimbar_recebimento_percurso_gps();
 
     REVOKE ALL ON FUNCTION instalar_fks_roteiro_checkpoint_gps(), vincular_roteiro_checkpoint_gps(), preparar_checkpoint_gps(),
-      proteger_autorizacao_checkpoint_gps(), proteger_revisao_checkpoint_gps(), carimbar_recebimento_percurso_gps() FROM PUBLIC;
+      proteger_autorizacao_checkpoint_gps(), proteger_revisao_checkpoint_gps(), carimbar_recebimento_percurso_gps(),
+      consumir_excecao_checkpoint_gps() FROM PUBLIC;
   `);
   const schema = (await knex.raw('SELECT current_schema() AS nome')).rows[0].nome;
-  await knex.raw('ALTER FUNCTION validar_consumir_excecao_gps() SET search_path TO ??, pg_temp', [schema]);
+  await knex.raw('ALTER FUNCTION consumir_excecao_checkpoint_gps() SET search_path TO ??, pg_temp', [schema]);
   await aplicarPrivilegios(knex, process.env.POSTGRES_APP_USER || 'frotas_app', schema);
 };
 
-exports.down = async () => {
-  throw new Error('A correção de integridade GPS exige roll-forward para preservar vínculos e evidências.');
+exports.down = async (knex) => {
+  await knex.raw(`
+    LOCK TABLE checkpoints_gps, excecoes_gps_autorizacoes, pontos_percurso_gps, lotes_percurso_gps
+      IN ACCESS EXCLUSIVE MODE;
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT FROM checkpoints_gps) OR EXISTS (SELECT FROM excecoes_gps_autorizacoes)
+        OR EXISTS (SELECT FROM pontos_percurso_gps) OR EXISTS (SELECT FROM lotes_percurso_gps) THEN
+        RAISE EXCEPTION 'Rollback bloqueado com evidências, autorizações ou lotes GPS. Utilize roll-forward.';
+      END IF;
+    END $$;
+
+    DROP TRIGGER trg_validar_consumir_excecao_gps ON checkpoints_gps;
+    DROP TRIGGER trg_20_preparar_checkpoint_gps ON checkpoints_gps;
+    DROP TRIGGER trg_10_checkpoint_roteiro ON checkpoints_gps;
+    DROP TRIGGER trg_proteger_revisao_checkpoint_gps ON checkpoints_gps;
+    DROP TRIGGER trg_10_excecao_roteiro ON excecoes_gps_autorizacoes;
+    DROP TRIGGER trg_proteger_autorizacao_gps ON excecoes_gps_autorizacoes;
+    DROP TRIGGER trg_recebimento_percurso_gps ON pontos_percurso_gps;
+
+    ALTER TABLE checkpoints_gps
+      DROP CONSTRAINT chk_checkpoint_gps_dados_finitos,
+      DROP COLUMN solicitacao_id;
+    ALTER TABLE excecoes_gps_autorizacoes
+      DROP CONSTRAINT chk_excecao_gps_datas_finitas,
+      DROP COLUMN solicitacao_id,
+      DROP COLUMN revogada_por,
+      DROP COLUMN motivo_revogacao;
+    ALTER TABLE pontos_percurso_gps
+      DROP CONSTRAINT chk_percurso_gps_dados_finitos,
+      DROP COLUMN lote_id, DROP COLUMN geracao, DROP COLUMN sequencia;
+    DROP TABLE lotes_percurso_gps;
+    DROP INDEX uq_checkpoint_adm_marco, uq_checkpoint_adm_parada, uq_checkpoint_svo_fisico,
+      uq_checkpoint_svo_ordem, idx_percurso_ordenacao_adm, idx_percurso_ordenacao_svo;
+    ALTER TABLE viagens_frota DROP CONSTRAINT uq_viagem_gps_solicitacao;
+    ALTER TABLE IF EXISTS solicitacoes_viagem_paradas DROP CONSTRAINT IF EXISTS uq_parada_gps_solicitacao;
+
+    DROP FUNCTION instalar_fks_roteiro_checkpoint_gps(), vincular_roteiro_checkpoint_gps(), preparar_checkpoint_gps(),
+      proteger_autorizacao_checkpoint_gps(), proteger_revisao_checkpoint_gps(), carimbar_recebimento_percurso_gps(),
+      consumir_excecao_checkpoint_gps(), autor_gps_competente(integer, varchar, integer),
+      motorista_gps_designado(integer, varchar, integer, integer);
+    CREATE TRIGGER trg_validar_consumir_excecao_gps BEFORE INSERT ON checkpoints_gps
+      FOR EACH ROW EXECUTE FUNCTION validar_consumir_excecao_gps();
+  `);
 };
