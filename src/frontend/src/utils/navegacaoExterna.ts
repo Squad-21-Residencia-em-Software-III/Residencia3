@@ -10,12 +10,10 @@ export interface DestinoNavegacao {
   coordenadas?: CoordenadaMapa | null;
 }
 
-/**
- * Paradas intermediárias que o Google Maps aceita por link. O navegador aceita até 9; o aplicativo no celular,
- * menos (a documentação não garante o mesmo número). Acima disso, o roteiro completo não é oferecido, em vez de
- * cortar paradas sem avisar.
- */
-export const LIMITE_PARADAS_GOOGLE_MAPS = 9;
+// A plataforma é a que abrirá o link, que pode diferir do dispositivo de origem.
+type SuporteGoogleMaps = 'navegador-movel' | 'produto-com-suporte-a-nove';
+const LIMITE_PARADAS = { 'navegador-movel': 3, 'produto-com-suporte-a-nove': 9 } as const;
+const LIMITE_URL_GOOGLE_MAPS = 2048;
 
 const coordenadaValida = (c?: CoordenadaMapa | null): c is CoordenadaMapa =>
   !!c &&
@@ -45,7 +43,8 @@ export function linkGoogleMaps(destino: DestinoNavegacao): string | null {
   url.searchParams.set('api', '1');
   url.searchParams.set('destination', texto);
   url.searchParams.set('travelmode', 'driving');
-  return url.toString();
+  const link = url.toString();
+  return link.length <= LIMITE_URL_GOOGLE_MAPS ? link : null;
 }
 
 /** Próximo destino no Waze (aceita um destino só). */
@@ -64,22 +63,30 @@ export function linkWaze(destino: DestinoNavegacao): string | null {
 
 export type RoteiroCompleto =
   | { disponivel: true; url: string }
-  | { disponivel: false; motivo: 'SEM_PARADAS' | 'PARADA_SEM_LOCAL' | 'ACIMA_DO_LIMITE' };
+  | { disponivel: false; motivo: 'SEM_PARADAS' | 'PARADA_SEM_LOCAL' | 'ACIMA_DO_LIMITE' | 'SUPORTE_INDEFINIDO' | 'PARADA_AMBIGUA' | 'URL_LONGA' };
 
 /**
  * Roteiro inteiro no Google Maps, na ordem definida (Q14): paradas restantes e o destino final. Não oferecido
  * se faltar local em alguma parada ou se passar do limite, para nunca abrir um roteiro incompleto.
  */
-export function roteiroCompletoGoogleMaps(paradas: DestinoNavegacao[], destinoFinal: DestinoNavegacao): RoteiroCompleto {
+export function roteiroCompletoGoogleMaps(
+  paradas: readonly DestinoNavegacao[],
+  destinoFinal: DestinoNavegacao,
+  suporte?: SuporteGoogleMaps,
+): RoteiroCompleto {
   if (paradas.length === 0) return { disponivel: false, motivo: 'SEM_PARADAS' };
-  if (paradas.length > LIMITE_PARADAS_GOOGLE_MAPS) return { disponivel: false, motivo: 'ACIMA_DO_LIMITE' };
+  if (!suporte) return { disponivel: false, motivo: 'SUPORTE_INDEFINIDO' };
+  if (paradas.length > LIMITE_PARADAS[suporte]) return { disponivel: false, motivo: 'ACIMA_DO_LIMITE' };
   const intermediarias = paradas.map(alvo);
   const final = alvo(destinoFinal);
   if (intermediarias.some((p) => p === null) || final === null) return { disponivel: false, motivo: 'PARADA_SEM_LOCAL' };
+  if (intermediarias.some((p) => p?.includes('|'))) return { disponivel: false, motivo: 'PARADA_AMBIGUA' };
   const url = new URL('https://www.google.com/maps/dir/');
   url.searchParams.set('api', '1');
   url.searchParams.set('destination', final);
   url.searchParams.set('waypoints', (intermediarias as string[]).join('|'));
   url.searchParams.set('travelmode', 'driving');
-  return { disponivel: true, url: url.toString() };
+  const link = url.toString();
+  if (link.length > LIMITE_URL_GOOGLE_MAPS) return { disponivel: false, motivo: 'URL_LONGA' };
+  return { disponivel: true, url: link };
 }

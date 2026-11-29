@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LIMITE_PARADAS_GOOGLE_MAPS,
   linkGoogleMaps,
   linkWaze,
   roteiroCompletoGoogleMaps,
@@ -48,7 +47,7 @@ describe('roteiro completo', () => {
   const final = { endereco: 'Sede FSPH' };
 
   it('com as paradas na ordem definida e o destino final', () => {
-    const roteiro = roteiroCompletoGoogleMaps([{ endereco: 'HEMOSE' }, { endereco: 'LACEN' }], final);
+    const roteiro = roteiroCompletoGoogleMaps([{ endereco: 'HEMOSE' }, { endereco: 'LACEN' }], final, 'navegador-movel');
     expect(roteiro.disponivel).toBe(true);
     const url = new URL((roteiro as { url: string }).url);
     expect(url.searchParams.get('waypoints')).toBe('HEMOSE|LACEN');
@@ -56,12 +55,31 @@ describe('roteiro completo', () => {
   });
 
   it('não oferece roteiro cortado: acima do limite, ou com parada sem local', () => {
-    const muitas = Array.from({ length: LIMITE_PARADAS_GOOGLE_MAPS + 1 }, (_, i) => ({ endereco: `Parada ${i}` }));
-    expect(roteiroCompletoGoogleMaps(muitas, final)).toEqual({ disponivel: false, motivo: 'ACIMA_DO_LIMITE' });
-    expect(roteiroCompletoGoogleMaps([{ endereco: 'HEMOSE' }, { endereco: '' }], final)).toEqual({
+    const muitas = Array.from({ length: 10 }, (_, i) => ({ endereco: `Parada ${i}` }));
+    expect(roteiroCompletoGoogleMaps(muitas, final, 'produto-com-suporte-a-nove')).toEqual({ disponivel: false, motivo: 'ACIMA_DO_LIMITE' });
+    expect(roteiroCompletoGoogleMaps([{ endereco: 'HEMOSE' }, { endereco: '' }], final, 'navegador-movel')).toEqual({
       disponivel: false,
       motivo: 'PARADA_SEM_LOCAL',
     });
     expect(roteiroCompletoGoogleMaps([], final)).toEqual({ disponivel: false, motivo: 'SEM_PARADAS' });
   });
+});
+
+it('preserva as oito paradas e o retorno apenas no produto compatível', () => {
+  const paradas = Array.from({ length: 8 }, (_, i) => ({ endereco: `Parada ${i + 1}` }));
+  const retorno = { endereco: 'Origem' };
+  expect(roteiroCompletoGoogleMaps(paradas, retorno)).toEqual({ disponivel: false, motivo: 'SUPORTE_INDEFINIDO' });
+  expect(roteiroCompletoGoogleMaps(paradas, retorno, 'navegador-movel')).toEqual({ disponivel: false, motivo: 'ACIMA_DO_LIMITE' });
+  const roteiro = roteiroCompletoGoogleMaps(paradas, retorno, 'produto-com-suporte-a-nove');
+  if (!roteiro.disponivel) throw new Error(roteiro.motivo);
+  const url = new URL(roteiro.url);
+  expect(url.searchParams.get('waypoints')?.split('|')).toEqual(paradas.map((p) => p.endereco));
+  expect(url.searchParams.get('destination')).toBe('Origem');
+});
+
+it('rejeita URLs longas após codificação e separadores ambíguos', () => {
+  const destino = { endereco: 'Sede' };
+  expect(roteiroCompletoGoogleMaps([{ endereco: 'á'.repeat(400) }], destino, 'navegador-movel')).toEqual({ disponivel: false, motivo: 'URL_LONGA' });
+  expect(roteiroCompletoGoogleMaps([{ endereco: 'Rua A | Rua B' }], destino, 'navegador-movel')).toEqual({ disponivel: false, motivo: 'PARADA_AMBIGUA' });
+  expect(linkGoogleMaps({ endereco: 'á'.repeat(400) })).toBeNull();
 });
