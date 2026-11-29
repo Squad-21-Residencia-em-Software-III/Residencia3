@@ -31,6 +31,7 @@ export interface NovaMulta {
 export interface Multa extends NovaMulta {
   id: number;
   status_pagamento: StatusPagamentoMulta;
+  aviso_duplicidade?: boolean;
 }
 
 function normalizar(multa: Multa): Multa {
@@ -51,10 +52,31 @@ export const multaModel = {
     return normalizar(multa);
   },
 
-  async buscarPorId(id: number): Promise<Multa | undefined> {
-    const multa = await db('multas').where({ id }).first();
+  async buscarPorId(id: number, conexao: Knex = db): Promise<Multa | undefined> {
+    const multa = await conexao('multas').where({ id }).first();
 
     return multa ? normalizar(multa) : undefined;
+  },
+
+  async buscarParaAtualizar(id: number, trx: Knex.Transaction): Promise<Multa | undefined> {
+    const multa = await trx('multas').where({ id }).forUpdate().first();
+    return multa ? normalizar(multa) : undefined;
+  },
+
+  async buscarPossivelDuplicidadeFraca(
+    params: { veiculo_id: number; data_infracao: string; valor: number; excluirId?: number },
+    conexao: Knex = db
+  ): Promise<boolean> {
+    const dataCivil = params.data_infracao.trim().slice(0, 10);
+    const consulta = conexao('multas')
+      .select('id')
+      .where({ veiculo_id: params.veiculo_id, valor: params.valor })
+      .whereRaw("to_char(data_infracao AT TIME ZONE 'UTC', 'YYYY-MM-DD') = ?", [dataCivil]);
+    if (params.excluirId !== undefined) {
+      consulta.whereNot('id', params.excluirId);
+    }
+    const encontrada = await consulta.first();
+    return Boolean(encontrada);
   },
 
   async atualizar(

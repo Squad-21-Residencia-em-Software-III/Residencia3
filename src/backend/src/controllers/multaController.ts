@@ -13,7 +13,7 @@ export const multaController = {
     const dados = criarMultaSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
 
-    const multa = await multaService.criar(dados, autor.id);
+    const multa = await multaService.criar(dados, autor.id, autor.perfil);
 
     res.status(201).location(`/api/multas/${multa.id}`).json(multa);
   },
@@ -27,7 +27,7 @@ export const multaController = {
     const dados = atualizarMultaSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
 
-    const multa = await multaService.atualizar(id, dados, autor.id);
+    const multa = await multaService.atualizar(id, dados, autor.id, autor.perfil);
     res.json(multa);
   },
 
@@ -38,7 +38,7 @@ export const multaController = {
     }
 
     const autor = usuarioAutenticado(req);
-    await multaService.excluir(id, autor.id);
+    await multaService.excluir(id, autor.id, autor.perfil);
     res.status(204).send();
   },
 };
