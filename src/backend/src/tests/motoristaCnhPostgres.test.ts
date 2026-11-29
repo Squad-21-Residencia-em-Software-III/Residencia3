@@ -7,6 +7,8 @@ import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { configMotoristas } from '../config/motoristas';
+import { normalizarCnh, sqlCnhCanonica } from '../constants/cnh';
+import { motoristaModel } from '../models/motoristaModel';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel';
 import { usarBancoComExclusividade } from './exclusividadeNoBanco';
@@ -18,6 +20,8 @@ const habilitado = process.env.MOTORISTAS_CNH_POSTGRES_TESTS === '1';
 const migracao = require('../../database/migrations/20261128120000_scrum_308_unicidade_cnh_motoristas.js');
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const knexfile = require('../../knexfile');
+const corretiva = require('../../database/migrations/20261128120100_scrum_308_cnh_canonica_independente_locale.js');
+const { inventariar } = require('../../scripts/inventariar-cnh-motoristas.cjs');
 
 interface Conta { id: number; token: string }
 const nonce = () => randomBytes(4).toString('hex');
@@ -35,7 +39,7 @@ function cnhSintetica(): string {
   return `0${String(randomInt(1_000_000_000, 9_999_999_999))}`;
 }
 const formatada = (c: string) => `${c.slice(0, 3)}.${c.slice(3, 6)}.${c.slice(6, 9)}-${c.slice(9)}`;
-const canonicas = (c: string) => db('motoristas').whereRaw("regexp_replace(numero_cnh, '[[:space:].-]', '', 'g') = ?", [c]);
+const canonicas = (c: string) => db('motoristas').whereRaw(sqlCnhCanonica() + ' = ?', [c]);
 
 describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartável', { timeout: 60000 }, () => {
   usarBancoComExclusividade();
@@ -44,12 +48,18 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
   const criar = (autor: Conta, corpo: object) => request(app).post('/api/motoristas').set('Authorization', autor.token).send(corpo);
   const editar = (autor: Conta, id: number, corpo: object) =>
     request(app).patch(`/api/motoristas/${id}`).set('Authorization', autor.token).send(corpo);
+  const buscar = (autor: Conta, id: number) => request(app).get('/api/motoristas/' + id).set('Authorization', autor.token);
   const corpo = async (perfil: Perfil = 'MOTORISTA_FROTA', numero = cnhSintetica()) => ({
     usuario_id: (await conta(perfil)).id, numero_cnh: numero, categoria_cnh: 'B', validade_cnh: '2030-12-31',
   });
 
   beforeAll(async () => {
     if (process.env.POSTGRES_HOST !== '127.0.0.1' || process.env.POSTGRES_DB !== 'frotas_teste') throw new Error('Banco descartável obrigatório');
+    const { rows: [papel] } = await db.raw(
+      'SELECT current_user AS nome, rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user',
+    );
+    expect(process.env.POSTGRES_APP_USER).toBeTruthy();
+    expect(papel).toEqual({ nome: process.env.POSTGRES_APP_USER, rolsuper: false, rolcreatedb: false, rolcreaterole: false });
     [admin, gestorFrota, gestorSvo] = await Promise.all([conta('ADMINISTRADOR'), conta('GESTOR_FROTA'), conta('GESTOR_SVO')]);
     const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
     await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestorSvo.id });
@@ -62,7 +72,8 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const res = await criar(admin, { ...dados, numero_cnh: formatada(dados.numero_cnh) });
 
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body).toMatchObject({ numero_cnh: dados.numero_cnh, tipo_motorista: 'FROTA', status: 'DISPONIVEL', cnh_vencida: false });
+    expect(res.body).not.toHaveProperty('numero_cnh');
+    expect(res.body).toMatchObject({ tipo_motorista: 'FROTA', status: 'DISPONIVEL', cnh_vencida: false });
     const linha = await db('motoristas').where({ id: res.body.id }).first();
     expect(linha.numero_cnh).toBe(dados.numero_cnh);
     expect(linha.numero_cnh.startsWith('0')).toBe(true);
@@ -74,6 +85,15 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     expect(auditoria[0].usuario_id).toBe(admin.id);
 
     const lista = await request(app).get('/api/motoristas').set('Authorization', admin.token);
+    const motorista = await conta('MOTORISTA_FROTA');
+    const proprio = (await criar(admin, { ...dados, usuario_id: motorista.id, numero_cnh: cnhSintetica() })).body;
+    const me = await request(app).get('/api/motoristas/me').set('Authorization', motorista.token);
+    expect(me.status).toBe(200);
+    expect(me.body).toEqual({ id: proprio.id, nome: proprio.nome });
+    expect(me.headers['cache-control']).toBe('no-store');
+    const detalhe = await buscar(admin, res.body.id);
+    expect(detalhe.body.numero_cnh).toBe(dados.numero_cnh);
+    expect(detalhe.headers['cache-control']).toBe('no-store');
     const vencimentos = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
     const auditorias = await request(app).get('/api/auditorias').set('Authorization', admin.token);
     expect(lista.body.find((m: { id: number }) => m.id === res.body.id)).toMatchObject({ cnh_final: dados.numero_cnh.slice(-4) });
@@ -96,7 +116,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const [a, b] = await Promise.all([corpo('MOTORISTA_FROTA', numero), corpo('MOTORISTA_FROTA', numero)]);
 
     const respostas = await Promise.all([
-      criar(admin, { ...a, numero_cnh: formatada(numero) }),
+      criar(admin, { ...a, numero_cnh: formatada(numero).replace('.', '\u00a0').replace('-', '\u2007') }),
       criar(gestorFrota, { ...b, numero_cnh: numero }),
     ]);
 
@@ -136,35 +156,125 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const res = await editar(gestorFrota, antes.id, { validade_cnh: '2032-02-29' });
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body).toMatchObject({ numero_cnh: antes.numero_cnh, categoria_cnh: 'AB', validade_cnh: '2032-02-29', usuario_id: antes.usuario_id, tipo_motorista: 'FROTA' });
+    expect(res.body).not.toHaveProperty('numero_cnh');
+    expect(res.body).toMatchObject({ categoria_cnh: 'AB', validade_cnh: '2032-02-29', usuario_id: antes.usuario_id, tipo_motorista: 'FROTA' });
     const auditoria = await db('auditorias').where({ modulo: 'MOTORISTAS', acao: `ATUALIZOU_MOTORISTA id=${antes.id} campos=validade_cnh` });
     expect(auditoria).toHaveLength(1);
   });
 
   it('edição para CNH equivalente de outro motorista responde 409 e não altera nada', async () => {
-    const primeiro = (await criar(admin, await corpo())).body;
-    const segundo = (await criar(admin, await corpo())).body;
+    const dadosPrimeiro = await corpo();
+    const primeiro = (await criar(admin, dadosPrimeiro)).body;
+    const dadosSegundo = await corpo();
+    const segundo = (await criar(admin, dadosSegundo)).body;
 
-    const res = await editar(admin, segundo.id, { numero_cnh: formatada(primeiro.numero_cnh) });
+    const res = await editar(admin, segundo.id, { numero_cnh: formatada(dadosPrimeiro.numero_cnh) });
 
     expect(res.status).toBe(409);
     expect(JSON.stringify(res.body)).not.toMatch(new RegExp(`${primeiro.id}|${primeiro.usuario_id}|${primeiro.nome}`));
-    expect((await db('motoristas').where({ id: segundo.id }).first()).numero_cnh).toBe(segundo.numero_cnh);
+    expect((await db('motoristas').where({ id: segundo.id }).first()).numero_cnh).toBe(dadosSegundo.numero_cnh);
   });
 
-  it('competência por operação: Gestor de Frota não lê nem escreve motorista SVO', async () => {
-    const svo = (await criar(admin, await corpo('MOTORISTA_SVO'))).body;
+  it('fora da operação equivale a inexistente em consulta, edição e cadastro', async () => {
+    const dados = await corpo('MOTORISTA_SVO');
+    const svo = (await criar(admin, dados)).body;
+    const inexistente = 2_147_483_647;
 
-    expect((await request(app).get(`/api/motoristas/${svo.id}`).set('Authorization', gestorFrota.token)).status).toBe(403);
-    expect((await editar(gestorFrota, svo.id, { categoria_cnh: 'E' })).status).toBe(403);
-    expect((await criar(gestorFrota, await corpo('MOTORISTA_SVO'))).status).toBe(403);
+    const consultas = await Promise.all([buscar(gestorFrota, svo.id), buscar(gestorFrota, inexistente)]);
+    const edicoes = await Promise.all([svo.id, inexistente].map((id) => editar(gestorFrota, id, { categoria_cnh: 'E' })));
+    const cadastros = await Promise.all([dados.usuario_id, inexistente].map((usuario_id) => criar(gestorFrota, { ...dados, usuario_id })));
+
+    for (const [res, ausente] of [consultas, edicoes, cadastros]) {
+      expect(res.status).toBe(ausente.status);
+      expect(res.body).toEqual(ausente.body);
+      expect(res.headers['cache-control']).toBe('no-store');
+    }
+    expect(consultas[0].status).toBe(404);
+    expect(edicoes[0].status).toBe(404);
+    expect(cadastros[0].status).toBe(422);
     expect((await db('motoristas').where({ id: svo.id }).first()).categoria_cnh).toBe('B');
   });
 
-  it('Gestor SVO sem associação à unidade SVO recebe 403', async () => {
-    await db('gestores_unidades').where({ usuario_id: gestorSvo.id }).del();
+  it('aceita cadastro e edição SVO com associação e não confunde um vínculo antigo de outra operação', async () => {
+    const dados = await corpo('MOTORISTA_SVO');
+    const criado = await criar(gestorSvo, dados);
+    expect(criado.status).toBe(201);
+    expect((await editar(gestorSvo, criado.body.id, { categoria_cnh: 'D' })).status).toBe(200);
+    await db('usuarios').where({ id: dados.usuario_id }).update({ perfil: 'MOTORISTA_FROTA' });
+    expect((await buscar(gestorFrota, criado.body.id)).status).toBe(404);
+    expect((await criar(gestorFrota, dados)).status).toBe(422);
+  });
 
-    expect((await criar(gestorSvo, await corpo('MOTORISTA_SVO'))).status).toBe(403);
+  it('preserva CNH legada com separadores equivalentes ou formato inválido e audita só as alterações', async () => {
+    for (const numero of [formatada(cnhSintetica()), cnhSintetica() + '/']) {
+      const dados = await corpo();
+      const [legado] = await db('motoristas').insert({ ...dados, numero_cnh: numero, categoria_cnh: 'b ', tipo_motorista: 'FROTA' }).returning('id');
+      const { id } = legado;
+      const alteracoes = { categoria_cnh: 'B', ...(numero.endsWith('/') ? {} : { numero_cnh: normalizarCnh(numero) }) };
+      expect((await editar(admin, id, alteracoes)).status).toBe(200);
+      expect((await db('motoristas').where({ id }).first()).numero_cnh).toBe(numero);
+      expect(await db('auditorias').where('acao', 'ATUALIZOU_MOTORISTA id=' + id + ' campos=categoria_cnh')).toHaveLength(1);
+      expect((await editar(admin, id, alteracoes)).status).toBe(200);
+      expect(await db('auditorias').whereLike('acao', 'ATUALIZOU_MOTORISTA id=' + id + ' %')).toHaveLength(1);
+    }
+  });
+
+  it('trata data infinita do PostgreSQL como legado a revisar em edição parcial', async () => {
+    const dados = await corpo();
+    const [legado] = await db('motoristas').insert({ ...dados, validade_cnh: '-infinity', tipo_motorista: 'FROTA' }).returning('id');
+    const detalhe = await buscar(admin, legado.id);
+    expect(detalhe.body).toMatchObject({ validade_cnh: '-infinity', cnh_vencida: false });
+    expect((await editar(admin, legado.id, { categoria_cnh: 'C' })).status).toBe(200);
+    expect((await buscar(admin, legado.id)).body.validade_cnh).toBe('-infinity');
+    const vencimentos = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
+    expect(vencimentos.status).toBe(200);
+    expect(vencimentos.body).not.toContainEqual(expect.objectContaining({ tipo_documento: 'CNH', referencia_id: legado.id }));
+  });
+
+  it('rejeita uma edição concorrente com a versão antiga e preserva mudanças parciais', async () => {
+    const { body: { id } } = await criar(admin, await corpo());
+    const antes = await buscar(admin, id);
+    const resultados = await Promise.all([
+      editar(admin, id, { categoria_cnh: 'D' }).set('X-Versao-CNH', antes.body.versao_cnh),
+      editar(gestorFrota, id, { categoria_cnh: 'E' }).set('X-Versao-CNH', antes.body.versao_cnh),
+    ]);
+    expect(resultados.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(resultados.find((r) => r.status === 409)?.body.codigo).toBe('CNH_DESATUALIZADA');
+    const depois = await buscar(admin, id);
+    expect(depois.body.numero_cnh).toBe(antes.body.numero_cnh);
+    expect(depois.body.validade_cnh).toBe(antes.body.validade_cnh);
+    expect(depois.body.versao_cnh).not.toBe(antes.body.versao_cnh);
+    expect(await db('auditorias').whereLike('acao', 'ATUALIZOU_MOTORISTA id=' + id + ' %')).toHaveLength(1);
+    expect((await editar(admin, id, { validade_cnh: '2032-02-29' }).set('X-Versao-CNH', depois.body.versao_cnh)).status).toBe(200);
+    expect((await buscar(admin, id)).body.categoria_cnh).toBe(depois.body.categoria_cnh);
+  });
+
+  it('reconfere a associação entre o middleware e a gravação', async () => {
+    const gestor = await conta('GESTOR_SVO');
+    const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
+    await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
+    const dados = await corpo('MOTORISTA_SVO');
+    const original = motoristaModel.travarAutorAtivo;
+    vi.spyOn(motoristaModel, 'travarAutorAtivo').mockImplementationOnce(async (...args) => {
+      await db('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
+      return original(...args);
+    });
+
+    expect((await criar(gestor, dados)).status).toBe(403);
+    expect(await db('motoristas').where({ usuario_id: dados.usuario_id })).toHaveLength(0);
+  });
+
+  it('falha de auditoria em uma edição desfaz o PATCH', async () => {
+    const { body: { id } } = await criar(admin, await corpo());
+    vi.spyOn(auditoriaModel, 'registrar').mockRejectedValueOnce(new Error('auditoria indisponível'));
+    const falha = await editar(admin, id, { categoria_cnh: 'D' });
+    expect(falha.status).toBe(500);
+    expect((await buscar(admin, id)).body.categoria_cnh).toBe('B');
+  });
+
+  it('Gestor SVO sem associação à unidade SVO recebe 403', async () => {
+    const semAssociacao = await conta('GESTOR_SVO');
+    expect((await criar(semAssociacao, await corpo('MOTORISTA_SVO'))).status).toBe(403);
   });
 
   it('usuário fora do perfil de motorista não vira motorista', async () => {
@@ -211,8 +321,10 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     it('aplica em banco vazio e o down remove os índices', async () => {
       await emEsquema([], async (trx) => {
         await migracao.up(trx);
+        await corretiva.up(trx);
         const indices = (await trx.raw("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'uq_motoristas_%'")).rows;
         expect(indices.map((i: { indexname: string }) => i.indexname).sort()).toEqual(['uq_motoristas_numero_cnh_canonico', 'uq_motoristas_usuario_id']);
+        await corretiva.down(trx);
         await migracao.down(trx);
         expect((await trx.raw("SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname LIKE 'uq_motoristas_%'")).rows).toHaveLength(0);
       });
@@ -222,6 +334,10 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
       await emEsquema([linha(1, '00012345678'), linha(2, '000.123.456-79'), linha(null, '10000000001'), linha(null, '10000000002')], async (trx) => {
         const antes = await instantaneo(trx);
         await migracao.up(trx);
+        await corretiva.up(trx);
+        expect(await instantaneo(trx)).toBe(antes);
+        await corretiva.down(trx);
+        await corretiva.up(trx);
         expect(await instantaneo(trx)).toBe(antes);
       });
     });
@@ -233,6 +349,35 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
       await emEsquema(linhas, async (trx) => {
         const antes = await instantaneo(trx);
         await expect(migracao.up(trx)).rejects.toThrow(mensagem);
+        expect(await instantaneo(trx)).toBe(antes);
+      });
+    });
+
+    it('usa a mesma canônica em JavaScript e no PostgreSQL sob duas collations', async () => {
+      const casos = ['012.345-67890', '0\u00a012\u2007345\u202f67890', '\u1680012\uFEFF345\u300067890',
+        '0\u20281234567890', '01234\u0085567890', '012345–67890', '012345/67890'];
+      for (const numero of casos) {
+        const { rows: [linha] } = await db.raw(
+          'SELECT ' + sqlCnhCanonica('(?::text COLLATE "C")') + ' AS c, ' +
+          sqlCnhCanonica('(?::text COLLATE "default")') + ' AS padrao',
+          [numero, numero],
+        );
+        expect(linha).toEqual({ c: normalizarCnh(numero), padrao: normalizarCnh(numero) });
+      }
+    });
+
+    it('inventário e migration corretiva detectam colisão Unicode preservando o índice anterior', async () => {
+      await emEsquema([linha(1, '01234567890'), linha(2, '012\u00A034567890')], async (trx) => {
+        await migracao.up(trx);
+        const antes = await instantaneo(trx);
+        const inventario = await inventariar(trx, '2026-11-28');
+        expect(inventario).toMatchObject({ colisoesCnh: [{ ids: [1, 2] }], podeAplicarRestricao: false });
+        expect(JSON.stringify(inventario)).not.toContain('01234567890');
+
+        const indice = () => trx.raw("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'uq_motoristas_numero_cnh_canonico'");
+        const indiceAnterior = await indice();
+        await expect(trx.transaction((tx) => corretiva.up(tx))).rejects.toThrow('grupos de CNH equivalente: 1');
+        expect((await indice()).rows).toEqual(indiceAnterior.rows);
         expect(await instantaneo(trx)).toBe(antes);
       });
     });

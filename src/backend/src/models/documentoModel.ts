@@ -1,3 +1,4 @@
+import { sqlFinalCnh, VALIDADE_CNH_MAXIMA, VALIDADE_CNH_MINIMA } from '../constants/cnh';
 import { db } from '../config/database';
 
 export const LIMITE_MAXIMO_DOCUMENTOS = 200;
@@ -60,14 +61,15 @@ export const documentoModel = {
           'MOTORISTA' AS origem,
           m.id AS referencia_id,
           -- SCRUM-308: a lista mostra só os 4 dígitos finais da CNH
-          '•••••••' || right(regexp_replace(m.numero_cnh, '[[:space:].-]', '', 'g'), 4) AS identificacao,
+          '•••••••' || ${sqlFinalCnh('m.numero_cnh')} AS identificacao,
           m.validade_cnh AS data_vencimento
         FROM motoristas m
+        WHERE m.validade_cnh BETWEEN ?::date AND ?::date
       ) AS documentos
       ORDER BY documentos.data_vencimento ASC, id ASC
       LIMIT ?
     `,
-      [normalizarLimite(limite)]
+      [VALIDADE_CNH_MINIMA, VALIDADE_CNH_MAXIMA, normalizarLimite(limite)]
     );
 
     return resultado.rows;

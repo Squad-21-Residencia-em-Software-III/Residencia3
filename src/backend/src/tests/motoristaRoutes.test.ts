@@ -93,21 +93,13 @@ describe('GET /api/motoristas/me', () => {
 
   it('deve retornar os dados do motorista autenticado', async () => {
     autenticarComo(PERFIS.MOTORISTA_FROTA, 5);
-    vi.mocked(motoristaService.buscarPorUsuarioId).mockResolvedValueOnce({
-      id: 2,
-      usuario_id: 5,
-      nome: 'Lewis Hamilton',
-      numero_cnh: '44444444444',
-      categoria_cnh: 'D',
-      validade_cnh: '2029-05-15',
-      tipo_motorista: 'FROTA',
-      status: 'DISPONIVEL',
-    });
+    vi.mocked(motoristaService.buscarPorUsuarioId).mockResolvedValueOnce({ id: 2, nome: 'Lewis Hamilton' });
 
     const resposta = await request(app).get('/api/motoristas/me').set('Authorization', token);
 
     expect(resposta.status).toBe(200);
-    expect(resposta.body).toMatchObject({ id: 2, nome: 'Lewis Hamilton' });
+    expect(resposta.body).toEqual({ id: 2, nome: 'Lewis Hamilton' });
+    expect(resposta.headers['cache-control']).toBe('no-store');
     expect(motoristaService.buscarPorUsuarioId).toHaveBeenCalledWith(5);
   });
 
@@ -167,6 +159,7 @@ describe('SCRUM-308: escrita de motoristas', () => {
   it.each([
     ['012.345.678-90', '01234567890'],
     [' 0123 4567 890 ', '01234567890'],
+    ['012\u00a0345\u2007678\u202f90', '01234567890'],
     ['00012345678', '00012345678'],
   ])('normaliza os separadores aceitos: %s', async (entrada, esperado) => {
     const res = await criar({ ...corpoValido, numero_cnh: entrada });
@@ -212,6 +205,7 @@ describe('SCRUM-308: escrita de motoristas', () => {
     ['2100 não é bissexto', '2100-02-29'],
     ['formato brasileiro', '31/12/2030'],
     ['timestamp', '2030-12-31T00:00:00Z'],
+    ['quebra de linha', '2030-12-31\n'],
     ['antes do limite', '1999-12-31'],
     ['depois do limite', '2100-01-01'],
     ['dia zero', '2030-01-00'],
@@ -289,13 +283,13 @@ describe('SCRUM-308: escrita de motoristas', () => {
     const res = await editar({ validade_cnh: '2031-01-15' });
 
     expect(res.status).toBe(200);
-    expect(motoristaService.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, expect.anything());
+    expect(motoristaService.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, expect.anything(), undefined);
   });
 
   it('edição normaliza o número informado', async () => {
     await editar({ numero_cnh: '000.111.222-33' });
 
-    expect(motoristaService.atualizar).toHaveBeenCalledWith(9, { numero_cnh: '00011122233' }, expect.anything());
+    expect(motoristaService.atualizar).toHaveBeenCalledWith(9, { numero_cnh: '00011122233' }, expect.anything(), undefined);
   });
 
   it.each([

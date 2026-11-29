@@ -53,7 +53,7 @@ const validadeCnh = z
 // .strict(): perfil, tipo, status, unidade ou id enviados no corpo são rejeitados, não ignorados.
 export const criarMotoristaSchema = z
   .object({
-    usuario_id: z.number({ error: 'Informe o usuário' }).int({ error: 'Usuário inválido' }).positive({ error: 'Usuário inválido' }),
+    usuario_id: z.number({ error: 'Informe o usuário' }).int({ error: 'Usuário inválido' }).positive({ error: 'Usuário inválido' }).max(2_147_483_647, { error: 'Usuário inválido' }),
     numero_cnh: numeroCnh,
     categoria_cnh: categoriaCnh,
     validade_cnh: validadeCnh,

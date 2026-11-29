@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../services/api/http';
 import { motoristasApi } from '../services/api/motoristasApi';
 import type { Motorista } from '../types/motorista';
 import type { Perfil } from '../types/usuario';
@@ -80,5 +81,37 @@ describe('MotoristasPage (SCRUM-308)', () => {
 
     expect(await screen.findByRole('dialog', { name: 'Cadastrar Motorista' })).toBeTruthy();
     expect(motoristasApi.listarUsuariosElegiveis).toHaveBeenCalled();
+  });
+  it('confirma a gravação, mantém a tabela e permite retentar uma falha de atualização', async () => {
+    const { cnh_final: _final, ...motorista } = lista[0];
+    const salvo = { ...motorista, cnh_vencida: false };
+    vi.mocked(motoristasApi.buscar).mockResolvedValueOnce({ ...salvo, numero_cnh: '01234567890', versao_cnh: 'sintetica' });
+    vi.mocked(motoristasApi.atualizar).mockResolvedValueOnce(salvo);
+    vi.mocked(motoristasApi.listar).mockResolvedValueOnce(lista).mockRejectedValueOnce(new Error('Servidor indisponível'));
+    await renderizar('ADMINISTRADOR');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar CNH de Ana Frota' }));
+    await screen.findByDisplayValue('01234567890');
+    fireEvent.change(screen.getByLabelText(/Validade da CNH/), { target: { value: '2032-02-29' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar alterações' }));
+    expect(await screen.findByText('Dados da CNH salvos.')).toBeTruthy();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Os dados exibidos podem estar desatualizados.');
+    expect(screen.getByText('Ana Frota')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar atualizar' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(motoristasApi.atualizar).toHaveBeenCalledTimes(1);
+  });
+
+  it('oculta ações se o servidor negar a associação, mesmo com a flag do cliente ligada', async () => {
+    estado.perfil = 'GESTOR_SVO';
+    estado.escrita = true;
+    vi.mocked(motoristasApi.listar).mockRejectedValueOnce(new ApiError('Associação ausente', 403));
+    render(<MotoristasPage />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Associação ausente');
+    expect(screen.queryByRole('button', { name: 'Cadastrar motorista' })).toBeNull();
+    expect(screen.queryByText('Ana Frota')).toBeNull();
   });
 });

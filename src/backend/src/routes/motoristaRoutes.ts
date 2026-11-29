@@ -17,6 +17,10 @@ function exigirEscritaMotoristas(_req: Request, _res: Response, next: NextFuncti
   next();
 }
 
+motoristaRoutes.use((_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
 motoristaRoutes.use(autenticar);
 
 motoristaRoutes.get('/me', motoristaController.me);

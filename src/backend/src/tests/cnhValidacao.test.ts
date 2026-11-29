@@ -4,7 +4,7 @@ import { escritaMotoristasLigada } from '../config/motoristas';
 import { motoristasLegado } from './fixtures/motoristasLegado';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { inventariar } = require('../../scripts/inventariar-cnh-motoristas.cjs');
+const { classificarCategoria, formato } = require('../../scripts/inventariar-cnh-motoristas.cjs');
 
 describe('estrutura da CNH (sem dígito verificador)', () => {
   it('preserva zeros e remove só os separadores aceitos', () => {
@@ -58,34 +58,16 @@ describe('flag MOTORISTAS_ESCRITA_ATIVA', () => {
   });
 });
 
-describe('inventário de legado (fixture sintética)', () => {
-  const resultado = inventariar(motoristasLegado, '2026-11-28');
-
-  it('classifica formatos e categorias', () => {
-    expect(resultado.total).toBe(motoristasLegado.length);
-    expect(resultado.formatos).toEqual({
-      ONZE_DIGITOS: 3,
-      ONZE_DIGITOS_COM_SEPARADORES: 1,
-      COMPRIMENTO_DIFERENTE_DE_11: 1,
-      COM_CARACTERES_NAO_NUMERICOS: 1,
-      DIGITOS_REPETIDOS: 1,
-    });
-    expect(resultado.categorias['FORA_DA_LISTA:ACC']).toBe(1);
-    expect(resultado.vencidas).toBe(1);
-    expect(resultado.semUsuario).toBe(1);
-  });
-
-  it('aponta colisões sem expor o número completo', () => {
-    expect(resultado.colisoesCnh).toEqual([{ final: '7890', ids: [1, 2] }]);
-    expect(resultado.colisoesUsuario).toEqual([{ usuario_id: 30, ids: [5, 6] }]);
-    expect(resultado.podeAplicarRestricao).toBe(false);
-    const saida = JSON.stringify(resultado);
-    for (const { numero_cnh } of motoristasLegado) {
-      if (numero_cnh.replace(/\D/g, '').length >= 8) expect(saida).not.toContain(numero_cnh.replace(/\D/g, ''));
-    }
-  });
-
-  it('libera a restrição quando não há colisões', () => {
-    expect(inventariar(motoristasLegado.filter((m) => ![2, 6].includes(m.id)), '2026-11-28').podeAplicarRestricao).toBe(true);
+describe('classificação do inventário de legado (fixture sintética)', () => {
+  it('classifica formatos e distingue categorias aprovadas, padronizáveis e de revisão', () => {
+    const formatos = motoristasLegado.map((m) => formato(m.numero_cnh));
+    expect(formatos).toEqual(expect.arrayContaining([
+      'ONZE_DIGITOS', 'ONZE_DIGITOS_COM_SEPARADORES', 'COMPRIMENTO_DIFERENTE_DE_11',
+      'COM_CARACTERES_NAO_NUMERICOS', 'DIGITOS_REPETIDOS',
+    ]));
+    expect(['B', 'b ', ' ab', 'ACC', 'B/A', 'BC', 'BA'].map(classificarCategoria)).toEqual([
+      'B', 'PADRONIZAVEL:B', 'PADRONIZAVEL:AB', 'REVISAO_NECESSARIA', 'REVISAO_NECESSARIA',
+      'REVISAO_NECESSARIA', 'REVISAO_NECESSARIA',
+    ]);
   });
 });

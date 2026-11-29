@@ -9,7 +9,7 @@ export const VALIDADE_CNH_MINIMA = '2000-01-01';
 export const VALIDADE_CNH_MAXIMA = '2099-12-31';
 
 export function normalizarCnh(valor: string): string {
-  return valor.trim().replace(/[\s.-]/g, '');
+  return valor.replace(/[\t-\r .\-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g, '');
 }
 
 export function erroNumeroCnh(valor: string): string | null {
@@ -25,6 +25,11 @@ export function combinarCategorias(letras: readonly string[]): string {
   return [...letras].sort().join('');
 }
 
+export function categoriaCnhReconhecida(valor: string): string | null {
+  const categoria = valor.trim().toUpperCase();
+  return erroCategoriaCnh(categoria) ? null : categoria;
+}
+
 export function erroCategoriaCnh(categoria: string): string | null {
   if (!categoria) return 'Selecione ao menos uma categoria.';
   return (CATEGORIAS_CNH_APROVADAS as readonly string[]).includes(categoria)
@@ -34,7 +39,7 @@ export function erroCategoriaCnh(categoria: string): string | null {
 
 export function dataCivilValida(valor: string): boolean {
   const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
-  if (!partes) return false;
+  if (valor.length !== 10 || !partes) return false;
   const ano = Number(partes[1]);
   const mes = Number(partes[2]);
   const dia = Number(partes[3]);
@@ -58,7 +63,7 @@ export function hojeCivil(agora: Date = new Date()): string {
 }
 
 export function cnhVencida(validade: string, hoje: string = hojeCivil()): boolean {
-  return validade < hoje;
+  return dataCivilValida(validade) && validade >= VALIDADE_CNH_MINIMA && validade <= VALIDADE_CNH_MAXIMA && validade < hoje;
 }
 
 export function mascararCnh(finais: string): string {

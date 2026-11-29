@@ -1,12 +1,18 @@
+import { createHmac } from 'node:crypto';
+import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { cnhVencida } from '../constants/cnh';
+import { env } from '../config/env';
+import { cnhVencida, normalizarCnh } from '../constants/cnh';
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
+import { unidadeModel } from '../models/unidadeModel';
 import {
   motoristaModel,
   type AlteracoesCnh,
   type MotoristaComNome,
+  type MotoristaIdentificacao,
   type MotoristaResumo,
   type TipoMotorista,
   type UsuarioElegivel,
@@ -18,15 +24,19 @@ export interface AutorMotorista {
   perfil: Perfil;
 }
 
-/** DTO do fluxo de edição: o único que carrega o número integral da CNH. */
-export interface MotoristaDetalhe extends MotoristaComNome {
+export interface MotoristaGravado extends Omit<MotoristaComNome, 'numero_cnh'> {
   cnh_vencida: boolean;
 }
 
-// Mensagens genéricas: não revelam quem é o titular do registro em conflito.
+export interface MotoristaDetalhe extends MotoristaComNome {
+  cnh_vencida: boolean;
+  versao_cnh: string;
+}
+
 const cnhDuplicada = () => new AppError('Já existe um motorista cadastrado com esta CNH', 409, 'CNH_DUPLICADA');
 const usuarioJaMotorista = () => new AppError('Este usuário já possui cadastro de motorista', 409, 'MOTORISTA_JA_CADASTRADO');
-const SEM_COMPETENCIA = 'Você não tem permissão para gerenciar motoristas desta operação';
+const motoristaNaoEncontrado = () => new AppError('Motorista não encontrado', 404);
+const usuarioNaoElegivel = () => new AppError('Selecione um usuário ativo com perfil de motorista', 422, 'USUARIO_NAO_ELEGIVEL');
 
 const INDICES_CNH = ['uq_motoristas_numero_cnh_canonico', 'motoristas_numero_cnh_unique'];
 const INDICE_USUARIO = 'uq_motoristas_usuario_id';
@@ -36,10 +46,6 @@ const TIPO_DO_PERFIL: Partial<Record<Perfil, TipoMotorista>> = {
   [PERFIS.MOTORISTA_SVO]: 'SVO',
 };
 
-/**
- * Tipos de motorista que cada perfil gerencia (regra 6 da matriz): Administrador nos dois, Gestor de
- * Frota no FROTA e Gestor SVO no SVO. A associação do Gestor SVO à unidade é checada na rota.
- */
 export function tiposGerenciaveis(perfil: Perfil): TipoMotorista[] {
   if (perfil === PERFIS.ADMINISTRADOR) return ['FROTA', 'SVO'];
   if (perfil === PERFIS.GESTOR_FROTA) return ['FROTA'];
@@ -47,11 +53,17 @@ export function tiposGerenciaveis(perfil: Perfil): TipoMotorista[] {
   return [];
 }
 
-function exigirCompetencia(autor: AutorMotorista, tipo: TipoMotorista): void {
-  if (!tiposGerenciaveis(autor.perfil).includes(tipo)) throw new AppError(SEM_COMPETENCIA, 403);
+async function conferirAutor(autor: AutorMotorista, trx: Knex.Transaction): Promise<TipoMotorista[]> {
+  const tipos = tiposGerenciaveis(autor.perfil);
+  if (!tipos.length || !(await motoristaModel.travarAutorAtivo(autor.id, autor.perfil, trx))) {
+    throw new AppError('Você não tem permissão para acessar este recurso', 403);
+  }
+  if (autor.perfil === PERFIS.GESTOR_SVO && !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, autor.id, trx, true))) {
+    throw new AppError('Você não está associado à unidade SVO', 403);
+  }
+  return tipos;
 }
 
-/** Converte a violação de unicidade do banco (corrida que passou da pré-checagem) em 409. */
 function traduzirConflito(erro: unknown): never {
   if (erro && typeof erro === 'object' && 'code' in erro && erro.code === '23505') {
     const restricao = 'constraint' in erro ? String(erro.constraint) : '';
@@ -61,10 +73,15 @@ function traduzirConflito(erro: unknown): never {
   throw erro;
 }
 
-async function detalhar(id: number): Promise<MotoristaDetalhe> {
-  const motorista = await motoristaModel.buscarDetalhe(id);
-  if (!motorista) throw new AppError('Motorista não encontrado', 404);
-  return { ...motorista, cnh_vencida: cnhVencida(motorista.validade_cnh) };
+function versaoCnh(motorista: MotoristaComNome): string {
+  return createHmac('sha256', env.jwtSecret)
+    .update(JSON.stringify(['motoristas.cnh.v1', motorista.id, motorista.numero_cnh, motorista.categoria_cnh, motorista.validade_cnh]))
+    .digest('base64url');
+}
+
+function respostaGravacao(motorista: MotoristaComNome): MotoristaGravado {
+  const { numero_cnh: _numero, ...dados } = motorista;
+  return { ...dados, cnh_vencida: cnhVencida(dados.validade_cnh) };
 }
 
 export const motoristaService = {
@@ -72,85 +89,92 @@ export const motoristaService = {
     return motoristaModel.listar(filtros);
   },
 
-  async buscarPorUsuarioId(usuarioId: number): Promise<MotoristaComNome | undefined> {
+  async buscarPorUsuarioId(usuarioId: number): Promise<MotoristaIdentificacao | undefined> {
     return motoristaModel.buscarPorUsuarioId(usuarioId);
   },
 
   async listarUsuariosElegiveis(autor: AutorMotorista): Promise<UsuarioElegivel[]> {
-    return motoristaModel.listarUsuariosElegiveis(tiposGerenciaveis(autor.perfil));
+    return db.transaction(async (trx) => {
+      const tipos = await conferirAutor(autor, trx);
+      return motoristaModel.listarUsuariosElegiveis(tipos, trx);
+    });
   },
 
   async buscarDetalhe(id: number, autor: AutorMotorista): Promise<MotoristaDetalhe> {
-    const motorista = await detalhar(id);
-    exigirCompetencia(autor, motorista.tipo_motorista);
-    return motorista;
+    return db.transaction(async (trx) => {
+      const tipos = await conferirAutor(autor, trx);
+      const motorista = await motoristaModel.buscarDetalhe(id, tipos, trx);
+      if (!motorista) throw motoristaNaoEncontrado();
+      return { ...motorista, cnh_vencida: cnhVencida(motorista.validade_cnh), versao_cnh: versaoCnh(motorista) };
+    });
   },
 
-  async criar(dados: CriarMotoristaInput, autor: AutorMotorista): Promise<MotoristaDetalhe> {
-    let id: number;
+  async criar(dados: CriarMotoristaInput, autor: AutorMotorista): Promise<MotoristaGravado> {
     try {
-      id = await db.transaction(async (trx) => {
-        const usuario = await motoristaModel.travarUsuario(dados.usuario_id, trx);
+      return await db.transaction(async (trx) => {
+        const tipos = await conferirAutor(autor, trx);
+        const usuario = await motoristaModel.travarUsuarioElegivel(dados.usuario_id, tipos, trx);
         const tipo = usuario ? TIPO_DO_PERFIL[usuario.perfil as Perfil] : undefined;
-        if (!usuario || !usuario.ativo || !tipo) {
-          throw new AppError('Selecione um usuário ativo com perfil de motorista', 422, 'USUARIO_NAO_ELEGIVEL');
-        }
-        exigirCompetencia(autor, tipo);
-        if (await motoristaModel.existeParaUsuario(usuario.id, trx)) throw usuarioJaMotorista();
+        if (!usuario || !tipo) throw usuarioNaoElegivel();
+        const tipoCadastrado = await motoristaModel.tipoCadastradoParaUsuario(usuario.id, trx);
+        if (tipoCadastrado && tipoCadastrado !== tipo) throw usuarioNaoElegivel();
+        if (tipoCadastrado) throw usuarioJaMotorista();
 
-        await motoristaModel.travarNumeroCnh(dados.numero_cnh, trx);
-        if (await motoristaModel.existeCnhCanonica(dados.numero_cnh, trx)) throw cnhDuplicada();
+        const numero = normalizarCnh(dados.numero_cnh);
+        await motoristaModel.travarNumeroCnh(numero, trx);
+        if (await motoristaModel.existeCnhCanonica(numero, trx)) throw cnhDuplicada();
 
         const novoId = await motoristaModel.criar(
-          {
-            usuario_id: usuario.id,
-            numero_cnh: dados.numero_cnh,
-            categoria_cnh: dados.categoria_cnh,
-            validade_cnh: dados.validade_cnh,
-            tipo_motorista: tipo,
-          },
-          trx
+          { ...dados, usuario_id: usuario.id, numero_cnh: numero, tipo_motorista: tipo },
+          trx,
         );
-        // O número da CNH nunca entra na auditoria.
         await auditoriaModel.registrar(
-          { usuario_id: autor.id, acao: `CADASTROU_MOTORISTA id=${novoId} usuario_id=${usuario.id}`, modulo: MODULOS_AUDITORIA.MOTORISTAS },
-          trx
+          { usuario_id: autor.id, acao: 'CADASTROU_MOTORISTA id=' + novoId + ' usuario_id=' + usuario.id, modulo: MODULOS_AUDITORIA.MOTORISTAS },
+          trx,
         );
-        return novoId;
+        const criado = await motoristaModel.buscarDetalhe(novoId, tipos, trx);
+        if (!criado) throw new AppError('Falha ao recuperar o registro gravado', 500);
+        return respostaGravacao(criado);
       });
     } catch (erro) {
       traduzirConflito(erro);
     }
-    return detalhar(id);
   },
 
-  async atualizar(id: number, dados: AtualizarMotoristaInput, autor: AutorMotorista): Promise<MotoristaDetalhe> {
-    // Só os campos enviados são alterados; os omitidos ficam como estão.
-    const alteracoes: AlteracoesCnh = {};
-    if (dados.numero_cnh !== undefined) alteracoes.numero_cnh = dados.numero_cnh;
-    if (dados.categoria_cnh !== undefined) alteracoes.categoria_cnh = dados.categoria_cnh;
-    if (dados.validade_cnh !== undefined) alteracoes.validade_cnh = dados.validade_cnh;
-
+  async atualizar(id: number, dados: AtualizarMotoristaInput, autor: AutorMotorista, versaoEsperada?: string): Promise<MotoristaGravado> {
     try {
-      await db.transaction(async (trx) => {
-        const atual = await motoristaModel.buscarParaAtualizar(id, trx);
-        if (!atual) throw new AppError('Motorista não encontrado', 404);
-        exigirCompetencia(autor, atual.tipo_motorista);
-
-        if (alteracoes.numero_cnh !== undefined) {
-          await motoristaModel.travarNumeroCnh(alteracoes.numero_cnh, trx);
-          if (await motoristaModel.existeCnhCanonica(alteracoes.numero_cnh, trx, id)) throw cnhDuplicada();
+      return await db.transaction(async (trx) => {
+        const tipos = await conferirAutor(autor, trx);
+        const atual = await motoristaModel.buscarDetalhe(id, tipos, trx, true);
+        if (!atual) throw motoristaNaoEncontrado();
+        if (versaoEsperada !== undefined && versaoEsperada !== versaoCnh(atual)) {
+          throw new AppError('Os dados da CNH foram alterados. Recarregue o cadastro antes de editar.', 409, 'CNH_DESATUALIZADA');
         }
 
-        await motoristaModel.atualizarCnh(id, alteracoes, trx);
-        await auditoriaModel.registrar(
-          { usuario_id: autor.id, acao: `ATUALIZOU_MOTORISTA id=${id} campos=${Object.keys(alteracoes).join(',')}`, modulo: MODULOS_AUDITORIA.MOTORISTAS },
-          trx
-        );
+        const alteracoes: AlteracoesCnh = {};
+        if (dados.numero_cnh !== undefined) {
+          const numero = normalizarCnh(dados.numero_cnh);
+          if (numero !== normalizarCnh(atual.numero_cnh)) {
+            await motoristaModel.travarNumeroCnh(numero, trx);
+            if (await motoristaModel.existeCnhCanonica(numero, trx, id)) throw cnhDuplicada();
+            alteracoes.numero_cnh = numero;
+          }
+        }
+        if (dados.categoria_cnh !== undefined && dados.categoria_cnh !== atual.categoria_cnh) alteracoes.categoria_cnh = dados.categoria_cnh;
+        if (dados.validade_cnh !== undefined && dados.validade_cnh !== atual.validade_cnh) alteracoes.validade_cnh = dados.validade_cnh;
+
+        const campos = Object.keys(alteracoes);
+        if (campos.length) {
+          await motoristaModel.atualizarCnh(id, alteracoes, trx);
+          await auditoriaModel.registrar(
+            { usuario_id: autor.id, acao: 'ATUALIZOU_MOTORISTA id=' + id + ' campos=' + campos.join(','), modulo: MODULOS_AUDITORIA.MOTORISTAS },
+            trx,
+          );
+        }
+        return respostaGravacao({ ...atual, ...alteracoes });
       });
     } catch (erro) {
       traduzirConflito(erro);
     }
-    return detalhar(id);
   },
 };
