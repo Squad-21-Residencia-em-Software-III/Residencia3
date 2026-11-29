@@ -36,13 +36,11 @@ exports.up = async (knex) => {
 
   await knex.raw(`
     ALTER TABLE unidades
-      ADD COLUMN IF NOT EXISTS endereco varchar(255) NULL,
-      ADD COLUMN IF NOT EXISTS latitude double precision NULL,
-      ADD COLUMN IF NOT EXISTS longitude double precision NULL;
+      ADD COLUMN endereco varchar(255) NULL,
+      ADD COLUMN latitude double precision NULL,
+      ADD COLUMN longitude double precision NULL;
 
     ALTER TABLE unidades
-      DROP CONSTRAINT IF EXISTS chk_unidades_endereco,
-      DROP CONSTRAINT IF EXISTS chk_unidades_coordenadas,
       ADD CONSTRAINT chk_unidades_endereco CHECK (
         endereco IS NULL OR length(btrim(endereco)) >= 3
       ),
@@ -56,16 +54,13 @@ exports.up = async (knex) => {
       );
 
     ALTER TABLE solicitacoes_viagem
-      ADD COLUMN IF NOT EXISTS origem_lat double precision NULL,
-      ADD COLUMN IF NOT EXISTS origem_lng double precision NULL,
-      ADD COLUMN IF NOT EXISTS destino_lat double precision NULL,
-      ADD COLUMN IF NOT EXISTS destino_lng double precision NULL,
-      ADD COLUMN IF NOT EXISTS distancia_estimada_metros integer NULL;
+      ADD COLUMN origem_lat double precision NULL,
+      ADD COLUMN origem_lng double precision NULL,
+      ADD COLUMN destino_lat double precision NULL,
+      ADD COLUMN destino_lng double precision NULL,
+      ADD COLUMN distancia_estimada_metros integer NULL;
 
     ALTER TABLE solicitacoes_viagem
-      DROP CONSTRAINT IF EXISTS chk_solicitacoes_viagem_origem_coordenadas,
-      DROP CONSTRAINT IF EXISTS chk_solicitacoes_viagem_destino_coordenadas,
-      DROP CONSTRAINT IF EXISTS chk_solicitacoes_viagem_distancia_estimada,
       ADD CONSTRAINT chk_solicitacoes_viagem_origem_coordenadas CHECK (
         (origem_lat IS NULL AND origem_lng IS NULL)
         OR (
@@ -87,16 +82,13 @@ exports.up = async (knex) => {
       );
 
     ALTER TABLE solicitacoes_svo
-      ADD COLUMN IF NOT EXISTS local_lat double precision NULL,
-      ADD COLUMN IF NOT EXISTS local_lng double precision NULL,
-      ADD COLUMN IF NOT EXISTS destino varchar(255) NULL,
-      ADD COLUMN IF NOT EXISTS destino_lat double precision NULL,
-      ADD COLUMN IF NOT EXISTS destino_lng double precision NULL;
+      ADD COLUMN local_lat double precision NULL,
+      ADD COLUMN local_lng double precision NULL,
+      ADD COLUMN destino varchar(255) NULL,
+      ADD COLUMN destino_lat double precision NULL,
+      ADD COLUMN destino_lng double precision NULL;
 
     ALTER TABLE solicitacoes_svo
-      DROP CONSTRAINT IF EXISTS chk_solicitacoes_svo_local_coordenadas,
-      DROP CONSTRAINT IF EXISTS chk_solicitacoes_svo_destino_texto,
-      DROP CONSTRAINT IF EXISTS chk_solicitacoes_svo_destino_coordenadas,
       ADD CONSTRAINT chk_solicitacoes_svo_local_coordenadas CHECK (
         (local_lat IS NULL AND local_lng IS NULL)
         OR (
@@ -148,9 +140,22 @@ exports.down = async (knex) => {
     .orWhereNotNull('destino_lat')
     .first('id');
 
-  if (temDadosViagem || temDadosSvo) {
+  const unidadesAtuais = await knex(UNIDADES).select('nome', 'endereco', 'latitude', 'longitude');
+  const iniciaisPorNome = new Map(COORDENADAS_INICIAIS_UNIDADES.map((u) => [u.nome, u]));
+  const unidadeEditada = unidadesAtuais.some((u) => {
+    const inicial = iniciaisPorNome.get(u.nome);
+    if (!inicial) return u.endereco !== null || u.latitude !== null || u.longitude !== null;
+    const tudoNulo = u.endereco === null && u.latitude === null && u.longitude === null;
+    const igualInicial =
+      u.endereco === inicial.endereco &&
+      Number(u.latitude) === inicial.latitude &&
+      Number(u.longitude) === inicial.longitude;
+    return !tudoNulo && !igualInicial;
+  });
+
+  if (temDadosViagem || temDadosSvo || unidadeEditada) {
     throw new Error(
-      'Rollback bloqueado: existem coordenadas ou destinos estruturados persistidos em solicitacoes_viagem/solicitacoes_svo. Utilize roll-forward.'
+      'Rollback bloqueado: existem coordenadas, destinos ou edições de unidades persistidos. Utilize roll-forward.'
     );
   }
 

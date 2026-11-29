@@ -114,6 +114,8 @@ async function executarValidacaoCoordenadasEnderecos() {
 
       await falha(() => trx('unidades').where({ nome: 'SVO' }).update({ latitude: -10.9, longitude: null }));
       await falha(() => trx('unidades').where({ nome: 'SVO' }).update({ latitude: 95, longitude: -37.0 }));
+      await falha(() => trx('unidades').where({ nome: 'SVO' }).update({ latitude: 'NaN', longitude: -37.0 }));
+      await falha(() => trx('unidades').where({ nome: 'SVO' }).update({ latitude: -10.9, longitude: 'Infinity' }));
       await falha(() => trx('unidades').where({ nome: 'SVO' }).update({ endereco: '  ' }));
       await falha(() =>
         trx('solicitacoes_viagem').insert({

@@ -12,25 +12,35 @@ const migration = require('../../database/migrations/20261129010000_scrum_274_co
   }>;
 };
 
-function criarKnexMock(opcoes?: { temDadosViagem?: boolean; temDadosSvo?: boolean }) {
+function criarKnexMock(opcoes?: {
+  temDadosViagem?: boolean;
+  temDadosSvo?: boolean;
+  unidadeEditada?: boolean;
+}) {
   const sqls: string[] = [];
-  const updatesUnidades: Array<{ nome: string; valores: Record<string, unknown> }> = [];
+  const updatesUnidades: Array<{ nome: string; colunasWhereNull: string[]; valores: Record<string, unknown> }> = [];
 
   const knexFn = vi.fn((tabela: string) => {
     if (tabela === 'unidades') {
       return {
-        where: (filtro: { nome: string }) => ({
-          whereNull: () => ({
-            whereNull: () => ({
-              whereNull: () => ({
-                update: async (valores: Record<string, unknown>) => {
-                  updatesUnidades.push({ nome: filtro.nome, valores });
-                  return 1;
-                },
-              }),
-            }),
-          }),
-        }),
+        select: async () =>
+          opcoes?.unidadeEditada
+            ? [{ nome: 'SVO', endereco: 'Endereco Editado pelo Admin', latitude: -10.91, longitude: -37.09 }]
+            : migration.COORDENADAS_INICIAIS_UNIDADES,
+        where: (filtro: { nome: string }) => {
+          const colunasWhereNull: string[] = [];
+          const encadear = {
+            whereNull: (col: string) => {
+              colunasWhereNull.push(col);
+              return encadear;
+            },
+            update: async (valores: Record<string, unknown>) => {
+              updatesUnidades.push({ nome: filtro.nome, colunasWhereNull, valores });
+              return 1;
+            },
+          };
+          return encadear;
+        },
       };
     }
 
@@ -91,6 +101,9 @@ describe('Migration de coordenadas e endereços estruturados (SCRUM-274)', () =>
     expect(ddl).toContain('chk_solicitacoes_svo_destino_coordenadas');
 
     expect(updatesUnidades.map((u) => u.nome)).toEqual(['HEMOSE', 'SVO', 'LACEN']);
+    for (const u of updatesUnidades) {
+      expect(u.colunasWhereNull).toEqual(['endereco', 'latitude', 'longitude']);
+    }
     for (const u of migration.COORDENADAS_INICIAIS_UNIDADES) {
       expect(u.latitude).toBeGreaterThanOrEqual(-90);
       expect(u.latitude).toBeLessThanOrEqual(90);
@@ -105,6 +118,9 @@ describe('Migration de coordenadas e endereços estruturados (SCRUM-274)', () =>
 
     const { knex: knexSvo } = criarKnexMock({ temDadosSvo: true });
     await expect(migration.down(knexSvo)).rejects.toThrow(/Rollback bloqueado/);
+
+    const { knex: knexUnidade } = criarKnexMock({ unidadeEditada: true });
+    await expect(migration.down(knexUnidade)).rejects.toThrow(/Rollback bloqueado/);
   });
 
   it('permite rollback limpo quando não há coordenadas persistidas em solicitações', async () => {
