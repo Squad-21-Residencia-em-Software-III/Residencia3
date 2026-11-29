@@ -400,6 +400,15 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.reprogramacoes_viagem_frota') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.reprogramacoes_viagem_frota FROM %I', '${appUser}');
           END IF;
+          IF to_regclass('public.solicitacoes_viagem_roteiro_versoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.solicitacoes_viagem_roteiro_versoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.solicitacoes_viagem_roteiro_paradas') IS NOT NULL THEN
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.solicitacoes_viagem_roteiro_paradas FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.viagens_frota_roteiro_usos') IS NOT NULL THEN
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.viagens_frota_roteiro_usos FROM %I', '${appUser}');
+          END IF;
         END $$;`
       );
 

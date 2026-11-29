@@ -29,6 +29,8 @@ export interface SolicitacaoViagem extends Omit<NovaSolicitacaoViagem, 'unidade_
   // Nula nas solicitações criadas antes da escolha de unidade
   unidade_id: number | null;
   status: StatusSolicitacaoViagem;
+  retornar_origem?: boolean;
+  versao_roteiro?: number | null;
   motivo_recusa?: string | null;
   inicio_planejado?: Date | null;
   fim_planejado?: Date | null;
