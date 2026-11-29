@@ -371,6 +371,61 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
       expect((await avisosS1(s.id)).map((a) => a.usuario_id)).toEqual(await audienciaEsperada());
     });
 
+    it('persiste o marco de triagem para outro gestor, sem expor dados externos protegidos', async () => {
+      const externa = await enviar(corpo(), tentativa()).expect(201);
+      const { id } = await solicitacaoPorProtocolo(externa.body.protocolo);
+      criadas.push(id);
+      const base = '/api/solicitacoes-svo';
+      const detalhe = (token: string) => request(app).get(`${base}/${id}`).set('Authorization', token);
+      const iniciar = (token: string) => request(app).patch(`${base}/${id}/iniciar-analise`).set('Authorization', token);
+      const gestorSemUnidade = await conta(admin, 'GESTOR_SVO');
+      await admin('gestores_unidades').where({ usuario_id: gestorSemUnidade.id }).delete();
+      await detalhe(gestorSemUnidade.token).expect(403);
+      await iniciar(gestorSemUnidade.token).expect(403);
+      await iniciar(solicitante.token).expect(403);
+      expect((await detalhe(gestorSvo.token).expect(200)).body.analise_iniciada_em).toBeNull();
+
+      const [primeira, segunda] = await Promise.all([
+        iniciar(administrador.token).expect(200),
+        iniciar(gestorSvo.token).expect(200),
+      ]);
+      const marco = primeira.body.analise_iniciada_em;
+      expect(Date.parse(marco)).toBeGreaterThan(0);
+      expect(segunda.body.analise_iniciada_em).toBe(marco);
+      const persistido = await detalhe(gestorSvo.token).expect(200);
+      expect(persistido.body.analise_iniciada_em).toBe(marco);
+      const fila = await request(app).get(base).set('Authorization', gestorSvo.token).expect(200);
+      const item = fila.body.dados.find((s: { id: number }) => s.id === id);
+      expect(item).toMatchObject({ id, canal_origem: 'EXTERNA' });
+      expect(item).not.toHaveProperty('analise_iniciada_em');
+      expect(JSON.stringify([item, persistido.body])).not.toMatch(/Sentinela|52998224725|example\.com/);
+
+      const confirmar = () => request(app).patch(`${base}/${id}/confirmar`).set('Authorization', gestorSvo.token);
+      const confirmacoes = await Promise.all([confirmar(), confirmar()]);
+      expect(confirmacoes.map(({ status }) => status).sort()).toEqual([200, 201]);
+      expect(confirmacoes[0]!.body.ordem.id).toBe(confirmacoes[1]!.body.ordem.id);
+      expect((await detalhe(administrador.token).expect(200)).body.analise_iniciada_em).toBe(marco);
+      await iniciar(gestorSvo.token).expect(409);
+    });
+
+    it('devolve conflito se o marco externo não for gravado e preserva o legado interno', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const externa = await solicitacaoPorProtocolo(criada.body.protocolo);
+      const [interna] = await admin('solicitacoes_svo').insert({
+        registrante_id: gestorSvo.id, dados_solicitante: 'Interno sintético',
+        local_ocorrencia: 'Rua Teste', status: 'EM_TRIAGEM', material_sensivel: false,
+      }).returning('id');
+      criadas.push(externa.id, interna.id);
+      // Simula uma escrita sem alteração sem remover linhas protegidas por integridade referencial.
+      vi.spyOn(acompanhamentoExternoSvoModel, 'registrarInicioAnalise').mockResolvedValue(false);
+      for (const { id } of [externa, interna]) {
+        const url = `/api/solicitacoes-svo/${id}`;
+        const detalhe = await request(app).get(url).set('Authorization', gestorSvo.token).expect(200);
+        expect(detalhe.body.analise_iniciada_em).toBeNull();
+        await request(app).patch(`${url}/iniciar-analise`).set('Authorization', gestorSvo.token).expect(409);
+      }
+    });
+
     it('percorre os sete estados públicos com as transições operacionais reais', async () => {
       const criar = async () => {
         const resposta = await enviar(corpo(), tentativa()).expect(201);
