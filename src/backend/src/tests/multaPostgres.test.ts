@@ -96,6 +96,8 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
     const admin = PERFIS.ADMINISTRADOR;
     const proprietario = knex(criarConfigKnex({ ...process.env, DB_ROLE: 'migration' }));
     try {
+      const { rows: [indice] } = await proprietario.raw("SELECT to_regclass('uq_multas_orgao_id_infracao') AS nome");
+      expect(indice.nome).toBeNull();
       await proprietario.transaction(up);
       try {
         await testarIndice();
@@ -114,6 +116,10 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
       const outro = await api('post', admin).send({ ...forte, id_infracao: '00ab-4' }).expect(201);
       await api('post', admin).send({ ...forte, orgao_autuador: `SMTT-${veiculo}` }).expect(201);
       await api('put', admin, outro.body.id).send({ id_infracao: forte.id_infracao }).expect(409);
+      const segunda = await api('post', admin).send({ ...forte, id_infracao: '00AB-4' }).expect(201);
+      const concorrentes = await Promise.all([outro, segunda].map(({ body }) =>
+        api('put', admin, body.id).send({ id_infracao: '00Ab-5' })));
+      expect(concorrentes.map(({ status }) => status).sort()).toEqual([200, 409]);
       const ficouFraca = await api('put', admin, outro.body.id).send({ id_infracao: null }).expect(200);
       expect(ficouFraca.body.aviso_duplicidade).toBe(true);
       const novo = { ...dados(), valor: 501.23, data_infracao: '2026-11-21T03:20:00+01:00' };
