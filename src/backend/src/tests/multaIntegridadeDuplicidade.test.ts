@@ -61,6 +61,22 @@ describe('Validação de integridade e duplicidade de multas (SCRUM-311)', () =>
     ).toThrow(/duas casas decimais/);
   });
 
+  it('valida limites do PostgreSQL e rejeita campos controlados pelo servidor', () => {
+    const dados = { veiculo_id: 1, data_infracao: '2026-11-20', valor: VALOR_MAXIMO_MULTA, pontos: 2147483647 };
+    expect(criarMultaSchema.safeParse(dados).success).toBe(true);
+    for (const campo of [
+      { id: 3 }, { aviso_duplicidade: true }, { veiculo_id: -1 }, { motorista_id: 2147483648 },
+      { valor: Infinity }, { valor: -1 }, { valor: 1.000000001 }, { pontos: 2147483648 },
+      { data_infracao: '2026-11-20T25:01:00Z' }, { data_infracao: '2026-11-20T09:00:00+01:70' },
+    ]) {
+      expect(criarMultaSchema.safeParse({ ...dados, ...campo }).success).toBe(false);
+      expect(atualizarMultaSchema.safeParse(campo).success).toBe(false);
+    }
+    expect(criarMultaSchema.parse({ ...dados, id_infracao: '\t ', data_vencimento: '' })).toMatchObject({
+      id_infracao: null, data_vencimento: null,
+    });
+  });
+
   it('rejeita atualização vazia e vencimento anterior à infração', () => {
     expect(() => atualizarMultaSchema.parse({})).toThrow(/Ao menos um campo/);
     expect(() =>

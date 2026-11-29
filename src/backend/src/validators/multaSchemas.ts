@@ -1,8 +1,9 @@
 import { z } from 'zod';
+import { dataCivilInfracao } from '../utils/dataMulta';
 import { STATUS_PAGAMENTO_MULTA } from '../models/multaModel';
 
 export const VALOR_MAXIMO_MULTA = 99999999.99; // DECIMAL(10, 2) no PostgreSQL
-export const PONTOS_MAXIMOS_MULTA = 100;
+export const INTEIRO_MAXIMO_MULTA = 2147483647; // INTEGER no PostgreSQL
 
 function ehDataCivilValida(valor: string): boolean {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(valor);
@@ -10,9 +11,9 @@ function ehDataCivilValida(valor: string): boolean {
   const ano = Number(match[1]);
   const mes = Number(match[2]);
   const dia = Number(match[3]);
-  const d = new Date(Date.UTC(ano, mes - 1, dia));
+  const d = new Date(valor + 'T00:00:00Z');
   return (
-    d.getUTCFullYear() === ano &&
+    ano > 0 && d.getUTCFullYear() === ano &&
     d.getUTCMonth() === mes - 1 &&
     d.getUTCDate() === dia
   );
@@ -28,27 +29,31 @@ function ehDataOuTimestampValido(valor: string): boolean {
   const min = Number(matchIso[3]);
   const seg = Number(matchIso[4] ?? '0');
   if (hora > 23 || min > 59 || seg > 59) return false;
-  return Number.isFinite(Date.parse(limpo));
-}
-
-function extrairDataCivil(valor: string): string {
-  return valor.trim().slice(0, 10);
+  return Number.isFinite(Date.parse(matchIso[5] ? limpo : limpo + 'Z'));
 }
 
 function temAteDuasCasasDecimais(valor: number): boolean {
-  return Math.abs(Math.round(valor * 100) - valor * 100) < 1e-6;
+  return Number(valor.toFixed(2)) === valor;
+}
+
+const textoPostgres = z.string().refine((valor) => !valor.includes('\0'), 'O texto contém um caractere inválido');
+
+export function normalizarIdentificacaoMulta(valor: string): string {
+  return valor.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, '');
 }
 
 const baseMultaSchema = z.object({
   veiculo_id: z
     .number({ error: 'O veículo é obrigatório' })
     .int('O veículo deve possuir um identificador válido')
-    .positive('O veículo deve possuir um identificador válido'),
+    .positive('O veículo deve possuir um identificador válido')
+    .max(INTEIRO_MAXIMO_MULTA),
 
   motorista_id: z
     .number()
     .int('O motorista deve possuir um identificador válido')
     .positive('O motorista deve possuir um identificador válido')
+    .max(INTEIRO_MAXIMO_MULTA)
     .nullable()
     .optional(),
 
@@ -69,13 +74,13 @@ const baseMultaSchema = z.object({
       message: 'O valor da multa deve ter no máximo duas casas decimais',
     }),
 
-  descricao: z.string().trim().max(1000, 'A descrição deve ter no máximo 1000 caracteres').optional().nullable(),
+  descricao: textoPostgres.transform((valor) => valor.trim()).optional().nullable(),
 
   pontos: z
     .number({ error: 'A pontuação é obrigatória' })
     .int('A pontuação deve ser um número inteiro')
     .nonnegative('A pontuação não pode ser negativa')
-    .max(PONTOS_MAXIMOS_MULTA, `A pontuação não pode ultrapassar ${PONTOS_MAXIMOS_MULTA}`),
+    .max(INTEIRO_MAXIMO_MULTA),
 
   status_pagamento: z
     .enum(STATUS_PAGAMENTO_MULTA, {
@@ -94,25 +99,23 @@ const baseMultaSchema = z.object({
     .nullable(),
 
   // Preserva zeros a esquerda e formato original do orgao (nunca converte para numero)
-  id_infracao: z
-    .string()
-    .trim()
-    .max(100, 'O identificador do auto de infração deve ter no máximo 100 caracteres')
+  id_infracao: textoPostgres
+    .transform(normalizarIdentificacaoMulta)
+    .refine((valor) => Array.from(valor).length <= 255, 'O identificador do auto de infração deve ter no máximo 255 caracteres')
     .transform((v) => (v === '' ? null : v))
     .optional()
     .nullable(),
 
-  orgao_autuador: z
-    .string()
-    .trim()
-    .max(100, 'O órgão autuador deve ter no máximo 100 caracteres')
+  orgao_autuador: textoPostgres
+    .transform(normalizarIdentificacaoMulta)
+    .refine((valor) => Array.from(valor).length <= 255, 'O órgão autuador deve ter no máximo 255 caracteres')
     .transform((v) => (v === '' ? null : v))
     .optional()
     .nullable(),
 });
 
-export const criarMultaSchema = baseMultaSchema.superRefine((dados, ctx) => {
-  if (dados.data_vencimento && extrairDataCivil(dados.data_vencimento) < extrairDataCivil(dados.data_infracao)) {
+export const criarMultaSchema = baseMultaSchema.strict().superRefine((dados, ctx) => {
+  if (dados.data_vencimento && dados.data_vencimento < dataCivilInfracao(dados.data_infracao)) {
     ctx.addIssue({
       code: 'custom',
       path: ['data_vencimento'],
@@ -124,14 +127,14 @@ export const criarMultaSchema = baseMultaSchema.superRefine((dados, ctx) => {
 export const atualizarMultaSchema = baseMultaSchema
   .partial()
   .strict()
-  .refine((dados) => Object.keys(dados).length > 0, {
+  .refine((dados) => Object.values(dados).some((valor) => valor !== undefined), {
     message: 'Ao menos um campo deve ser informado para atualização',
   })
   .superRefine((dados, ctx) => {
     if (
       dados.data_infracao &&
       dados.data_vencimento &&
-      extrairDataCivil(dados.data_vencimento) < extrairDataCivil(dados.data_infracao)
+      dados.data_vencimento < dataCivilInfracao(dados.data_infracao)
     ) {
       ctx.addIssue({
         code: 'custom',

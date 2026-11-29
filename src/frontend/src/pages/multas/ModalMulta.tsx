@@ -8,6 +8,7 @@ import type { Motorista } from '../../types/motorista';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { motoristasApi } from '../../services/api/motoristasApi';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../../utils/veiculoPermitido';
+import { dataHoraLocalMulta } from '../../utils/dataMulta';
 
 interface ModalMultaProps {
   /** Quando informado, o modal edita a multa (ex.: para vincular o motorista depois). */
@@ -19,13 +20,6 @@ interface ModalMultaProps {
   filtrarVeiculo?: (veiculo: Veiculo) => boolean;
 }
 
-/** Data/hora local no formato do input datetime-local (AAAA-MM-DDTHH:mm). */
-function agoraLocal(): string {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 16);
-}
-
 export function ModalMulta({
   multa,
   onClose,
@@ -35,13 +29,14 @@ export function ModalMulta({
 }: ModalMultaProps) {
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const [motoristas, setMotoristas] = useState<Motorista[]>([]);
-  const agora = useMemo(agoraLocal, []);
+  const agora = useMemo(() => dataHoraLocalMulta(new Date()), []);
 
   const [veiculoId, setVeiculoId] = useState(
     multa ? String(multa.veiculo_id) : veiculoIdInicial ?? '',
   );
   const [motoristaId, setMotoristaId] = useState(multa?.motorista_id ? String(multa.motorista_id) : '');
-  const [dataInfracao, setDataInfracao] = useState(multa?.data_infracao?.slice(0, 16) ?? agora);
+  const dataInfracaoOriginal = multa && dataHoraLocalMulta(multa.data_infracao);
+  const [dataInfracao, setDataInfracao] = useState(dataInfracaoOriginal ?? agora);
   const [dataVencimento, setDataVencimento] = useState(multa?.data_vencimento ?? '');
   const [idInfracao, setIdInfracao] = useState(multa?.id_infracao ?? '');
   const [orgao, setOrgao] = useState(multa?.orgao_autuador ?? '');
@@ -93,14 +88,15 @@ export function ModalMulta({
     if (enviando) return;
 
     const vId = Number(veiculoId);
-    const v = parseFloat(valor.replace(',', '.'));
+    const v = Number(valor.replace(',', '.'));
     const p = Number(pontos);
 
     if (!vId) return setErro('Selecione o veículo.');
     if (!selecaoValida) return setErro(MENSAGEM_VEICULO_NAO_PERMITIDO);
     if (!dataInfracao) return setErro('Informe a data e hora da infração.');
-    if (dataInfracao > agoraLocal()) return setErro('A data da infração não pode ser futura.');
-    if (!v || v <= 0) return setErro('Informe um valor maior que zero.');
+    if (dataInfracao > dataHoraLocalMulta(new Date())) return setErro('A data da infração não pode ser futura.');
+    if (!Number.isFinite(v) || v <= 0) return setErro('Informe um valor maior que zero.');
+    if (Number(v.toFixed(2)) !== v) return setErro('Informe um valor com até duas casas decimais.');
     if (!Number.isInteger(p) || p < 0) return setErro('Informe os pontos (número inteiro, 0 ou mais).');
     if (dataVencimento && dataVencimento < dataInfracao.slice(0, 10)) {
       return setErro('O vencimento não pode ser anterior à data da infração.');
@@ -112,12 +108,12 @@ export function ModalMulta({
       await onSalvar({
         veiculo_id: vId,
         motorista_id: motoristaId ? Number(motoristaId) : null,
-        id_infracao: idInfracao.trim() || undefined,
-        orgao_autuador: orgao.trim() || undefined,
-        data_infracao: dataInfracao,
+        id_infracao: idInfracao,
+        orgao_autuador: orgao,
+        data_infracao: multa && dataInfracao === dataInfracaoOriginal ? multa.data_infracao : dataInfracao,
         data_vencimento: dataVencimento || null,
         status_pagamento: status,
-        valor: Number(v.toFixed(2)),
+        valor: v,
         descricao: descricao.trim() || undefined,
         pontos: p,
       });

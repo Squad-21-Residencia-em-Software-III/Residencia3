@@ -3,20 +3,21 @@ import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { multaModel, type Multa } from '../models/multaModel';
-import type { CriarMultaInput, AtualizarMultaInput } from '../validators/multaSchemas';
+import { criarMultaSchema, atualizarMultaSchema, normalizarIdentificacaoMulta, type CriarMultaInput, type AtualizarMultaInput } from '../validators/multaSchemas';
+import { dataCivilInfracao } from '../utils/dataMulta';
 import { PERFIS, type Perfil } from '../constants/perfis';
 
 function ehErroUnicidadeMulta(erro: unknown): boolean {
   if (!erro || typeof erro !== 'object') return false;
   const { code, constraint } = erro as { code?: unknown; constraint?: unknown };
-  return code === '23505' && (constraint === undefined || constraint === 'uq_multas_orgao_id_infracao');
+  return code === '23505' && constraint === 'uq_multas_orgao_id_infracao';
 }
 
 async function validarVeiculoNoEscopo(
   trx: Knex.Transaction,
   veiculoId: number,
-  perfil?: Perfil
-): Promise<void> {
+  perfil: Perfil
+): Promise<string> {
   const veiculo = await trx('veiculos')
     .where({ id: veiculoId })
     .forShare()
@@ -32,46 +33,68 @@ async function validarVeiculoNoEscopo(
       'ESCOPO_FROTA_NAO_AUTORIZADO'
     );
   }
+  return veiculo.tipo_frota;
 }
 
 async function validarMotoristaNoEscopo(
   trx: Knex.Transaction,
   motoristaId: number,
-  perfil?: Perfil
-): Promise<void> {
+  perfil: Perfil
+): Promise<string> {
   const motorista = await trx('motoristas')
     .where({ id: motoristaId })
     .forShare()
-    .first<{ id: number; tipo_motorista?: string }>('id', 'tipo_motorista');
+    .first<{ id: number; tipo_motorista: string }>('id', 'tipo_motorista');
 
   if (!motorista) {
     throw new AppError('Motorista não encontrado', 404);
   }
-  if (perfil === PERFIS.GESTOR_FROTA && motorista.tipo_motorista && motorista.tipo_motorista !== 'FROTA') {
+  if (perfil === PERFIS.GESTOR_FROTA && motorista.tipo_motorista !== 'FROTA') {
     throw new AppError(
       'Gestor de Frota só pode vincular motoristas da frota administrativa',
       403,
       'ESCOPO_MOTORISTA_NAO_AUTORIZADO'
     );
   }
+  return motorista.tipo_motorista;
+}
+
+async function validarAutor(trx: Knex.Transaction, id: number, perfilDaRequisicao?: Perfil): Promise<Perfil> {
+  const autor = await trx('usuarios').where({ id }).forShare().first<{ ativo: boolean; perfil: Perfil }>('ativo', 'perfil');
+  if (
+    !autor?.ativo ||
+    (perfilDaRequisicao !== undefined && autor.perfil !== perfilDaRequisicao) ||
+    (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_FROTA)
+  ) {
+    throw new AppError('Sem permissão para gerenciar multas', 403);
+  }
+  return autor.perfil;
+}
+
+function validarCompatibilidade(tipoFrota: string, tipoMotorista?: string): void {
+  if (tipoMotorista !== undefined && tipoMotorista !== (tipoFrota === 'ADMINISTRATIVA' ? 'FROTA' : 'SVO')) {
+    throw new AppError('Motorista incompatível com a frota do veículo', 400, 'VINCULO_MOTORISTA_INCOMPATIVEL');
+  }
 }
 
 function temIdentificacaoForte(orgao?: string | null, idInfracao?: string | null): boolean {
-  return Boolean(orgao?.trim() && idInfracao?.trim());
+  return Boolean(normalizarIdentificacaoMulta(orgao ?? '') && normalizarIdentificacaoMulta(idInfracao ?? ''));
 }
 
 export const multaService = {
   async criar(dados: CriarMultaInput, autorId: number, perfil?: Perfil): Promise<Multa> {
+    dados = criarMultaSchema.parse(dados);
     return db.transaction(async (trx) => {
-      await validarVeiculoNoEscopo(trx, dados.veiculo_id, perfil);
+      const competencia = await validarAutor(trx, autorId, perfil);
+      const frota = await validarVeiculoNoEscopo(trx, dados.veiculo_id, competencia);
 
       if (dados.motorista_id !== undefined && dados.motorista_id !== null) {
-        await validarMotoristaNoEscopo(trx, dados.motorista_id, perfil);
+        validarCompatibilidade(frota, await validarMotoristaNoEscopo(trx, dados.motorista_id, competencia));
       }
 
       const avisoDuplicidade = !temIdentificacaoForte(dados.orgao_autuador, dados.id_infracao)
         ? await multaModel.buscarPossivelDuplicidadeFraca(
-            { veiculo_id: dados.veiculo_id, data_infracao: dados.data_infracao, valor: dados.valor },
+            { veiculo_id: dados.veiculo_id, dataCivil: dataCivilInfracao(dados.data_infracao), valor: dados.valor },
             trx
           )
         : false;
@@ -109,31 +132,41 @@ export const multaService = {
     autorId: number,
     perfil?: Perfil
   ): Promise<Multa> {
+    dados = atualizarMultaSchema.parse(dados);
     return db.transaction(async (trx) => {
+      const competencia = await validarAutor(trx, autorId, perfil);
       const multaExistente = await multaModel.buscarParaAtualizar(id, trx);
       if (!multaExistente) {
         throw new AppError('Multa não encontrada', 404);
       }
 
-      // Valida escopo do registro anterior e do resultante na mesma transacao
-      await validarVeiculoNoEscopo(trx, multaExistente.veiculo_id, perfil);
-      if (dados.veiculo_id !== undefined && dados.veiculo_id !== multaExistente.veiculo_id) {
-        await validarVeiculoNoEscopo(trx, dados.veiculo_id, perfil);
+      const veiculoId = dados.veiculo_id ?? multaExistente.veiculo_id;
+      const motoristaId = dados.motorista_id === undefined ? multaExistente.motorista_id : dados.motorista_id;
+      const frotas = new Map<number, string>();
+      for (const id of [...new Set([multaExistente.veiculo_id, veiculoId])].sort((a, b) => a - b)) {
+        frotas.set(id, await validarVeiculoNoEscopo(trx, id, competencia));
       }
-
-      if (dados.motorista_id !== undefined && dados.motorista_id !== null) {
-        await validarMotoristaNoEscopo(trx, dados.motorista_id, perfil);
+      const motoristas = new Map<number, string>();
+      const idsMotoristas = [multaExistente.motorista_id, motoristaId].filter((id): id is number => id != null);
+      for (const id of [...new Set(idsMotoristas)].sort((a, b) => a - b)) {
+        motoristas.set(id, await validarMotoristaNoEscopo(trx, id, competencia));
       }
+      validarCompatibilidade(frotas.get(veiculoId)!, motoristaId == null ? undefined : motoristas.get(motoristaId));
 
-      const dataInfracaoResultante = dados.data_infracao ?? String(multaExistente.data_infracao);
-      const dataVencimentoResultante =
-        dados.data_vencimento !== undefined ? dados.data_vencimento : multaExistente.data_vencimento;
-      if (
-        dataVencimentoResultante &&
-        String(dataVencimentoResultante).slice(0, 10) < dataInfracaoResultante.slice(0, 10)
-      ) {
+      const dataCivil = dataCivilInfracao(dados.data_infracao ?? multaExistente.data_infracao);
+      const vencimento = dados.data_vencimento === undefined ? multaExistente.data_vencimento : dados.data_vencimento;
+      if (!dataCivil || (vencimento && vencimento < dataCivil)) {
         throw new AppError('A data de vencimento não pode ser anterior à data da infração', 400);
       }
+
+      const orgao = dados.orgao_autuador === undefined ? multaExistente.orgao_autuador : dados.orgao_autuador;
+      const auto = dados.id_infracao === undefined ? multaExistente.id_infracao : dados.id_infracao;
+      const relevantes = [dados.veiculo_id, dados.data_infracao, dados.valor, dados.orgao_autuador, dados.id_infracao];
+      const avisoDuplicidade = relevantes.some((valor) => valor !== undefined) && !temIdentificacaoForte(orgao, auto)
+        && await multaModel.buscarPossivelDuplicidadeFraca(
+          { veiculo_id: veiculoId, dataCivil, valor: dados.valor ?? multaExistente.valor, excluirId: id },
+          trx
+        );
 
       let atualizada: Multa | undefined;
       try {
@@ -156,24 +189,28 @@ export const multaService = {
       await auditoriaModel.registrar(
         {
           usuario_id: autorId,
-          acao: `Multa ${id} atualizada`,
+          acao: `Multa ${id} atualizada${avisoDuplicidade ? ' (aviso_duplicidade)' : ''}`,
           modulo: MODULOS_AUDITORIA.MULTAS,
         },
         trx
       );
 
-      return atualizada;
+      return avisoDuplicidade ? { ...atualizada, aviso_duplicidade: true } : atualizada;
     });
   },
 
   async excluir(id: number, autorId: number, perfil?: Perfil): Promise<void> {
     await db.transaction(async (trx) => {
+      const competencia = await validarAutor(trx, autorId, perfil);
       const multaExistente = await multaModel.buscarParaAtualizar(id, trx);
       if (!multaExistente) {
         throw new AppError('Multa não encontrada', 404);
       }
 
-      await validarVeiculoNoEscopo(trx, multaExistente.veiculo_id, perfil);
+      await validarVeiculoNoEscopo(trx, multaExistente.veiculo_id, competencia);
+      if (multaExistente.motorista_id != null) {
+        await validarMotoristaNoEscopo(trx, multaExistente.motorista_id, competencia);
+      }
       await multaModel.excluir(id, trx);
 
       await auditoriaModel.registrar(
@@ -187,7 +224,10 @@ export const multaService = {
     });
   },
 
-  async listar(perfil?: Perfil): Promise<Multa[]> {
+  async listar(perfil: Perfil): Promise<Multa[]> {
+    if (perfil !== PERFIS.ADMINISTRADOR && perfil !== PERFIS.GESTOR_FROTA) {
+      throw new AppError('Sem permissão para consultar multas', 403);
+    }
     return perfil === PERFIS.GESTOR_FROTA ? multaModel.listar(undefined, true) : multaModel.listar();
   },
 };
