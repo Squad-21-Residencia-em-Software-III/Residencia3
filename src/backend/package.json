@@ -32,9 +32,12 @@
     "db:validar-solicitacoes-externas-svo": "node scripts/validar-migration-solicitacoes-externas-svo.cjs",
     "db:inventariar-multas": "node scripts/inventariar-multas.cjs",
     "db:validar-multas-integridade": "node scripts/validar-migration-multas-integridade.cjs",
+    "db:validar-checkpoints-gps": "node scripts/validar-migration-checkpoints-gps.cjs",
     "portal-svo:descartar-comprovantes-expirados": "node dist/scripts/descartarComprovantesExpiradosSvo.js",
     "db:inventariar-cnh": "node scripts/inventariar-cnh-motoristas.cjs",
-    "db:validar-acompanhamento-externo-svo": "tsx scripts/validar-acompanhamento-externo-svo.cjs"
+    "db:validar-acompanhamento-externo-svo": "tsx scripts/validar-acompanhamento-externo-svo.cjs",
+    "db:validar-paradas-roteiro-adm": "node scripts/validar-migration-paradas-roteiro-adm.cjs",
+    "db:validar-coordenadas-enderecos": "node scripts/validar-migration-coordenadas-enderecos.cjs"
   },
   "keywords": [],
   "author": "",

@@ -18,7 +18,7 @@ O serviço bloqueia a linha do autor com `FOR SHARE` e confere se ele está ativ
 
 ## Identificação e avisos
 
-- Quando os dois campos estão preenchidos, a identificação forte usa o par órgão e auto. API, inventário e índice retiram apenas espaço ASCII, tabulação e caracteres ASCII de quebra de linha nas bordas. Maiúsculas, minúsculas, zeros, acentos e separadores internos são preservados. A comparação do índice usa a colação `C`. Equivalências específicas por órgão dependem de validação institucional.
+- Quando os dois campos estão preenchidos, a identificação forte usa o par órgão e auto. API, inventário e índice retiram apenas espaço ASCII, tabulação e caracteres ASCII de quebra de linha nas bordas. Maiúsculas, minúsculas, zeros, acentos e separadores internos são preservados. A comparação do índice usa a colação `C`. Equivalências específicas por órgão e a ativação definitiva da semântica de chave forte em ambiente de produção dependem do aceite formal de negócio registrado na `SCRUM-298`.
 - Em concorrência, o PostgreSQL garante a unicidade desse par. O conflito no índice `uq_multas_orgao_id_infracao` retorna HTTP 409 com `codigo: MULTA_DUPLICADA`. O mesmo auto em órgãos diferentes é permitido.
 - Identificação ausente ou parcial admite cadastro e edição. Outra multa do mesmo veículo, dia operacional e valor gera `aviso_duplicidade: true` na resposta, com registro na auditoria. A edição recalcula o aviso se enviar um campo que participa da comparação e exclui o próprio ID da busca. A integração visual pode usar esse campo opcional nas respostas POST e PUT.
 

@@ -48,16 +48,25 @@ export function limparResiduosArmazenamento(): void {
 // Higiene inicial ao carregar a aplicação
 limparResiduosArmazenamento()
 
+const ouvintesDaSessao = new Set<() => void>()
+
 export const tokenStorage = {
   get: () => accessToken,
+  revisao: () => revisaoSessao,
+  aoMudar(ouvinte: () => void) {
+    ouvintesDaSessao.add(ouvinte)
+    return () => { ouvintesDaSessao.delete(ouvinte) }
+  },
   set: (token: string) => {
     revisaoSessao += 1
     accessToken = token
+    for (const ouvinte of ouvintesDaSessao) ouvinte()
   },
   clear: () => {
     revisaoSessao += 1
     accessToken = null
     limparResiduosArmazenamento()
+    for (const ouvinte of ouvintesDaSessao) ouvinte()
   },
 }
 
