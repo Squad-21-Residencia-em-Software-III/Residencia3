@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AcoesSolicitacaoExterna } from './AcoesSolicitacaoExterna'
@@ -24,7 +24,12 @@ function montar(acoes: Partial<AcoesPublicas> = {}) {
   const props = {
     onAtualizada: vi.fn(),
     onCredencialRecusada: vi.fn(),
-    onRecarregar: vi.fn(),
+    onRecarregar: vi.fn(async () => true),
+    onOcupar: () => true,
+    onLiberar: vi.fn(),
+    onRestaurarFoco: vi.fn(),
+    online: true,
+    bloqueada: false,
   }
   const utils = render(<AcoesSolicitacaoExterna consulta={consulta(acoes)} protocolo="SVO-1" credencial="segredo" {...props} />)
   return { ...utils, ...props }
@@ -78,12 +83,21 @@ describe('AcoesSolicitacaoExterna', () => {
     montar()
     await userEvent.click(screen.getByRole('button', { name: 'Corrigir dados' }))
     await userEvent.type(screen.getByLabelText('E-mail novo'), 'novo@exemplo.com')
-    await userEvent.click(screen.getByRole('button', { name: 'Enviar correção' }))
+    const botao = screen.getByRole('button', { name: 'Enviar correção' })
+    const formulario = botao.closest('form')!
+    fireEvent.submit(formulario)
+    fireEvent.submit(formulario)
+    expect(correcaoExternaApi.corrigir).toHaveBeenCalledTimes(1)
     expect(await screen.findByText(/Não foi possível enviar agora/)).toBeInTheDocument()
+    expect(screen.getByLabelText('E-mail novo')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Pedir cancelamento' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: 'Enviar correção' }))
     await waitFor(() => expect(correcaoExternaApi.corrigir).toHaveBeenCalledTimes(2))
     const chaves = vi.mocked(correcaoExternaApi.corrigir).mock.calls.map(([b]) => b.chaveIdempotencia)
     expect(chaves[0]).toBe(chaves[1])
+    const [[base, original], [retry, recuperado]] = vi.mocked(correcaoExternaApi.corrigir).mock.calls
+    expect(retry.versao).toBe(base.versao)
+    expect(recuperado).toEqual(original)
   })
 
   it('conflito: recarrega a situação, mantém o formulário e não reenvia sozinho', async () => {
@@ -102,14 +116,14 @@ describe('AcoesSolicitacaoExterna', () => {
     vi.mocked(correcaoExternaApi.corrigir).mockRejectedValue(new ApiError('Não autorizado', 401))
     const { onCredencialRecusada } = montar()
     await userEvent.click(screen.getByRole('button', { name: 'Corrigir dados' }))
-    await userEvent.type(screen.getByLabelText('Telefone novo'), '7999')
+    await userEvent.type(screen.getByLabelText('Telefone novo'), '7999990000')
     await userEvent.click(screen.getByRole('button', { name: 'Enviar correção' }))
     await waitFor(() => expect(onCredencialRecusada).toHaveBeenCalled())
   })
 
   it('pedir cancelamento exige motivo e ciência, e não diz que cancelou', async () => {
     vi.mocked(correcaoExternaApi.pedirCancelamento).mockResolvedValue(
-      consulta({ pedidoCancelamento: { estado: 'PENDENTE', solicitadoEm: null, respostaPublica: null } }) as ConsultaComAcoes,
+      consulta({ versao: 4, podePedirCancelamento: false, pedidoCancelamento: { estado: 'PENDENTE', solicitadoEm: null, respostaPublica: null } }) as ConsultaComAcoes,
     )
     montar()
     await userEvent.click(screen.getByRole('button', { name: 'Pedir cancelamento' }))
@@ -121,7 +135,7 @@ describe('AcoesSolicitacaoExterna', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Enviar pedido de cancelamento' }))
     await waitFor(() => expect(correcaoExternaApi.pedirCancelamento).toHaveBeenCalledTimes(1))
     expect(vi.mocked(correcaoExternaApi.pedirCancelamento).mock.calls[0]![1]).toBe('Família providenciou')
-    expect(screen.getByText(/O chamado continua ativo até a equipe decidir/)).toBeInTheDocument()
+    expect(screen.getByText(/Pedido de cancelamento registrado/)).toBeInTheDocument()
     expect(screen.queryByText(/cancelad[oa]\b(?! se)/i)).not.toBeInTheDocument()
   })
 

@@ -7,8 +7,9 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { ApiError, CODIGO_CANCELADO } from '../../services/api/http'
 import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi'
 import type { EstadoPublico } from '../../services/api/solicitacaoExternaApi'
-import { correcaoExternaApi, type ConsultaComAcoes } from '../../services/api/correcaoExternaApi'
+import { correcaoExternaApi, mesmoProtocolo, type ConsultaComAcoes } from '../../services/api/correcaoExternaApi'
 import { recursoAtivo } from '../../config/recursosBackend'
+import { comPrazoAcompanhamento, esperaAposLimite, ESPERA_PADRAO_SEGUNDOS } from './requisicaoAcompanhamento'
 import { AcoesSolicitacaoExterna } from './AcoesSolicitacaoExterna'
 
 /**
@@ -35,8 +36,6 @@ const APRESENTACAO: Record<EstadoPublico, { rotulo: string; tom: BadgeTone; expl
 // Mensagem única: o backend não diz se o protocolo não existe, se a credencial está errada, expirou ou foi revogada.
 const MENSAGEM_CREDENCIAL =
   'Não foi possível consultar com os dados informados. Confira o protocolo e o segredo e tente novamente. Se o prazo de consulta tiver terminado, procure a FSPH informando o número do protocolo.'
-const ESPERA_PADRAO_SEGUNDOS = 30
-const PRAZO_CONSULTA_MS = 20_000
 
 interface Falha {
   tipo: 'preenchimento' | 'credencial' | 'limite' | 'indisponivel'
@@ -50,13 +49,16 @@ function classificarFalha(erro: unknown): Falha {
       return {
         tipo: 'limite',
         mensagem: 'Muitas tentativas. Aguarde um pouco antes de consultar de novo.',
-        esperaSegundos: erro.retryAfterSegundos ?? ESPERA_PADRAO_SEGUNDOS,
+        esperaSegundos: esperaAposLimite(erro),
       }
     }
     if (erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') {
       return { tipo: 'indisponivel', mensagem: 'O acompanhamento público está desativado no momento.' }
     }
     if ([400, 401, 403, 404, 410].includes(erro.status)) return { tipo: 'credencial', mensagem: MENSAGEM_CREDENCIAL }
+    if (erro.codigo === 'PRAZO_ACOMPANHAMENTO') {
+      return { tipo: 'indisponivel', mensagem: 'A consulta demorou demais. Tente novamente.' }
+    }
     if (erro.status === 0) {
       return { tipo: 'indisponivel', mensagem: 'Não foi possível conectar. Verifique sua conexão e tente novamente.' }
     }
@@ -82,6 +84,9 @@ export default function AcompanharSolicitacaoPage() {
   const [segredo, setSegredo] = useState('')
   const [mostrarSegredo, setMostrarSegredo] = useState(false)
   const [consultando, setConsultando] = useState(false)
+  const [contexto, setContexto] = useState(0)
+  const [gravando, setGravando] = useState(false)
+  const [precisaRevalidar, setPrecisaRevalidar] = useState(false)
   const [resultado, setResultado] = useState<ConsultaComAcoes | null>(null)
   // SCRUM-269: correção e pedido de cancelamento, só com as rotas da SCRUM-268 publicadas.
   const correcaoAtiva = recursoAtivo('correcaoExternaSvo')
@@ -99,15 +104,16 @@ export default function AcompanharSolicitacaoPage() {
   /** Número da consulta "valida" no momento; respostas de números antigos são ignoradas. */
   const numeroAtualRef = useRef(0)
   const controleRef = useRef<AbortController | null>(null)
-  const prazoRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const mutacaoRef = useRef<AbortController | null>(null)
+  const atualizarRef = useRef<HTMLButtonElement>(null)
 
   useEffect(
     () => () => {
       // Ao sair da tela: cancela a consulta e descarta qualquer resposta pendente.
-      numeroAtualRef.current += 1
-      clearTimeout(prazoRef.current)
       controleRef.current?.abort()
       controleRef.current = null
+      mutacaoRef.current?.abort()
+      mutacaoRef.current = null
     },
     [],
   )
@@ -120,10 +126,13 @@ export default function AcompanharSolicitacaoPage() {
 
   /** Descarta consulta em andamento e o que está na tela (dados de outra credencial não podem ficar). */
   function invalidarConsulta() {
-    numeroAtualRef.current += 1
-    clearTimeout(prazoRef.current)
+    setContexto(++numeroAtualRef.current)
     controleRef.current?.abort()
     controleRef.current = null
+    mutacaoRef.current?.abort()
+    mutacaoRef.current = null
+    setGravando(false)
+    setPrecisaRevalidar(false)
     setConsultando(false)
     setResultado(null)
     setFalha(null)
@@ -147,43 +156,74 @@ export default function AcompanharSolicitacaoPage() {
     setEsperaSegundos(0)
   }
 
-  /** `manterResultado`: recarga depois de conflito, sem tirar da tela o que a pessoa estava fazendo. */
-  async function consultar({ manterResultado = false }: { manterResultado?: boolean } = {}) {
-    if (controleRef.current || esperaSegundos > 0 || !online) return // protege duplo clique
+  function credencialRecusada() {
+    invalidarConsulta()
+    setSegredo('')
+    setMostrarSegredo(false)
+    setFalha({ tipo: 'credencial', mensagem: MENSAGEM_CREDENCIAL })
+    document.getElementById(idSegredo)?.focus()
+  }
+
+  function ocuparMutacao(controle: AbortController): boolean {
+    if (numeroAtualRef.current !== contexto || mutacaoRef.current || controleRef.current || precisaRevalidar ||
+        !online || !navigator.onLine || esperaSegundos > 0) return false
+    mutacaoRef.current = controle
+    setGravando(true)
+    return true
+  }
+
+  function liberarMutacao(controle: AbortController) {
+    if (numeroAtualRef.current !== contexto || mutacaoRef.current !== controle) return
+    mutacaoRef.current = null
+    setGravando(false)
+  }
+
+  async function consultar(dono?: AbortController): Promise<boolean> {
+    if (numeroAtualRef.current !== contexto || controleRef.current ||
+        (mutacaoRef.current && mutacaoRef.current !== dono) || esperaSegundos > 0 ||
+        !online || !navigator.onLine) {
+      if (dono && mutacaoRef.current === dono) setPrecisaRevalidar(true)
+      return false
+    }
     const protocoloLimpo = protocolo.trim()
     if (!protocoloLimpo || !segredo) {
       setResultado(null)
       setFalha({ tipo: 'preenchimento', mensagem: 'Informe o protocolo e o segredo para consultar.' })
-      return
+      return false
     }
 
-    const numero = ++numeroAtualRef.current
     const controle = new AbortController()
     controleRef.current = controle
     setConsultando(true)
-    prazoRef.current = setTimeout(() => {
-      if (numeroAtualRef.current !== numero) return
-      invalidarConsulta()
-      setFalha({ tipo: 'indisponivel', mensagem: 'A consulta demorou demais. Tente novamente.' })
-    }, PRAZO_CONSULTA_MS)
+    setPrecisaRevalidar(true)
     setFalha(null)
-    if (!manterResultado) setResultado(null)
+    const vigente = () => numeroAtualRef.current === contexto && controleRef.current === controle
 
     try {
       const api = correcaoAtiva ? correcaoExternaApi : solicitacaoExternaApi
-      const consulta = await api.consultar(protocoloLimpo, segredo, controle.signal)
-      if (numeroAtualRef.current !== numero) return
+      const consulta = await comPrazoAcompanhamento(controle, () => api.consultar(protocoloLimpo, segredo, controle.signal))
+      if (!vigente()) return false
+      if (correcaoAtiva && !mesmoProtocolo(protocoloLimpo, consulta.protocolo)) {
+        throw new ApiError('Resposta pública inválida.', 502)
+      }
+      if (consulta.acoes && resultado?.acoes && consulta.acoes.versao < resultado.acoes.versao) {
+        throw new ApiError('Resposta pública desatualizada.', 502)
+      }
+      if (dono && !consulta.acoes) liberarMutacao(dono)
       setResultado(consulta)
+      setPrecisaRevalidar(false)
+      return true
     } catch (erro) {
-      if (numeroAtualRef.current !== numero) return
-      if (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO) return
-      setResultado(null)
+      if (!vigente() || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)) return false
       const classificada = classificarFalha(erro)
-      setFalha(classificada)
-      if (classificada.tipo === 'limite') setEsperaSegundos(classificada.esperaSegundos ?? ESPERA_PADRAO_SEGUNDOS)
+      if (classificada.tipo === 'credencial') credencialRecusada()
+      else {
+        setFalha(classificada)
+        if (classificada.tipo === 'limite') setEsperaSegundos(classificada.esperaSegundos ?? ESPERA_PADRAO_SEGUNDOS)
+      }
+      return false
     } finally {
-      if (numeroAtualRef.current === numero) {
-        clearTimeout(prazoRef.current)
+      if (vigente()) {
         controleRef.current = null
         setConsultando(false)
       }
@@ -198,7 +238,7 @@ export default function AcompanharSolicitacaoPage() {
   const apresentacao = resultado ? APRESENTACAO[resultado.estado] : null
   const atualizadoEm = formatarDataHora(resultado?.atualizadoEm ?? null)
   const expiraEm = formatarDataHora(resultado?.expiraEm ?? null)
-  const botaoDesativado = consultando || esperaSegundos > 0 || !online
+  const botaoDesativado = consultando || gravando || esperaSegundos > 0 || !online
 
   return (
     <>
@@ -307,7 +347,7 @@ export default function AcompanharSolicitacaoPage() {
               {expiraEm && <p className="mt-1 text-xs text-slate-500">Consulta disponível até {expiraEm}</p>}
 
               <div className="mt-5 flex flex-col gap-2 sm:flex-row">
-                <Button variant="outline" onClick={() => void consultar()} disabled={botaoDesativado}>
+                <Button ref={atualizarRef} variant="outline" onClick={() => void consultar()} disabled={botaoDesativado}>
                   Atualizar
                 </Button>
                 <Button variant="ghost" onClick={novaConsulta}>
@@ -321,15 +361,26 @@ export default function AcompanharSolicitacaoPage() {
         {/* Fora da região viva: o formulário não deve fazer o leitor repetir o resultado a cada mudança. */}
         {correcaoAtiva && resultado?.acoes && (
           <AcoesSolicitacaoExterna
-            key={resultado.protocolo}
+            key={contexto}
             consulta={{ ...resultado, acoes: resultado.acoes }}
             protocolo={protocolo.trim()}
             credencial={segredo}
-            onAtualizada={setResultado}
-            onRecarregar={() => void consultar({ manterResultado: true })}
+            online={online}
+            bloqueada={consultando || precisaRevalidar || esperaSegundos > 0}
+            onOcupar={ocuparMutacao}
+            onLiberar={liberarMutacao}
+            onAtualizada={(consulta) => {
+              if (numeroAtualRef.current === contexto && mutacaoRef.current &&
+                  mesmoProtocolo(protocolo, consulta.protocolo)) setResultado(consulta)
+            }}
+            onRecarregar={consultar}
+            onRestaurarFoco={() => {
+              const atualizar = atualizarRef.current
+              if (atualizar && !atualizar.disabled) atualizar.focus()
+              else document.getElementById(idProtocolo)?.focus()
+            }}
             onCredencialRecusada={() => {
-              invalidarConsulta()
-              setFalha({ tipo: 'credencial', mensagem: MENSAGEM_CREDENCIAL })
+              if (numeroAtualRef.current === contexto) credencialRecusada()
             }}
           />
         )}

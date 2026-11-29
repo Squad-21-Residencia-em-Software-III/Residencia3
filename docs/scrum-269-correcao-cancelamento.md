@@ -72,3 +72,9 @@ A 268 ainda não começou. Este é o contrato que o front usa; se mudar, o ajust
 1. **Rotas da SCRUM-268**, que já devem chegar com a autorização real no servidor. Esconder botão não basta.
 2. **Endereço pelo mapa** (SCRUM-277, opcional): hoje o endereço é digitado.
 3. **Homologação com HTTP real:** conflito, queda de rede depois de gravar e credencial expirada.
+
+## Salvaguardas do frontend
+
+A tela bloqueia consulta concorrente durante a escrita e aguarda a revalidação após conflito. Em caso de resultado incerto, a repetição manual usa o payload, a versão e a chave originais em memória. A atualização manual pode recuperar a leitura quando a revalidação falha. Trocar o protocolo ou a credencial descarta a tentativa e invalida respostas tardias.
+
+Campos em branco são omitidos. A semântica de remoção explícita e a transição persistida entre imóvel numerado e sem número precisam ser confirmadas pela SCRUM-268. A resposta de escrita precisa identificar o mesmo protocolo e trazer ações completas, versão avançada e, para cancelamento, o pedido registrado. A flag permanece desligada até validar as rotas, a política de replay e a projeção pública por HTTP real.

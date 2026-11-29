@@ -55,7 +55,7 @@ describe('correcaoExternaApi', () => {
     vi.stubGlobal('fetch', fetchMock)
     const r = await correcaoExternaApi.corrigir(
       { protocolo: BASE.protocolo, credencial: 'segredo', versao: 3, chaveIdempotencia: 'chave-1' },
-      { local_ocorrencia: ' Rua Nova, 10 ' },
+      { local_ocorrencia: ' Rua Nova, 10 ', protocolo: 'OUTRO', credencial: 'OUTRA', versao: 99, estado: 'CANCELADA' } as never,
     )
     const [url, opcoes] = fetchMock.mock.calls[0]!
     expect(String(url)).toMatch(/\/solicitacoes-svo\/externas\/correcao$/)
@@ -64,12 +64,13 @@ describe('correcaoExternaApi', () => {
     expect(opcoes.headers['Idempotency-Key']).toBe('chave-1')
     expect(opcoes.headers.Authorization).toBeUndefined()
     expect(opcoes.credentials).toBe('omit')
+    expect(opcoes.cache).toBe('no-store')
     expect(r.acoes?.versao).toBe(4)
   })
 
   it('pedido de cancelamento vai para a rota própria com o motivo', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
-      respostaJson({ ...BASE, ...ACOES, pedido_cancelamento: { estado: 'PENDENTE', solicitado_em: null, resposta_publica: null } }),
+      respostaJson({ ...BASE, ...ACOES, versao: 4, pode_pedir_cancelamento: false, pedido_cancelamento: { estado: 'PENDENTE', solicitado_em: null, resposta_publica: null } }),
     )
     vi.stubGlobal('fetch', fetchMock)
     const r = await correcaoExternaApi.pedirCancelamento(
