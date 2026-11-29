@@ -6,13 +6,15 @@ import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { ApiError } from '../../services/api/http';
 import { equipesSvoApi } from '../../services/api/equipesSvoApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
+import { roteiroSvoApi } from '../../services/api/roteiroSvoApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista } from '../../types/motorista';
 import type { Veiculo } from '../../types/veiculo';
-import { CODIGO_CONFIRMAR_INTERVALO, type ConflitoIntervaloSvo } from '../../types/viagem';
+import { CODIGO_CONFIRMAR_INTERVALO, type ConflitoIntervaloSvo, type Viagem } from '../../types/viagem';
 import { ModalAgendarColetaSvo } from './ModalAgendarColetaSvo';
 
 vi.mock('../../services/api/equipesSvoApi', () => ({ equipesSvoApi: { listarDisponiveis: vi.fn(), integrantesEquipe: vi.fn(), disponibilidadeIntegrantes: vi.fn(), designacoes: vi.fn() } }));
+vi.mock('../../services/api/roteiroSvoApi', () => ({ roteiroSvoApi: { sede: vi.fn(), porOrdem: vi.fn() } }));
 vi.mock('../../services/api/viagensApi', () => ({ viagensApi: { agendarColetaSvo: vi.fn(), reprogramarColetaSvo: vi.fn() } }));
 vi.mock('../../services/api/veiculosApi', () => ({
   veiculosApi: { listarOcupacaoSvo: vi.fn() },
@@ -36,12 +38,13 @@ const ordem = {
 
 const api = vi.mocked(viagensApi);
 
-function abrir(onAtualizarRecursos = vi.fn().mockResolvedValue(undefined)) {
+function abrir(onAtualizarRecursos = vi.fn().mockResolvedValue(undefined), viagensSvo: Viagem[] = []) {
   const onAgendada = vi.fn();
   const onClose = vi.fn();
   render(
     <ModalAgendarColetaSvo
       ordem={ordem}
+      viagensSvo={viagensSvo}
       veiculos={veiculos}
       motoristas={motoristas}
       onClose={onClose}
@@ -71,6 +74,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
 
   afterEach(() => {
     RECURSOS_BACKEND.agendamentoTemporalSvo = false;
+    RECURSOS_BACKEND.mapasSvo = false;
   });
 
   it('só oferece veículo e motorista SVO', () => {
@@ -360,4 +364,36 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
       expect(onAgendada).not.toHaveBeenCalled();
     });
   });
+  it('agenda uma ordem adicional no roteiro existente, preservando versão, sequência e destinos', async () => {
+    RECURSOS_BACKEND.agendamentoTemporalSvo = true;
+    RECURSOS_BACKEND.mapasSvo = true;
+    vi.mocked(roteiroSvoApi.sede).mockResolvedValue({ endereco: 'Sede', coordenadas: null });
+    vi.mocked(roteiroSvoApi.porOrdem).mockResolvedValue({
+      deslocamentoId: 7, status: 'PLANEJADO', versao: 2, versaoSaida: null, distanciaMetros: null,
+      metodo: 'INDISPONIVEL', geometria: null,
+      roteiro: {
+        origem: { endereco: 'Sede', coordenadas: null }, destinoFinal: { endereco: 'Pátio', coordenadas: null },
+        etapas: [
+          { id: 4, chave: 'coleta-22', ordemId: 22, tipo: 'COLETA', endereco: 'Ocorrência A', coordenadas: null, realizadaEm: null },
+          { id: 5, chave: 'entrega-22', ordemId: 22, tipo: 'ENTREGA', endereco: 'Destino A', coordenadas: null, realizadaEm: null },
+        ],
+      },
+    });
+    api.agendarColetaSvo.mockResolvedValue({} as never);
+    abrir(undefined, [{ id: 22, tipo_operacao: 'SVO', status: 'AGENDADA', veiculo_id: 2, motorista_id: 5 } as Viagem]);
+    fireEvent.change(screen.getByLabelText(/Início previsto/), { target: { value: daquiA(2) } });
+    fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(3) } });
+    await userEvent.selectOptions(screen.getByLabelText('Ordem de um deslocamento existente'), '22');
+    await userEvent.click(await screen.findByRole('button', { name: 'Carregar roteiro v2' }));
+    fireEvent.change(screen.getByLabelText(/4. Entrega da ordem #40/, { selector: 'input' }), { target: { value: 'Destino B' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Subir coleta da ordem #40' }));
+    fireEvent.change(screen.getByLabelText('Justificativa do roteiro'), { target: { value: 'Inclusão da ordem 40' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
+    await waitFor(() => expect(api.agendarColetaSvo).toHaveBeenCalledOnce());
+    const agendamento = api.agendarColetaSvo.mock.calls[0]![0].roteiro_svo!;
+    expect(agendamento).toMatchObject({ deslocamentoId: 7, versao: 2, justificativa: 'Inclusão da ordem 40' });
+    expect(agendamento.roteiro.etapas.map(({ endereco }) => endereco)).toEqual(['Ocorrência A', ordem.local_ocorrencia, 'Destino A', 'Destino B']);
+    expect(agendamento.roteiro.etapas[2]?.id).toBe(5);
+  });
+
 });

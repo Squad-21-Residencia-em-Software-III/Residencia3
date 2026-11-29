@@ -1,31 +1,14 @@
-# SCRUM-284: mapas e roteiro compartilhado nas telas SVO (front)
+# SCRUM-284 · Roteiro compartilhado SVO
 
-## O que existe
+A gestão pode planejar um novo roteiro no agendamento ou vincular a ordem a um deslocamento existente com o mesmo veículo e motorista. A API confirma a alocação e o roteiro na mesma operação. A sede é consultada no backend e usada como referência para saída, encerramento e entregas sem destino específico. Quando a sede não tem endereço cadastrado, o preenchimento é manual.
 
-- **Nova solicitação SVO** (`ModalNovaSolicitacaoSvo.tsx`): com a chave `mapasSvo` ligada, os locais de origem e de destino usam o `SeletorLocalMapa` (operação SVO).
-  - O envio continua o de hoje: `local_ocorrencia` e o destino dentro de `dados_solicitante`.
-  - O trecho `Destino:` só sai do texto quando a SCRUM-283 receber o destino estruturado e as coordenadas.
-  - Chave desligada: os campos de texto de sempre.
-- **Regras do roteiro** (`utils/roteiroSvo.ts`):
-  - cada ordem tem uma coleta (local da ocorrência) e uma entrega (destino próprio, que pode ser diferente entre ordens);
-  - o gestor define a sequência à mão, mas a entrega nunca vem antes da coleta da mesma ordem;
-  - etapa já realizada não muda de lugar;
-  - saída, destino final e entregas sem destino específico usam a referência da sede quando disponível. As localizações podem ser editadas independentemente.
-- **Editor** (`components/roteiro/EditorRoteiroSvo.tsx`): componente controlado com:
-  - saída e destino final;
-  - etapas numeradas com Subir e Descer, que ficam desabilitados quando a troca quebraria a regra;
-  - aviso em região viva a cada mudança e foco mantido;
-  - prévia da distância.
-  - O editor não marca coleta nem entrega pelo GPS.
-- **Prévia da rota** (`hooks/usePreviaRota.ts`): espera 600 ms depois da última mudança e cancela a consulta anterior.
-  - Falta coordenada: não calcula.
-  - Serviço de rotas fora: mostra a distância aproximada.
-  - Erro: deixa continuar.
-  - ADM e SVO usam o mesmo hook. Cada prévia pertence à revisão e à sequência dos pontos, com validação e cancelamento de consultas obsoletas.
+O editor envia a sequência definida pela gestão, com coleta antes da entrega de cada ordem, destinos independentes, coordenadas opcionais, justificativa e versão de origem. Etapas realizadas e a origem registrada na saída ficam bloqueadas. Nos detalhes, a gestão consulta versões persistidas e decide pedidos de correção. Em caso de 409, a interface preserva a edição e consulta a versão publicada antes de permitir outra tentativa.
 
-## O que falta (depende do back)
+O motorista consulta o roteiro, solicita correção com motivo e registra a entrega de cada ordem. Depois da última entrega, registra separadamente o encerramento físico, com o destino final ou retorno à origem, odômetro e eventual evidência vinculada à última ordem entregue. Integrantes consultam as etapas devolvidas pela API para sua designação individual.
 
-1. **Consultar e salvar o roteiro** no agendamento depende da API HTTP autorizada e versionada da SCRUM-283. O SHA `3f630b5` de #259 contém migration, schemas e validações de serviço.
-2. **Integrante SVO:** ver só os locais da própria designação. O back tem que enviar só isso; esconder na tela não basta (regra da 284).
-3. **Motorista pede correção do roteiro:** depende da rota da 283.
-4. **Visualização operacional:** o editor usa o `VisualizadorRotaMapa` do #249. A exibição nas outras telas depende dos DTOs autorizados da SCRUM-283.
+O mapa reutiliza o `VisualizadorRotaMapa`. As distâncias do roteiro são estimativas. O fluxo funciona com os endereços digitados manualmente e confirma as etapas por ações explícitas. Com a flag de mapas desligada, agendamentos novos usam o fluxo legado e deslocamentos já roteirizados continuam acessíveis para encerramento.
+
+## Dependências
+
+- A publicação, o histórico, os pedidos de correção, a leitura por designação e o encerramento físico dependem da SCRUM-283 (#259). A validação usa uma composição local com o backend desse PR.
+- `POST /api/solicitacoes-svo` aceita o endereço da ocorrência em texto e mantém o destino em `dados_solicitante`. O backend ainda precisa autorizar e expor campos para persistência estruturada na própria solicitação. As coordenadas selecionadas nesse formulário ficam disponíveis durante o preenchimento. Coordenadas e destinos registrados no agendamento ou em uma revisão são persistidos no roteiro.

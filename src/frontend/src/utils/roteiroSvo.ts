@@ -1,10 +1,10 @@
 import { coordenadaMapaValida } from './geometriaRota';
-import type { CoordenadaMapa } from '../types/mapa';
+import type { CoordenadaMapa, PontoRotaMapa } from '../types/mapa';
 
 // Roteiro de um deslocamento SVO compartilhado (SCRUM-284). Cada ordem tem a coleta (local da ocorrência)
 // e a entrega (destino próprio, que pode ser diferente entre ordens). O gestor define a sequência à mão,
 // com uma regra fixa: a entrega de uma ordem só pode vir depois da coleta dela. Origem e destino final
-// começam na sede do SVO e podem ser trocados. O formato de envio depende da SCRUM-283.
+// começam na sede do SVO quando o backend disponibiliza o endereço institucional.
 
 export type TipoEtapaSvo = 'COLETA' | 'ENTREGA';
 
@@ -26,6 +26,7 @@ export interface RoteiroSvo {
   origem: LocalSvo;
   etapas: EtapaSvo[];
   destinoFinal: LocalSvo;
+  retornarOrigem?: boolean;
 }
 
 export interface OrdemParaRoteiro {
@@ -110,6 +111,9 @@ export function validarRoteiroSvo(roteiro: RoteiroSvo, ordensEsperadas?: Readonl
   roteiro.etapas.forEach((e) => conferir(e, e.chave, `da ${rotuloEtapa(e).toLowerCase()}`));
   conferir(roteiro.destinoFinal, 'destinoFinal', 'do destino final');
 
+  if (roteiro.etapas.length > 47) {
+    problemas.push({ campo: 'etapas', mensagem: 'O roteiro aceita até 47 etapas.' });
+  }
   const contagem = new Map<string, number>();
   roteiro.etapas.forEach((e) => contagem.set(chaveEtapa(e.tipo, e.ordemId), (contagem.get(chaveEtapa(e.tipo, e.ordemId)) ?? 0) + 1));
   const ordens = new Set(roteiro.etapas.map((e) => e.ordemId));
@@ -145,4 +149,29 @@ export function validarRoteiroSvo(roteiro: RoteiroSvo, ordensEsperadas?: Readonl
 /** Pontos na ordem do percurso, com `null` onde falta coordenada. */
 export function pontosDoRoteiroSvo(roteiro: RoteiroSvo): (CoordenadaMapa | null)[] {
   return [roteiro.origem, ...roteiro.etapas, roteiro.destinoFinal].map((l) => l.coordenadas ?? null);
+}
+
+/** Campos editáveis aceitos pelo contrato estrito do backend. A sequência vem do array. */
+export function serializarRoteiroSvo(roteiro: RoteiroSvo): RoteiroSvo {
+  const local = ({ endereco, coordenadas }: LocalSvo): LocalSvo => ({ endereco: endereco.trim(), coordenadas });
+  return {
+    origem: local(roteiro.origem),
+    destinoFinal: local(roteiro.destinoFinal),
+    retornarOrigem: roteiro.retornarOrigem ?? false,
+    etapas: roteiro.etapas.map(({ id, chave, tipo, ordemId, ...ponto }) => ({
+      ...local(ponto), id, chave, tipo, ordemId,
+    })),
+  };
+}
+
+export function pontosVisuaisRoteiroSvo(roteiro: RoteiroSvo): PontoRotaMapa[] {
+  return [
+    { tipo: 'ORIGEM', rotulo: 'Saída', ...roteiro.origem },
+    ...roteiro.etapas.map((etapa, i) => ({
+      id: etapa.chave, tipo: 'PARADA' as const, ordem: i + 1, rotulo: rotuloEtapa(etapa),
+      endereco: etapa.endereco, coordenadas: etapa.coordenadas,
+    })),
+    { tipo: 'DESTINO', rotulo: 'Destino final', ...roteiro.destinoFinal },
+    ...(roteiro.retornarOrigem ? [{ tipo: 'RETORNO' as const, rotulo: 'Retorno à origem', ...roteiro.origem }] : []),
+  ];
 }

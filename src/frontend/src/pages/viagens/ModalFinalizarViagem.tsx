@@ -1,3 +1,4 @@
+import { useRoteiroSvoPorOrdem } from '../../hooks/useRoteiroSvoPorOrdem';
 import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Check } from 'lucide-react';
@@ -16,21 +17,40 @@ interface ModalFinalizarViagemProps {
   onSalvar: (kmFinal: number, evidenciaId?: string) => Promise<void>;
   /** Motorista no celular: folha inferior, dados essenciais e botões maiores. */
   compacto?: boolean;
+  deslocamentoId?: number;
+  kmMinimo?: number;
+  onEntregue?: () => void;
 }
 
-export function ModalFinalizarViagem({ viagem, onClose, onSalvar, compacto = false }: ModalFinalizarViagemProps) {
+export function ModalFinalizarViagem(props: ModalFinalizarViagemProps) {
+  const { viagem, deslocamentoId, onClose, compacto } = props;
+  const consulta = useRoteiroSvoPorOrdem(viagem.tipo_operacao === 'SVO' && !deslocamentoId ? viagem.id : undefined);
+  if (consulta.carregando || consulta.erro) {
+    return <Modal title="Concluir coleta SVO" onClose={onClose} gerenciarFoco folhaInferior={compacto}>
+      {consulta.erro ? <Alert tone="danger">
+        {consulta.erro}{' '}<Button type="button" variant="outline" onClick={consulta.recarregar}>Tentar novamente</Button>
+      </Alert> : <p role="status">Consultando o deslocamento da ordem…</p>}
+    </Modal>;
+  }
+  return <FormularioFinalizarViagem {...props} somenteOrdem={Boolean(consulta.dados)} />;
+}
+
+function FormularioFinalizarViagem({
+  viagem, onClose, onSalvar, compacto = false, somenteOrdem, deslocamentoId, kmMinimo, onEntregue,
+}: ModalFinalizarViagemProps & { somenteOrdem: boolean }) {
   const kmInicial = viagem.km_inicial ?? 0;
+  const minimo = kmMinimo ?? kmInicial;
 
   const [kmFinal, setKmFinal] = useState<string>('');
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
   const envioEmCurso = useRef(false);
-  const foto = useFotoOdometro(viagem, 'CHEGADA');
+  const foto = useFotoOdometro(viagem, 'CHEGADA', !somenteOrdem);
 
   const kmFinalNum = Number(kmFinal);
   const kmRodados = kmFinal && Number.isInteger(kmFinalNum)
-    && kmFinalNum >= kmInicial && kmFinalNum <= KM_ODOMETRO_MAXIMO
+    && kmFinalNum >= minimo && kmFinalNum <= KM_ODOMETRO_MAXIMO
     ? kmFinalNum - kmInicial
     : null;
 
@@ -45,9 +65,11 @@ export function ModalFinalizarViagem({ viagem, onClose, onSalvar, compacto = fal
       return;
     }
 
-    if (kmFinalNum < kmInicial) {
+    if (kmFinalNum < minimo) {
       setErro(
-        `O odômetro final (${kmFinalNum} km) não pode ser menor que o odômetro inicial (${kmInicial} km).`,
+        kmMinimo === undefined
+          ? `O odômetro final (${kmFinalNum} km) não pode ser menor que o odômetro inicial (${kmInicial} km).`
+          : `O odômetro final deve ser de pelo menos ${minimo} km, registrado na última entrega.`,
       );
       return;
     }
@@ -67,6 +89,7 @@ export function ModalFinalizarViagem({ viagem, onClose, onSalvar, compacto = fal
       if (evidenciaId) await onSalvar(kmFinalNum, evidenciaId);
       else await onSalvar(kmFinalNum);
       onClose();
+      if (somenteOrdem) onEntregue?.();
     } catch (error) {
       foto.tratarErroTransicao(error);
       setErro(mensagemFalhaTransicao(error, 'chegada'));
@@ -78,7 +101,8 @@ export function ModalFinalizarViagem({ viagem, onClose, onSalvar, compacto = fal
 
   return (
     <Modal
-      title={`Registrar Retorno da Viagem #${viagem.id}`}
+      title={deslocamentoId ? `Encerrar deslocamento SVO #${deslocamentoId}`
+        : somenteOrdem ? `Concluir ordem SVO #${viagem.id}` : `Registrar Retorno da Viagem #${viagem.id}`}
       onClose={onClose}
       gerenciarFoco
       ajustarAoTeclado
@@ -114,27 +138,29 @@ export function ModalFinalizarViagem({ viagem, onClose, onSalvar, compacto = fal
         </div>
 
         <Input
-          label="Odômetro Final (Km de Retorno) *"
+          label={somenteOrdem ? "Odômetro na entrega *" : "Odômetro Final (Km de Retorno) *"}
           type="number"
           inputMode="numeric"
           className={cn('min-h-11 text-base md:text-sm', compacto && 'min-h-13 text-xl font-bold md:text-xl')}
-          placeholder={`Maior que ${kmInicial}`}
+          placeholder={deslocamentoId ? `Pelo menos ${minimo}` : `Maior que ${kmInicial}`}
           value={kmFinal}
           readOnly={salvando}
           onChange={(e: ChangeEvent<HTMLInputElement>) => setKmFinal(e.target.value)}
-          min={kmInicial}
+          min={minimo}
           max={KM_ODOMETRO_MAXIMO}
           required
         />
 
-        {kmRodados !== null && (
+        {!somenteOrdem && !deslocamentoId && kmRodados !== null && (
           <div className="-mt-2 mb-4 flex items-center gap-1.5 rounded-md bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-700">
             <Check size={13} aria-hidden="true" /> Distância percorrida apurada:{' '}
             {kmRodados.toLocaleString('pt-BR')} km
           </div>
         )}
 
-        <SituacaoFotoOdometro fase="CHEGADA" foto={foto} disabled={salvando} />
+        {somenteOrdem
+          ? <p className="mb-3 text-sm text-text-muted">O retorno e a eventual foto do odômetro serão registrados no encerramento físico.</p>
+          : <SituacaoFotoOdometro fase="CHEGADA" foto={foto} disabled={salvando} />}
 
         {foto.enviando && (
           <p role="status" className="mb-3 text-xs font-semibold text-primary">
@@ -164,7 +190,7 @@ export function ModalFinalizarViagem({ viagem, onClose, onSalvar, compacto = fal
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >
-            {salvando ? (foto.enviando ? 'Enviando foto...' : 'Concluindo...') : falhaAoSalvar ? 'Tentar novamente' : compacto ? 'Confirmar chegada' : 'Confirmar Chegada e Concluir'}
+            {salvando ? (foto.enviando ? 'Enviando foto...' : 'Concluindo...') : falhaAoSalvar ? 'Tentar novamente' : somenteOrdem ? 'Confirmar entrega' : deslocamentoId ? 'Confirmar encerramento físico' : compacto ? 'Confirmar chegada' : 'Confirmar Chegada e Concluir'}
           </Button>
         </div>
       </form>

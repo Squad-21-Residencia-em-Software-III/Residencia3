@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { Button } from '../ui/Button';
+import { Checkbox } from '../ui';
 import { SeletorLocalMapa } from '../mapas/SeletorLocalMapa';
 import { VisualizadorRotaMapa } from '../mapas/VisualizadorRotaMapa';
 import { textoPreviaRota, usePreviaRota } from '../../hooks/usePreviaRota';
@@ -8,6 +9,7 @@ import type { CoordenadaMapa } from '../../types/mapa';
 import {
   moverEtapa,
   pontosDoRoteiroSvo,
+  pontosVisuaisRoteiroSvo,
   rotuloEtapa,
   type EtapaSvo,
   type ProblemaRoteiroSvo,
@@ -25,6 +27,7 @@ export interface EditorRoteiroSvoProps {
   etapasRealizadas?: ReadonlySet<number>;
   problemas?: ProblemaRoteiroSvo[];
   desabilitado?: boolean;
+  origemBloqueada?: boolean;
 }
 
 export function EditorRoteiroSvo({
@@ -34,6 +37,7 @@ export function EditorRoteiroSvo({
   etapasRealizadas = SEM_ETAPAS_REALIZADAS,
   problemas = [],
   desabilitado = false,
+  origemBloqueada = false,
 }: EditorRoteiroSvoProps) {
   const idBase = useId();
   const [aviso, setAviso] = useState('');
@@ -42,7 +46,7 @@ export function EditorRoteiroSvo({
   const tituloEtapas = useRef<HTMLHeadingElement>(null);
   const vigente = useRef({ roteiro, onChange, etapasRealizadas, desabilitado });
   const contexto = useRef<symbol | null>(null);
-  const intencao = useMemo(() => Symbol(), [chaveRegistro, desabilitado]);
+  const intencao = useMemo(() => Symbol(), [chaveRegistro, desabilitado, origemBloqueada]);
   useLayoutEffect(() => {
     vigente.current = { roteiro, onChange, etapasRealizadas, desabilitado };
   }, [roteiro, onChange, etapasRealizadas, desabilitado]);
@@ -54,6 +58,7 @@ export function EditorRoteiroSvo({
 
   const previa = usePreviaRota(pontosDoRoteiroSvo(roteiro), {
     operacao: 'SVO',
+    retornarOrigem: roteiro.retornarOrigem,
     identidade: JSON.stringify([chaveRegistro, roteiro]),
   });
 
@@ -80,7 +85,7 @@ export function EditorRoteiroSvo({
 
   const alterarPonta = (campo: 'origem' | 'destinoFinal', endereco: string, coordenadas: CoordenadaMapa | null) => {
     const atual = vigente.current;
-    if (contexto.current !== intencao || atual.desabilitado || atual.roteiro[campo] !== roteiro[campo]) return;
+    if (contexto.current !== intencao || atual.desabilitado || (campo === 'origem' && origemBloqueada) || atual.roteiro[campo] !== roteiro[campo]) return;
     publicar({ ...atual.roteiro, [campo]: { endereco, coordenadas } });
   };
 
@@ -126,7 +131,8 @@ export function EditorRoteiroSvo({
         operacao="SVO"
         exibicaoMapa="expansivel"
         obrigatorio
-        desabilitado={desabilitado}
+        maxLength={255}
+        desabilitado={desabilitado || origemBloqueada}
         erro={erroDe('origem')}
       />
 
@@ -150,6 +156,7 @@ export function EditorRoteiroSvo({
                   onChange={(v, c) => alterarEtapa(etapa, v, c)}
                   operacao="SVO"
                   exibicaoMapa="expansivel"
+                  maxLength={255}
                   obrigatorio
                   desabilitado={desabilitado || fixa}
                   erro={erroDe(etapa.chave)}
@@ -201,8 +208,15 @@ export function EditorRoteiroSvo({
         exibicaoMapa="expansivel"
         obrigatorio
         desabilitado={desabilitado}
+        maxLength={255}
         erro={erroDe('destinoFinal')}
       />
+
+      <Checkbox
+        disabled={desabilitado}
+        checked={roteiro.retornarOrigem ?? false}
+        onChange={(e) => publicar({ ...vigente.current.roteiro, retornarOrigem: e.currentTarget.checked })}
+      >Retornar à origem após o destino final</Checkbox>
 
       <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm text-text" data-testid="previa-roteiro-svo" role="status" aria-atomic="true">
         {textoPreviaRota(previa)}
@@ -211,13 +225,7 @@ export function EditorRoteiroSvo({
       {previa.tipo !== 'mapas-desativados' && (
         <VisualizadorRotaMapa
           exibicaoMapa="expansivel"
-          pontos={[
-            { tipo: 'ORIGEM', rotulo: 'Saída', ...roteiro.origem },
-            ...roteiro.etapas.map(({ chave, endereco, coordenadas, ...etapa }, i) => ({
-              id: chave, tipo: 'PARADA' as const, ordem: i + 1, rotulo: rotuloEtapa(etapa), endereco, coordenadas,
-            })),
-            { tipo: 'DESTINO', rotulo: 'Destino final', ...roteiro.destinoFinal },
-          ]}
+          pontos={pontosVisuaisRoteiroSvo(roteiro)}
           rotaPlanejada={previa.tipo === 'pronto' ? previa.rota : null}
         />
       )}

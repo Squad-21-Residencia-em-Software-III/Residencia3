@@ -1007,6 +1007,7 @@ function PainelViagens({ operacao, somenteProprias, filtros, atualizarFiltros }:
       {dadosAgendarColeta && (
         <ModalAgendarColetaSvo
           ordem={dadosAgendarColeta.ordem}
+          viagensSvo={viagens}
           viagemReprogramar={viagemReprogramar ?? undefined}
           veiculos={dadosAgendarColeta.veiculos}
           motoristas={dadosAgendarColeta.motoristas}
@@ -1022,6 +1023,7 @@ function PainelViagens({ operacao, somenteProprias, filtros, atualizarFiltros }:
       {/* Drawer de Detalhes da Viagem */}
       <DrawerDetalhesViagem
         viagem={viagemDetalhes}
+        acessoRoteiroSvo={podeAlocarSvo ? { perfil: 'gestao', viagens } : undefined}
         somentePropria={somenteProprias}
         onClose={() => setChaveDetalhes(null)}
         onRegistrarChegada={podeRegistrarChegada ? handleRegistrarChegada : undefined}

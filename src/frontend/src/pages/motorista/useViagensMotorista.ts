@@ -126,6 +126,7 @@ export function useViagensMotorista() {
     // Na frota administrativa o motorista faz uma viagem por vez; no SVO, as ordens seguem juntas
     saidaBloqueada: !isSvo && grupos.agora.length > 0,
     grupos,
+    viagens,
     carregando,
     erroCarga,
     recarregar,

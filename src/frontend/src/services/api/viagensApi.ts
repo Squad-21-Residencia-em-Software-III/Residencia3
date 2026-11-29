@@ -156,6 +156,11 @@ export const viagensApi = {
       body: { tipo_operacao, km_final, ...comEvidencia(evidenciaId) },
     }),
 
+  finalizarDeslocamentoSvo: (id: number, km_final: number, evidenciaId?: string) =>
+    request<{ deslocamentoId: number; status: 'CONCLUIDO' }>('PATCH', `/viagens/deslocamentos-svo/${id}/finalizar`, {
+      body: { km_final, ...comEvidencia(evidenciaId) },
+    }),
+
   cancelar: ({ id, tipo_operacao }: ReferenciaViagem) =>
     request<Viagem>('PATCH', `/viagens/${id}/cancelar`, { body: { tipo_operacao } }),
 }

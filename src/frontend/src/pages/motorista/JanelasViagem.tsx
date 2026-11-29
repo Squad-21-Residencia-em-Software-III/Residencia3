@@ -18,6 +18,9 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
       <DrawerDetalhesViagem
         compacto
         viagem={detalhes}
+        acessoRoteiroSvo={painel.isSvo ? {
+          perfil: 'motorista', viagens: painel.viagens, podeEncerrar: podeExecutar, onEncerrado: painel.recarregar,
+        } : undefined}
         onClose={painel.fecharDetalhes}
         onIniciar={podeExecutar && !painel.saidaBloqueada ? aposFechar(painel.setIniciando) : undefined}
         onFinalizar={podeExecutar ? aposFechar(painel.setFinalizando) : undefined}
@@ -46,6 +49,7 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
           viagem={finalizando}
           onClose={() => painel.setFinalizando(null)}
           onSalvar={painel.salvarFim}
+          onEntregue={() => painel.abrirDetalhes(finalizando)}
         />
       )}
       <AvisoFlutuante aviso={painel.aviso} onFechar={painel.fecharAviso} />

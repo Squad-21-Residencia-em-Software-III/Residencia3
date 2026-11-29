@@ -1,3 +1,5 @@
+import type { AgendamentoRoteiroSvo } from '../services/api/roteiroSvoApi';
+
 /**
  * Espelha a tabela `viagens_frota` e `ordens_svo` do banco
  * (migration 20261014000001_create_initial_schema.js).
@@ -87,6 +89,7 @@ export interface OrdemPendenteSvo {
  * (SCRUM-182); antes disso o servidor os ignoraria.
  */
 export interface AgendamentoColetaSvoInput {
+  roteiro_svo?: AgendamentoRoteiroSvo;
   equipe_id?: number;
   integrantes_ids?: number[];
   capacidade_utilizada?: number;
