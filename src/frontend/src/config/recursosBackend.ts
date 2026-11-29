@@ -30,6 +30,13 @@ export const RECURSOS_BACKEND = {
    * SCRUM-178: `PATCH /solicitacoes-svo/:id/recusar` com `{ motivo_recusa }` e status RECUSADA.
    * Serviço: `solicitacoesSvoApi.recusar`.
    */
+  /**
+   * SCRUM-269: correção de contato e local e pedido de cancelamento no portal público. Depende das rotas
+   * da SCRUM-268 (contrato proposto em docs/scrum-269-correcao-cancelamento.md) e do acompanhamento externo.
+   * Desligado, a tela de acompanhamento continua só consultando. Serviço: `correcaoExternaApi`.
+   */
+  correcaoExternaSvo: recursosOperacionais.acompanhamentoExterno &&
+    flagAtiva(env.VITE_CORRECAO_EXTERNA_SVO_ATIVA, env.VITE_FASE3_CORRECAO_EXTERNA),
   recusaSvo: true,
 
   /**

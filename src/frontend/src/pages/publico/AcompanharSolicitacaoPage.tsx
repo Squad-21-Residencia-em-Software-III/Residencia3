@@ -6,7 +6,10 @@ import type { BadgeTone } from '../../components/ui'
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { ApiError, CODIGO_CANCELADO } from '../../services/api/http'
 import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi'
-import type { ConsultaPublica, EstadoPublico } from '../../services/api/solicitacaoExternaApi'
+import type { EstadoPublico } from '../../services/api/solicitacaoExternaApi'
+import { correcaoExternaApi, type ConsultaComAcoes } from '../../services/api/correcaoExternaApi'
+import { recursoAtivo } from '../../config/recursosBackend'
+import { AcoesSolicitacaoExterna } from './AcoesSolicitacaoExterna'
 
 /**
  * Acompanhamento público por protocolo + segredo (credencial do backend) (SCRUM-250 / SCRUM-267), sem login.
@@ -79,7 +82,9 @@ export default function AcompanharSolicitacaoPage() {
   const [segredo, setSegredo] = useState('')
   const [mostrarSegredo, setMostrarSegredo] = useState(false)
   const [consultando, setConsultando] = useState(false)
-  const [resultado, setResultado] = useState<ConsultaPublica | null>(null)
+  const [resultado, setResultado] = useState<ConsultaComAcoes | null>(null)
+  // SCRUM-269: correção e pedido de cancelamento, só com as rotas da SCRUM-268 publicadas.
+  const correcaoAtiva = recursoAtivo('correcaoExternaSvo')
   const [falha, setFalha] = useState<Falha | null>(null)
   const [esperaSegundos, setEsperaSegundos] = useState(0)
   const faltaProtocolo = falha?.tipo === 'preenchimento' && !protocolo.trim()
@@ -142,7 +147,8 @@ export default function AcompanharSolicitacaoPage() {
     setEsperaSegundos(0)
   }
 
-  async function consultar() {
+  /** `manterResultado`: recarga depois de conflito, sem tirar da tela o que a pessoa estava fazendo. */
+  async function consultar({ manterResultado = false }: { manterResultado?: boolean } = {}) {
     if (controleRef.current || esperaSegundos > 0 || !online) return // protege duplo clique
     const protocoloLimpo = protocolo.trim()
     if (!protocoloLimpo || !segredo) {
@@ -161,15 +167,17 @@ export default function AcompanharSolicitacaoPage() {
       setFalha({ tipo: 'indisponivel', mensagem: 'A consulta demorou demais. Tente novamente.' })
     }, PRAZO_CONSULTA_MS)
     setFalha(null)
-    setResultado(null)
+    if (!manterResultado) setResultado(null)
 
     try {
-      const consulta = await solicitacaoExternaApi.consultar(protocoloLimpo, segredo, controle.signal)
+      const api = correcaoAtiva ? correcaoExternaApi : solicitacaoExternaApi
+      const consulta = await api.consultar(protocoloLimpo, segredo, controle.signal)
       if (numeroAtualRef.current !== numero) return
       setResultado(consulta)
     } catch (erro) {
       if (numeroAtualRef.current !== numero) return
       if (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO) return
+      setResultado(null)
       const classificada = classificarFalha(erro)
       setFalha(classificada)
       if (classificada.tipo === 'limite') setEsperaSegundos(classificada.esperaSegundos ?? ESPERA_PADRAO_SEGUNDOS)
@@ -309,6 +317,22 @@ export default function AcompanharSolicitacaoPage() {
             </Card>
           )}
         </div>
+
+        {/* Fora da região viva: o formulário não deve fazer o leitor repetir o resultado a cada mudança. */}
+        {correcaoAtiva && resultado?.acoes && (
+          <AcoesSolicitacaoExterna
+            key={resultado.protocolo}
+            consulta={{ ...resultado, acoes: resultado.acoes }}
+            protocolo={protocolo.trim()}
+            credencial={segredo}
+            onAtualizada={setResultado}
+            onRecarregar={() => void consultar({ manterResultado: true })}
+            onCredencialRecusada={() => {
+              invalidarConsulta()
+              setFalha({ tipo: 'credencial', mensagem: MENSAGEM_CREDENCIAL })
+            }}
+          />
+        )}
       </section>
     </>
   )
