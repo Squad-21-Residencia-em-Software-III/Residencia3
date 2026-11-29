@@ -8,7 +8,8 @@ const { DADOS, CREDENCIAIS } = require('../database/privilegiosSolicitacoesExter
 
 const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
-// A 266 cria tabela com FK para a credencial: precisa ser revertida antes da 263
+// A 266 cria tabela com FK para a credencial e a 274 adiciona colunas em solicitacoes_svo: revertem antes da 263
+const COORDENADAS_274 = '20261129010000_scrum_274_coordenadas_enderecos.js';
 const DESCARTE_RECUPERACAO = '20261128110000_descartar_envelopes_portal_svo.js';
 const ACOMPANHAMENTO_266 = '20261128100000_scrum_266_acompanhamento_e_recuperacao_svo.js';
 const SVO = 'solicitacoes_svo';
@@ -105,6 +106,12 @@ async function snapshot(db, migrado) {
         assert.equal(linha.protocolo, null);
         delete linha.canal_origem;
         delete linha.protocolo;
+        for (const col of ['local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng']) {
+          if (col in linha) {
+            assert.equal(linha[col], null);
+            delete linha[col];
+          }
+        }
       }
     }
   }
@@ -264,6 +271,7 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: COORDENADAS_274 });
       await db.migrate.down({ name: DESCARTE_RECUPERACAO });
       await db.migrate.down({ name: ACOMPANHAMENTO_266 });
       await db.migrate.down({ name: CORRECAO });
