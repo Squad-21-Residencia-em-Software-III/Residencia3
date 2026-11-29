@@ -9,7 +9,6 @@ describe('Validação de integridade e duplicidade de multas (SCRUM-311)', () =>
   it('aceita multa consistente preservando zeros à esquerda em id_infracao', () => {
     const valida = criarMultaSchema.parse({
       veiculo_id: 1,
-      motorista_id: 2,
       data_infracao: '2026-11-20T14:30:00-03:00',
       data_vencimento: '2026-12-20',
       valor: 195.23,
