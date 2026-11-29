@@ -12,7 +12,7 @@ const dados = (minutos: number): DadosAgendaSvo => ({
   inicio: new Date(Date.parse('2099-01-01T16:00:00Z') + minutos * 60_000),
   fim: new Date(Date.parse('2099-01-01T17:00:00Z') + minutos * 60_000),
 });
-function conexao(reservas: ReservaSvo[]): Knex.Transaction {
+function conexao(reservas: ReservaSvo[], deslocamentoEmCurso?: number): Knex.Transaction {
   let linhas = [...reservas];
   const q: Record<string, any> = {
     whereIn(campo: keyof ReservaSvo, valores: unknown[]) { linhas = linhas.filter((r) => valores.includes(r[campo])); return q; },
@@ -32,7 +32,14 @@ function conexao(reservas: ReservaSvo[]): Knex.Transaction {
     select() { return q; },
     async orderBy() { return linhas; },
   };
-  return (() => q) as unknown as Knex.Transaction;
+  const deslocamentos = {
+    join: () => deslocamentos,
+    where: () => deslocamentos,
+    andWhere: () => deslocamentos,
+    modify: () => deslocamentos,
+    first: async () => deslocamentoEmCurso === undefined ? undefined : { id: deslocamentoEmCurso },
+  };
+  return ((tabela: string) => tabela === 'deslocamentos_svo as d' ? deslocamentos : q) as unknown as Knex.Transaction;
 }
 async function desafio(input: DadosAgendaSvo, reservas = [reserva]) {
   try { await validarAgendaSvo(conexao(reservas), input); throw new Error('Deveria exigir confirmação'); }
@@ -53,6 +60,11 @@ describe('agenda temporal SVO', () => {
       await expect(validarAgendaSvo(conexao([ocupada]), dados(45)))
         .rejects.toMatchObject({ statusCode: 409, codigo: 'CONFLITO_AGENDA' });
     }
+  });
+
+  it('bloqueia reserva enquanto o deslocamento físico está ativo sem ordens em curso', async () => {
+    await expect(validarAgendaSvo(conexao([], 1), dados(30)))
+      .rejects.toMatchObject({ statusCode: 409, codigo: 'CONFLITO_AGENDA' });
   });
 
   it('ignora recursos diferentes', async () => {

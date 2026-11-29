@@ -52,9 +52,9 @@ export async function atualizarDesignacoesSvo(trx: Knex.Transaction, dados: Desi
     if (new Set(vinculados.map((v: { id: number }) => v.id)).size !== integrantes.length) {
       throw new AppError('Todos os integrantes devem possuir vínculo ativo com a equipe', 409);
     }
-    const conflito = await consultarOcupacaoIndividualSvo(trx, integrantes, inicio, fim, ordemId)
-      .modify((q) => { if (dados.ordensCompartilhadas?.length) q.whereNotIn('d.ordem_id', dados.ordensCompartilhadas); })
-      .first('d.id');
+    const ocupacao = consultarOcupacaoIndividualSvo(trx, integrantes, inicio, fim, ordemId);
+    if (dados.ordensCompartilhadas?.length) ocupacao.whereNotIn('d.ordem_id', dados.ordensCompartilhadas);
+    const conflito = await ocupacao.first('d.id');
     if (conflito) throw new AppError('Um integrante já está ocupado no período solicitado', 409, 'CONFLITO_AGENDA');
   }
   for (const anterior of anteriores) {
