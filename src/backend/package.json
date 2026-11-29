@@ -12,6 +12,7 @@
     "evidencias:retencao": "node dist/scripts/retencaoEvidencias.js",
     "notificacoes:retencao": "node dist/scripts/retencaoNotificacoes.js",
     "notificacoes:inventario-push": "node dist/scripts/inventarioRetencaoPush.js",
+    "dados:retencao-fase3": "node dist/scripts/retencaoDadosFase3.js",
     "test": "vitest run src/tests",
     "migrate": "knex migrate:latest",
     "migrate:rollback": "knex migrate:rollback",
