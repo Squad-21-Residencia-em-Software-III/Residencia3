@@ -1,23 +1,23 @@
-# Coordenadas e Endereços Estruturados (SCRUM-274)
+# Coordenadas e endereços estruturados (SCRUM-274)
 
-## 1. Objetivo
+A migration 20261129010000 adiciona pares opcionais de coordenadas a unidades, solicitações administrativas e solicitações SVO. Os textos existentes continuam disponíveis. Cada par deve estar inteiro preenchido ou inteiro nulo. Os limites são ±90° de latitude e ±180° de longitude, com rejeição de NaN e infinitos. O contrato de VIAGENS_UNIFICADAS_SQL permanece o mesmo.
 
-Evolução aditiva de banco de dados para persistir endereços e coordenadas opcionais em `unidades`, `solicitacoes_viagem` e `solicitacoes_svo`, preservando integralmente os campos textuais existentes (`origem`, `destino`, `local_ocorrencia` em `VARCHAR(255)`), os registros legados e `VIAGENS_UNIFICADAS_SQL`.
+## Unidades
 
-## 2. Alterações de Schema (`20261129010000_scrum_274_coordenadas_enderecos.js`)
+HEMOSE, SVO e LACEN ficam com a localização nula até que haja dados homologados. A migration não atualiza linhas de unidades e preserva chk_unidades_nome. A edição auditada é responsabilidade da SCRUM-278. Um roteiro guarda os valores usados no seu snapshot para que uma alteração da unidade não mude o planejamento histórico. O rollback é bloqueado quando existe qualquer endereço ou coordenada de unidade persistido, mesmo que somente parte da localização estruturada esteja preenchida.
 
-1. **`unidades` (+3 colunas, preservando `chk_unidades_nome`):**
-   - `endereco VARCHAR(255) NULL` (`chk_unidades_endereco`: nulo ou `length(btrim(endereco)) >= 3`).
-   - `latitude DOUBLE PRECISION NULL`, `longitude DOUBLE PRECISION NULL` (`chk_unidades_coordenadas`: sempre em par válido dentro de `[-90, 90]` e `[-180, 180]`).
-   - Backfill inicial não destrutivo para `HEMOSE`, `SVO` e `LACEN` apenas onde os três campos estão nulos.
-2. **`solicitacoes_viagem` (+5 colunas):**
-   - `origem_lat`, `origem_lng`, `destino_lat`, `destino_lng` (`DOUBLE PRECISION NULL`, validados em par finito por `chk_solicitacoes_viagem_origem_coordenadas` e `chk_solicitacoes_viagem_destino_coordenadas`).
-   - `distancia_estimada_metros INTEGER NULL` (`chk_solicitacoes_viagem_distancia_estimada`: nulo ou `>= 0`).
-3. **`solicitacoes_svo` (+5 colunas):**
-   - `local_lat`, `local_lng` (`DOUBLE PRECISION NULL`, `chk_solicitacoes_svo_local_coordenadas`) — projeção operacional de coordenadas da fila (nas solicitações externas, o dado protegido de origem permanece em `solicitacoes_svo_dados_externos.latitude_ocorrencia/longitude_ocorrencia` e deve ser sincronizado na criação/correção autorizada).
-   - `destino VARCHAR(255) NULL` (`chk_solicitacoes_svo_destino_texto`), `destino_lat`, `destino_lng` (`DOUBLE PRECISION NULL`, `chk_solicitacoes_svo_destino_coordenadas`).
+## Ocorrência externa
 
-## 3. Rollback e Validação
+Para canal EXTERNA, a fonte canônica é solicitacoes_svo_dados_externos.latitude_ocorrencia/longitude_ocorrencia. A SCRUM-263 grava esse par junto com a solicitação, na mesma transação. O par local_lat/local_lng é reservado ao canal INTERNA. Uma constraint impede a cópia para a fila externa. As listagens e os retornos legados não projetam os novos campos geográficos.
 
-- O `down` bloqueia rollback caso existam coordenadas ou destinos persistidos em `solicitacoes_viagem` ou `solicitacoes_svo`, ou edições manuais em `unidades` divergentes do backfill inicial (estratégia de roll-forward).
-- Validação em PostgreSQL real: `npm --prefix src/backend run db:validar-coordenadas-enderecos`.
+A SCRUM-268 deve atualizar ou limpar as duas colunas canônicas em uma única operação na transação que bloqueia a solicitação e registra a auditoria. A consulta operacional autorizada deve selecionar apenas o par canônico após verificar o acesso à ordem. Geografia usada no planejamento pertence à revisão autorizada. A SCRUM-295 deve incluir as coordenadas canônicas, os pares operacionais internos e todas as cópias de geografia nos snapshots dentro da política de descarte.
+
+## Estimativa e revisão
+
+Na solicitação administrativa, distancia_estimada_metros guarda metros inteiros não negativos. OSRM requer os dois pontos e a distância e pode guardar geometria polyline5 em geometria_roteiro. HAVERSINE_APROXIMADO representa Haversine × 1,3 e requer ambos os pontos e a distância, com geometria nula. INDISPONIVEL guarda distância e geometria nulas. Método nulo representa ausência de estimativa e preserva registros legados. Se um ponto necessário for removido, a mesma alteração deve invalidar a estimativa anterior.
+
+As SCRUM-280 e SCRUM-283 são responsáveis por associar os valores de todos os pontos, a distância, o método e a geometria à revisão que os produziu. A SCRUM-281 deve calcular a distância usando todos os pontos efetivos da revisão, inclusive o retorno, quando presente. Um ponto obrigatório sem coordenadas impede a estimativa completa. Para consumir histórico, leia a revisão gravada.
+
+## Validação
+
+Execute npm run db:validar-coordenadas-enderecos em PostgreSQL descartável. O validador exercita upgrade populado, localização nula, pares inválidos, NaN/Infinity, remoção de coordenadas, estimativa, fonte externa única e rollback. Quando houver dados persistidos nos campos novos, use roll-forward.

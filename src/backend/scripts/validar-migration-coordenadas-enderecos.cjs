@@ -80,15 +80,14 @@ async function executarValidacaoCoordenadasEnderecos() {
       await criarSchemaLegado(trx, schema);
       await migrationCoordenadas.up(trx);
 
-      // 1. Backfill das 3 unidades fixas preservando chk_unidades_nome
       const unidades = await trx('unidades').orderBy('nome');
       assert.equal(unidades.length, 3);
       for (const u of unidades) {
-        assert.ok(u.endereco && u.endereco.length >= 10, `Endereco ausente em ${u.nome}`);
-        assert.equal(typeof u.latitude, 'number');
-        assert.equal(typeof u.longitude, 'number');
+        assert.equal(u.endereco, null);
+        assert.equal(u.latitude, null);
+        assert.equal(u.longitude, null);
       }
-      relatorio.push('1. Backfill de endereco/latitude/longitude em HEMOSE, SVO e LACEN: OK');
+      relatorio.push('1. Unidades sem localizacao homologada preservadas: OK');
 
       // 2. Preserva registros legados com coordenadas nulas
       const solViagemLegada = await trx('solicitacoes_viagem').where({ id: 1 }).first();
@@ -147,7 +146,31 @@ async function executarValidacaoCoordenadasEnderecos() {
           destino: 'AB',
         })
       );
-      relatorio.push('3. Constraints de pares de coordenadas, faixa geografica, distancia e texto: OK');
+      await falha(() => trx('unidades').insert({ nome: 'OUTRA', tipo: 'SVO' }));
+      const trecho = { origem_lat: -10.9, origem_lng: -37, destino_lat: -10.8, destino_lng: -37.1 };
+      const editarViagem = (dados) => trx('solicitacoes_viagem').where({ id: 1 }).update(dados);
+      await falha(() => editarViagem({
+        metodo_calculo_distancia: 'OSRM', distancia_estimada_metros: 5000,
+      }));
+      await falha(() => editarViagem({
+        ...trecho, metodo_calculo_distancia: 'HAVERSINE_APROXIMADO', distancia_estimada_metros: 6000,
+        geometria_roteiro: '????',
+      }));
+      await editarViagem({ ...trecho, metodo_calculo_distancia: 'OSRM', distancia_estimada_metros: 5000, geometria_roteiro: '????' });
+      await falha(() => editarViagem({ destino_lat: null, destino_lng: null }));
+      await editarViagem({
+        origem_lat: null, origem_lng: null, destino_lat: null, destino_lng: null,
+        metodo_calculo_distancia: 'INDISPONIVEL', distancia_estimada_metros: null, geometria_roteiro: null,
+      });
+      assert.equal((await trx('solicitacoes_viagem').where({ id: 1 }).first()).destino, 'LACEN - Aracaju');
+      await editarViagem({ metodo_calculo_distancia: null });
+
+      const editarSvo = (dados) => trx('solicitacoes_svo').where({ id: 1 }).update(dados);
+      await editarSvo({ local_lat: -10.9, local_lng: -37 });
+      await falha(() => editarSvo({ canal_origem: 'EXTERNA' }));
+      await editarSvo({ canal_origem: 'EXTERNA', local_lat: null, local_lng: null });
+      await falha(() => editarSvo({ local_lat: -10.9, local_lng: -37 }));
+      relatorio.push('3. Pares, finitude, metodo, geometria, remocao e fonte externa unica: OK');
 
       // 4. Rollback limpo quando ha somente legado (sem coordenadas em solicitacoes)
       await migrationCoordenadas.down(trx);
@@ -157,11 +180,15 @@ async function executarValidacaoCoordenadasEnderecos() {
 
       // Reaplicacao + insercao de dados reais + bloqueio de rollback
       await migrationCoordenadas.up(trx);
+      await trx('unidades').where({ nome: 'SVO' }).update({ endereco: 'Local de teste' });
+      await assert.rejects(() => migrationCoordenadas.down(trx), /Rollback bloqueado/);
+      assert.equal((await trx('unidades').where({ nome: 'SVO' }).first()).endereco, 'Local de teste');
+      await trx('unidades').where({ nome: 'SVO' }).update({ endereco: null });
       await trx('solicitacoes_viagem').insert({
         solicitante_id: 1, unidade_id: 1,
         origem: 'HEMOSE', origem_lat: -10.9095, origem_lng: -37.0928,
         destino: 'LACEN', destino_lat: -10.9234, destino_lng: -37.0566,
-        distancia_estimada_metros: 5400, finalidade: 'Entrega de amostras',
+        distancia_estimada_metros: 5400, metodo_calculo_distancia: 'OSRM', finalidade: 'Entrega de amostras',
       });
       await assert.rejects(() => migrationCoordenadas.down(trx), /Rollback bloqueado/);
       relatorio.push('4. Rollback limpo com legado, reaplicacao e bloqueio com dados novos: OK');

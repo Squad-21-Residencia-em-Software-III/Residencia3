@@ -44,8 +44,7 @@ export interface SolicitacaoSvo extends NovaSolicitacaoSvo {
 // Projeção operacional da fila interna. Dados protegidos ficam nas tabelas externas.
 const COLUNAS_SOLICITACAO_SVO: Array<keyof SolicitacaoSvo> = [
   'id', 'registrante_id', 'canal_origem', 'protocolo', 'dados_solicitante',
-  'local_ocorrencia', 'local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng',
-  'material_sensivel', 'status', 'observacoes',
+  'local_ocorrencia', 'material_sensivel', 'status', 'observacoes',
   'motivo_recusa', 'criado_em', 'confirmado_por', 'confirmado_em',
 ];
 

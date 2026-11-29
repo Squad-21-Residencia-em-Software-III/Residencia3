@@ -2,27 +2,6 @@ const UNIDADES = 'unidades';
 const SOLICITACOES_VIAGEM = 'solicitacoes_viagem';
 const SOLICITACOES_SVO = 'solicitacoes_svo';
 
-const COORDENADAS_INICIAIS_UNIDADES = [
-  {
-    nome: 'HEMOSE',
-    endereco: 'Av. Prof. José Bonifácio Fortes Neto, 400 - Capucho, Aracaju - SE, 49095-000',
-    latitude: -10.9095,
-    longitude: -37.0928,
-  },
-  {
-    nome: 'SVO',
-    endereco: 'Av. Prof. José Bonifácio Fortes Neto, 400 - Capucho, Aracaju - SE, 49095-000',
-    latitude: -10.9098,
-    longitude: -37.0931,
-  },
-  {
-    nome: 'LACEN',
-    endereco: 'Rua Campo do Brito, 551 - São José, Aracaju - SE, 49020-380',
-    latitude: -10.9234,
-    longitude: -37.0566,
-  },
-];
-
 async function bloquearEscritas(knex) {
   await knex.raw('LOCK TABLE ??, ??, ?? IN ACCESS EXCLUSIVE MODE', [
     UNIDADES,
@@ -58,7 +37,9 @@ exports.up = async (knex) => {
       ADD COLUMN origem_lng double precision NULL,
       ADD COLUMN destino_lat double precision NULL,
       ADD COLUMN destino_lng double precision NULL,
-      ADD COLUMN distancia_estimada_metros integer NULL;
+      ADD COLUMN distancia_estimada_metros integer NULL,
+      ADD COLUMN metodo_calculo_distancia varchar(24) NULL,
+      ADD COLUMN geometria_roteiro text NULL;
 
     ALTER TABLE solicitacoes_viagem
       ADD CONSTRAINT chk_solicitacoes_viagem_origem_coordenadas CHECK (
@@ -78,7 +59,22 @@ exports.up = async (knex) => {
         )
       ),
       ADD CONSTRAINT chk_solicitacoes_viagem_distancia_estimada CHECK (
-        distancia_estimada_metros IS NULL OR distancia_estimada_metros >= 0
+        (CASE metodo_calculo_distancia
+          WHEN 'OSRM' THEN
+            origem_lat IS NOT NULL AND destino_lat IS NOT NULL
+            AND distancia_estimada_metros IS NOT NULL AND distancia_estimada_metros >= 0
+            AND (geometria_roteiro IS NULL OR (
+              length(geometria_roteiro) BETWEEN 4 AND 262144
+              AND geometria_roteiro COLLATE "C" ~ '^[?-~]+$'
+            ))
+          WHEN 'HAVERSINE_APROXIMADO' THEN
+            origem_lat IS NOT NULL AND destino_lat IS NOT NULL
+            AND distancia_estimada_metros IS NOT NULL AND distancia_estimada_metros >= 0
+            AND geometria_roteiro IS NULL
+          WHEN 'INDISPONIVEL' THEN distancia_estimada_metros IS NULL AND geometria_roteiro IS NULL
+          ELSE metodo_calculo_distancia IS NULL
+            AND distancia_estimada_metros IS NULL AND geometria_roteiro IS NULL
+        END) IS TRUE
       );
 
     ALTER TABLE solicitacoes_svo
@@ -97,6 +93,9 @@ exports.up = async (knex) => {
           AND local_lng >= -180 AND local_lng <= 180
         )
       ),
+      ADD CONSTRAINT chk_solicitacoes_svo_ocorrencia_externa_canonica CHECK (
+        canal_origem <> 'EXTERNA' OR (local_lat IS NULL AND local_lng IS NULL)
+      ),
       ADD CONSTRAINT chk_solicitacoes_svo_destino_texto CHECK (
         destino IS NULL OR length(btrim(destino)) >= 3
       ),
@@ -109,20 +108,6 @@ exports.up = async (knex) => {
         )
       );
   `);
-
-  // Backfill inicial das unidades fixas sem sobrescrever enderecos/coordenadas ja editados
-  for (const unidade of COORDENADAS_INICIAIS_UNIDADES) {
-    await knex(UNIDADES)
-      .where({ nome: unidade.nome })
-      .whereNull('endereco')
-      .whereNull('latitude')
-      .whereNull('longitude')
-      .update({
-        endereco: unidade.endereco,
-        latitude: unidade.latitude,
-        longitude: unidade.longitude,
-      });
-  }
 };
 
 exports.down = async (knex) => {
@@ -131,7 +116,7 @@ exports.down = async (knex) => {
   const temDadosViagem = await knex(SOLICITACOES_VIAGEM)
     .whereNotNull('origem_lat')
     .orWhereNotNull('destino_lat')
-    .orWhereNotNull('distancia_estimada_metros')
+    .orWhereNotNull('metodo_calculo_distancia')
     .first('id');
 
   const temDadosSvo = await knex(SOLICITACOES_SVO)
@@ -140,18 +125,11 @@ exports.down = async (knex) => {
     .orWhereNotNull('destino_lat')
     .first('id');
 
-  const unidadesAtuais = await knex(UNIDADES).select('nome', 'endereco', 'latitude', 'longitude');
-  const iniciaisPorNome = new Map(COORDENADAS_INICIAIS_UNIDADES.map((u) => [u.nome, u]));
-  const unidadeEditada = unidadesAtuais.some((u) => {
-    const inicial = iniciaisPorNome.get(u.nome);
-    if (!inicial) return u.endereco !== null || u.latitude !== null || u.longitude !== null;
-    const tudoNulo = u.endereco === null && u.latitude === null && u.longitude === null;
-    const igualInicial =
-      u.endereco === inicial.endereco &&
-      Number(u.latitude) === inicial.latitude &&
-      Number(u.longitude) === inicial.longitude;
-    return !tudoNulo && !igualInicial;
-  });
+  const unidadeEditada = await knex(UNIDADES)
+    .whereNotNull('endereco')
+    .orWhereNotNull('latitude')
+    .orWhereNotNull('longitude')
+    .first('id');
 
   if (temDadosViagem || temDadosSvo || unidadeEditada) {
     throw new Error(
@@ -163,6 +141,7 @@ exports.down = async (knex) => {
     ALTER TABLE solicitacoes_svo
       DROP CONSTRAINT IF EXISTS chk_solicitacoes_svo_destino_coordenadas,
       DROP CONSTRAINT IF EXISTS chk_solicitacoes_svo_destino_texto,
+      DROP CONSTRAINT IF EXISTS chk_solicitacoes_svo_ocorrencia_externa_canonica,
       DROP CONSTRAINT IF EXISTS chk_solicitacoes_svo_local_coordenadas,
       DROP COLUMN IF EXISTS destino_lng,
       DROP COLUMN IF EXISTS destino_lat,
@@ -174,6 +153,8 @@ exports.down = async (knex) => {
       DROP CONSTRAINT IF EXISTS chk_solicitacoes_viagem_distancia_estimada,
       DROP CONSTRAINT IF EXISTS chk_solicitacoes_viagem_destino_coordenadas,
       DROP CONSTRAINT IF EXISTS chk_solicitacoes_viagem_origem_coordenadas,
+      DROP COLUMN IF EXISTS geometria_roteiro,
+      DROP COLUMN IF EXISTS metodo_calculo_distancia,
       DROP COLUMN IF EXISTS distancia_estimada_metros,
       DROP COLUMN IF EXISTS destino_lng,
       DROP COLUMN IF EXISTS destino_lat,
@@ -188,5 +169,3 @@ exports.down = async (knex) => {
       DROP COLUMN IF EXISTS endereco;
   `);
 };
-
-exports.COORDENADAS_INICIAIS_UNIDADES = COORDENADAS_INICIAIS_UNIDADES;
