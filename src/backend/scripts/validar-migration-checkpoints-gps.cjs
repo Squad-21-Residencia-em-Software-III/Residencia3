@@ -86,7 +86,7 @@ async function executarValidacaoCheckpointsGps() {
       const falha = async (fn, code = '23514') => {
         await trx.raw('SAVEPOINT sp_gps');
         try {
-          await assert.rejects(fn, { code });
+          await assert.rejects(fn, typeof code === 'function' ? code : { code });
         } finally {
           await trx.raw('ROLLBACK TO SAVEPOINT sp_gps');
         }
@@ -220,7 +220,8 @@ async function executarValidacaoCheckpointsGps() {
       assert.equal(check.baixa_precisao, false);
       await trx('solicitacoes_viagem').where({ id: 1 }).update({ versao_roteiro: 2 });
       await falha(() => gravar({ versao_roteiro: 2 }), '23505');
-      await falha(() => trx('solicitacoes_viagem_paradas').where({ id: 1 }).delete(), '23503');
+      await falha(() => trx('solicitacoes_viagem_paradas').where({ id: 1 }).delete(),
+        (erro) => ['23503', '23001'].includes(erro.code) && erro.constraint === 'fk_gps_parada_adm');
       assert.equal((await trx('checkpoints_gps').where({ id: check.id }).first()).versao_roteiro, 1);
 
       const saidaSvo = {
