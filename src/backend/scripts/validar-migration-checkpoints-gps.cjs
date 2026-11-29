@@ -21,6 +21,12 @@ async function criarSchemaLegado(trx, schema) {
     CREATE TABLE viagens_frota (id SERIAL PRIMARY KEY);
     CREATE TABLE deslocamentos_svo (id SERIAL PRIMARY KEY);
     CREATE TABLE ordens_svo (id SERIAL PRIMARY KEY);
+    CREATE TABLE deslocamentos_svo_ordens (
+      id SERIAL PRIMARY KEY,
+      deslocamento_svo_id INTEGER NOT NULL REFERENCES deslocamentos_svo(id) ON DELETE RESTRICT,
+      ordem_svo_id INTEGER NOT NULL REFERENCES ordens_svo(id) ON DELETE RESTRICT,
+      CONSTRAINT uq_deslocamentos_svo_ordens_par UNIQUE (deslocamento_svo_id, ordem_svo_id)
+    );
 
     INSERT INTO usuarios (id, nome, email, senha, tipo_usuario, perfil)
     VALUES
@@ -28,7 +34,8 @@ async function criarSchemaLegado(trx, schema) {
       (2, 'Motorista', 'motorista@exemplo.invalid', 'hash', 'MOTORISTA', 'MOTORISTA_FROTA');
     INSERT INTO viagens_frota (id) VALUES (1);
     INSERT INTO deslocamentos_svo (id) VALUES (1);
-    INSERT INTO ordens_svo (id) VALUES (1);
+    INSERT INTO ordens_svo (id) VALUES (1), (2);
+    INSERT INTO deslocamentos_svo_ordens (deslocamento_svo_id, ordem_svo_id) VALUES (1, 1);
   `);
 }
 
@@ -51,65 +58,93 @@ async function executarValidacaoCheckpointsGps() {
         }
       };
 
-      // 1. Rejeicoes de integridade (GPS sem coordenadas, DISPENSA sem autorizacao, vinculo cruzado)
+      // 1. EMERGENCIA sem revisao_pendente=true rejeitada; ordem_svo fora do deslocamento rejeitada (23503)
       await falha(() =>
         trx('checkpoints_gps').insert({
-          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'SAIDA', origem: 'GPS', autor_id: 2,
+          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'SAIDA', origem: 'EMERGENCIA',
+          motivo: 'Emergencia sem fila', autor_id: 2, revisao_pendente: false,
         })
       );
-      await falha(() =>
-        trx('checkpoints_gps').insert({
-          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'SAIDA', origem: 'DISPENSA', motivo: 'Sem auth', autor_id: 2,
-        })
+      await falha(
+        () =>
+          trx('checkpoints_gps').insert({
+            operacao: 'SVO', deslocamento_svo_id: 1, ordem_svo_id: 2, etapa: 'CHEGADA', origem: 'EMERGENCIA',
+            motivo: 'Ordem de outro deslocamento', autor_id: 2, revisao_pendente: true,
+          }),
+        '23503'
       );
+
+      // 2. Autorizacao de FOTO nao pode dispensar GPS; autorizacao GPS valida e consumida uma unica vez
+      const [{ id: authFoto }] = await trx('excecoes_gps_autorizacoes')
+        .insert({
+          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'FINAL', motorista_id: 2,
+          evidencia: 'FOTO', motivo: 'Camera danificada', autorizado_por: 1,
+          expira_em: trx.raw("CURRENT_TIMESTAMP + interval '2 hours'"),
+        })
+        .returning('id');
       await falha(() =>
         trx('checkpoints_gps').insert({
-          operacao: 'SVO', deslocamento_svo_id: 1, etapa: 'CHEGADA', origem: 'EMERGENCIA', motivo: 'Sem ordem', autor_id: 2,
+          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'FINAL', origem: 'DISPENSA',
+          motivo: 'Tentativa com auth FOTO', autorizacao_excecao_id: authFoto, autor_id: 2,
         })
       );
 
-      // 2. Insercoes validas: autorizacao de dispensa + checkpoint GPS + ponto de percurso + lacuna
-      const [{ id: authId }] = await trx('excecoes_gps_autorizacoes')
+      const [{ id: authGps }] = await trx('excecoes_gps_autorizacoes')
         .insert({
-          operacao: 'ADMINISTRATIVA',
-          viagem_frota_id: 1,
-          etapa: 'FINAL',
-          motorista_id: 2,
-          evidencia: 'GPS',
-          motivo: 'Area sem sinal de GPS',
-          autorizado_por: 1,
+          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'FINAL', motorista_id: 2,
+          evidencia: 'GPS', motivo: 'Area sem sinal de GPS', autorizado_por: 1,
           expira_em: trx.raw("CURRENT_TIMESTAMP + interval '2 hours'"),
         })
         .returning('id');
 
-      await trx('checkpoints_gps').insert([
-        {
+      const [cpGps] = await trx('checkpoints_gps')
+        .insert({
           operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'SAIDA', origem: 'GPS',
-          latitude: -10.9095, longitude: -37.0928, precisao_metros: 180, baixa_precisao: true,
+          latitude: -10.9095, longitude: -37.0928, precisao_metros: 180,
           autor_id: 2, capturado_em: trx.fn.now(),
-        },
-        {
-          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'FINAL', origem: 'DISPENSA',
-          motivo: 'Area sem sinal de GPS', autorizacao_excecao_id: authId, autor_id: 2,
-        },
-      ]);
+        })
+        .returning('*');
+      assert.equal(cpGps.baixa_precisao, true);
 
-      await trx('pontos_percurso_gps').insert([
-        {
-          operacao: 'SVO', deslocamento_svo_id: 1, tipo: 'PONTO',
-          latitude: -10.91, longitude: -37.08, precisao_metros: 25, capturado_em: trx.fn.now(),
-        },
-        {
-          operacao: 'SVO', deslocamento_svo_id: 1, tipo: 'LACUNA',
+      // Imutabilidade de checkpoint original
+      await falha(() =>
+        trx('checkpoints_gps').where({ id: cpGps.id }).update({ latitude: -10.0 })
+      );
+
+      await trx('checkpoints_gps').insert({
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'FINAL', origem: 'DISPENSA',
+        motivo: 'Area sem sinal de GPS', autorizacao_excecao_id: authGps, autor_id: 2,
+      });
+      const authConsumida = await trx('excecoes_gps_autorizacoes').where({ id: authGps }).first();
+      assert.ok(authConsumida.consumida_em);
+
+      // Reuso da mesma autorizacao bloqueado
+      await falha(() =>
+        trx('checkpoints_gps').insert({
+          operacao: 'ADMINISTRATIVA', viagem_frota_id: 1, etapa: 'FINAL', origem: 'DISPENSA',
+          motivo: 'Reuso indevido', autorizacao_excecao_id: authGps, autor_id: 2,
+        })
+      );
+
+      // LACUNA com precisao_metros rejeitada
+      await falha(() =>
+        trx('pontos_percurso_gps').insert({
+          operacao: 'SVO', deslocamento_svo_id: 1, tipo: 'LACUNA', precisao_metros: 10,
           capturado_em: trx.fn.now(),
           lacuna_inicio_em: trx.raw("CURRENT_TIMESTAMP - interval '5 minutes'"),
           lacuna_fim_em: trx.fn.now(),
-          lacuna_motivo: 'Sem sinal na rodovia',
-        },
-      ]);
-      relatorio.push('1. Checkpoints GPS/DISPENSA, excecoes autorizadas e pontos/lacunas de percurso: OK');
+        })
+      );
 
-      // 3. Bloqueio de rollback com dados persistidos
+      await trx('pontos_percurso_gps').insert({
+        operacao: 'SVO', deslocamento_svo_id: 1, tipo: 'LACUNA',
+        capturado_em: trx.fn.now(),
+        lacuna_inicio_em: trx.raw("CURRENT_TIMESTAMP - interval '5 minutes'"),
+        lacuna_fim_em: trx.fn.now(),
+        lacuna_motivo: 'Sem sinal na rodovia',
+      });
+      relatorio.push('1. FK deslocamento-ordem, baixa_precisao gerada, consumo unico de dispensa GPS, imutabilidade e lacuna: OK');
+
       await assert.rejects(() => migration.down(trx), /Rollback bloqueado/);
       relatorio.push('2. Bloqueio de rollback com dados GPS persistidos: OK');
     });

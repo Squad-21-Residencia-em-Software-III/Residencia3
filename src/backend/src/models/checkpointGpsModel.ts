@@ -22,6 +22,9 @@ export interface CheckpointGpsRow {
   motivo: string | null;
   autorizacao_excecao_id: number | null;
   revisao_pendente: boolean;
+  revisado_em: Date | string | null;
+  revisado_por: number | null;
+  justificativa_revisao: string | null;
   autor_id: number;
   capturado_em: Date | string | null;
   recebido_em: Date | string;
@@ -31,7 +34,8 @@ const COLUNAS_CHECKPOINT = [
   'id', 'operacao', 'viagem_frota_id', 'deslocamento_svo_id', 'ordem_svo_id',
   'parada_id', 'versao_roteiro', 'etapa', 'origem', 'latitude', 'longitude',
   'precisao_metros', 'baixa_precisao', 'motivo', 'autorizacao_excecao_id',
-  'revisao_pendente', 'autor_id', 'capturado_em', 'recebido_em',
+  'revisao_pendente', 'revisado_em', 'revisado_por', 'justificativa_revisao',
+  'autor_id', 'capturado_em', 'recebido_em',
 ] as const;
 
 export const checkpointGpsModel = {
