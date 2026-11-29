@@ -1,14 +1,10 @@
 # Retenção Segura de Dados Geográficos e SVO Externo (SCRUM-295)
 
-## 1. Objetivo
+## 1. Políticas e Travas de Segurança
 
-Implementa inventário, simulação (`dry-run` padrão) e execução auditada em lotes para as três políticas de retenção previstas na Fase 3:
-- `externa`: descaracterização conjunta de solicitações externas SVO após `retencao_ate` (12 meses), preservando `preservacao_legal = true` e o histórico operacional (`solicitacoes_svo`/`ordens_svo`), removendo credenciais e envelopes de recuperação.
-- `gps_checkpoints`: expurgo controlado de checkpoints GPS sem `revisao_pendente`.
-- `gps_intermediarios`: expurgo controlado de pontos intermediários/lacunas em `pontos_percurso_gps`.
-
-## 2. Travas Obrigatórias e Execução
-
-- O modo padrão é **simulação** (sem alterações no banco).
-- `--aplicar` só é aceito quando a trava quádrupla correspondente em `recursosOperacionais.ts` está ativa (`*_ATIVA`, `*_INVENTARIO_VALIDADO`, `*_SIMULACAO_VALIDADA`, `*_AUTORIZADA`).
-- Comando: `npm --prefix src/backend run dados:retencao-fase3 -- --politica=externa --limite=100` (adicione `--aplicar --executor-id=<id> --motivo=RETENCAO_LEGAL_12_MESES` apenas com autorização formal e role segregada).
+- **Modo padrão:** simulação (`dry-run`), sem qualquer mutação de dados e logs apenas com contagens agregadas (sem PII/coordenadas).
+- **Sem override CLI de prazo:** não existe parâmetro `--dias-gps` para reduzir prazos aprovados.
+- **`externa` (12 meses calendários após `encerrado_operacional_em`):** respeita `preservacao_legal = false`, `retencao_ate <= CURRENT_TIMESTAMP`, exige `--executor-id`, descaracteriza `solicitacoes_svo` (incluindo `local_lat`/`local_lng`/`destino`/`destino_lat`/`destino_lng`) e `solicitacoes_svo_dados_externos`, remove credenciais/envelopes e registra auditoria neutra.
+- **`gps_checkpoints` (12 meses calendários após encerramento físico efetivo):** exige `viagens_frota.status = 'CONCLUIDA'` com `data_hora_efetiva_chegada` (ADM) ou `deslocamentos_svo.encerrado_em` (SVO — nunca entrega individual), `revisao_pendente = false`, `--executor-id` obrigatório e auditoria transacional preservando viagens, deslocamentos e evidências de odômetro.
+- **`gps_intermediarios`:** prazo menor que 12 meses **permanece pendente de decisão institucional** — execução com `--aplicar` **falha fechado** (permitindo apenas inventário/simulação).
+- **Nunca executar `--aplicar` no Neon.**

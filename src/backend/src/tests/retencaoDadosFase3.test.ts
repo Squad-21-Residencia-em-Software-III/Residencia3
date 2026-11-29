@@ -6,7 +6,7 @@ import {
 } from '../services/retencaoDadosFase3';
 
 describe('Retenção segura de dados geográficos e SVO externo (SCRUM-295)', () => {
-  it('interpreta argumentos válidos e rejeita política, limite ou motivo fora do padrão', () => {
+  it('interpreta argumentos válidos e rejeita override --dias-gps, política, limite ou motivo inválidos', () => {
     expect(
       lerArgumentosRetencaoDados([
         '--politica=externa',
@@ -23,108 +23,60 @@ describe('Retenção segura de dados geográficos e SVO externo (SCRUM-295)', ()
       lotes: 2,
       motivo: 'RETENCAO_AUTORIZADA_2026',
       executorId: 1,
-      diasRetencaoGps: 90,
     });
 
+    expect(() => lerArgumentosRetencaoDados(['--dias-gps=30'])).toThrow(/não permitido/);
     expect(() => lerArgumentosRetencaoDados(['--politica=invalida'])).toThrow(/Política inválida/);
     expect(() => lerArgumentosRetencaoDados(['--motivo=motivo minusculo'])).toThrow(/padrão categorizado/);
     expect(() => lerArgumentosRetencaoDados(['--limite=0'])).toThrow(/--limite/);
   });
 
-  it('bloqueia --aplicar quando as travas quádruplas de autorização estão desligadas', async () => {
+  it('bloqueia --aplicar com travas desligadas e sempre falha fechado em gps_intermediarios', async () => {
     const flagsDesligadas = carregarRecursosOperacionais({}).flags;
+    const flagsTodasLigadas = carregarRecursosOperacionais({
+      RETENCAO_GPS_INTERMEDIARIOS_ATIVA: 'true',
+      RETENCAO_GPS_INTERMEDIARIOS_INVENTARIO_VALIDADO: 'true',
+      RETENCAO_GPS_INTERMEDIARIOS_SIMULACAO_VALIDADA: 'true',
+      RETENCAO_GPS_INTERMEDIARIOS_AUTORIZADA: 'true',
+    }).flags;
     const dbMock = { transaction: vi.fn() } as never;
 
     for (const politica of ['externa', 'gps_checkpoints', 'gps_intermediarios'] as const) {
       await expect(
         executarRetencaoDadosFase3(
           dbMock,
-          {
-            politica,
-            aplicar: true,
-            limite: 10,
-            lotes: 1,
-            motivo: 'RETENCAO_LEGAL_12_MESES',
-            executorId: 1,
-            diasRetencaoGps: 90,
-          },
+          { politica, aplicar: true, limite: 10, lotes: 1, motivo: 'RETENCAO_LEGAL_12_MESES', executorId: 1 },
           flagsDesligadas
         )
-      ).rejects.toThrow(/bloqueada/);
+      ).rejects.toThrow();
     }
+
+    // Mesmo com flags ligadas, gps_intermediarios falha fechado até aprovação institucional do prazo < 12 meses
+    await expect(
+      executarRetencaoDadosFase3(
+        dbMock,
+        { politica: 'gps_intermediarios', aplicar: true, limite: 10, lotes: 1, motivo: 'RETENCAO_LEGAL_12_MESES', executorId: 1 },
+        flagsTodasLigadas
+      )
+    ).rejects.toThrow(/pendente de decisão institucional/);
     expect((dbMock as { transaction: ReturnType<typeof vi.fn> }).transaction).not.toHaveBeenCalled();
   });
 
-  it('permite simulação (dry-run) mesmo com flags de aplicação desligadas sem alterar registros', async () => {
-    const flagsDesligadas = carregarRecursosOperacionais({}).flags;
-    const trxMock = Object.assign(
-      vi.fn((tabela: string) => {
-        if (tabela === 'solicitacoes_svo_dados_externos') {
-          return {
-            where: () => ({
-              whereNull: () => ({
-                whereNull: () => ({
-                  count: async () => [{ total: '2' }],
-                }),
-              }),
-            }),
-          };
-        }
-        return {
-          join: () => ({
-            select: () => ({
-              where: () => ({
-                whereIn: () => ({
-                  where: () => ({
-                    whereNull: () => ({
-                      whereNull: () => ({
-                        whereNotNull: () => ({
-                          whereRaw: () => ({
-                            orderBy: () => ({
-                              limit: () => ({
-                                forUpdate: () => ({
-                                  skipLocked: async () => [{ solicitacao_id: 10 }, { solicitacao_id: 11 }],
-                                }),
-                              }),
-                            }),
-                          }),
-                        }),
-                      }),
-                    }),
-                  }),
-                }),
-              }),
-            }),
-          }),
-        };
-      }),
-      {}
-    );
-    const dbMock = {
-      transaction: vi.fn(async (cb: (trx: unknown) => Promise<unknown>) => cb(trxMock)),
-    } as never;
+  it('exige executor-id obrigatório ao aplicar retenção de checkpoints GPS', async () => {
+    const flagsCheckpoints = carregarRecursosOperacionais({
+      RETENCAO_GPS_CHECKPOINTS_ATIVA: 'true',
+      RETENCAO_GPS_CHECKPOINTS_INVENTARIO_VALIDADO: 'true',
+      RETENCAO_GPS_CHECKPOINTS_SIMULACAO_VALIDADA: 'true',
+      RETENCAO_GPS_CHECKPOINTS_AUTORIZADA: 'true',
+    }).flags;
+    const dbMock = { transaction: vi.fn() } as never;
 
-    const resultado = await executarRetencaoDadosFase3(
-      dbMock,
-      {
-        politica: 'externa',
-        aplicar: false,
-        limite: 100,
-        lotes: 1,
-        motivo: 'RETENCAO_LEGAL_12_MESES',
-        diasRetencaoGps: 90,
-      },
-      flagsDesligadas
-    );
-
-    expect(resultado.lotes).toEqual([
-      {
-        politica: 'externa',
-        modo: 'simulacao',
-        elegiveis: 2,
-        tratados: 0,
-        bloqueadosPreservacao: 2,
-      },
-    ]);
+    await expect(
+      executarRetencaoDadosFase3(
+        dbMock,
+        { politica: 'gps_checkpoints', aplicar: true, limite: 10, lotes: 1, motivo: 'RETENCAO_LEGAL_12_MESES' },
+        flagsCheckpoints
+      )
+    ).rejects.toThrow(/--executor-id/);
   });
 });

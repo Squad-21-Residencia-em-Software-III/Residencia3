@@ -12,7 +12,6 @@ export interface ArgumentosRetencaoFase3 {
   lotes: number;
   motivo: string;
   executorId?: number;
-  diasRetencaoGps: number;
 }
 
 export interface ResultadoLoteRetencao {
@@ -38,7 +37,6 @@ export function lerArgumentosRetencaoDados(argv: readonly string[]): ArgumentosR
   let lotes = 1;
   let motivo = 'RETENCAO_LEGAL_12_MESES';
   let executorId: number | undefined;
-  let diasRetencaoGps = 90;
 
   for (const arg of argv) {
     if (arg === '--aplicar') {
@@ -69,23 +67,23 @@ export function lerArgumentosRetencaoDados(argv: readonly string[]): ArgumentosR
       if (!Number.isInteger(executorId) || executorId <= 0) {
         throw new Error('--executor-id deve ser um inteiro positivo.');
       }
-    } else if (arg.startsWith('--dias-gps=')) {
-      diasRetencaoGps = Number(arg.slice('--dias-gps='.length));
-      if (!Number.isInteger(diasRetencaoGps) || diasRetencaoGps < 30 || diasRetencaoGps > 3650) {
-        throw new Error('--dias-gps deve ser um inteiro entre 30 e 3650.');
-      }
     } else {
-      throw new Error(`Argumento não reconhecido: ${arg}`);
+      throw new Error(`Argumento não reconhecido ou não permitido: ${arg}`);
     }
   }
 
-  return { politica, aplicar, limite, lotes, motivo, executorId, diasRetencaoGps };
+  return { politica, aplicar, limite, lotes, motivo, executorId };
 }
 
 function garantirPoliticaAutorizadaParaAplicacao(
   politica: PoliticaRetencaoFase3,
   flags: FlagsOperacionais
 ): void {
+  if (politica === 'gps_intermediarios') {
+    throw new Error(
+      'Expurgo de pontos intermediários GPS desativado (falha fechada): o prazo de retenção menor que 12 meses permanece pendente de decisão institucional.'
+    );
+  }
   const flag = FLAG_POR_POLITICA[politica];
   if (!flags[flag]) {
     throw new Error(
@@ -117,6 +115,7 @@ async function executarLoteExterna(
       .where('d.preservacao_legal', false)
       .whereNull('d.anonimizado_em')
       .whereNull('d.expurgado_em')
+      .whereNotNull('d.encerrado_operacional_em')
       .whereNotNull('d.retencao_ate')
       .whereRaw('d.retencao_ate <= CURRENT_TIMESTAMP')
       .orderBy('d.retencao_ate', 'asc')
@@ -135,19 +134,26 @@ async function executarLoteExterna(
       };
     }
 
-    // Descaracterização conjunta exigida pelas constraints/triggers da SCRUM-263 e SCRUM-266
     const temRecuperacoes = await trx.schema.hasTable('solicitacoes_svo_recuperacoes_tentativa');
     if (temRecuperacoes) {
       await trx('solicitacoes_svo_recuperacoes_tentativa').whereIn('solicitacao_id', ids).del();
     }
     await trx('solicitacoes_svo_credenciais_externas').whereIn('solicitacao_id', ids).del();
 
-    await trx('solicitacoes_svo').whereIn('id', ids).update({
+    const atualizacaoSvo: Record<string, unknown> = {
       local_ocorrencia: 'Endereço removido',
       dados_solicitante: 'Solicitação externa',
       observacoes: null,
       motivo_recusa: null,
-    });
+    };
+    if (await trx.schema.hasColumn('solicitacoes_svo', 'local_lat')) {
+      atualizacaoSvo.local_lat = null;
+      atualizacaoSvo.local_lng = null;
+      atualizacaoSvo.destino = null;
+      atualizacaoSvo.destino_lat = null;
+      atualizacaoSvo.destino_lng = null;
+    }
+    await trx('solicitacoes_svo').whereIn('id', ids).update(atualizacaoSvo);
 
     await trx('solicitacoes_svo_dados_externos').whereIn('solicitacao_id', ids).update({
       nome_solicitante: null,
@@ -200,18 +206,19 @@ async function executarLoteExterna(
   });
 }
 
-async function executarLoteGps(
+async function executarLoteCheckpointsGps(
   db: Knex,
   opcoes: ArgumentosRetencaoFase3
 ): Promise<ResultadoLoteRetencao> {
-  const tabela = opcoes.politica === 'gps_checkpoints' ? 'checkpoints_gps' : 'pontos_percurso_gps';
-  const colunaData = opcoes.politica === 'gps_checkpoints' ? 'recebido_em' : 'capturado_em';
+  if (opcoes.aplicar && !opcoes.executorId) {
+    throw new Error('A aplicação da retenção de checkpoints GPS exige --executor-id válido para auditoria.');
+  }
 
   return db.transaction(async (trx) => {
-    const existe = await trx.schema.hasTable(tabela);
+    const existe = await trx.schema.hasTable('checkpoints_gps');
     if (!existe) {
       return {
-        politica: opcoes.politica,
+        politica: 'gps_checkpoints',
         modo: opcoes.aplicar ? 'aplicacao' : 'simulacao',
         elegiveis: 0,
         tratados: 0,
@@ -219,22 +226,34 @@ async function executarLoteGps(
       };
     }
 
-    const consulta = trx(tabela)
-      .select<{ id: number }[]>('id')
-      .whereRaw(`?? <= CURRENT_TIMESTAMP - (?::int * interval '1 day')`, [colunaData, opcoes.diasRetencaoGps])
-      .orderBy('id', 'asc')
-      .limit(opcoes.limite);
+    // 12 meses calendários após encerramento físico efetivo (ADM: data_hora_efetiva_chegada em CONCLUIDA;
+    // SVO: deslocamentos_svo.encerrado_em, nunca entrega individual). Mantém revisao_pendente = false.
+    const { rows: elegiveis } = await trx.raw<{ rows: Array<{ id: number }> }>(
+      `SELECT c.id
+         FROM checkpoints_gps c
+         LEFT JOIN viagens_frota vf ON vf.id = c.viagem_frota_id
+         LEFT JOIN deslocamentos_svo ds ON ds.id = c.deslocamento_svo_id
+        WHERE c.revisao_pendente = false
+          AND (
+            (c.operacao = 'ADMINISTRATIVA'
+              AND vf.status = 'CONCLUIDA'
+              AND vf.data_hora_efetiva_chegada IS NOT NULL
+              AND ((vf.data_hora_efetiva_chegada AT TIME ZONE 'UTC' + interval '12 months') AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP)
+            OR
+            (c.operacao = 'SVO'
+              AND ds.encerrado_em IS NOT NULL
+              AND ((ds.encerrado_em AT TIME ZONE 'UTC' + interval '12 months') AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP)
+          )
+        ORDER BY c.id ASC
+        LIMIT ?
+        FOR UPDATE OF c SKIP LOCKED`,
+      [opcoes.limite]
+    );
 
-    if (opcoes.politica === 'gps_checkpoints') {
-      consulta.where('revisao_pendente', false);
-    }
-
-    const elegiveis = await consulta.forUpdate().skipLocked();
     const ids = elegiveis.map((r) => r.id);
-
     if (!opcoes.aplicar || ids.length === 0) {
       return {
-        politica: opcoes.politica,
+        politica: 'gps_checkpoints',
         modo: opcoes.aplicar ? 'aplicacao' : 'simulacao',
         elegiveis: ids.length,
         tratados: 0,
@@ -242,26 +261,47 @@ async function executarLoteGps(
       };
     }
 
-    const removidos = await trx(tabela).whereIn('id', ids).del();
-    if (opcoes.executorId) {
-      await auditoriaModel.registrar(
-        {
-          usuario_id: opcoes.executorId,
-          acao: `RETENCAO_${opcoes.politica.toUpperCase()} tratados=${removidos} motivo=${opcoes.motivo}`,
-          modulo: MODULOS_AUDITORIA.VIAGENS,
-        },
-        trx
-      );
-    }
+    const removidos = await trx('checkpoints_gps').whereIn('id', ids).del();
+    await auditoriaModel.registrar(
+      {
+        usuario_id: opcoes.executorId!,
+        acao: `RETENCAO_GPS_CHECKPOINTS tratados=${removidos} motivo=${opcoes.motivo}`,
+        modulo: MODULOS_AUDITORIA.VIAGENS,
+      },
+      trx
+    );
 
     return {
-      politica: opcoes.politica,
+      politica: 'gps_checkpoints',
       modo: 'aplicacao',
       elegiveis: ids.length,
       tratados: removidos,
       bloqueadosPreservacao: 0,
     };
   });
+}
+
+async function simularLoteIntermediariosGps(
+  db: Knex
+): Promise<ResultadoLoteRetencao> {
+  const existe = await db.schema.hasTable('pontos_percurso_gps');
+  if (!existe) {
+    return {
+      politica: 'gps_intermediarios',
+      modo: 'simulacao',
+      elegiveis: 0,
+      tratados: 0,
+      bloqueadosPreservacao: 0,
+    };
+  }
+  const [{ total }] = await db('pontos_percurso_gps').count<{ total: string }[]>({ total: '*' });
+  return {
+    politica: 'gps_intermediarios',
+    modo: 'simulacao',
+    elegiveis: Number(total ?? 0),
+    tratados: 0,
+    bloqueadosPreservacao: 0,
+  };
 }
 
 export async function executarRetencaoDadosFase3(
@@ -275,12 +315,16 @@ export async function executarRetencaoDadosFase3(
 
   const resultados: ResultadoLoteRetencao[] = [];
   for (let i = 0; i < opcoes.lotes; i += 1) {
-    const resultado =
-      opcoes.politica === 'externa'
-        ? await executarLoteExterna(db, opcoes)
-        : await executarLoteGps(db, opcoes);
+    let resultado: ResultadoLoteRetencao;
+    if (opcoes.politica === 'externa') {
+      resultado = await executarLoteExterna(db, opcoes);
+    } else if (opcoes.politica === 'gps_checkpoints') {
+      resultado = await executarLoteCheckpointsGps(db, opcoes);
+    } else {
+      resultado = await simularLoteIntermediariosGps(db);
+    }
     resultados.push(resultado);
-    if (resultado.elegiveis < opcoes.limite) break;
+    if (resultado.elegiveis < opcoes.limite || opcoes.politica === 'gps_intermediarios') break;
   }
   return { lotes: resultados };
 }
