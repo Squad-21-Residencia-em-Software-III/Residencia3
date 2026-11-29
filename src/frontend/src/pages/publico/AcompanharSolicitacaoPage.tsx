@@ -201,7 +201,7 @@ export default function AcompanharSolicitacaoPage() {
 
     try {
       const api = correcaoAtiva ? correcaoExternaApi : solicitacaoExternaApi
-      const consulta: ConsultaComAcoes = await comPrazoAcompanhamento(controle, () => api.consultar(protocoloLimpo, segredo, controle.signal))
+      const consulta: ConsultaPublica = await comPrazoAcompanhamento(controle, () => api.consultar(protocoloLimpo, segredo, controle.signal))
       if (!vigente()) return false
       if (correcaoAtiva && !mesmoProtocolo(protocoloLimpo, consulta.protocolo)) {
         throw new ApiError('Resposta pública inválida.', 502)
