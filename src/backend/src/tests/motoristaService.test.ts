@@ -131,7 +131,7 @@ describe('motoristaService.criar', () => {
 
 describe('motoristaService.atualizar', () => {
   it('atualiza só os campos enviados e audita os nomes dos campos', async () => {
-    await motoristaService.atualizar(9, { validade_cnh: '2031-01-15' }, GF);
+    await motoristaService.atualizar(9, { validade_cnh: '2031-01-15' }, GF, (await motoristaService.buscarDetalhe(9, GF)).versao_cnh);
 
     expect(motoristaModel.atualizarCnh).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, trx);
     expect(motoristaModel.travarNumeroCnh).not.toHaveBeenCalled();
@@ -142,22 +142,30 @@ describe('motoristaService.atualizar', () => {
   });
 
   it('troca de número verifica duplicidade ignorando o próprio registro', async () => {
-    await motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM);
+    await motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM, (await motoristaService.buscarDetalhe(9, ADM)).versao_cnh);
 
     expect(motoristaModel.travarNumeroCnh).toHaveBeenCalledWith('00011122233', trx);
     expect(motoristaModel.existeCnhCanonica).toHaveBeenCalledWith('00011122233', trx, 9);
     expect(JSON.stringify(vi.mocked(auditoriaModel.registrar).mock.calls)).not.toContain('00011122233');
   });
 
+  it.each([undefined, '', 'A'.repeat(42) + 'B', 'inválida'])('rejeita revisão ausente ou malformada (%s)', async (versao) => {
+    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, ADM, versao))
+      .rejects.toMatchObject({ statusCode: 400, codigo: 'VERSAO_CNH_INVALIDA' });
+    expect(motoristaModel.buscarDetalhe).toHaveBeenCalledWith(9, ['FROTA', 'SVO'], trx, true);
+    expect(motoristaModel.atualizarCnh).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+  });
+
   it('404 quando o motorista não existe', async () => {
     vi.mocked(motoristaModel.buscarDetalhe).mockResolvedValue(undefined);
 
-    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, ADM)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, ADM, undefined)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('Gestor SVO não edita motorista FROTA', async () => {
     vi.mocked(motoristaModel.buscarDetalhe).mockResolvedValueOnce(undefined);
-    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, GS)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(motoristaService.atualizar(9, { categoria_cnh: 'D' }, GS, undefined)).rejects.toMatchObject({ statusCode: 404 });
     expect(motoristaModel.buscarDetalhe).toHaveBeenCalledWith(9, ['SVO'], trx, true);
     expect(motoristaModel.atualizarCnh).not.toHaveBeenCalled();
   });
@@ -165,7 +173,7 @@ describe('motoristaService.atualizar', () => {
   it('CNH de outro motorista vira 409', async () => {
     vi.mocked(motoristaModel.existeCnhCanonica).mockResolvedValue(true);
 
-    await expect(motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(motoristaService.atualizar(9, { numero_cnh: '00011122233' }, ADM, (await motoristaService.buscarDetalhe(9, ADM)).versao_cnh)).rejects.toMatchObject({ statusCode: 409 });
     expect(motoristaModel.atualizarCnh).not.toHaveBeenCalled();
   });
 });

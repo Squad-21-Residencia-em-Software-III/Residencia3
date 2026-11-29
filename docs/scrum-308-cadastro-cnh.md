@@ -32,11 +32,11 @@ Confirme a competência e as regras de categoria e validade antes de ativar as f
 | POST /api/motoristas | 201, `Location` para o detalhe e dados do cadastro sem o número. |
 | PATCH /api/motoristas/:id | 200 com os dados atualizados sem o número. O formulário envia a revisão do detalhe em `X-Versao-CNH`. |
 
-O POST recebe `usuario_id`, `numero_cnh`, `categoria_cnh` e `validade_cnh`. O PATCH aceita um ou mais campos de CNH. Ambos rejeitam campos extras, incluindo perfil, tipo, unidade, status e identificadores fora do contrato. A API mantém o PATCH parcial para clientes sem cabeçalho de revisão. Clientes que editam dados a partir de um detalhe devem enviar a revisão para detectar alterações concorrentes.
+O POST recebe `usuario_id`, `numero_cnh`, `categoria_cnh` e `validade_cnh`. O PATCH aceita um ou mais campos de CNH. Ambos rejeitam campos extras, incluindo perfil, tipo, unidade, status e identificadores fora do contrato. O cabeçalho X-Versao-CNH é obrigatório e recebe o valor de versao_cnh obtido no detalhe. O servidor verifica essa revisão na transação depois de autorizar e travar o registro.
 
 | Status | Condição |
 |---|---|
-| 400 | Corpo ou identificador inválido. Os erros de validação indicam o campo afetado. |
+| 400 | Corpo, identificador ou revisão inválidos. Cabeçalho ausente, vazio ou malformado retorna VERSAO_CNH_INVALIDA. |
 | 403 | Perfil sem competência de gestão ou Gestor SVO sem associação. |
 | 404 | Identificador inexistente ou fora da operação autorizada no GET/PATCH. Aplica-se também às rotas de gestão com a flag desligada. |
 | 409 | `CNH_DUPLICADA`, `MOTORISTA_JA_CADASTRADO` ou `CNH_DESATUALIZADA`. Em caso de revisão desatualizada, recarregue o detalhe. |
@@ -52,6 +52,10 @@ O servidor filtra pela operação antes de consultar ou travar o alvo. Durante a
 - A validade é uma data civil `AAAA-MM-DD` de 2000-01-01 a 2099-12-31. A validação inclui ano bissexto e rejeita datas impossíveis. Uma CNH vencida dentro dessa regra pode ser salva. O aviso usa o fuso America/Sao_Paulo.
 - Em edição, campos omitidos mantêm o valor original. Um número legado equivalente com separadores permanece como gravado. Um campo legado fora do padrão recebe aviso e pode ser corrigido independentemente dos demais.
 - Uma falha na carga do detalhe bloqueia o formulário até a recuperação. Se a gravação for confirmada e a lista falhar, a tela mantém a confirmação de gravação e oferece nova tentativa para a lista.
+
+## Vencimentos documentais
+
+A consulta mantém o limite de 200 registros. Validades de CNH fora da faixa institucional, infinitas ou ausentes aparecem como REVISAO_CADASTRAL, com data e dias nulos. A ordenação é determinística, com vencidos e próximos do vencimento primeiro, seguidos pelos registros a revisar e depois pelos demais. Dentro das faixas com data, vale a ordem crescente de vencimento. A tela de Multas mostra um aviso cadastral separado do alerta de vencimento, para conferência humana.
 
 ## Proteção de dados
 
@@ -78,3 +82,8 @@ Na CI, `motoristaCnhPostgres.test.ts` usa o PostgreSQL de serviço e confirma a 
 - PostgreSQL 17.12 descartável em 127.0.0.1:55438, banco frotas_teste. A role postgres aplicou 38 migrations do zero. A role de aplicação frotas_app_scrum308 executou a suíte específica. Cenários de upgrade populado, rollback e colisões foram exercitados em esquemas temporários.
 - Edge com API e PostgreSQL reais na composição local com o head 58e699f do PR #247. Validados cadastro, edição com PATCH parcial, conflito 409, falha de detalhe e falha de recarga da lista com recuperação, escopo do Gestor de Frota, navegação por teclado, retorno de foco e rolagem interna a 320 CSS px. As falhas de rede foram simuladas em duas consultas, com as gravações e a concorrência validadas no backend real.
 - Capturas com dados sintéticos e o número de CNH ocultado. [Desktop](evidencias/scrum-308/desktop-edicao.png) e [320 CSS px](evidencias/scrum-308/mobile-320.png).
+
+### Finalização da revisão independente
+
+- 147 testes dirigidos no backend, com PostgreSQL descartável já migrado e role restrita. O PATCH com revisão ausente ou malformada não alterou dados nem gerou auditoria. Datas infinitas e fora da faixa permaneceram visíveis para revisão, diferenciadas de uma CNH vencida válida.
+- Composição local com c8bad18 do PR #247, que permanece aberto. Build com typecheck e testes do modal, da pilha de diálogos e das notificações. No Edge, verificados abertura, foco contido, Escape, restauração de foco e rolagem interna a 320 CSS px.

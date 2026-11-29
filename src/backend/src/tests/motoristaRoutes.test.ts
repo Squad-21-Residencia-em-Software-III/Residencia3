@@ -279,11 +279,12 @@ describe('SCRUM-308: escrita de motoristas', () => {
     erros.mockRestore();
   });
 
-  it('edição envia ao serviço só os campos informados', async () => {
-    const res = await editar({ validade_cnh: '2031-01-15' });
+  it('edição encaminha ao serviço só os campos informados e a revisão do cabeçalho', async () => {
+    const versao = 'A'.repeat(43);
+    const res = await editar({ validade_cnh: '2031-01-15' }).set('X-Versao-CNH', versao);
 
     expect(res.status).toBe(200);
-    expect(motoristaService.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, expect.anything(), undefined);
+    expect(motoristaService.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, expect.anything(), versao);
   });
 
   it('edição normaliza o número informado', async () => {

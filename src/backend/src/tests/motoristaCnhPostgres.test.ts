@@ -49,6 +49,11 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
   const editar = (autor: Conta, id: number, corpo: object) =>
     request(app).patch(`/api/motoristas/${id}`).set('Authorization', autor.token).send(corpo);
   const buscar = (autor: Conta, id: number) => request(app).get('/api/motoristas/' + id).set('Authorization', autor.token);
+  const editarComVersao = async (autor: Conta, id: number, corpo: object) => {
+    const detalhe = await buscar(autor, id);
+    expect(detalhe.status).toBe(200);
+    return editar(autor, id, corpo).set('X-Versao-CNH', detalhe.body.versao_cnh);
+  };
   const corpo = async (perfil: Perfil = 'MOTORISTA_FROTA', numero = cnhSintetica()) => ({
     usuario_id: (await conta(perfil)).id, numero_cnh: numero, categoria_cnh: 'B', validade_cnh: '2030-12-31',
   });
@@ -153,7 +158,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const criado = await criar(admin, { ...(await corpo()), categoria_cnh: 'AB' });
     const antes = criado.body;
 
-    const res = await editar(gestorFrota, antes.id, { validade_cnh: '2032-02-29' });
+    const res = await editarComVersao(gestorFrota, antes.id, { validade_cnh: '2032-02-29' });
 
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).not.toHaveProperty('numero_cnh');
@@ -168,7 +173,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const dadosSegundo = await corpo();
     const segundo = (await criar(admin, dadosSegundo)).body;
 
-    const res = await editar(admin, segundo.id, { numero_cnh: formatada(dadosPrimeiro.numero_cnh) });
+    const res = await editarComVersao(admin, segundo.id, { numero_cnh: formatada(dadosPrimeiro.numero_cnh) });
 
     expect(res.status).toBe(409);
     expect(JSON.stringify(res.body)).not.toMatch(new RegExp(`${primeiro.id}|${primeiro.usuario_id}|${primeiro.nome}`));
@@ -199,7 +204,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const dados = await corpo('MOTORISTA_SVO');
     const criado = await criar(gestorSvo, dados);
     expect(criado.status).toBe(201);
-    expect((await editar(gestorSvo, criado.body.id, { categoria_cnh: 'D' })).status).toBe(200);
+    expect((await editarComVersao(gestorSvo, criado.body.id, { categoria_cnh: 'D' })).status).toBe(200);
     await db('usuarios').where({ id: dados.usuario_id }).update({ perfil: 'MOTORISTA_FROTA' });
     expect((await buscar(gestorFrota, criado.body.id)).status).toBe(404);
     expect((await criar(gestorFrota, dados)).status).toBe(422);
@@ -211,10 +216,10 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
       const [legado] = await db('motoristas').insert({ ...dados, numero_cnh: numero, categoria_cnh: 'b ', tipo_motorista: 'FROTA' }).returning('id');
       const { id } = legado;
       const alteracoes = { categoria_cnh: 'B', ...(numero.endsWith('/') ? {} : { numero_cnh: normalizarCnh(numero) }) };
-      expect((await editar(admin, id, alteracoes)).status).toBe(200);
+      expect((await editarComVersao(admin, id, alteracoes)).status).toBe(200);
       expect((await db('motoristas').where({ id }).first()).numero_cnh).toBe(numero);
       expect(await db('auditorias').where('acao', 'ATUALIZOU_MOTORISTA id=' + id + ' campos=categoria_cnh')).toHaveLength(1);
-      expect((await editar(admin, id, alteracoes)).status).toBe(200);
+      expect((await editarComVersao(admin, id, alteracoes)).status).toBe(200);
       expect(await db('auditorias').whereLike('acao', 'ATUALIZOU_MOTORISTA id=' + id + ' %')).toHaveLength(1);
     }
   });
@@ -224,11 +229,47 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const [legado] = await db('motoristas').insert({ ...dados, validade_cnh: '-infinity', tipo_motorista: 'FROTA' }).returning('id');
     const detalhe = await buscar(admin, legado.id);
     expect(detalhe.body).toMatchObject({ validade_cnh: '-infinity', cnh_vencida: false });
-    expect((await editar(admin, legado.id, { categoria_cnh: 'C' })).status).toBe(200);
+    expect((await editarComVersao(admin, legado.id, { categoria_cnh: 'C' })).status).toBe(200);
     expect((await buscar(admin, legado.id)).body.validade_cnh).toBe('-infinity');
     const vencimentos = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
     expect(vencimentos.status).toBe(200);
-    expect(vencimentos.body).not.toContainEqual(expect.objectContaining({ tipo_documento: 'CNH', referencia_id: legado.id }));
+    expect(vencimentos.body).toContainEqual(expect.objectContaining({
+      tipo_documento: 'CNH', referencia_id: legado.id, data_vencimento: null,
+      dias_para_vencimento: null, status_vencimento: 'REVISAO_CADASTRAL',
+      identificacao: '•••••••' + dados.numero_cnh.slice(-4),
+    }));
+  });
+
+  it('lista CNHs fora da faixa e infinitas para revisão, separadas de uma CNH vencida válida', async () => {
+    const datas = ['1999-12-31', '2100-01-01', 'infinity', '2001-01-01'];
+    const registros = [];
+    for (const validade_cnh of datas) {
+      const dados = await corpo();
+      const [{ id }] = await db('motoristas').insert({ ...dados, validade_cnh, tipo_motorista: 'FROTA' }).returning('id');
+      registros.push({ id, numero: dados.numero_cnh });
+    }
+    const res = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
+    expect(res.status).toBe(200);
+    const resultado = registros.map(({ id }) => res.body.find((d: { id: string }) => d.id === 'MOTORISTA-' + id));
+    for (const doc of resultado.slice(0, 3)) {
+      expect(doc).toMatchObject({ data_vencimento: null, dias_para_vencimento: null, status_vencimento: 'REVISAO_CADASTRAL' });
+    }
+    expect(resultado[3]).toMatchObject({ data_vencimento: '2001-01-01', status_vencimento: 'VENCIDO' });
+    for (const { numero } of registros) expect(res.text).not.toContain(numero);
+  });
+
+  it('rejeita revisão ausente, vazia ou inválida sem persistir nem auditar', async () => {
+    const { body: { id } } = await criar(admin, await corpo());
+    const antes = await buscar(admin, id);
+    for (const versao of [undefined, '', 'A'.repeat(42) + 'B', 'invalida']) {
+      const patch = editar(admin, id, { categoria_cnh: 'E' });
+      if (versao !== undefined) patch.set('X-Versao-CNH', versao);
+      const res = await patch;
+      expect(res.status).toBe(400);
+      expect(res.body.codigo).toBe('VERSAO_CNH_INVALIDA');
+    }
+    expect((await buscar(admin, id)).body).toEqual(antes.body);
+    expect(await db('auditorias').whereLike('acao', 'ATUALIZOU_MOTORISTA id=' + id + ' %')).toHaveLength(0);
   });
 
   it('rejeita uma edição concorrente com a versão antiga e preserva mudanças parciais', async () => {
@@ -267,7 +308,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
   it('falha de auditoria em uma edição desfaz o PATCH', async () => {
     const { body: { id } } = await criar(admin, await corpo());
     vi.spyOn(auditoriaModel, 'registrar').mockRejectedValueOnce(new Error('auditoria indisponível'));
-    const falha = await editar(admin, id, { categoria_cnh: 'D' });
+    const falha = await editarComVersao(admin, id, { categoria_cnh: 'D' });
     expect(falha.status).toBe(500);
     expect((await buscar(admin, id)).body.categoria_cnh).toBe('B');
   });

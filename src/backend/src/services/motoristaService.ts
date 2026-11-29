@@ -141,13 +141,16 @@ export const motoristaService = {
     }
   },
 
-  async atualizar(id: number, dados: AtualizarMotoristaInput, autor: AutorMotorista, versaoEsperada?: string): Promise<MotoristaGravado> {
+  async atualizar(id: number, dados: AtualizarMotoristaInput, autor: AutorMotorista, versaoEsperada: string | undefined): Promise<MotoristaGravado> {
     try {
       return await db.transaction(async (trx) => {
         const tipos = await conferirAutor(autor, trx);
         const atual = await motoristaModel.buscarDetalhe(id, tipos, trx, true);
         if (!atual) throw motoristaNaoEncontrado();
-        if (versaoEsperada !== undefined && versaoEsperada !== versaoCnh(atual)) {
+        if (versaoEsperada?.length !== 43 || Buffer.from(versaoEsperada, 'base64url').toString('base64url') !== versaoEsperada) {
+          throw new AppError('Informe a revisão da CNH obtida no detalhe antes de editar.', 400, 'VERSAO_CNH_INVALIDA');
+        }
+        if (versaoEsperada !== versaoCnh(atual)) {
           throw new AppError('Os dados da CNH foram alterados. Recarregue o cadastro antes de editar.', 409, 'CNH_DESATUALIZADA');
         }
 
