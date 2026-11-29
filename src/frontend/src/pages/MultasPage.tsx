@@ -23,15 +23,16 @@ import { documentosApi, type DocumentoComAlerta } from '../services/api/document
 import { mensagemDeErro } from '../services/api/http';
 import { ModalMulta } from './multas/ModalMulta';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
+import { dataHoraLocalMulta, FUSO_MULTAS } from '../utils/dataMulta';
 import { usePermissao } from '../utils/permissoes';
 
 function formatarDataHora(iso: string): string {
   try {
     const d = new Date(iso);
     return (
-      d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }) +
+      d.toLocaleDateString('pt-BR', { timeZone: FUSO_MULTAS, day: '2-digit', month: '2-digit', year: 'numeric' }) +
       ' ' +
-      d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      d.toLocaleTimeString('pt-BR', { timeZone: FUSO_MULTAS, hour: '2-digit', minute: '2-digit' })
     );
   } catch {
     return iso;
@@ -47,7 +48,7 @@ export default function MultasPage() {
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('multas.gerenciar');
   // Cada gestor só altera multas de veículos da própria frota (o Administrador, nas duas)
-  const podeGerenciar = (m: Multa) => podeNaFrota('multas.gerenciar', m.veiculo_tipo_frota);
+  const podeGerenciar = (m: Multa) => !m.somente_leitura && podeNaFrota('multas.gerenciar', m.veiculo_tipo_frota);
   const [documentosAlerta, setDocumentosAlerta] = useState<DocumentoComAlerta[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
@@ -61,6 +62,7 @@ export default function MultasPage() {
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
+  const [avisoDuplicidade, setAvisoDuplicidade] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; erro: boolean } | null>(null);
 
   const exibirFeedback = (msg: string, erro = false) => {
@@ -135,7 +137,7 @@ export default function MultasPage() {
       total: multas.length,
       qtdPendentes: pendentes.length,
       valorPendentes: brl(pendentes.reduce((acc, m) => acc + Number(m.valor), 0)),
-      semMotorista: multas.filter((m) => !m.motorista_id && m.status_pagamento !== 'CANCELADO')
+      semMotorista: multas.filter((m) => !m.motorista_id && !m.somente_leitura && m.status_pagamento !== 'CANCELADO')
         .length,
     };
   }, [multas]);
@@ -144,7 +146,7 @@ export default function MultasPage() {
     const termo = busca.trim().toLowerCase();
     return multas.filter((m) => {
       if (filtroStatus && m.status_pagamento !== filtroStatus) return false;
-      const dia = m.data_infracao.slice(0, 10);
+      const dia = dataHoraLocalMulta(m.data_infracao).slice(0, 10);
       if (de && dia < de) return false;
       if (ate && dia > ate) return false;
       if (!termo) return true;
@@ -181,10 +183,16 @@ export default function MultasPage() {
   const handleSalvar = async (dados: NovaMultaInput) => {
     try {
       if (multaEditando) {
-        await multasApi.atualizar(multaEditando.id, dados);
+        const { data_infracao, ...demaisCampos } = dados;
+        const atualizada = await multasApi.atualizar(multaEditando.id, {
+          ...demaisCampos,
+          ...(data_infracao !== multaEditando.data_infracao ? { data_infracao } : {}),
+        });
+        setAvisoDuplicidade(atualizada?.aviso_duplicidade === true);
         exibirFeedback(`Multa MLT-${String(multaEditando.id).padStart(4, '0')} atualizada com sucesso.`);
       } else {
         const criada = await multasApi.criar(dados);
+        setAvisoDuplicidade(criada.aviso_duplicidade === true);
         exibirFeedback(`Multa MLT-${String(criada.id).padStart(4, '0')} registrada com sucesso.`);
       }
       carregarDados();
@@ -194,7 +202,6 @@ export default function MultasPage() {
     }
   };
 
-  // Decisão de vínculo (BL25/RN17): a tela do modal trata o conflito de versão; aqui só avisa e recarrega.
   const handleDecidirVinculo = async (id: number, dados: DecisaoVinculoInput): Promise<Multa> => {
     try {
       const atualizada = await multasApi.decidirVinculo(id, dados);
@@ -226,6 +233,11 @@ export default function MultasPage() {
   return (
     <div className="grid gap-6">
       {feedback && <Alert tone={feedback.erro ? 'danger' : 'success'}>{feedback.msg}</Alert>}
+      {avisoDuplicidade && (
+        <Alert tone="info" onClose={() => setAvisoDuplicidade(false)}>
+          Possível duplicidade. Confira os registros do veículo com a mesma data e valor.
+        </Alert>
+      )}
       {avisoDependencias && <Alert tone="warning">{avisoDependencias}</Alert>}
 
       {/* Alerta Preventivo de Vencimento de CNH/CRLV (RN15) */}
@@ -369,7 +381,7 @@ export default function MultasPage() {
                     <div className="text-[0.8125rem] text-slate-700">{formatarDataHora(m.data_infracao)}</div>
                     {m.data_vencimento && (
                       <div className="text-[0.6875rem] text-slate-400">
-                        Venc.: {new Date(m.data_vencimento).toLocaleDateString('pt-BR')}
+                        Venc.: {m.data_vencimento.slice(0, 10).split('-').reverse().join('/')}
                       </div>
                     )}
                   </td>
@@ -380,7 +392,9 @@ export default function MultasPage() {
                     </div>
                   </td>
                   <td>
-                    {m.motorista_nome ? (
+                    {m.somente_leitura ? (
+                      <Badge tone="neutral">Vínculo restrito</Badge>
+                    ) : m.motorista_nome ? (
                       <span className="text-[0.8125rem] text-slate-700">{m.motorista_nome}</span>
                     ) : (
                       <Badge tone="danger">
@@ -459,6 +473,7 @@ export default function MultasPage() {
           onClose={() => setModalAberto(false)}
           onSalvar={handleSalvar}
           onDecidirVinculo={handleDecidirVinculo}
+          onRecarregar={() => { setModalAberto(false); void carregarDados(); }}
         />
       )}
 

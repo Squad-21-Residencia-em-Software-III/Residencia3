@@ -14,7 +14,7 @@
 exports.up = async (knex) => {
   await knex.raw(`
     ALTER TABLE multas
-      ADD COLUMN IF NOT EXISTS versao_vinculo INTEGER NOT NULL DEFAULT 1;
+      ADD COLUMN versao_vinculo INTEGER NOT NULL DEFAULT 1;
 
     ALTER TABLE multas
       ADD CONSTRAINT chk_multas_versao_vinculo CHECK (versao_vinculo >= 1);
@@ -28,6 +28,10 @@ exports.up = async (knex) => {
       origem_evidencia VARCHAR(30) NOT NULL,
       evidencia_id INTEGER NULL,
       motivo TEXT NULL,
+      veiculo_id INTEGER NOT NULL REFERENCES veiculos(id) ON DELETE RESTRICT,
+      instante_infracao TIMESTAMPTZ NOT NULL,
+      evidencia_inicio TIMESTAMPTZ NULL,
+      evidencia_fim TIMESTAMPTZ NULL,
       versao_anterior INTEGER NOT NULL,
       versao_nova INTEGER NOT NULL,
       autor_id INTEGER NOT NULL,
@@ -43,9 +47,16 @@ exports.up = async (knex) => {
       CONSTRAINT chk_multas_vinculos_historico_tipo
         CHECK (tipo_decisao IN ('VINCULO', 'CORRECAO', 'REMOCAO', 'SEM_VINCULO')),
       CONSTRAINT chk_multas_vinculos_historico_origem
-        CHECK (origem_evidencia IN ('VIAGEM_ADMINISTRATIVA', 'ORDEM_SVO', 'MANUAL')),
+        CHECK (origem_evidencia IN ('VIAGEM_ADMINISTRATIVA', 'ORDEM_SVO', 'DESLOCAMENTO_SVO', 'MANUAL')),
       CONSTRAINT chk_multas_vinculos_historico_versao
-        CHECK (versao_nova = versao_anterior + 1),
+        CHECK (versao_anterior >= 1 AND versao_nova = versao_anterior + 1),
+      UNIQUE (multa_id, versao_nova),
+      CONSTRAINT chk_multas_vinculos_historico_janela CHECK (
+        (origem_evidencia = 'MANUAL' AND evidencia_inicio IS NULL AND evidencia_fim IS NULL)
+        OR (origem_evidencia <> 'MANUAL' AND evidencia_inicio IS NOT NULL
+            AND evidencia_inicio <= instante_infracao
+            AND (evidencia_fim >= instante_infracao OR (evidencia_fim IS NULL AND motivo IS NOT NULL)))
+      ),
       -- O tipo da decisão precisa ser coerente com o vínculo anterior e o novo.
       CONSTRAINT chk_multas_vinculos_historico_coerencia
         CHECK (
@@ -75,13 +86,58 @@ exports.up = async (knex) => {
 
     CREATE INDEX idx_multas_vinculos_historico_multa
       ON multas_vinculos_historico (multa_id, decidido_em DESC, id DESC);
+
+    REVOKE UPDATE, DELETE, TRUNCATE ON multas_vinculos_historico FROM PUBLIC;
+
+    CREATE FUNCTION impedir_mutacao_historico_vinculo() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      RAISE EXCEPTION 'O histórico de vínculo de multas é imutável' USING ERRCODE = '55000';
+    END;
+    $$;
+    CREATE TRIGGER multas_vinculos_historico_imutavel
+      BEFORE UPDATE OR DELETE OR TRUNCATE ON multas_vinculos_historico
+      FOR EACH STATEMENT EXECUTE FUNCTION impedir_mutacao_historico_vinculo();
+
+    CREATE FUNCTION conferir_estado_historico_vinculo() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM multas
+        WHERE id = NEW.multa_id AND versao_vinculo = NEW.versao_nova
+          AND motorista_id IS NOT DISTINCT FROM NEW.motorista_novo_id
+          AND veiculo_id = NEW.veiculo_id AND data_infracao = NEW.instante_infracao
+      ) THEN
+        RAISE EXCEPTION 'A decisão de vínculo diverge do estado da multa' USING ERRCODE = '23514';
+      END IF;
+      RETURN NULL;
+    END;
+    $$;
+    CREATE CONSTRAINT TRIGGER multas_vinculos_historico_estado
+      AFTER INSERT ON multas_vinculos_historico DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW EXECUTE FUNCTION conferir_estado_historico_vinculo();
   `);
+  const appRole = process.env.POSTGRES_APP_USER;
+  if (appRole) {
+    const { rows } = await knex.raw('SELECT 1 FROM pg_roles WHERE rolname = ?', [appRole]);
+    if (rows.length) {
+      await knex.raw('REVOKE UPDATE, DELETE, TRUNCATE ON multas_vinculos_historico FROM ??', [appRole]);
+    }
+  }
 };
 
 /** @param {import('knex').Knex} knex */
 exports.down = async (knex) => {
   await knex.raw(`
-    DROP TABLE IF EXISTS multas_vinculos_historico;
+    LOCK TABLE multas_vinculos_historico IN ACCESS EXCLUSIVE MODE;
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM multas_vinculos_historico) THEN
+        RAISE EXCEPTION 'Existem decisões de vínculo; use uma migration de avanço para preservar o histórico';
+      END IF;
+    END;
+    $$;
+    DROP TABLE multas_vinculos_historico;
+    DROP FUNCTION impedir_mutacao_historico_vinculo();
+    DROP FUNCTION conferir_estado_historico_vinculo();
     ALTER TABLE multas DROP CONSTRAINT IF EXISTS chk_multas_versao_vinculo;
     ALTER TABLE multas DROP COLUMN IF EXISTS versao_vinculo;
   `);

@@ -179,7 +179,7 @@ describe('Rotas de Multas (/api/multas)', () => {
       expect(multaService.atualizar).toHaveBeenCalledWith(
         10,
         { status_pagamento: 'PAGO', motorista_id: 3 },
-        1
+        1, PERFIS.GESTOR_FROTA
       );
     });
 
@@ -205,7 +205,7 @@ describe('Rotas de Multas (/api/multas)', () => {
         .set('Authorization', token);
 
       expect(resposta.status).toBe(204);
-      expect(multaService.excluir).toHaveBeenCalledWith(10, 1);
+      expect(multaService.excluir).toHaveBeenCalledWith(10, 1, PERFIS.GESTOR_FROTA);
     });
   });
 
@@ -232,7 +232,7 @@ describe('Rotas de Multas (/api/multas)', () => {
       expect(resposta.body.decisao_humana_obrigatoria).toBe(true);
       expect(multaService.sugerirMotoristas).toHaveBeenCalledWith(
         { veiculo_id: 1, data_infracao: '2026-11-15T08:00' },
-        PERFIS.GESTOR_FROTA
+        1, PERFIS.GESTOR_FROTA
       );
     });
 
@@ -406,6 +406,7 @@ describe('Rotas de Multas (/api/multas)', () => {
           versao_anterior: 2,
           versao_nova: 3,
           decidido_em: new Date('2026-11-16T12:00:00Z'),
+          veiculo_id: 5, instante_infracao: new Date(), evidencia_inicio: null, evidencia_fim: null,
           motorista_anterior_id: 10,
           motorista_anterior_nome: 'Ana Souza',
           motorista_novo_id: 20,
@@ -422,7 +423,7 @@ describe('Rotas de Multas (/api/multas)', () => {
       expect(resposta.status).toBe(200);
       expect(resposta.body[0].tipo_decisao).toBe('CORRECAO');
       expect(Object.keys(resposta.body[0])).not.toContain('email');
-      expect(multaService.listarHistoricoVinculo).toHaveBeenCalledWith(10);
+      expect(multaService.listarHistoricoVinculo).toHaveBeenCalledWith(10, 1, PERFIS.GESTOR_FROTA);
     });
 
     it('deve barrar histórico de multa de veículo SVO para o Gestor de Frota', async () => {

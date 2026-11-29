@@ -183,22 +183,20 @@ export function SelecaoCondutor({
           <span>Escolher outro motorista (decisão manual, com motivo)</span>
         </label>
 
-        {edicao && (
-          <label className="flex items-start gap-2 rounded-md border border-border p-2.5 text-sm">
-            <input
-              type="radio"
-              name={`${base}-condutor`}
-              className="mt-1 h-4 w-4 accent-primary"
-              checked={escolha.modo === 'sem_vinculo'}
-              onChange={() => escolherModo('sem_vinculo')}
-            />
-            <span>
-              {motoristaAtualNome
-                ? 'Remover o vínculo (com motivo)'
-                : 'Registrar que o condutor não foi identificado (com motivo)'}
-            </span>
-          </label>
-        )}
+        <label className="flex items-start gap-2 rounded-md border border-border p-2.5 text-sm">
+          <input
+            type="radio"
+            name={`${base}-condutor`}
+            className="mt-1 h-4 w-4 accent-primary"
+            checked={escolha.modo === 'sem_vinculo'}
+            onChange={() => escolherModo('sem_vinculo')}
+          />
+          <span>
+            {motoristaAtualNome
+              ? 'Remover o vínculo (com motivo)'
+              : 'Registrar que o condutor não foi identificado (com motivo)'}
+          </span>
+        </label>
       </div>
 
       {escolha.modo === 'manual' && (

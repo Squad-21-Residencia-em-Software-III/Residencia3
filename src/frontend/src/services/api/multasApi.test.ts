@@ -69,7 +69,7 @@ describe('multasApi e documentosApi', () => {
       expect(corpo.vinculo).toEqual({ origem_evidencia: 'VIAGEM_ADMINISTRATIVA', evidencia_id: 50, motivo: null });
     });
 
-    it('não deve enviar vínculo quando não há motorista', async () => {
+    it('envia a decisão explícita de manter sem motorista', async () => {
       fetchMock.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ id: 6 }) });
 
       await multasApi.criar({
@@ -83,7 +83,7 @@ describe('multasApi e documentosApi', () => {
 
       const corpo = JSON.parse(fetchMock.mock.calls[0][1].body);
       expect(corpo.motorista_id).toBeNull();
-      expect(corpo.vinculo).toBeUndefined();
+      expect(corpo.vinculo).toEqual({ origem_evidencia: 'MANUAL', evidencia_id: null, motivo: 'x' });
     });
 
     it('deve consultar candidatos via GET /api/multas/candidatos-motorista', async () => {

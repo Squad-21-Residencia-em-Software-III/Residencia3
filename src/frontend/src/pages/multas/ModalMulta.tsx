@@ -1,4 +1,5 @@
-import { useMemo, useState, useEffect } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
+import { dataHoraLocalMulta } from '../../utils/dataMulta';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
 import { LABELS_STATUS_MULTA, STATUS_MULTA } from '../../types/multa';
@@ -31,16 +32,10 @@ interface ModalMultaProps {
    * motivo). Devolve a multa atualizada, com a nova `versao_vinculo`.
    */
   onDecidirVinculo?: (multaId: number, dados: DecisaoVinculoInput) => Promise<Multa>;
+  onRecarregar?: () => void;
   veiculoIdInicial?: string;
   /** Restringe os veículos selecionáveis (ex.: Gestor de Frota só registra multa de veículo da frota administrativa). */
   filtrarVeiculo?: (veiculo: Veiculo) => boolean;
-}
-
-/** Data/hora local no formato do input datetime-local (AAAA-MM-DDTHH:mm). */
-function agoraLocal(): string {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 16);
 }
 
 export function ModalMulta({
@@ -48,20 +43,21 @@ export function ModalMulta({
   onClose,
   onSalvar,
   onDecidirVinculo,
+  onRecarregar,
   veiculoIdInicial,
   filtrarVeiculo,
 }: ModalMultaProps) {
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const [motoristas, setMotoristas] = useState<Motorista[]>([]);
-  const agora = useMemo(agoraLocal, []);
+  const agora = useMemo(() => dataHoraLocalMulta(new Date()), []);
 
   const [veiculoId, setVeiculoId] = useState(
     multa ? String(multa.veiculo_id) : veiculoIdInicial ?? '',
   );
   // Vínculo hoje gravado e a versão vista nesta tela (controle de decisão concorrente).
-  const [vinculoAtual, setVinculoAtual] = useState<{ motoristaId: number | null; versao: number }>({
+  const [vinculoAtual, setVinculoAtual] = useState<{ motoristaId: number | null; versao?: number }>({
     motoristaId: multa?.motorista_id ?? null,
-    versao: multa?.versao_vinculo ?? 1,
+    versao: multa?.versao_vinculo,
   });
   const [escolha, setEscolha] = useState<EscolhaCondutor>(ESCOLHA_INICIAL);
   const [sugestao, setSugestao] = useState<SugestaoMotoristas | null>(null);
@@ -70,7 +66,10 @@ export function ModalMulta({
   const [decidindo, setDecidindo] = useState(false);
   const [avisoVinculo, setAvisoVinculo] = useState('');
   const [versaoHistorico, setVersaoHistorico] = useState(0);
-  const [dataInfracao, setDataInfracao] = useState(multa?.data_infracao?.slice(0, 16) ?? agora);
+  const dataOriginal = multa ? dataHoraLocalMulta(multa.data_infracao) : undefined;
+  const [dataInfracao, setDataInfracao] = useState(dataOriginal ?? agora);
+  const operacaoEmAndamento = useRef(false);
+  const [recarregarObrigatorio, setRecarregarObrigatorio] = useState(false);
   const [dataVencimento, setDataVencimento] = useState(multa?.data_vencimento ?? '');
   const [idInfracao, setIdInfracao] = useState(multa?.id_infracao ?? '');
   const [orgao, setOrgao] = useState(multa?.orgao_autuador ?? '');
@@ -107,7 +106,7 @@ export function ModalMulta({
     return () => {
       ativo = false;
     };
-  }, [veiculoId]);
+  }, []);
 
   // Só veículos permitidos ao perfil: a seleção inicial e a de ações rápidas passam por aqui
   const { permitidos: veiculosPermitidos, selecaoValida } = useVeiculoPermitido(
@@ -117,7 +116,20 @@ export function ModalMulta({
     setVeiculoId,
   );
 
-  const buscaDisponivel = Boolean(Number(veiculoId)) && selecaoValida && Boolean(dataInfracao) && dataInfracao <= agoraLocal();
+  const contextoEditado = Boolean(multa && (String(multa.veiculo_id) !== veiculoId || dataOriginal !== dataInfracao));
+  const instanteConsulta = multa && !contextoEditado ? multa.data_infracao : dataInfracao;
+  const buscaDisponivel = !contextoEditado && Boolean(veiculoId) && selecaoValida && Boolean(dataInfracao);
+  const chaveContexto = JSON.stringify([multa?.id, veiculoId, instanteConsulta, vinculoAtual.versao]);
+  const [chaveSugestao, setChaveSugestao] = useState('');
+  const sugestaoAtual = chaveSugestao === chaveContexto ? sugestao : null;
+  const frota = veiculosPermitidos.find((v) => String(v.id) === veiculoId)?.tipo_frota;
+  const motoristasPermitidos = frota ? motoristas.filter((m) => m.tipo_motorista === (frota === 'SVO' ? 'SVO' : 'FROTA')) : [];
+
+  const alterarContexto = (atualizar: (valor: string) => void, valor: string) => {
+    setEscolha(ESCOLHA_INICIAL);
+    setChaveSugestao('');
+    atualizar(valor);
+  };
 
   // Busca candidatos (somente leitura) pelo veículo e horário; cancela a busca anterior.
   useEffect(() => {
@@ -131,9 +143,12 @@ export function ModalMulta({
     setBuscando(true);
     const espera = setTimeout(() => {
       multasApi
-        .candidatosMotorista(Number(veiculoId), dataInfracao, controle.signal)
+        .candidatosMotorista(Number(veiculoId), instanteConsulta, controle.signal)
         .then((resposta) => {
-          if (!controle.signal.aborted) setSugestao(resposta);
+          if (!controle.signal.aborted) {
+            setSugestao(resposta);
+            setChaveSugestao(chaveContexto);
+          }
         })
         .catch((err) => {
           if (!controle.signal.aborted) setErroBusca(mensagemDeErro(err));
@@ -146,7 +161,7 @@ export function ModalMulta({
       clearTimeout(espera);
       controle.abort();
     };
-  }, [veiculoId, dataInfracao, buscaDisponivel]);
+  }, [veiculoId, instanteConsulta, buscaDisponivel, chaveContexto]);
 
   // A sugestão mudou: a confirmação anterior não vale mais e um candidato que sumiu é descartado.
   useEffect(() => {
@@ -158,20 +173,19 @@ export function ModalMulta({
   }, [sugestao]);
 
   const resolucao = useMemo(
-    () => resolverDecisao(escolha, sugestao, vinculoAtual.motoristaId),
-    [escolha, sugestao, vinculoAtual.motoristaId],
+    () => resolverDecisao(escolha, sugestaoAtual, vinculoAtual.motoristaId),
+    [escolha, sugestaoAtual, vinculoAtual.motoristaId],
   );
   const motoristaAtualNome = vinculoAtual.motoristaId
-    ? motoristas.find((m) => m.id === vinculoAtual.motoristaId)?.nome ?? `Motorista ${vinculoAtual.motoristaId}`
+    ? motoristasPermitidos.find((m) => m.id === vinculoAtual.motoristaId)?.nome ?? 'Vínculo atual indisponível nesta frota'
     : undefined;
-  const vinculoRevisar =
-    Boolean(multa) &&
-    vinculoAtual.motoristaId !== null &&
-    (String(multa?.veiculo_id) !== veiculoId || multa?.data_infracao?.slice(0, 16) !== dataInfracao);
-
   const registrarDecisao = async () => {
     const decisao = resolucao.decisao;
-    if (!multa || !onDecidirVinculo || !decisao || resolucao.erro) return;
+    if (!multa || !onDecidirVinculo || !decisao || resolucao.erro || contextoEditado ||
+        !vinculoAtual.versao || recarregarObrigatorio || operacaoEmAndamento.current) return;
+    if (decisao.origem_evidencia === 'MANUAL' && decisao.motorista_id !== null &&
+        !motoristasPermitidos.some((m) => m.id === decisao.motorista_id)) return;
+    operacaoEmAndamento.current = true;
     setDecidindo(true);
     setErro('');
     setAvisoVinculo('');
@@ -183,44 +197,47 @@ export function ModalMulta({
         evidencia_id: decisao.evidencia_id,
         motivo: decisao.motivo,
       });
+      if (atualizada.id !== multa.id || atualizada.versao_vinculo !== vinculoAtual.versao + 1 ||
+          atualizada.motorista_id !== decisao.motorista_id) {
+        setRecarregarObrigatorio(true);
+        setErro('Recarregue a multa antes de registrar outra alteração.');
+        return;
+      }
       setVinculoAtual({
-        motoristaId: atualizada.motorista_id ?? null,
-        versao: atualizada.versao_vinculo ?? vinculoAtual.versao + 1,
+        motoristaId: atualizada.motorista_id,
+        versao: atualizada.versao_vinculo,
       });
       setEscolha(ESCOLHA_INICIAL);
       setVersaoHistorico((v) => v + 1);
       setAvisoVinculo('Decisão de vínculo registrada.');
     } catch (err) {
       if (err instanceof ApiError && err.codigo === 'VINCULO_DESATUALIZADO') {
-        // Outro gestor decidiu antes: mostra a decisão atual e exige nova revisão e confirmação.
-        const atual = err.contexto as { versao_atual?: number; motorista_id_atual?: number | null } | undefined;
-        if (atual?.versao_atual) {
-          setVinculoAtual({ motoristaId: atual.motorista_id_atual ?? null, versao: atual.versao_atual });
-        }
         setEscolha(ESCOLHA_INICIAL);
-        setVersaoHistorico((v) => v + 1);
-        setErro('Outro gestor decidiu o vínculo desta multa antes de você. Revise a decisão atual e o histórico antes de decidir novamente.');
+        setRecarregarObrigatorio(true);
+        setErro('A multa mudou. Recarregue os dados e revise o vínculo antes de decidir novamente.');
       } else {
         setErro(mensagemDeErro(err));
       }
     } finally {
+      operacaoEmAndamento.current = false;
       setDecidindo(false);
     }
   };
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (enviando) return;
+    if (operacaoEmAndamento.current || recarregarObrigatorio) return;
 
     const vId = Number(veiculoId);
-    const v = parseFloat(valor.replace(',', '.'));
+    const v = Number(valor.replace(',', '.'));
     const p = Number(pontos);
 
     if (!vId) return setErro('Selecione o veículo.');
     if (!selecaoValida) return setErro(MENSAGEM_VEICULO_NAO_PERMITIDO);
     if (!dataInfracao) return setErro('Informe a data e hora da infração.');
-    if (dataInfracao > agoraLocal()) return setErro('A data da infração não pode ser futura.');
-    if (!v || v <= 0) return setErro('Informe um valor maior que zero.');
+    if (dataInfracao > dataHoraLocalMulta(new Date())) return setErro('A data da infração não pode ser futura.');
+    if (!Number.isFinite(v) || v <= 0) return setErro('Informe um valor maior que zero.');
+    if (Number(v.toFixed(2)) !== v) return setErro('Informe um valor com até duas casas decimais.');
     if (!Number.isInteger(p) || p < 0) return setErro('Informe os pontos (número inteiro, 0 ou mais).');
     if (dataVencimento && dataVencimento < dataInfracao.slice(0, 10)) {
       return setErro('O vencimento não pode ser anterior à data da infração.');
@@ -232,15 +249,19 @@ export function ModalMulta({
       return setErro('Registre a decisão de vínculo (botão "Registrar decisão de vínculo") ou volte para "Manter" antes de salvar.');
     }
     const decisaoCriacao = !multa ? resolucao.decisao : null;
+    if (decisaoCriacao?.origem_evidencia === 'MANUAL' && decisaoCriacao.motorista_id !== null &&
+        !motoristasPermitidos.some((m) => m.id === decisaoCriacao.motorista_id)) {
+      return setErro('Selecione um motorista da frota do veículo.');
+    }
+    operacaoEmAndamento.current = true;
 
     setErro('');
     setEnviando(true);
     try {
       await onSalvar({
         veiculo_id: vId,
-        // Na edição o vínculo só muda pela decisão auditada; aqui segue como está gravado.
-        motorista_id: multa ? vinculoAtual.motoristaId : (decisaoCriacao?.motorista_id ?? null),
-        ...(decisaoCriacao && decisaoCriacao.motorista_id !== null
+        ...(!multa ? { motorista_id: decisaoCriacao?.motorista_id ?? null } : {}),
+        ...(decisaoCriacao
           ? {
               vinculo: {
                 origem_evidencia: decisaoCriacao.origem_evidencia,
@@ -249,12 +270,12 @@ export function ModalMulta({
               },
             }
           : {}),
-        id_infracao: idInfracao.trim() || undefined,
-        orgao_autuador: orgao.trim() || undefined,
-        data_infracao: dataInfracao,
+        id_infracao: idInfracao,
+        orgao_autuador: orgao,
+        data_infracao: multa && dataInfracao === dataOriginal ? multa.data_infracao : dataInfracao,
         data_vencimento: dataVencimento || null,
         status_pagamento: status,
-        valor: Number(v.toFixed(2)),
+        valor: v,
         descricao: descricao.trim() || undefined,
         pontos: p,
       });
@@ -262,6 +283,7 @@ export function ModalMulta({
     } catch (err: any) {
       setErro(err.message || 'Erro ao salvar multa.');
     } finally {
+      operacaoEmAndamento.current = false;
       setEnviando(false);
     }
   };
@@ -285,7 +307,7 @@ export function ModalMulta({
           <Select
             label="Veículo *"
             value={veiculoId}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => setVeiculoId(e.target.value)}
+            onChange={(e: ChangeEvent<HTMLSelectElement>) => alterarContexto(setVeiculoId, e.target.value)}
           >
             <option value="">Selecione o veículo</option>
             {veiculosPermitidos.map((v) => (
@@ -300,7 +322,7 @@ export function ModalMulta({
             type="datetime-local"
             value={dataInfracao}
             max={agora}
-            onChange={(e: ChangeEvent<HTMLInputElement>) => setDataInfracao(e.target.value)}
+            onChange={(e: ChangeEvent<HTMLInputElement>) => alterarContexto(setDataInfracao, e.target.value)}
           />
         </div>
 
@@ -368,18 +390,18 @@ export function ModalMulta({
           onChange={(e: ChangeEvent<HTMLInputElement>) => setDescricao(e.target.value)}
         />
 
-        {vinculoRevisar && (
+        {contextoEditado && (
           <Alert tone="warning" className="mb-3">
-            Veículo ou horário alterado: o vínculo atual foi decidido com os dados anteriores. Revise o condutor abaixo.
+            A decisão de vínculo está disponível apenas para o veículo e o horário já salvos.
           </Alert>
         )}
 
         <SelecaoCondutor
-          sugestao={sugestao}
+          sugestao={sugestaoAtual}
           buscando={buscando}
           erroBusca={erroBusca}
           buscaDisponivel={buscaDisponivel}
-          motoristas={motoristas}
+          motoristas={motoristasPermitidos}
           motoristaAtualNome={motoristaAtualNome}
           edicao={Boolean(multa)}
           escolha={escolha}
@@ -393,7 +415,7 @@ export function ModalMulta({
             <Button
               type="button"
               variant="outline"
-              disabled={!resolucao.decisao || Boolean(resolucao.erro) || decidindo}
+              disabled={!resolucao.decisao || Boolean(resolucao.erro) || decidindo || enviando || contextoEditado || recarregarObrigatorio || !vinculoAtual.versao}
               onClick={registrarDecisao}
             >
               {decidindo ? 'Registrando…' : 'Registrar decisão de vínculo'}
@@ -404,6 +426,9 @@ export function ModalMulta({
           </div>
         )}
 
+        {recarregarObrigatorio && onRecarregar && (
+          <Button type="button" variant="outline" onClick={onRecarregar}>Recarregar multas</Button>
+        )}
         {multa && <HistoricoVinculoMulta multaId={multa.id} versao={versaoHistorico} />}
       </form>
     </Modal>

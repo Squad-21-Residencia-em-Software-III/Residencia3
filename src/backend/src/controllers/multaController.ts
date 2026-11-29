@@ -8,6 +8,7 @@ import {
   decidirVinculoSchema,
 } from '../validators/multaSchemas';
 import { AppError } from '../errors/AppError';
+import { INTEIRO_MAXIMO_MULTA } from '../validators/multaSchemas';
 
 export const multaController = {
   async listar(req: Request, res: Response): Promise<void> {
@@ -28,12 +29,12 @@ export const multaController = {
     const consulta = consultaCandidatosSchema.parse(req.query);
     const autor = usuarioAutenticado(req);
 
-    res.json(await multaService.sugerirMotoristas(consulta, autor.perfil));
+    res.json(await multaService.sugerirMotoristas(consulta, autor.id, autor.perfil));
   },
 
   async decidirVinculo(req: Request, res: Response): Promise<void> {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
       throw new AppError('ID da multa inválido', 400);
     }
 
@@ -45,34 +46,35 @@ export const multaController = {
 
   async historicoVinculo(req: Request, res: Response): Promise<void> {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
       throw new AppError('ID da multa inválido', 400);
     }
 
-    res.json(await multaService.listarHistoricoVinculo(id));
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.listarHistoricoVinculo(id, autor.id, autor.perfil));
   },
 
   async atualizar(req: Request, res: Response): Promise<void> {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
       throw new AppError('ID da multa inválido', 400);
     }
 
     const dados = atualizarMultaSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
 
-    const multa = await multaService.atualizar(id, dados, autor.id);
+    const multa = await multaService.atualizar(id, dados, autor.id, autor.perfil);
     res.json(multa);
   },
 
   async excluir(req: Request, res: Response): Promise<void> {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
       throw new AppError('ID da multa inválido', 400);
     }
 
     const autor = usuarioAutenticado(req);
-    await multaService.excluir(id, autor.id);
+    await multaService.excluir(id, autor.id, autor.perfil);
     res.status(204).send();
   },
 };

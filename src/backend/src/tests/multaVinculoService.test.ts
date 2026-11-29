@@ -2,14 +2,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PERFIS } from '../constants/perfis';
 
 const { estado } = vi.hoisted(() => ({
-  estado: { tipoFrota: 'ADMINISTRATIVA' as string | undefined },
+  estado: { tipoFrota: 'ADMINISTRATIVA' as string | undefined, tipoMotorista: 'FROTA' as string | undefined, perfilAutor: undefined as string | undefined },
 }));
 
 // Veículo consultado pelo escopo (tipo_frota); a transação repassa o mesmo construtor.
 vi.mock('../config/database', () => {
-  const tabela = () => ({
-    where: () => ({
-      first: async () => (estado.tipoFrota ? { id: 1, tipo_frota: estado.tipoFrota } : undefined),
+  const tabela = (nome: string) => ({
+    where: ({ id }: { id: number }) => ({
+      forShare: () => ({
+        first: async () => {
+          if (nome === 'usuarios') return { ativo: true, perfil: estado.perfilAutor ?? (id === 98 ? PERFIS.ADMINISTRADOR : PERFIS.GESTOR_FROTA) };
+          if (nome === 'motoristas') return estado.tipoMotorista ? { id, tipo_motorista: estado.tipoMotorista } : undefined;
+          return estado.tipoFrota ? { id, tipo_frota: estado.tipoFrota } : undefined;
+        },
+      }),
     }),
   });
   const db: any = Object.assign(vi.fn(tabela), {
@@ -23,18 +29,16 @@ vi.mock('../models/auditoriaModel', () => ({
   auditoriaModel: { registrar: vi.fn() },
 }));
 
-vi.mock('../models/motoristaModel', () => ({
-  motoristaModel: { buscarPorId: vi.fn() },
-}));
-
 vi.mock('../models/multaModel', () => ({
+  STATUS_PAGAMENTO_MULTA: ['PENDENTE', 'PAGO', 'CANCELADO'],
   multaModel: {
     cadastrar: vi.fn(),
+    buscarPossivelDuplicidadeFraca: vi.fn(),
     buscarPorId: vi.fn(),
     atualizar: vi.fn(),
     excluir: vi.fn(),
     listar: vi.fn(),
-    buscarParaDecisaoVinculo: vi.fn(),
+    buscarParaAtualizar: vi.fn(),
     aplicarVinculo: vi.fn(),
     registrarHistoricoVinculo: vi.fn(),
     listarHistoricoVinculo: vi.fn(),
@@ -52,7 +56,6 @@ vi.mock('../models/viagemModel', () => ({
 
 import { AppError } from '../errors/AppError';
 import { auditoriaModel } from '../models/auditoriaModel';
-import { motoristaModel } from '../models/motoristaModel';
 import { multaModel } from '../models/multaModel';
 import { viagemModel } from '../models/viagemModel';
 import { multaService } from '../services/multaService';
@@ -76,7 +79,7 @@ const multaLida = (extra: Record<string, unknown> = {}) => ({
   veiculo_id: 1,
   motorista_id: null as number | null,
   versao_vinculo: 1,
-  instante_infracao: INFRACAO,
+  data_infracao: INFRACAO,
   ...extra,
 });
 
@@ -100,11 +103,12 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     estado.tipoFrota = 'ADMINISTRATIVA';
-    vi.mocked(motoristaModel.buscarPorId).mockResolvedValue({ id: 10 } as any);
-    vi.mocked(viagemModel.normalizarInstante).mockResolvedValue(INFRACAO);
+    estado.tipoMotorista = 'FROTA';
+    estado.perfilAutor = undefined;
+    vi.mocked(viagemModel.normalizarInstante).mockResolvedValue(INFRACAO.toISOString());
     vi.mocked(viagemModel.buscarJanelasRealizadas).mockResolvedValue([janelaDe()]);
     vi.mocked(viagemModel.contarSomentePlanejadas).mockResolvedValue(0);
-    vi.mocked(multaModel.buscarParaDecisaoVinculo).mockResolvedValue(multaLida() as any);
+    vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(multaLida() as any);
     vi.mocked(multaModel.aplicarVinculo).mockResolvedValue({ id: 7, versao_vinculo: 2 } as any);
   });
 
@@ -112,7 +116,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     const consulta = { veiculo_id: 1, data_infracao: '2026-11-15T08:00' };
 
     it('devolve candidato único como sugestão e não grava nada', async () => {
-      const resposta = await multaService.sugerirMotoristas(consulta, PERFIS.GESTOR_FROTA);
+      const resposta = await multaService.sugerirMotoristas(consulta, 99, PERFIS.GESTOR_FROTA);
 
       expect(resposta.decisao_humana_obrigatoria).toBe(true);
       expect(resposta.modo).toBe('ADMINISTRATIVA');
@@ -120,7 +124,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
       expect(resposta.instante_consultado).toBe('2026-11-15T11:00:00.000Z');
       expect(resposta.candidatos).toHaveLength(1);
       expect(resposta.avisos.map((a) => a.codigo)).toEqual(['CANDIDATO_UNICO']);
-      expect(viagemModel.normalizarInstante).toHaveBeenCalledWith('2026-11-15T08:00', 'CIVIL');
+      expect(viagemModel.normalizarInstante).toHaveBeenCalledWith('2026-11-15T08:00', 'CIVIL', expect.anything());
       expect(multaModel.aplicarVinculo).not.toHaveBeenCalled();
       expect(multaModel.registrarHistoricoVinculo).not.toHaveBeenCalled();
     });
@@ -128,16 +132,16 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     it('usa o modo SVO apenas para veículo SVO e perfil Administrador', async () => {
       estado.tipoFrota = 'SVO';
 
-      const resposta = await multaService.sugerirMotoristas(consulta, PERFIS.ADMINISTRADOR);
+      const resposta = await multaService.sugerirMotoristas(consulta, 98, PERFIS.ADMINISTRADOR);
 
       expect(resposta.modo).toBe('SVO');
-      expect(viagemModel.buscarJanelasRealizadas).toHaveBeenCalledWith(1, INFRACAO, 'SVO', expect.anything());
+      expect(viagemModel.buscarJanelasRealizadas).toHaveBeenCalledWith(1, INFRACAO.toISOString(), 'SVO', expect.anything());
     });
 
     it('barra o Gestor de Frota em veículo SVO antes de consultar viagens ou ordens', async () => {
       estado.tipoFrota = 'SVO';
 
-      const erro = await erroDe(multaService.sugerirMotoristas(consulta, PERFIS.GESTOR_FROTA));
+      const erro = await erroDe(multaService.sugerirMotoristas(consulta, 99, PERFIS.GESTOR_FROTA));
 
       expect(erro.statusCode).toBe(403);
       expect(viagemModel.buscarJanelasRealizadas).not.toHaveBeenCalled();
@@ -145,26 +149,26 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
 
     it('não concede acesso ao Gestor SVO nem a outros perfis', async () => {
       for (const perfil of [PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_FROTA, PERFIS.SOLICITANTE]) {
-        const erro = await erroDe(multaService.sugerirMotoristas(consulta, perfil));
+        const erro = await erroDe(multaService.sugerirMotoristas(consulta, 99, perfil));
         expect(erro.statusCode).toBe(403);
       }
       expect(viagemModel.buscarJanelasRealizadas).not.toHaveBeenCalled();
     });
 
-    it('retorna 404 para veículo inexistente e 400 para horário inválido', async () => {
+    it('retorna 404 para veículo inexistente e rejeita horário inválido', async () => {
       estado.tipoFrota = undefined;
-      expect((await erroDe(multaService.sugerirMotoristas(consulta, PERFIS.ADMINISTRADOR))).statusCode).toBe(404);
+      expect((await erroDe(multaService.sugerirMotoristas(consulta, 98, PERFIS.ADMINISTRADOR))).statusCode).toBe(404);
 
       estado.tipoFrota = 'ADMINISTRATIVA';
       const invalido = { veiculo_id: 1, data_infracao: '31/02/2026' };
-      expect((await erroDe(multaService.sugerirMotoristas(invalido, PERFIS.ADMINISTRADOR))).statusCode).toBe(400);
+      await expect(multaService.sugerirMotoristas(invalido, 98, PERFIS.ADMINISTRADOR)).rejects.toHaveProperty('issues');
     });
 
     it('apresenta nenhum candidato e planejamento sem tratá-los como condutor', async () => {
       vi.mocked(viagemModel.buscarJanelasRealizadas).mockResolvedValue([]);
       vi.mocked(viagemModel.contarSomentePlanejadas).mockResolvedValue(1);
 
-      const resposta = await multaService.sugerirMotoristas(consulta, PERFIS.GESTOR_FROTA);
+      const resposta = await multaService.sugerirMotoristas(consulta, 99, PERFIS.GESTOR_FROTA);
 
       expect(resposta.candidatos).toEqual([]);
       expect(resposta.avisos.map((a) => a.codigo)).toEqual(['NENHUM_CANDIDATO', 'SOMENTE_PLANEJAMENTO']);
@@ -182,6 +186,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
           motorista_anterior_id: null,
           motorista_novo_id: 10,
           tipo_decisao: 'VINCULO',
+          veiculo_id: 1, instante_infracao: INFRACAO, evidencia_inicio: janelaDe().inicio, evidencia_fim: janelaDe().fim,
           origem_evidencia: 'VIAGEM_ADMINISTRATIVA',
           evidencia_id: 50,
           motivo: null,
@@ -195,7 +200,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     });
 
     it('recusa com 409 quando outro gestor decidiu antes, sem sobrescrever', async () => {
-      vi.mocked(multaModel.buscarParaDecisaoVinculo).mockResolvedValue(
+      vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(
         multaLida({ versao_vinculo: 2, motorista_id: 20 }) as any
       );
 
@@ -203,7 +208,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
 
       expect(erro.statusCode).toBe(409);
       expect(erro.codigo).toBe('VINCULO_DESATUALIZADO');
-      expect(erro.contexto).toEqual({ versao_atual: 2, motorista_id_atual: 20 });
+      expect(erro.contexto).toBeUndefined();
       expect(multaModel.aplicarVinculo).not.toHaveBeenCalled();
       expect(multaModel.registrarHistoricoVinculo).not.toHaveBeenCalled();
     });
@@ -254,7 +259,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     });
 
     it('correção exige motivo e preserva vínculo anterior e novo no histórico', async () => {
-      vi.mocked(multaModel.buscarParaDecisaoVinculo).mockResolvedValue(
+      vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(
         multaLida({ motorista_id: 20, versao_vinculo: 3 }) as any
       );
       const dados = { ...vinculoConfirmado, versao_vinculo: 3 };
@@ -278,13 +283,13 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     });
 
     it('remoção exige motivo, é manual e registra o vínculo anterior', async () => {
-      vi.mocked(multaModel.buscarParaDecisaoVinculo).mockResolvedValue(multaLida({ motorista_id: 10 }) as any);
+      vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(multaLida({ motorista_id: 10 }) as any);
       const remocao = { motorista_id: null, versao_vinculo: 1, origem_evidencia: 'MANUAL' as const };
 
-      const semMotivo = await erroDe(multaService.decidirVinculo(7, remocao, 99, PERFIS.ADMINISTRADOR));
+      const semMotivo = await erroDe(multaService.decidirVinculo(7, remocao, 98, PERFIS.ADMINISTRADOR));
       expect(semMotivo.codigo).toBe('MOTIVO_OBRIGATORIO');
 
-      await multaService.decidirVinculo(7, { ...remocao, motivo: 'Vínculo indevido' }, 99, PERFIS.ADMINISTRADOR);
+      await multaService.decidirVinculo(7, { ...remocao, motivo: 'Vínculo indevido' }, 98, PERFIS.ADMINISTRADOR);
       expect(multaModel.aplicarVinculo).toHaveBeenCalledWith(7, null, 1, expect.anything());
       expect(multaModel.registrarHistoricoVinculo).toHaveBeenCalledWith(
         expect.objectContaining({ tipo_decisao: 'REMOCAO', motorista_anterior_id: 10, motorista_novo_id: null }),
@@ -329,15 +334,16 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     it('barra o Gestor SVO e retorna 404 para multa ou motorista inexistente', async () => {
       expect((await erroDe(multaService.decidirVinculo(7, vinculoConfirmado, 99, PERFIS.GESTOR_SVO))).statusCode).toBe(403);
 
-      vi.mocked(multaModel.buscarParaDecisaoVinculo).mockResolvedValue(undefined);
+      vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(undefined);
       expect((await erroDe(multaService.decidirVinculo(7, vinculoConfirmado, 99, PERFIS.GESTOR_FROTA))).statusCode).toBe(404);
 
-      vi.mocked(motoristaModel.buscarPorId).mockResolvedValue(undefined);
+      vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(multaLida() as any);
+      estado.tipoMotorista = undefined;
       expect((await erroDe(multaService.decidirVinculo(7, vinculoConfirmado, 99, PERFIS.GESTOR_FROTA))).statusCode).toBe(404);
     });
 
     it('recusa vincular o mesmo motorista já vinculado', async () => {
-      vi.mocked(multaModel.buscarParaDecisaoVinculo).mockResolvedValue(multaLida({ motorista_id: 10 }) as any);
+      vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(multaLida({ motorista_id: 10 }) as any);
 
       const erro = await erroDe(multaService.decidirVinculo(7, vinculoConfirmado, 99, PERFIS.GESTOR_FROTA));
 
@@ -354,7 +360,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     };
 
     beforeEach(() => {
-      vi.mocked(multaModel.cadastrar).mockResolvedValue({ id: 7, ...base, versao_vinculo: 1 } as any);
+      vi.mocked(multaModel.cadastrar).mockResolvedValue({ id: 7, ...base, data_infracao: INFRACAO, versao_vinculo: 1 } as any);
     });
 
     it('sem motorista, registra a multa sem decisão de vínculo', async () => {
@@ -386,7 +392,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
 
   describe('atualizar e excluir preservam o histórico', () => {
     beforeEach(() => {
-      vi.mocked(multaModel.buscarPorId).mockResolvedValue({ id: 7, veiculo_id: 1, motorista_id: 10 } as any);
+      vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(multaLida({ motorista_id: 10 }) as any);
       vi.mocked(multaModel.atualizar).mockResolvedValue({ id: 7 } as any);
     });
 
@@ -418,6 +424,21 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
       expect(erro.statusCode).toBe(409);
       expect(erro.codigo).toBe('MULTA_COM_HISTORICO');
       expect(multaModel.excluir).not.toHaveBeenCalled();
+    });
+
+    it('barra decisão manual do gestor com motorista SVO', async () => {
+      estado.tipoMotorista = 'SVO';
+      const erro = await erroDe(multaService.decidirVinculo(7, {
+        motorista_id: 10, versao_vinculo: 1, origem_evidencia: 'MANUAL', motivo: 'Conferência',
+      }, 99, PERFIS.GESTOR_FROTA));
+      expect(erro.codigo).toBe('ESCOPO_MOTORISTA_NAO_AUTORIZADO');
+      expect(multaModel.aplicarVinculo).not.toHaveBeenCalled();
+    });
+
+    it('bloqueia mudança do contexto de vínculo existente', async () => {
+      const erro = await erroDe(multaService.atualizar(7, { veiculo_id: 2 }, 99));
+      expect(erro.codigo).toBe('CONTEXTO_VINCULO_PROTEGIDO');
+      expect(multaModel.atualizar).not.toHaveBeenCalled();
     });
 
     it('exclui multa sem histórico', async () => {

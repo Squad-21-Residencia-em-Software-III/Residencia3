@@ -1,3 +1,4 @@
+import { sqlInstanteIso } from '../utils/dataMulta';
 
 import type { Knex } from 'knex';
 import { db } from '../config/database';
@@ -7,6 +8,7 @@ import {
   FUSO_CIVIL,
   JANELA_ABERTA_MAXIMA_HORAS,
   type JanelaRealizada,
+  type OrigemJanela,
   type TipoInstante,
 } from '../services/sugestaoMotoristaMulta';
 
@@ -279,80 +281,70 @@ export const viagemModel = {
 
   /**
    * Converte o horário informado em instante absoluto. Sem fuso, o texto é horário civil de
-   * America/Sao_Paulo (mesma leitura do formulário e de `multas.data_infracao`, `timestamp` sem fuso).
+   * America/Sao_Paulo. A multa armazena o instante como timestamptz.
    */
-  async normalizarInstante(texto: string, tipo: TipoInstante, conexao: Knex = db): Promise<Date> {
-    const resultado = await conexao.raw(
-      tipo === 'CIVIL'
-        ? `SELECT (CAST(? AS timestamp) AT TIME ZONE '${FUSO_CIVIL}') AS instante`
-        : 'SELECT CAST(? AS timestamptz) AS instante',
-      [texto.trim()]
-    );
-    return resultado.rows[0].instante as Date;
+  async normalizarInstante(texto: string, tipo: TipoInstante, conexao: Knex = db): Promise<string> {
+    const expressao = tipo === 'CIVIL' ? `?::timestamp AT TIME ZONE '${FUSO_CIVIL}'` : '?::timestamptz';
+    const resultado = await conexao.raw(`SELECT ${sqlInstanteIso(expressao)} AS instante`, [texto.trim()]);
+    return resultado.rows[0].instante as string;
   },
 
   /**
    * BL25/RN17 - Deslocamentos EFETIVAMENTE realizados do veículo que cobrem o instante.
    * Só dados mínimos para a decisão (motorista, janela e registro de origem): sem solicitante,
    * destino, quilometragem ou qualquer dado de solicitação SVO. O modo define a origem:
-   * ADMINISTRATIVA usa `viagens_frota`; SVO usa `ordens_svo`. Registros cancelados, sem motorista
-   * ou sem saída efetiva não entram. Sem chegada, só vale dentro de JANELA_ABERTA_MAXIMA_HORAS.
+   * ADMINISTRATIVA usa `viagens_frota`; SVO usa `ordens_svo`. Exige motorista da frota e saída efetiva. Sem chegada, só vale dentro de JANELA_ABERTA_MAXIMA_HORAS.
    */
   async buscarJanelasRealizadas(
     veiculoId: number,
-    instante: Date,
+    instante: string,
     modo: 'ADMINISTRATIVA' | 'SVO',
-    conexao: Knex = db
+    conexao: Knex = db,
+    evidencia?: { motoristaId: number; registroId: number; multaId: number; origem: OrigemJanela }
   ): Promise<JanelaRealizada[]> {
-    const sql =
-      modo === 'ADMINISTRATIVA'
-        ? `
-      SELECT 'VIAGEM_ADMINISTRATIVA' AS origem, vf.id AS registro_id, vf.motorista_id,
-             um.nome AS motorista_nome, vf.status,
-             vf.data_hora_efetiva_saida AS inicio, vf.data_hora_efetiva_chegada AS fim
-        FROM viagens_frota vf
-        LEFT JOIN motoristas m ON m.id = vf.motorista_id
-        LEFT JOIN usuarios um ON um.id = m.usuario_id
-       WHERE vf.veiculo_id = ?
-         AND vf.motorista_id IS NOT NULL
-         AND vf.status <> 'CANCELADA'
-         AND vf.data_hora_efetiva_saida IS NOT NULL
-         AND vf.data_hora_efetiva_saida <= CAST(? AS timestamptz)
-         AND (
-           vf.data_hora_efetiva_chegada >= CAST(? AS timestamptz)
-           OR (vf.data_hora_efetiva_chegada IS NULL
-               AND vf.data_hora_efetiva_saida >= CAST(? AS timestamptz) - (? * interval '1 hour'))
-         )
-       ORDER BY vf.data_hora_efetiva_saida, vf.id
-       LIMIT 50`
-        : `
-      SELECT 'ORDEM_SVO' AS origem, o.id AS registro_id, o.motorista_id,
-             um.nome AS motorista_nome, o.status,
-             o.data_hora_saida AS inicio, o.data_hora_conclusao AS fim
-        FROM ordens_svo o
-        LEFT JOIN motoristas m ON m.id = o.motorista_id
-        LEFT JOIN usuarios um ON um.id = m.usuario_id
-       WHERE o.veiculo_id = ?
-         AND o.motorista_id IS NOT NULL
-         AND o.status NOT IN ('CANCELADA', 'AGUARDANDO_ALOCACAO')
-         AND o.data_hora_saida IS NOT NULL
-         AND o.data_hora_saida <= CAST(? AS timestamptz)
-         AND (
-           o.data_hora_conclusao >= CAST(? AS timestamptz)
-           OR (o.data_hora_conclusao IS NULL
-               AND o.data_hora_saida >= CAST(? AS timestamptz) - (? * interval '1 hour'))
-         )
-       ORDER BY o.data_hora_saida, o.id
-       LIMIT 50`;
-
-    const resultado = await conexao.raw(sql, [
-      veiculoId,
-      instante,
-      instante,
-      instante,
-      JANELA_ABERTA_MAXIMA_HORAS,
-    ]);
-    return resultado.rows as JanelaRealizada[];
+    const instanteSql = evidencia ? '(SELECT data_infracao FROM multas WHERE id = ?)' : 'CAST(? AS timestamptz)';
+    const referencia = evidencia?.multaId ?? instante;
+    const fontes = modo === 'ADMINISTRATIVA'
+      ? [{ tabela: 'viagens_frota', origem: 'VIAGEM_ADMINISTRATIVA', inicio: 'data_hora_efetiva_saida', fim: 'data_hora_efetiva_chegada' }]
+      : [
+          { tabela: 'deslocamentos_svo', origem: 'DESLOCAMENTO_SVO', inicio: 'data_hora_saida', fim: 'data_hora_conclusao' },
+          { tabela: 'ordens_svo', origem: 'ORDEM_SVO', inicio: 'data_hora_saida', fim: 'data_hora_conclusao' },
+        ];
+    const janelas: JanelaRealizada[] = [];
+    for (const { tabela, origem, inicio, fim } of fontes) {
+      if (evidencia && evidencia.origem !== origem) continue;
+      const resultado = await conexao.raw(`
+        SELECT ?::text AS origem, d.id AS registro_id, d.motorista_id,
+               um.nome AS motorista_nome, d.status, d.${inicio} AS inicio, d.${fim} AS fim,
+               d.${inicio}::text AS inicio_exato, d.${fim}::text AS fim_exato,
+               (d.${inicio} = ${instanteSql} OR COALESCE(d.${fim} = ${instanteSql}, false)) AS no_limite_registrado
+          FROM ${tabela} d
+          JOIN motoristas m ON m.id = d.motorista_id
+          LEFT JOIN usuarios um ON um.id = m.usuario_id
+         WHERE d.veiculo_id = ? AND m.tipo_motorista = ?
+           AND d.${inicio} <= ${instanteSql}
+           AND (d.${fim} >= ${instanteSql}
+                OR (d.${fim} IS NULL AND d.${inicio} >= ${instanteSql} - (? * interval '1 hour')))
+           ${tabela === 'ordens_svo' ? `AND NOT EXISTS (
+             SELECT 1 FROM deslocamentos_svo_ordens WHERE ordem_svo_id = d.id
+           )` : ''}
+         ${evidencia ? 'AND d.motorista_id = ? AND d.id = ? FOR SHARE OF d'
+           : `ORDER BY d.${inicio}, d.id LIMIT 51`}
+      `, [
+        origem,
+        referencia,
+        referencia,
+        veiculoId,
+        modo === 'ADMINISTRATIVA' ? 'FROTA' : 'SVO',
+        referencia,
+        referencia,
+        referencia,
+        JANELA_ABERTA_MAXIMA_HORAS,
+        ...(evidencia ? [evidencia.motoristaId, evidencia.registroId] : []),
+      ]);
+      janelas.push(...resultado.rows);
+    }
+    return janelas;
   },
 
   /**
@@ -361,7 +353,7 @@ export const viagemModel = {
    */
   async contarSomentePlanejadas(
     veiculoId: number,
-    instante: Date,
+    instante: string,
     modo: 'ADMINISTRATIVA' | 'SVO',
     conexao: Knex = db
   ): Promise<number> {

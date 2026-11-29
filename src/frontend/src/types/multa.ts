@@ -15,6 +15,8 @@ export const LABELS_STATUS_MULTA: Record<StatusPagamentoMulta, string> = {
 
 export interface Multa {
   id: number;
+  aviso_duplicidade?: boolean;
+  somente_leitura?: boolean;
   veiculo_id: number; // FK veiculos.id
   motorista_id?: number | null; // FK motoristas.id (opcional)
   id_infracao?: string | null; // varchar(255) - código do Detran
@@ -57,12 +59,13 @@ export type AtualizarMultaInput = Partial<NovaMultaInput>;
 // --- BL25/RN17: sugestão de motorista e auditoria da decisão de vínculo -----------------------
 
 /** `MANUAL` é a decisão humana sem evidência de viagem ou ordem. */
-export type OrigemEvidenciaVinculo = 'VIAGEM_ADMINISTRATIVA' | 'ORDEM_SVO' | 'MANUAL';
+export type OrigemEvidenciaVinculo = 'VIAGEM_ADMINISTRATIVA' | 'ORDEM_SVO' | 'DESLOCAMENTO_SVO' | 'MANUAL';
 export type OrigemJanela = Exclude<OrigemEvidenciaVinculo, 'MANUAL'>;
 
 export const LABELS_ORIGEM_EVIDENCIA: Record<OrigemEvidenciaVinculo, string> = {
   VIAGEM_ADMINISTRATIVA: 'Viagem administrativa',
   ORDEM_SVO: 'Ordem SVO',
+  DESLOCAMENTO_SVO: 'Deslocamento SVO',
   MANUAL: 'Decisão manual',
 };
 
@@ -94,7 +97,8 @@ export type CodigoAvisoSugestao =
   | 'CANDIDATO_UNICO'
   | 'MULTIPLOS_CANDIDATOS'
   | 'JANELA_INCOMPLETA'
-  | 'SOMENTE_PLANEJAMENTO';
+  | 'SOMENTE_PLANEJAMENTO'
+  | 'RESULTADO_LIMITADO';
 
 export interface AvisoSugestao {
   codigo: CodigoAvisoSugestao;

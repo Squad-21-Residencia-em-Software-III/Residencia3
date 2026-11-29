@@ -160,7 +160,7 @@ Armazena o registo de infrações de trânsito vinculadas aos veículos e motori
 | `valor` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `descricao` | Text | NULLABLE | Detalhes adicionais. |
 | `pontos` | Integer | NOT NULL | CHECK: `>= 0`. |
-| `versao_vinculo` | Integer | NOT NULL, DEFAULT 1, CHECK: `>= 1` | Controle otimista da decisão de vínculo com o motorista; sobe a cada decisão (BL25/RN17). |
+| `versao_vinculo` | Integer | NOT NULL, DEFAULT 1, CHECK: `>= 1` | Controle otimista da decisão de vínculo com o motorista; sobe a cada decisão ou mudança de contexto sem histórico (SCRUM-312). |
 
 ### 12.1 Tabela: `multas_vinculos_historico`
 Histórico imutável das decisões de vínculo entre multa e motorista (BL25/RN17). Nunca é alterado: cada decisão gera um novo registo. A multa com histórico não pode ser excluída (FK RESTRICT).
@@ -172,10 +172,12 @@ Histórico imutável das decisões de vínculo entre multa e motorista (BL25/RN1
 | `motorista_anterior_id` | Integer | FOREIGN KEY, NULLABLE | Vínculo antes da decisão (RESTRICT). |
 | `motorista_novo_id` | Integer | FOREIGN KEY, NULLABLE | Vínculo depois da decisão (RESTRICT). |
 | `tipo_decisao` | Varchar(20) | NOT NULL | CHECK: `VINCULO`, `CORRECAO`, `REMOCAO`, `SEM_VINCULO`, coerente com anterior/novo. |
-| `origem_evidencia` | Varchar(30) | NOT NULL | CHECK: `VIAGEM_ADMINISTRATIVA`, `ORDEM_SVO`, `MANUAL`. |
-| `evidencia_id` | Integer | NULLABLE | Viagem ou ordem que sustenta o vínculo; nulo quando `MANUAL`. |
+| `origem_evidencia` | Varchar(30) | NOT NULL | CHECK: `VIAGEM_ADMINISTRATIVA`, `ORDEM_SVO`, `DESLOCAMENTO_SVO`, `MANUAL`. |
+| `evidencia_id` | Integer | NULLABLE | Registro efetivo que sustenta o vínculo; nulo quando `MANUAL`. |
 | `motivo` | Text | NULLABLE | 1 a 500 caracteres; obrigatório em correção, remoção e decisão `MANUAL`. |
-| `versao_anterior` / `versao_nova` | Integer | NOT NULL | CHECK: `versao_nova = versao_anterior + 1`. |
+| `veiculo_id` / `instante_infracao` | Integer / Timestamptz | NOT NULL | Veículo (FK RESTRICT) e instante da infração no momento da decisão. |
+| `evidencia_inicio` / `evidencia_fim` | Timestamptz | NULLABLE | Janela efetiva capturada para a decisão. Em janela aberta, o fim permanece nulo e há motivo. |
+| `versao_anterior` / `versao_nova` | Integer | NOT NULL | Versão anterior positiva, avanço unitário e uma linha por multa e versão nova. |
 | `autor_id` | Integer | FOREIGN KEY, NOT NULL | Usuário que decidiu (RESTRICT). |
 | `decidido_em` | Timestamptz | NOT NULL, DEFAULT now | Momento da decisão. |
 

@@ -19,11 +19,10 @@ export const multasApi = {
       pontos: Math.max(0, Math.round(Number(dados.pontos))),
       status_pagamento: dados.status_pagamento || 'PENDENTE',
       data_vencimento: dados.data_vencimento || null,
-      id_infracao: dados.id_infracao?.trim() || null,
-      orgao_autuador: dados.orgao_autuador?.trim() || null,
+      id_infracao: dados.id_infracao ?? null,
+      orgao_autuador: dados.orgao_autuador ?? null,
       descricao: dados.descricao?.trim() || null,
-      // Só acompanha o motorista: o vínculo informado no registro é decisão auditada.
-      ...(dados.motorista_id && dados.vinculo
+      ...(dados.vinculo
         ? {
             vinculo: {
               origem_evidencia: dados.vinculo.origem_evidencia,

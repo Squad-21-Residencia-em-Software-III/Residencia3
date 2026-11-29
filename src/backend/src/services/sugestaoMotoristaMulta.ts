@@ -10,7 +10,7 @@
 export const FUSO_CIVIL = 'America/Sao_Paulo';
 
 /** Origens possíveis de evidência. `MANUAL` é a decisão humana sem evidência do sistema. */
-export const ORIGENS_EVIDENCIA = ['VIAGEM_ADMINISTRATIVA', 'ORDEM_SVO', 'MANUAL'] as const;
+export const ORIGENS_EVIDENCIA = ['VIAGEM_ADMINISTRATIVA', 'ORDEM_SVO', 'DESLOCAMENTO_SVO', 'MANUAL'] as const;
 export type OrigemEvidenciaDecisao = (typeof ORIGENS_EVIDENCIA)[number];
 export type OrigemJanela = Exclude<OrigemEvidenciaDecisao, 'MANUAL'>;
 
@@ -32,6 +32,9 @@ export interface JanelaRealizada {
   inicio: Date;
   /** Chegada/conclusão efetiva; nula quando o encerramento não foi registrado. */
   fim: Date | null;
+  inicio_exato?: string;
+  fim_exato?: string | null;
+  no_limite_registrado?: boolean;
 }
 
 export type ConfiancaCandidato = 'JANELA_COMPLETA' | 'JANELA_INCOMPLETA';
@@ -59,7 +62,8 @@ export type CodigoAviso =
   | 'CANDIDATO_UNICO'
   | 'MULTIPLOS_CANDIDATOS'
   | 'JANELA_INCOMPLETA'
-  | 'SOMENTE_PLANEJAMENTO';
+  | 'SOMENTE_PLANEJAMENTO'
+  | 'RESULTADO_LIMITADO';
 
 export interface AvisoSugestao {
   codigo: CodigoAviso;
@@ -74,6 +78,7 @@ export interface SugestaoMotoristas {
 const ROTULO_ORIGEM: Record<OrigemJanela, string> = {
   VIAGEM_ADMINISTRATIVA: 'Viagem administrativa',
   ORDEM_SVO: 'Ordem SVO',
+  DESLOCAMENTO_SVO: 'Deslocamento SVO',
 };
 
 /** Data/hora civil (America/Sao_Paulo) legível: 15/11/2026 08:30. */
@@ -134,7 +139,8 @@ function noLimite(janela: JanelaRealizada, instante: Date): boolean {
 export function montarSugestao(
   janelas: JanelaRealizada[],
   instante: Date,
-  planejadasSemRealizacao = 0
+  planejadasSemRealizacao = 0,
+  resultadoLimitado = false
 ): SugestaoMotoristas {
   const porMotorista = new Map<number, JanelaRealizada[]>();
   for (const janela of janelas) {
@@ -154,7 +160,7 @@ export function montarSugestao(
         a.registro_id - b.registro_id
     );
     const principal = ordenadas[0];
-    const limite = noLimite(principal, instante);
+    const limite = principal.no_limite_registrado ?? noLimite(principal, instante);
     candidatos.push({
       motorista_id: motoristaId,
       motorista_nome: principal.motorista_nome,
@@ -176,7 +182,9 @@ export function montarSugestao(
   );
 
   const avisos: AvisoSugestao[] = [];
-  if (candidatos.length === 0) {
+  if (resultadoLimitado) {
+    avisos.push({ codigo: 'RESULTADO_LIMITADO', mensagem: 'A consulta excedeu o limite de deslocamentos. Podem existir outros candidatos.' });
+  } else if (candidatos.length === 0) {
     avisos.push({
       codigo: 'NENHUM_CANDIDATO',
       mensagem:
@@ -197,7 +205,7 @@ export function montarSugestao(
         'Analise as justificativas e decida; o sistema não escolhe entre eles.',
     });
   }
-  if (candidatos.some((c) => c.confianca === 'JANELA_INCOMPLETA')) {
+  if (janelas.some((j) => j.fim === null && cobreInstante(j, instante))) {
     avisos.push({
       codigo: 'JANELA_INCOMPLETA',
       mensagem:
@@ -223,8 +231,7 @@ const RE_INSTANTE =
 export type TipoInstante = 'CIVIL' | 'ABSOLUTO';
 
 /**
- * Valida o texto do horário. Sem fuso, é horário civil de America/Sao_Paulo (como o campo
- * datetime-local do formulário e como `multas.data_infracao`, que é `timestamp` sem fuso).
+ * Valida o texto do horário. Sem fuso, é horário civil de America/Sao_Paulo (como o campo datetime-local do formulário).
  * Retorna `null` quando o formato ou o calendário é inválido (ex.: 31/02).
  */
 export function classificarInstante(entrada: string): TipoInstante | null {

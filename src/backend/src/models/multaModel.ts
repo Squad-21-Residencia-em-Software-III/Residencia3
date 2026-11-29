@@ -1,6 +1,7 @@
+import type { OrigemEvidenciaDecisao } from '../services/sugestaoMotoristaMulta';
 import type { Knex } from 'knex';
+import { FUSO_MULTAS, sqlInstanteIso, temOffset } from '../utils/dataMulta';
 import { db } from '../config/database';
-import { FUSO_CIVIL, type OrigemEvidenciaDecisao } from '../services/sugestaoMotoristaMulta';
 
 export const LIMITE_MAXIMO_MULTAS = 200;
 
@@ -29,25 +30,18 @@ export interface NovaMulta {
   orgao_autuador?: string | null;
 }
 
-export interface Multa extends NovaMulta {
+export interface Multa extends Omit<NovaMulta, 'data_infracao'> {
+  data_infracao: string | Date;
   id: number;
   status_pagamento: StatusPagamentoMulta;
-  /** Controle otimista da decisão de vínculo com o motorista (incrementa a cada decisão). */
   versao_vinculo?: number;
+  aviso_duplicidade?: boolean;
+  somente_leitura?: boolean;
 }
 
 // Espelha a constraint chk_multas_vinculos_historico_tipo
 export const TIPOS_DECISAO_VINCULO = ['VINCULO', 'CORRECAO', 'REMOCAO', 'SEM_VINCULO'] as const;
 export type TipoDecisaoVinculo = (typeof TIPOS_DECISAO_VINCULO)[number];
-
-/** Multa lida com bloqueio de linha para decidir o vínculo; `instante_infracao` já é absoluto. */
-export interface MultaParaDecisaoVinculo {
-  id: number;
-  veiculo_id: number;
-  motorista_id: number | null;
-  versao_vinculo: number;
-  instante_infracao: Date;
-}
 
 export interface NovoHistoricoVinculo {
   multa_id: number;
@@ -57,6 +51,10 @@ export interface NovoHistoricoVinculo {
   origem_evidencia: OrigemEvidenciaDecisao;
   evidencia_id: number | null;
   motivo: string | null;
+  veiculo_id: number;
+  instante_infracao: Date;
+  evidencia_inicio: Date | string | null;
+  evidencia_fim: Date | string | null;
   versao_anterior: number;
   versao_nova: number;
   autor_id: number;
@@ -69,6 +67,10 @@ export interface HistoricoVinculo {
   origem_evidencia: OrigemEvidenciaDecisao;
   evidencia_id: number | null;
   motivo: string | null;
+  veiculo_id: number;
+  instante_infracao: Date;
+  evidencia_inicio: Date | string | null;
+  evidencia_fim: Date | string | null;
   versao_anterior: number;
   versao_nova: number;
   decidido_em: Date;
@@ -80,9 +82,32 @@ export interface HistoricoVinculo {
   autor_nome: string | null;
 }
 
-function normalizar(multa: Multa): Multa {
+function dadosParaPersistir(dados: Partial<NovaMulta>, conexao: Knex) {
+  const data = dados.data_infracao;
+  return data ? { ...dados, data_infracao: expressaoInstante(data, conexao) } : dados;
+}
+
+function expressaoInstante(data: string, conexao: Knex) {
+  return temOffset(data) ? conexao.raw('?::timestamptz', [data])
+    : conexao.raw('?::timestamp AT TIME ZONE ?', [data, FUSO_MULTAS]);
+}
+
+function colunasMulta(conexao: Knex) {
+  return [
+    '*',
+    conexao.raw("to_char(data_vencimento, 'YYYY-MM-DD') AS vencimento_civil"),
+    conexao.raw(`${sqlInstanteIso('data_infracao')} AS infracao_iso`),
+  ];
+}
+
+function normalizar({ vencimento_civil, infracao_iso, ...multa }: Multa & {
+  vencimento_civil?: string | null;
+  infracao_iso?: string;
+}): Multa {
   return {
     ...multa,
+    data_infracao: infracao_iso ?? multa.data_infracao,
+    data_vencimento: vencimento_civil ?? multa.data_vencimento,
     valor: Number(multa.valor),
   };
 }
@@ -92,28 +117,59 @@ export const multaModel = {
     const conexao = trx || db;
 
     const [multa] = await conexao('multas')
-      .insert(dados)
-      .returning('*');
+      .insert(dadosParaPersistir(dados, conexao))
+      .returning(colunasMulta(conexao));
 
     return normalizar(multa);
   },
 
-  async buscarPorId(id: number): Promise<Multa | undefined> {
-    const multa = await db('multas').where({ id }).first();
+  async buscarPorId(id: number, conexao: Knex = db): Promise<Multa | undefined> {
+    const multa = await conexao('multas').where({ id }).first(colunasMulta(conexao));
 
     return multa ? normalizar(multa) : undefined;
   },
 
+  async buscarParaAtualizar(id: number, trx: Knex.Transaction): Promise<Multa | undefined> {
+    const multa = await trx('multas').where({ id }).forUpdate().first(colunasMulta(trx));
+    return multa ? normalizar(multa) : undefined;
+  },
+
+  async buscarPossivelDuplicidadeFraca(
+    params: { veiculo_id: number; dataCivil: string; valor: number; excluirId?: number; apenasAdministrativa?: boolean },
+    conexao: Knex = db
+  ): Promise<boolean> {
+    const consulta = conexao('multas')
+      .select('id')
+      .where({ veiculo_id: params.veiculo_id, valor: params.valor })
+      .whereRaw("data_infracao >= (?::date::timestamp AT TIME ZONE ?)", [params.dataCivil, FUSO_MULTAS])
+      .whereRaw("data_infracao < ((?::date + 1)::timestamp AT TIME ZONE ?)", [params.dataCivil, FUSO_MULTAS]);
+    if (params.excluirId !== undefined) {
+      consulta.whereNot('id', params.excluirId);
+    }
+    if (params.apenasAdministrativa) {
+      consulta.where((q) => q.whereNull('motorista_id').orWhereIn(
+        'motorista_id', conexao('motoristas').select('id').where('tipo_motorista', 'FROTA')
+      ));
+    }
+    const encontrada = await consulta.first();
+    return Boolean(encontrada);
+  },
+
+  async mesmoInstante(id: number, data: string, trx: Knex.Transaction): Promise<boolean> {
+    const expressao = expressaoInstante(data, trx);
+    return Boolean(await trx('multas').where({ id }).where('data_infracao', expressao).first('id'));
+  },
+
   async atualizar(
     id: number,
-    dados: Partial<NovaMulta>,
+    dados: Partial<NovaMulta> & { versao_vinculo?: number },
     trx?: Knex.Transaction
   ): Promise<Multa | undefined> {
     const conexao = trx || db;
     const [atualizada] = await conexao('multas')
       .where({ id })
-      .update(dados)
-      .returning('*');
+      .update(dadosParaPersistir(dados, conexao))
+      .returning(colunasMulta(conexao));
 
     return atualizada ? normalizar(atualizada) : undefined;
   },
@@ -126,36 +182,20 @@ export const multaModel = {
 
   async listar(limite = LIMITE_MAXIMO_MULTAS, apenasAdministrativa = false): Promise<Multa[]> {
     const multas: Multa[] = await db('multas')
-      .select('*')
+      .select(colunasMulta(db))
       .modify((q) => {
-        if (apenasAdministrativa) q.whereIn('veiculo_id', db('veiculos').select('id').where('tipo_frota', 'ADMINISTRATIVA'));
+        if (!apenasAdministrativa) return;
+        q.whereIn('veiculo_id', db('veiculos').select('id').where('tipo_frota', 'ADMINISTRATIVA'));
+        q.select(db.raw(`motorista_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM motoristas WHERE motoristas.id = multas.motorista_id AND tipo_motorista = 'FROTA'
+        ) AS somente_leitura`));
       })
       .orderBy('data_infracao', 'desc')
       .orderBy('id', 'desc')
       .limit(normalizarLimite(limite));
 
-    return multas.map(normalizar);
+    return multas.map((multa) => normalizar(multa.somente_leitura ? { ...multa, motorista_id: null } : multa));
   },
-
-  /**
-   * Lê a multa com bloqueio de linha (FOR UPDATE) para decidir o vínculo. O horário da infração
-   * (`timestamp` sem fuso, horário civil) é convertido para instante absoluto em America/Sao_Paulo.
-   */
-  async buscarParaDecisaoVinculo(
-    id: number,
-    trx: Knex.Transaction
-  ): Promise<MultaParaDecisaoVinculo | undefined> {
-    const resultado = await trx.raw(
-      `SELECT id, veiculo_id, motorista_id, versao_vinculo,
-              (data_infracao AT TIME ZONE '${FUSO_CIVIL}') AS instante_infracao
-         FROM multas
-        WHERE id = ?
-          FOR UPDATE`,
-      [id]
-    );
-    return resultado.rows[0] as MultaParaDecisaoVinculo | undefined;
-  },
-
   /**
    * Grava o vínculo só se a versão ainda for a que o gestor viu. Sem linha afetada, outra decisão
    * foi gravada antes (corrida) e o chamador deve recusar com 409, sem sobrescrever.
@@ -169,28 +209,40 @@ export const multaModel = {
     const [atualizada] = await trx('multas')
       .where({ id, versao_vinculo: versaoEsperada })
       .update({ motorista_id: motoristaId, versao_vinculo: trx.raw('versao_vinculo + 1') })
-      .returning('*');
+      .returning(colunasMulta(trx));
 
     return atualizada ? normalizar(atualizada) : undefined;
   },
 
   async registrarHistoricoVinculo(dados: NovoHistoricoVinculo, trx: Knex.Transaction): Promise<void> {
-    await trx('multas_vinculos_historico').insert(dados);
+    await trx('multas_vinculos_historico').insert({
+      ...dados,
+      instante_infracao: trx('multas').select('data_infracao').where({ id: dados.multa_id }),
+    });
   },
 
-  async listarHistoricoVinculo(multaId: number): Promise<HistoricoVinculo[]> {
-    return db('multas_vinculos_historico as h')
+  async listarHistoricoVinculo(multaId: number, conexao: Knex, apenasAdministrativa: boolean): Promise<HistoricoVinculo[]> {
+    return conexao('multas_vinculos_historico as h')
       .innerJoin('usuarios as autor', 'autor.id', 'h.autor_id')
       .leftJoin('motoristas as ma', 'ma.id', 'h.motorista_anterior_id')
       .leftJoin('usuarios as ua', 'ua.id', 'ma.usuario_id')
       .leftJoin('motoristas as mn', 'mn.id', 'h.motorista_novo_id')
       .leftJoin('usuarios as un', 'un.id', 'mn.usuario_id')
       .where('h.multa_id', multaId)
+      .modify((q) => {
+        if (!apenasAdministrativa) return;
+        q.where((qb) => qb.whereNull('h.motorista_anterior_id').orWhere('ma.tipo_motorista', 'FROTA'));
+        q.where((qb) => qb.whereNull('h.motorista_novo_id').orWhere('mn.tipo_motorista', 'FROTA'));
+      })
       .select(
         'h.id',
         'h.tipo_decisao',
         'h.origem_evidencia',
         'h.evidencia_id',
+        'h.veiculo_id',
+        'h.instante_infracao',
+        'h.evidencia_inicio',
+        'h.evidencia_fim',
         'h.motivo',
         'h.versao_anterior',
         'h.versao_nova',
