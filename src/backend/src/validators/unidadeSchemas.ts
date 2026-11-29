@@ -1,4 +1,4 @@
-import { z } from 'zod';
+﻿import { z } from 'zod';
 
 const idSchema = (campo: string) =>
   z.coerce
@@ -14,3 +14,52 @@ export const gestorUnidadeParamSchema = z.object({
   id: idSchema('id'),
   gestorId: idSchema('gestorId'),
 });
+
+const enderecoSchema = z.preprocess(
+  (valor) => (typeof valor === 'string' ? valor.trim() : valor),
+  z.string().min(3, 'Endereço muito curto').max(255, 'Endereço muito longo').nullable()
+);
+
+const latitudeSchema = z
+  .number({ error: 'Latitude inválida' })
+  .min(-90, 'Latitude deve estar entre -90 e 90')
+  .max(90, 'Latitude deve estar entre -90 e 90')
+  .nullable();
+
+const longitudeSchema = z
+  .number({ error: 'Longitude inválida' })
+  .min(-180, 'Longitude deve estar entre -180 e 180')
+  .max(180, 'Longitude deve estar entre -180 e 180')
+  .nullable();
+
+export const atualizarLocalizacaoUnidadeSchema = z
+  .object({
+    endereco: enderecoSchema.optional(),
+    latitude: latitudeSchema.optional(),
+    longitude: longitudeSchema.optional(),
+    versao_esperada: z.number().int().nonnegative().optional(),
+  })
+  .refine(
+    (dados) => {
+      const temLat = dados.latitude !== undefined;
+      const temLng = dados.longitude !== undefined;
+      return temLat === temLng;
+    },
+    {
+      message: 'Informe latitude e longitude juntas',
+      path: ['longitude'],
+    }
+  )
+  .refine(
+    (dados) => {
+      if (dados.latitude === undefined && dados.longitude === undefined) return true;
+      if (dados.latitude === null && dados.longitude === null) return true;
+      return typeof dados.latitude === 'number' && typeof dados.longitude === 'number';
+    },
+    {
+      message: 'Latitude e longitude devem ser ambas numéricas ou ambas nulas',
+      path: ['longitude'],
+    }
+  );
+
+export type AtualizarLocalizacaoUnidadeInput = z.infer<typeof atualizarLocalizacaoUnidadeSchema>;
