@@ -286,12 +286,15 @@ describe('Rotas de Solicitações SVO (/api/solicitacoes-svo)', () => {
   });
   describe('GET /api/solicitacoes-svo/:id', () => {
     it('retorna a solicitação', async () => {
-      vi.mocked(solicitacaoSvoService.buscarPorId).mockResolvedValueOnce({ ...solicitacaoRegistrada, ordem: null });
+      vi.mocked(solicitacaoSvoService.buscarPorId).mockResolvedValueOnce({
+        ...solicitacaoRegistrada, ordem: null, analise_iniciada_em: null,
+      });
 
       const resposta = await request(app).get('/api/solicitacoes-svo/10').set('Authorization', token);
 
       expect(resposta.status).toBe(200);
       expect(resposta.body.id).toBe(10);
+      expect(resposta.body.analise_iniciada_em).toBeNull();
       expect(solicitacaoSvoService.buscarPorId).toHaveBeenCalledWith(10);
     });
 

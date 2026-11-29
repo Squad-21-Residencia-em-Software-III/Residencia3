@@ -1,4 +1,5 @@
 import {
+  DIAS_ALERTA_VENCIMENTO,
   documentoModel,
   type DocumentoComVencimento,
 } from '../models/documentoModel';
@@ -6,15 +7,15 @@ import {
 export type StatusVencimento =
   | 'VENCIDO'
   | 'PROXIMO_VENCIMENTO'
-  | 'VALIDO';
+  | 'VALIDO'
+  | 'REVISAO_CADASTRAL';
 
 export interface DocumentoComAlerta extends DocumentoComVencimento {
   status_vencimento: StatusVencimento;
 }
 
-const DIAS_ALERTA_VENCIMENTO = 30;
-
-function definirStatus(dias: number): StatusVencimento {
+function definirStatus(dias: number | null): StatusVencimento {
+  if (dias === null) return 'REVISAO_CADASTRAL';
   if (dias < 0) {
     return 'VENCIDO';
   }
@@ -32,10 +33,7 @@ export const documentoService = {
 
     return documentos.map((documento) => ({
       ...documento,
-      dias_para_vencimento: Number(documento.dias_para_vencimento),
-      status_vencimento: definirStatus(
-        Number(documento.dias_para_vencimento)
-      ),
+      status_vencimento: definirStatus(documento.dias_para_vencimento),
     }));
   },
 };

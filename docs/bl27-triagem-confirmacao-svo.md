@@ -7,12 +7,13 @@ RF21 e RN09.
 
 ## Endpoints
 
-Exigem token JWT e perfil `GESTOR_SVO` ou `ADMINISTRADOR`.
+Exigem token JWT e perfil `GESTOR_SVO` ou `ADMINISTRADOR`. Gestores precisam estar associados à unidade SVO.
 
 | Método | Rota | Resposta |
 |---|---|---|
 | GET | `/api/solicitacoes-svo` | `200`, `{ dados, paginacao }` |
-| GET | `/api/solicitacoes-svo/:id` | `200`, campos da solicitação + `ordem` (ordem ativa ou `null`) |
+| GET | `/api/solicitacoes-svo/:id` | `200`, campos da solicitação + `ordem` (ordem ativa ou `null`) e `analise_iniciada_em` (`null` quando ausente) |
+| PATCH | `/api/solicitacoes-svo/:id/iniciar-analise` | `200`, `{ solicitacao, analise_iniciada_em }` |
 | PATCH | `/api/solicitacoes-svo/:id/confirmar` | `201` na geração; `200` na repetição; `{ solicitacao, ordem }` |
 | PATCH | `/api/solicitacoes-svo/:id/recusar` | `200`, `{ solicitacao }` com `status: "RECUSADA"` e `motivo_recusa` |
 
@@ -20,6 +21,20 @@ A listagem aceita `status`, `pagina` (padrão 1) e `limite` (padrão 20, máximo
 100). O detalhe inclui dados do solicitante, local da ocorrência, indicador de
 material sensível e `motivo_recusa` (quando recusada). A confirmação aceita
 corpo ausente ou `{}` e rejeita campos adicionais.
+
+## Início da análise de chamado externo
+
+O primeiro PATCH válido registra o marco em transação. Repetir enquanto o chamado
+estiver em triagem devolve o mesmo horário. Chamado interno, fora de triagem ou
+sem registro complementar retorna `409`. O detalhe consulta somente o horário
+nesse registro e a fila continua usando a projeção operacional sem os dados
+protegidos do portal.
+
+A integração SCRUM-270 ainda depende de contratos de detalhe externo sob demanda,
+duplicidade revisável, alteração de endereço, autenticação da ocorrência, pedido
+e decisão de cancelamento e publicação de justificativa pública distinta. O
+seletor da SCRUM-277 está disponível para compor o fluxo de endereço quando
+houver uma operação persistente de correção autorizada.
 
 ## Recusa da solicitação (RF20)
 

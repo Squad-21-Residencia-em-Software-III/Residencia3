@@ -134,6 +134,7 @@ interface Opcoes {
   formData?: FormData
   /** Permite cancelar a requisição (ex.: envio de foto lento). */
   signal?: AbortSignal
+  cache?: RequestCache
   query?: Record<string, string | number | boolean | undefined>
   /** Login não deve disparar "sessão expirada" quando a senha está errada. */
   semAutenticacao?: boolean
@@ -271,7 +272,7 @@ async function executar<T>(
       method: metodo,
       headers,
       credentials: publico ? 'omit' : 'include',
-      cache: publico ? 'no-store' : undefined,
+      cache: publico ? 'no-store' : opcoes.cache,
       body: opcoes.formData ?? (opcoes.body !== undefined ? JSON.stringify(opcoes.body) : undefined),
       signal: opcoes.signal,
     })
