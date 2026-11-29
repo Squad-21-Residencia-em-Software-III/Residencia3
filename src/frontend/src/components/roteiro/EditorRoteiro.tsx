@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Checkbox';
@@ -11,6 +11,8 @@ import {
   moverParada,
   novaParada,
   pontosDoRoteiro,
+  paradaDecidida,
+  podeRemoverParada,
   type LocalRoteiro,
   type ProblemaRoteiro,
   type RoteiroEditavel,
@@ -25,6 +27,7 @@ export const ATRASO_PREVIA_MS = 600;
 
 type EstadoPrevia =
   | { tipo: 'incompleto' }
+  | { tipo: 'mapas-desativados' }
   | { tipo: 'calculando' }
   | { tipo: 'pronto'; rota: RespostaRotaMapa }
   | { tipo: 'indisponivel' };
@@ -33,12 +36,18 @@ export interface EditorRoteiroProps {
   roteiro: RoteiroEditavel;
   onChange: (roteiro: RoteiroEditavel) => void;
   operacao?: OperacaoMapa;
-  /** Ids das paradas já realizadas: não mudam de lugar nem saem do roteiro (Q17). */
-  paradasRealizadas?: ReadonlySet<number>;
+  /** Identifica o registro/versionamento atual e invalida seletores antigos. */
+  chaveRegistro?: string | number;
+  /** Ids das paradas realizadas ou não realizadas. A posição e o local são históricos (Q17). */
+  paradasDecididas?: ReadonlySet<number>;
+  /** O consumidor pode exibir o visualizador compartilhado com a geometria já calculada. */
+  renderizarMapa?: (roteiro: RoteiroEditavel, rota: RespostaRotaMapa | null) => ReactNode;
   /** Problemas de `validarRoteiro`, mostrados só depois de tentar enviar. */
   problemas?: ProblemaRoteiro[];
   desabilitado?: boolean;
 }
+
+const SEM_PARADAS_DECIDIDAS = new Set<number>();
 
 const formatarDistancia = (metros: number) =>
   metros < 1000
@@ -49,39 +58,55 @@ export function EditorRoteiro({
   roteiro,
   onChange,
   operacao = 'ADM',
-  paradasRealizadas = new Set<number>(),
+  chaveRegistro,
+  paradasDecididas = SEM_PARADAS_DECIDIDAS,
+  renderizarMapa,
   problemas = [],
   desabilitado = false,
 }: EditorRoteiroProps) {
   const idBase = useId();
   const [aviso, setAviso] = useState('');
-  const [previa, setPrevia] = useState<EstadoPrevia>({ tipo: 'incompleto' });
+  const [resultado, setResultado] = useState<{ chave: string; previa: EstadoPrevia } | null>(null);
+  const atual = useRef({ roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado });
+  useLayoutEffect(() => {
+    atual.current = { roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado };
+  }, [roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado]);
+  const publicar = (novo: RoteiroEditavel) => {
+    atual.current.roteiro = novo;
+    atual.current.onChange(novo);
+  };
   const botoes = useRef(new Map<string, HTMLButtonElement | null>());
-  const focoPendente = useRef<string | null>(null);
+  const focoPendente = useRef<string[]>([]);
+  const tituloParadas = useRef<HTMLHeadingElement>(null);
 
   const erroDe = (campo: string) => problemas.find((p) => p.campo === campo)?.mensagem;
-  const realizada = (id?: number) => id !== undefined && paradasRealizadas.has(id);
   const limiteAtingido = roteiro.paradas.length >= MAXIMO_PARADAS;
 
   // Prévia: recalcula depois de uma pausa na edição. Qualquer mudança descarta o resultado anterior.
   const pontos = pontosDoRoteiro(roteiro);
-  const chavePontos = JSON.stringify([pontos, roteiro.retornarOrigem]);
+  const mapasAtivos = recursoAtivo(operacao === 'SVO' ? 'mapasSvo' : 'mapasInternos');
+  const completos = pontos.every((p): p is CoordenadaMapa =>
+    p !== null && Number.isFinite(p.latitude) && Math.abs(p.latitude) <= 90 &&
+    Number.isFinite(p.longitude) && Math.abs(p.longitude) <= 180);
+  const chavePontos = JSON.stringify([chaveRegistro, operacao, roteiro]);
+  const previa: EstadoPrevia = !mapasAtivos ? { tipo: 'mapas-desativados' }
+    : !completos ? { tipo: 'incompleto' }
+    : resultado?.chave === chavePontos ? resultado.previa : { tipo: 'calculando' };
+  useLayoutEffect(() => {
+    setResultado(null);
+  }, [chavePontos, mapasAtivos]);
+
   useEffect(() => {
-    const completos = pontos.every((p): p is CoordenadaMapa => p !== null);
-    if (!completos) {
-      setPrevia({ tipo: 'incompleto' });
-      return;
-    }
-    setPrevia({ tipo: 'calculando' });
+    if (!mapasAtivos || !completos) return;
     const controle = new AbortController();
     const espera = setTimeout(() => {
       mapasApi
         .calcularRota({ pontos, operacao, retornarOrigem: roteiro.retornarOrigem, signal: controle.signal })
         .then((rota) => {
-          if (!controle.signal.aborted) setPrevia({ tipo: 'pronto', rota });
+          if (!controle.signal.aborted) setResultado({ chave: chavePontos, previa: { tipo: 'pronto', rota } });
         })
         .catch(() => {
-          if (!controle.signal.aborted) setPrevia({ tipo: 'indisponivel' });
+          if (!controle.signal.aborted) setResultado({ chave: chavePontos, previa: { tipo: 'indisponivel' } });
         });
     }, ATRASO_PREVIA_MS);
     return () => {
@@ -89,52 +114,69 @@ export function EditorRoteiro({
       controle.abort();
     };
     // `chavePontos` resume os pontos e o retorno; `pontos` muda de referência a cada render.
-  }, [chavePontos, operacao]);
+  }, [chavePontos, completos, mapasAtivos, operacao]);
 
-  // Mantém o foco no botão de quem foi movido (ou no vizinho, se chegou na ponta).
+  // Só devolve o foco a controles que continuam disponíveis após a edição.
   useEffect(() => {
-    const chave = focoPendente.current;
-    if (!chave) return;
-    focoPendente.current = null;
-    botoes.current.get(chave)?.focus();
+    const chaves = focoPendente.current;
+    if (!chaves.length) return;
+    focoPendente.current = [];
+    const botao = chaves.map((chave) => botoes.current.get(chave))
+      .find((el) => el?.isConnected && !el.matches(':disabled') &&
+        !el.closest('[inert], [hidden], [aria-hidden="true"]') &&
+        (typeof el.checkVisibility !== 'function' || el.checkVisibility({ visibilityProperty: true })));
+    const destino = botao ?? tituloParadas.current;
+    if (destino && !destino.closest('[inert], [hidden], [aria-hidden="true"]')) destino.focus();
   });
 
-  const alterarLocal = (campo: 'origem' | 'destino', valor: string, coordenadas: CoordenadaMapa | null) =>
-    onChange({ ...roteiro, [campo]: { endereco: valor, coordenadas } satisfies LocalRoteiro });
+  const alterarLocal = (campo: 'origem' | 'destino', valor: string, coordenadas: CoordenadaMapa | null) => {
+    const estado = atual.current;
+    if (estado.chaveRegistro !== chaveRegistro || estado.desabilitado || estado.roteiro[campo] !== roteiro[campo]) return;
+    publicar({ ...estado.roteiro, [campo]: { endereco: valor, coordenadas } satisfies LocalRoteiro });
+  };
 
-  const alterarParada = (indice: number, valor: string, coordenadas: CoordenadaMapa | null) =>
-    onChange({
-      ...roteiro,
-      paradas: roteiro.paradas.map((p, i) => (i === indice ? { ...p, endereco: valor, coordenadas } : p)),
+  const alterarParada = (parada: RoteiroEditavel['paradas'][number], valor: string, coordenadas: CoordenadaMapa | null) => {
+    const estado = atual.current;
+    const vigente = estado.roteiro.paradas.find((p) => p.chave === parada.chave);
+    if (estado.chaveRegistro !== chaveRegistro || estado.desabilitado || vigente !== parada ||
+        paradaDecidida(parada, estado.paradasDecididas)) return;
+    publicar({
+      ...estado.roteiro,
+      paradas: estado.roteiro.paradas.map((p) => p === vigente ? { ...p, endereco: valor, coordenadas } : p),
     });
+  };
 
   const adicionar = () => {
-    if (limiteAtingido) return;
-    onChange({ ...roteiro, paradas: [...roteiro.paradas, novaParada()] });
-    setAviso(`Parada ${roteiro.paradas.length + 1} adicionada.`);
+    const vigente = atual.current.roteiro;
+    if (vigente.paradas.length >= MAXIMO_PARADAS) return;
+    publicar({ ...vigente, paradas: [...vigente.paradas, novaParada()] });
+    setAviso(`Parada ${vigente.paradas.length + 1} adicionada.`);
   };
 
-  const remover = (indice: number) => {
-    const parada = roteiro.paradas[indice];
-    if (!parada || realizada(parada.id)) return;
-    const restantes = roteiro.paradas.filter((_, i) => i !== indice);
-    onChange({ ...roteiro, paradas: restantes });
+  const remover = (chave: string) => {
+    const { roteiro: vigente, paradasDecididas: decididas } = atual.current;
+    const indice = vigente.paradas.findIndex((p) => p.chave === chave);
+    if (!podeRemoverParada(vigente.paradas, indice, decididas)) return;
+    const restantes = vigente.paradas.filter((_, i) => i !== indice);
+    const vizinhas = [restantes[indice], restantes[indice - 1]];
+    focoPendente.current = [
+      ...vizinhas.flatMap((p) => p ? [`remover-${p.chave}`, `subir-${p.chave}`, `descer-${p.chave}`] : []),
+      'adicionar',
+    ];
+    publicar({ ...vigente, paradas: restantes });
     setAviso(`Parada ${indice + 1} removida.`);
-    const vizinha = restantes[Math.min(indice, restantes.length - 1)];
-    focoPendente.current = vizinha ? `remover-${vizinha.chave}` : 'adicionar';
   };
 
-  const mover = (indice: number, direcao: -1 | 1) => {
-    const novo = moverParada(roteiro, indice, direcao, paradasRealizadas);
-    if (novo === roteiro) return;
-    const parada = roteiro.paradas[indice]!;
-    const posicao = indice + direcao;
-    onChange(novo);
-    setAviso(`Parada movida para a posição ${posicao + 1} de ${novo.paradas.length}.`);
-    const naPonta = posicao === 0 || posicao === novo.paradas.length - 1;
+  const mover = (chave: string, direcao: -1 | 1) => {
+    const { roteiro: vigente, paradasDecididas: decididas } = atual.current;
+    const indice = vigente.paradas.findIndex((parada) => parada.chave === chave);
+    const novo = moverParada(vigente, indice, direcao, decididas);
+    if (novo === vigente) return;
     const sentido = direcao === -1 ? 'subir' : 'descer';
     const oposto = direcao === -1 ? 'descer' : 'subir';
-    focoPendente.current = `${naPonta ? oposto : sentido}-${parada.chave}`;
+    focoPendente.current = [`${sentido}-${chave}`, `${oposto}-${chave}`, 'adicionar'];
+    publicar(novo);
+    setAviso(`Parada movida para a posição ${indice + direcao + 1} de ${novo.paradas.length}.`);
   };
 
   const registrar = (chave: string) => (el: HTMLButtonElement | null) => {
@@ -142,7 +184,7 @@ export function EditorRoteiro({
   };
 
   const podeMover = (indice: number, direcao: -1 | 1) =>
-    !desabilitado && moverParada(roteiro, indice, direcao, paradasRealizadas) !== roteiro;
+    !desabilitado && moverParada(roteiro, indice, direcao, paradasDecididas) !== roteiro;
 
   return (
     <fieldset className="space-y-4" disabled={desabilitado}>
@@ -150,6 +192,7 @@ export function EditorRoteiro({
 
       <SeletorLocalMapa
         id={`${idBase}-origem`}
+        chaveRegistro={chaveRegistro}
         label="Origem"
         valor={roteiro.origem.endereco}
         coordenadas={roteiro.origem.coordenadas}
@@ -163,7 +206,7 @@ export function EditorRoteiro({
 
       <section aria-labelledby={`${idBase}-paradas`} className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 id={`${idBase}-paradas`} className="text-sm font-semibold text-text-strong">
+          <h3 ref={tituloParadas} tabIndex={-1} id={`${idBase}-paradas`} className="text-sm font-semibold text-text-strong">
             Paradas intermediárias
           </h3>
           <span className="text-xs text-text-muted">
@@ -176,17 +219,17 @@ export function EditorRoteiro({
         ) : (
           <ol className="space-y-3">
             {roteiro.paradas.map((parada, i) => {
-              const fixa = realizada(parada.id);
+              const fixa = paradaDecidida(parada, paradasDecididas);
               const rotulo = `Parada ${i + 1}`;
               return (
                 <li key={parada.chave} className="rounded-lg border border-border p-3">
                   <SeletorLocalMapa
                     id={`${idBase}-${parada.chave}`}
-                    chaveRegistro={parada.chave}
-                    label={fixa ? `${rotulo} (já realizada)` : rotulo}
+                    chaveRegistro={JSON.stringify([chaveRegistro, parada.chave])}
+                    label={fixa ? `${rotulo} (decisão registrada)` : rotulo}
                     valor={parada.endereco}
                     coordenadas={parada.coordenadas}
-                    onChange={(valor, coords) => alterarParada(i, valor, coords)}
+                    onChange={(valor, coords) => alterarParada(parada, valor, coords)}
                     operacao={operacao}
                     exibicaoMapa="expansivel"
                     obrigatorio
@@ -199,7 +242,7 @@ export function EditorRoteiro({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => mover(i, -1)}
+                      onClick={() => mover(parada.chave, -1)}
                       disabled={!podeMover(i, -1)}
                       aria-label={`Subir ${rotulo.toLowerCase()}`}
                     >
@@ -210,7 +253,7 @@ export function EditorRoteiro({
                       type="button"
                       variant="outline"
                       size="sm"
-                      onClick={() => mover(i, 1)}
+                      onClick={() => mover(parada.chave, 1)}
                       disabled={!podeMover(i, 1)}
                       aria-label={`Descer ${rotulo.toLowerCase()}`}
                     >
@@ -221,8 +264,8 @@ export function EditorRoteiro({
                       type="button"
                       variant="danger-outline"
                       size="sm"
-                      onClick={() => remover(i)}
-                      disabled={desabilitado || fixa}
+                      onClick={() => remover(parada.chave)}
+                      disabled={desabilitado || !podeRemoverParada(roteiro.paradas, i, paradasDecididas)}
                       aria-label={`Remover ${rotulo.toLowerCase()}`}
                     >
                       <Trash2 aria-hidden="true" className="h-4 w-4" /> Remover
@@ -257,6 +300,7 @@ export function EditorRoteiro({
 
       <SeletorLocalMapa
         id={`${idBase}-destino`}
+        chaveRegistro={chaveRegistro}
         label="Destino"
         valor={roteiro.destino.endereco}
         coordenadas={roteiro.destino.coordenadas}
@@ -270,13 +314,14 @@ export function EditorRoteiro({
 
       <Checkbox
         checked={roteiro.retornarOrigem}
-        onChange={(e) => onChange({ ...roteiro, retornarOrigem: e.target.checked })}
+        onChange={(e) => publicar({ ...atual.current.roteiro, retornarOrigem: e.target.checked })}
         disabled={desabilitado}
       >
         Retornar à origem no fim
       </Checkbox>
 
       <PreviaRoteiro previa={previa} />
+      {mapasAtivos && renderizarMapa?.(roteiro, previa.tipo === 'pronto' ? previa.rota : null)}
 
       <p className="sr-only" role="status" aria-live="polite">
         {aviso}
@@ -287,7 +332,9 @@ export function EditorRoteiro({
 
 function PreviaRoteiro({ previa }: { previa: EstadoPrevia }) {
   let texto: string;
-  if (previa.tipo === 'incompleto') {
+  if (previa.tipo === 'mapas-desativados') {
+    texto = 'A prévia do mapa e da distância está desativada.';
+  } else if (previa.tipo === 'incompleto') {
     texto = 'Escolha todos os locais no mapa ou na busca para ver a distância do roteiro completo.';
   } else if (previa.tipo === 'calculando') {
     texto = 'Calculando a distância…';
@@ -296,10 +343,10 @@ function PreviaRoteiro({ previa }: { previa: EstadoPrevia }) {
   } else if (previa.rota.metodo === 'OSRM') {
     texto = `Rota calculada: ${formatarDistancia(previa.rota.distanciaMetros)}.`;
   } else {
-    texto = `Distância aproximada em linha reta: ${formatarDistancia(previa.rota.distanciaMetros)}. O serviço de rotas está indisponível.`;
+    texto = `Distância estimada: ${formatarDistancia(previa.rota.distanciaMetros)}. Soma das distâncias em linha reta multiplicada por 1,3.`;
   }
   return (
-    <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm text-text" data-testid="previa-roteiro">
+    <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm text-text" data-testid="previa-roteiro" role="status" aria-atomic="true">
       {texto}
     </div>
   );

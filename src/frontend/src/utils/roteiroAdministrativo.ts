@@ -37,7 +37,7 @@ export const roteiroVazio = (): RoteiroEditavel => ({
 let sequencia = 0;
 export const novaParada = (): ParadaRoteiro => ({ ...localVazio(), chave: `parada-${Date.now()}-${(sequencia += 1)}` });
 
-/** Troca a parada de lugar com a vizinha; não passa por cima de parada já realizada (Q17). */
+/** Troca a parada de lugar com a vizinha; preserva a posição de toda parada decidida (Q17). */
 export function moverParada(
   roteiro: RoteiroEditavel,
   indice: number,
@@ -46,12 +46,23 @@ export function moverParada(
 ): RoteiroEditavel {
   const alvo = indice + direcao;
   const { paradas } = roteiro;
-  if (alvo < 0 || alvo >= paradas.length) return roteiro;
-  const fixa = (p: ParadaRoteiro) => p.id !== undefined && bloqueadas.has(p.id);
-  if (fixa(paradas[indice]!) || fixa(paradas[alvo]!)) return roteiro;
+  const atual = paradas[indice];
+  const vizinha = paradas[alvo];
+  if (!atual || !vizinha || paradaDecidida(atual, bloqueadas) || paradaDecidida(vizinha, bloqueadas)) {
+    return roteiro;
+  }
   const novas = [...paradas];
   [novas[indice], novas[alvo]] = [novas[alvo]!, novas[indice]!];
   return { ...roteiro, paradas: novas };
+}
+
+export function paradaDecidida(parada: ParadaRoteiro, decididas: ReadonlySet<number>): boolean {
+  return parada.id !== undefined && decididas.has(parada.id);
+}
+
+/** Remover uma anterior também mudaria a posição histórica de uma parada decidida. */
+export function podeRemoverParada(paradas: ParadaRoteiro[], indice: number, decididas: ReadonlySet<number>): boolean {
+  return Boolean(paradas[indice]) && !paradas.slice(indice).some((parada) => paradaDecidida(parada, decididas));
 }
 
 export type ProblemaRoteiro = { campo: string; mensagem: string };
