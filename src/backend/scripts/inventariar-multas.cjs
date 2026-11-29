@@ -1,6 +1,6 @@
 const knex = require('knex');
 const { criarConfigKnex } = require('../knexfile');
-const { consultaInventario } = require('../database/migrations/20261129050000_scrum_311_integridade_duplicidade_multas');
+const { consultaInventario } = require('../database/proposta-unicidade-multas.cjs');
 
 async function inventariar() {
   const db = knex(criarConfigKnex({ ...process.env, DB_ROLE: 'app' }));

@@ -34,6 +34,7 @@ export interface Multa extends Omit<NovaMulta, 'data_infracao'> {
   id: number;
   status_pagamento: StatusPagamentoMulta;
   aviso_duplicidade?: boolean;
+  somente_leitura?: boolean;
 }
 
 function dadosParaPersistir(dados: Partial<NovaMulta>, conexao: Knex) {
@@ -77,7 +78,7 @@ export const multaModel = {
   },
 
   async buscarPossivelDuplicidadeFraca(
-    params: { veiculo_id: number; dataCivil: string; valor: number; excluirId?: number },
+    params: { veiculo_id: number; dataCivil: string; valor: number; excluirId?: number; apenasAdministrativa?: boolean },
     conexao: Knex = db
   ): Promise<boolean> {
     const consulta = conexao('multas')
@@ -87,6 +88,11 @@ export const multaModel = {
       .whereRaw("data_infracao < ((?::date + 1)::timestamp AT TIME ZONE ?)", [params.dataCivil, FUSO_MULTAS]);
     if (params.excluirId !== undefined) {
       consulta.whereNot('id', params.excluirId);
+    }
+    if (params.apenasAdministrativa) {
+      consulta.where((q) => q.whereNull('motorista_id').orWhereIn(
+        'motorista_id', conexao('motoristas').select('id').where('tipo_motorista', 'FROTA')
+      ));
     }
     const encontrada = await consulta.first();
     return Boolean(encontrada);
@@ -116,12 +122,16 @@ export const multaModel = {
     const multas: Multa[] = await db('multas')
       .select(colunasMulta(db))
       .modify((q) => {
-        if (apenasAdministrativa) q.whereIn('veiculo_id', db('veiculos').select('id').where('tipo_frota', 'ADMINISTRATIVA'));
+        if (!apenasAdministrativa) return;
+        q.whereIn('veiculo_id', db('veiculos').select('id').where('tipo_frota', 'ADMINISTRATIVA'));
+        q.select(db.raw(`motorista_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM motoristas WHERE motoristas.id = multas.motorista_id AND tipo_motorista = 'FROTA'
+        ) AS somente_leitura`));
       })
       .orderBy('data_infracao', 'desc')
       .orderBy('id', 'desc')
       .limit(normalizarLimite(limite));
 
-    return multas.map(normalizar);
+    return multas.map((multa) => normalizar(multa.somente_leitura ? { ...multa, motorista_id: null } : multa));
   },
 };

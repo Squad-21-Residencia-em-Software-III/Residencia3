@@ -73,7 +73,7 @@ export function ModalMulta({
     return () => {
       ativo = false;
     };
-  }, [veiculoId]);
+  }, []);
 
   // Só veículos permitidos ao perfil: a seleção inicial e a de ações rápidas passam por aqui
   const { permitidos: veiculosPermitidos, selecaoValida } = useVeiculoPermitido(
@@ -82,6 +82,12 @@ export function ModalMulta({
     veiculoId,
     setVeiculoId,
   );
+
+  const frota = veiculosPermitidos.find((v) => String(v.id) === veiculoId)?.tipo_frota;
+  const motoristasPermitidos = frota
+    ? motoristas.filter((m) => m.tipo_motorista === (frota === 'ADMINISTRATIVA' ? 'FROTA' : 'SVO'))
+    : [];
+  const vinculoIncompativel = Boolean(motoristaId && !motoristasPermitidos.some((m) => String(m.id) === motoristaId));
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -93,6 +99,7 @@ export function ModalMulta({
 
     if (!vId) return setErro('Selecione o veículo.');
     if (!selecaoValida) return setErro(MENSAGEM_VEICULO_NAO_PERMITIDO);
+    if (vinculoIncompativel) return setErro('Selecione um motorista da frota do veículo ou remova o vínculo explicitamente.');
     if (!dataInfracao) return setErro('Informe a data e hora da infração.');
     if (dataInfracao > dataHoraLocalMulta(new Date())) return setErro('A data da infração não pode ser futura.');
     if (!Number.isFinite(v) || v <= 0) return setErro('Informe um valor maior que zero.');
@@ -159,7 +166,10 @@ export function ModalMulta({
             onChange={(e: ChangeEvent<HTMLSelectElement>) => setMotoristaId(e.target.value)}
           >
             <option value="">Sem condutor identificado (ainda)</option>
-            {motoristas.map((m) => (
+            {vinculoIncompativel && (
+              <option value={motoristaId} disabled>Vínculo atual indisponível para este veículo</option>
+            )}
+            {motoristasPermitidos.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.nome}
               </option>

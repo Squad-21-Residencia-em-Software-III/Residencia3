@@ -10,6 +10,8 @@ import { env } from '../config/env';
 import { PERFIS, tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { multaService } from '../services/multaService';
 
+const { up, down } = require('../../database/proposta-unicidade-multas.cjs');
+
 const executar = process.env.MULTAS_POSTGRES_TESTS === '1';
 const { criarConfigKnex } = knexConfig as Knex.Config & {
   criarConfigKnex: (origem: NodeJS.ProcessEnv) => Knex.Config;
@@ -92,21 +94,35 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
 
   it('serializa o mesmo auto no índice e sinaliza suspeitas sem bloquear', async () => {
     const admin = PERFIS.ADMINISTRADOR;
-    const forte = { ...dados(), valor: 205.12, orgao_autuador: `DETRAN-SE-${veiculo}`, id_infracao: '00Ab-4' };
-    const resultados = await Promise.all([api('post', admin).send(forte), api('post', admin).send(forte)]);
-    expect(resultados.map(({ status }) => status).sort()).toEqual([201, 409]);
-    expect(resultados.find(({ status }) => status === 409)?.body.codigo).toBe('MULTA_DUPLICADA');
-    const outro = await api('post', admin).send({ ...forte, id_infracao: '00ab-4' }).expect(201);
-    await api('post', admin).send({ ...forte, orgao_autuador: `SMTT-${veiculo}` }).expect(201);
-    await api('put', admin, outro.body.id).send({ id_infracao: forte.id_infracao }).expect(409);
-    const ficouFraca = await api('put', admin, outro.body.id).send({ id_infracao: null }).expect(200);
-    expect(ficouFraca.body.aviso_duplicidade).toBe(true);
-    const novo = { ...dados(), valor: 501.23, data_infracao: '2026-11-21T03:20:00+01:00' };
-    const fraca = await api('post', admin).send(novo).expect(201);
-    const mesma = await api('put', admin, fraca.body.id).send({ valor: novo.valor }).expect(200);
-    expect(mesma.body.aviso_duplicidade).toBeUndefined();
-    const suspeita = await api('post', admin).send({ ...novo, data_infracao: '2026-11-20' }).expect(201);
-    expect(suspeita.body.aviso_duplicidade).toBe(true);
+    const proprietario = knex(criarConfigKnex({ ...process.env, DB_ROLE: 'migration' }));
+    try {
+      await proprietario.transaction(up);
+      try {
+        await testarIndice();
+      } finally {
+        await proprietario.transaction(down);
+      }
+    } finally {
+      await proprietario.destroy();
+    }
+
+    async function testarIndice() {
+      const forte = { ...dados(), valor: 205.12, orgao_autuador: `DETRAN-SE-${veiculo}`, id_infracao: '00Ab-4' };
+      const resultados = await Promise.all([api('post', admin).send(forte), api('post', admin).send(forte)]);
+      expect(resultados.map(({ status }) => status).sort()).toEqual([201, 409]);
+      expect(resultados.find(({ status }) => status === 409)?.body.codigo).toBe('MULTA_DUPLICADA');
+      const outro = await api('post', admin).send({ ...forte, id_infracao: '00ab-4' }).expect(201);
+      await api('post', admin).send({ ...forte, orgao_autuador: `SMTT-${veiculo}` }).expect(201);
+      await api('put', admin, outro.body.id).send({ id_infracao: forte.id_infracao }).expect(409);
+      const ficouFraca = await api('put', admin, outro.body.id).send({ id_infracao: null }).expect(200);
+      expect(ficouFraca.body.aviso_duplicidade).toBe(true);
+      const novo = { ...dados(), valor: 501.23, data_infracao: '2026-11-21T03:20:00+01:00' };
+      const fraca = await api('post', admin).send(novo).expect(201);
+      const mesma = await api('put', admin, fraca.body.id).send({ valor: novo.valor }).expect(200);
+      expect(mesma.body.aviso_duplicidade).toBeUndefined();
+      const suspeita = await api('post', admin).send({ ...novo, data_infracao: '2026-11-20' }).expect(201);
+      expect(suspeita.body.aviso_duplicidade).toBe(true);
+    }
   });
 
   it('verifica competência e os dois vínculos mesmo quando a edição omite motorista', async () => {
@@ -122,6 +138,10 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
     const svo = await api('post', admin).send({ ...dados(), veiculo_id: veiculoSvo, motorista_id: motoristaSvo }).expect(201);
     await api('put', gestor, svo.body.id).send({ veiculo_id: veiculo }).expect(403);
     const [legado] = await db('multas').insert({ ...dados(), motorista_id: motoristaSvo }).returning('id');
+    const lista = await api('get', gestor).expect(200);
+    expect(lista.body.find((item: { id: number }) => item.id === legado.id))
+      .toMatchObject({ somente_leitura: true, motorista_id: null });
+    expect(lista.body.some((item: { id: number }) => item.id === svo.body.id)).toBe(false);
     await api('put', gestor, legado.id).send({ status_pagamento: 'PAGO' }).expect(403);
     await api('put', gestor, legado.id).send({ motorista_id: null }).expect(403);
     await api('delete', gestor, legado.id).expect(403);

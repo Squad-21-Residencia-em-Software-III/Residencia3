@@ -94,7 +94,7 @@ export const multaService = {
 
       const avisoDuplicidade = !temIdentificacaoForte(dados.orgao_autuador, dados.id_infracao)
         ? await multaModel.buscarPossivelDuplicidadeFraca(
-            { veiculo_id: dados.veiculo_id, dataCivil: dataCivilInfracao(dados.data_infracao), valor: dados.valor },
+            { veiculo_id: dados.veiculo_id, dataCivil: dataCivilInfracao(dados.data_infracao), valor: dados.valor, apenasAdministrativa: competencia === PERFIS.GESTOR_FROTA },
             trx
           )
         : false;
@@ -164,7 +164,7 @@ export const multaService = {
       const relevantes = [dados.veiculo_id, dados.data_infracao, dados.valor, dados.orgao_autuador, dados.id_infracao];
       const avisoDuplicidade = relevantes.some((valor) => valor !== undefined) && !temIdentificacaoForte(orgao, auto)
         && await multaModel.buscarPossivelDuplicidadeFraca(
-          { veiculo_id: veiculoId, dataCivil, valor: dados.valor ?? multaExistente.valor, excluirId: id },
+          { veiculo_id: veiculoId, dataCivil, valor: dados.valor ?? multaExistente.valor, excluirId: id, apenasAdministrativa: competencia === PERFIS.GESTOR_FROTA },
           trx
         );
 

@@ -26,6 +26,7 @@ export interface Multa {
   descricao?: string | null; // text
   pontos: number; // integer, >= 0
   aviso_duplicidade?: boolean;
+  somente_leitura?: boolean;
 
   // Campos de exibição (joins), não existem na tabela
   veiculo_placa?: string;

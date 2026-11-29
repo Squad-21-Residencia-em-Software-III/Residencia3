@@ -3,7 +3,7 @@ const path = require('node:path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
 const knex = require('knex');
 const knexConfig = require('../knexfile');
-const migration = require('../database/migrations/20261129050000_scrum_311_integridade_duplicidade_multas');
+const migration = require('../database/proposta-unicidade-multas.cjs');
 
 async function criarSchemaLegado(trx, schema) {
   await trx.raw('CREATE SCHEMA ??', [schema]);
