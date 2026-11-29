@@ -562,4 +562,48 @@ describe('TriagemSvoPage: chamados externos (SCRUM-270)', () => {
     expect(within(painel).queryByRole('button', { name: 'Iniciar análise' })).not.toBeInTheDocument();
     expect(api.iniciarAnalise).not.toHaveBeenCalled();
   });
+
+  it('anuncia o marco em região de status e mantém o foco dentro do painel', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: null });
+    api.iniciarAnalise.mockResolvedValue({
+      solicitacao: externa(5),
+      analise_iniciada_em: '2026-11-28T15:00:00.000Z',
+    });
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+
+    const mensagem = await within(painel).findByText(/Análise iniciada em/);
+    expect(within(painel).getByRole('status')).toContainElement(mensagem);
+    expect(mensagem).toHaveFocus();
+  });
+
+  it('não deixa fechar o painel enquanto a análise está sendo iniciada', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: null });
+    let responder!: (valor: { solicitacao: SolicitacaoSvo; analise_iniciada_em: string }) => void;
+    api.iniciarAnalise.mockImplementation(() => new Promise((resolve) => { responder = resolve; }));
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+    await userEvent.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    responder({ solicitacao: externa(5), analise_iniciada_em: '2026-11-28T15:00:00.000Z' });
+    expect(await within(painel).findByText(/Análise iniciada em/)).toBeInTheDocument();
+  });
+
+  it('chamado externo sem registrante mostra Portal público em "Registrada por"', async () => {
+    api.listar.mockResolvedValue(lista([externa(5, { registrante_id: null })]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5, { registrante_id: null }), ordem: null });
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+
+    expect(await within(painel).findByText('Portal público')).toBeInTheDocument();
+    expect(within(painel).queryByText('Não informado')).not.toBeInTheDocument();
+  });
 });
