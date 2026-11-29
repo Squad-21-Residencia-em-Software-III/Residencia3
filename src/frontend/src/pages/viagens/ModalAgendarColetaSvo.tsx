@@ -11,6 +11,7 @@ import { SeletorEquipeSvo } from './SeletorEquipeSvo';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista, StatusMotorista } from '../../types/motorista';
+import { motivoImpedimentoCnh } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, Veiculo } from '../../types/veiculo';
 import {
   CODIGO_CONFIRMAR_INTERVALO,
@@ -88,8 +89,10 @@ export function ModalAgendarColetaSvo({
   const [inicio, setInicio] = useState(() => paraCampoLocal(viagemReprogramar?.inicio_previsto));
   const [fim, setFim] = useState(() => paraCampoLocal(viagemReprogramar?.fim_previsto));
   const [veiculoId, setVeiculoId] = useState(viagemReprogramar ? String(viagemReprogramar.veiculo_id) : veiculosSvo[0] ? String(veiculosSvo[0].id) : '');
+  // SCRUM-309: CNH vencida aparece com o motivo e não é sugerida nem selecionável (o backend já recusa)
+  const primeiroEscalavel = motoristasSvo.find((m) => !motivoImpedimentoCnh(m));
   const [motoristaId, setMotoristaId] = useState(
-    viagemReprogramar ? String(viagemReprogramar.motorista_id) : motoristasSvo[0] ? String(motoristasSvo[0].id) : '',
+    viagemReprogramar ? String(viagemReprogramar.motorista_id) : primeiroEscalavel ? String(primeiroEscalavel.id) : '',
   );
   const [equipes, setEquipes] = useState<EquipeSvo[]>([]);
   const [revisaoEquipes, setRevisaoEquipes] = useState(0);
@@ -354,11 +357,16 @@ export function ModalAgendarColetaSvo({
             required
           >
             {motoristasSvo.length === 0 && <option value="">Nenhum motorista SVO disponível</option>}
-            {motoristasSvo.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nome} (CNH {m.categoria_cnh})
-              </option>
-            ))}
+            {motoristasSvo.map((m) => {
+              const impedimento = motivoImpedimentoCnh(m);
+              // Na reprogramação, o motorista atual continua na lista para o gestor ver o motivo
+              const atual = viagemReprogramar?.motorista_id === m.id;
+              return (
+                <option key={m.id} value={m.id} disabled={Boolean(impedimento) && !atual}>
+                  {m.nome} (CNH {m.categoria_cnh}){impedimento ? ` — ${impedimento}` : ''}
+                </option>
+              );
+            })}
           </Select>
         </div>
 

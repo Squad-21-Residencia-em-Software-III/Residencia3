@@ -6,6 +6,23 @@ export type TipoMotorista = 'FROTA' | 'SVO';
 // Status controlado pelo backend (viagemService): DESIGNADO ao criar viagem, EM_VIAGEM ao iniciar.
 export type StatusMotorista = 'DISPONIVEL' | 'DESIGNADO' | 'EM_VIAGEM' | 'AFASTADO' | 'INATIVO';
 
+/**
+ * Situação cadastral da CNH calculada no backend (SCRUM-309): é indicação pelo cadastro, no dia civil
+ * de Brasília, sem conferência com o órgão de trânsito.
+ */
+export type SituacaoCnh = 'VALIDA' | 'A_VENCER' | 'VENCIDA' | 'INCOMPLETA';
+export type PendenciaCadastroCnh = 'NUMERO' | 'CATEGORIA' | 'VALIDADE';
+
+export interface IndicacaoCnh {
+  situacao: SituacaoCnh;
+  validade: string | null;
+  dias_para_vencimento: number | null;
+  pendencias: PendenciaCadastroCnh[];
+  referencia: string;
+  fonte: 'CADASTRO';
+  conferencia: 'NAO_REALIZADA';
+}
+
 /** Campos comuns à lista e ao próprio perfil, sem a CNH. */
 export interface MotoristaBase {
   id: number;
@@ -15,6 +32,8 @@ export interface MotoristaBase {
   validade_cnh: string; // date (AAAA-MM-DD)
   tipo_motorista: TipoMotorista; // varchar(20)
   status: StatusMotorista; // padrão no banco: DISPONIVEL
+  /** Ausente em respostas antigas: a tela mostra "situação indisponível" em vez de inferir. */
+  situacao_cnh?: IndicacaoCnh;
 }
 
 /** Item de `GET /motoristas`: a CNH vem só com os 4 dígitos finais (SCRUM-308). */

@@ -6,6 +6,7 @@ import { app } from '../app';
 import { authService } from '../services/authService';
 import { motoristaService } from '../services/motoristaService';
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { indicarCnh } from '../constants/situacaoCnh';
 import { configMotoristas } from '../config/motoristas';
 import { AppError } from '../errors/AppError';
 
@@ -102,6 +103,7 @@ describe('GET /api/motoristas/me', () => {
       validade_cnh: '2029-05-15',
       tipo_motorista: 'FROTA',
       status: 'DISPONIVEL',
+      situacao_cnh: indicarCnh({ numero_estrutural: false, categoria_cnh: 'D', validade_cnh: '2029-05-15' }, '2026-11-28'),
     });
 
     const resposta = await request(app).get('/api/motoristas/me').set('Authorization', token);

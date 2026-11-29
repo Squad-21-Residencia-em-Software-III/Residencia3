@@ -130,12 +130,14 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
   it('documentoModel.listarVencimentos parametriza LIMIT no SQL de vencimentos', async () => {
     dbMock.raw.mockResolvedValueOnce({ rows: [] });
 
-    await documentoModel.listarVencimentos();
+    await documentoModel.listarVencimentos('2026-11-28');
 
     expect(dbMock.raw).toHaveBeenCalledOnce();
-    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, number[]];
+    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, (string | number)[]];
     expect(sql).toContain('LIMIT ?');
-    expect(bindings).toEqual([LIMITE_MAXIMO_DOCUMENTOS]);
+    // SCRUM-309: o dia de referência vem do backend (Brasília), não de CURRENT_DATE
+    expect(sql).not.toContain('CURRENT_DATE');
+    expect(bindings).toEqual(['2026-11-28', LIMITE_MAXIMO_DOCUMENTOS]);
   });
 
   it('mantém integridade e respeita o teto de conexões simultâneas do pool sob rajada de carga (30 requisições / max=10)', async () => {

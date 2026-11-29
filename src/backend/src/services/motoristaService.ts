@@ -1,5 +1,6 @@
 import { db } from '../config/database';
-import { cnhVencida } from '../constants/cnh';
+import { cnhVencida, normalizarCnh, validarEstruturaCnh } from '../constants/cnh';
+import { indicarCnh, type IndicacaoCnh } from '../constants/situacaoCnh';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -21,6 +22,28 @@ export interface AutorMotorista {
 /** DTO do fluxo de edição: o único que carrega o número integral da CNH. */
 export interface MotoristaDetalhe extends MotoristaComNome {
   cnh_vencida: boolean;
+  situacao_cnh: IndicacaoCnh;
+}
+
+/** Item da lista com a indicação cadastral calculada no backend (SCRUM-309). */
+export interface MotoristaResumoComSituacao extends MotoristaResumo {
+  situacao_cnh: IndicacaoCnh;
+}
+
+export interface MotoristaProprio extends MotoristaComNome {
+  situacao_cnh: IndicacaoCnh;
+}
+
+/** Indicação para quem tem o número integral em mãos (detalhe e /me). */
+function indicarComNumero(m: MotoristaComNome, hoje?: string): IndicacaoCnh {
+  return indicarCnh(
+    {
+      numero_estrutural: validarEstruturaCnh(normalizarCnh(m.numero_cnh ?? '')) === null,
+      categoria_cnh: m.categoria_cnh,
+      validade_cnh: m.validade_cnh,
+    },
+    hoje
+  );
 }
 
 // Mensagens genéricas: não revelam quem é o titular do registro em conflito.
@@ -64,16 +87,25 @@ function traduzirConflito(erro: unknown): never {
 async function detalhar(id: number): Promise<MotoristaDetalhe> {
   const motorista = await motoristaModel.buscarDetalhe(id);
   if (!motorista) throw new AppError('Motorista não encontrado', 404);
-  return { ...motorista, cnh_vencida: cnhVencida(motorista.validade_cnh) };
+  return { ...motorista, cnh_vencida: cnhVencida(motorista.validade_cnh), situacao_cnh: indicarComNumero(motorista) };
 }
 
 export const motoristaService = {
-  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumo[]> {
-    return motoristaModel.listar(filtros);
+  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumoComSituacao[]> {
+    const linhas = await motoristaModel.listar(filtros);
+    return linhas.map(({ numero_estrutural, ...motorista }) => ({
+      ...motorista,
+      situacao_cnh: indicarCnh({
+        numero_estrutural: Boolean(numero_estrutural),
+        categoria_cnh: motorista.categoria_cnh,
+        validade_cnh: motorista.validade_cnh,
+      }),
+    }));
   },
 
-  async buscarPorUsuarioId(usuarioId: number): Promise<MotoristaComNome | undefined> {
-    return motoristaModel.buscarPorUsuarioId(usuarioId);
+  async buscarPorUsuarioId(usuarioId: number): Promise<MotoristaProprio | undefined> {
+    const motorista = await motoristaModel.buscarPorUsuarioId(usuarioId);
+    return motorista && { ...motorista, situacao_cnh: indicarComNumero(motorista) };
   },
 
   async listarUsuariosElegiveis(autor: AutorMotorista): Promise<UsuarioElegivel[]> {

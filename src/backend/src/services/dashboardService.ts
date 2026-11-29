@@ -1,3 +1,4 @@
+import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
 import { dashboardModel } from '../models/dashboardModel';
 import type { ConsultarDashboardInput } from '../validators/dashboardSchemas';
 import { ultimoDiaDaSolicitacao } from './disponibilidadeService';
@@ -7,7 +8,17 @@ export interface Dashboard {
   solicitacoes_pendentes: number;
   viagens_em_andamento: number;
   veiculos_disponiveis: { total: number; administrativa: number; svo: number };
-  alertas: { total: number; veiculos_em_manutencao: number; motoristas_cnh_vencida: number };
+  alertas: {
+    total: number;
+    veiculos_em_manutencao: number;
+    motoristas_cnh_vencida: number;
+    // SCRUM-309: informativos; não entram no total, que segue contando só impedimentos
+    motoristas_cnh_a_vencer: number;
+    motoristas_cnh_incompleta: number;
+    /** Janela, em dias, do aviso "a vencer" e dia civil (Brasília) de referência. */
+    dias_aviso_cnh: number;
+    referencia_cnh: string;
+  };
 }
 
 // Indicadores aprovados para o dashboard (docs/frontend.md, seção 10).
@@ -30,6 +41,10 @@ export const dashboardService = {
         total: indicadores.veiculos_em_manutencao + indicadores.motoristas_cnh_vencida,
         veiculos_em_manutencao: indicadores.veiculos_em_manutencao,
         motoristas_cnh_vencida: indicadores.motoristas_cnh_vencida,
+        motoristas_cnh_a_vencer: indicadores.motoristas_cnh_a_vencer,
+        motoristas_cnh_incompleta: indicadores.motoristas_cnh_incompleta,
+        dias_aviso_cnh: DIAS_AVISO_CNH,
+        referencia_cnh: hoje,
       },
     };
   },

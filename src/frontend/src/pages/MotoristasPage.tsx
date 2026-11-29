@@ -18,7 +18,9 @@ import type { Motorista, StatusMotorista, TipoMotorista } from '../types/motoris
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { mensagemDeErro } from '../services/api/http';
 import { motoristasApi } from '../services/api/motoristasApi';
-import { cnhVencida, mascararCnh } from '../utils/cnh';
+import { IndicadorCnh } from '../components/IndicadorCnh';
+import { mascararCnh } from '../utils/cnh';
+import { AVISO_FONTE_CNH } from '../utils/situacaoCnh';
 import { usePermissao } from '../utils/permissoes';
 import { ModalMotorista } from './motoristas/ModalMotorista';
 
@@ -99,7 +101,10 @@ export default function MotoristasPage() {
       disponiveis: motoristas.filter((m) => m.status === 'DISPONIVEL').length,
       designados: motoristas.filter((m) => m.status === 'DESIGNADO').length,
       emViagem: motoristas.filter((m) => m.status === 'EM_VIAGEM').length,
-      vencidas: motoristas.filter((m) => cnhVencida(m.validade_cnh)).length,
+      // SCRUM-309: a situação vem do backend (dia civil em Brasília), não do relógio do navegador
+      vencidas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'VENCIDA').length,
+      aVencer: motoristas.filter((m) => m.situacao_cnh?.situacao === 'A_VENCER').length,
+      incompletas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'INCOMPLETA').length,
     }),
     [motoristas],
   );
@@ -158,6 +163,7 @@ export default function MotoristasPage() {
           label="CNH Vencida"
           value={totais.vencidas}
           tone="danger"
+          subtitle={`${totais.aVencer} a vencer em até 30 dias · ${totais.incompletas} com cadastro incompleto`}
           className="col-span-2 px-5 py-4 lg:col-span-1"
         />
       </div>
@@ -232,6 +238,7 @@ export default function MotoristasPage() {
           )}
         </TableFilterCollapse>
 
+        <p className="m-0 px-4 pb-2 text-xs text-text-muted sm:px-5">{AVISO_FONTE_CNH}</p>
         <Table>
           <thead>
             <tr>
@@ -269,7 +276,7 @@ export default function MotoristasPage() {
                     <td>
                       <span className="flex items-center gap-2">
                         {formatarData(m.validade_cnh)}
-                        {cnhVencida(m.validade_cnh) && <Badge tone="danger">Vencida</Badge>}
+                        <IndicadorCnh indicacao={m.situacao_cnh} />
                       </span>
                     </td>
                     <td>

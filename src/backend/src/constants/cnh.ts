@@ -20,6 +20,17 @@ export function sqlCnhCanonica(coluna = 'numero_cnh'): string {
 
 export const TAMANHO_CNH = 11;
 
+/** SQL equivalente a `validarEstruturaCnh(normalizarCnh(...)) === null` (SCRUM-309). */
+export function sqlNumeroCnhEstrutural(coluna = 'numero_cnh'): string {
+  const canonica = sqlCnhCanonica(coluna);
+  return `(${canonica} ~ '^[0-9]{${TAMANHO_CNH}}$' AND ${canonica} !~ '^([0-9])\\1+$')`;
+}
+
+/** SQL da categoria na lista aprovada. */
+export function sqlCategoriaCnhAprovada(coluna = 'categoria_cnh'): string {
+  return `(${coluna} IN (${CATEGORIAS_CNH_APROVADAS.map((c) => `'${c}'`).join(', ')}))`;
+}
+
 /**
  * Combinações de categoria aprovadas para a frota (string ordenada, como gravada em
  * `motoristas.categoria_cnh`). ACC fica de fora porque não habilita veículos da frota.

@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { sqlCnhCanonica } from '../constants/cnh';
+import { sqlCnhCanonica, sqlNumeroCnhEstrutural } from '../constants/cnh';
 import type { ListarMotoristasFiltros } from '../validators/motoristaSchemas';
 
 export type StatusMotorista = 'DISPONIVEL' | 'EM_VIAGEM' | 'INATIVO' | 'AFASTADO' | 'DESIGNADO';
@@ -23,6 +23,11 @@ export interface MotoristaComNome extends Motorista {
 /** Item da lista: o número da CNH sai só com os 4 dígitos finais (SCRUM-308). */
 export interface MotoristaResumo extends Omit<MotoristaComNome, 'numero_cnh'> {
   cnh_final: string;
+}
+
+/** Linha da lista como lida do banco: a checagem estrutural do número é feita no SQL (SCRUM-309). */
+export interface MotoristaResumoBruto extends MotoristaResumo {
+  numero_estrutural: boolean;
 }
 
 export interface UsuarioElegivel {
@@ -64,7 +69,7 @@ function colunasDetalhe(conexao: Knex | Knex.Transaction) {
 }
 
 export const motoristaModel = {
-  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumo[]> {
+  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumoBruto[]> {
     const consulta = db('motoristas as m')
       .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
       .select(
@@ -72,6 +77,7 @@ export const motoristaModel = {
         'm.usuario_id',
         'u.nome',
         db.raw(`right(${sqlCnhCanonica('m.numero_cnh')}, 4) as cnh_final`),
+        db.raw(`${sqlNumeroCnhEstrutural('m.numero_cnh')} as numero_estrutural`),
         'm.categoria_cnh',
         db.raw("to_char(m.validade_cnh, 'YYYY-MM-DD') as validade_cnh"),
         'm.tipo_motorista',

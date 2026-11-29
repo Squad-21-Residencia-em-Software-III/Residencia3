@@ -66,6 +66,7 @@ describe('disponibilidadeService.consultar', () => {
         'whereRaw',
         'whereNotExists',
         'join',
+        'leftJoin',
       ]) {
         query[metodo] = (...argumentos: unknown[]) => {
           registrar(tabela, metodo, argumentos);
@@ -239,6 +240,19 @@ describe('disponibilidadeService.consultar', () => {
         '2026-11-10',
       ],
     });
+  });
+
+  it('lista à parte, com motivo, quem só ficou de fora pela CNH (SCRUM-309)', async () => {
+    const resultado = await disponibilidadeService.consultar(1);
+
+    // Mesmo limite, comparação complementar: a lista de disponíveis não muda
+    expect(consultas).toContainEqual({
+      tabela: 'motoristas as m',
+      metodo: 'where',
+      argumentos: ['m.validade_cnh', '<', '2026-11-10'],
+    });
+    expect(resultado.ultimo_dia).toBe('2026-11-10');
+    expect(resultado.motoristas_impedidos).toEqual([]);
   });
 });
 

@@ -129,6 +129,17 @@ export default function MultasPage() {
     carregarDados();
   }, [carregarDados]);
 
+  // SCRUM-309: o status vem do backend, calculado no dia civil de Brasília
+  const alertaDocumentos = useMemo(() => {
+    const cnh = documentosAlerta.filter((d) => d.tipo_documento === 'CNH');
+    return {
+      vencidos: documentosAlerta.filter((d) => d.status_vencimento === 'VENCIDO').length,
+      proximos: documentosAlerta.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
+      cnhVencidas: cnh.filter((d) => d.status_vencimento === 'VENCIDO').length,
+      cnhProximas: cnh.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
+    };
+  }, [documentosAlerta]);
+
   const kpis = useMemo(() => {
     const pendentes = multas.filter((m) => m.status_pagamento === 'PENDENTE');
     return {
@@ -214,9 +225,11 @@ export default function MultasPage() {
 
       {/* Alerta Preventivo de Vencimento de CNH/CRLV (RN15) */}
       {documentosAlerta.length > 0 && (
-        <Alert tone="warning">
-          <strong>Atenção operacional (RN15):</strong> Existem {documentosAlerta.length}{' '}
-          documento(s) com vencimento próximo (menos de 30 dias) ou vencidos na frota.
+        <Alert tone={alertaDocumentos.vencidos > 0 ? 'danger' : 'warning'}>
+          <strong>Atenção operacional (RN15):</strong>{' '}
+          {alertaDocumentos.vencidos} documento(s) vencido(s) e {alertaDocumentos.proximos} com vencimento em até 30
+          dias. Entre eles, {alertaDocumentos.cnhVencidas} CNH vencida(s), que impedem escalar o motorista, e{' '}
+          {alertaDocumentos.cnhProximas} CNH a vencer.
         </Alert>
       )}
 

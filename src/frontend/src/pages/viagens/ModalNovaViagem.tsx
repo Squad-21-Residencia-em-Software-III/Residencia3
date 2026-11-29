@@ -9,6 +9,7 @@ import { veiculosApi } from '../../services/api/veiculosApi';
 import type { EquipeSvo } from '../../types/equipeSvo';
 import type { SolicitacaoSvo } from '../../types/solicitacaoSvo';
 import type { Motorista, StatusMotorista } from '../../types/motorista';
+import { motivoImpedimentoCnh } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, StatusVeiculo, Veiculo } from '../../types/veiculo';
 import type { SolicitacaoViagem } from '../../types/solicitacao';
 import { operacoesAgendaveis } from '../../utils/permissoes';
@@ -69,6 +70,9 @@ export function ModalNovaViagem({
         m.tipo_motorista === (tipo === 'SVO' ? 'SVO' : 'FROTA') &&
         !MOTORISTA_BLOQUEADO.includes(m.status),
     );
+  // SCRUM-309: CNH vencida aparece com o motivo, mas não pode ser escolhida (o backend já recusa)
+  const primeiroEscalavel = (tipo: TipoOperacaoViagem) =>
+    motoristasDoTipo(tipo).find((m) => !motivoImpedimentoCnh(m));
 
   const solicitacaoInicial =
     solicitacoesAprovadas.find((s) => s.id === solicitacaoIdInicial) ?? solicitacoesAprovadas[0];
@@ -82,7 +86,7 @@ export function ModalNovaViagem({
     return primeiro ? String(primeiro.id) : '';
   });
   const [motoristaId, setMotoristaId] = useState<string>(() => {
-    const primeiro = motoristasDoTipo(tipoInicial)[0];
+    const primeiro = primeiroEscalavel(tipoInicial);
     return primeiro ? String(primeiro.id) : '';
   });
   const [erro, setErro] = useState<string>('');
@@ -213,7 +217,7 @@ export function ModalNovaViagem({
       setCarregandoEquipes(true);
     }
     const veiculo = veiculosDoTipo(novoTipo)[0];
-    const motorista = motoristasDoTipo(novoTipo)[0];
+    const motorista = primeiroEscalavel(novoTipo);
     setVeiculoId(veiculo ? String(veiculo.id) : '');
     setMotoristaId(motorista ? String(motorista.id) : '');
   };
@@ -365,11 +369,14 @@ export function ModalNovaViagem({
             {motoristasFiltrados.length === 0 && (
               <option value="">Nenhum motorista disponível</option>
             )}
-            {motoristasFiltrados.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nome} (CNH {m.categoria_cnh}){sufixoStatus(m.status)}
-              </option>
-            ))}
+            {motoristasFiltrados.map((m) => {
+              const impedimento = motivoImpedimentoCnh(m);
+              return (
+                <option key={m.id} value={m.id} disabled={Boolean(impedimento)}>
+                  {m.nome} (CNH {m.categoria_cnh}){impedimento ? ` — ${impedimento}` : sufixoStatus(m.status)}
+                </option>
+              );
+            })}
           </Select>
         </div>
 

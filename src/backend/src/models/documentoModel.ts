@@ -23,7 +23,9 @@ export interface DocumentoComVencimento {
 }
 
 export const documentoModel = {
+  /** `hoje`: dia civil em Brasília (AAAA-MM-DD). CURRENT_DATE dependia do fuso da sessão do banco. */
   async listarVencimentos(
+    hoje: string,
     limite = LIMITE_MAXIMO_DOCUMENTOS
   ): Promise<DocumentoComVencimento[]> {
     // A data é formatada no SQL porque o pg converte DATE em Date com fuso,
@@ -40,7 +42,7 @@ export const documentoModel = {
         documentos.referencia_id,
         documentos.identificacao,
         to_char(documentos.data_vencimento, 'YYYY-MM-DD') AS data_vencimento,
-        (documentos.data_vencimento - CURRENT_DATE)::int AS dias_para_vencimento
+        (documentos.data_vencimento - CAST(? AS date))::int AS dias_para_vencimento
       FROM (
         SELECT
           dv.id AS documento_id,
@@ -67,7 +69,7 @@ export const documentoModel = {
       ORDER BY documentos.data_vencimento ASC, id ASC
       LIMIT ?
     `,
-      [normalizarLimite(limite)]
+      [hoje, normalizarLimite(limite)]
     );
 
     return resultado.rows;

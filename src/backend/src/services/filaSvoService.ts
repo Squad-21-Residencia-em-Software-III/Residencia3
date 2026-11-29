@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { ORDENS_SVO_COM_RESERVA, ordemSvoEmCurso } from '../constants/statusOrdemSvo';
+import { cnhCobreAte, dataCivilDoBanco } from '../constants/situacaoCnh';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { ultimoDiaDaSolicitacao } from './disponibilidadeService';
 
@@ -58,13 +59,15 @@ export async function reavaliarFilaSvo(trx: Knex.Transaction, usuarioId: number)
       const motorista = await trx('motoristas').where({ id: ordem.motorista_id }).forUpdate()
         .first('status', 'validade_cnh', 'tipo_motorista');
       const dataHoje = ultimoDiaDaSolicitacao({ data_saida_desejada: agora });
-      const validade = motorista?.validade_cnh instanceof Date
-        ? motorista.validade_cnh.toISOString().slice(0, 10) : String(motorista?.validade_cnh).slice(0, 10);
+      // Liberação confere o dia de hoje; o fim previsto já foi conferido na alocação/reprogramação.
+      // Conferir o fim previsto aqui seria bloqueio novo, pendente de aprovação (docs/scrum-309).
+      // dataCivilDoBanco: o toISOString anterior recuava um dia em processo com fuso positivo.
+      const validade = dataCivilDoBanco(motorista?.validade_cnh);
       livre = Boolean(veiculo && veiculo.tipo_frota === 'SVO' && veiculo.status !== 'MANUTENCAO' &&
         ordem.capacidade_utilizada > 0 && ordem.capacidade_utilizada <= 4 &&
         ordem.capacidade_utilizada <= veiculo.capacidade_maxima && motorista && motorista.tipo_motorista === 'SVO' &&
         !['INATIVO', 'AFASTADO'].includes(motorista.status) &&
-        validade >= dataHoje);
+        validade !== null && cnhCobreAte(validade, dataHoje));
       if (livre && ordem.equipe_id) {
         const equipe = await trx('equipes_svo').where({ id: ordem.equipe_id }).forUpdate().first('id');
         livre = Boolean(equipe);

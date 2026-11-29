@@ -127,6 +127,10 @@ export default function HomePage() {
   const totalAlertas = metricasApi?.alertas.total ?? 0;
   const totalVeiculosManutencao = metricasApi?.alertas.veiculos_em_manutencao ?? 0;
   const totalCnhVencida = metricasApi?.alertas.motoristas_cnh_vencida ?? 0;
+  // SCRUM-309: informativos (não entram no total de alertas)
+  const totalCnhAVencer = metricasApi?.alertas.motoristas_cnh_a_vencer ?? 0;
+  const totalCnhIncompleta = metricasApi?.alertas.motoristas_cnh_incompleta ?? 0;
+  const diasAvisoCnh = metricasApi?.alertas.dias_aviso_cnh ?? 30;
 
   const temCnhIrregular = totalCnhVencida > 0;
 
@@ -372,6 +376,11 @@ export default function HomePage() {
                         ? 'Nenhum condutor com restrição de habilitação.'
                         : `${totalCnhVencida} motorista(s) impedidos de conduzir.`}
                     </div>
+                    {(totalCnhAVencer > 0 || totalCnhIncompleta > 0) && (
+                      <div className="mt-0.5 text-xs text-text-muted">
+                        {totalCnhAVencer} a vencer em até {diasAvisoCnh} dias · {totalCnhIncompleta} com cadastro incompleto
+                      </div>
+                    )}
                   </div>
                   <Button
                     size="sm"
