@@ -7,9 +7,9 @@ Migration aditiva: `20261129070000_scrum_278_versao_auditoria_localizacao_unidad
 1. **Coluna `unidades.versao_localizacao`:**
    - `INTEGER NOT NULL DEFAULT 1` com constraint `chk_unidades_versao_localizacao (versao_localizacao >= 1)`.
    - Trigger `trg_unidades_versao_localizacao` (`BEFORE UPDATE ON unidades`):
-     - Incrementa `versao_localizacao` atomicamente em `+1` sempre que `endereco`, `latitude` ou `longitude` mudam de valor (incluindo ciclos `A -> B -> A`).
-     - Rejeita (`23514`) qualquer tentativa de regressão, salto manual de versão ou alteração de versão sem mudança efetiva nos campos de localização.
-     - Compatível tanto com `UPDATE unidades SET endereco = ..., latitude = ..., longitude = ...` quanto com envio explícito de `versao_localizacao = versao_localizacao + 1`.
+     - Rejeita (`23514`) qualquer atribuição manual de `versao_localizacao` (o valor é gerenciado exclusivamente pelo banco).
+     - Incrementa `versao_localizacao` atomicamente em `+1` sempre que `endereco`, `latitude` ou `longitude` mudam de valor (incluindo ciclos `A -> B -> A`), e mantém inalterada em no-op.
+   - **Controle otimista de concorrência:** feito pela aplicação na transação sob `FOR UPDATE` (validando `versao_esperada` ou usando `WHERE versao_localizacao = :versao_esperada`), enquanto o banco garante o avanço monotônico atômico sem regressão ou salto.
 
 2. **Tabela imutável `auditorias_localizacao_unidade`:**
    - Armazena o detalhe estruturado completo (`estado_antes` e `estado_depois` em `JSONB`, ambos objetos) associado 1:1 ao registro curto em `auditorias.acao` (sem truncamento em 255 caracteres).
@@ -21,9 +21,11 @@ Migration aditiva: `20261129070000_scrum_278_versao_auditoria_localizacao_unidad
      - `versao_nova INTEGER NOT NULL CHECK (versao_nova = versao_anterior + 1)`
      - `estado_antes JSONB NOT NULL CHECK (jsonb_typeof(estado_antes) = 'object')`
      - `estado_depois JSONB NOT NULL CHECK (jsonb_typeof(estado_depois) = 'object')`
-     - `criado_em TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP`
+     - `criado_em TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()`
    - Unicidade `uq_auditorias_loc_unidade_versao (unidade_id, versao_nova)` e índice de consulta `idx_auditorias_loc_unidade_consulta (unidade_id, criado_em DESC, id DESC)`.
-   - Trigger `trg_proteger_auditoria_localizacao_unidade` (`BEFORE UPDATE OR DELETE`) impede qualquer edição ou exclusão de registros históricos (`23514`).
+   - **Coerência de versão e data (`trg_preparar_auditoria_localizacao_unidade` — `BEFORE INSERT`):** trava a unidade (`FOR UPDATE`), exige `versao_nova = unidades.versao_localizacao` e `versao_anterior = unidades.versao_localizacao - 1` (`23514`), e sobrescreve `criado_em := clock_timestamp()` pelo relógio do servidor.
+   - **Obrigatoriedade 1:1 (`trg_exigir_auditoria_localizacao_unidade` — `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED`):** ao final da transação de qualquer `UPDATE` em `unidades` que altere `endereco`, `latitude` ou `longitude`, exige a existência do registro correspondente em `auditorias_localizacao_unidade` para `(unidade_id, versao_nova = NEW.versao_localizacao)` (`23514`).
+   - **Imutabilidade (`trg_proteger_auditoria_localizacao_unidade` — `BEFORE UPDATE OR DELETE OR TRUNCATE ... FOR EACH STATEMENT`):** impede qualquer edição, exclusão ou truncamento (inclusive via `TRUNCATE ... CASCADE`) da tabela de auditoria (`23514`).
 
 ## Privilégios mínimos e segurança
 

@@ -70,6 +70,33 @@ async function esperarFalhaSql(trx, codigoEsperado, fn) {
   }
 }
 
+async function registrarAuditoria(trx, unidadeId, antes, depois, criadoEmForjado) {
+  const [aud] = await trx('auditorias').insert({
+    usuario_id: 1,
+    acao: `ATUALIZOU_LOCALIZACAO_UNIDADE unidade=${antes.nome} v${antes.versao_localizacao}->v${depois.versao_localizacao}`,
+    modulo: 'UNIDADES',
+  }).returning('id');
+
+  const payload = {
+    auditoria_id: aud.id,
+    unidade_id: unidadeId,
+    versao_anterior: antes.versao_localizacao,
+    versao_nova: depois.versao_localizacao,
+    estado_antes: JSON.stringify({
+      id: antes.id, nome: antes.nome, endereco: antes.endereco,
+      latitude: antes.latitude, longitude: antes.longitude, versao: antes.versao_localizacao,
+    }),
+    estado_depois: JSON.stringify({
+      id: depois.id, nome: depois.nome, endereco: depois.endereco,
+      latitude: depois.latitude, longitude: depois.longitude, versao: depois.versao_localizacao,
+    }),
+  };
+  if (criadoEmForjado) payload.criado_em = criadoEmForjado;
+
+  const [detalhe] = await trx('auditorias_localizacao_unidade').insert(payload).returning('*');
+  return detalhe;
+}
+
 async function executarValidacaoLocalizacaoUnidades() {
   const host = process.env.POSTGRES_HOST;
   if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
@@ -104,7 +131,7 @@ async function executarValidacaoLocalizacaoUnidades() {
     });
     relatorio.push('1. Upgrade inicial (versao_localizacao=1) e rollback limpo sem dados: OK');
 
-    // 2. Controle monotônico de versão, ciclo A->B->A, JSONB completo (255 chars), imutabilidade e bloqueio de rollback
+    // 2. Controle monotônico, relação 1:1 com auditoria, coerência de versão/data, TRUNCATE bloqueado e rollback protegido
     await db.transaction(async (trx) => {
       await criarSchemaBase(trx, schemaPopulado);
       await migration.up(trx);
@@ -114,92 +141,106 @@ async function executarValidacaoLocalizacaoUnidades() {
       const enderecoLongoB = 'Rua São Cristóvão com acentuação completa — Unidade de Diagnóstico Laboratorial e Coleta Regional, Acesso Principal pela Portaria Norte, Aracaju/SE '.padEnd(255, 'Y');
       assert.equal(enderecoLongoB.length, 255);
 
-      const antes = await trx('unidades').where({ id: 2 }).first();
-      assert.equal(antes.versao_localizacao, 1);
+      const v1 = await trx('unidades').where({ id: 2 }).first();
+      assert.equal(v1.versao_localizacao, 1);
 
-      // No-op não incrementa versão
+      // No-op não incrementa versão e não exige auditoria
       await trx('unidades').where({ id: 2 }).update({
-        endereco: antes.endereco,
-        latitude: antes.latitude,
-        longitude: antes.longitude,
+        endereco: v1.endereco,
+        latitude: v1.latitude,
+        longitude: v1.longitude,
       });
+      await trx.raw('SET CONSTRAINTS trg_exigir_auditoria_localizacao_unidade IMMEDIATE');
       assert.equal((await trx('unidades').where({ id: 2 }).first()).versao_localizacao, 1);
+      await trx.raw('SET CONSTRAINTS trg_exigir_auditoria_localizacao_unidade DEFERRED');
 
-      // Alteração sem passar versao_localizacao avança atomicamente 1 -> 2
+      // Alteração sem auditoria correspondente falha na validação da constraint trigger
+      await esperarFalhaSql(trx, '23514', async () => {
+        await trx('unidades').where({ id: 2 }).update({ endereco: enderecoLongoA, latitude: -10.9123, longitude: -37.0945 });
+        await trx.raw('SET CONSTRAINTS trg_exigir_auditoria_localizacao_unidade IMMEDIATE');
+      });
+      await trx.raw('SET CONSTRAINTS trg_exigir_auditoria_localizacao_unidade DEFERRED');
+
+      // Atribuição manual de versao_localizacao (mesmo +1) falha com 23514
+      await esperarFalhaSql(trx, '23514', () =>
+        trx('unidades').where({ id: 2 }).update({ endereco: enderecoLongoA, versao_localizacao: 2 })
+      );
+      await esperarFalhaSql(trx, '23514', () =>
+        trx('unidades').where({ id: 2 }).update({ endereco: enderecoLongoA, versao_localizacao: 5 })
+      );
+      await esperarFalhaSql(trx, '23514', () =>
+        trx('unidades').where({ id: 2 }).update({ versao_localizacao: 2 })
+      );
+
+      // Ciclo A -> B -> A avança 1 -> 2 -> 3 -> 4, cada transição com auditoria coerente e relógio do servidor
       const [v2] = await trx('unidades')
         .where({ id: 2 })
         .update({ endereco: enderecoLongoA, latitude: -10.9123, longitude: -37.0945 })
         .returning('*');
       assert.equal(v2.versao_localizacao, 2);
+      const dataForjada = '2000-01-01T00:00:00Z';
+      const det2 = await registrarAuditoria(trx, 2, v1, v2, dataForjada);
+      assert.notEqual(new Date(det2.criado_em).getUTCFullYear(), 2000);
+      assert.equal(det2.estado_depois.endereco, enderecoLongoA);
 
-      // Salto ou regressão manual de versão falha com 23514
-      await esperarFalhaSql(trx, '23514', () =>
-        trx('unidades').where({ id: 2 }).update({ endereco: enderecoLongoB, versao_localizacao: 5 })
-      );
-      await esperarFalhaSql(trx, '23514', () =>
-        trx('unidades').where({ id: 2 }).update({ endereco: enderecoLongoB, versao_localizacao: 1 })
-      );
-      await esperarFalhaSql(trx, '23514', () =>
-        trx('unidades').where({ id: 2 }).update({ versao_localizacao: 3 })
-      );
-
-      // Ciclo A -> B -> A avança 2 -> 3 -> 4 (nunca repete versão)
       const [v3] = await trx('unidades')
         .where({ id: 2 })
         .update({ endereco: enderecoLongoB, latitude: null, longitude: null })
         .returning('*');
       assert.equal(v3.versao_localizacao, 3);
+      const det3 = await registrarAuditoria(trx, 2, v2, v3);
+      assert.equal(det3.estado_antes.endereco, enderecoLongoA);
+      assert.equal(det3.estado_depois.endereco, enderecoLongoB);
+      assert.equal(det3.estado_depois.latitude, null);
 
       const [v4] = await trx('unidades')
         .where({ id: 2 })
         .update({ endereco: enderecoLongoA, latitude: -10.9123, longitude: -37.0945 })
         .returning('*');
       assert.equal(v4.versao_localizacao, 4);
+      await registrarAuditoria(trx, 2, v3, v4);
 
-      // Auditoria JSONB completa sem truncamento de 255 caracteres
-      const [aud] = await trx('auditorias').insert({
+      await trx.raw('SET CONSTRAINTS trg_exigir_auditoria_localizacao_unidade IMMEDIATE');
+
+      // Auditoria com versão incoerente (atrasada ou futura) falha com 23514
+      const [audIncoerente] = await trx('auditorias').insert({
         usuario_id: 1,
-        acao: 'ATUALIZOU_LOCALIZACAO_UNIDADE unidade=HEMOSE v2->v3',
-        modulo: 'UNIDADES',
-      }).returning('id');
-
-      await trx('auditorias_localizacao_unidade').insert({
-        auditoria_id: aud.id,
-        unidade_id: 2,
-        versao_anterior: 2,
-        versao_nova: 3,
-        estado_antes: JSON.stringify({ id: 2, nome: 'HEMOSE', endereco: enderecoLongoA, latitude: -10.9123, longitude: -37.0945, versao: 2 }),
-        estado_depois: JSON.stringify({ id: 2, nome: 'HEMOSE', endereco: enderecoLongoB, latitude: null, longitude: null, versao: 3 }),
-      });
-
-      const detalhe = await trx('auditorias_localizacao_unidade').where({ auditoria_id: aud.id }).first();
-      assert.equal(detalhe.estado_antes.endereco, enderecoLongoA);
-      assert.equal(detalhe.estado_depois.endereco, enderecoLongoB);
-      assert.equal(detalhe.estado_depois.latitude, null);
-
-      // Constraints de versão consecutiva, unicidade e imutabilidade
-      const [aud2] = await trx('auditorias').insert({
-        usuario_id: 1,
-        acao: 'ATUALIZOU_LOCALIZACAO_UNIDADE unidade=HEMOSE v3->v4',
+        acao: 'ATUALIZOU_LOCALIZACAO_UNIDADE unidade=HEMOSE teste',
         modulo: 'UNIDADES',
       }).returning('id');
       await esperarFalhaSql(trx, '23514', () =>
         trx('auditorias_localizacao_unidade').insert({
-          auditoria_id: aud2.id, unidade_id: 2, versao_anterior: 2, versao_nova: 4,
+          auditoria_id: audIncoerente.id, unidade_id: 2, versao_anterior: 2, versao_nova: 3,
           estado_antes: JSON.stringify({}), estado_depois: JSON.stringify({}),
         })
       );
+      await esperarFalhaSql(trx, '23514', () =>
+        trx('auditorias_localizacao_unidade').insert({
+          auditoria_id: audIncoerente.id, unidade_id: 2, versao_anterior: 4, versao_nova: 5,
+          estado_antes: JSON.stringify({}), estado_depois: JSON.stringify({}),
+        })
+      );
+
+      // Duplicidade na versão vigente falha com 23505
       await esperarFalhaSql(trx, '23505', () =>
         trx('auditorias_localizacao_unidade').insert({
-          auditoria_id: aud2.id, unidade_id: 2, versao_anterior: 2, versao_nova: 3,
+          auditoria_id: audIncoerente.id, unidade_id: 2, versao_anterior: 3, versao_nova: 4,
           estado_antes: JSON.stringify({}), estado_depois: JSON.stringify({}),
         })
       );
+
+      // Imutabilidade: UPDATE, DELETE e TRUNCATE (inclusive via CASCADE) falham com 23514
       await esperarFalhaSql(trx, '23514', () =>
-        trx('auditorias_localizacao_unidade').where({ id: detalhe.id }).update({ versao_nova: 9 })
+        trx('auditorias_localizacao_unidade').where({ id: det3.id }).update({ versao_nova: 9 })
       );
       await esperarFalhaSql(trx, '23514', () =>
-        trx('auditorias_localizacao_unidade').where({ id: detalhe.id }).del()
+        trx('auditorias_localizacao_unidade').where({ id: det3.id }).del()
+      );
+      await esperarFalhaSql(trx, '23514', () =>
+        trx.raw('TRUNCATE TABLE auditorias_localizacao_unidade')
+      );
+      await esperarFalhaSql(trx, '23514', () =>
+        trx.raw('TRUNCATE TABLE auditorias CASCADE')
       );
 
       // Bloqueio de rollback quando há histórico persistido
@@ -209,7 +250,7 @@ async function executarValidacaoLocalizacaoUnidades() {
     }).catch((erro) => {
       if (erro.message !== 'ROLLBACK_LIMPO') throw erro;
     });
-    relatorio.push('2. Versão monotônica (inclusive A->B->A), JSONB 255 chars, imutabilidade e bloqueio de rollback: OK');
+    relatorio.push('2. Versão monotônica (A->B->A), coerência 1:1 com auditoria, relógio do servidor, bloqueio de UPDATE/DELETE/TRUNCATE e rollback protegido: OK');
 
     console.log('=== VALIDACAO POSTGRES VERSAO E AUDITORIA DE LOCALIZACAO DE UNIDADES (SCRUM-278) CONCLUIDA ===');
     for (const item of relatorio) console.log(`- ${item}`);

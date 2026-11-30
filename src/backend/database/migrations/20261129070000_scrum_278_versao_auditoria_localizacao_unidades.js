@@ -11,14 +11,11 @@ exports.up = async (knex) => {
     CREATE FUNCTION proteger_versao_localizacao_unidade()
     RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
     BEGIN
+      IF NEW.versao_localizacao IS DISTINCT FROM OLD.versao_localizacao THEN
+        RAISE EXCEPTION 'A versão de localização da unidade é gerenciada exclusivamente pelo banco.' USING ERRCODE = '23514';
+      END IF;
       IF ROW(NEW.endereco, NEW.latitude, NEW.longitude) IS DISTINCT FROM ROW(OLD.endereco, OLD.latitude, OLD.longitude) THEN
-        IF NEW.versao_localizacao IS DISTINCT FROM OLD.versao_localizacao
-          AND NEW.versao_localizacao IS DISTINCT FROM OLD.versao_localizacao + 1 THEN
-          RAISE EXCEPTION 'A versão de localização da unidade deve avançar monotonicamente em +1.' USING ERRCODE = '23514';
-        END IF;
         NEW.versao_localizacao := OLD.versao_localizacao + 1;
-      ELSIF NEW.versao_localizacao IS DISTINCT FROM OLD.versao_localizacao THEN
-        RAISE EXCEPTION 'A versão de localização só pode mudar quando houver alteração efetiva de localização.' USING ERRCODE = '23514';
       END IF;
       RETURN NEW;
     END $$;
@@ -35,12 +32,35 @@ exports.up = async (knex) => {
       versao_nova integer NOT NULL CHECK (versao_nova = versao_anterior + 1),
       estado_antes jsonb NOT NULL CHECK (jsonb_typeof(estado_antes) = 'object'),
       estado_depois jsonb NOT NULL CHECK (jsonb_typeof(estado_depois) = 'object'),
-      criado_em timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      criado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
       CONSTRAINT uq_auditorias_loc_unidade_versao UNIQUE (unidade_id, versao_nova)
     );
 
     CREATE INDEX idx_auditorias_loc_unidade_consulta
       ON auditorias_localizacao_unidade (unidade_id, criado_em DESC, id DESC);
+
+    CREATE FUNCTION preparar_auditoria_localizacao_unidade()
+    RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+    DECLARE
+      versao_atual integer;
+    BEGIN
+      SELECT versao_localizacao INTO versao_atual
+        FROM unidades
+       WHERE id = NEW.unidade_id
+       FOR UPDATE;
+      IF NOT FOUND THEN
+        RAISE EXCEPTION 'Unidade da auditoria de localização não encontrada.' USING ERRCODE = '23503';
+      END IF;
+      IF NEW.versao_nova <> versao_atual OR NEW.versao_anterior <> versao_atual - 1 THEN
+        RAISE EXCEPTION 'A auditoria deve corresponder à versão vigente de localização da unidade.' USING ERRCODE = '23514';
+      END IF;
+      NEW.criado_em := clock_timestamp();
+      RETURN NEW;
+    END $$;
+
+    CREATE TRIGGER trg_preparar_auditoria_localizacao_unidade
+      BEFORE INSERT ON auditorias_localizacao_unidade
+      FOR EACH ROW EXECUTE FUNCTION preparar_auditoria_localizacao_unidade();
 
     CREATE FUNCTION proteger_auditoria_localizacao_unidade()
     RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
@@ -49,10 +69,36 @@ exports.up = async (knex) => {
     END $$;
 
     CREATE TRIGGER trg_proteger_auditoria_localizacao_unidade
-      BEFORE UPDATE OR DELETE ON auditorias_localizacao_unidade
-      FOR EACH ROW EXECUTE FUNCTION proteger_auditoria_localizacao_unidade();
+      BEFORE UPDATE OR DELETE OR TRUNCATE ON auditorias_localizacao_unidade
+      FOR EACH STATEMENT EXECUTE FUNCTION proteger_auditoria_localizacao_unidade();
 
-    REVOKE ALL ON FUNCTION proteger_versao_localizacao_unidade(), proteger_auditoria_localizacao_unidade() FROM PUBLIC;
+    CREATE FUNCTION exigir_auditoria_localizacao_unidade()
+    RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1
+          FROM auditorias_localizacao_unidade
+         WHERE unidade_id = NEW.id
+           AND versao_nova = NEW.versao_localizacao
+      ) THEN
+        RAISE EXCEPTION 'Toda alteração de localização de unidade exige registro correspondente em auditorias_localizacao_unidade.' USING ERRCODE = '23514';
+      END IF;
+      RETURN NULL;
+    END $$;
+
+    CREATE CONSTRAINT TRIGGER trg_exigir_auditoria_localizacao_unidade
+      AFTER UPDATE ON unidades
+      DEFERRABLE INITIALLY DEFERRED
+      FOR EACH ROW
+      WHEN (ROW(NEW.endereco, NEW.latitude, NEW.longitude) IS DISTINCT FROM ROW(OLD.endereco, OLD.latitude, OLD.longitude))
+      EXECUTE FUNCTION exigir_auditoria_localizacao_unidade();
+
+    REVOKE ALL ON FUNCTION
+      proteger_versao_localizacao_unidade(),
+      preparar_auditoria_localizacao_unidade(),
+      proteger_auditoria_localizacao_unidade(),
+      exigir_auditoria_localizacao_unidade()
+      FROM PUBLIC;
   `);
 
   const schema = (await knex.raw('SELECT current_schema() AS nome')).rows[0].nome;
@@ -97,8 +143,12 @@ exports.down = async (knex) => {
   }
 
   await knex.raw(`
+    DROP TRIGGER IF EXISTS trg_exigir_auditoria_localizacao_unidade ON unidades;
+    DROP FUNCTION IF EXISTS exigir_auditoria_localizacao_unidade();
     DROP TRIGGER IF EXISTS trg_proteger_auditoria_localizacao_unidade ON auditorias_localizacao_unidade;
     DROP FUNCTION IF EXISTS proteger_auditoria_localizacao_unidade();
+    DROP TRIGGER IF EXISTS trg_preparar_auditoria_localizacao_unidade ON auditorias_localizacao_unidade;
+    DROP FUNCTION IF EXISTS preparar_auditoria_localizacao_unidade();
     DROP TABLE IF EXISTS auditorias_localizacao_unidade;
     DROP TRIGGER IF EXISTS trg_unidades_versao_localizacao ON unidades;
     DROP FUNCTION IF EXISTS proteger_versao_localizacao_unidade();
