@@ -103,6 +103,14 @@ async function snapshot(db, migrado) {
   const dados = {};
   for (const tabela of BASE) {
     dados[tabela] = await db(tabela).orderBy('id');
+    if (tabela === 'ordens_svo') {
+      for (const linha of dados[tabela]) {
+        if ('gps_marco_disponivel_em' in linha) {
+          assert.equal(linha.gps_marco_disponivel_em, null);
+          delete linha.gps_marco_disponivel_em;
+        }
+      }
+    }
     if (migrado && tabela === SVO) {
       for (const linha of dados[tabela]) {
         assert.equal(linha.canal_origem, 'INTERNA');

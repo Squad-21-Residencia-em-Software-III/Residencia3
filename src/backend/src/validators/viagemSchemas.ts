@@ -1,3 +1,4 @@
+import { marcoGpsSchema } from '../services/checkpointGps';
 import { z } from 'zod';
 import { roteiroAgendamentoSvoSchema } from './roteiroSvoSchemas';
 
@@ -73,12 +74,14 @@ const evidenciaIdSchema = z
 export const iniciarViagemSchema = z.object({
   ...tipoDaViagem,
   km_inicial: kmSchema('km_inicial'),
+  marco_gps: marcoGpsSchema.optional(),
   evidencia_id: evidenciaIdSchema,
 });
 
 export const finalizarViagemSchema = z.object({
   ...tipoDaViagem,
   km_final: kmSchema('km_final'),
+  marco_gps: marcoGpsSchema.optional(),
   evidencia_id: evidenciaIdSchema,
 });
 
