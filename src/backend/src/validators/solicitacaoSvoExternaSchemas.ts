@@ -262,12 +262,12 @@ export const correcaoExternaSvoSchema = z
       complemento_ocorrencia: texto(
         'O complemento',
         LIMITES_SOLICITACAO_EXTERNA.complemento,
-      ).optional(),
+      ).nullable().optional(),
 
       ponto_referencia: texto(
         'O ponto de referência',
         LIMITES_SOLICITACAO_EXTERNA.pontoReferencia,
-      ).optional(),
+      ).nullable().optional(),
     },
     { error: 'Campo não permitido na correção externa' },
   )

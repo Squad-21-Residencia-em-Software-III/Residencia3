@@ -227,8 +227,6 @@ export const solicitacaoSvoService = {
   async recusar(id: number, motivoRecusa: string, autor: Autor, motivoPublico?: string): Promise<RecusaSvo> {
     garantirAcessoTriagem(autor);
     const motivoSanitizado = normalizarMotivoRecusa(motivoRecusa);
-    const publico = motivoPublico === undefined ? undefined : textoJustificativaPublicaSvoSchema.parse(motivoPublico);
-    if (publico === motivoSanitizado) throw new AppError('Redija a justificativa pública separadamente da interna', 400);
 
     return db.transaction(async (trx) => {
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
@@ -247,17 +245,29 @@ export const solicitacaoSvoService = {
         throw new AppError('A solicitação em triagem já possui uma ordem ativa', 409);
       }
 
-      if (publico !== undefined && solicitacao.canal_origem !== 'EXTERNA') {
+      // Q37: o canal persistido, sob bloqueio, determina o contrato da recusa.
+      const externa = solicitacao.canal_origem === 'EXTERNA';
+      if (!externa && motivoPublico !== undefined) {
         throw new AppError('Justificativa pública é exclusiva de solicitações externas', 400);
       }
-      const recusada = await solicitacaoSvoModel.recusar(id, motivoSanitizado, trx);
-      if (recusada.canal_origem === 'EXTERNA') {
-        if (publico !== undefined) {
-          const alteradas = await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: id })
-            .where('versao_dados', '<', 2147483647).update({ motivo_recusa_publico: publico,
-              versao_dados: trx.raw('versao_dados + 1'), atualizado_em: trx.raw('GREATEST(atualizado_em, clock_timestamp())') });
-          if (alteradas !== 1) throw new AppError('Não foi possível registrar a justificativa pública', 409);
+      let publico: string | undefined;
+      if (externa) {
+        const validado = textoJustificativaPublicaSvoSchema.safeParse(motivoPublico);
+        if (!validado.success) {
+          throw new AppError('Informe uma justificativa pública válida para a recusa externa', 400);
         }
+        const comparar = (valor: string) => valor.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+        if (comparar(validado.data) === comparar(motivoSanitizado)) {
+          throw new AppError('Redija a justificativa pública separadamente da interna', 400);
+        }
+        publico = validado.data;
+      }
+      const recusada = await solicitacaoSvoModel.recusar(id, motivoSanitizado, trx);
+      if (externa) {
+        const alteradas = await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: id })
+          .where('versao_dados', '<', 2147483647).update({ motivo_recusa_publico: publico,
+            versao_dados: trx.raw('versao_dados + 1'), atualizado_em: trx.raw('GREATEST(atualizado_em, clock_timestamp())') });
+        if (alteradas !== 1) throw new AppError('Não foi possível registrar a justificativa pública', 409);
         const agora = new Date();
         await acompanhamentoExternoSvoModel.registrarEncerramentoOperacional(
           id,

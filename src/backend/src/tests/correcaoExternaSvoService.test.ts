@@ -98,6 +98,13 @@ describe('SCRUM-268 - Preparação das correções externas', () => {
     });
   });
 
+  it('remove apenas o campo opcional explicitamente nulo', () => {
+    const preenchidos = { ...atuais, complemento_ocorrencia: 'Ala A', ponto_referencia: 'Praça' };
+    expect(prepararAlteracoesCorrecao(preenchidos, { ...base, complemento_ocorrencia: null })).toEqual({ complemento_ocorrencia: null });
+    expect(prepararAlteracoesCorrecao(preenchidos, { ...base, ponto_referencia: null })).toEqual({ ponto_referencia: null });
+    expect(prepararAlteracoesCorrecao(atuais, { ...base, complemento_ocorrencia: null })).toEqual({});
+  });
+
   it('não inclui credencial, protocolo ou versão nas alterações', () => {
     expect(
       prepararAlteracoesCorrecao(atuais, {

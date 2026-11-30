@@ -143,6 +143,17 @@ describe('SCRUM-268 - Correção externa SVO', () => {
   });
 });
 
+describe('SCRUM-268 QA - remoção explícita de campos opcionais', () => {
+  it.each(['complemento_ocorrencia', 'ponto_referencia'] as const)('aceita null e preserva a distinção de omissão: %s', campo => {
+    expect(correcaoExternaSvoSchema.parse({ ...base, [campo]: null })[campo]).toBeNull();
+    expect(correcaoExternaSvoSchema.parse({ ...base, numero_imovel: '42' })[campo]).toBeUndefined();
+    expect(correcaoExternaSvoSchema.safeParse({ ...base, [campo]: '   ' }).success).toBe(false);
+  });
+  it.each(['telefone_solicitante', 'email_solicitante', 'local_ocorrencia', 'numero_imovel', 'sem_numero_imovel'])('rejeita null em %s', campo => {
+    expect(correcaoExternaSvoSchema.safeParse({ ...base, [campo]: null }).success).toBe(false);
+  });
+});
+
 describe('SCRUM-268 - Pedido de cancelamento externo', () => {
   it('aceita motivo válido', () => {
     expect(

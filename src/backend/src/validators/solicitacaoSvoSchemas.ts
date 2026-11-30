@@ -88,6 +88,7 @@ export const recusarSolicitacaoSvoSchema = z
     {
       motivo_recusa: textoMotivoSchema.optional(),
       motivo: textoMotivoSchema.optional(),
+      // A obrigatoriedade depende do canal persistido e é validada no serviço sob lock.
       motivo_recusa_publico: textoJustificativaPublicaSvoSchema.optional(),
     },
     { error: 'Campo não permitido na recusa da solicitação SVO' },

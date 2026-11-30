@@ -41,8 +41,8 @@ describe.skipIf(!habilitado)('SCRUM-268: upgrade e retenção em PostgreSQL desc
     expect(await a('solicitacoes_svo').select('id')).toHaveLength(0);
     expect(await a(TABELA).select('solicitacao_id')).toHaveLength(0);
     const migrations = { directory: path.resolve(process.cwd(), 'database/migrations'), name: MIGRATION };
-    const ultima = await a('knex_migrations').orderBy('id', 'desc').first('name');
-    expect(ultima?.name).toBe(MIGRATION);
+    // Migrations posteriores independentes (ex.: SCRUM-288) podem estar instaladas.
+    expect(await a('knex_migrations').where({ name: MIGRATION }).first('name')).toMatchObject({ name: MIGRATION });
     // Retira SOMENTE a migration aditiva neste banco exclusivo, antes de criar dados.
     await a.migrate.down(migrations);
     expect(await a.schema.hasTable(TABELA)).toBe(false);
