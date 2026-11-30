@@ -231,7 +231,7 @@ describe('disponibilidadeService.consultar', () => {
   it('deve validar a CNH até o dia de chegada', async () => {
     await disponibilidadeService.consultar(1);
 
-    expect(mockDb.raw).toHaveBeenCalledWith('m.validade_cnh >= ?::date as cnh_cobre_periodo', ['2026-11-10']);
+    expect(mockDb.raw).toHaveBeenCalledWith('COALESCE(isfinite(m.validade_cnh) AND m.validade_cnh >= ?::date, false) as cnh_cobre_periodo', ['2026-11-10']);
   });
 
   it('lista à parte, com motivo, quem só ficou de fora pela CNH (SCRUM-309)', async () => {

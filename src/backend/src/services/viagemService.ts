@@ -238,6 +238,7 @@ async function garantirCnhValida(trx: Knex.Transaction, motoristaId: number, ult
   const cnhValida = await trx('motoristas')
     .where({ id: motoristaId })
     .where('validade_cnh', '>=', ultimoDia)
+    .whereRaw('isfinite(validade_cnh)')
     .first('id');
   if (!cnhValida) {
     const motorista: { validade_cnh?: Date | string | null } | undefined = await trx('motoristas')

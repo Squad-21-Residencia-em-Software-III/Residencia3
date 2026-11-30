@@ -48,7 +48,7 @@ export function diasEntreDatasCivis(de: string, ate: string): number {
  * do PROCESSO, então os componentes locais são o dia gravado; toISOString (UTC) recuaria um dia
  * em servidores com fuso positivo. Texto já vem como AAAA-MM-DD (to_char).
  */
-export function dataCivilDoBanco(valor: Date | string | null | undefined): string | null {
+export function dataCivilDoBanco(valor: Date | string | number | null | undefined): string | null {
   if (valor instanceof Date) {
     if (!Number.isFinite(valor.getTime())) return null;
     const doisDigitos = (n: number) => String(n).padStart(2, '0');
@@ -70,7 +70,7 @@ export function validadeUtilizavel(validade: unknown): validade is string {
  * ao último dia civil (Brasília) do período.
  */
 export function cnhCobreAte(validade: string, ultimoDia: string): boolean {
-  return validade >= ultimoDia;
+  return dataCivilValida(validade) && validade >= ultimoDia;
 }
 
 export interface DadosCadastroCnh {
@@ -98,9 +98,8 @@ export function indicarCnh(dados: DadosCadastroCnh, hoje: string = hojeCivil()):
   const validadeRegistrada = dataCivilDoBanco(dados.validade_cnh);
   const validade = validadeUtilizavel(validadeRegistrada) ? validadeRegistrada : null;
   // Não confundir faixa cadastral com a barreira já usada pelo agendamento (data >= referência).
-  // PostgreSQL aceita infinity: o comparador SQL de agendamento o considera posterior a qualquer dia.
-  const impedidoPorValidade = dados.validade_cnh === 'infinity' ? false :
-    validadeRegistrada === null || !cnhCobreAte(validadeRegistrada, hoje);
+  // Valores não finitos são inválidos para a operação, sem inferir vencimento cadastral.
+  const impedidoPorValidade = validadeRegistrada === null || !cnhCobreAte(validadeRegistrada, hoje);
   if (!validade) pendencias.push('VALIDADE');
 
   const dias = validade ? diasEntreDatasCivis(hoje, validade) : null;

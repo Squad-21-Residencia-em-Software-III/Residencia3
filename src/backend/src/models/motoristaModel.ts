@@ -87,7 +87,7 @@ export const motoristaModel = {
       )
       .orderBy('u.nome', 'asc');
 
-    if (ultimoDia) consulta.select(db.raw('m.validade_cnh >= ?::date as cnh_cobre_periodo', [ultimoDia]));
+    if (ultimoDia) consulta.select(db.raw('COALESCE(isfinite(m.validade_cnh) AND m.validade_cnh >= ?::date, false) as cnh_cobre_periodo', [ultimoDia]));
 
     if (filtros.status) {
       consulta.where('m.status', filtros.status);

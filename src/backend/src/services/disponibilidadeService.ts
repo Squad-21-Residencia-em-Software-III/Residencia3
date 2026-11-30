@@ -169,7 +169,7 @@ export const disponibilidadeService = {
         'm.validade_cnh',
         'm.status',
         'u.nome',
-        db.raw('m.validade_cnh >= ?::date as cnh_cobre_periodo', [dataFimBrasil])
+        db.raw('COALESCE(isfinite(m.validade_cnh) AND m.validade_cnh >= ?::date, false) as cnh_cobre_periodo', [dataFimBrasil])
       )
       .where('m.tipo_motorista', 'FROTA')
       .whereNotIn('m.status', STATUS_MOTORISTA_BLOQUEADO)

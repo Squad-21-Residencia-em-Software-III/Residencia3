@@ -78,7 +78,7 @@ export const dashboardModel = {
       CROSS JOIN (
         SELECT
           COUNT(*) FILTER (WHERE ${VALIDADE_NOS_LIMITES} AND validade_cnh < CAST(? AS date)) AS motoristas_cnh_vencida,
-          COUNT(*) FILTER (WHERE NOT COALESCE(validade_cnh >= CAST(? AS date), false)) AS motoristas_cnh_impedida,
+          COUNT(*) FILTER (WHERE NOT COALESCE(isfinite(validade_cnh) AND validade_cnh >= CAST(? AS date), false)) AS motoristas_cnh_impedida,
           COUNT(*) FILTER (
             WHERE ${VALIDADE_NOS_LIMITES} AND validade_cnh >= CAST(? AS date) AND validade_cnh <= CAST(? AS date) + ${DIAS_AVISO_CNH}
               AND NOT ${CNH_COM_PENDENCIA}

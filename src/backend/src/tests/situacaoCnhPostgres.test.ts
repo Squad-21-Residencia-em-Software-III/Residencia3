@@ -80,6 +80,8 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     const s = await pedido('2098-03-10T08:00:00-03:00', '2098-03-10T18:00:00-03:00');
     const noDia = await motorista('FROTA', '2098-03-10');
     const vespera = await motorista('FROTA', '2098-03-09');
+    const naoFinitos = await Promise.all(['infinity', '-infinity'].map((v) => motorista('FROTA', v)));
+    const legadoFuturo = await motorista('FROTA', '2100-01-01');
 
     const disp = await disponibilidade(admin, s);
     expect(disp.status, JSON.stringify(disp.body)).toBe(200);
@@ -91,6 +93,16 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
       mensagem: 'A CNH do motorista vale até 09/03/2098, antes do fim previsto (10/03/2098).',
     }));
     expect(JSON.stringify(disp.body)).not.toMatch(/numero_cnh/);
+    expect(disp.body.motoristas_disponiveis.map((m: { id: number }) => m.id)).toContain(legadoFuturo.id);
+    for (const m of naoFinitos) {
+      expect(disp.body.motoristas_disponiveis.map((item: { id: number }) => item.id)).not.toContain(m.id);
+      expect(disp.body.motoristas_impedidos).toContainEqual(expect.objectContaining({
+        id: m.id, motivo: 'CNH_VENCIDA_NO_PERIODO', mensagem: 'A validade da CNH do motorista não está cadastrada corretamente.',
+      }));
+      const recusaInfinita = await agendar(admin, s, await veiculo('ADMINISTRATIVA'), m.id);
+      expect(recusaInfinita.status, JSON.stringify(recusaInfinita.body)).toBe(400);
+      expect(recusaInfinita.body).toMatchObject({ codigo: 'CNH_VENCIDA_NO_PERIODO', contexto: { validade_cnh: null, ultimo_dia: '2098-03-10' } });
+    }
 
     const recusa = await agendar(gestorFrota, s, await veiculo('ADMINISTRATIVA'), vespera.id);
     expect(recusa.status).toBe(400);
@@ -129,6 +141,14 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
 
     const dentro = await reprogramar('2098-05-10T12:00:00-03:00', '2098-05-10T23:00:00-03:00', 0);
     expect(dentro.status, JSON.stringify(dentro.body)).toBe(200);
+    // Apenas registros sintéticos desta suíte, no banco descartável da CI.
+    for (const validade of ['infinity', '-infinity']) {
+      await db('motoristas').where({ id: m.id }).update({ validade_cnh: validade });
+      const impedida = await reprogramar('2098-05-10T13:00:00-03:00', '2098-05-10T23:30:00-03:00', 1);
+      expect(impedida.status, JSON.stringify(impedida.body)).toBe(400);
+      expect(impedida.body).toMatchObject({ codigo: 'CNH_VENCIDA_NO_PERIODO', contexto: { validade_cnh: null, ultimo_dia: '2098-05-10' } });
+      expect(await db('viagens_frota').where({ id: criada.body.id }).first('versao_programacao')).toEqual({ versao_programacao: 1 });
+    }
   });
 
   it('SVO: alocação confere o fim previsto e a fila libera só com CNH válida hoje', async () => {
@@ -147,6 +167,7 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
 
     const venceAntes = await motorista('SVO', somarDias(diaFim, -1));
     const validoNoFim = await motorista('SVO', diaFim);
+    const naoFinitos = await Promise.all(['infinity', '-infinity'].map((v) => motorista('SVO', v)));
     const consulta = await request(app).get('/api/motoristas').set('Authorization', gestorSvo.token)
       .query({ tipo_motorista: 'SVO', fim_previsto: fim.toISOString() });
     expect(consulta.status).toBe(200);
@@ -154,6 +175,15 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
       expect.objectContaining({ id: venceAntes.id, impedimento_cnh_no_periodo: expect.stringContaining('antes do fim previsto') }),
       expect.objectContaining({ id: validoNoFim.id, impedimento_cnh_no_periodo: null }),
     ]));
+    for (const m of naoFinitos) {
+      expect(consulta.body).toEqual(expect.arrayContaining([expect.objectContaining({
+        id: m.id, impedimento_cnh_no_periodo: 'A validade da CNH do motorista não está cadastrada corretamente.',
+        situacao_cnh: expect.objectContaining({ situacao: 'INCOMPLETA', impedido_por_validade: true, validade: null }),
+      })]));
+      const impedida = await alocar(m.id);
+      expect(impedida.status, JSON.stringify(impedida.body)).toBe(400);
+      expect(impedida.body).toMatchObject({ codigo: 'CNH_VENCIDA_NO_PERIODO', contexto: { validade_cnh: null, ultimo_dia: diaFim } });
+    }
     const vencida = await alocar(venceAntes.id);
     expect(vencida.status).toBe(400);
     expect(vencida.body).toMatchObject({ codigo: 'CNH_VENCIDA_NO_PERIODO', contexto: { ultimo_dia: diaFim } });
@@ -173,11 +203,13 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     };
     const valeHoje = await ordemAlocada(hoje);
     const venceuOntem = await ordemAlocada(somarDias(hoje, -1));
+    const naoFinitas = await Promise.all(['infinity', '-infinity'].map(ordemAlocada));
     await db.transaction(async (trx) => { await travarAgendaSvo(trx); await reavaliarFilaSvo(trx, admin.id); });
 
-    const liberadas = await db('ordens_svo').whereIn('id', [valeHoje, venceuOntem]).select('id', 'liberada_em');
+    const liberadas = await db('ordens_svo').whereIn('id', [valeHoje, venceuOntem, ...naoFinitas]).select('id', 'liberada_em');
     expect(liberadas.find((o) => o.id === valeHoje)!.liberada_em).not.toBeNull();
     expect(liberadas.find((o) => o.id === venceuOntem)!.liberada_em).toBeNull();
+    for (const id of naoFinitas) expect(liberadas.find((o) => o.id === id)!.liberada_em).toBeNull();
   });
 
   it('edição concorrente da CNH: o agendamento espera o lock do motorista e vê a validade nova', async () => {
@@ -228,6 +260,7 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     await motorista('FROTA', somarDias(hoje, 200), { categoria_cnh: 'ACC' }); // incompleta
     await motorista('SVO', somarDias(hoje, 200), { numero_cnh: `${nonce()}-x` }); // incompleta
     const legado = await motorista('FROTA', '1999-01-01'); // cadastro incompleto e impedimento operacional
+    const naoFinitos = await Promise.all(['infinity', '-infinity'].map((v) => motorista('FROTA', v)));
 
     const lista = await request(app).get('/api/motoristas').set('Authorization', admin.token);
     const dashboard = await request(app).get('/api/dashboard').set('Authorization', admin.token);
@@ -245,6 +278,11 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     });
     expect(lista.body.find((m: { id: number }) => m.id === legado.id).situacao_cnh)
       .toMatchObject({ situacao: 'INCOMPLETA', impedido_por_validade: true });
+    for (const m of naoFinitos) {
+      expect(lista.body.find((item: { id: number }) => item.id === m.id).situacao_cnh).toMatchObject({
+        situacao: 'INCOMPLETA', impedido_por_validade: true, validade: null, dias_para_vencimento: null, pendencias: ['VALIDADE'],
+      });
+    }
     expect(dashboard.body.alertas.total).toBe(dashboard.body.alertas.veiculos_em_manutencao + dashboard.body.alertas.motoristas_cnh_impedida);
     const cnhs = vencimentos.body.filter((d: { origem: string }) => d.origem === 'MOTORISTA');
     if (cnhs.length < 200) {

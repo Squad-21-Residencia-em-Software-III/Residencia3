@@ -95,8 +95,13 @@ describe('indicarCnh', () => {
     expect(indicarCnh({ ...completo('2030-01-01'), numero_estrutural: false }, hoje)).toMatchObject({ situacao: 'INCOMPLETA', impedido_por_validade: false });
     expect(indicarCnh(completo(hoje), hoje).impedido_por_validade).toBe(false);
     expect(indicarCnh(completo(null), hoje).impedido_por_validade).toBe(true);
-    expect(indicarCnh(completo('-infinity'), hoje).impedido_por_validade).toBe(true);
-    expect(indicarCnh(completo('infinity'), hoje).impedido_por_validade).toBe(false);
+    for (const validade of ['infinity', '-infinity']) {
+      expect(indicarCnh(completo(validade), hoje)).toMatchObject({
+        situacao: 'INCOMPLETA', impedido_por_validade: true, validade: null,
+        dias_para_vencimento: null, pendencias: ['VALIDADE'],
+      });
+    }
+    expect(indicarCnh(completo('2100-01-01'), hoje)).toMatchObject({ situacao: 'INCOMPLETA', impedido_por_validade: false });
   });
 
   it('declara a fonte e que não houve conferência oficial', () => {
@@ -136,6 +141,9 @@ describe('contrato de validade no período (fim previsto)', () => {
   it('data anterior e futura', () => {
     expect(cnhCobreAte('2026-11-29', '2026-11-30')).toBe(false);
     expect(cnhCobreAte('2027-01-01', '2026-11-30')).toBe(true);
+    expect(cnhCobreAte('2100-01-01', '2026-11-30')).toBe(true);
+    expect(cnhCobreAte('infinity', '2026-11-30')).toBe(false);
+    expect(cnhCobreAte('-infinity', '2026-11-30')).toBe(false);
   });
 
   it('a mensagem explica o motivo com as duas datas', () => {
@@ -150,6 +158,9 @@ describe('dataCivilDoBanco', () => {
     expect(dataCivilDoBanco(new Date(2026, 10, 30))).toBe('2026-11-30');
     expect(dataCivilDoBanco('2026-11-30')).toBe('2026-11-30');
     expect(dataCivilDoBanco(null)).toBeNull();
+    for (const valor of ['infinity', '-infinity', Infinity, -Infinity]) {
+      expect(dataCivilDoBanco(valor)).toBeNull();
+    }
     expect(dataCivilDoBanco(new Date('x'))).toBeNull();
   });
 });
