@@ -19,7 +19,9 @@ import type { Motorista, StatusMotorista, TipoMotorista } from '../types/motoris
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { ApiError, mensagemDeErro } from '../services/api/http';
 import { motoristasApi } from '../services/api/motoristasApi';
-import { cnhVencida, dataCivilValida, erroValidadeCnh, mascararCnh } from '../utils/cnh';
+import { IndicadorCnh } from '../components/IndicadorCnh';
+import { dataCivilValida, mascararCnh } from '../utils/cnh';
+import { AVISO_FONTE_CNH } from '../utils/situacaoCnh';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
 import { ModalMotorista } from './motoristas/ModalMotorista';
@@ -131,7 +133,11 @@ function ListagemMotoristas() {
       disponiveis: motoristas.filter((m) => m.status === 'DISPONIVEL').length,
       designados: motoristas.filter((m) => m.status === 'DESIGNADO').length,
       emViagem: motoristas.filter((m) => m.status === 'EM_VIAGEM').length,
-      vencidas: motoristas.filter((m) => cnhVencida(m.validade_cnh)).length,
+      // SCRUM-309: a situação vem do backend (dia civil em Brasília), não do relógio do navegador
+      vencidas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'VENCIDA').length,
+      impedidos: motoristas.filter((m) => m.situacao_cnh?.impedido_por_validade ?? m.situacao_cnh?.situacao === 'VENCIDA').length,
+      aVencer: motoristas.filter((m) => m.situacao_cnh?.situacao === 'A_VENCER').length,
+      incompletas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'INCOMPLETA').length,
     }),
     [motoristas],
   );
@@ -199,9 +205,10 @@ function ListagemMotoristas() {
           className="px-5 py-4"
         />
         <MetricCard
-          label="CNH Vencida"
-          value={totais.vencidas}
+          label="Impedidos pela CNH"
+          value={totais.impedidos}
           tone="danger"
+          subtitle={`${totais.vencidas} CNH vencida(s) · ${totais.aVencer} a vencer · ${totais.incompletas} com cadastro incompleto`}
           className="col-span-2 px-5 py-4 lg:col-span-1"
         />
       </div>
@@ -276,6 +283,7 @@ function ListagemMotoristas() {
           )}
         </TableFilterCollapse>
 
+        <p className="m-0 px-4 pb-2 text-xs text-text-muted sm:px-5">{AVISO_FONTE_CNH}</p>
         <Table>
           <thead>
             <tr>
@@ -313,9 +321,8 @@ function ListagemMotoristas() {
                     <td>
                       <span className="flex items-center gap-2">
                         {formatarData(m.validade_cnh)}
-                        {erroValidadeCnh(m.validade_cnh)
-                          ? <Badge tone="warning">Revisar validade</Badge>
-                          : cnhVencida(m.validade_cnh) && <Badge tone="danger">Vencida</Badge>}
+                        {/* SCRUM-309: validade fora dos limites aparece como "Cadastro incompleto" (revise validade) */}
+                        <IndicadorCnh indicacao={m.situacao_cnh} />
                       </span>
                     </td>
                     <td>

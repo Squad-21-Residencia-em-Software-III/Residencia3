@@ -4,6 +4,11 @@ import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { ORDENS_SVO_EM_CURSO, ordemSvoEmCurso } from '../constants/statusOrdemSvo';
+import {
+  dataCivilDoBanco,
+  mensagemCnhVencidaNoPeriodo,
+  MOTIVO_CNH_VENCIDA_NO_PERIODO,
+} from '../constants/situacaoCnh';
 import { AppError } from '../errors/AppError';
 import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -223,13 +228,27 @@ async function bloquearMotorista(trx: Knex.Transaction, id: number) {
   return motorista;
 }
 
+/**
+ * Contrato de validade (SCRUM-309): a CNH vale até o fim do dia da validade, inclusive, e precisa
+ * cobrir o último dia civil (Brasília) do período previsto. Roda depois do FOR UPDATE do motorista,
+ * então uma edição concorrente da CNH (SCRUM-308) espera ou é esperada.
+ */
 async function garantirCnhValida(trx: Knex.Transaction, motoristaId: number, ultimoDia: string) {
+  // Mesma comparação de antes (validade >= último dia), feita no banco sobre a coluna date.
   const cnhValida = await trx('motoristas')
     .where({ id: motoristaId })
     .where('validade_cnh', '>=', ultimoDia)
+    .whereRaw('isfinite(validade_cnh)')
     .first('id');
   if (!cnhValida) {
-    throw new AppError('A CNH do motorista está vencida para a data da viagem', 400);
+    const motorista: { validade_cnh?: Date | string | null } | undefined = await trx('motoristas')
+      .where({ id: motoristaId })
+      .first('validade_cnh');
+    const validade = dataCivilDoBanco(motorista?.validade_cnh);
+    throw new AppError(mensagemCnhVencidaNoPeriodo(validade, ultimoDia), 400, MOTIVO_CNH_VENCIDA_NO_PERIODO, {
+      validade_cnh: validade,
+      ultimo_dia: ultimoDia,
+    });
   }
 }
 

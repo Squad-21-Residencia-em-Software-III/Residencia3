@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { sqlCnhCanonica, sqlFinalCnh } from '../constants/cnh';
+import { sqlCnhCanonica, sqlFinalCnh, sqlNumeroCnhEstrutural } from '../constants/cnh';
 import type { ListarMotoristasFiltros } from '../validators/motoristaSchemas';
 
 export type StatusMotorista = 'DISPONIVEL' | 'EM_VIAGEM' | 'INATIVO' | 'AFASTADO' | 'DESIGNADO';
@@ -23,6 +23,12 @@ export interface MotoristaComNome extends Motorista {
 /** Item da lista: o número da CNH sai só com os 4 dígitos finais (SCRUM-308). */
 export interface MotoristaResumo extends Omit<MotoristaComNome, 'numero_cnh'> {
   cnh_final: string;
+}
+
+/** Linha da lista como lida do banco: a checagem estrutural do número é feita no SQL (SCRUM-309). */
+export interface MotoristaResumoBruto extends MotoristaResumo {
+  numero_estrutural: boolean;
+  cnh_cobre_periodo?: boolean | null;
 }
 
 export type MotoristaIdentificacao = Pick<MotoristaComNome, 'id' | 'nome'>;
@@ -65,7 +71,7 @@ function colunasDetalhe(conexao: Knex | Knex.Transaction) {
 }
 
 export const motoristaModel = {
-  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumo[]> {
+  async listar(filtros: ListarMotoristasFiltros, ultimoDia?: string): Promise<MotoristaResumoBruto[]> {
     const consulta = db('motoristas as m')
       .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
       .select(
@@ -73,12 +79,15 @@ export const motoristaModel = {
         'm.usuario_id',
         db.raw("coalesce(u.nome, 'Motorista sem vínculo') as nome"),
         db.raw(`${sqlFinalCnh('m.numero_cnh')} as cnh_final`),
+        db.raw(`${sqlNumeroCnhEstrutural('m.numero_cnh')} as numero_estrutural`),
         'm.categoria_cnh',
         db.raw("coalesce(to_char(m.validade_cnh, 'YYYY-MM-DD'), m.validade_cnh::text) as validade_cnh"),
         'm.tipo_motorista',
         'm.status'
       )
       .orderBy('u.nome', 'asc');
+
+    if (ultimoDia) consulta.select(db.raw('COALESCE(isfinite(m.validade_cnh) AND m.validade_cnh >= ?::date, false) as cnh_cobre_periodo', [ultimoDia]));
 
     if (filtros.status) {
       consulta.where('m.status', filtros.status);

@@ -1,6 +1,8 @@
 
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { hojeCivil } from '../constants/cnh';
+import { dataCivilDoBanco, mensagemCnhVencidaNoPeriodo, MOTIVO_CNH_VENCIDA_NO_PERIODO } from '../constants/situacaoCnh';
 import { AppError } from '../errors/AppError';
 import { INICIO_PLANEJADO_SQL, FIM_PLANEJADO_SQL } from '../models/periodoViagemAdministrativa';
 
@@ -86,11 +88,9 @@ export function periodoDaSolicitacao(solicitacao: SolicitacaoComPeriodo) {
 
 // Último dia da viagem (AAAA-MM-DD) no horário de Brasília, usado na validade da CNH
 export function ultimoDiaDaSolicitacao(solicitacao: SolicitacaoComPeriodo): string {
-  const { ano, mes, dia } = dataEmBrasilia(
-    new Date(solicitacao.data_chegada_desejada ?? solicitacao.data_saida_desejada)
-  );
-
-  return `${ano}-${mes}-${dia}`;
+  const fim = new Date(solicitacao.data_chegada_desejada ?? solicitacao.data_saida_desejada);
+  if (!Number.isFinite(fim.getTime())) throw new AppError('Período da solicitação inválido', 400);
+  return hojeCivil(fim);
 }
 
 // Viagens agendadas ou em andamento que se sobrepõem ao período
@@ -151,18 +151,28 @@ export const disponibilidadeService = {
       )
       .orderBy('v.id', 'asc');
 
-    // 5. Consultar motoristas disponíveis no período
-    const motoristasDisponiveis = await db('motoristas as m')
+    // A classificação dos motoristas usa o mesmo snapshot, inclusive durante edições da CNH.
+    const motoristas: {
+      id: number;
+      usuario_id: number;
+      categoria_cnh: string;
+      validade_cnh: Date | string | null;
+      status: string;
+      nome: string | null;
+      cnh_cobre_periodo: boolean | null;
+    }[] = await db('motoristas as m')
+      .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
       .select(
         'm.id',
         'm.usuario_id',
         'm.categoria_cnh',
         'm.validade_cnh',
-        'm.status'
+        'm.status',
+        'u.nome',
+        db.raw('COALESCE(isfinite(m.validade_cnh) AND m.validade_cnh >= ?::date, false) as cnh_cobre_periodo', [dataFimBrasil])
       )
       .where('m.tipo_motorista', 'FROTA')
       .whereNotIn('m.status', STATUS_MOTORISTA_BLOQUEADO)
-      .where('m.validade_cnh', '>=', dataFimBrasil)
       .whereNotExists(
         viagensConflitantes(db, inicio, fim)
           .select(db.raw('1'))
@@ -170,15 +180,24 @@ export const disponibilidadeService = {
       )
       .orderBy('m.id', 'asc');
 
-    // 6. Retornar os recursos disponíveis
+    // 7. Retornar os recursos disponíveis
     return {
       solicitacao_id: solicitacao.id,
       periodo: {
         inicio,
         fim,
       },
+      ultimo_dia: dataFimBrasil,
       veiculos_disponiveis: veiculosDisponiveis,
-      motoristas_disponiveis: motoristasDisponiveis,
+      motoristas_disponiveis: motoristas.filter((m) => m.cnh_cobre_periodo).map(
+        ({ id, usuario_id, categoria_cnh, validade_cnh, status }) => ({ id, usuario_id, categoria_cnh, validade_cnh, status })
+      ),
+      motoristas_impedidos: motoristas.filter((m) => m.cnh_cobre_periodo !== true).map((m) => ({
+        id: m.id,
+        nome: m.nome,
+        motivo: MOTIVO_CNH_VENCIDA_NO_PERIODO,
+        mensagem: mensagemCnhVencidaNoPeriodo(dataCivilDoBanco(m.validade_cnh), dataFimBrasil),
+      })),
     };
   },
 };
