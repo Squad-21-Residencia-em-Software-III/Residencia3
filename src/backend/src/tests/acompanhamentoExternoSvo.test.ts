@@ -434,7 +434,7 @@ describe('SCRUM-266 — Credenciais e API segura de acompanhamento externo SVO',
         },
         esperadoStatus: 'RECEBIDA',
         esperadoLabel: 'Recebida',
-        permiteEditar: true,
+        permiteEditar: false,
         permiteCancelar: true,
       },
       {
@@ -554,6 +554,15 @@ describe('SCRUM-266 — Credenciais e API segura de acompanhamento externo SVO',
         );
 
         const chavesRetornadas = Object.keys(resposta.body).sort();
+        expect(resposta.body.versao).toBe(
+          resposta.body.versao_dados,
+        );
+
+        expect(resposta.body.pode_corrigir).toBe(
+          permiteEditar,
+        );
+
+        expect(resposta.body.pode_pedir_cancelamento).toBe(permiteCancelar);
         expect(chavesRetornadas).toEqual(
           [
             'atualizada_em',
@@ -568,6 +577,10 @@ describe('SCRUM-266 — Credenciais e API segura de acompanhamento externo SVO',
             'status',
             'status_label',
             'versao_dados',
+            'versao',
+            'pode_corrigir',
+            'pode_pedir_cancelamento',
+            'pedido_cancelamento',
           ].sort()
         );
         expect(JSON.stringify(resposta.body)).not.toMatch(

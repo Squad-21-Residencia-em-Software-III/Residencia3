@@ -1,8 +1,12 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
 const knex = require('knex');
-const { aplicarPrivilegiosSolicitacoesExternasSvo, DADOS } = require('../database/privilegiosSolicitacoesExternasSvo.cjs');
-const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
+const {
+  aplicarPrivilegiosSolicitacoesExternasSvo,
+  aplicarPrivilegiosAlteracoesExternasSvo,
+  DADOS,
+  ALTERACOES,
+} = require('../database/privilegiosSolicitacoesExternasSvo.cjs');const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
 const knexConfig = require('../knexfile');
 
 /**
@@ -463,6 +467,15 @@ async function provisionarUsuarioAplicacao() {
       }
 
       await aplicarPrivilegiosGps(trx, appUser);
+
+      // SCRUM-268 — Proteção do histórico de alterações externas SVO
+      if (await trx.schema.withSchema('public').hasTable(ALTERACOES)) {
+        await aplicarPrivilegiosAlteracoesExternasSvo(
+          trx,
+          'public',
+        appUser,
+        );
+      }
 
       // Validacao obrigatoria dos atributos efetivos e privilegios antes de confirmar a transacao
       const estado = await inspecionarEstadoRole(trx, appUser);

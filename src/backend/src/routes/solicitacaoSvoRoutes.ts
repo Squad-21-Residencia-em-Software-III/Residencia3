@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { cancelamentoExternoSvoController } from '../controllers/cancelamentoExternoSvoController';
 import { PERFIS } from '../constants/perfis';
 import { acompanhamentoExternoSvoController } from '../controllers/acompanhamentoExternoSvoController';
 import { solicitacaoSvoController } from '../controllers/solicitacaoSvoController';
@@ -25,6 +26,7 @@ solicitacaoSvoRoutes.patch('/:id/iniciar-analise', solicitacaoSvoController.inic
 solicitacaoSvoRoutes.patch('/:id/confirmar', solicitacaoSvoController.confirmar);
 // Recusa da solicitação em triagem com justificativa obrigatória (RF20)
 solicitacaoSvoRoutes.patch('/:id/recusar', solicitacaoSvoController.recusar);
+solicitacaoSvoRoutes.patch('/:id/pedido-cancelamento/decidir', cancelamentoExternoSvoController.decidir);
 // Revogação explícita da credencial externa de acompanhamento (SCRUM-266)
 solicitacaoSvoRoutes.post(
   '/:id/credencial-externa/revogar',

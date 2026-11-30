@@ -67,12 +67,29 @@ export const confirmarSolicitacaoSvoSchema = z.strictObject(
   { error: 'A confirmação não aceita campos no corpo da requisição' },
 );
 
+// Texto público explicitamente redigido pelo gestor, nunca derivado do motivo interno.
+export const textoJustificativaPublicaSvoSchema = z.string().trim().min(5).max(500)
+  .refine((valor) => !/[\u0000-\u001f\u007f]/.test(valor), 'Texto público contém caracteres inválidos');
+
+export const decisaoCancelamentoExternoSvoSchema = z.strictObject({
+  decisao: z.enum(['ACEITO', 'NEGADO']),
+  justificativa_interna: z.string().trim().min(5).max(500)
+    .refine((valor) => !/[\u0000-\u001f\u007f]/.test(valor), 'Justificativa contém caracteres inválidos'),
+  mensagem_publica: textoJustificativaPublicaSvoSchema.optional(),
+}).refine((dados) => dados.mensagem_publica !== dados.justificativa_interna, {
+  path: ['mensagem_publica'], message: 'Redija a mensagem pública separadamente da justificativa interna',
+});
+
+export type DecisaoCancelamentoExternoSvoInput = z.infer<typeof decisaoCancelamentoExternoSvoSchema>;
+
 // Aceita motivo_recusa (contrato SVO) ou motivo (padrão compartilhado), normalizando em motivo_recusa
 export const recusarSolicitacaoSvoSchema = z
   .strictObject(
     {
       motivo_recusa: textoMotivoSchema.optional(),
       motivo: textoMotivoSchema.optional(),
+      // A obrigatoriedade depende do canal persistido e é validada no serviço sob lock.
+      motivo_recusa_publico: textoJustificativaPublicaSvoSchema.optional(),
     },
     { error: 'Campo não permitido na recusa da solicitação SVO' },
   )
@@ -92,8 +109,12 @@ export const recusarSolicitacaoSvoSchema = z
       });
     }
   })
+  .refine((dados) => dados.motivo_recusa_publico === undefined || dados.motivo_recusa_publico !== (dados.motivo_recusa ?? dados.motivo), {
+    path: ['motivo_recusa_publico'], message: 'Redija a justificativa pública separadamente da interna',
+  })
   .transform((dados) => ({
     motivo_recusa: (dados.motivo_recusa ?? dados.motivo)!,
+    ...(dados.motivo_recusa_publico === undefined ? {} : { motivo_recusa_publico: dados.motivo_recusa_publico }),
   }));
 
 export type CriarSolicitacaoSvoInput = z.infer<typeof criarSolicitacaoSvoSchema>;
