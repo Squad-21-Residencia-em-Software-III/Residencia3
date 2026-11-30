@@ -29,6 +29,8 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     schema = conexao(process.env.POSTGRES_MIGRATION_USER!, process.env.POSTGRES_MIGRATION_PASSWORD!);
     app = conexao(process.env.POSTGRES_APP_USER!, process.env.POSTGRES_APP_PASSWORD!);
     job = conexao(process.env.POSTGRES_RETENCAO_FASE3_USER!, process.env.POSTGRES_RETENCAO_FASE3_PASSWORD!);
+    await schema.raw("SELECT retencao_fase3.abrir_diario('295', NULL, true)");
+    process.env.RETENCAO_DIARIO_RODADA = '295';
     const { rows: [tempo] } = await schema.raw(`
       SELECT now() - interval '13 months' AS antiga, now() - interval '11 months' AS recente,
              ((now() AT TIME ZONE 'UTC' - interval '12 months') AT TIME ZONE 'UTC') AS fronteira
@@ -63,6 +65,7 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
   });
 
   afterAll(async () => {
+    delete process.env.RETENCAO_DIARIO_RODADA;
     await Promise.all([schema?.destroy(), app?.destroy(), job?.destroy()]);
   });
 
@@ -231,6 +234,14 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     await expect(executarRetencaoDadosFase3(job, aplicar, flags)).rejects.toMatchObject({ code: '42501' });
   });
 
+  it('veda acesso direto à base e bloqueia uma rodada sem cobertura', async () => {
+    await expect(job.raw("SELECT retencao_fase3.aplicar_base('externa', ?, 'TESTE_SINTETICO', 1)", [executorId]))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(job.raw("SELECT retencao_fase3.aplicar('externa', ?, 'TESTE_SINTETICO', 1)", [executorId]))
+      .rejects.toMatchObject({ code: '42501' });
+    await expect(job.raw('SELECT retencao_fase3.exportar_diario()')).rejects.toMatchObject({ code: '42501' });
+  });
+
   async function externo(encerramento: Date, preservar = false) {
     return schema.transaction(async (trx) => {
       const [s] = await trx('solicitacoes_svo').insert({
@@ -325,15 +336,19 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
       const opcoesExternas = { ...opcoes, politica: 'externa' as const };
       expect((await executarRetencaoDadosFase3(job, {
         ...opcoesExternas, aplicar: true, executorId,
-      }, flags)).lotes[0]?.tratados).toBe(0);
+      }, flags)).lotes[0]?.tratados).toBe(1);
+      expect(await app('retencao_fase3_externa_estado').where({ id: solicitacaoId }).first())
+        .toMatchObject({ estado_descarte: 'DESCARTADO_PARCIAL' });
       expect(await app('deslocamentos_svo_roteiro_etapas').where({ deslocamento_id: d }).first())
-        .toMatchObject({ endereco: 'Endereço sintético', latitude: 0 });
+        .toMatchObject({ endereco: 'Local descartado conforme retenção', latitude: null });
+      expect(await app('deslocamentos_svo_roteiros').where({ deslocamento_id: d }).first())
+        .toMatchObject({ geometria_roteiro: '?ABC', local_descartado_em: null });
       await schema.raw("SELECT retencao_fase3.preservar('EXTERNA', ?, false, ?, 'LIBERACAO_FORMAL')",
         [outraSolicitacao, executorId]);
-      expect((await executarRetencaoDadosFase3(app, opcoesExternas, flags)).lotes[0])
-        .toMatchObject({ elegiveis: 1, bloqueadosCopias: 0 });
       const execucao = await executarRetencaoDadosFase3(job, { ...opcoesExternas, aplicar: true, executorId }, flags);
       expect(execucao.lotes.reduce((n, lote) => n + lote.tratados, 0)).toBe(2);
+      expect(await app('retencao_fase3_externa_estado').where({ id: solicitacaoId }).first())
+        .toMatchObject({ estado_descarte: 'DESCARTADO_RETENCAO' });
       expect(await app('auditorias').whereLike('acao', 'RECUSOU_SOLICITACAO_SVO id=' + solicitacaoId + ' %')
         .first('acao')).toMatchObject({ acao: expect.stringContaining('motivo_descartado_retencao=true') });
       expect(await app('solicitacoes_svo_dados_externos').where({ solicitacao_id: solicitacaoId }).first())
@@ -350,4 +365,67 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
         .update({ snapshot: {} })).rejects.toMatchObject({ code: '42501' });
     },
   );
+  it('remove cópia histórica da solicitação externa sem apagar a etapa interna ou o roteiro comum', async () => {
+    const alvo = await externo(antiga);
+    const outroPrazo = await externo(recente);
+    const [interna] = await schema('solicitacoes_svo').insert({
+      local_ocorrencia: 'Local administrativo', dados_solicitante: 'Registro interno sintético',
+      registrante_id: executorId, status: 'CONCLUIDA',
+    }).returning('id');
+    const d = await deslocamento(antiga);
+    const [ordemExterna, ordemInterna, ordemRecente] = await schema('ordens_svo').insert([alvo, interna.id, outroPrazo].map((id) => ({
+      solicitacao_id: id, status: 'CONCLUIDA', veiculo_id: veiculoSvo, motorista_id: motoristaSvo,
+      data_hora_chamado: antiga, data_hora_saida: antiga, data_hora_conclusao: antiga, km_inicial: 1000, km_final: 1020,
+    }))).returning('id');
+    await schema('deslocamentos_svo_ordens').insert([ordemExterna, ordemInterna, ordemRecente].map(({ id }) => ({
+      deslocamento_svo_id: d, ordem_svo_id: id, vinculado_por: executorId,
+    })));
+    const filtro = { deslocamento_id: d };
+    const endereco = 'Local administrativo';
+    await schema.transaction(async (trx) => {
+      await trx('deslocamentos_svo_roteiros').insert({
+        ...filtro, versao: 1, origem_endereco: endereco, destino_final_endereco: 'Destino comum',
+        atualizado_por: executorId,
+      });
+      await trx('deslocamentos_svo_roteiro_versoes').insert({
+        ...filtro, versao: 1, autor_id: executorId, justificativa: 'Versão antiga',
+        snapshot: { roteiro: { etapas: [
+          { ordemId: ordemExterna.id, sequencia: 1, endereco: 'Local externo antigo', coordenadas: { latitude: 0, longitude: 0 } },
+          { ordemId: ordemInterna.id, sequencia: 2, endereco },
+        ] } },
+      });
+      await trx('deslocamentos_svo_roteiro_etapas').insert({
+        ...filtro, ordem_id: ordemInterna.id, tipo: 'COLETA', sequencia: 2, endereco,
+      });
+    });
+    const aplicar = { ...opcoes, politica: 'externa' as const, aplicar: true, executorId };
+    await schema.raw("ALTER TABLE auditorias ADD CONSTRAINT teste_saneamento_rollback CHECK (acao NOT LIKE 'RETENCAO_EXTERNA_SVO%') NOT VALID");
+    try {
+      await expect(executarRetencaoDadosFase3(job, aplicar, flags)).rejects.toMatchObject({ code: '23514' });
+      expect(await app('solicitacoes_svo_dados_externos').where({ solicitacao_id: alvo }).first('expurgado_em'))
+        .toEqual({ expurgado_em: null });
+      expect(JSON.stringify(await app('deslocamentos_svo_roteiro_versoes').where(filtro).first()))
+        .toContain('Local externo antigo');
+    } finally {
+      await schema.raw('ALTER TABLE auditorias DROP CONSTRAINT teste_saneamento_rollback');
+    }
+
+    expect((await executarRetencaoDadosFase3(job, aplicar, flags)).lotes[0]?.tratados).toBe(1);
+    expect((await executarRetencaoDadosFase3(job, aplicar, flags)).lotes[0]?.tratados).toBe(0);
+    expect(await app('retencao_fase3_externa_estado').where({ id: alvo }).first('estado_descarte'))
+      .toEqual({ estado_descarte: 'DESCARTADO_PARCIAL' });
+    expect(await app('deslocamentos_svo_roteiro_etapas').where(filtro).first('endereco')).toEqual({ endereco });
+    expect(await app('deslocamentos_svo_roteiro_versoes').where(filtro).first('snapshot')).toEqual({
+      snapshot: { roteiro: { etapas: [
+        { ordemId: ordemExterna.id, sequencia: 1, endereco: 'Local descartado conforme retenção', estadoLocal: 'DESCARTADO_RETENCAO' },
+        { ordemId: ordemInterna.id, sequencia: 2, endereco },
+      ] } },
+    });
+    expect(await app('solicitacoes_svo_dados_externos').where({ solicitacao_id: outroPrazo }).first('expurgado_em'))
+      .toEqual({ expurgado_em: null });
+    await expect(app('deslocamentos_svo_roteiro_etapas').insert({
+      ...filtro, ordem_id: ordemExterna.id, tipo: 'COLETA', sequencia: 1, endereco: 'Local reintroduzido',
+    })).rejects.toMatchObject({ code: '23514' });
+  });
+
 });

@@ -94,7 +94,7 @@ function garantirPoliticaAutorizadaParaAplicacao(
 async function simular(db: Knex, opcoes: ArgumentosRetencaoFase3, credencialDedicada: boolean): Promise<ResultadoLoteRetencao[]> {
   const base = { politica: opcoes.politica, modo: 'simulacao' as const, tratados: 0 };
   const tabela = {
-    externa: 'retencao_fase3_externa',
+    externa: 'retencao_fase3_externa_inventario',
     gps_checkpoints: 'retencao_fase3_checkpoints',
     gps_intermediarios: 'retencao_fase3_intermediarios',
   }[opcoes.politica];
@@ -137,13 +137,19 @@ export async function executarRetencaoDadosFase3(
     throw new Error('A aplicação da retenção exige --executor-id válido para auditoria.');
   }
 
+  const executorId = opcoes.executorId;
   const lotes: ResultadoLoteRetencao[] = [];
   for (let i = 0; i < opcoes.lotes; i += 1) {
     // Cada chamada é atômica, com autorização, travas, revalidação, mutação e auditoria no banco.
-    const { rows: [resultado] } = await db.raw<{ rows: Array<{ tratados: number }> }>(
+    const aplicar = (conexao: Knex) => conexao.raw<{ rows: Array<{ tratados: number }> }>(
       'SELECT retencao_fase3.aplicar(?, ?, ?, ?) AS tratados',
-      [opcoes.politica, opcoes.executorId, opcoes.motivo, opcoes.limite],
+      [opcoes.politica, executorId, opcoes.motivo, opcoes.limite],
     );
+    const rodada = process.env.RETENCAO_DIARIO_RODADA;
+    const { rows: [resultado] } = rodada ? await db.transaction(async (trx) => {
+      await trx.raw("SELECT set_config('retencao_fase3.rodada', ?, true)", [rodada]);
+      return aplicar(trx);
+    }) : await aplicar(db);
     const tratados = resultado!.tratados;
     lotes.push({ politica: opcoes.politica, modo: 'aplicacao', elegiveis: tratados, tratados });
     if (tratados < opcoes.limite) break;

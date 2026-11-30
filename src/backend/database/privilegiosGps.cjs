@@ -12,7 +12,7 @@ module.exports = async function aplicarPrivilegiosGps(knex, role, schema = 'publ
       await knex.raw('GRANT SELECT ON ??.?? TO ??', [schema, view, role]);
     }
   }
-  for (const view of ['retencao_fase3_intermediarios', 'retencao_fase3_historico']) {
+  for (const view of ['retencao_fase3_intermediarios', 'retencao_fase3_historico', 'retencao_fase3_externa_inventario', 'retencao_fase3_externa_estado']) {
     const { rows: [relacao] } = await knex.raw('SELECT to_regclass(?) AS nome', [`${schema}.${view}`]);
     if (relacao.nome) await knex.raw('GRANT SELECT ON ??.?? TO ??', [schema, view, role]);
   }

@@ -2,17 +2,26 @@ const fs = require('node:fs/promises');
 const { createHash } = require('node:crypto');
 const knex = require('knex');
 const { criarConfigKnex } = require('../knexfile');
-const { criptografarPayloadBackup, descriptografarPayloadBackup } = require('./backup-db.cjs');
+const { criptografarPayloadBackup } = require('./backup-db.cjs');
+const { clienteGitHub, executarOperacaoDiario, validarArquivoParaRestauracao } = require('./diario-retencao-github.cjs');
 
 const POLITICAS = {
   gps_intermediarios: { tabela: 'pontos_percurso_gps', id: 'id' },
   gps_checkpoints: { tabela: 'checkpoints_gps', id: 'id' },
-  externa: { tabela: 'solicitacoes_svo_dados_externos', id: 'solicitacao_id' },
+  externa: { tabela: 'solicitacoes_svo_dados_externos', id: 'solicitacao_id', marcador: 'expurgado_em' },
+  externa_roteiro: { tabela: 'deslocamentos_svo_roteiros', id: 'deslocamento_id', marcador: 'local_descartado_em' },
 };
 
-async function noBanco(trabalho) {
+async function noBanco(trabalho, credencialDiario = false) {
+  const origem = { ...process.env, DB_ROLE: 'migration' };
+  if (credencialDiario) {
+    const { POSTGRES_RETENCAO_DIARIO_USER, POSTGRES_RETENCAO_DIARIO_PASSWORD } = process.env;
+    if (!POSTGRES_RETENCAO_DIARIO_USER || !POSTGRES_RETENCAO_DIARIO_PASSWORD) throw new Error('Credencial dedicada obrigatória');
+    Object.assign(origem, { DB_ROLE: 'app', POSTGRES_APP_USER: POSTGRES_RETENCAO_DIARIO_USER,
+      POSTGRES_APP_PASSWORD: POSTGRES_RETENCAO_DIARIO_PASSWORD });
+  }
   const db = knex({
-    ...criarConfigKnex({ ...process.env, DB_ROLE: 'migration' }),
+    ...criarConfigKnex(origem),
     log: { warn() {}, error() {}, deprecate() {}, debug() {} },
   });
   try {
@@ -81,12 +90,12 @@ async function recuperarProtecoes(trx, protecoes) {
   }
 }
 
-async function concluir(trx, descartes) {
-  for (const [politica, { tabela, id }] of Object.entries(POLITICAS)) {
+async function concluir(trx, descartes, rodada) {
+  for (const [politica, { tabela, id, marcador }] of Object.entries(POLITICAS)) {
     const pendente = trx({ alvo: 'retencao_fase3.reaplicar' })
       .join({ restaurado: `public.${tabela}` }, `restaurado.${id}`, 'alvo.registro_id')
       .where('alvo.politica', politica);
-    if (politica === 'externa') pendente.whereNull('restaurado.expurgado_em');
+    if (marcador) pendente.whereNull(`restaurado.${marcador}`);
     if (await pendente.first('alvo.registro_id')) {
       throw new Error(`Reaplicação incompleta em ${politica}`);
     }
@@ -113,20 +122,31 @@ async function concluir(trx, descartes) {
         SELECT greatest(
           (SELECT max(id) FROM public.??),
           (SELECT max(??) FROM retencao_fase3.descartes WHERE ?::text IS NULL OR politica = ?),
+          (SELECT max(registro_id) FROM retencao_fase3.descartes
+            WHERE politica = 'externa_roteiro' AND ? = 'deslocamentos_svo'),
           (SELECT pg_sequence_last_value(pg_get_serial_sequence(?, 'id')::regclass))
         ) AS maior
       ) limites WHERE maior > 0
-    `, [`public.${tabela}`, tabela, coluna, politica, politica, `public.${tabela}`]);
+    `, [`public.${tabela}`, tabela, coluna, politica, politica, tabela, `public.${tabela}`]);
   }
   await tab(trx, 'reaplicar').del();
   await tab(trx, 'modo_restauracao').del();
+  await tab(trx, 'janela_diario').insert({ rodada, aberta: false, aplicar: false })
+    .onConflict('unica').merge();
 }
 
-async function executar() {
-  const [acao, arquivo] = process.argv.slice(2);
+async function executar(args = process.argv.slice(2), github) {
+  const [acao, arquivo] = args;
   const { RETENCAO_DIARIO_CHAVE: chave, POSTGRES_HOST: host, POSTGRES_DB: banco } = process.env;
-  if (!['exportar', 'preparar', 'concluir'].includes(acao) || !arquivo || !chave || chave.length < 32 || !host || !banco) {
+  const operacaoDiario = ['planejar', 'abrir', 'selar'].includes(acao);
+  if ((!['exportar', 'preparar', 'concluir'].includes(acao) && !operacaoDiario) || !arquivo || !chave || chave.length < 32 || !host || !banco) {
     throw new Error('Comando ou configuração de recuperação inválidos');
+  }
+  const repositorio = process.env.RETENCAO_DIARIO_REPOSITORIO ?? process.env.GITHUB_REPOSITORY;
+  if (operacaoDiario) {
+    await executarOperacaoDiario({ acao, arquivo, chave, rodada: process.env.GITHUB_RUN_ID,
+      github: github ?? clienteGitHub(repositorio), noBanco: (trabalho) => noBanco(trabalho, true) });
+    return;
   }
   if (acao === 'exportar') {
     const payload = await noBanco((trx) => exportar(trx, host));
@@ -137,9 +157,9 @@ async function executar() {
   }
 
   const conteudo = await fs.readFile(arquivo);
-  const { payload } = descriptografarPayloadBackup(conteudo, chave);
-  const { origem, descartes, protecoes } = payload;
-  if (payload.formato !== 'fsph-retencao-fase3-v1' || !Array.isArray(descartes) || !origem?.banco
+  const payload = await validarArquivoParaRestauracao(github ?? clienteGitHub(repositorio), conteudo, chave);
+  const { origem, descartes, protecoes, rodada } = payload;
+  if (!Array.isArray(descartes) || !origem?.banco
     || !['operacoes', 'roteiros', 'externas', 'checkpoints'].every((campo) => Array.isArray(protecoes?.[campo]))
     || !/^fsph_restore_[a-z0-9_]+$/.test(banco) || banco === origem.banco) {
     throw new Error('Destino de recuperação deve ser um banco isolado e distinto da origem');
@@ -157,7 +177,7 @@ async function executar() {
       return;
     }
     if (status?.fingerprint !== fingerprint) throw new Error('Diário divergente da preparação');
-    await concluir(trx, descartes);
+    await concluir(trx, descartes, rodada);
   });
   console.info(JSON.stringify({ evento: `diario_retencao_${acao}`, total: descartes.length }));
 }
@@ -168,3 +188,5 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
+
+module.exports = { executar };

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: fsph-retencao-fase3
@@ -37,6 +38,9 @@ jobs:
       NODE_ENV: production
       EVIDENCIAS_STORAGE: postgres
       TRUST_PROXY: '0'
+      MODO_INTERMEDIARIOS: ${{ vars.FSPH_RETENCAO_FASE3_GPS_INTERMEDIARIOS }}
+      MODO_CHECKPOINTS: ${{ vars.FSPH_RETENCAO_FASE3_GPS_CHECKPOINTS }}
+      MODO_EXTERNA: ${{ vars.FSPH_RETENCAO_FASE3_EXTERNA }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -48,15 +52,38 @@ jobs:
           cache-dependency-path: src/backend/package-lock.json
       - name: Preparar comando
         run: npm ci && npm run build
+      - name: Preparar diário
+        id: diario
+        if: env.MODO_INTERMEDIARIOS == 'aplicar' || env.MODO_CHECKPOINTS == 'aplicar' || env.MODO_EXTERNA == 'aplicar'
+        env: &credencial_diario
+          GH_TOKEN: ${{ github.token }}
+          POSTGRES_HOST: ${{ secrets.FSPH_FASE3_PG_HOST }}
+          POSTGRES_DB: ${{ secrets.FSPH_FASE3_PG_DATABASE }}
+          POSTGRES_RETENCAO_DIARIO_USER: ${{ secrets.FSPH_FASE3_DIARIO_PG_USER }}
+          POSTGRES_RETENCAO_DIARIO_PASSWORD: ${{ secrets.FSPH_FASE3_DIARIO_PG_PASSWORD }}
+          RETENCAO_DIARIO_CHAVE: ${{ secrets.FSPH_FASE3_DIARIO_CHAVE }}
+        run: npm run db:retencao-fase3:recuperar -- planejar "$RUNNER_TEMP/cerca.backup.enc"
+      - name: Conservar cerca independente
+        if: steps.diario.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: retencao-fase3-cerca
+          path: ${{ runner.temp }}/cerca.backup.enc
+          retention-days: 90
+          if-no-files-found: error
+      - name: Abrir janela de descarte
+        id: abrir
+        if: steps.diario.outcome == 'success'
+        env: *credencial_diario
+        run: npm run db:retencao-fase3:recuperar -- abrir "$RUNNER_TEMP/cerca.backup.enc"
       - name: Processar políticas habilitadas
         env:
           POSTGRES_HOST: ${{ secrets.FSPH_FASE3_PG_HOST }}
           POSTGRES_DB: ${{ secrets.FSPH_FASE3_PG_DATABASE }}
           POSTGRES_RETENCAO_FASE3_USER: ${{ secrets.FSPH_FASE3_PG_USER }}
           POSTGRES_RETENCAO_FASE3_PASSWORD: ${{ secrets.FSPH_FASE3_PG_PASSWORD }}
-          MODO_INTERMEDIARIOS: ${{ vars.FSPH_RETENCAO_FASE3_GPS_INTERMEDIARIOS }}
-          MODO_CHECKPOINTS: ${{ vars.FSPH_RETENCAO_FASE3_GPS_CHECKPOINTS }}
-          MODO_EXTERNA: ${{ vars.FSPH_RETENCAO_FASE3_EXTERNA }}
+          RETENCAO_DIARIO_APLICAR: ${{ steps.diario.outputs.aplicar }}
+          RETENCAO_DIARIO_RODADA: ${{ github.run_id }}
           EXECUTOR: ${{ vars.FSPH_RETENCAO_FASE3_EXECUTOR }}
           LIMITE: ${{ vars.FSPH_RETENCAO_FASE3_LIMITE || '100' }}
           LOTES: ${{ vars.FSPH_RETENCAO_FASE3_LOTES || '10' }}
@@ -82,6 +109,10 @@ jobs:
               desligado) return ;;
               simular) npm run dados:retencao-fase3 -- "${args[@]}" ;;
               aplicar)
+                if [[ "$RETENCAO_DIARIO_APLICAR" == 'false' ]]; then
+                  echo "Rodada de reconciliação do diário. Nenhum novo descarte será iniciado."
+                  return
+                fi
                 env "$flag=true" npm run dados:retencao-fase3 -- "${args[@]}" --aplicar "--executor-id=$EXECUTOR"
                 ;;
               *) echo "::error::Modo de retenção inválido para $politica"; return 1 ;;
@@ -92,3 +123,16 @@ jobs:
           executar gps_checkpoints "$MODO_CHECKPOINTS" RETENCAO_GPS_CHECKPOINTS_ATIVA || falha=1
           executar externa "$MODO_EXTERNA" RETENCAO_SOLICITACOES_EXTERNAS_SVO_ATIVA || falha=1
           exit "$falha"
+      - name: Fechar e exportar diário confirmado
+        id: selar
+        if: always() && steps.abrir.outcome == 'success'
+        env: *credencial_diario
+        run: npm run db:retencao-fase3:recuperar -- selar "$RUNNER_TEMP/diario.backup.enc"
+      - name: Conservar diário selado
+        if: always() && steps.selar.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: retencao-fase3-selado
+          path: ${{ runner.temp }}/diario.backup.enc
+          retention-days: 90
+          if-no-files-found: error

@@ -59,6 +59,40 @@ async function revogarComplemento(trx, schema) {
   }
 }
 
+async function concederRevisaoFinal(trx, schema, retencao) {
+  await trx.raw(
+    'GRANT SELECT ON ??.retencao_fase3_ordens_roteiro, ??.retencao_fase3_externa_individual, ??.retencao_fase3_residuos_roteiro, ??.janela_diario, ??.modo_restauracao TO ??',
+    [schema, schema, schema, retencao, retencao, DEFINER],
+  );
+  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiro_etapas', ['ordem_id', 'endereco', 'latitude', 'longitude'], schema);
+  await trx.raw('GRANT EXECUTE ON FUNCTION ??.sanear_residuos_roteiro(integer,integer) TO ??', [retencao, DEFINER]);
+  await trx.raw('GRANT CREATE ON SCHEMA ?? TO ??', [retencao, DEFINER]);
+  await trx.raw('ALTER FUNCTION ??.aplicar_base(text,integer,text,integer) OWNER TO ??', [retencao, DEFINER]);
+  await trx.raw('ALTER FUNCTION ??.aplicar(text,integer,text,integer) OWNER TO ??', [retencao, DEFINER]);
+  await trx.raw('REVOKE CREATE ON SCHEMA ?? FROM ??', [retencao, DEFINER]);
+}
+
+async function provisionarDiario(trx, login) {
+  const { rows: [papel] } = await trx.raw(`
+    SELECT rolcanlogin AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
+      AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+      AND NOT EXISTS (SELECT FROM pg_class WHERE relowner = r.oid)
+      AND NOT has_schema_privilege(r.oid, 'public', 'CREATE')
+      AND NOT has_function_privilege(r.oid, 'retencao_fase3.aplicar(text,integer,text,integer)', 'EXECUTE')
+      AND NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname IN ('public', 'retencao_fase3') AND c.relkind IN ('r','p','v')
+          AND (has_table_privilege(r.oid, c.oid, 'DELETE,TRUNCATE,TRIGGER,REFERENCES')
+            OR has_any_column_privilege(r.oid, c.oid, 'SELECT,INSERT,UPDATE,REFERENCES'))) AS valido
+      FROM pg_roles r WHERE rolname = ?
+  `, [login]);
+  if (!papel?.valido || login === process.env.POSTGRES_RETENCAO_FASE3_USER || login === process.env.POSTGRES_APP_USER) {
+    throw new Error('O diário requer login exclusivo sem acesso direto às tabelas');
+  }
+  await trx.raw('GRANT USAGE ON SCHEMA retencao_fase3 TO ??', [login]);
+  await trx.raw(`GRANT EXECUTE ON FUNCTION retencao_fase3.abrir_diario(text,text,boolean), retencao_fase3.fechar_diario(text),
+    retencao_fase3.estado_diario(), retencao_fase3.exportar_diario() TO ??`, [login]);
+}
+
 /** Executar com a conta de administração do schema, somente para um login exclusivo do job. */
 async function provisionarRetencaoFase3(trx, login) {
   const { rows: papeis } = await trx.raw(`
@@ -123,7 +157,11 @@ async function provisionarRetencaoFase3(trx, login) {
   if (await trx.schema.withSchema('retencao_fase3').hasTable('descartes')) {
     await concederComplemento(trx, 'public', 'retencao_fase3');
     await trx.raw('GRANT EXECUTE ON FUNCTION retencao_fase3.simular(text) TO ??', [login]);
+    if (await trx.schema.withSchema('retencao_fase3').hasTable('janela_diario')) {
+      await trx.raw('REVOKE ALL ON FUNCTION retencao_fase3.aplicar_base(text,integer,text,integer) FROM ??', [login]);
+      await concederRevisaoFinal(trx, 'public', 'retencao_fase3');
+    }
   }
 }
 
-module.exports = { provisionarRetencaoFase3, concederComplemento, revogarComplemento, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };
+module.exports = { provisionarRetencaoFase3, concederComplemento, revogarComplemento, concederRevisaoFinal, provisionarDiario, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };

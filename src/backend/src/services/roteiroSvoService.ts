@@ -413,7 +413,8 @@ export const roteiroSvoService = {
         },
         distanciaMetros: rota.distancia_estimada_metros, metodo: rota.metodo_calculo_distancia, geometria: rota.geometria_roteiro,
         origemDados: 'PLANEJAMENTO',
-        estadoLocal: rota.local_descartado_em ? 'DESCARTADO_RETENCAO' : 'DISPONIVEL',
+        estadoLocal: rota.local_descartado_em ? 'DESCARTADO_RETENCAO'
+          : etapas.some((etapa) => etapa.endereco === 'Local descartado conforme retenção') ? 'DESCARTADO_PARCIAL' : 'DISPONIVEL',
       };
     });
   },
