@@ -1,11 +1,40 @@
 import type { Request, Response } from 'express';
 import { env } from '../config/env';
-import { criarMapasService } from '../services/mapasService';
+import { unidadeModel } from '../models/unidadeModel';
+import { criarMapasService, type EnderecoMapa } from '../services/mapasService';
 import {
   buscarMapaSchema, reversoMapaSchema, rotaMapaSchema, validarConsultaMapa,
 } from '../validators/mapasSchemas';
 
-const service = criarMapasService(env.mapas);
+const service = criarMapasService({
+  ...env.mapas,
+  consultarUnidade: async (unidade, sinal): Promise<EnderecoMapa | null> => {
+    sinal.throwIfAborted();
+    try {
+      const registro = await unidadeModel.buscarLocalizacaoPorNome(unidade);
+      if (!registro || registro.latitude === null || registro.longitude === null) {
+        return null;
+      }
+
+      return {
+        fonte: 'unidade',
+        logradouro: registro.endereco,
+        numero: null,
+        bairro: null,
+        municipio: null,
+        estado: 'SE',
+        cep: null,
+        coordenadas: {
+          latitude: registro.latitude,
+          longitude: registro.longitude,
+        },
+        foraDeSergipe: false,
+      };
+    } catch {
+      return null;
+    }
+  },
+});
 
 async function responderMapa<T>(
   res: Response, consultar: (contexto: { sinal: AbortSignal; prazoMs: number }) => Promise<T>,

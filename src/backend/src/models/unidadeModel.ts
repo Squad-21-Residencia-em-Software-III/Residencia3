@@ -9,6 +9,7 @@ export interface Unidade {
   endereco?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+  versao_localizacao?: number;
 }
 
 export interface LocalizacaoUnidade {
@@ -18,6 +19,7 @@ export interface LocalizacaoUnidade {
   endereco: string | null;
   latitude: number | null;
   longitude: number | null;
+  versao_localizacao: number;
 }
 
 export interface DadosAtualizacaoLocalizacao {
@@ -26,7 +28,24 @@ export interface DadosAtualizacaoLocalizacao {
   longitude: number | null;
 }
 
-const COLUNAS_UNIDADE = ['id', 'nome', 'tipo', 'endereco', 'latitude', 'longitude'] as const;
+export interface DetalheAuditoriaLocalizacao {
+  auditoria_id: number;
+  unidade_id: number;
+  versao_anterior: number;
+  versao_nova: number;
+  estado_antes: Record<string, unknown>;
+  estado_depois: Record<string, unknown>;
+}
+
+const COLUNAS_UNIDADE = [
+  'id',
+  'nome',
+  'tipo',
+  'endereco',
+  'latitude',
+  'longitude',
+  'versao_localizacao',
+] as const;
 
 export interface GestorAssociado {
   id: number;
@@ -47,6 +66,7 @@ function normalizarLocalizacao(linha: Unidade): LocalizacaoUnidade {
     endereco: linha.endereco ?? null,
     latitude: linha.latitude != null ? Number(linha.latitude) : null,
     longitude: linha.longitude != null ? Number(linha.longitude) : null,
+    versao_localizacao: linha.versao_localizacao != null ? Number(linha.versao_localizacao) : 1,
   };
 }
 
@@ -86,16 +106,23 @@ export const unidadeModel = {
     return linha ? normalizarLocalizacao(linha) : undefined;
   },
 
+  async buscarLocalizacaoPorNome(
+    nome: NomeUnidade,
+    conexao: Knex = db
+  ): Promise<LocalizacaoUnidade | undefined> {
+    const linha = await conexao<Unidade>('unidades').select(...COLUNAS_UNIDADE).where({ nome }).first();
+    return linha ? normalizarLocalizacao(linha) : undefined;
+  },
+
   async buscarParaAtualizarLocalizacao(
     id: number,
     conexao: Knex.Transaction
   ): Promise<LocalizacaoUnidade | undefined> {
-    const consulta = conexao<Unidade>('unidades').select(...COLUNAS_UNIDADE).where({ id });
-    if (typeof consulta.forUpdate === 'function') {
-      consulta.forUpdate();
-    }
-
-    const linha = await consulta.first();
+    const linha = await conexao<Unidade>('unidades')
+      .select(...COLUNAS_UNIDADE)
+      .where({ id })
+      .forUpdate()
+      .first();
     return linha ? normalizarLocalizacao(linha) : undefined;
   },
 
@@ -115,6 +142,20 @@ export const unidadeModel = {
     if (!atualizadas) return undefined;
 
     return this.buscarLocalizacaoPorId(id, conexao);
+  },
+
+  async registrarDetalheAuditoriaLocalizacao(
+    detalhe: DetalheAuditoriaLocalizacao,
+    conexao: Knex.Transaction
+  ): Promise<void> {
+    await conexao('auditorias_localizacao_unidade').insert({
+      auditoria_id: detalhe.auditoria_id,
+      unidade_id: detalhe.unidade_id,
+      versao_anterior: detalhe.versao_anterior,
+      versao_nova: detalhe.versao_nova,
+      estado_antes: JSON.stringify(detalhe.estado_antes),
+      estado_depois: JSON.stringify(detalhe.estado_depois),
+    });
   },
 
   async estaAssociado(unidadeId: number, usuarioId: number, conexao: Knex = db): Promise<boolean> {

@@ -33,12 +33,25 @@ const longitudeSchema = z
   .nullable();
 
 export const atualizarLocalizacaoUnidadeSchema = z
-  .object({
+  .strictObject({
     endereco: enderecoSchema.optional(),
     latitude: latitudeSchema.optional(),
     longitude: longitudeSchema.optional(),
-    versao_esperada: z.number().int().nonnegative().optional(),
+    versao_esperada: z
+      .number({ error: 'O campo versao_esperada é obrigatório' })
+      .int('O campo versao_esperada deve ser um número inteiro')
+      .positive('O campo versao_esperada deve ser positivo'),
   })
+  .refine(
+    (dados) =>
+      dados.endereco !== undefined ||
+      dados.latitude !== undefined ||
+      dados.longitude !== undefined,
+    {
+      message: 'Informe ao menos um campo de localização para atualizar',
+      path: ['endereco'],
+    }
+  )
   .refine(
     (dados) => {
       const temLat = dados.latitude !== undefined;
@@ -54,7 +67,12 @@ export const atualizarLocalizacaoUnidadeSchema = z
     (dados) => {
       if (dados.latitude === undefined && dados.longitude === undefined) return true;
       if (dados.latitude === null && dados.longitude === null) return true;
-      return typeof dados.latitude === 'number' && typeof dados.longitude === 'number';
+      return (
+        typeof dados.latitude === 'number' &&
+        Number.isFinite(dados.latitude) &&
+        typeof dados.longitude === 'number' &&
+        Number.isFinite(dados.longitude)
+      );
     },
     {
       message: 'Latitude e longitude devem ser ambas numéricas ou ambas nulas',

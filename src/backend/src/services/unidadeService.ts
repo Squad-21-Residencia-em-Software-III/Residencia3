@@ -1,4 +1,6 @@
+import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { PERFIS } from '../constants/perfis';
 import { podeGerirUnidade } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -18,26 +20,27 @@ export interface LocalizacaoUnidadeComVersao extends LocalizacaoUnidade {
   versao: number;
 }
 
-function calcularVersaoLocalizacao(loc: Pick<LocalizacaoUnidade, 'endereco' | 'latitude' | 'longitude'>): number {
-  const payload = JSON.stringify({
-    endereco: loc.endereco ?? null,
-    latitude: loc.latitude ?? null,
-    longitude: loc.longitude ?? null,
-  });
-
-  let hash = 2166136261;
-  for (let i = 0; i < payload.length; i += 1) {
-    hash ^= payload.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-}
-
 function anexarVersao(loc: LocalizacaoUnidade): LocalizacaoUnidadeComVersao {
   return {
     ...loc,
-    versao: calcularVersaoLocalizacao(loc),
+    versao: loc.versao_localizacao,
   };
+}
+
+async function validarAdministradorAtivoNaTransacao(autorId: number, trx: Knex.Transaction): Promise<void> {
+  const autor = await trx('usuarios')
+    .select('id', 'perfil', 'ativo')
+    .where({ id: autorId })
+    .forUpdate()
+    .first();
+
+  if (!autor || !autor.ativo) {
+    throw new AppError('Usuário autenticado inativo ou inexistente', 401);
+  }
+
+  if (autor.perfil !== PERFIS.ADMINISTRADOR) {
+    throw new AppError('Apenas administradores podem atualizar a localização da unidade', 403);
+  }
 }
 
 export const unidadeService = {
@@ -63,19 +66,33 @@ export const unidadeService = {
     autorId: number
   ): Promise<LocalizacaoUnidadeComVersao> {
     return db.transaction(async (trx) => {
+      await validarAdministradorAtivoNaTransacao(autorId, trx);
+
       const atual = await unidadeModel.buscarParaAtualizarLocalizacao(unidadeId, trx);
       if (!atual) {
         throw new AppError('Unidade não encontrada', 404);
       }
 
-      const versaoAtual = calcularVersaoLocalizacao(atual);
-      if (dados.versao_esperada !== undefined && dados.versao_esperada !== versaoAtual) {
-        throw new AppError('Conflito de versão ao atualizar localização da unidade', 409);
+      if (dados.versao_esperada !== atual.versao_localizacao) {
+        throw new AppError(
+          'Conflito de versão ao atualizar localização da unidade',
+          409,
+          'CONFLITO_VERSAO_LOCALIZACAO'
+        );
       }
 
       const proximoEndereco = dados.endereco !== undefined ? dados.endereco : atual.endereco;
       const proximaLatitude = dados.latitude !== undefined ? dados.latitude : atual.latitude;
       const proximaLongitude = dados.longitude !== undefined ? dados.longitude : atual.longitude;
+
+      const houveMudanca =
+        proximoEndereco !== atual.endereco ||
+        proximaLatitude !== atual.latitude ||
+        proximaLongitude !== atual.longitude;
+
+      if (!houveMudanca) {
+        return anexarVersao(atual);
+      }
 
       const atualizada = await unidadeModel.atualizarLocalizacao(
         unidadeId,
@@ -88,35 +105,49 @@ export const unidadeService = {
       );
 
       if (!atualizada) {
-        throw new AppError('Não foi possível atualizar a localização da unidade', 409);
+        throw new AppError(
+          'Não foi possível atualizar a localização da unidade',
+          409,
+          'CONFLITO_VERSAO_LOCALIZACAO'
+        );
       }
 
       const antes = anexarVersao(atual);
       const depois = anexarVersao(atualizada);
 
-      const resumoAuditoria = JSON.stringify({
-        unidade_id: unidadeId,
-        nome: atual.nome,
-        tipo: atual.tipo,
-        antes: {
-          endereco: antes.endereco,
-          latitude: antes.latitude,
-          longitude: antes.longitude,
-          versao: antes.versao,
-        },
-        depois: {
-          endereco: depois.endereco,
-          latitude: depois.latitude,
-          longitude: depois.longitude,
-          versao: depois.versao,
-        },
-      });
-
-      await auditoriaModel.registrar(
+      const auditoriaId = await auditoriaModel.registrarComId(
         {
           usuario_id: autorId,
-          acao: `ATUALIZOU_LOCALIZACAO_UNIDADE unidade=${atual.nome} ${resumoAuditoria}`,
+          acao: `ATUALIZOU_LOCALIZACAO_UNIDADE unidade=${atual.nome} v${antes.versao}->v${depois.versao}`,
           modulo: MODULOS_AUDITORIA.UNIDADES,
+        },
+        trx
+      );
+
+      await unidadeModel.registrarDetalheAuditoriaLocalizacao(
+        {
+          auditoria_id: auditoriaId,
+          unidade_id: unidadeId,
+          versao_anterior: antes.versao,
+          versao_nova: depois.versao,
+          estado_antes: {
+            id: antes.id,
+            nome: antes.nome,
+            tipo: antes.tipo,
+            endereco: antes.endereco,
+            latitude: antes.latitude,
+            longitude: antes.longitude,
+            versao: antes.versao,
+          },
+          estado_depois: {
+            id: depois.id,
+            nome: depois.nome,
+            tipo: depois.tipo,
+            endereco: depois.endereco,
+            latitude: depois.latitude,
+            longitude: depois.longitude,
+            versao: depois.versao,
+          },
         },
         trx
       );
