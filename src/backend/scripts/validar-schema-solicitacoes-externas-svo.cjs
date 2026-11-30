@@ -8,7 +8,10 @@ const { DADOS, CREDENCIAIS } = require('../database/privilegiosSolicitacoesExter
 
 const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
-// A 266 cria tabela com FK para a credencial e a 274 adiciona colunas em solicitacoes_svo: revertem antes da 263
+// A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
+const SANEAMENTO_295 = '20261129100000_scrum_295_saneamento_diario.js';
+const COMPLEMENTO_295 = '20261129090000_scrum_295_complemento_retencao.js';
+const RETENCAO_295 = '20261129060000_scrum_295_retencao_fase3.js';
 const COORDENADAS_274 = '20261129010000_scrum_274_coordenadas_enderecos.js';
 const DESCARTE_RECUPERACAO = '20261128110000_descartar_envelopes_portal_svo.js';
 const ACOMPANHAMENTO_266 = '20261128100000_scrum_266_acompanhamento_e_recuperacao_svo.js';
@@ -271,6 +274,9 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: SANEAMENTO_295 });
+      await db.migrate.down({ name: COMPLEMENTO_295 });
+      await db.migrate.down({ name: RETENCAO_295 });
       await db.migrate.down({ name: COORDENADAS_274 });
       await db.migrate.down({ name: DESCARTE_RECUPERACAO });
       await db.migrate.down({ name: ACOMPANHAMENTO_266 });
