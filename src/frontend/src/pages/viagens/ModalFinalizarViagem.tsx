@@ -46,7 +46,10 @@ function FormularioFinalizarViagem({
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
   const envioEmCurso = useRef(false);
-  const foto = useFotoOdometro({ id: encerramento?.ordemReferenciaId ?? viagem.id, tipo_operacao: viagem.tipo_operacao }, 'CHEGADA', !somenteOrdem);
+  const referenciaFoto = encerramento
+    ? { id: encerramento.ordemReferenciaId, tipo_operacao: viagem.tipo_operacao }
+    : viagem;
+  const foto = useFotoOdometro(referenciaFoto, 'CHEGADA', !somenteOrdem);
 
   const kmFinalNum = Number(kmFinal);
   const kmRodados = kmFinal && Number.isInteger(kmFinalNum)
