@@ -1,41 +1,27 @@
-# Versão monotônica e auditoria JSONB de localização de unidades (SCRUM-278)
+# Versão e auditoria de localização de unidades (SCRUM-278)
 
-Migration aditiva: `20261129070000_scrum_278_versao_auditoria_localizacao_unidades.js` (preserva integralmente a migration `20261129010000_scrum_274_coordenadas_enderecos.js` já mesclada na `develop`).
+A migration `20261129070000_scrum_278_versao_auditoria_localizacao_unidades.js` adiciona a versão e o histórico estruturado. A migration corretiva `20261129080000_scrum_278_integridade_auditoria_localizacao_unidades.js` aplica as garantias de integridade às escritas posteriores e mantém o histórico existente. Os estados históricos gravados antes da corretiva não podem ser revalidados sem os valores originais de cada atualização. A SCRUM-274 fornece as colunas de localização.
 
-## Alterações de schema
+## Contrato com o PR #266
 
-1. **Coluna `unidades.versao_localizacao`:**
-   - `INTEGER NOT NULL DEFAULT 1` com constraint `chk_unidades_versao_localizacao (versao_localizacao >= 1)`.
-   - Trigger `trg_unidades_versao_localizacao` (`BEFORE UPDATE ON unidades`):
-     - Rejeita (`23514`) qualquer atribuição manual de `versao_localizacao` (o valor é gerenciado exclusivamente pelo banco).
-     - Incrementa `versao_localizacao` atomicamente em `+1` sempre que `endereco`, `latitude` ou `longitude` mudam de valor (incluindo ciclos `A -> B -> A`), e mantém inalterada em no-op.
-   - **Controle otimista de concorrência:** feito pela aplicação na transação sob `FOR UPDATE` (validando `versao_esperada` ou usando `WHERE versao_localizacao = :versao_esperada`), enquanto o banco garante o avanço monotônico atômico sem regressão ou salto.
+1. Leia `unidades.versao_localizacao` e devolva seu valor como `versao`. A criação usa a versão 1 por padrão. Em cada edição, exija `versao_esperada` e compare sob `SELECT ... FOR UPDATE` na mesma transação. Se divergir, retorne HTTP 409. Uma atualização condicional pela versão esperada oferece a mesma garantia de concorrência.
+2. Atualize apenas os campos de localização informados que mudaram efetivamente. O banco rejeita `versao_localizacao` no `SET`, mesmo quando o valor é igual ao atual, e incrementa a versão em 1 a cada alteração real de endereço, latitude ou longitude. Leia o estado persistido após a atualização. Uma operação sem mudança efetiva retorna a versão vigente e dispensa auditoria. Atualizações alheias à localização também dispensam esse detalhe.
+3. Na mesma transação, use `registrarComId` com o `usuario_id` do administrador ativo validado pelo serviço, o módulo `UNIDADES` e a ação `ATUALIZOU_LOCALIZACAO_UNIDADE unidade=<nome anterior> v<versão anterior>->v<versão nova>`. O banco define `auditorias.data_hora`.
+4. Use `registrarDetalheAuditoriaLocalizacao` na mesma transação, com o ID retornado pelo pai, `unidade_id`, `versao_anterior`, `versao_nova` e os dois estados JSONB. Cada estado deve conter exatamente `id`, `nome`, `tipo`, `endereco`, `latitude`, `longitude` e `versao`. Campos ausentes são inválidos. Endereço nulo e o par nulo de coordenadas são válidos. Coordenadas presentes devem ser números correspondentes aos valores `double precision` persistidos. O banco define `criado_em`.
+5. Grave o detalhe enquanto a nova versão ainda for a vigente, antes de outra edição da mesma unidade na transação. No commit, o banco compara cada detalhe com seu próprio `OLD` e `NEW`, inclusive em ciclos A → B → A. A restrição de unicidade garante um detalhe por versão e a verificação diferida reverte toda a transação se faltar uma auditoria válida.
 
-2. **Tabela imutável `auditorias_localizacao_unidade`:**
-   - Armazena o detalhe estruturado completo (`estado_antes` e `estado_depois` em `JSONB`, ambos objetos) associado 1:1 ao registro curto em `auditorias.acao` (sem truncamento em 255 caracteres).
-   - Colunas:
-     - `id SERIAL PRIMARY KEY`
-     - `auditoria_id INTEGER NOT NULL UNIQUE REFERENCES auditorias(id) ON DELETE RESTRICT`
-     - `unidade_id INTEGER NOT NULL REFERENCES unidades(id) ON DELETE RESTRICT`
-     - `versao_anterior INTEGER NOT NULL CHECK (versao_anterior >= 1)`
-     - `versao_nova INTEGER NOT NULL CHECK (versao_nova = versao_anterior + 1)`
-     - `estado_antes JSONB NOT NULL CHECK (jsonb_typeof(estado_antes) = 'object')`
-     - `estado_depois JSONB NOT NULL CHECK (jsonb_typeof(estado_depois) = 'object')`
-     - `criado_em TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()`
-   - Unicidade `uq_auditorias_loc_unidade_versao (unidade_id, versao_nova)` e índice de consulta `idx_auditorias_loc_unidade_consulta (unidade_id, criado_em DESC, id DESC)`.
-   - **Coerência de versão e data (`trg_preparar_auditoria_localizacao_unidade` — `BEFORE INSERT`):** trava a unidade (`FOR UPDATE`), exige `versao_nova = unidades.versao_localizacao` e `versao_anterior = unidades.versao_localizacao - 1` (`23514`), e sobrescreve `criado_em := clock_timestamp()` pelo relógio do servidor.
-   - **Obrigatoriedade 1:1 (`trg_exigir_auditoria_localizacao_unidade` — `CONSTRAINT TRIGGER ... DEFERRABLE INITIALLY DEFERRED`):** ao final da transação de qualquer `UPDATE` em `unidades` que altere `endereco`, `latitude` ou `longitude`, exige a existência do registro correspondente em `auditorias_localizacao_unidade` para `(unidade_id, versao_nova = NEW.versao_localizacao)` (`23514`).
-   - **Imutabilidade (`trg_proteger_auditoria_localizacao_unidade` — `BEFORE UPDATE OR DELETE OR TRUNCATE ... FOR EACH STATEMENT`):** impede qualquer edição, exclusão ou truncamento (inclusive via `TRUNCATE ... CASCADE`) da tabela de auditoria (`23514`).
+O fluxo e o payload do #266 no SHA `42f9616` já atendem a esse contrato.
 
-## Privilégios mínimos e segurança
+## Integridade e privilégios
 
-- A migration e o script `db:provisionar-app-user` revogam `UPDATE, DELETE, TRUNCATE` em `auditorias_localizacao_unidade` de `PUBLIC` e de `POSTGRES_APP_USER`, concedendo à role da aplicação apenas `SELECT, INSERT` (e `USAGE, SELECT` na sequence).
-- O rollback (`down`) é bloqueado caso existam registros em `auditorias_localizacao_unidade` ou qualquer unidade com `versao_localizacao > 1` (estratégia roll-forward).
-- A migration respeita `current_schema()`, permitindo execução e validação em schemas isolados sem colisão com `public`.
+- O pai de cada alteração deve ter sido criado na mesma transação e corresponder à operação, unidade e versões. Pais de alteração de localização exigem detalhe no mesmo commit.
+- Os metadados dos pais vinculados, inclusive os de registros históricos, ficam protegidos contra alterações. A chave estrangeira impede a exclusão desses pais e a trigger do detalhe bloqueia `UPDATE`, `DELETE` e `TRUNCATE`, inclusive truncamento em cascata. Os demais registros de `auditorias` seguem as regras existentes.
+- A role provisionada da aplicação tem `SELECT` e `INSERT` na tabela de detalhes e acesso à sequência. O reprovisionamento mantém a revogação de `UPDATE`, `DELETE` e `TRUNCATE`. As triggers preservam as proteções mesmo quando a role pode editar outros registros de `auditorias`.
+- As migrations funcionam em schemas isolados. O rollback das migrations de localização é permitido sem histórico ou versões superiores a 1. Com histórico ou versões superiores a 1, aplique uma nova migration para avançar.
 
 ## Validação em PostgreSQL descartável
 
-Execute em PostgreSQL descartável local (`POSTGRES_HOST=127.0.0.1`):
+Após migrar e reprovisionar a role de teste no PostgreSQL descartável, defina `POSTGRES_HOST=127.0.0.1` e as credenciais locais e execute:
 
 ```bash
 npm --prefix src/backend run db:validar-localizacao-unidades
