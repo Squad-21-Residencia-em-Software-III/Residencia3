@@ -14,6 +14,7 @@ export interface CheckpointGpsRow {
   solicitacao_id: number | null;
   parada_id: number | null;
   versao_roteiro: number | null;
+  versao_roteiro_svo: number | null;
   etapa: EtapaGps;
   origem: OrigemCheckpointGps;
   latitude: number | null;
@@ -33,13 +34,18 @@ export interface CheckpointGpsRow {
 
 const COLUNAS_CHECKPOINT = [
   'id', 'operacao', 'viagem_frota_id', 'deslocamento_svo_id', 'ordem_svo_id',
-  'solicitacao_id', 'parada_id', 'versao_roteiro', 'etapa', 'origem', 'latitude', 'longitude',
+  'solicitacao_id', 'parada_id', 'versao_roteiro', 'versao_roteiro_svo', 'etapa', 'origem', 'latitude', 'longitude',
   'precisao_metros', 'baixa_precisao', 'motivo', 'autorizacao_excecao_id',
   'revisao_pendente', 'revisado_em', 'revisado_por', 'justificativa_revisao',
   'autor_id', 'capturado_em', 'recebido_em',
 ] as const;
 
 export const checkpointGpsModel = {
+  async inserir(dados: Omit<CheckpointGpsRow, 'id' | 'solicitacao_id' | 'recebido_em' |
+    'revisado_em' | 'revisado_por' | 'justificativa_revisao' | 'baixa_precisao'>, trx: Knex.Transaction): Promise<number> {
+    const [linha] = await trx<CheckpointGpsRow>('checkpoints_gps').insert(dados).returning('id');
+    return linha!.id;
+  },
   async listarPorViagemFrota(
     viagemFrotaId: number,
     conexao: Knex = db

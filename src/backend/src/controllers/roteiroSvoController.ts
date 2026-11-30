@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { roteiroSvoService } from '../services/roteiroSvoService';
 import { viagemService } from '../services/viagemService';
 import {
@@ -41,7 +41,8 @@ export const roteiroSvoController = {
     ));
   },
   async finalizar(req: Request, res: Response) {
-    const { km_final, evidencia_id } = finalizarViagemSchema.omit({ tipo_operacao: true }).parse(req.body);
-    res.json(await viagemService.finalizarDeslocamentoSvo(id.parse(req.params.id), km_final, usuarioAutenticado(req), evidencia_id));
+    const { km_final, evidencia_id, marco_gps } = finalizarViagemSchema.omit({ tipo_operacao: true }).parse(req.body);
+    res.json(await viagemService.finalizarDeslocamentoSvo(id.parse(req.params.id), km_final,
+      { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }, evidencia_id, marco_gps));
   },
 };

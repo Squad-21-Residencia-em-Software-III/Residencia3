@@ -24,6 +24,7 @@ import { usarBancoComExclusividade } from './exclusividadeNoBanco';
 const habilitado = process.env.EVIDENCIAS_ODOMETRO_POSTGRES_TESTS === '1';
 const nonce = () => randomBytes(4).toString('hex');
 let JPEG: Buffer;
+const recursosOriginais = env.recursosOperacionais;
 const driverOriginal = env.evidenciasStorage;
 const limiteOriginal = env.evidenciasPostgresLimiteBytes;
 
@@ -40,7 +41,7 @@ async function usuario(perfil: Perfil) {
     await db('gestores_unidades').insert({ unidade_id: unidade.id, usuario_id: u.id });
   }
   const agora = Math.floor(Date.now() / 1000);
-  const token = jwt.sign({ typ: 'access', perfil, sv: u.versao_sessao, sessao_exp: agora + 3600 }, env.jwtSecret, {
+  const token = jwt.sign({ typ: 'access', sid: randomUUID(), perfil, sv: u.versao_sessao, sessao_exp: agora + 3600 }, env.jwtSecret, {
     algorithm: 'HS256', issuer: 'fsph-frotas-api', audience: 'fsph-frotas-web', subject: String(u.id), expiresIn: 1800,
   });
   return { ...u, token: `Bearer ${token}` };
@@ -107,6 +108,7 @@ describe.skipIf(!habilitado)('SCRUM-208/209 com PostgreSQL isolado e HTTP autent
 
   afterEach(() => {
     vi.restoreAllMocks();
+    env.recursosOperacionais = recursosOriginais;
     configNotificacoes.ativas = false;
     env.fotosOdometroObrigatorias = false;
     env.excecoesOdometroAtivas = false;
@@ -118,6 +120,223 @@ describe.skipIf(!habilitado)('SCRUM-208/209 com PostgreSQL isolado e HTTP autent
     definirArmazenamentoEvidencias(undefined);
     env.evidenciasStorage = driverOriginal;
     await db.destroy();
+  });
+
+  it('SCRUM-288 confirma GPS, foto e estado juntos e devolve o mesmo recibo sob concorrência', async () => {
+    env.recursosOperacionais = { ...recursosOriginais, flags: { ...recursosOriginais.flags, gpsObrigatorio: true } };
+    env.fotosOdometroObrigatorias = true;
+    const { condutor, viagem } = await viagemAdministrativa();
+    const campos = { tipo_operacao: 'ADMINISTRATIVA', viagem_id: viagem.id, fase: 'SAIDA' };
+    const foto = await enviar(condutor.token, campos);
+    expect(foto.status, JSON.stringify(foto.body)).toBe(201);
+    const base = { km_inicial: 1010, evidencia_id: foto.body.id };
+    const iniciar = (corpo: object) => transicao(condutor.token, 'iniciar', viagem.id, { ...base, ...corpo });
+    expect((await iniciar({})).body.codigo).toBe('GPS_OBRIGATORIO');
+    const evidencia = { origem: 'GPS', gps: { latitude: -10, longitude: -37, precisaoMetros: 155, capturadoEm: new Date().toISOString() } };
+    const marco_gps = { chave: randomUUID(), versao: null, evidencia };
+    const futura = { ...evidencia, gps: { ...evidencia.gps, capturadoEm: new Date(Date.now() + 60_000).toISOString() } };
+    expect((await iniciar({ marco_gps: { ...marco_gps, evidencia: futura } })).body.codigo).toBe('GPS_HORARIO_INVALIDO');
+    configNotificacoes.ativas = true;
+    const falha = vi.spyOn(publicacao, 'publicarNotificacao').mockRejectedValueOnce(new AppError('Falha sintética após checkpoint', 503));
+    expect((await iniciar({ marco_gps })).status).toBe(503);
+    falha.mockRestore();
+    configNotificacoes.ativas = false;
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: viagem.id })).toHaveLength(0);
+    expect((await db('viagens_frota').where({ id: viagem.id }).first('status')).status).toBe('AGENDADA');
+    expect((await db('evidencias_odometro').where({ id: foto.body.id }).first('status')).status).toBe('STAGING');
+    const respostas = await Promise.all([iniciar({ marco_gps }), iniciar({ marco_gps })]);
+    expect(respostas.map(r => r.status), JSON.stringify(respostas.map(r => r.body))).toEqual([200, 200]);
+    expect(respostas[0]!.body.marcoGps).toEqual(respostas[1]!.body.marcoGps);
+    expect((await iniciar({ marco_gps, km_inicial: 1020 })).body.codigo).toBe('GPS_REENVIO_CONFLITO');
+    const [ponto] = await db('checkpoints_gps').where({ viagem_frota_id: viagem.id });
+    expect(ponto).toMatchObject({ id: respostas[0]!.body.marcoGps.checkpointId, autor_id: condutor.id, baixa_precisao: true });
+    expect(ponto.capturado_em.toISOString()).toBe(evidencia.gps.capturadoEm);
+    expect(ponto.recebido_em.getTime()).toBeGreaterThan(ponto.capturado_em.getTime());
+    env.recursosOperacionais = recursosOriginais;
+    env.fotosOdometroObrigatorias = false;
+    expect((await transicao(condutor.token, 'finalizar', viagem.id, { km_final: 1020 })).body.codigo).toBe('GPS_OBRIGATORIO');
+    const gestor = await usuario('ADMINISTRADOR');
+    const final = await transicao(gestor.token, 'finalizar', viagem.id, { km_final: 1020,
+      marco_gps: { chave: randomUUID(), versao: null, evidencia: { origem: 'REGISTRO_ADMINISTRATIVO', motivo: 'Registro sintético' } },
+    });
+    expect(final.status, JSON.stringify(final.body)).toBe(200);
+    expect(await db('checkpoints_gps').where({ id: final.body.marcoGps.checkpointId }).first())
+      .toMatchObject({ origem: 'REGISTRO_ADMINISTRATIVO', autor_id: gestor.id, latitude: null, longitude: null });
+  });
+
+  it('SCRUM-288 solicita dispensa GPS, restringe gestão e mantém a exigência de foto', async () => {
+    env.recursosOperacionais = { ...recursosOriginais, flags: { ...recursosOriginais.flags, gpsObrigatorio: true } };
+    env.fotosOdometroObrigatorias = true;
+    const { condutor, viagem } = await viagemAdministrativa();
+    const gestor = await usuario('ADMINISTRADOR');
+    const outro = await usuario('GESTOR_FROTA');
+    const excecoes = '/api/viagens/gps/dispensas';
+    const marco = { operacao: 'ADMINISTRATIVA', viagemId: viagem.id, etapa: 'SAIDA', versao: null };
+    const pedido = await request(app).post(excecoes).set('Authorization', condutor.token).send({ marco, motivo: 'Sem GPS' });
+    expect(pedido.status, JSON.stringify(pedido.body)).toBe(201);
+    const decidir = (token: string, corpo: object) => request(app).patch(excecoes + '/' + pedido.body.id).set('Authorization', token).send(corpo);
+    const decisao = { decisao: 'APROVADA', justificativa: 'Conferido pela gestão', expiraEm: new Date(Date.now() + 3600000).toISOString() };
+    expect((await decidir(outro.token, decisao)).status).toBe(403);
+    const aprovada = await decidir(gestor.token, decisao);
+    expect(aprovada.status, JSON.stringify(aprovada.body)).toBe(200);
+    const consulta = await request(app).post(excecoes + '/consultar').set('Authorization', condutor.token).send({ marco });
+    expect(consulta.body).toEqual([expect.objectContaining({ status: 'APROVADA', autorizacao_id: aprovada.body.autorizacao_id })]);
+    const marco_gps = { chave: randomUUID(), versao: null, evidencia: { origem: 'DISPENSA', autorizacaoId: aprovada.body.autorizacao_id } };
+    const semFoto = await transicao(condutor.token, 'iniciar', viagem.id, { km_inicial: 1010, marco_gps });
+    expect(semFoto.body.codigo).toBe('EVIDENCIA_OBRIGATORIA');
+    expect((await db('excecoes_gps_autorizacoes').where({ id: aprovada.body.autorizacao_id }).first()).consumida_em).toBeNull();
+    const foto = await enviar(condutor.token, { tipo_operacao: 'ADMINISTRATIVA', viagem_id: viagem.id, fase: 'SAIDA' });
+    const autorizada = await transicao(condutor.token, 'iniciar', viagem.id, { km_inicial: 1010, evidencia_id: foto.body.id, marco_gps });
+    expect(autorizada.status, JSON.stringify(autorizada.body)).toBe(200);
+    expect(await db('checkpoints_gps').where({ id: autorizada.body.marcoGps.checkpointId }).first())
+      .toMatchObject({ origem: 'DISPENSA', autorizacao_excecao_id: aprovada.body.autorizacao_id, latitude: null });
+    expect((await db('excecoes_gps_autorizacoes').where({ id: aprovada.body.autorizacao_id }).first()).consumida_em).toBeInstanceOf(Date);
+  });
+
+  it('SCRUM-288 aprova e utiliza separadamente as duas evidências de uma dispensa AMBAS', async () => {
+    env.recursosOperacionais = { ...recursosOriginais, flags: { ...recursosOriginais.flags, gpsObrigatorio: true } };
+    env.fotosOdometroObrigatorias = true;
+    env.excecoesOdometroAtivas = true;
+    const { condutor, viagem } = await viagemAdministrativa();
+    const gestor = await usuario('ADMINISTRADOR');
+    const foto = await excecaoOdometroService.solicitar({
+      tipo_operacao: 'ADMINISTRATIVA', viagem_id: viagem.id, fase: 'SAIDA', motivo: 'Câmera indisponível',
+    }, condutor);
+    await excecaoOdometroService.decidir(foto.id, 'ADMINISTRATIVA', 'APROVADA', 'Foto dispensada pela gestão', gestor);
+    const iniciar = (dados: object) => transicao(condutor.token, 'iniciar', viagem.id, { km_inicial: 1010, ...dados });
+    expect((await iniciar({})).body.codigo).toBe('GPS_OBRIGATORIO');
+    expect((await db('excecoes_odometro').where({ id: foto.id }).first()).encerrada_em).toBeNull();
+
+    const url = '/api/viagens/gps/dispensas';
+    const pedido = await request(app).post(url).set('Authorization', condutor.token).send({
+      marco: { operacao: 'ADMINISTRATIVA', viagemId: viagem.id, etapa: 'SAIDA', versao: null },
+      motivo: 'GPS também indisponível', excecaoFotoId: foto.id,
+    });
+    expect(pedido.status, JSON.stringify(pedido.body)).toBe(201);
+    const aprovada = await request(app).patch(url + '/' + pedido.body.id).set('Authorization', gestor.token)
+      .send({ decisao: 'APROVADA', justificativa: 'Dispensas conferidas', expiraEm: new Date(Date.now() + 3600000).toISOString() });
+    expect(aprovada.status, JSON.stringify(aprovada.body)).toBe(200);
+    const autorizacaoId = aprovada.body.autorizacao_id;
+    const confirmacao = await iniciar({ marco_gps: { chave: randomUUID(), versao: null, evidencia: { origem: 'DISPENSA', autorizacaoId } } });
+    expect(confirmacao.status, JSON.stringify(confirmacao.body)).toBe(200);
+    expect(await db('excecoes_gps_autorizacoes').where({ id: autorizacaoId }).first())
+      .toMatchObject({ evidencia: 'AMBAS', consumida_em: expect.any(Date) });
+    expect(await db('excecoes_odometro').where({ id: foto.id }).first())
+      .toMatchObject({ evidencia_id: expect.any(Number), encerrada_em: expect.any(Date) });
+    expect((await request(app).patch(url + '/' + pedido.body.id + '/revogar').set('Authorization', gestor.token)
+      .send({ justificativa: 'Já consumida' })).status).toBe(409);
+  });
+
+  it('SCRUM-288 registra a parada da versão publicada e ignora reenvio idêntico', async () => {
+    const { condutor, viagem } = await viagemAdministrativa();
+    const gestor = await usuario('ADMINISTRADOR');
+    const parada = await db.transaction(async trx => {
+      const [registro] = await trx('solicitacoes_viagem_paradas').insert({
+        solicitacao_id: viagem.solicitacao_id, ordem: 1, endereco: 'Parada sintética',
+      }).returning('id');
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: viagem.solicitacao_id, versao: 1, autor_id: gestor.id, justificativa: 'Roteiro sintético',
+        origem: 'Sede', destino: 'Hospital',
+      });
+      return registro;
+    });
+    expect((await transicao(condutor.token, 'iniciar', viagem.id, { km_inicial: 1010 })).status).toBe(200);
+    const marco_gps = { chave: randomUUID(), versao: 1, evidencia: {
+      origem: 'GPS', gps: { latitude: -10, longitude: -37, precisaoMetros: 5, capturadoEm: new Date().toISOString() },
+    } };
+    const url = '/api/viagens/administrativas/' + viagem.id + '/paradas/' + parada.id + '/checkpoint';
+    const registrar = (dados: object) => request(app).post(url).set('Authorization', condutor.token).send(dados);
+    const antiga = await registrar({ marco_gps: { ...marco_gps, versao: 2 } });
+    expect(antiga.status).toBe(409);
+    const confirmada = await registrar({ marco_gps });
+    expect(confirmada.status, JSON.stringify(confirmada.body)).toBe(200);
+    expect((await registrar({ marco_gps })).body).toEqual(confirmada.body);
+    expect(await db('checkpoints_gps').where({ id: confirmada.body.checkpointId }).first())
+      .toMatchObject({ etapa: 'PARADA', parada_id: parada.id, versao_roteiro: 1 });
+  });
+
+  it.runIf(!process.env.POSTGRES_APP_USER || process.env.DB_ROLE === 'migration')(
+    'SCRUM-288 mantém emergência indisponível até autorização e permite revisão independente',
+    async () => {
+      const { condutor, viagem } = await viagemAdministrativa();
+      const gestor = await usuario('ADMINISTRADOR');
+      const gestorAlheio = await usuario('GESTOR_FROTA');
+      const url = '/api/viagens/gps/emergencias';
+      env.recursosOperacionais = { ...recursosOriginais, flags: { ...recursosOriginais.flags, gpsObrigatorio: true } };
+      const marco_gps = { chave: randomUUID(), versao: null, evidencia: { origem: 'EMERGENCIA', motivo: 'GPS sem sinal no cenário sintético' } };
+      const iniciar = () => transicao(condutor.token, 'iniciar', viagem.id, { km_inicial: 1010, marco_gps });
+      expect((await iniciar()).body.codigo).toBe('GPS_EMERGENCIA_INDISPONIVEL');
+      env.recursosOperacionais = { ...env.recursosOperacionais, flags: { ...env.recursosOperacionais.flags, emergenciaGps: true } };
+      expect((await iniciar()).body.codigo).toBe('GPS_EMERGENCIA_INDISPONIVEL');
+      try {
+        await db('politica_emergencia_gps').where({ id: true }).update({ autorizada: true });
+        const resposta = await iniciar();
+        expect(resposta.status, JSON.stringify(resposta.body)).toBe(200);
+        const id = resposta.body.marcoGps.checkpointId;
+        expect(await db('checkpoints_gps').where({ id }).first())
+          .toMatchObject({ origem: 'EMERGENCIA', revisao_pendente: true, latitude: null, longitude: null });
+        env.recursosOperacionais = recursosOriginais;
+        const lista = await request(app).get(url).set('Authorization', gestor.token);
+        expect(lista.body).toEqual(expect.arrayContaining([expect.objectContaining({ id })]));
+        const decidir = (token: string) => request(app).patch(url + '/' + id).set('Authorization', token)
+          .send({ decisao: 'RECUSADA', justificativa: 'Revisão do cenário sintético' });
+        expect((await decidir(gestorAlheio.token)).status).toBe(403);
+        const revisada = await decidir(gestor.token);
+        expect(revisada.body).toMatchObject({ id, decisao_revisao: 'RECUSADA', revisado_por: gestor.id });
+        expect((await decidir(gestor.token)).status).toBe(409);
+      } finally {
+        await db('politica_emergencia_gps').where({ id: true }).update({ autorizada: false });
+      }
+    },
+  );
+
+  it('SCRUM-288 vincula a dispensa de saída SVO sem roteiro na primeira transição física', async () => {
+    env.recursosOperacionais = { ...recursosOriginais, flags: { ...recursosOriginais.flags, gpsObrigatorio: true, mapasSvo: false } };
+    const r = await recursos('SVO');
+    const gestor = await usuario('GESTOR_SVO');
+    const ordem = await ordemSvo(r, gestor.id);
+    const url = '/api/viagens/gps/dispensas';
+    const marco = { operacao: 'SVO', ordemSaidaId: ordem.id, etapa: 'SAIDA', versao: null };
+    const pedido = await request(app).post(url).set('Authorization', r.condutor.token).send({ marco, motivo: 'GPS indisponível' });
+    expect(pedido.status, JSON.stringify(pedido.body)).toBe(201);
+    const aprovada = await request(app).patch(url + '/' + pedido.body.id).set('Authorization', gestor.token)
+      .send({ decisao: 'APROVADA', justificativa: 'Saída conferida', expiraEm: new Date(Date.now() + 3600000).toISOString() });
+    expect(aprovada.status, JSON.stringify(aprovada.body)).toBe(200);
+    expect(aprovada.body.autorizacao_id).toBeNull();
+    expect(await db('deslocamentos_svo_ordens').where({ ordem_svo_id: ordem.id }).first()).toBeUndefined();
+    const resultado = await transicao(r.condutor.token, 'iniciar', ordem.id, {
+      tipo_operacao: 'SVO', km_inicial: 1010,
+      marco_gps: { chave: randomUUID(), versao: null, evidencia: { origem: 'DISPENSA', pedidoId: pedido.body.id } },
+    });
+    expect(resultado.status, JSON.stringify(resultado.body)).toBe(200);
+    const checkpoint = await db('checkpoints_gps').where({ id: resultado.body.marcoGps.checkpointId }).first();
+    const autorizado = await db('excecoes_gps_autorizacoes').where({ id: checkpoint.autorizacao_excecao_id }).first();
+    expect(checkpoint).toMatchObject({ origem: 'DISPENSA', operacao: 'SVO', etapa: 'SAIDA', ordem_svo_id: null });
+    expect(autorizado).toMatchObject({ deslocamento_svo_id: checkpoint.deslocamento_svo_id, consumida_em: expect.any(Date) });
+    const caminhoViagens = '/api/viagens';
+    const deslocamentoId = checkpoint.deslocamento_svo_id;
+    const gps = () => ({ marco_gps: { chave: randomUUID(), versao: null, deslocamentoId, evidencia: {
+      origem: 'GPS', gps: { latitude: -10, longitude: -37, precisaoMetros: 50, capturadoEm: new Date().toISOString() },
+    } } });
+    const politica = () => request(app).get(caminhoViagens + '/gps/politica/SVO/' + ordem.id)
+      .set('Authorization', r.condutor.token);
+    expect((await politica()).body).toMatchObject({ deslocamentoId, gpsObrigatorio: true, saidaFisicaRegistrada: true });
+    env.fotosOdometroObrigatorias = true;
+    const chegada = await request(app).patch(caminhoViagens + '/ordens-svo/' + ordem.id + '/chegar-local')
+      .set('Authorization', r.condutor.token).send(gps());
+    expect(chegada.status, JSON.stringify(chegada.body)).toBe(200);
+    const entrega = await transicao(r.condutor.token, 'finalizar', ordem.id, { tipo_operacao: 'SVO', km_final: 1020, ...gps() });
+    expect(entrega.status, JSON.stringify(entrega.body)).toBe(200);
+    expect((await politica()).body.ordemReferenciaFinal).toBe(ordem.id);
+    expect((await db('veiculos').where({ id: r.veiculo.id }).first()).status).toBe('EM_USO');
+    const finalizar = (campos: object) => request(app).patch(caminhoViagens + '/deslocamentos-svo/' + deslocamentoId + '/finalizar')
+      .set('Authorization', r.condutor.token).send({ km_final: 1030, ...gps(), ...campos });
+    expect((await finalizar({})).body.codigo).toBe('EVIDENCIA_OBRIGATORIA');
+    const foto = await enviar(r.condutor.token, { tipo_operacao: 'SVO', viagem_id: ordem.id, fase: 'CHEGADA' });
+    expect(foto.status, JSON.stringify(foto.body)).toBe(201);
+    const fim = await finalizar({ evidencia_id: foto.body.id });
+    expect(fim.status, JSON.stringify(fim.body)).toBe(200);
+    expect((await db('veiculos').where({ id: r.veiculo.id }).first()).status).toBe('DISPONIVEL');
   });
 
   it('viagem administrativa: envia, reaproveita no reenvio, confirma na transição e inicia a guarda de 12 meses', async () => {

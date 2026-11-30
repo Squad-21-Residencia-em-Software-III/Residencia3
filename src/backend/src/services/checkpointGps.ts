@@ -2,19 +2,36 @@ import { z } from 'zod';
 import { AppError } from '../errors/AppError';
 import { coordenadasSchema } from '../validators/mapasSchemas';
 
+export const JANELA_CHECKPOINT_MS = 24 * 60 * 60 * 1000;
+
+export const LIMITE_PRECISAO_CHECKPOINT_METROS = 150;
+
 const gps = coordenadasSchema.extend({
-  precisaoMetros: z.number().nonnegative(),
+  precisaoMetros: z.number().finite().nonnegative(),
   capturadoEm: z.iso.datetime({ offset: true }),
 }).strict();
 const motivo = z.string().trim().min(1).max(500);
-const entrada = z.discriminatedUnion('origem', [
+export const evidenciaCheckpointGpsSchema = z.discriminatedUnion('origem', [
   z.strictObject({ origem: z.literal('GPS'), gps }),
-  z.strictObject({ origem: z.literal('DISPENSA'), autorizacaoId: z.number().int().positive() }),
+  z.strictObject({
+    origem: z.literal('DISPENSA'),
+    autorizacaoId: z.number().int().positive().max(2_147_483_647).optional(),
+    pedidoId: z.number().int().positive().max(2_147_483_647).optional(),
+  }).refine(dados => (dados.autorizacaoId === undefined) !== (dados.pedidoId === undefined)),
   z.strictObject({ origem: z.literal('REGISTRO_ADMINISTRATIVO'), motivo }),
   z.strictObject({ origem: z.literal('EMERGENCIA'), motivo }),
 ]);
 
-type Marco =
+export const marcoGpsSchema = z.strictObject({
+  chave: z.uuid().transform(chave => chave.toLowerCase()),
+  evidencia: evidenciaCheckpointGpsSchema.nullish(),
+  deslocamentoId: z.number().int().positive().max(2_147_483_647).optional(),
+  versao: z.number().int().positive().max(2_147_483_647).nullable(),
+});
+
+export type EntradaMarcoGps = z.infer<typeof marcoGpsSchema>;
+
+export type Marco =
   | { operacao: 'ADMINISTRATIVA'; viagemId: number; etapa: 'SAIDA' | 'FINAL' }
   | { operacao: 'ADMINISTRATIVA'; viagemId: number; etapa: 'PARADA'; paradaId: number; versao: number }
   | { operacao: 'SVO'; deslocamentoId: number; etapa: 'SAIDA' | 'FINAL' }
@@ -28,14 +45,15 @@ type Autorizacao = {
   motivo: string;
 };
 
-interface ContextoCheckpoint {
+export interface ContextoCheckpoint {
   marco: Marco;
   // Identidade e permissões resolvidas no servidor sob a transação operacional.
-  ator: { tipo: 'MOTORISTA'; id: number } | { tipo: 'ADMINISTRATIVO'; id: number };
+  ator: { tipo: 'MOTORISTA'; id: number; motoristaId: number } | { tipo: 'ADMINISTRATIVO'; id: number };
   motoristaAtribuidoId: number;
   gpsObrigatorio: boolean;
   emergenciaHabilitada: boolean;
   recebidoEm: Date;
+  capturasDesde?: Date;
   // Autorização aprovada, vigente e disponível para consumo nesta transação.
   autorizacao?: Autorizacao;
 }
@@ -54,15 +72,15 @@ function mesmoMarco(a: Marco, b: Marco): boolean {
 
 export function prepararCheckpointGps(evidencia: unknown, contexto: ContextoCheckpoint) {
   const { ator, marco, recebidoEm } = contexto;
-  if (ator.tipo === 'MOTORISTA' && ator.id !== contexto.motoristaAtribuidoId) {
+  if (ator.tipo === 'MOTORISTA' && ator.motoristaId !== contexto.motoristaAtribuidoId) {
     throw new AppError('Motorista sem vínculo com o marco operacional.', 403, 'GPS_ATOR_INDEVIDO');
   }
-  if (evidencia === undefined) {
+  if (evidencia == null) {
     if (!contexto.gpsObrigatorio) return null;
     throw new AppError('O marco exige GPS ou uma exceção válida.', 422, 'GPS_OBRIGATORIO');
   }
 
-  const dados = entrada.parse(evidencia);
+  const dados = evidenciaCheckpointGpsSchema.parse(evidencia);
   const base = { marco, autorId: ator.id, recebidoEm };
   if (ator.tipo === 'ADMINISTRATIVO') {
     if (dados.origem !== 'REGISTRO_ADMINISTRATIVO') {
@@ -71,15 +89,22 @@ export function prepararCheckpointGps(evidencia: unknown, contexto: ContextoChec
     return { ...base, ...dados };
   }
   switch (dados.origem) {
-    case 'GPS':
-      return { ...base, ...dados, baixaPrecisao: dados.gps.precisaoMetros > 150 };
+    case 'GPS': {
+      const captura = Date.parse(dados.gps.capturadoEm);
+      const recebimento = recebidoEm.getTime();
+      const limite = Math.max(recebimento - JANELA_CHECKPOINT_MS, contexto.capturasDesde?.getTime() ?? -Infinity);
+      if (!Number.isFinite(captura) || captura < limite || captura > recebimento) {
+        throw new AppError('Horário da captura incompatível com o marco operacional.', 422, 'GPS_HORARIO_INVALIDO');
+      }
+      return { ...base, ...dados, baixaPrecisao: dados.gps.precisaoMetros > LIMITE_PRECISAO_CHECKPOINT_METROS };
+    }
     case 'DISPENSA': {
       const autorizacao = contexto.autorizacao;
-      if (!autorizacao || autorizacao.id !== dados.autorizacaoId || autorizacao.motoristaId !== ator.id ||
+      if (dados.autorizacaoId === undefined || !autorizacao || autorizacao.id !== dados.autorizacaoId || autorizacao.motoristaId !== ator.motoristaId ||
           autorizacao.evidencia === 'FOTO' || !mesmoMarco(autorizacao.marco, marco)) {
         throw new AppError('Dispensa de GPS inválida para o marco.', 422, 'GPS_DISPENSA_INVALIDA');
       }
-      return { ...base, ...dados, motivo: autorizacao.motivo };
+      return { ...base, origem: dados.origem, autorizacaoId: dados.autorizacaoId, motivo: autorizacao.motivo };
     }
     case 'EMERGENCIA':
       if (contexto.gpsObrigatorio && contexto.emergenciaHabilitada) {

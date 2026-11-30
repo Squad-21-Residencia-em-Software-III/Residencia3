@@ -186,12 +186,12 @@ export const authService = {
     return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx));
   },
 
-  async sessaoDeCaptura(token: string) {
+  async sessaoDeCaptura(token: string, trx?: Knex.Transaction) {
     const payload = verificar(token, 'access');
     if (!payload.sid || payload.sessao_exp <= agoraEmSegundos()) {
       throw new AppError(TOKEN_INVALIDO, 401);
     }
-    const usuario = await usuarioDaSessao(payload);
+    const usuario = await usuarioDaSessao(payload, trx);
     return { usuario: semDadosSensiveis(usuario), id: payload.sid, versao: payload.sv, expiraEm: payload.sessao_exp * 1000 };
   },
 
