@@ -75,6 +75,9 @@ exports.up = async (knex) => {
     CREATE FUNCTION exigir_auditoria_localizacao_unidade()
     RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
     BEGIN
+      IF ROW(NEW.endereco, NEW.latitude, NEW.longitude) IS NOT DISTINCT FROM ROW(OLD.endereco, OLD.latitude, OLD.longitude) THEN
+        RETURN NULL;
+      END IF;
       IF NOT EXISTS (
         SELECT 1
           FROM auditorias_localizacao_unidade
@@ -90,7 +93,6 @@ exports.up = async (knex) => {
       AFTER UPDATE ON unidades
       DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW
-      WHEN (ROW(NEW.endereco, NEW.latitude, NEW.longitude) IS DISTINCT FROM ROW(OLD.endereco, OLD.latitude, OLD.longitude))
       EXECUTE FUNCTION exigir_auditoria_localizacao_unidade();
 
     REVOKE ALL ON FUNCTION
