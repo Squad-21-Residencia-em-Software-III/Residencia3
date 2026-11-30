@@ -134,6 +134,9 @@ jobs:
       - name: Compilar backend
         run: npm run build
 
+      - name: Validar cobertura do diário de retenção
+        run: node --test scripts/diario-retencao-github.test.cjs
+
       - name: Executar testes automatizados
         run: npm test -- --no-file-parallelism
         env:

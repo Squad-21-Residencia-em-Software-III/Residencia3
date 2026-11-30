@@ -1,3 +1,5 @@
+const { ATUALIZACAO_DADOS, DEFINER } = require('./privilegiosRetencaoFase3.cjs');
+
 const DADOS = 'solicitacoes_svo_dados_externos';
 const CREDENCIAIS = 'solicitacoes_svo_credenciais_externas';
 const RECUPERACOES = 'solicitacoes_svo_recuperacoes_tentativa';
@@ -102,17 +104,31 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, 
     // Verifica acesso efetivo, inclusive concessões anteriores, default ACL e PUBLIC.
     const tabelaOid = colunas[0].tabela_oid;
     const { rows: [acl] } = await knex.raw(`
+      WITH retencao AS (
+        SELECT proowner FROM pg_proc
+        WHERE oid = to_regprocedure('retencao_fase3.aplicar(text, integer, text, integer)')
+          AND proowner = (SELECT oid FROM pg_roles WHERE rolname = ?)
+      )
       SELECT EXISTS (
         SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
          WHERE c.oid = ?::oid AND a.grantee <> c.relowner
            AND a.grantee IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname = ?)
+           AND NOT EXISTS (SELECT FROM retencao WHERE proowner = a.grantee
+             AND a.privilege_type = ? AND NOT a.is_grantable)
         UNION ALL
         SELECT FROM pg_class c JOIN pg_attribute col ON col.attrelid = c.oid
           CROSS JOIN LATERAL aclexplode(col.attacl) a
          WHERE c.oid = ?::oid AND col.attnum > 0 AND NOT col.attisdropped AND a.grantee <> c.relowner
            AND a.grantee IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname = ?)
+           AND NOT EXISTS (SELECT FROM retencao WHERE proowner = a.grantee
+             AND a.privilege_type = ? AND col.attname = ANY(?::text[]) AND NOT a.is_grantable)
       ) AS role_inesperada
-    `, [tabelaOid, appUser || null, tabelaOid, appUser || null]);
+    `, [
+      DEFINER,
+      tabelaOid, appUser || null, tabela === DADOS ? 'SELECT' : 'DELETE',
+      tabelaOid, appUser || null, tabela === DADOS ? 'UPDATE' : 'SELECT',
+      tabela === DADOS ? ATUALIZACAO_DADOS : ['solicitacao_id'],
+    ]);
     if (acl.role_inesperada) {
       throw new Error(`solicitacoes externas svo: existe uma concessão direta não prevista em ${tabela}; revise a ACL com o DBA.`);
     }

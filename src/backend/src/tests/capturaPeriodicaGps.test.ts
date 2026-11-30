@@ -58,6 +58,10 @@ describe('Representações históricas SCRUM-291', () => {
     expect(classificarSegmentosPercurso([ponto, lacuna, distante], { intervaloMaximoSegundos: 1000 }))
       .toEqual([{ classificacao: 'LACUNA', provaDePresenca: false, motivo: lacuna.motivo,
         inicioEm: lacuna.inicioEm, fimEm: lacuna.fimEm }]);
+    expect(classificarSegmentosPercurso([ponto, lacuna, seguinte, distante], {
+      intervaloMaximoSegundos: 1000, incluirEstimativaLacuna: true, permiteEstimativaDeLacuna: false,
+    })).toEqual([expect.objectContaining({ classificacao: 'LACUNA', motivo: lacuna.motivo })]);
+
     expect(classificarSegmentosPercurso([ponto, seguinte])[0])
       .toMatchObject({ classificacao: 'LACUNA', motivo: 'CONTINUIDADE_INDETERMINADA' });
   });

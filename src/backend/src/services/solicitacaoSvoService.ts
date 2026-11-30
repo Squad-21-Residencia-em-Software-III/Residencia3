@@ -236,7 +236,9 @@ export const solicitacaoSvoService = {
       await auditoriaModel.registrar(
         {
           usuario_id: autor.id,
-          acao: `RECUSOU_SOLICITACAO_SVO id=${id} motivo="${resumoMotivo}"`,
+          acao: recusada.canal_origem === 'EXTERNA'
+            ? `RECUSOU_SOLICITACAO_SVO id=${id}`
+            : `RECUSOU_SOLICITACAO_SVO id=${id} motivo="${resumoMotivo}"`,
           modulo: MODULOS_AUDITORIA.SOLICITACOES_SVO,
         },
         trx,
