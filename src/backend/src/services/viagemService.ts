@@ -1,9 +1,16 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { ORDENS_SVO_EM_CURSO, ordemSvoEmCurso } from '../constants/statusOrdemSvo';
+import {
+  dataCivilDoBanco,
+  mensagemCnhVencidaNoPeriodo,
+  MOTIVO_CNH_VENCIDA_NO_PERIODO,
+} from '../constants/situacaoCnh';
 import { AppError } from '../errors/AppError';
+import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { motoristaModel } from '../models/motoristaModel';
 import { solicitacaoViagemModel } from '../models/solicitacaoViagemModel';
@@ -13,7 +20,7 @@ import { unidadeModel } from '../models/unidadeModel';
 import type { CriarViagemInput, ReprogramarViagemAdministrativaInput, TipoOperacao } from '../validators/viagemSchemas';
 import { travarAgendaSvo, validarAgendaSvo } from './agendaSvoService';
 import { garantirPerfilOperacional } from './autorizacaoOperacionalSvo';
-import { concluirOperacao, registrarEvidenciaNaTransicao } from './evidenciaOdometroTransicao';
+import { concluirOperacao, deslocamentoDaOrdem, ordemReferenciaFinalizacaoSvo, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
 import { reavaliarFilaSvo } from './filaSvoService';
 import { notificacaoSvoService } from './notificacaoSvoService';
 import { publicarNotificacao } from './publicacaoNotificacoes';
@@ -25,6 +32,13 @@ import {
   montarAvisosViagemReprogramada,
 } from './eventosViagemAdministrativa';
 import { prepararEventoViagem } from './publicacaoEventosViagem';
+import {
+  contextoAgendaRoteiroSvo,
+  estimarRoteiroSvo,
+  registrarEtapaRoteiroSvo,
+  salvarRoteiroNoAgendamentoSvo,
+  type EstimativaRoteiroSvo,
+} from './roteiroSvoService';
 import { atualizarDesignacoesSvo } from './designacoesSvoService';
 import {
   periodoDaSolicitacao,
@@ -160,9 +174,11 @@ async function situacaoDoRecurso(
       SELECT status FROM viagens_frota WHERE ${coluna} = ?
       UNION ALL
       SELECT status FROM ordens_svo WHERE ${coluna} = ?
+      UNION ALL
+      SELECT 'EM_ANDAMENTO' FROM deslocamentos_svo WHERE ${coluna} = ? AND status = 'EM_CURSO'
     ) AS viagens
     `,
-    [...ORDENS_SVO_EM_CURSO, id, id]
+    [...ORDENS_SVO_EM_CURSO, id, id, id]
   );
 
   return {
@@ -212,13 +228,27 @@ async function bloquearMotorista(trx: Knex.Transaction, id: number) {
   return motorista;
 }
 
+/**
+ * Contrato de validade (SCRUM-309): a CNH vale até o fim do dia da validade, inclusive, e precisa
+ * cobrir o último dia civil (Brasília) do período previsto. Roda depois do FOR UPDATE do motorista,
+ * então uma edição concorrente da CNH (SCRUM-308) espera ou é esperada.
+ */
 async function garantirCnhValida(trx: Knex.Transaction, motoristaId: number, ultimoDia: string) {
+  // Mesma comparação de antes (validade >= último dia), feita no banco sobre a coluna date.
   const cnhValida = await trx('motoristas')
     .where({ id: motoristaId })
     .where('validade_cnh', '>=', ultimoDia)
+    .whereRaw('isfinite(validade_cnh)')
     .first('id');
   if (!cnhValida) {
-    throw new AppError('A CNH do motorista está vencida para a data da viagem', 400);
+    const motorista: { validade_cnh?: Date | string | null } | undefined = await trx('motoristas')
+      .where({ id: motoristaId })
+      .first('validade_cnh');
+    const validade = dataCivilDoBanco(motorista?.validade_cnh);
+    throw new AppError(mensagemCnhVencidaNoPeriodo(validade, ultimoDia), 400, MOTIVO_CNH_VENCIDA_NO_PERIODO, {
+      validade_cnh: validade,
+      ultimo_dia: ultimoDia,
+    });
   }
 }
 
@@ -297,7 +327,13 @@ async function criarViagemFrota(trx: Knex.Transaction, dados: CriarViagemFrotaIn
   return viagem.id as number;
 }
 
-async function alocarOrdemSvo(trx: Knex.Transaction, dados: AlocarOrdemSvoInput, autorId: number, ordemReprogramada?: number) {
+async function alocarOrdemSvo(
+  trx: Knex.Transaction,
+  dados: AlocarOrdemSvoInput,
+  autorId: number,
+  ordemReprogramada?: number,
+  estimativaRoteiro?: EstimativaRoteiroSvo,
+) {
   // 1. Valida a solicitação SVO
   const solicitacao = await trx('solicitacoes_svo').where({ id: dados.solicitacao_id }).forUpdate().first();
   if (!solicitacao) {
@@ -355,15 +391,38 @@ async function alocarOrdemSvo(trx: Knex.Transaction, dados: AlocarOrdemSvoInput,
     .andWhere((q) => q.where('vf.veiculo_id', dados.veiculo_id).orWhere('vf.motorista_id', dados.motorista_id))
     .first('vf.id');
   if (conflitoAdministrativo) throw new AppError('Um recurso já está reservado no período solicitado', 409, 'CONFLITO_AGENDA');
+  const roteiro = dados.roteiro_svo;
+  if (roteiro && !env.recursosOperacionais.flags.mapasSvo) {
+    throw new AppError(
+      'O roteiro compartilhado SVO está desativado neste ambiente.',
+      404,
+      'RECURSO_DESATIVADO'
+    );
+  }
+  const vinculado = ordemReprogramada ? await deslocamentoDaOrdem(trx, ordemReprogramada, true) : undefined;
+  if (vinculado?.tem_roteiro && roteiro?.deslocamentoId !== vinculado.id) {
+    throw new AppError('Reprograme a ordem junto ao roteiro que a contém', 409);
+  }
+  const ordensCompartilhadas = roteiro?.deslocamentoId
+    ? await contextoAgendaRoteiroSvo(
+      trx,
+      roteiro.deslocamentoId,
+      dados.veiculo_id,
+      dados.motorista_id,
+      { inicio, fim },
+      ordemReprogramada,
+    )
+    : undefined;
   const conflitos = await validarAgendaSvo(trx, {
     ordemId: ordemPendente.id, autorId, veiculoId: dados.veiculo_id,
     motoristaId: dados.motorista_id, equipeId: dados.equipe_id, integrantesIds: integrantes, inicio, fim,
     confirmar: dados.confirmar_intervalo_reduzido, token: dados.token_confirmacao,
+    deslocamentoId: roteiro?.deslocamentoId, ordensCompartilhadas,
   });
 
   if (dados.equipe_id || integrantes.length || ordemReprogramada) {
     await atualizarDesignacoesSvo(trx, { ordemId: ordemPendente.id, equipeId: dados.equipe_id ?? null,
-      integrantes, lotacao: veiculo.lotacao_cabine, inicio, fim, autorId });
+      integrantes, lotacao: veiculo.lotacao_cabine, inicio, fim, autorId, ordensCompartilhadas });
   }
 
   // 5. Aloca a ordem gerada na confirmação, preservando seu identificador.
@@ -380,6 +439,17 @@ async function alocarOrdemSvo(trx: Knex.Transaction, dados: AlocarOrdemSvoInput,
       status: 'ALOCADA',
     });
 
+  if (roteiro) {
+    await salvarRoteiroNoAgendamentoSvo(
+      trx,
+      ordemPendente.id,
+      dados.veiculo_id,
+      dados.motorista_id,
+      roteiro,
+      autorId,
+      estimativaRoteiro,
+    );
+  }
   if (conflitos.length) {
     await registrarAuditoria(trx, autorId, `CONFIRMOU_INTERVALO_SVO ordem=${ordemPendente.id} inicio=${inicio.toISOString()} fim=${fim.toISOString()}`);
     for (const conflito of conflitos) {
@@ -433,6 +503,8 @@ export const viagemService = {
         );
       }
 
+      const deslocamento = await deslocamentoDaOrdem(trx, ordemId, true);
+      if (deslocamento?.tem_roteiro) await registrarEtapaRoteiroSvo(trx, deslocamento.id, ordemId, 'COLETA', autor.id);
       await trx('ordens_svo')
         .where({ id: ordemId })
         .update({ status: 'NO_LOCAL' });
@@ -451,13 +523,23 @@ export const viagemService = {
 
   async reprogramarOrdemSvo(id: number, dados: AlocarOrdemSvoInput, autor: Autor) {
     garantirAcesso(autor.perfil, 'SVO');
+    if (dados.roteiro_svo && !env.recursosOperacionais.flags.mapasSvo) {
+      throw new AppError(
+        'O roteiro compartilhado SVO está desativado neste ambiente.',
+        404,
+        'RECURSO_DESATIVADO'
+      );
+    }
+    const estimativaRoteiro = dados.roteiro_svo
+      ? await estimarRoteiroSvo(dados.roteiro_svo.roteiro)
+      : undefined;
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
       const anterior = await buscarParaAtualizar(trx, 'SVO', id);
       if (anterior.status !== 'ALOCADA') throw new AppError('Apenas coletas agendadas podem ser reprogramadas', 409);
       if (dados.solicitacao_id !== anterior.solicitacao_id) throw new AppError('Solicitação não corresponde à ordem', 409);
       const equipeAntes = await notificacaoSvoService.equipeParaAvisos(trx, id);
-      await alocarOrdemSvo(trx, dados, autor.id, id);
+      await alocarOrdemSvo(trx, dados, autor.id, id, estimativaRoteiro);
       await trx('alertas_atraso_svo').where({ ordem_afetada_id: id }).whereNull('resolvido_em')
         .update({ resolvido_em: trx.fn.now() });
       await sincronizarStatus(trx, anterior.veiculo_id, anterior.motorista_id);
@@ -617,11 +699,22 @@ export const viagemService = {
 
   async criar(dados: CriarViagemInput, autor: Autor): Promise<ViagemDetalhada> {
     garantirAcesso(autor.perfil, dados.tipo_operacao);
+    let estimativaRoteiro: EstimativaRoteiroSvo | undefined;
+    if (dados.tipo_operacao === 'SVO' && dados.roteiro_svo) {
+      if (!env.recursosOperacionais.flags.mapasSvo) {
+        throw new AppError(
+          'O roteiro compartilhado SVO está desativado neste ambiente.',
+          404,
+          'RECURSO_DESATIVADO'
+        );
+      }
+      estimativaRoteiro = await estimarRoteiroSvo(dados.roteiro_svo.roteiro);
+    }
 
     return db.transaction(async (trx) => {
       const id =
         dados.tipo_operacao === 'SVO'
-          ? (await travarAgendaSvo(trx), await alocarOrdemSvo(trx, dados, autor.id))
+          ? (await travarAgendaSvo(trx), await alocarOrdemSvo(trx, dados, autor.id, undefined, estimativaRoteiro))
           : await criarViagemFrota(trx, dados);
 
       // Veículo → RESERVADO e motorista → DESIGNADO
@@ -776,15 +869,24 @@ export const viagemService = {
       const transicao = {
         tipo, viagemId, viagem, fase: 'CHEGADA' as const, km: kmFinal, evidenciaId, autorId: autor.id,
       };
-      const evidenciaChegada = await registrarEvidenciaNaTransicao(trx, transicao);
+      const deslocamento = tipo === 'SVO' ? await deslocamentoDaOrdem(trx, viagemId, true) : undefined;
+      if (deslocamento?.tem_roteiro && evidenciaId !== undefined) {
+        throw new AppError('Informe a foto de chegada somente na finalização física do deslocamento', 409);
+      }
+      const evidenciaChegada = deslocamento?.tem_roteiro ? undefined : await registrarEvidenciaNaTransicao(trx, transicao);
+      if (deslocamento?.tem_roteiro) {
+        await validarProgressaoOdometroSvo(trx, deslocamento, kmFinal);
+        await registrarEtapaRoteiroSvo(trx, deslocamento.id, viagemId, 'ENTREGA', autor.id);
+      }
 
       // Atualiza a viagem
+      const agoraConclusao = new Date();
       await trx(operacao.tabela)
         .where({ id: viagemId })
         .update({
           status: 'CONCLUIDA',
           km_final: kmFinal,
-          [operacao.colunaChegada]: new Date(),
+          [operacao.colunaChegada]: agoraConclusao,
         });
       // Prazo de guarda das fotos (12 meses) conta da conclusão real
       const conclusao = await concluirOperacao(trx, transicao);
@@ -798,6 +900,16 @@ export const viagemService = {
       await sincronizarStatus(trx, viagem.veiculo_id, viagem.motorista_id);
       await atualizarSolicitacao(trx, tipo, viagem.solicitacao_id, operacao.solicitacaoConcluida);
       if (tipo === 'SVO') {
+        const solSvo = await trx('solicitacoes_svo')
+          .where({ id: viagem.solicitacao_id })
+          .first('canal_origem');
+        if (solSvo?.canal_origem === 'EXTERNA') {
+          await acompanhamentoExternoSvoModel.registrarEncerramentoOperacional(
+            viagem.solicitacao_id,
+            agoraConclusao,
+            trx
+          );
+        }
         await trx('alertas_atraso_svo').where({ ordem_em_atraso_id: viagemId })
           .whereNull('resolvido_em').update({ resolvido_em: trx.fn.now() });
         await reavaliarFilaSvo(trx, autor.id);
@@ -828,6 +940,38 @@ export const viagemService = {
       }
 
       return detalhar(trx, tipo, viagemId);
+    });
+  },
+
+  async finalizarDeslocamentoSvo(id: number, kmFinal: number, autor: Autor, evidenciaId?: number) {
+    garantirPerfilOperacional('SVO', autor);
+    return db.transaction(async (trx) => {
+      await travarAgendaSvo(trx);
+      const deslocamento = await trx('deslocamentos_svo as d')
+        .join('deslocamentos_svo_roteiros as r', 'r.deslocamento_id', 'd.id')
+        .where('d.id', id).forUpdate('d').first('d.id', 'd.status', 'd.km_inicial', 'd.veiculo_id', 'd.motorista_id');
+      if (!deslocamento) throw new AppError('Deslocamento com roteiro não encontrado', 404);
+      await garantirAcessoAoRegistro(trx, autor, 'SVO', deslocamento);
+      if (deslocamento.status !== 'EM_CURSO') throw new AppError('Deslocamento não está em curso', 409);
+
+      const referencia = await ordemReferenciaFinalizacaoSvo(trx, id);
+      if (referencia.pendente) {
+        throw new AppError('Conclua as ordens pendentes antes da finalização física', 409);
+      }
+      if (referencia.referenciaId === undefined) throw new AppError('Deslocamento sem ordens vinculadas', 409);
+      const ultima = referencia.ultimaConcluida;
+      const transicao = { tipo: 'SVO' as const, viagemId: referencia.referenciaId, viagem: deslocamento, fase: 'CHEGADA' as const,
+        km: kmFinal, evidenciaId, autorId: autor.id };
+      await registrarEvidenciaNaTransicao(trx, transicao);
+      const conclusao = await concluirOperacao(trx, transicao, true);
+      if (!conclusao) throw new AppError('O deslocamento não pode ser finalizado', 409);
+      await trx('veiculos').where({ id: deslocamento.veiculo_id })
+        .update({ km_atual: trx.raw('GREATEST(km_atual, ?)', [kmFinal]) });
+      await sincronizarStatus(trx, deslocamento.veiculo_id, deslocamento.motorista_id);
+      if (ultima) await notificacaoSvoService.publicarConclusaoColeta(conclusao, ultima.id, autor.id, trx);
+      await reavaliarFilaSvo(trx, autor.id);
+      await registrarAuditoria(trx, autor.id, 'FINALIZOU_DESLOCAMENTO_SVO id=' + id);
+      return { deslocamentoId: id, status: 'CONCLUIDO' };
     });
   },
 
@@ -868,6 +1012,18 @@ export const viagemService = {
         cancelarSolicitacao ? 'CANCELADA' : operacao.solicitacaoReaberta
       );
       if (tipo === 'SVO') {
+        if (cancelarSolicitacao) {
+          const solSvo = await trx('solicitacoes_svo')
+            .where({ id: viagem.solicitacao_id })
+            .first('canal_origem');
+          if (solSvo?.canal_origem === 'EXTERNA') {
+            await acompanhamentoExternoSvoModel.registrarEncerramentoOperacional(
+              viagem.solicitacao_id,
+              new Date(),
+              trx
+            );
+          }
+        }
         await trx('alertas_atraso_svo').where({ ordem_afetada_id: viagemId })
           .whereNull('resolvido_em').update({ resolvido_em: trx.fn.now() });
         await reavaliarFilaSvo(trx, autor.id);

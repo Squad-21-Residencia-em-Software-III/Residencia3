@@ -1,4 +1,6 @@
 import jwt from 'jsonwebtoken';
+import { randomUUID } from 'node:crypto';
+import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import type { Perfil } from '../constants/perfis';
@@ -21,6 +23,7 @@ interface PayloadToken {
   perfil: Perfil;
   // Versão da sessão do usuário (usuarios.versao_sessao): muda ao alterar ou redefinir a senha
   sv: number;
+  sid?: string;
   // Fim absoluto da sessão (segundos); a renovação não o estende
   sessao_exp: number;
   iat: number;
@@ -64,9 +67,9 @@ function semDadosSensiveis(usuario: UsuarioComSenha): Usuario {
   return usuarioPublico;
 }
 
-function assinar(usuario: UsuarioComSenha, typ: TipoToken, expiraEm: number, sessaoExp: number): string {
+function assinar(usuario: UsuarioComSenha, typ: TipoToken, expiraEm: number, sessaoExp: number, sid: string): string {
   return jwt.sign(
-    { typ, perfil: usuario.perfil, sv: usuario.versao_sessao, sessao_exp: sessaoExp },
+    { typ, perfil: usuario.perfil, sv: usuario.versao_sessao, sessao_exp: sessaoExp, sid },
     env.jwtSecret,
     {
       algorithm: JWT_ALGORITMO,
@@ -79,20 +82,20 @@ function assinar(usuario: UsuarioComSenha, typ: TipoToken, expiraEm: number, ses
 }
 
 // Emite o par de tokens. Na renovação, mantém o fim absoluto da sessão original.
-function emitirSessao(usuario: UsuarioComSenha, sessaoExp?: number): SessaoEmitida {
+function emitirSessao(usuario: UsuarioComSenha, sessaoExp?: number, sid: string = randomUUID()): SessaoEmitida {
   const agora = agoraEmSegundos();
   const fimDaSessao = sessaoExp ?? agora + env.jwtRefreshExpiraEmSegundos;
   const restante = fimDaSessao - agora;
 
   return {
     resposta: {
-      token: assinar(usuario, 'access', Math.min(env.jwtExpiraEmSegundos, restante), fimDaSessao),
+      token: assinar(usuario, 'access', Math.min(env.jwtExpiraEmSegundos, restante), fimDaSessao, sid),
       tipo: 'Bearer',
       expiraEm: env.jwtExpiresIn,
       sessaoExpiraEm: new Date(fimDaSessao * 1000).toISOString(),
       usuario: semDadosSensiveis(usuario),
     },
-    refreshToken: assinar(usuario, 'refresh', restante, fimDaSessao),
+    refreshToken: assinar(usuario, 'refresh', restante, fimDaSessao, sid),
     sessaoExp: fimDaSessao,
   };
 }
@@ -107,6 +110,7 @@ function payloadValido(payload: unknown, typ: TipoToken): payload is PayloadToke
     typeof p.sv === 'number' &&
     Number.isInteger(p.sv) &&
     p.sv >= 1 &&
+    (p.sid === undefined || (typeof p.sid === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(p.sid))) &&
     typeof p.iat === 'number' &&
     typeof p.exp === 'number' &&
     typeof p.sessao_exp === 'number' &&
@@ -136,8 +140,9 @@ function verificar(token: string, typ: TipoToken): PayloadToken {
 
 // Confere no banco que o usuário existe, continua ativo e que a versão da sessão não mudou
 // desde a emissão (ela é incrementada ao alterar ou redefinir a senha)
-async function usuarioDaSessao(payload: PayloadToken): Promise<UsuarioComSenha> {
-  const usuario = await usuarioModel.buscarPorIdComSenha(Number(payload.sub));
+async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction): Promise<UsuarioComSenha> {
+  const id = Number(payload.sub);
+  const usuario = trx ? await usuarioModel.buscarPorIdComSenha(id, trx) : await usuarioModel.buscarPorIdComSenha(id);
   if (!usuario || usuario.versao_sessao !== payload.sv) {
     throw new AppError(TOKEN_INVALIDO, 401);
   }
@@ -177,8 +182,17 @@ export const authService = {
   },
 
   // Usuário e perfil vêm sempre do banco, nunca do payload do token
-  async usuarioDoToken(token: string): Promise<Usuario> {
-    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access')));
+  async usuarioDoToken(token: string, trx?: Knex.Transaction): Promise<Usuario> {
+    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx));
+  },
+
+  async sessaoDeCaptura(token: string) {
+    const payload = verificar(token, 'access');
+    if (!payload.sid || payload.sessao_exp <= agoraEmSegundos()) {
+      throw new AppError(TOKEN_INVALIDO, 401);
+    }
+    const usuario = await usuarioDaSessao(payload);
+    return { usuario: semDadosSensiveis(usuario), id: payload.sid, versao: payload.sv, expiraEm: payload.sessao_exp * 1000 };
   },
 
   // Emite um novo par de tokens sem estender o fim da sessão aberta no login
@@ -189,7 +203,7 @@ export const authService = {
       throw new AppError(TOKEN_INVALIDO, 401);
     }
     const usuario = await usuarioDaSessao(payload);
-    return emitirSessao(usuario, payload.sessao_exp);
+    return emitirSessao(usuario, payload.sessao_exp, payload.sid);
   },
 
   // A troca de senha incrementa versao_sessao, invalidando as sessões anteriores; a sessão

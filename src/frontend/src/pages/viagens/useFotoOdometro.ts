@@ -21,8 +21,8 @@ import { novaChaveIdempotencia, validarFotoOdometro } from '../../utils/fotoOdom
  * (deslocamento SVO compartilhado) ou que o gestor autorizou a transição sem foto.
  * A API é a autoridade quando a configuração não pôde ser consultada.
  */
-export function useFotoOdometro(viagem: Pick<Viagem, 'id' | 'tipo_operacao'>, fase: FaseOdometro) {
-  const ativo = recursoAtivo('fotosOdometro');
+export function useFotoOdometro(viagem: Pick<Viagem, 'id' | 'tipo_operacao'>, fase: FaseOdometro, habilitada = true) {
+  const ativo = habilitada && recursoAtivo('fotosOdometro');
   const [evidencia, setEvidencia] = useState<EvidenciaOdometro | null>(null);
   const [fotoDisponivel, setFotoDisponivel] = useState(false);
   const [obrigatoria, setObrigatoria] = useState(false);
