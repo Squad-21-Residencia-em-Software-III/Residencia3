@@ -22,6 +22,23 @@ async function concederColunas(trx, operacao, tabela, colunas, schema = 'public'
     [...colunas, schema, tabela, DEFINER]);
 }
 
+const ACL_COMPLEMENTO = [
+  ['SELECT', 'auditorias', ['acao', 'modulo']],
+  ['UPDATE', 'auditorias', ['acao']],
+  ['SELECT', 'pontos_percurso_gps', ['id', 'viagem_frota_id', 'deslocamento_svo_id']],
+  ['SELECT', 'deslocamentos_svo_roteiros', ['local_descartado_em']],
+  ['UPDATE', 'deslocamentos_svo_roteiros', [
+    'origem_endereco', 'destino_final_endereco', 'origem_lat', 'origem_lng', 'destino_final_lat', 'destino_final_lng',
+    'geometria_roteiro', 'distancia_estimada_metros', 'metodo_calculo_distancia', 'local_descartado_em',
+  ]],
+  ['SELECT', 'deslocamentos_svo_roteiro_etapas', ['deslocamento_id']],
+  ['UPDATE', 'deslocamentos_svo_roteiro_etapas', ['endereco', 'latitude', 'longitude']],
+  ['SELECT', 'deslocamentos_svo_roteiro_versoes', ['deslocamento_id', 'versao', 'snapshot']],
+  ['UPDATE', 'deslocamentos_svo_roteiro_versoes', ['justificativa', 'snapshot']],
+  ['SELECT', 'deslocamentos_svo_solicitacoes_correcao', ['deslocamento_id']],
+  ['UPDATE', 'deslocamentos_svo_solicitacoes_correcao', ['motivo', 'justificativa_decisao']],
+];
+
 async function concederComplemento(trx, schema, retencao) {
   await trx.raw('GRANT USAGE ON SCHEMA ?? TO ??', [retencao, DEFINER]);
   await trx.raw('GRANT SELECT ON ??.retencao_fase3_intermediarios, ??.retencao_fase3_externa_base TO ??',
@@ -29,22 +46,17 @@ async function concederComplemento(trx, schema, retencao) {
   await trx.raw('GRANT INSERT, SELECT ON ??.descartes TO ??', [retencao, DEFINER]);
   await trx.raw('GRANT DELETE ON ??.pontos_percurso_gps TO ??', [schema, DEFINER]);
   await trx.raw('GRANT EXECUTE ON FUNCTION ??.descartar_pontos(integer) TO ??', [retencao, DEFINER]);
-  await concederColunas(trx, 'SELECT', 'auditorias', ['acao', 'modulo'], schema);
-  await concederColunas(trx, 'UPDATE', 'auditorias', ['acao'], schema);
-  await concederColunas(trx, 'SELECT', 'pontos_percurso_gps',
-    ['id', 'viagem_frota_id', 'deslocamento_svo_id'], schema);
-  await concederColunas(trx, 'SELECT', 'checkpoints_gps', ['id', 'viagem_frota_id', 'deslocamento_svo_id'], schema);
-  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiros', ['deslocamento_id', 'local_descartado_em'], schema);
-  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_roteiros', [
-    'origem_endereco', 'destino_final_endereco', 'origem_lat', 'origem_lng', 'destino_final_lat', 'destino_final_lng',
-    'geometria_roteiro', 'distancia_estimada_metros', 'metodo_calculo_distancia', 'local_descartado_em',
-  ], schema);
-  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiro_etapas', ['deslocamento_id'], schema);
-  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_roteiro_etapas', ['endereco', 'latitude', 'longitude'], schema);
-  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiro_versoes', ['deslocamento_id', 'versao', 'snapshot'], schema);
-  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_roteiro_versoes', ['justificativa', 'snapshot'], schema);
-  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_solicitacoes_correcao', ['deslocamento_id'], schema);
-  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_solicitacoes_correcao', ['motivo', 'justificativa_decisao'], schema);
+  for (const [operacao, tabela, colunas] of ACL_COMPLEMENTO) {
+    await concederColunas(trx, operacao, tabela, colunas, schema);
+  }
+}
+
+async function revogarComplemento(trx, schema) {
+  await trx.raw('REVOKE DELETE ON ??.pontos_percurso_gps FROM ??', [schema, DEFINER]);
+  for (const [operacao, tabela, colunas] of ACL_COMPLEMENTO) {
+    await trx.raw(`REVOKE ${operacao} (${colunas.map(() => '??').join(', ')}) ON ??.?? FROM ??`,
+      [...colunas, schema, tabela, DEFINER]);
+  }
 }
 
 /** Executar com a conta de administração do schema, somente para um login exclusivo do job. */
@@ -114,4 +126,4 @@ async function provisionarRetencaoFase3(trx, login) {
   }
 }
 
-module.exports = { provisionarRetencaoFase3, concederComplemento, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };
+module.exports = { provisionarRetencaoFase3, concederComplemento, revogarComplemento, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };

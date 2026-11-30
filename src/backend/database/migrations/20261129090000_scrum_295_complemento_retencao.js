@@ -1,10 +1,21 @@
 const anterior = require('./20261129060000_scrum_295_retencao_fase3');
-const { DEFINER, concederComplemento } = require('../privilegiosRetencaoFase3.cjs');
+const { DEFINER, concederComplemento, revogarComplemento } = require('../privilegiosRetencaoFase3.cjs');
 const aplicarPrivilegiosGps = require('../privilegiosGps.cjs');
 
 exports.up = async (knex) => {
   const { schema: s, schemaRetencao: r } = await anterior.resolverSchemas(knex);
   await knex.raw(`
+    CREATE TABLE ${r}.definicoes_anteriores (ddl text NOT NULL);
+    REVOKE ALL ON TABLE ${r}.definicoes_anteriores FROM PUBLIC;
+    INSERT INTO ${r}.definicoes_anteriores
+      SELECT concat('CREATE OR REPLACE VIEW ', format('%I.%I', '${s}', nome), ' AS ',
+        pg_get_viewdef(format('%I.%I', '${s}', nome)::regclass))
+      FROM unnest(ARRAY['retencao_fase3_checkpoints', 'retencao_fase3_externa']) AS nome
+      UNION ALL
+      SELECT pg_get_functiondef(format('%I.%I()', '${s}', nome)::regprocedure)
+      FROM unnest(ARRAY['proteger_etapa_realizada_svo', 'proteger_versao_roteiro_svo',
+        'proteger_historico_roteiro_svo', 'proteger_pedido_correcao_svo']) AS nome;
+
     ALTER TABLE ${r}.autorizacoes DROP CONSTRAINT autorizacoes_politica_check,
       ADD CONSTRAINT autorizacoes_politica_check
         CHECK (politica IN ('externa', 'gps_checkpoints', 'gps_intermediarios'));
@@ -315,6 +326,54 @@ exports.up = async (knex) => {
   if (process.env.POSTGRES_APP_USER) await aplicarPrivilegiosGps(knex, process.env.POSTGRES_APP_USER, s);
 };
 
-exports.down = async () => {
-  throw new Error('A reversão removeria proteções de reingestão e recuperação. Utilize roll-forward.');
+exports.down = async (knex) => {
+  const { schema: s, schemaRetencao: r } = await anterior.resolverSchemas(knex);
+  await knex.raw(`
+    SELECT pg_advisory_xact_lock(166, 182);
+    LOCK TABLE ${r}.autorizacoes, ${r}.preservacoes, ${r}.descartes, ${r}.modo_restauracao IN ACCESS EXCLUSIVE MODE;
+    LOCK TABLE ${s}.pontos_percurso_gps, ${s}.checkpoints_gps,
+      ${s}.solicitacoes_svo_dados_externos, ${s}.deslocamentos_svo_solicitacoes_correcao IN ACCESS EXCLUSIVE MODE;
+  `);
+  const { rows: [estado] } = await knex.raw(`
+    SELECT EXISTS (SELECT FROM ${r}.descartes)
+      OR EXISTS (SELECT FROM ${r}.preservacoes)
+      OR EXISTS (SELECT FROM ${r}.modo_restauracao)
+      OR EXISTS (SELECT FROM ${r}.autorizacoes WHERE politica = 'gps_intermediarios') AS em_uso,
+      pg_get_userbyid(proowner) = ? AS provisionado
+    FROM pg_proc WHERE oid = ?::regprocedure
+  `, [DEFINER, `${r}.aplicar(text,integer,text,integer)`]);
+  if (estado.em_uso) throw new Error('Rollback bloqueado por descarte, preservação, recuperação ou autorização. Utilize roll-forward.');
+  if (estado.provisionado) await revogarComplemento(knex, s);
+
+  // As definições pertencem ao schema administrativo e foram capturadas antes do upgrade.
+  for (const { ddl } of await knex.withSchema(r).from('definicoes_anteriores').select('ddl')) {
+    await knex.raw(ddl);
+  }
+  await knex.raw(`
+    ${anterior.sqlAplicar(s, r)}
+    ALTER TABLE ${r}.autorizacoes DROP CONSTRAINT autorizacoes_politica_check,
+      ADD CONSTRAINT autorizacoes_politica_check CHECK (politica IN ('externa', 'gps_checkpoints'));
+
+    DROP TRIGGER trg_retencao_trava_checkpoint ON ${s}.checkpoints_gps;
+    DROP TRIGGER trg_retencao_trava_externa ON ${s}.solicitacoes_svo_dados_externos;
+    DROP TRIGGER trg_retencao_trava_roteiro ON ${s}.deslocamentos_svo_solicitacoes_correcao;
+    DROP TRIGGER trg_retencao_reter_revisao_checkpoint ON ${s}.checkpoints_gps;
+    DROP TRIGGER trg_retencao_reter_contestacao_externa ON ${s}.solicitacoes_svo_dados_externos;
+    DROP TRIGGER trg_retencao_reter_revisao_roteiro ON ${s}.deslocamentos_svo_solicitacoes_correcao;
+    DROP TRIGGER trg_retencao_registrar_pontos ON ${s}.pontos_percurso_gps;
+    DROP TRIGGER trg_retencao_registrar_checkpoints ON ${s}.checkpoints_gps;
+    DROP TRIGGER trg_retencao_reingestao_pontos ON ${s}.pontos_percurso_gps;
+    DROP TRIGGER trg_retencao_reingestao_lotes ON ${s}.lotes_percurso_gps;
+    DROP TRIGGER trg_retencao_reingestao_checkpoints ON ${s}.checkpoints_gps;
+    DROP TRIGGER trg_retencao_sanear_copias_externas ON ${s}.solicitacoes_svo_dados_externos;
+
+    DROP VIEW ${s}.retencao_fase3_historico, ${s}.retencao_fase3_intermediarios, ${s}.retencao_fase3_externa_base,
+      ${s}.retencao_fase3_fechamentos, ${s}.retencao_fase3_protecoes_svo;
+    DROP FUNCTION ${r}.preservar(text, integer, boolean, integer, text), ${r}.serializar_protecao(), ${r}.reter_revisao(),
+      ${r}.descartar_pontos(integer), ${r}.registrar_gps(), ${r}.bloquear_reingestao(),
+      ${r}.sanear_copias_externas(), ${r}.simular(text);
+    ALTER TABLE ${s}.deslocamentos_svo_roteiros DROP COLUMN local_descartado_em;
+    DROP TABLE ${r}.definicoes_anteriores, ${r}.preservacoes, ${r}.responsaveis_preservacao,
+      ${r}.descartes, ${r}.reaplicar, ${r}.modo_restauracao;
+  `);
 };
