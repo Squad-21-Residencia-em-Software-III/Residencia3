@@ -173,10 +173,10 @@ export const multaService = {
       }
 
       const trocouVeiculo = dados.veiculo_id !== undefined && dados.veiculo_id !== multaExistente.veiculo_id;
-      const placaResultante = trocouVeiculo || !multaExistente.placa_veiculo
+      const placaResultante = trocouVeiculo
         ? (normalizarIdentificacaoMulta(veiculoResultante.placa) || null)
-        : multaExistente.placa_veiculo;
-      const dadosAtualizacao = trocouVeiculo || !multaExistente.placa_veiculo
+        : (multaExistente.placa_veiculo ?? null);
+      const dadosAtualizacao = trocouVeiculo
         ? { ...dados, placa_veiculo: placaResultante }
         : dados;
 

@@ -83,7 +83,9 @@ export function ModalMulta({
     setVeiculoId,
   );
 
-  const frota = veiculosPermitidos.find((v) => String(v.id) === veiculoId)?.tipo_frota;
+  const veiculoSelecionado = veiculosPermitidos.find((v) => String(v.id) === veiculoId);
+  const frota = veiculoSelecionado?.tipo_frota;
+  const trocouVeiculo = Boolean(multa && veiculoId && Number(veiculoId) !== multa.veiculo_id);
   const motoristasPermitidos = frota
     ? motoristas.filter((m) => m.tipo_motorista === (frota === 'ADMINISTRATIVA' ? 'FROTA' : 'SVO'))
     : [];
@@ -147,18 +149,41 @@ export function ModalMulta({
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Select
-            label="Veículo *"
-            value={veiculoId}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => setVeiculoId(e.target.value)}
-          >
-            <option value="">Selecione o veículo</option>
-            {veiculosPermitidos.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.placa} — {v.modelo}
-              </option>
-            ))}
-          </Select>
+          <div>
+            <Select
+              label="Veículo *"
+              value={veiculoId}
+              onChange={(e: ChangeEvent<HTMLSelectElement>) => setVeiculoId(e.target.value)}
+            >
+              <option value="">Selecione o veículo</option>
+              {veiculosPermitidos.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.placa} — {v.modelo}
+                </option>
+              ))}
+            </Select>
+            {multa && (
+              <p className="mt-1 text-xs text-slate-500">
+                {trocouVeiculo
+                  ? veiculoSelecionado
+                    ? `Ao salvar a troca de veículo, a placa da multa passará a ser ${veiculoSelecionado.placa}.`
+                    : 'Selecione o novo veículo autorizado.'
+                  : multa.placa_veiculo
+                    ? `${
+                        multa.placa_veiculo_origem === 'BACKFILL_LEGADO'
+                          ? `Placa do cadastro na migração (legado): ${multa.placa_veiculo}.`
+                          : `Placa histórica da multa: ${multa.placa_veiculo}.`
+                      } Permanece inalterada enquanto o veículo não mudar.${
+                        veiculoSelecionado && veiculoSelecionado.placa !== multa.placa_veiculo
+                          ? ` Placa cadastral atual: ${veiculoSelecionado.placa}.`
+                          : ''
+                      }`
+                    : `Sem placa histórica registrada na multa.${
+                        veiculoSelecionado ? ` Placa cadastral atual: ${veiculoSelecionado.placa}.` : ''
+                      }`}
+              </p>
+            )}
+          </div>
 
           <Select
             label="Motorista responsável"

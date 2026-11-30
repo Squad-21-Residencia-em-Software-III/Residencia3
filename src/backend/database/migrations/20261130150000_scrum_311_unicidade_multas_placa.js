@@ -28,16 +28,27 @@ exports.up = async (knex) => {
 
   await knex.raw(`
     ALTER TABLE multas
-      ADD COLUMN IF NOT EXISTS placa_veiculo varchar(10) NULL;
+      ADD COLUMN IF NOT EXISTS placa_veiculo varchar(10) NULL,
+      ADD COLUMN IF NOT EXISTS placa_veiculo_origem varchar(20) NULL;
 
     ALTER TABLE multas
       DROP CONSTRAINT IF EXISTS chk_multas_placa_veiculo,
+      DROP CONSTRAINT IF EXISTS chk_multas_placa_veiculo_origem,
       ADD CONSTRAINT chk_multas_placa_veiculo CHECK (
         placa_veiculo IS NULL OR length(btrim(placa_veiculo, ${ESPACOS})) > 0
+      ),
+      ADD CONSTRAINT chk_multas_placa_veiculo_origem CHECK (
+        (placa_veiculo IS NULL AND placa_veiculo_origem IS NULL)
+        OR (
+          placa_veiculo IS NOT NULL
+          AND placa_veiculo_origem IN ('CADASTRO', 'TROCA_VEICULO', 'BACKFILL_LEGADO')
+        )
       );
 
+    -- Fotografia do cadastro no momento da migração (não comprova placa na data da infração).
     UPDATE multas m
-       SET placa_veiculo = btrim(v.placa, ${ESPACOS})
+       SET placa_veiculo = btrim(v.placa, ${ESPACOS}),
+           placa_veiculo_origem = 'BACKFILL_LEGADO'
       FROM veiculos v
      WHERE v.id = m.veiculo_id
        AND m.placa_veiculo IS NULL;
@@ -63,29 +74,74 @@ exports.up = async (knex) => {
       placa_atual varchar(10);
     BEGIN
       IF TG_OP = 'INSERT' THEN
-        IF NEW.placa_veiculo IS NULL OR btrim(NEW.placa_veiculo, ${ESPACOS}) = '' THEN
-          SELECT btrim(placa, ${ESPACOS}) INTO placa_atual FROM veiculos WHERE id = NEW.veiculo_id;
-          NEW.placa_veiculo := placa_atual;
-        ELSE
-          NEW.placa_veiculo := btrim(NEW.placa_veiculo, ${ESPACOS});
+        SELECT btrim(placa, ${ESPACOS}) INTO placa_atual
+          FROM veiculos
+         WHERE id = NEW.veiculo_id
+         FOR SHARE;
+        IF NOT FOUND THEN
+          RETURN NEW;
         END IF;
+        IF NEW.placa_veiculo IS NOT NULL
+           AND (btrim(NEW.placa_veiculo, ${ESPACOS}) COLLATE "C") IS DISTINCT FROM (placa_atual COLLATE "C") THEN
+          RAISE EXCEPTION 'A placa informada na multa diverge da placa cadastral do veículo autorizado.' USING ERRCODE = '23514';
+        END IF;
+        IF NEW.placa_veiculo_origem IS NOT NULL AND NEW.placa_veiculo_origem <> 'CADASTRO' THEN
+          RAISE EXCEPTION 'Origem da placa histórica inválida no cadastro da multa.' USING ERRCODE = '23514';
+        END IF;
+        NEW.placa_veiculo := placa_atual;
+        NEW.placa_veiculo_origem := 'CADASTRO';
         RETURN NEW;
       END IF;
 
       IF NEW.veiculo_id IS DISTINCT FROM OLD.veiculo_id THEN
-        IF NEW.placa_veiculo IS NULL OR NEW.placa_veiculo IS NOT DISTINCT FROM OLD.placa_veiculo THEN
-          SELECT btrim(placa, ${ESPACOS}) INTO placa_atual FROM veiculos WHERE id = NEW.veiculo_id;
-          NEW.placa_veiculo := placa_atual;
-        ELSE
-          NEW.placa_veiculo := btrim(NEW.placa_veiculo, ${ESPACOS});
+        SELECT btrim(placa, ${ESPACOS}) INTO placa_atual
+          FROM veiculos
+         WHERE id = NEW.veiculo_id
+         FOR SHARE;
+        IF NOT FOUND THEN
+          RETURN NEW;
         END IF;
-      ELSIF OLD.placa_veiculo IS NOT NULL THEN
-        NEW.placa_veiculo := OLD.placa_veiculo;
-      ELSIF NEW.placa_veiculo IS NULL OR btrim(NEW.placa_veiculo, ${ESPACOS}) = '' THEN
-        SELECT btrim(placa, ${ESPACOS}) INTO placa_atual FROM veiculos WHERE id = NEW.veiculo_id;
+        IF NEW.placa_veiculo IS NOT NULL
+           AND NEW.placa_veiculo IS DISTINCT FROM OLD.placa_veiculo
+           AND (btrim(NEW.placa_veiculo, ${ESPACOS}) COLLATE "C") IS DISTINCT FROM (placa_atual COLLATE "C") THEN
+          RAISE EXCEPTION 'A placa informada na multa diverge da placa cadastral do veículo autorizado.' USING ERRCODE = '23514';
+        END IF;
+        IF NEW.placa_veiculo_origem IS NOT NULL
+           AND NEW.placa_veiculo_origem IS DISTINCT FROM OLD.placa_veiculo_origem
+           AND NEW.placa_veiculo_origem <> 'TROCA_VEICULO' THEN
+          RAISE EXCEPTION 'Origem da placa histórica inválida na troca de veículo.' USING ERRCODE = '23514';
+        END IF;
         NEW.placa_veiculo := placa_atual;
-      ELSE
-        NEW.placa_veiculo := btrim(NEW.placa_veiculo, ${ESPACOS});
+        NEW.placa_veiculo_origem := 'TROCA_VEICULO';
+        RETURN NEW;
+      END IF;
+
+      IF OLD.placa_veiculo IS NOT NULL THEN
+        IF NEW.placa_veiculo IS DISTINCT FROM OLD.placa_veiculo
+           OR NEW.placa_veiculo_origem IS DISTINCT FROM OLD.placa_veiculo_origem THEN
+          RAISE EXCEPTION 'A placa histórica da multa não pode ser alterada sem troca de veículo.' USING ERRCODE = '23514';
+        END IF;
+        NEW.placa_veiculo := OLD.placa_veiculo;
+        NEW.placa_veiculo_origem := OLD.placa_veiculo_origem;
+        RETURN NEW;
+      END IF;
+
+      -- Registro legado sem placa histórica preenchida: não aceita placa arbitrária.
+      IF NEW.placa_veiculo IS NOT NULL THEN
+        SELECT btrim(placa, ${ESPACOS}) INTO placa_atual
+          FROM veiculos
+         WHERE id = NEW.veiculo_id
+         FOR SHARE;
+        IF NOT FOUND THEN
+          RETURN NEW;
+        END IF;
+        IF (btrim(NEW.placa_veiculo, ${ESPACOS}) COLLATE "C") IS DISTINCT FROM (placa_atual COLLATE "C") THEN
+          RAISE EXCEPTION 'A placa informada na multa diverge da placa cadastral do veículo autorizado.' USING ERRCODE = '23514';
+        END IF;
+        NEW.placa_veiculo := placa_atual;
+        NEW.placa_veiculo_origem := COALESCE(NEW.placa_veiculo_origem, 'BACKFILL_LEGADO');
+      ELSIF NEW.placa_veiculo_origem IS NOT NULL THEN
+        RAISE EXCEPTION 'Origem da placa histórica exige placa preenchida.' USING ERRCODE = '23514';
       END IF;
 
       RETURN NEW;
@@ -102,12 +158,27 @@ exports.up = async (knex) => {
 
 exports.down = async (knex) => {
   await knex.raw("SET LOCAL lock_timeout = '5s'");
+  await knex.raw('LOCK TABLE multas IN ACCESS EXCLUSIVE MODE');
+
+  const { rows: [historico] } = await knex.raw(`
+    SELECT EXISTS (
+      SELECT 1 FROM multas WHERE placa_veiculo IS NOT NULL
+    ) AS possui_dados
+  `);
+  if (historico.possui_dados) {
+    throw new Error(
+      'SCRUM-311: rollback bloqueado porque existem multas com placa histórica persistida. Utilize roll-forward ou reverta apenas o código mantendo a coluna e o índice.'
+    );
+  }
+
   await knex.raw(`
     DROP TRIGGER IF EXISTS trg_multas_placa_historica ON multas;
     DROP FUNCTION IF EXISTS preencher_placa_historica_multa();
     DROP INDEX IF EXISTS uq_multas_orgao_id_infracao_placa;
     ALTER TABLE multas
+      DROP CONSTRAINT IF EXISTS chk_multas_placa_veiculo_origem,
       DROP CONSTRAINT IF EXISTS chk_multas_placa_veiculo,
+      DROP COLUMN IF EXISTS placa_veiculo_origem,
       DROP COLUMN IF EXISTS placa_veiculo;
   `);
 };

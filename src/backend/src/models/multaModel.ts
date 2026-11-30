@@ -30,10 +30,13 @@ export interface NovaMulta {
   placa_veiculo?: string | null;
 }
 
+export type OrigemPlacaMulta = 'CADASTRO' | 'TROCA_VEICULO' | 'BACKFILL_LEGADO';
+
 export interface Multa extends Omit<NovaMulta, 'data_infracao'> {
   data_infracao: string | Date;
   id: number;
   status_pagamento: StatusPagamentoMulta;
+  placa_veiculo_origem?: OrigemPlacaMulta | null;
   aviso_duplicidade?: boolean;
   somente_leitura?: boolean;
 }
