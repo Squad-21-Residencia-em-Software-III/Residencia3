@@ -48,6 +48,19 @@ describe('AuthContext em páginas públicas (visitante anônimo)', () => {
     expect(authApi.refresh).not.toHaveBeenCalled()
   })
 
+  it('em /solicitar-svo não chama /auth/refresh mesmo em múltiplos acessos anônimos (NAT hospitalar)', () => {
+    for (let i = 0; i < 5; i += 1) {
+      const { unmount } = render(
+        <AuthProvider pathname="/solicitar-svo">
+          <Consumidor />
+        </AuthProvider>,
+      )
+      expect(screen.getByText('Deslogado')).toBeInTheDocument()
+      unmount()
+    }
+    expect(authApi.refresh).not.toHaveBeenCalled()
+  })
+
   it('restaura a sessão ao sair de uma página pública por navegação interna', async () => {
     const { rerender } = render(<AuthProvider pathname="/acompanhar"><Consumidor /></AuthProvider>)
     expect(authApi.refresh).not.toHaveBeenCalled()

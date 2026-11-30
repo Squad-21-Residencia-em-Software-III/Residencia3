@@ -1,0 +1,71 @@
+import { useId } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowRight, LogOut } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { LABELS_PERFIS } from '../../types/usuario';
+import { Badge, Button, Card } from '../ui';
+
+const DESTINO_INTERNO_SVO = '/solicitacoes?aba=svo';
+
+/**
+ * Orientação exibida na rota `/solicitar-svo` quando um usuário autenticado já possui permissão
+ * para registrar chamados SVO no fluxo interno (ADMINISTRADOR ou GESTOR_SVO — SCRUM-272 / C05).
+ */
+export function OrientacaoFluxoInternoSvo() {
+  const idTitulo = useId();
+  const navigate = useNavigate();
+  const { usuario, logout } = useAuth();
+
+  if (!usuario) return null;
+
+  const rotuloPerfil = LABELS_PERFIS[usuario.perfil] ?? usuario.perfil;
+
+  return (
+    <section aria-labelledby={idTitulo}>
+      <Card className="p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-divider pb-3.5">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-text">{usuario.nome}</p>
+            <p className="text-xs text-text-muted">Sessão interna ativa</p>
+          </div>
+          <Badge tone="info">{rotuloPerfil}</Badge>
+        </div>
+
+        <h1
+          id={idTitulo}
+          className="font-display text-xl font-extrabold tracking-tight text-slate-900"
+        >
+          Utilize o fluxo interno do SVO
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+          Sua conta já possui acesso ao registro e à triagem interna de chamados do SVO. Use o
+          módulo interno para manter a autoria e o acompanhamento corretos.
+        </p>
+
+        <div className="mt-4">
+          <Button
+            type="button"
+            variant="primary"
+            className="w-full"
+            onClick={() => navigate(DESTINO_INTERNO_SVO)}
+          >
+            Ir para Solicitações SVO
+            <ArrowRight size={16} aria-hidden="true" />
+          </Button>
+        </div>
+
+        <div className="my-4 h-px bg-divider" aria-hidden="true" />
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <p className="text-xs text-text-muted">
+            Precisa enviar um chamado pessoal como cidadão?
+          </p>
+          <Button type="button" variant="ghost" size="sm" onClick={logout}>
+            <LogOut size={14} aria-hidden="true" />
+            Sair da conta
+          </Button>
+        </div>
+      </Card>
+    </section>
+  );
+}

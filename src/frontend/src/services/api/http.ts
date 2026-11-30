@@ -157,6 +157,13 @@ interface Opcoes {
    * renovar a sessão nem dispara "sessão expirada" (evita loop de login em páginas abertas).
    */
   publico?: boolean
+  /**
+   * Chamada pública com sessão opcional (ex.: POST /solicitacoes-svo/externas — SCRUM-272):
+   * nunca envia cookies, não usa cache e nunca tenta renovar a sessão via /auth/refresh. Se existir
+   * token em memória, envia Authorization para o backend aplicar a regra C05; em 401 com token
+   * enviado, limpa a sessão local e dispara "sessão expirada" de forma explícita.
+   */
+  publicoComSessaoOpcional?: boolean
   /** Cabeçalhos extras, ex.: chave de idempotência. Nunca coloque segredo em URL. */
   headers?: Record<string, string>
 }
@@ -268,10 +275,14 @@ async function executar<T>(
   const revisao = revisaoSessao
   if (opcoes.body !== undefined) headers['Content-Type'] = 'application/json'
   const publico = opcoes.publico === true
+  const publicoComSessaoOpcional = opcoes.publicoComSessaoOpcional === true && !publico
+  const modoPublico = publico || publicoComSessaoOpcional
   const token = opcoes.token ?? tokenStorage.get()
-  if (token && !opcoes.semAutenticacao && !publico) headers.Authorization = `Bearer ${token}`
+  const enviouBearer = Boolean(token && !opcoes.semAutenticacao && !publico)
+  if (enviouBearer) headers.Authorization = `Bearer ${token}`
   for (const [nome, valor] of Object.entries(opcoes.headers ?? {})) {
-    if (publico && ['authorization', 'proxy-authorization', 'cookie'].includes(nome.toLowerCase().trim())) continue
+    const chaveNormalizada = nome.toLowerCase().trim()
+    if (modoPublico && ['authorization', 'proxy-authorization', 'cookie'].includes(chaveNormalizada)) continue
     headers[nome] = valor
   }
 
@@ -280,8 +291,8 @@ async function executar<T>(
     resposta = await fetch(url, {
       method: metodo,
       headers,
-      credentials: publico ? 'omit' : 'include',
-      cache: publico ? 'no-store' : opcoes.cache,
+      credentials: modoPublico ? 'omit' : 'include',
+      cache: modoPublico ? 'no-store' : opcoes.cache,
       body: opcoes.formData ?? (opcoes.body !== undefined ? JSON.stringify(opcoes.body) : undefined),
       signal: opcoes.signal,
     })
@@ -295,7 +306,10 @@ async function executar<T>(
   const dados = await resposta.json().catch(() => null)
 
   if (!resposta.ok) {
-    if (resposta.status === 401 && !opcoes.semAutenticacao && !publico && opcoes.token === undefined && revisao === revisaoSessao) {
+    if (resposta.status === 401 && publicoComSessaoOpcional && enviouBearer && opcoes.token === undefined && revisao === revisaoSessao) {
+      tokenStorage.clear()
+      window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA))
+    } else if (resposta.status === 401 && !opcoes.semAutenticacao && !modoPublico && opcoes.token === undefined && revisao === revisaoSessao) {
       const renovou = podeRenovar && await renovarUmaVez(revisao)
       if (renovou && revisao === revisaoSessao) {
         return executar<T>(metodo, caminho, opcoes, false)

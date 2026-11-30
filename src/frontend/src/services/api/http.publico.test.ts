@@ -76,4 +76,67 @@ describe('http: requisição pública (visitante anônimo)', () => {
 
     expect((erro as ApiError).retryAfterSegundos).toBeUndefined()
   })
+
+  describe('publicoComSessaoOpcional (SCRUM-272)', () => {
+    it('sem token em memória envia como anônimo (sem Authorization, sem cookie, sem cache)', async () => {
+      fetchMock.mockResolvedValueOnce(resposta(201, { protocolo: 'SVO-1' }))
+
+      await request('POST', '/solicitacoes-svo/externas', {
+        body: { ok: true },
+        publicoComSessaoOpcional: true,
+      })
+
+      const { headers, credentials, cache } = init(fetchMock.mock.calls[0])
+      expect(headers.Authorization).toBeUndefined()
+      expect(credentials).toBe('omit')
+      expect(cache).toBe('no-store')
+    })
+
+    it('com token em memória envia Bearer sem cookies para o backend validar a regra C05', async () => {
+      tokenStorage.set('token-sessao-ativa')
+      fetchMock.mockResolvedValueOnce(resposta(403, { erro: 'Use o fluxo interno', codigo: 'USAR_FLUXO_INTERNO_SVO' }))
+
+      const erro = await request('POST', '/solicitacoes-svo/externas', {
+        body: { ok: true },
+        publicoComSessaoOpcional: true,
+      }).catch((e: unknown) => e)
+
+      const { headers, credentials, cache } = init(fetchMock.mock.calls[0])
+      expect(headers.Authorization).toBe('Bearer token-sessao-ativa')
+      expect(credentials).toBe('omit')
+      expect(cache).toBe('no-store')
+      expect((erro as ApiError).status).toBe(403)
+      expect((erro as ApiError).codigo).toBe('USAR_FLUXO_INTERNO_SVO')
+    })
+
+    it('em 401 com token expirado limpa sessão e avisa EVENTO_SESSAO_EXPIRADA sem chamar /auth/refresh', async () => {
+      const aoExpirar = vi.fn()
+      window.addEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirar)
+      tokenStorage.set('token-expirado')
+      fetchMock.mockResolvedValueOnce(resposta(401, { erro: 'Token inválido ou expirado' }))
+
+      await expect(
+        request('POST', '/solicitacoes-svo/externas', { publicoComSessaoOpcional: true }),
+      ).rejects.toBeInstanceOf(ApiError)
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(tokenStorage.get()).toBeNull()
+      expect(aoExpirar).toHaveBeenCalledTimes(1)
+      window.removeEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirar)
+    })
+
+    it('em 401 sem token (anônimo) não dispara EVENTO_SESSAO_EXPIRADA nem tenta /auth/refresh', async () => {
+      const aoExpirar = vi.fn()
+      window.addEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirar)
+      fetchMock.mockResolvedValueOnce(resposta(401, { erro: 'Credencial inválida' }))
+
+      await expect(
+        request('POST', '/solicitacoes-svo/externas', { publicoComSessaoOpcional: true }),
+      ).rejects.toBeInstanceOf(ApiError)
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      expect(aoExpirar).not.toHaveBeenCalled()
+      window.removeEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirar)
+    })
+  })
 })
