@@ -55,6 +55,7 @@ export interface DeslocamentoSvo {
   motorista_id: number;
   km_inicial: number;
   status: string;
+  tem_roteiro?: boolean;
 }
 
 export function expiraEm(criadoEm: Date | string): Date {
@@ -70,7 +71,8 @@ export async function deslocamentoDaOrdem(
   const consulta = conexao('deslocamentos_svo as d')
     .join('deslocamentos_svo_ordens as dor', 'dor.deslocamento_svo_id', 'd.id')
     .where('dor.ordem_svo_id', ordemId)
-    .first('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.km_inicial', 'd.status');
+    .first('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.km_inicial', 'd.status',
+      conexao.raw('EXISTS (SELECT 1 FROM deslocamentos_svo_roteiros r WHERE r.deslocamento_id = d.id) AS tem_roteiro'));
   return travar ? consulta.forUpdate('d') : consulta;
 }
 
@@ -80,9 +82,10 @@ export async function deslocamentoEmCursoDoVeiculo(
   veiculoId: number,
   travar = false
 ): Promise<DeslocamentoSvo | undefined> {
-  const consulta = conexao('deslocamentos_svo')
-    .where({ veiculo_id: veiculoId, status: 'EM_CURSO' })
-    .first('id', 'veiculo_id', 'motorista_id', 'km_inicial', 'status');
+  const consulta = conexao('deslocamentos_svo as d')
+    .where({ 'd.veiculo_id': veiculoId, 'd.status': 'EM_CURSO' })
+    .first('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.km_inicial', 'd.status',
+      conexao.raw('EXISTS (SELECT 1 FROM deslocamentos_svo_roteiros r WHERE r.deslocamento_id = d.id) AS tem_roteiro'));
   return travar ? consulta.forUpdate() : consulta;
 }
 
@@ -101,6 +104,45 @@ export async function evidenciaDaFase(
     })
     .whereIn('status', STATUS_DA_FASE)
     .first();
+}
+
+/** Identifica se há pendências e qual ordem é referência da finalização física de um deslocamento SVO. */
+export async function ordemReferenciaFinalizacaoSvo(
+  conexao: Knex | Knex.Transaction,
+  deslocamentoId: number,
+): Promise<{ pendente: boolean; ultimaConcluida: Record<string, any> | undefined; referenciaId: number | undefined }> {
+  const ordens = conexao('ordens_svo as o')
+    .join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
+    .where('v.deslocamento_svo_id', deslocamentoId);
+  const pendente = Boolean(await ordens.clone().whereNotIn('o.status', ['CONCLUIDA', 'CANCELADA']).first('o.id'));
+  if (pendente) return { pendente: true, ultimaConcluida: undefined, referenciaId: undefined };
+  const ultimaConcluida = await ordens.clone().where('o.status', 'CONCLUIDA')
+    .orderBy('o.data_hora_conclusao', 'desc', 'last').orderBy('o.id', 'desc').first('o.*');
+  const cancelada = ultimaConcluida ? undefined : await ordens.clone().where('o.status', 'CANCELADA')
+    .orderBy('o.id').first('o.id');
+  return { pendente: false, ultimaConcluida, referenciaId: ultimaConcluida?.id ?? cancelada?.id };
+}
+
+/** Consultar após bloquear o deslocamento e antes de gravar qualquer etapa ou evidência. */
+export async function validarProgressaoOdometroSvo(
+  trx: Knex.Transaction,
+  deslocamento: DeslocamentoSvo,
+  km: number,
+): Promise<void> {
+  const ordens = await trx('ordens_svo as o')
+    .join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
+    .where('v.deslocamento_svo_id', deslocamento.id)
+    .whereNotNull('o.data_hora_saida')
+    .first(trx.raw(`MAX(o.km_inicial) AS saida,
+      MAX(o.km_final) FILTER (WHERE o.status = 'CONCLUIDA') AS entrega`));
+  const evidencia = await trx('evidencias_odometro')
+    .where({ tipo_operacao: 'SVO', deslocamento_svo_id: deslocamento.id })
+    .whereIn('status', STATUS_DA_FASE)
+    .max('km_registrado as km').first();
+  const minimo = Math.max(deslocamento.km_inicial, ordens?.saida ?? 0, ordens?.entrega ?? 0, evidencia?.km ?? 0);
+  if (km < minimo) {
+    throw new AppError(`O odômetro não pode ser menor que o último marco válido do deslocamento (${minimo} km)`, 409);
+  }
 }
 
 interface ViagemEmTransicao {
@@ -136,6 +178,7 @@ async function confirmarProvisoria(trx: Knex.Transaction, t: Transicao, deslocam
   if (
     !evidencia ||
     !daViagem ||
+    (t.tipo === 'SVO' && evidencia.deslocamento_svo_id !== null && evidencia.deslocamento_svo_id !== deslocamentoId) ||
     evidencia.tipo_operacao !== t.tipo ||
     evidencia.fase !== t.fase ||
     evidencia.modalidade !== 'FOTO' ||
@@ -213,9 +256,28 @@ async function cobrirFase(
  */
 async function vincularDeslocamento(trx: Knex.Transaction, t: Transicao): Promise<DeslocamentoSvo> {
   const ligado = await deslocamentoDaOrdem(trx, t.viagemId, true);
-  if (ligado) return ligado;
+  if (ligado?.status === 'PLANEJADO') {
+    if (t.fase !== 'SAIDA') throw new AppError('Deslocamento ainda não iniciado', 409);
+    const ocupado = await trx('deslocamentos_svo').where({ status: 'EM_CURSO' })
+      .andWhere((q) => q.where('veiculo_id', ligado.veiculo_id).orWhere('motorista_id', ligado.motorista_id)).first('id');
+    if (ocupado) throw new AppError('Recurso já está em outro deslocamento físico', 409);
+    const roteiro = await trx('deslocamentos_svo_roteiros').where({ deslocamento_id: ligado.id }).first('versao');
+    if (!roteiro) throw new AppError('Planejamento do deslocamento não publicado', 409);
+    await trx('deslocamentos_svo').where({ id: ligado.id }).update({
+      status: 'EM_CURSO', km_inicial: t.km, iniciado_por: t.autorId,
+      data_hora_saida: trx.fn.now(), versao_roteiro_saida: roteiro.versao,
+    });
+    return { ...ligado, status: 'EM_CURSO', km_inicial: t.km };
+  }
+  if (ligado) {
+    if (ligado.status !== 'EM_CURSO') throw new AppError('Deslocamento já encerrado', 409);
+    return ligado;
+  }
 
   let deslocamento = await deslocamentoEmCursoDoVeiculo(trx, t.viagem.veiculo_id, true);
+  if (deslocamento?.tem_roteiro) {
+    throw new AppError('A ordem precisa ser incluída no roteiro do deslocamento antes da saída', 409);
+  }
   if (deslocamento && deslocamento.motorista_id !== t.viagem.motorista_id) {
     throw new AppError('O veículo já está em outro deslocamento SVO com outro motorista', 409);
   }
@@ -255,6 +317,7 @@ export async function registrarEvidenciaNaTransicao(trx: Knex.Transaction, t: Tr
     return cobrirFase(trx, t, t.viagemId);
   }
   const deslocamento = await vincularDeslocamento(trx, t);
+  await validarProgressaoOdometroSvo(trx, deslocamento, t.km);
   return cobrirFase(trx, t, deslocamento.id, deslocamento.id);
 }
 
@@ -272,7 +335,7 @@ export type ConclusaoOperacao =
  * quando esta é a última; a própria ordem, se ela não tem deslocamento (anterior às fotos); `null` se o
  * deslocamento continua (ainda há ordem em curso) ou na viagem administrativa.
  */
-export async function concluirOperacao(trx: Knex.Transaction, t: Transicao): Promise<ConclusaoOperacao> {
+export async function concluirOperacao(trx: Knex.Transaction, t: Transicao, conclusaoFisica = false): Promise<ConclusaoOperacao> {
   const iniciarRetencao = (consulta: Knex.QueryBuilder) =>
     consulta
       .where({ status: 'ATIVA' })
@@ -289,11 +352,11 @@ export async function concluirOperacao(trx: Knex.Transaction, t: Transicao): Pro
 
   const deslocamento = await deslocamentoDaOrdem(trx, t.viagemId, true);
   if (!deslocamento) return { deslocamentoId: null, ordens: [t.viagemId] };
-  if (deslocamento.status !== 'EM_CURSO') return null;
+  if (deslocamento.status !== 'EM_CURSO' || (deslocamento.tem_roteiro && !conclusaoFisica)) return null;
   const pendentes = await trx('deslocamentos_svo_ordens as dor')
     .join('ordens_svo as o', 'o.id', 'dor.ordem_svo_id')
     .where('dor.deslocamento_svo_id', deslocamento.id)
-    .whereIn('o.status', ['EM_DESLOCAMENTO', 'NO_LOCAL'])
+    .whereIn('o.status', conclusaoFisica ? ['ALOCADA', 'EM_DESLOCAMENTO', 'NO_LOCAL'] : ['EM_DESLOCAMENTO', 'NO_LOCAL'])
     .first('o.id');
   if (pendentes) return null;
 
@@ -306,7 +369,9 @@ export async function concluirOperacao(trx: Knex.Transaction, t: Transicao): Pro
       data_hora_conclusao: trx.fn.now(),
     });
   await iniciarRetencao(trx('evidencias_odometro').where({ tipo_operacao: 'SVO', deslocamento_svo_id: deslocamento.id }));
-  const ordens: number[] = await trx('deslocamentos_svo_ordens')
-    .where({ deslocamento_svo_id: deslocamento.id }).orderBy('ordem_svo_id').pluck('ordem_svo_id');
+  const ordens: number[] = await trx('deslocamentos_svo_ordens as v')
+    .join('ordens_svo as o', 'o.id', 'v.ordem_svo_id')
+    .where('v.deslocamento_svo_id', deslocamento.id).where('o.status', 'CONCLUIDA')
+    .orderBy('v.ordem_svo_id').pluck('v.ordem_svo_id');
   return { deslocamentoId: deslocamento.id, ordens };
 }
