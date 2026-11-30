@@ -425,6 +425,9 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.pontos_percurso_gps') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.pontos_percurso_gps FROM %I', '${appUser}');
           END IF;
+          IF to_regclass('public.auditorias_localizacao_unidade') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.auditorias_localizacao_unidade FROM PUBLIC, %I', '${appUser}');
+          END IF;
         END $$;`
       );
 

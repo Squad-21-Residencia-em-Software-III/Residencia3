@@ -38,7 +38,8 @@
     "db:inventariar-cnh": "node scripts/inventariar-cnh-motoristas.cjs",
     "db:validar-acompanhamento-externo-svo": "tsx scripts/validar-acompanhamento-externo-svo.cjs",
     "db:validar-paradas-roteiro-adm": "node scripts/validar-migration-paradas-roteiro-adm.cjs",
-    "db:validar-coordenadas-enderecos": "node scripts/validar-migration-coordenadas-enderecos.cjs"
+    "db:validar-coordenadas-enderecos": "node scripts/validar-migration-coordenadas-enderecos.cjs",
+    "db:validar-localizacao-unidades": "node scripts/validar-migration-localizacao-unidades.cjs"
   },
   "keywords": [],
   "author": "",
