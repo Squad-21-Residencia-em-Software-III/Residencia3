@@ -15,14 +15,14 @@ export function restringirFrotaAdministrativa(origem: Origem) {
     if (origem === 'veiculo-body' && req.body?.veiculo_id != null) ids.push(Number(req.body.veiculo_id));
     if (origem === 'multa' || origem === 'manutencao') {
       const id = Number(req.params.id);
-      if (Number.isInteger(id) && id > 0) {
+      if (Number.isInteger(id) && id > 0 && (origem !== 'multa' || id <= 2147483647)) {
         const registro = await db(origem === 'multa' ? 'multas' : 'manutencoes').where({ id }).first('veiculo_id');
         if (registro) ids.push(Number(registro.veiculo_id));
       }
       if (req.body?.veiculo_id != null) ids.push(Number(req.body.veiculo_id));
     }
     for (const id of ids) {
-      if (!Number.isInteger(id) || id <= 0) continue;
+      if (!Number.isInteger(id) || id <= 0 || id > 2147483647) continue;
       const veiculo = await db('veiculos').where({ id }).first('tipo_frota');
       if (!veiculo) throw new AppError('Veículo não encontrado', 404);
       if (veiculo.tipo_frota !== 'ADMINISTRATIVA') throw new AppError('Acesso não autorizado a veículo SVO', 403);
