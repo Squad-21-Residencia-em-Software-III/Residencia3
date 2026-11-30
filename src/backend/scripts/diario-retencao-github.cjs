@@ -100,7 +100,7 @@ async function escrever(arquivo, payload, chave) {
   await fs.writeFile(arquivo, criptografarPayloadBackup(payload, chave).buffer, { flag: 'wx', mode: 0o600 });
 }
 
-async function executarOperacaoDiario({ acao, arquivo, chave, rodada, github, noBanco }) {
+async function executarOperacaoDiario({ acao, arquivo, arquivoCerca, chave, rodada, github, noBanco }) {
   if (!/^[0-9]{1,20}$/.test(rodada ?? '') || process.env.GITHUB_RUN_ATTEMPT !== '1') {
     throw new Error('Use a primeira tentativa de uma nova execução do workflow');
   }
@@ -113,7 +113,7 @@ async function executarOperacaoDiario({ acao, arquivo, chave, rodada, github, no
     return;
   }
 
-  const cercaBuffer = await github.baixarCerca(rodada);
+  const cercaBuffer = arquivoCerca ? await fs.readFile(arquivoCerca) : await github.baixarCerca(rodada);
   const cerca = verificarCerca(cercaBuffer, chave, rodada);
   if (acao === 'abrir') {
     if (hash(await fs.readFile(arquivo)) !== hash(cercaBuffer)) throw new Error('Upload da cerca divergente');

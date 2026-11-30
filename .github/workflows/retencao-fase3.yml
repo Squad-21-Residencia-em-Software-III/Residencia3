@@ -64,6 +64,7 @@ jobs:
           RETENCAO_DIARIO_CHAVE: ${{ secrets.FSPH_FASE3_DIARIO_CHAVE }}
         run: npm run db:retencao-fase3:recuperar -- planejar "$RUNNER_TEMP/cerca.backup.enc"
       - name: Conservar cerca independente
+        id: publicar_cerca
         if: steps.diario.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
@@ -71,11 +72,19 @@ jobs:
           path: ${{ runner.temp }}/cerca.backup.enc
           retention-days: 90
           if-no-files-found: error
+      - name: Reler cerca publicada
+        id: reler_cerca
+        if: steps.publicar_cerca.outcome == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.publicar_cerca.outputs.artifact-id }}
+          path: ${{ runner.temp }}/cerca-publicada
+          digest-mismatch: error
       - name: Abrir janela de descarte
         id: abrir
-        if: steps.diario.outcome == 'success'
+        if: steps.reler_cerca.outcome == 'success'
         env: *credencial_diario
-        run: npm run db:retencao-fase3:recuperar -- abrir "$RUNNER_TEMP/cerca.backup.enc"
+        run: npm run db:retencao-fase3:recuperar -- abrir "$RUNNER_TEMP/cerca.backup.enc" "$RUNNER_TEMP/cerca-publicada/cerca.backup.enc"
       - name: Processar políticas habilitadas
         env:
           POSTGRES_HOST: ${{ secrets.FSPH_FASE3_PG_HOST }}
@@ -127,7 +136,7 @@ jobs:
         id: selar
         if: always() && steps.abrir.outcome == 'success'
         env: *credencial_diario
-        run: npm run db:retencao-fase3:recuperar -- selar "$RUNNER_TEMP/diario.backup.enc"
+        run: npm run db:retencao-fase3:recuperar -- selar "$RUNNER_TEMP/diario.backup.enc" "$RUNNER_TEMP/cerca-publicada/cerca.backup.enc"
       - name: Conservar diário selado
         if: always() && steps.selar.outcome == 'success'
         uses: actions/upload-artifact@v7

@@ -136,7 +136,7 @@ async function concluir(trx, descartes, rodada) {
 }
 
 async function executar(args = process.argv.slice(2), github) {
-  const [acao, arquivo] = args;
+  const [acao, arquivo, arquivoCerca] = args;
   const { RETENCAO_DIARIO_CHAVE: chave, POSTGRES_HOST: host, POSTGRES_DB: banco } = process.env;
   const operacaoDiario = ['planejar', 'abrir', 'selar'].includes(acao);
   if ((!['exportar', 'preparar', 'concluir'].includes(acao) && !operacaoDiario) || !arquivo || !chave || chave.length < 32 || !host || !banco) {
@@ -144,7 +144,8 @@ async function executar(args = process.argv.slice(2), github) {
   }
   const repositorio = process.env.RETENCAO_DIARIO_REPOSITORIO ?? process.env.GITHUB_REPOSITORY;
   if (operacaoDiario) {
-    await executarOperacaoDiario({ acao, arquivo, chave, rodada: process.env.GITHUB_RUN_ID,
+    if (acao !== 'planejar' && !arquivoCerca && !github) throw new Error('Cerca publicada obrigatória');
+    await executarOperacaoDiario({ acao, arquivo, arquivoCerca, chave, rodada: process.env.GITHUB_RUN_ID,
       github: github ?? clienteGitHub(repositorio), noBanco: (trabalho) => noBanco(trabalho, true) });
     return;
   }
