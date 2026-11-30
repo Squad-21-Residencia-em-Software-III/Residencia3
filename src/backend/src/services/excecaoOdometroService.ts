@@ -19,7 +19,7 @@ import {
 import { notificacaoSvoService } from './notificacaoSvoService';
 import { publicarNotificacao } from './publicacaoNotificacoes';
 import {
-  deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, evidenciaDaFase, ordemReferenciaFinalizacaoSvo, type FaseOdometro,
+  deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, evidenciaDaFase, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, type FaseOdometro,
 } from './evidenciaOdometroTransicao';
 import { buscarParaAtualizar, garantirAcesso, garantirAcessoAoRegistro, OPERACOES } from './viagemService';
 
@@ -42,7 +42,7 @@ async function garantirFaseAberta(trx: Knex.Transaction, ref: Referencia, viagem
   let valida = fase === 'SAIDA'
     ? viagem.status === operacao.agendada
     : tipo === 'SVO' ? ordemSvoEmCurso(viagem.status) : viagem.status === operacao.emAndamento;
-  if (fase === 'CHEGADA' && deslocamento?.tem_roteiro) {
+  if (fase === 'CHEGADA' && deslocamento && exigeEncerramentoFisicoSvo(deslocamento)) {
     valida = deslocamento.status === 'EM_CURSO' && deslocamento.motorista_id === viagem.motorista_id &&
       (await ordemReferenciaFinalizacaoSvo(trx, deslocamento.id)).referenciaId === id;
   }

@@ -20,7 +20,10 @@ import { unidadeModel } from '../models/unidadeModel';
 import type { CriarViagemInput, ReprogramarViagemAdministrativaInput, TipoOperacao } from '../validators/viagemSchemas';
 import { travarAgendaSvo, validarAgendaSvo } from './agendaSvoService';
 import { garantirPerfilOperacional } from './autorizacaoOperacionalSvo';
-import { concluirOperacao, deslocamentoDaOrdem, ordemReferenciaFinalizacaoSvo, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
+import { concluirOperacao, deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
+import { gestorCompetenteGps, gravarMarcoGps, prepararReenvioMarco, revalidarAutorGps, versaoAtualMarco, type AutorMarcoGps } from './marcoGpsOperacional';
+import type { EntradaMarcoGps, Marco } from './checkpointGps';
+import { validarParadaDoMarco } from './excecaoGpsService';
 import { reavaliarFilaSvo } from './filaSvoService';
 import { notificacaoSvoService } from './notificacaoSvoService';
 import { publicarNotificacao } from './publicacaoNotificacoes';
@@ -486,8 +489,61 @@ async function detalhar(trx: Knex.Transaction, tipo: TipoOperacao, id: number): 
   return viagem;
 }
 
+export async function registrarCheckpointParadaAdministrativa(
+  trx: Knex.Transaction, viagemId: number, paradaId: number, autor: AutorMarcoGps, gps: EntradaMarcoGps,
+) {
+  const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);
+  await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem);
+  if (gps.versao === null) throw new AppError('Informe a versão da parada.', 422, 'GPS_MARCO_CONFLITO');
+  const marco = { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'PARADA', paradaId, versao: gps.versao } as const;
+  await validarParadaDoMarco(trx, marco);
+  const parada = await trx('solicitacoes_viagem_paradas')
+    .where({ id: paradaId, solicitacao_id: viagem.solicitacao_id }).forShare().first('estado');
+  if (parada?.estado !== 'REALIZADA') {
+    throw new AppError('A decisão operacional da parada é necessária.', 409, 'GPS_PARADA_SEM_DECISAO');
+  }
+  const recibo = await prepararReenvioMarco(trx, autor, viagem, 'ADMINISTRATIVA:PARADA:' + viagemId + ':' + paradaId, gps);
+  if (recibo?.existente) return recibo.existente;
+  if (viagem.status !== 'EM_ANDAMENTO') throw new AppError('A viagem precisa estar em andamento.', 409);
+  const anterior = await trx('checkpoints_gps').where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId }).first('id');
+  if (anterior) throw new AppError('Parada já possui checkpoint.', 409, 'GPS_MARCO_CONFLITO');
+  const checkpointId = await gravarMarcoGps(trx, marco, autor, viagem, gps, true, viagem.data_hora_efetiva_saida);
+  await registrarAuditoria(trx, autor.id, 'REGISTROU_CHECKPOINT_PARADA viagem=' + viagemId + ' parada=' + paradaId);
+  return recibo!.confirmar(checkpointId);
+}
+
 export const viagemService = {
-  async registrarChegadaLocalSvo(ordemId: number, autor: Autor) {
+  async consultarPoliticaGps(tipo: TipoOperacao, id: number, autor: AutorMarcoGps) {
+    return db.transaction(async trx => {
+      if (tipo === 'SVO') await travarAgendaSvo(trx);
+      const viagem = await buscarParaAtualizar(trx, tipo, id);
+      await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
+      await revalidarAutorGps(trx, autor);
+      const modoNova = env.recursosOperacionais.flags.gpsObrigatorio;
+      const ligado = tipo === 'SVO' ? await deslocamentoDaOrdem(trx, id, true) : undefined;
+      const emCurso = tipo === 'SVO' && !ligado && viagem.veiculo_id
+        ? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id, true)
+        : undefined;
+      const deslocamento = ligado ?? (emCurso?.motorista_id === viagem.motorista_id && !emCurso?.tem_roteiro ? emCurso : undefined);
+      const marco: Marco = tipo === 'SVO'
+        ? { operacao: tipo, deslocamentoId: deslocamento?.id ?? 0, etapa: 'SAIDA' }
+        : { operacao: tipo, viagemId: id, etapa: 'SAIDA' };
+      if ((autor.perfil === PERFIS.GESTOR_FROTA || autor.perfil === PERFIS.GESTOR_SVO) &&
+          !await gestorCompetenteGps(trx, autor.id, marco)) throw new AppError('Gestor sem acesso ao marco.', 403);
+      const versao = tipo === 'SVO' && !deslocamento ? null : await versaoAtualMarco(trx, marco);
+      const gpsObrigatorio = tipo === 'ADMINISTRATIVA'
+        ? viagem.status === 'AGENDADA' ? modoNova : viagem.gps_obrigatorio_na_saida === true
+        : !deslocamento || deslocamento.status === 'PLANEJADO' ? modoNova : deslocamento.gps_obrigatorio_na_saida === true;
+      const referencia = deslocamento?.status === 'EM_CURSO' && exigeEncerramentoFisicoSvo(deslocamento)
+        ? await ordemReferenciaFinalizacaoSvo(trx, deslocamento.id) : undefined;
+      return {
+        versao, gpsObrigatorio, deslocamentoId: deslocamento?.id ?? null,
+        saidaFisicaRegistrada: tipo === 'SVO' ? !!deslocamento && deslocamento.status !== 'PLANEJADO' : !!viagem.data_hora_efetiva_saida,
+        ordemReferenciaFinal: referencia && !referencia.pendente ? referencia.referenciaId ?? null : null,
+      };
+    });
+  },
+  async registrarChegadaLocalSvo(ordemId: number, autor: AutorMarcoGps, gps?: EntradaMarcoGps) {
     garantirPerfilOperacional('SVO', autor);
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
@@ -495,6 +551,9 @@ export const viagemService = {
       const ordem = await buscarParaAtualizar(trx, 'SVO', ordemId);
 
       await garantirAcessoAoRegistro(trx, autor, 'SVO', ordem);
+
+      const recibo = await prepararReenvioMarco(trx, autor, ordem, 'SVO:CHEGADA:' + ordemId, gps);
+      if (recibo?.existente) return { ...await detalhar(trx, 'SVO', ordemId), marcoGps: recibo.existente };
 
       if (ordem.status !== 'EM_DESLOCAMENTO') {
         throw new AppError(
@@ -504,6 +563,12 @@ export const viagemService = {
       }
 
       const deslocamento = await deslocamentoDaOrdem(trx, ordemId, true);
+      const checkpointId = deslocamento
+        ? await gravarMarcoGps(trx, { operacao: 'SVO', deslocamentoId: deslocamento.id, ordemId, etapa: 'CHEGADA' },
+          autor, ordem, gps, deslocamento.gps_obrigatorio_na_saida === true, deslocamento.data_hora_saida)
+        : null;
+      if (!deslocamento && gps) throw new AppError('Deslocamento físico não identificado.', 409);
+      const marcoGps = await recibo?.confirmar(checkpointId);
       if (deslocamento?.tem_roteiro) await registrarEtapaRoteiroSvo(trx, deslocamento.id, ordemId, 'COLETA', autor.id);
       await trx('ordens_svo')
         .where({ id: ordemId })
@@ -517,7 +582,7 @@ export const viagemService = {
       // S6 (SCRUM-235): só na central, sem push
       await notificacaoSvoService.publicarChegadaLocal(ordemId, autor.id, trx);
 
-      return detalhar(trx, 'SVO', ordemId);
+      return { ...await detalhar(trx, 'SVO', ordemId), ...(marcoGps && { marcoGps }) };
     });
   },
 
@@ -751,7 +816,7 @@ export const viagemService = {
   },
 
   // evidenciaId: foto do odômetro enviada antes em POST /evidencias-odometro (SCRUM-208)
-  async iniciarViagem(tipo: TipoOperacao, viagemId: number, kmInicial: number, autor: Autor, evidenciaId?: number) {
+  async iniciarViagem(tipo: TipoOperacao, viagemId: number, kmInicial: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
     garantirPerfilOperacional(tipo, autor);
     const operacao = OPERACOES[tipo];
 
@@ -761,6 +826,9 @@ export const viagemService = {
       }
       let viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
+      const recibo = await prepararReenvioMarco(trx, autor, viagem, tipo + ':SAIDA:' + viagemId, gps, kmInicial, evidenciaId);
+      if (recibo?.existente) return { ...await detalhar(trx, tipo, viagemId), marcoGps: recibo.existente };
+
       if (viagem.status !== operacao.agendada) {
         throw new AppError('Apenas viagens agendadas podem ser iniciadas', 400);
       }
@@ -802,17 +870,40 @@ export const viagemService = {
         }
       }
 
+      const gpsObrigatorio = env.recursosOperacionais.flags.gpsObrigatorio;
+      const deslocamentoAnterior = tipo === 'SVO' && (gpsObrigatorio || gps)
+        ? await deslocamentoDaOrdem(trx, viagemId, true) ?? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id, true)
+        : undefined;
+      const primeiraSaida = deslocamentoAnterior?.status !== 'EM_CURSO';
+
       // Foto da saída: confirmada na mesma transação, ou a transição não acontece
       const evidenciaSaida = await registrarEvidenciaNaTransicao(trx, {
         tipo, viagemId, viagem, fase: 'SAIDA', km: kmInicial, evidenciaId, autorId: autor.id,
       });
 
+      let checkpointId: number | null = null;
+      if (tipo === 'ADMINISTRATIVA') {
+        checkpointId = await gravarMarcoGps(trx, { operacao: tipo, viagemId, etapa: 'SAIDA' }, autor, viagem, gps,
+          gpsObrigatorio, viagem.gps_marco_disponivel_em, evidenciaSaida);
+      } else if (gpsObrigatorio || gps) {
+        const deslocamento = await deslocamentoDaOrdem(trx, viagemId, true);
+        if (!deslocamento) throw new AppError('Deslocamento físico não identificado.', 409);
+        if (primeiraSaida) {
+          checkpointId = await gravarMarcoGps(trx, { operacao: tipo, deslocamentoId: deslocamento.id, etapa: 'SAIDA' },
+            autor, viagem, gps, gpsObrigatorio, viagem.gps_marco_disponivel_em ?? viagem.data_hora_chamado, evidenciaSaida, viagemId);
+          if (gpsObrigatorio) await trx('deslocamentos_svo').where({ id: deslocamento.id }).update({ gps_obrigatorio_na_saida: true });
+        } else if (gps?.evidencia) {
+          throw new AppError('A saída física do deslocamento já foi registrada.', 409, 'GPS_MARCO_CONFLITO');
+        }
+      }
+      const marcoGps = await recibo?.confirmar(checkpointId);
       // Atualiza a viagem
       await trx(operacao.tabela)
         .where({ id: viagemId })
         .update({
           status: operacao.emAndamento,
           km_inicial: kmInicial,
+          ...(tipo === 'ADMINISTRATIVA' && gpsObrigatorio && { gps_obrigatorio_na_saida: true }),
           ...(operacao.colunaSaida && { [operacao.colunaSaida]: new Date() }),
         });
 
@@ -840,11 +931,11 @@ export const viagemService = {
         );
       }
 
-      return detalhar(trx, tipo, viagemId);
+      return { ...await detalhar(trx, tipo, viagemId), ...(marcoGps && { marcoGps }) };
     });
   },
 
-  async finalizarViagem(tipo: TipoOperacao, viagemId: number, kmFinal: number, autor: Autor, evidenciaId?: number) {
+  async finalizarViagem(tipo: TipoOperacao, viagemId: number, kmFinal: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
     garantirPerfilOperacional(tipo, autor);
     const operacao = OPERACOES[tipo];
 
@@ -852,6 +943,9 @@ export const viagemService = {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
       const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
+      const recibo = await prepararReenvioMarco(trx, autor, viagem, tipo + ':FINALIZAR:' + viagemId, gps, kmFinal, evidenciaId);
+      if (recibo?.existente) return { ...await detalhar(trx, tipo, viagemId), marcoGps: recibo.existente };
+
       const emAndamento = tipo === 'SVO' ? ordemSvoEmCurso(viagem.status) : viagem.status === operacao.emAndamento;
       if (!emAndamento) {
         throw new AppError('Apenas viagens em andamento podem ser finalizadas', 400);
@@ -870,12 +964,26 @@ export const viagemService = {
         tipo, viagemId, viagem, fase: 'CHEGADA' as const, km: kmFinal, evidenciaId, autorId: autor.id,
       };
       const deslocamento = tipo === 'SVO' ? await deslocamentoDaOrdem(trx, viagemId, true) : undefined;
-      if (deslocamento?.tem_roteiro && evidenciaId !== undefined) {
+      const conclusaoFisicaSeparada = deslocamento && exigeEncerramentoFisicoSvo(deslocamento);
+      if (deslocamento?.gps_obrigatorio_na_saida && viagem.status !== 'NO_LOCAL') {
+        throw new AppError('Registre a chegada ao local antes de entregar a ordem.', 409);
+      }
+      if (conclusaoFisicaSeparada && evidenciaId !== undefined) {
         throw new AppError('Informe a foto de chegada somente na finalização física do deslocamento', 409);
       }
-      const evidenciaChegada = deslocamento?.tem_roteiro ? undefined : await registrarEvidenciaNaTransicao(trx, transicao);
+      const evidenciaChegada = conclusaoFisicaSeparada ? undefined : await registrarEvidenciaNaTransicao(trx, transicao);
+      const alvoGps = deslocamento ?? (tipo === 'SVO' && gps ? await deslocamentoDaOrdem(trx, viagemId, true) : undefined);
+      if (tipo === 'SVO' && gps && !alvoGps) throw new AppError('Deslocamento físico não identificado.', 409);
+      const checkpointId = tipo === 'ADMINISTRATIVA'
+        ? await gravarMarcoGps(trx, { operacao: tipo, viagemId, etapa: 'FINAL' }, autor, viagem, gps,
+          viagem.gps_obrigatorio_na_saida === true, viagem.data_hora_efetiva_saida, evidenciaChegada)
+        : alvoGps
+          ? await gravarMarcoGps(trx, { operacao: tipo, etapa: 'ENTREGA', deslocamentoId: alvoGps.id, ordemId: viagemId },
+            autor, viagem, gps, alvoGps.gps_obrigatorio_na_saida === true, viagem.data_hora_saida)
+          : null;
+      const marcoGps = await recibo?.confirmar(checkpointId);
+      if (conclusaoFisicaSeparada && deslocamento) await validarProgressaoOdometroSvo(trx, deslocamento, kmFinal);
       if (deslocamento?.tem_roteiro) {
-        await validarProgressaoOdometroSvo(trx, deslocamento, kmFinal);
         await registrarEtapaRoteiroSvo(trx, deslocamento.id, viagemId, 'ENTREGA', autor.id);
       }
 
@@ -939,19 +1047,22 @@ export const viagemService = {
         );
       }
 
-      return detalhar(trx, tipo, viagemId);
+      return { ...await detalhar(trx, tipo, viagemId), ...(marcoGps && { marcoGps }) };
     });
   },
 
-  async finalizarDeslocamentoSvo(id: number, kmFinal: number, autor: Autor, evidenciaId?: number) {
+  async finalizarDeslocamentoSvo(id: number, kmFinal: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
     garantirPerfilOperacional('SVO', autor);
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
       const deslocamento = await trx('deslocamentos_svo as d')
-        .join('deslocamentos_svo_roteiros as r', 'r.deslocamento_id', 'd.id')
-        .where('d.id', id).forUpdate('d').first('d.id', 'd.status', 'd.km_inicial', 'd.veiculo_id', 'd.motorista_id');
+        .leftJoin('deslocamentos_svo_roteiros as r', 'r.deslocamento_id', 'd.id')
+        .where('d.id', id).andWhere(q => q.whereNotNull('r.deslocamento_id').orWhere('d.gps_obrigatorio_na_saida', true))
+        .forUpdate('d').first('d.*');
       if (!deslocamento) throw new AppError('Deslocamento com roteiro não encontrado', 404);
       await garantirAcessoAoRegistro(trx, autor, 'SVO', deslocamento);
+      const recibo = await prepararReenvioMarco(trx, autor, deslocamento, 'SVO:FISICO_FINAL:' + id, gps, kmFinal, evidenciaId);
+      if (recibo?.existente) return { deslocamentoId: id, status: 'CONCLUIDO', marcoGps: recibo.existente };
       if (deslocamento.status !== 'EM_CURSO') throw new AppError('Deslocamento não está em curso', 409);
 
       const referencia = await ordemReferenciaFinalizacaoSvo(trx, id);
@@ -962,7 +1073,10 @@ export const viagemService = {
       const ultima = referencia.ultimaConcluida;
       const transicao = { tipo: 'SVO' as const, viagemId: referencia.referenciaId, viagem: deslocamento, fase: 'CHEGADA' as const,
         km: kmFinal, evidenciaId, autorId: autor.id };
-      await registrarEvidenciaNaTransicao(trx, transicao);
+      const evidenciaChegada = await registrarEvidenciaNaTransicao(trx, transicao);
+      const checkpointId = await gravarMarcoGps(trx, { operacao: 'SVO', deslocamentoId: id, etapa: 'FINAL' },
+        autor, deslocamento, gps, deslocamento.gps_obrigatorio_na_saida === true, deslocamento.data_hora_saida, evidenciaChegada);
+      const marcoGps = await recibo?.confirmar(checkpointId);
       const conclusao = await concluirOperacao(trx, transicao, true);
       if (!conclusao) throw new AppError('O deslocamento não pode ser finalizado', 409);
       await trx('veiculos').where({ id: deslocamento.veiculo_id })
@@ -971,7 +1085,7 @@ export const viagemService = {
       if (ultima) await notificacaoSvoService.publicarConclusaoColeta(conclusao, ultima.id, autor.id, trx);
       await reavaliarFilaSvo(trx, autor.id);
       await registrarAuditoria(trx, autor.id, 'FINALIZOU_DESLOCAMENTO_SVO id=' + id);
-      return { deslocamentoId: id, status: 'CONCLUIDO' };
+      return { deslocamentoId: id, status: 'CONCLUIDO', ...(marcoGps && { marcoGps }) };
     });
   },
 

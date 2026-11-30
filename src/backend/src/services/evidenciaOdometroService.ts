@@ -16,7 +16,7 @@ import {
   deslocamentoEmCursoDoVeiculo,
   evidenciaDaFase,
   expiraEm,
-  ordemReferenciaFinalizacaoSvo,
+  exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo,
   STATUS_DA_FASE,
   type EvidenciaOdometroRow,
   type FaseOdometro,
@@ -89,7 +89,7 @@ async function criarProvisoria(
   const deslocamentoChegada = tipo === 'SVO' && dados.fase === 'CHEGADA'
     ? await deslocamentoDaOrdem(trx, dados.viagem_id)
     : undefined;
-  if (deslocamentoChegada?.tem_roteiro) {
+  if (deslocamentoChegada && exigeEncerramentoFisicoSvo(deslocamentoChegada)) {
     if (deslocamentoChegada.status !== 'EM_CURSO') {
       throw new AppError('A foto de chegada só pode ser enviada para deslocamentos em curso', 409);
     }

@@ -10,18 +10,21 @@ import { PERFIS, type Perfil } from '../constants/perfis';
 function ehErroUnicidadeMulta(erro: unknown): boolean {
   if (!erro || typeof erro !== 'object') return false;
   const { code, constraint } = erro as { code?: unknown; constraint?: unknown };
-  return code === '23505' && constraint === 'uq_multas_orgao_id_infracao';
+  return (
+    code === '23505' &&
+    (constraint === 'uq_multas_orgao_id_infracao_placa' || constraint === 'uq_multas_orgao_id_infracao')
+  );
 }
 
 async function validarVeiculoNoEscopo(
   trx: Knex.Transaction,
   veiculoId: number,
   perfil: Perfil
-): Promise<string> {
+): Promise<{ tipo_frota: string; placa: string }> {
   const veiculo = await trx('veiculos')
     .where({ id: veiculoId })
     .forShare()
-    .first<{ id: number; tipo_frota: string }>('id', 'tipo_frota');
+    .first<{ id: number; tipo_frota: string; placa: string }>('id', 'tipo_frota', 'placa');
 
   if (!veiculo) {
     throw new AppError('Veículo não encontrado', 404);
@@ -33,7 +36,7 @@ async function validarVeiculoNoEscopo(
       'ESCOPO_FROTA_NAO_AUTORIZADO'
     );
   }
-  return veiculo.tipo_frota;
+  return { tipo_frota: veiculo.tipo_frota, placa: veiculo.placa };
 }
 
 async function validarMotoristaNoEscopo(
@@ -77,8 +80,16 @@ function validarCompatibilidade(tipoFrota: string, tipoMotorista?: string): void
   }
 }
 
-function temIdentificacaoForte(orgao?: string | null, idInfracao?: string | null): boolean {
-  return Boolean(normalizarIdentificacaoMulta(orgao ?? '') && normalizarIdentificacaoMulta(idInfracao ?? ''));
+function temIdentificacaoForte(
+  orgao?: string | null,
+  idInfracao?: string | null,
+  placa?: string | null
+): boolean {
+  return Boolean(
+    normalizarIdentificacaoMulta(orgao ?? '') &&
+    normalizarIdentificacaoMulta(idInfracao ?? '') &&
+    normalizarIdentificacaoMulta(placa ?? '')
+  );
 }
 
 export const multaService = {
@@ -86,13 +97,14 @@ export const multaService = {
     dados = criarMultaSchema.parse(dados);
     return db.transaction(async (trx) => {
       const competencia = await validarAutor(trx, autorId, perfil);
-      const frota = await validarVeiculoNoEscopo(trx, dados.veiculo_id, competencia);
+      const veiculo = await validarVeiculoNoEscopo(trx, dados.veiculo_id, competencia);
+      const placaVeiculo = normalizarIdentificacaoMulta(veiculo.placa) || null;
 
       if (dados.motorista_id !== undefined && dados.motorista_id !== null) {
-        validarCompatibilidade(frota, await validarMotoristaNoEscopo(trx, dados.motorista_id, competencia));
+        validarCompatibilidade(veiculo.tipo_frota, await validarMotoristaNoEscopo(trx, dados.motorista_id, competencia));
       }
 
-      const avisoDuplicidade = !temIdentificacaoForte(dados.orgao_autuador, dados.id_infracao)
+      const avisoDuplicidade = !temIdentificacaoForte(dados.orgao_autuador, dados.id_infracao, placaVeiculo)
         ? await multaModel.buscarPossivelDuplicidadeFraca(
             { veiculo_id: dados.veiculo_id, dataCivil: dataCivilInfracao(dados.data_infracao), valor: dados.valor, apenasAdministrativa: competencia === PERFIS.GESTOR_FROTA },
             trx
@@ -101,11 +113,11 @@ export const multaService = {
 
       let multa: Multa;
       try {
-        multa = await multaModel.cadastrar(dados, trx);
+        multa = await multaModel.cadastrar({ ...dados, placa_veiculo: placaVeiculo }, trx);
       } catch (erro) {
         if (ehErroUnicidadeMulta(erro)) {
           throw new AppError(
-            'Já existe uma multa registrada para este órgão autuador e número de auto de infração.',
+            'Já existe uma multa registrada para este órgão autuador, número de auto de infração e placa do veículo.',
             409,
             'MULTA_DUPLICADA'
           );
@@ -142,16 +154,17 @@ export const multaService = {
 
       const veiculoId = dados.veiculo_id ?? multaExistente.veiculo_id;
       const motoristaId = dados.motorista_id === undefined ? multaExistente.motorista_id : dados.motorista_id;
-      const frotas = new Map<number, string>();
-      for (const id of [...new Set([multaExistente.veiculo_id, veiculoId])].sort((a, b) => a - b)) {
-        frotas.set(id, await validarVeiculoNoEscopo(trx, id, competencia));
+      const veiculos = new Map<number, { tipo_frota: string; placa: string }>();
+      for (const vid of [...new Set([multaExistente.veiculo_id, veiculoId])].sort((a, b) => a - b)) {
+        veiculos.set(vid, await validarVeiculoNoEscopo(trx, vid, competencia));
       }
+      const veiculoResultante = veiculos.get(veiculoId)!;
       const motoristas = new Map<number, string>();
-      const idsMotoristas = [multaExistente.motorista_id, motoristaId].filter((id): id is number => id != null);
-      for (const id of [...new Set(idsMotoristas)].sort((a, b) => a - b)) {
-        motoristas.set(id, await validarMotoristaNoEscopo(trx, id, competencia));
+      const idsMotoristas = [multaExistente.motorista_id, motoristaId].filter((mid): mid is number => mid != null);
+      for (const mid of [...new Set(idsMotoristas)].sort((a, b) => a - b)) {
+        motoristas.set(mid, await validarMotoristaNoEscopo(trx, mid, competencia));
       }
-      validarCompatibilidade(frotas.get(veiculoId)!, motoristaId == null ? undefined : motoristas.get(motoristaId));
+      validarCompatibilidade(veiculoResultante.tipo_frota, motoristaId == null ? undefined : motoristas.get(motoristaId));
 
       const dataCivil = dataCivilInfracao(dados.data_infracao ?? multaExistente.data_infracao);
       const vencimento = dados.data_vencimento === undefined ? multaExistente.data_vencimento : dados.data_vencimento;
@@ -159,10 +172,18 @@ export const multaService = {
         throw new AppError('A data de vencimento não pode ser anterior à data da infração', 400);
       }
 
+      const trocouVeiculo = dados.veiculo_id !== undefined && dados.veiculo_id !== multaExistente.veiculo_id;
+      const placaResultante = trocouVeiculo
+        ? (normalizarIdentificacaoMulta(veiculoResultante.placa) || null)
+        : (multaExistente.placa_veiculo ?? null);
+      const dadosAtualizacao = trocouVeiculo
+        ? { ...dados, placa_veiculo: placaResultante }
+        : dados;
+
       const orgao = dados.orgao_autuador === undefined ? multaExistente.orgao_autuador : dados.orgao_autuador;
       const auto = dados.id_infracao === undefined ? multaExistente.id_infracao : dados.id_infracao;
       const relevantes = [dados.veiculo_id, dados.data_infracao, dados.valor, dados.orgao_autuador, dados.id_infracao];
-      const avisoDuplicidade = relevantes.some((valor) => valor !== undefined) && !temIdentificacaoForte(orgao, auto)
+      const avisoDuplicidade = relevantes.some((valor) => valor !== undefined) && !temIdentificacaoForte(orgao, auto, placaResultante)
         && await multaModel.buscarPossivelDuplicidadeFraca(
           { veiculo_id: veiculoId, dataCivil, valor: dados.valor ?? multaExistente.valor, excluirId: id, apenasAdministrativa: competencia === PERFIS.GESTOR_FROTA },
           trx
@@ -170,11 +191,11 @@ export const multaService = {
 
       let atualizada: Multa | undefined;
       try {
-        atualizada = await multaModel.atualizar(id, dados, trx);
+        atualizada = await multaModel.atualizar(id, dadosAtualizacao, trx);
       } catch (erro) {
         if (ehErroUnicidadeMulta(erro)) {
           throw new AppError(
-            'Já existe uma multa registrada para este órgão autuador e número de auto de infração.',
+            'Já existe uma multa registrada para este órgão autuador, número de auto de infração e placa do veículo.',
             409,
             'MULTA_DUPLICADA'
           );
