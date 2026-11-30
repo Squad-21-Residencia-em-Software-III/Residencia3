@@ -17,17 +17,22 @@ exports.up = async (knex) => {
     CREATE VIEW public.retencao_fase3_checkpoints AS
     SELECT c.id,
       CASE
-        WHEN c.preservacao_legal THEN 'preservacao'
-        WHEN c.revisao_pendente THEN 'revisao'
-        WHEN (c.operacao = 'ADMINISTRATIVA' AND v.status = 'CONCLUIDA'
-              AND isfinite(v.data_hora_efetiva_saida) AND isfinite(v.data_hora_efetiva_chegada)
-              AND v.data_hora_efetiva_chegada >= v.data_hora_efetiva_saida
-              AND ((v.data_hora_efetiva_chegada AT TIME ZONE 'UTC' + interval '12 months') AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP)
+        WHEN COALESCE(
+          (c.operacao = 'ADMINISTRATIVA' AND v.status = 'CONCLUIDA'
+            AND isfinite(v.data_hora_efetiva_saida) AND isfinite(v.data_hora_efetiva_chegada)
+            AND v.data_hora_efetiva_chegada >= v.data_hora_efetiva_saida
+            AND ((v.data_hora_efetiva_chegada AT TIME ZONE 'UTC' + interval '12 months') AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP)
           OR (c.operacao = 'SVO' AND ds.status = 'CONCLUIDO'
-              AND isfinite(ds.data_hora_saida) AND isfinite(ds.data_hora_conclusao)
-              AND ds.data_hora_conclusao >= ds.data_hora_saida
-              AND ((ds.data_hora_conclusao AT TIME ZONE 'UTC' + interval '12 months') AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP)
-        THEN 'elegivel'
+            AND isfinite(ds.data_hora_saida) AND isfinite(ds.data_hora_conclusao)
+            AND ds.data_hora_conclusao >= ds.data_hora_saida
+            AND ((ds.data_hora_conclusao AT TIME ZONE 'UTC' + interval '12 months') AT TIME ZONE 'UTC') <= CURRENT_TIMESTAMP),
+          false
+        ) THEN
+          CASE
+            WHEN c.preservacao_legal THEN 'preservacao'
+            WHEN c.revisao_pendente THEN 'revisao'
+            ELSE 'elegivel'
+          END
       END AS situacao
     FROM public.checkpoints_gps c
     LEFT JOIN public.viagens_frota v ON v.id = c.viagem_frota_id
@@ -48,14 +53,19 @@ exports.up = async (knex) => {
     CREATE VIEW public.retencao_fase3_externa AS
     SELECT d.solicitacao_id AS id, prazo.retencao_ate,
       CASE
-        WHEN d.preservacao_legal THEN 'preservacao'
-        WHEN d.cancelamento_status = 'PENDENTE' THEN 'revisao'
-        WHEN fisico.tem_roteiro THEN 'copias'
-        WHEN s.status IN ('CONCLUIDA', 'RECUSADA', 'CANCELADA')
-          AND isfinite(d.encerrado_operacional_em)
-          AND NOT COALESCE(fisico.em_aberto, false)
-          AND prazo.retencao_ate <= CURRENT_TIMESTAMP
-        THEN 'elegivel'
+        WHEN COALESCE(
+          s.status IN ('CONCLUIDA', 'RECUSADA', 'CANCELADA')
+            AND isfinite(d.encerrado_operacional_em)
+            AND NOT COALESCE(fisico.em_aberto, false)
+            AND prazo.retencao_ate <= CURRENT_TIMESTAMP,
+          false
+        ) THEN
+          CASE
+            WHEN d.preservacao_legal THEN 'preservacao'
+            WHEN d.cancelamento_status = 'PENDENTE' THEN 'revisao'
+            WHEN fisico.tem_roteiro THEN 'copias'
+            ELSE 'elegivel'
+          END
       END AS situacao
     FROM public.solicitacoes_svo_dados_externos d
     JOIN public.solicitacoes_svo s ON s.id = d.solicitacao_id

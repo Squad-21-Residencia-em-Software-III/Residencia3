@@ -96,6 +96,7 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     const novo = await checkpoint({ deslocamento_svo_id: recenteId }, 'FINAL');
     const antigo = await checkpoint({ deslocamento_svo_id: encerradoId }, 'FINAL');
     const hold = await checkpoint({ deslocamento_svo_id: encerradoId }, 'SAIDA', true);
+    const holdRecente = await checkpoint({ deslocamento_svo_id: recenteId }, 'SAIDA', true);
     // Simula revisão já pendente em um checkpoint histórico. A operação não cria casos novos desse tipo.
     const revisao = await checkpoint({ viagem_frota_id: v.id }, 'SAIDA');
     await schema.transaction(async (trx) => {
@@ -130,7 +131,7 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
       await trx('checkpoints_gps').where({ id: antigo }).update({ preservacao_legal: true });
       expect((await executarRetencaoDadosFase3(job, aplicar, flags)).lotes[0]?.tratados).toBe(1);
     });
-    expect(await app('checkpoints_gps').orderBy('id').pluck('id')).toEqual([ativo, novo, antigo, hold, revisao]);
+    expect(await app('checkpoints_gps').orderBy('id').pluck('id')).toEqual([ativo, novo, antigo, hold, holdRecente, revisao]);
     expect((await executarRetencaoDadosFase3(job, aplicar, flags)).lotes[0]?.tratados).toBe(0);
     expect(await app('viagens_frota').where({ id: v.id }).first('status')).toEqual({ status: 'CONCLUIDA' });
     expect(await app('auditorias').whereLike('acao', 'RETENCAO_GPS_CHECKPOINTS%')).toHaveLength(1);
@@ -164,6 +165,8 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
         tipo_solicitante: 'PESSOA_FISICA', nome_falecido: 'Nome sintético', numero_imovel: '10',
         descricao_ocorrencia: 'Descrição sintética', data_hora_ocorrencia: antiga,
         ciencia_aviso_privacidade: true, versao_aviso_privacidade: 'teste-1',
+        criado_em: new Date(antiga.getTime() - 86400000),
+        analise_iniciada_em: antiga, analise_iniciada_por: executorId,
         encerrado_operacional_em: encerramento, preservacao_legal: preservar,
         preservacao_motivo: preservar ? 'HOLD_SINTETICO' : null,
       });
@@ -179,6 +182,7 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     const elegivel = await externo(antiga);
     const cedo = await externo(recente);
     const protegido = await externo(antiga, true);
+    const protegidoRecente = await externo(recente, true);
     await expect(schema('solicitacoes_svo_dados_externos').where({ solicitacao_id: cedo })
       .update({ retencao_ate: antiga })).rejects.toMatchObject({ code: '23514' });
     const resultado = await executarRetencaoDadosFase3(app, { ...opcoes, politica: 'externa' }, flags);
@@ -189,9 +193,15 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
       local_ocorrencia: 'Endereço removido', destino: null, destino_lat: null, destino_lng: null, status: 'CONCLUIDA',
     });
     expect(await app('solicitacoes_svo_dados_externos').where({ solicitacao_id: elegivel }).first())
-      .toMatchObject({ nome_solicitante: null, cpf_solicitante: null, expurgado_por: executorId });
+      .toMatchObject({
+        nome_solicitante: null,
+        cpf_solicitante: null,
+        analise_iniciada_em: null,
+        analise_iniciada_por: null,
+        expurgado_por: executorId,
+      });
     expect(await app('solicitacoes_svo_credenciais_externas').orderBy('solicitacao_id').pluck('solicitacao_id'))
-      .toEqual([cedo, protegido]);
+      .toEqual([cedo, protegido, protegidoRecente]);
     expect(await app('auditorias').whereLike('acao', 'RETENCAO_EXTERNA_SVO%')).toHaveLength(1);
   });
 

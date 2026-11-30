@@ -5,7 +5,8 @@ const DADOS_A_REMOVER = [
   'nome_solicitante', 'telefone_solicitante', 'email_solicitante', 'cpf_solicitante', 'nome_instituicao',
   'nome_falecido', 'documento_falecido', 'numero_imovel', 'complemento_ocorrencia', 'ponto_referencia',
   'latitude_ocorrencia', 'longitude_ocorrencia', 'descricao_ocorrencia', 'informacoes_medicas',
-  'data_hora_ocorrencia', 'motivo_recusa_publico', 'cancelamento_status', 'cancelamento_solicitado_em',
+  'data_hora_ocorrencia', 'motivo_recusa_publico', 'analise_iniciada_em', 'analise_iniciada_por',
+  'cancelamento_status', 'cancelamento_solicitado_em',
   'cancelamento_motivo', 'cancelamento_decidido_em', 'cancelamento_decidido_por',
   'cancelamento_justificativa_decisao', 'cancelamento_mensagem_publica',
 ];

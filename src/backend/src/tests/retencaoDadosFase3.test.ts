@@ -79,4 +79,59 @@ describe('Retenção segura de dados geográficos e SVO externo (SCRUM-295)', ()
       )
     ).rejects.toThrow(/--executor-id/);
   });
+
+  it('distribui a simulação em lotes sem multiplicar o total e informa bloqueios apenas no primeiro lote', async () => {
+    const dbMock = {
+      raw: vi.fn().mockResolvedValue({
+        rows: [{ elegiveis: '250', preservacao: '3', revisao: '2', copias: '1' }],
+      }),
+    } as never;
+
+    const resultado = await executarRetencaoDadosFase3(dbMock, {
+      politica: 'externa',
+      aplicar: false,
+      limite: 100,
+      lotes: 10,
+      motivo: 'RETENCAO_LEGAL_12_MESES',
+    });
+
+    expect(resultado.lotes).toEqual([
+      {
+        politica: 'externa',
+        modo: 'simulacao',
+        elegiveis: 100,
+        tratados: 0,
+        bloqueadosPreservacao: 3,
+        bloqueadosRevisao: 2,
+        bloqueadosCopias: 1,
+      },
+      { politica: 'externa', modo: 'simulacao', elegiveis: 100, tratados: 0 },
+      { politica: 'externa', modo: 'simulacao', elegiveis: 50, tratados: 0 },
+    ]);
+  });
+
+  it('inventaria gps_intermediarios sem marcar elegiveis para expurgo', async () => {
+    const query = {
+      count: () => ({ first: vi.fn().mockResolvedValue({ total: '42' }) }),
+    };
+    const dbMock = vi.fn(() => query) as never;
+
+    const resultado = await executarRetencaoDadosFase3(dbMock, {
+      politica: 'gps_intermediarios',
+      aplicar: false,
+      limite: 100,
+      lotes: 5,
+      motivo: 'RETENCAO_LEGAL_12_MESES',
+    });
+
+    expect(resultado.lotes).toEqual([
+      {
+        politica: 'gps_intermediarios',
+        modo: 'simulacao',
+        elegiveis: 0,
+        tratados: 0,
+        inventariados: 42,
+      },
+    ]);
+  });
 });
