@@ -3,16 +3,22 @@ const path = require('node:path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
 const knex = require('knex');
 const knexConfig = require('../knexfile');
-const migration = require('../database/proposta-unicidade-multas.cjs');
+const migration = require('../database/migrations/20261130150000_scrum_311_unicidade_multas_placa.js');
+const { consultaInventarioPreMigration } = require('../database/proposta-unicidade-multas.cjs');
 
 async function criarSchemaLegado(trx, schema) {
   await trx.raw('CREATE SCHEMA ??', [schema]);
   await trx.raw('SET LOCAL search_path TO ??', [schema]);
 
   await trx.raw(`
+    CREATE TABLE veiculos (
+      id SERIAL PRIMARY KEY,
+      placa VARCHAR(10) NOT NULL UNIQUE
+    );
+
     CREATE TABLE multas (
       id SERIAL PRIMARY KEY,
-      veiculo_id INTEGER NOT NULL,
+      veiculo_id INTEGER NOT NULL REFERENCES veiculos(id),
       motorista_id INTEGER NULL,
       data_infracao TIMESTAMPTZ NOT NULL,
       valor DECIMAL(10, 2) NOT NULL,
@@ -23,6 +29,9 @@ async function criarSchemaLegado(trx, schema) {
       id_infracao VARCHAR(255) NULL,
       orgao_autuador VARCHAR(255) NULL
     );
+
+    INSERT INTO veiculos (id, placa) VALUES (1, 'ABC1D23'), (2, 'XYZ9K88');
+    SELECT setval(pg_get_serial_sequence('veiculos', 'id'), 2, true);
 
     INSERT INTO multas (veiculo_id, data_infracao, valor, pontos, id_infracao, orgao_autuador)
     VALUES
@@ -46,49 +55,59 @@ async function executarValidacaoMultasIntegridade() {
       await trx('multas').whereIn('id', legado.map(({ id }) => id)).update({
         orgao_autuador: 'DETRAN-TESTE', id_infracao: ' 0001-A ',
       });
-      const { rows: inventario } = await trx.raw(migration.consultaInventario);
+
+      const { rows: inventario } = await trx.raw(consultaInventarioPreMigration);
       assert.deepEqual(inventario, [{
-        orgao: 'DETRAN-TESTE', auto: '0001-A', multa_ids: legado.map(({ id }) => id),
+        orgao: 'DETRAN-TESTE', auto: '0001-A', placa: 'ABC1D23', multa_ids: legado.map(({ id }) => id),
       }]);
-      await assert.rejects(trx.transaction((isolada) => migration.up(isolada)), /colisões de órgão e auto/);
-      const { rows: [indice] } = await trx.raw('SELECT to_regclass(?) AS nome', [schema + '.uq_multas_orgao_id_infracao']);
+      await assert.rejects(trx.transaction((isolada) => migration.up(isolada)), /colisões de órgão, auto e placa/);
+      const { rows: [indice] } = await trx.raw('SELECT to_regclass(?) AS nome', [schema + '.uq_multas_orgao_id_infracao_placa']);
       assert.equal(indice.nome, null);
-      assert.deepEqual((await trx.raw(migration.consultaInventario)).rows, inventario);
+      assert.deepEqual((await trx.raw(consultaInventarioPreMigration)).rows, inventario);
 
       // Reconciliação sintética e explícita de um identificador errado.
       await trx('multas').where({ id: legado[1].id }).update({ id_infracao: '0001-B' });
       await migration.up(trx);
       assert.deepEqual(await trx('multas').select('id').orderBy('id'), legado);
-      relatorio.push('Colisões inventariadas sem mutação, falha atômica e upgrade após reconciliação sintética: OK');
+      relatorio.push('1. Colisões inventariadas (orgao+auto+placa) sem mutação, falha atômica e upgrade após reconciliação: OK');
 
-      // 1. Mesmo auto em orgaos distintos e preservacao de zeros a esquerda
+      // 2. Mesmo auto em órgãos distintos e mesmo órgão+auto em placas distintas + zeros à esquerda
       await trx('multas').insert([
-        { veiculo_id: 1, data_infracao: '2026-11-10T10:00:00Z', valor: 130.16, pontos: 4, orgao_autuador: 'DETRAN-SE', id_infracao: '0012345' },
-        { veiculo_id: 1, data_infracao: '2026-11-10T10:00:00Z', valor: 130.16, pontos: 4, orgao_autuador: 'SMTT', id_infracao: '0012345' },
+        { veiculo_id: 1, data_infracao: '2026-11-10T10:00:00Z', valor: 130.16, pontos: 4, orgao_autuador: 'DETRAN-SE', id_infracao: '0012345', status_pagamento: 'PAGO' },
+        { veiculo_id: 1, data_infracao: '2026-11-10T10:00:00Z', valor: 130.16, pontos: 4, orgao_autuador: 'SMTT', id_infracao: '0012345', status_pagamento: 'PENDENTE' },
+        { veiculo_id: 2, data_infracao: '2026-11-10T10:00:00Z', valor: 130.16, pontos: 4, orgao_autuador: 'DETRAN-SE', id_infracao: '0012345', status_pagamento: 'CANCELADO' },
       ]);
-      const gravada = await trx('multas').where({ orgao_autuador: 'DETRAN-SE' }).first();
+      const gravada = await trx('multas').where({ veiculo_id: 1, orgao_autuador: 'DETRAN-SE' }).first();
       assert.equal(gravada.id_infracao, '0012345');
-      relatorio.push('1. Preservacao de legado sem auto, zeros a esquerda e mesmo auto em orgaos distintos: OK');
+      assert.equal(gravada.placa_veiculo, 'ABC1D23');
+      relatorio.push('2. Preservação de zeros à esquerda, mesmo auto em órgãos distintos e mesmo órgão+auto em placas distintas: OK');
 
-      // 2. Duplicidade forte (mesmo orgao + auto normalizados por trim) bloqueada com 23505
+      // 3. Alteração posterior de placa em veiculos não compromete placa_veiculo histórica da multa
+      await trx('veiculos').where({ id: 1 }).update({ placa: 'NEW9Z99' });
+      const aposTrocaPlaca = await trx('multas').where({ id: gravada.id }).first();
+      assert.equal(aposTrocaPlaca.placa_veiculo, 'ABC1D23');
+      relatorio.push('3. Alteração posterior de veiculos.placa preserva placa_veiculo histórica da multa: OK');
+
+      // 4. Duplicidade forte (mesmo órgão + auto + placa, mesmo com multa PAGA) bloqueada com 23505
       await trx.raw('SAVEPOINT sp_dup');
       try {
         await assert.rejects(
           () =>
             trx('multas').insert({
-              veiculo_id: 2, data_infracao: '2026-11-11T10:00:00Z', valor: 200.0, pontos: 5,
-              orgao_autuador: ' DETRAN-SE ', id_infracao: ' 0012345 ',
+              veiculo_id: 1, placa_veiculo: ' ABC1D23 ',
+              data_infracao: '2026-11-11T10:00:00Z', valor: 200.0, pontos: 5,
+              orgao_autuador: ' DETRAN-SE ', id_infracao: ' 0012345 ', status_pagamento: 'PENDENTE',
             }),
           { code: '23505' }
         );
       } finally {
         await trx.raw('ROLLBACK TO SAVEPOINT sp_dup');
       }
-      relatorio.push('2. Unicidade parcial normalizada bloqueando duplicidade forte (23505): OK');
+      relatorio.push('4. Unicidade parcial (orgao+auto+placa) bloqueando duplicidade independente do status (23505): OK');
 
-      // 3. Rollback limpo do indice
+      // 5. Rollback limpo
       await migration.down(trx);
-      relatorio.push('3. Rollback limpo do indice uq_multas_orgao_id_infracao: OK');
+      relatorio.push('5. Rollback limpo do índice, trigger e coluna placa_veiculo: OK');
     });
 
     console.log('=== VALIDACAO POSTGRES INTEGRIDADE E DUPLICIDADE DE MULTAS (SCRUM-311) CONCLUIDA COM SUCESSO ===');

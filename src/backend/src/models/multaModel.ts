@@ -27,6 +27,7 @@ export interface NovaMulta {
   data_vencimento?: string | null;
   id_infracao?: string | null;
   orgao_autuador?: string | null;
+  placa_veiculo?: string | null;
 }
 
 export interface Multa extends Omit<NovaMulta, 'data_infracao'> {
