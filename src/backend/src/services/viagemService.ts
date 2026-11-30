@@ -496,10 +496,15 @@ export async function registrarCheckpointParadaAdministrativa(
   await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem);
   if (gps.versao === null) throw new AppError('Informe a versão da parada.', 422, 'GPS_MARCO_CONFLITO');
   const marco = { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'PARADA', paradaId, versao: gps.versao } as const;
+  await validarParadaDoMarco(trx, marco);
+  const parada = await trx('solicitacoes_viagem_paradas')
+    .where({ id: paradaId, solicitacao_id: viagem.solicitacao_id }).forShare().first('estado');
+  if (parada?.estado !== 'REALIZADA') {
+    throw new AppError('A decisão operacional da parada é necessária.', 409, 'GPS_PARADA_SEM_DECISAO');
+  }
   const recibo = await prepararReenvioMarco(trx, autor, viagem, 'ADMINISTRATIVA:PARADA:' + viagemId + ':' + paradaId, gps);
   if (recibo?.existente) return recibo.existente;
   if (viagem.status !== 'EM_ANDAMENTO') throw new AppError('A viagem precisa estar em andamento.', 409);
-  await validarParadaDoMarco(trx, marco);
   const anterior = await trx('checkpoints_gps').where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId }).first('id');
   if (anterior) throw new AppError('Parada já possui checkpoint.', 409, 'GPS_MARCO_CONFLITO');
   const checkpointId = await gravarMarcoGps(trx, marco, autor, viagem, gps, true, viagem.data_hora_efetiva_saida);
@@ -537,9 +542,6 @@ export const viagemService = {
         ordemReferenciaFinal: referencia && !referencia.pendente ? referencia.referenciaId ?? null : null,
       };
     });
-  },
-  async registrarCheckpointParada(viagemId: number, paradaId: number, autor: AutorMarcoGps, gps: EntradaMarcoGps) {
-    return db.transaction(trx => registrarCheckpointParadaAdministrativa(trx, viagemId, paradaId, autor, gps));
   },
   async registrarChegadaLocalSvo(ordemId: number, autor: AutorMarcoGps, gps?: EntradaMarcoGps) {
     garantirPerfilOperacional('SVO', autor);
@@ -888,7 +890,7 @@ export const viagemService = {
         if (!deslocamento) throw new AppError('Deslocamento físico não identificado.', 409);
         if (primeiraSaida) {
           checkpointId = await gravarMarcoGps(trx, { operacao: tipo, deslocamentoId: deslocamento.id, etapa: 'SAIDA' },
-            autor, viagem, gps, gpsObrigatorio, viagem.data_hora_chamado, evidenciaSaida, viagemId);
+            autor, viagem, gps, gpsObrigatorio, viagem.gps_marco_disponivel_em ?? viagem.data_hora_chamado, evidenciaSaida, viagemId);
           if (gpsObrigatorio) await trx('deslocamentos_svo').where({ id: deslocamento.id }).update({ gps_obrigatorio_na_saida: true });
         } else if (gps?.evidencia) {
           throw new AppError('A saída física do deslocamento já foi registrada.', 409, 'GPS_MARCO_CONFLITO');

@@ -140,11 +140,18 @@ export const excecaoGpsService = {
       if (excecaoFotoId) await validarDispensaFoto(trx, marco, excecaoFotoId, registro, false);
       const escopo = escopoPedido(marco);
       const anterior = await trx<Pedido>('pedidos_dispensa_gps').where({
-        ...escopo, motorista_id: registro.motoristaId, veiculo_id: registro.veiculoId, inicio_previsto: registro.inicioPrevisto, versao: marco.versao,
-      }).first();
+        ...escopo, motorista_id: registro.motoristaId, veiculo_id: registro.veiculoId, inicio_previsto: registro.inicioPrevisto, versao: marco.versao, solicitada_por: autor.id,
+      }).whereNull('revogada_em').where(ativos => ativos.where({ status: 'PENDENTE' }).orWhere(aprovado => aprovado
+        .where({ status: 'APROVADA' }).where('expira_em', '>', trx.raw('clock_timestamp()'))
+        .whereRaw('autor_gps_competente(decidida_por, ?, viagem_frota_id)', [marco.operacao])
+        .andWhere(autorizacao => autorizacao.whereNull('autorizacao_id').orWhereExists(
+          trx('excecoes_gps_autorizacoes as e').select('e.id')
+            .whereRaw('e.id = pedidos_dispensa_gps.autorizacao_id').whereNull('e.consumida_em').whereNull('e.revogada_em')
+            .where('e.expira_em', '>', trx.raw('clock_timestamp()')),
+        )))).orderBy('id', 'desc').first();
       if (anterior) {
         if (anterior.motivo !== dados.motivo || anterior.excecao_foto_id !== (excecaoFotoId ?? null)) {
-          throw new AppError('Já existe um pedido pendente para este marco.', 409);
+          throw new AppError('Já existe um pedido ativo para este marco.', 409);
         }
         return anterior;
       }

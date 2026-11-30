@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { idParamSchema } from '../validators/comuns';
 import { aprovarDispensaGpsSchema, decisaoGpsSchema, excecaoGpsService, pedidoDispensaGpsSchema } from '../services/excecaoGpsService';
-import { marcoGpsSchema } from '../services/checkpointGps';
 import { revisaoEmergenciaGpsService } from '../services/revisaoEmergenciaGpsService';
 import { viagemService } from '../services/viagemService';
 
@@ -12,7 +11,6 @@ function autor(req: Request) {
   return { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) };
 }
 
-const paradaParams = idParamSchema.extend({ paradaId: z.coerce.number().int().min(1).max(2_147_483_647) });
 const consultaEmergencias = z.strictObject({ apos: z.coerce.number().int().min(0).max(2_147_483_647).default(0) });
 
 export function registrarRotasGps(router: Router, operadores: RequestHandler,
@@ -45,10 +43,5 @@ export function registrarRotasGps(router: Router, operadores: RequestHandler,
     const { id } = idParamSchema.parse(req.params);
     const { decisao, justificativa } = decisaoGpsSchema.parse(req.body);
     res.json(await revisaoEmergenciaGpsService.decidir(id, decisao, justificativa, autor(req)));
-  });
-  router.post('/administrativas/:id/paradas/:paradaId/checkpoint', operadores, async (req, res) => {
-    const { id, paradaId } = paradaParams.parse(req.params);
-    const { marco_gps } = z.strictObject({ marco_gps: marcoGpsSchema }).parse(req.body);
-    res.json(await viagemService.registrarCheckpointParada(id, paradaId, autor(req), marco_gps));
   });
 }

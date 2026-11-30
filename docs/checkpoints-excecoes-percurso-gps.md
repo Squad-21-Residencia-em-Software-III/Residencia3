@@ -32,6 +32,8 @@ Execute `npm --prefix src/backend run db:validar-checkpoints-gps` em PostgreSQL 
 
 A migration 20261130180000 pode ser revertida antes de registrar histórico operacional ou autorizar emergência. Com histórico da SCRUM-288, aplique a correção por roll-forward.
 
+A migration corretiva 20261130200000 acrescenta `ocorrido_em` imutável, valida os vínculos e os carimbos de decisão das dispensas, exige revisão emergencial independente e indexa os recibos para o descarte dos checkpoints. Os horários históricos de ocorrência permanecem nulos. A reversão é bloqueada após gravar ocorrências.
+
 ## 5. Contrato de transição (SCRUM-288)
 
 As operações mantêm seus payloads e aceitam `marco_gps` na saída e final administrativos (`PATCH /api/viagens/:id/iniciar` e `/:id/finalizar`), na saída física SVO (início da primeira ordem), na chegada (`PATCH /api/viagens/ordens-svo/:id/chegar-local`), na entrega (finalizar a ordem com `tipo_operacao: "SVO"`) e na finalização física (`PATCH /api/viagens/deslocamentos-svo/:id/finalizar`). A primeira saída física grava um checkpoint. Ordens que ingressam no deslocamento em curso usam a saída já registrada. Em deslocamentos com roteiro ou iniciados com GPS obrigatório, a última entrega conserva a reserva até a finalização física, inclusive quando só restam ordens canceladas.
@@ -45,6 +47,7 @@ Envie a versão vigente, ou `null` para operação sem roteiro. No SVO, inclua `
   "marco_gps": {
     "chave": "ee80cc16-eddd-4cf3-ad53-e8afd01dd8d4",
     "versao": 2,
+    "ocorridoEm": "2026-11-30T15:00:02-03:00",
     "evidencia": {
       "origem": "GPS",
       "gps": { "latitude": -10.9, "longitude": -37.1, "precisaoMetros": 151, "capturadoEm": "2026-11-30T15:00:00-03:00" }
@@ -54,7 +57,8 @@ Envie a versão vigente, ou `null` para operação sem roteiro. No SVO, inclua `
 ~~~
 
 - GPS exige latitude, longitude, precisão e horário original. Precisão acima de 150 m produz `baixaPrecisao: true`. O PostgreSQL grava `recebido_em` na inserção. O backend dispensa consultas ao mapa para validar a posição.
-- O servidor aceita amostras das últimas 24 horas, a partir da abertura conhecida do marco e até o recebimento, sem tolerância para horários futuros. Marcos posteriores à saída seguem a ordem operacional e a cronologia de captura. A fila da SCRUM-290 preserva chave, sessão, versão e payload e envia as ações na ordem em que ocorreram. Uma perda de conexão mantém a captura utilizável quando o dispositivo conserva o sinal GPS.
+- `ocorridoEm` é o horário declarado da operação, inclusive para uma dispensa offline. `gps.capturadoEm` é o horário original da amostra e deve ser igual ou anterior à ocorrência declarada. O servidor aceita horários das últimas 24 horas, a partir da atribuição e da abertura conhecidas do marco, sem tolerância para horários futuros. A dispensa deve estar aprovada na ocorrência declarada e continuar vigente na confirmação. O horário declarado entra no digest do reenvio e é armazenado separadamente dos carimbos de recebimento e confirmação. A declaração não constitui prova de localização e a liberação de recursos ocorre na confirmação do servidor.
+- A fila da SCRUM-290 preserva chave, sessão, versão e payload e envia as ações em ordem causal. Na ausência de `ocorridoEm`, a sequência usa a captura original, quando disponível, ou o recebimento do servidor. Em operações legadas sem checkpoint anterior, a referência é o horário de saída registrado. A recuperação legada após uma tentativa de emergência recusada usa uma transição sem evidência e sem horário declarado quando a política permitir.
 - O servidor resolve conta, motorista cadastral, atribuição, perfil e versão no contexto autenticado. A saída fixa a política de GPS da operação. Clientes legados podem omitir `marco_gps` nas operações sem exigência. A ausência de `evidencia` equivale a `null`.
 - `marcoGps` na resposta contém `checkpointId`, `confirmadoEm` e, quando GPS foi gravado, `baixaPrecisao`. Até 24 horas após o commit, a repetição idêntica devolve o mesmo recibo e a representação atual da operação. Alterar conteúdo, sessão, motorista ou escopo com a mesma chave retorna `409 GPS_REENVIO_CONFLITO`. O recibo conserva somente metadados e um digest. A retenção pode excluir o checkpoint sem que o reenvio recrie a evidência.
 - `DISPENSA` aceita `autorizacaoId` depois da aprovação. Para a primeira saída SVO sem roteiro, use `pedidoId` da dispensa aprovada por ordem. O vínculo com o deslocamento e o consumo confirmam na mesma transação da saída.
@@ -63,13 +67,14 @@ Envie a versão vigente, ou `null` para operação sem roteiro. No SVO, inclua `
 
 ### Paradas e histórico
 
-A SCRUM-285 pode chamar `registrarCheckpointParadaAdministrativa(trx, viagemId, paradaId, autor, marcoGps)` dentro da transação de confirmação. `POST /api/viagens/administrativas/:id/paradas/:paradaId/checkpoint` recebe `{ "marco_gps": { ... } }` e retorna um recibo. A parada precisa existir no snapshot vigente da viagem em andamento.
+A SCRUM-285 (#242) deve bloquear a viagem, registrar a decisão `REALIZADA` da parada e chamar `registrarCheckpointParadaAdministrativa(trx, viagemId, paradaId, autor, marcoGps)` na mesma transação. O serviço valida o vínculo e o snapshot e devolve o recibo após a gravação. A decisão operacional e a evidência são confirmadas juntas. O registro de passagem vem do estado da parada.
 
-A SCRUM-293 pode chamar `checkpointGpsModel.listarPorViagemFrota` e `listarPorDeslocamentoSvo` a partir do serviço de histórico autorizado. Os registros vêm ordenados por `(recebido_em, id)`, com etapa, vínculos, origem, horários, precisão e versão ADM ou SVO. Dispensa, emergência e registro administrativo têm coordenadas nulas.
+A SCRUM-293 pode chamar `checkpointGpsModel.listarPorViagemFrota` e `listarPorDeslocamentoSvo` a partir do serviço de histórico autorizado. Os registros vêm ordenados por `(recebido_em, id)`, com etapa, vínculos, origem, `ocorrido_em`, `capturado_em`, `recebido_em`, precisão e versão ADM ou SVO. Use também o estado de retenção do histórico e a decisão operacional de cada parada. Dispensa, emergência e registro administrativo têm coordenadas nulas.
 
 ### Dispensas e emergência
 
 - `POST /api/viagens/gps/dispensas` recebe `{ marco, motivo, excecaoFotoId? }`. O marco ADM tem `operacao`, `viagemId`, `etapa` e `versao`, com `paradaId` na parada. O SVO usa `deslocamentoId`, `etapa` e `versao`, com `ordemId` na chegada ou entrega. Uma saída SVO alocada sem deslocamento usa `ordemSaidaId` e `versao: null`.
 - `POST /api/viagens/gps/dispensas/consultar` recebe `{ marco }` e retorna até 50 pedidos do contexto autorizado. `PATCH /api/viagens/gps/dispensas/:id` recebe `{ decisao, justificativa, expiraEm? }`. `APROVADA` exige validade futura. A aprovação mantém a transição pendente. Para revogar uma aprovação ainda disponível, use `PATCH /api/viagens/gps/dispensas/:id/revogar` com `{ justificativa }`. A resposta inclui `autorizacao_id`, preenchido na primeira saída física quando o pedido foi registrado por ordem SVO sem deslocamento.
+- Um pedido recusado, revogado ou vencido permanece no histórico e permite uma nova solicitação. Um pedido pendente ou uma aprovação vigente mantém o mesmo identificador para o mesmo conteúdo. Um conteúdo divergente num marco ativo recebe `409`.
 - Para FOTO, use `/api/evidencias-odometro/excecoes`. Para AMBAS, vincule `excecaoFotoId` ao pedido GPS após solicitar a dispensa de foto. Aprove a foto pelo fluxo de odômetro antes de aprovar GPS. Na transição, cada registro cobre seu próprio tipo de evidência e a autorização de foto vinculada precisa efetivamente suprir a fotografia.
 - `EMERGENCIA` recebe `motivo`. Exige GPS obrigatório, as flags e a autorização institucional da SCRUM-296 e a autorização de banco gerida pela role de migration. A aplicação tem acesso de leitura à autorização. `GET /api/viagens/gps/emergencias?apos=0` pagina registros pendentes visíveis para a gestão. `PATCH /api/viagens/gps/emergencias/:id` recebe `{ decisao, justificativa }` e grava a revisão única e auditada. A fila permanece disponível com a emergência desligada.

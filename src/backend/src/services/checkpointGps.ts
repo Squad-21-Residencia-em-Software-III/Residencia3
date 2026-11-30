@@ -24,9 +24,12 @@ export const evidenciaCheckpointGpsSchema = z.discriminatedUnion('origem', [
 
 export const marcoGpsSchema = z.strictObject({
   chave: z.uuid().transform(chave => chave.toLowerCase()),
+  ocorridoEm: z.iso.datetime({ offset: true }).optional(),
   evidencia: evidenciaCheckpointGpsSchema.nullish(),
   deslocamentoId: z.number().int().positive().max(2_147_483_647).optional(),
   versao: z.number().int().positive().max(2_147_483_647).nullable(),
+}).refine(dados => dados.ocorridoEm === undefined || dados.evidencia != null, {
+  path: ['ocorridoEm'], message: 'Informe evidência para declarar o horário da ocorrência.',
 });
 
 export type EntradaMarcoGps = z.infer<typeof marcoGpsSchema>;

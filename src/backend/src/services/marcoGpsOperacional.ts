@@ -10,7 +10,7 @@ import {
 } from './checkpointGps';
 
 export type AutorMarcoGps = { id: number; perfil: Perfil; tokenOperacional?: string };
-type Registro = { motorista_id: number; veiculo_id: number };
+type Registro = { motorista_id: number; veiculo_id: number; gps_marco_disponivel_em?: Date | null };
 type Recibo = { escopo: string; hash_conteudo: Buffer; sessao: string; motorista_id: number;
   checkpoint_id: number | null; confirmado_em: Date };
 type AutorizacaoGps = {
@@ -72,16 +72,19 @@ export async function prepararReenvioMarco(
   }
   if (!sessao) throw new AppError('Sessão necessária para registrar o marco.', 401);
   await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 288))', [autor.id + ':' + entrada.chave]);
-  const hash = createHash('sha256').update(JSON.stringify([escopo, entrada.versao, entrada.deslocamentoId ?? null, entrada.evidencia ?? null, km ?? null, foto ?? null])).digest();
+  const conteudo = [escopo, entrada.versao, entrada.deslocamentoId ?? null, entrada.evidencia ?? null, km ?? null, foto ?? null];
+  if (entrada.ocorridoEm !== undefined) conteudo.push(entrada.ocorridoEm);
+  const hash = createHash('sha256').update(JSON.stringify(conteudo)).digest();
   const chave = { autor_id: autor.id, chave: entrada.chave };
-  const anterior = await trx<Recibo>('recibos_marcos_gps').where(chave).first();
+  const anterior = await trx<Recibo & { vencido: boolean }>('recibos_marcos_gps').where(chave)
+    .first('*', trx.raw("clock_timestamp() > confirmado_em + interval '24 hours' AS vencido"));
   if (anterior && (autor.perfil === PERFIS.MOTORISTA_FROTA || autor.perfil === PERFIS.MOTORISTA_SVO)) {
     const vinculo = await trx('motoristas').where({ id: registro.motorista_id, usuario_id: autor.id }).forShare().first('id');
     if (!vinculo) throw new AppError('A atribuição do motorista mudou.', 403, 'GPS_ATOR_INDEVIDO');
   }
   if (anterior && (anterior.escopo !== escopo || anterior.sessao !== sessao ||
       anterior.motorista_id !== registro.motorista_id || !anterior.hash_conteudo.equals(hash) ||
-      Date.now() - anterior.confirmado_em.getTime() > JANELA_CHECKPOINT_MS)) {
+      anterior.vencido)) {
     throw new AppError('Chave de operação incompatível ou fora da janela de reenvio.', 409, 'GPS_REENVIO_CONFLITO');
   }
   return {
@@ -119,7 +122,7 @@ async function materializarDispensaDeSaida(
     .whereNull('p.deslocamento_svo_id').whereNull('p.viagem_frota_id').whereNull('p.autorizacao_id').whereNull('p.revogada_em')
     .whereRaw('p.motorista_id = o.motorista_id AND p.veiculo_id = o.veiculo_id AND p.inicio_previsto IS NOT DISTINCT FROM o.inicio_previsto')
     .where('p.expira_em', '>', trx.raw('clock_timestamp()')).forUpdate('p')
-    .first('p.decidida_por', 'p.expira_em', 'p.justificativa', 'p.excecao_foto_id');
+    .first('p.decidida_por', 'p.decidida_em', 'p.expira_em', 'p.justificativa', 'p.excecao_foto_id');
   if (!pedido || !await gestorCompetenteGps(trx, pedido.decidida_por, marco)) {
     throw new AppError('Pedido de saída inválido ou vencido.', 422, 'GPS_DISPENSA_INVALIDA');
   }
@@ -128,7 +131,7 @@ async function materializarDispensaDeSaida(
     expira_em: pedido.expira_em, motivo: pedido.justificativa, evidencia: pedido.excecao_foto_id ? 'AMBAS' : 'GPS',
   }).returning<{ id: number }[]>('id');
   await trx('pedidos_dispensa_gps').where({ id: pedidoId }).update({ autorizacao_id: autorizacao!.id });
-  return autorizacao!.id;
+  return { id: autorizacao!.id, decididaEm: pedido.decidida_em as Date };
 }
 
 export async function gravarMarcoGps(
@@ -152,18 +155,33 @@ export async function gravarMarcoGps(
     throw new AppError('Versão ou deslocamento incompatível com o marco.', 409, 'GPS_MARCO_CONFLITO');
   }
   let evidencia = entrada?.evidencia;
+  let aprovadaEm: Date | undefined;
   if (evidencia?.origem === 'DISPENSA' && evidencia.pedidoId !== undefined) {
     if (versao !== null || !atorMotorista) throw new AppError('Pedido incompatível com o marco.', 422, 'GPS_DISPENSA_INVALIDA');
-    const autorizacaoId = await materializarDispensaDeSaida(trx, marco, evidencia.pedidoId, ordemSaidaId, autor);
+    const materializada = await materializarDispensaDeSaida(trx, marco, evidencia.pedidoId, ordemSaidaId, autor);
+    const autorizacaoId = materializada.id;
+    aprovadaEm = materializada.decididaEm;
     evidencia = { origem: 'DISPENSA', autorizacaoId };
   }
   const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
   let capturasDesde = desde ?? undefined;
-  if (evidencia?.origem === 'GPS' && marco.etapa !== 'SAIDA') {
-    const anterior = await trx('checkpoints_gps')
+  if ((evidencia?.origem === 'GPS' || entrada?.ocorridoEm) && marco.etapa !== 'SAIDA') {
+    const { instante } = await trx('checkpoints_gps')
       .where(marco.operacao === 'ADMINISTRATIVA' ? { viagem_frota_id: marco.viagemId } : { deslocamento_svo_id: marco.deslocamentoId })
-      .whereNotNull('capturado_em').orderBy('capturado_em', 'desc').first('capturado_em');
-    capturasDesde = anterior?.capturado_em ?? capturasDesde;
+      .first(trx.raw('MAX(COALESCE(ocorrido_em, capturado_em, recebido_em)) AS instante'));
+    capturasDesde = instante ?? capturasDesde;
+  }
+
+  const atribuidoDesde = registro.gps_marco_disponivel_em;
+  if (atribuidoDesde && (!capturasDesde || atribuidoDesde > capturasDesde)) capturasDesde = atribuidoDesde;
+
+  const ocorridoEm = entrada?.ocorridoEm === undefined ? null : new Date(entrada.ocorridoEm);
+  if (ocorridoEm && (
+    !evidencia || !Number.isFinite(ocorridoEm.getTime()) || ocorridoEm > agora ||
+    ocorridoEm.getTime() < Math.max(agora.getTime() - JANELA_CHECKPOINT_MS, capturasDesde?.getTime() ?? -Infinity) ||
+    (evidencia.origem === 'GPS' && Date.parse(evidencia.gps.capturadoEm) > ocorridoEm.getTime())
+  )) {
+    throw new AppError('Horário de ocorrência incompatível com o marco.', 422, 'GPS_HORARIO_INVALIDO');
   }
 
   if (evidencia?.origem === 'GPS') {
@@ -194,6 +212,9 @@ export async function gravarMarcoGps(
           throw new AppError('A dispensa combinada requer a autorização de foto vinculada.', 422, 'GPS_DISPENSA_INVALIDA');
         }
       }
+      if (ocorridoEm && ocorridoEm < (aprovadaEm ?? linha.autorizado_em)) {
+        throw new AppError('A ocorrência antecede a autorização da dispensa.', 422, 'GPS_HORARIO_INVALIDO');
+      }
       autorizacao = { ...linha, marco, motoristaId: registro.motorista_id };
     }
   }
@@ -213,6 +234,7 @@ export async function gravarMarcoGps(
     latitude: checkpoint.origem === 'GPS' ? checkpoint.gps.latitude : null,
     longitude: checkpoint.origem === 'GPS' ? checkpoint.gps.longitude : null,
     precisao_metros: checkpoint.origem === 'GPS' ? checkpoint.gps.precisaoMetros : null,
+    ocorrido_em: ocorridoEm,
     capturado_em: checkpoint.origem === 'GPS' ? checkpoint.gps.capturadoEm : null,
     motivo: 'motivo' in checkpoint ? checkpoint.motivo : null,
     autorizacao_excecao_id: checkpoint.origem === 'DISPENSA' ? checkpoint.autorizacaoId : null,

@@ -5,13 +5,18 @@ const marco = { operacao: 'SVO', deslocamentoId: 10, ordemId: 20, etapa: 'ENTREG
 const recebidoEm = new Date('2026-11-27T12:00:00Z');
 const contexto = { marco, recebidoEm, ator: { tipo: 'MOTORISTA', id: 99, motoristaId: 1 } as const,
   motoristaAtribuidoId: 1, gpsObrigatorio: true, emergenciaHabilitada: false };
-const ponto = { latitude: -10, longitude: -37, precisaoMetros: 153, capturadoEm: '2026-11-27T11:59:30Z' };
+const ponto = { latitude: -10.123456789, longitude: -37.987654321, precisaoMetros: 153, capturadoEm: '2026-11-27T11:59:30Z' };
 const dispensa = { origem: 'DISPENSA', autorizacaoId: 5 };
 
 describe('validação de checkpoints GPS', () => {
   it('preserva o horário original e aceita baixa precisão com alerta', () => {
     expect(prepararCheckpointGps({ origem: 'GPS', gps: ponto }, contexto))
       .toMatchObject({ gps: ponto, recebidoEm, baixaPrecisao: true });
+    for (const [precisaoMetros, baixaPrecisao] of [[0, false], [10_000_000, true]] as const) {
+      expect(prepararCheckpointGps({ origem: 'GPS', gps: { ...ponto, precisaoMetros } }, contexto))
+        .toMatchObject({ baixaPrecisao });
+    }
+    expect(() => prepararCheckpointGps({ origem: 'GPS', gps: { ...ponto, precisaoMetros: Infinity } }, contexto)).toThrow();
     expect(() => prepararCheckpointGps({ origem: 'GPS', gps: { ...ponto, latitude: 91 } }, contexto)).toThrow();
     expect(() => prepararCheckpointGps({ origem: 'GPS', gps: { ...ponto, capturadoEm: 'agora' } }, contexto)).toThrow();
   });
@@ -33,8 +38,8 @@ describe('validação de checkpoints GPS', () => {
       .toThrow(expect.objectContaining({ codigo: 'GPS_DISPENSA_INVALIDA' }));
     expect(() => prepararCheckpointGps(dispensa, { ...contexto, autorizacao: {
       ...autorizacao, marco: { ...marco, ordemId: 21 },
-    } })).toThrow();
-    expect(() => prepararCheckpointGps({ origem: 'GPS', gps: ponto }, { ...contexto, motoristaAtribuidoId: 2 })).toThrow();
+    } })).toThrow(expect.objectContaining({ codigo: 'GPS_DISPENSA_INVALIDA' }));
+    expect(() => prepararCheckpointGps({ origem: 'GPS', gps: ponto }, { ...contexto, motoristaAtribuidoId: 2 })).toThrow(expect.objectContaining({ codigo: 'GPS_ATOR_INDEVIDO' }));
   });
   it('mantém legado, exige GPS no modo obrigatório e registra exceções sem coordenadas fictícias', () => {
     expect(prepararCheckpointGps(undefined, { ...contexto, gpsObrigatorio: false })).toBeNull();
@@ -42,7 +47,10 @@ describe('validação de checkpoints GPS', () => {
     expect(() => prepararCheckpointGps(undefined, contexto)).toThrow();
     expect(() => prepararCheckpointGps(null, contexto)).toThrow();
     const emergencia = { origem: 'EMERGENCIA', motivo: 'GPS indisponível' };
-    expect(() => prepararCheckpointGps(emergencia, contexto)).toThrow();
+    expect(() => prepararCheckpointGps(emergencia, { ...contexto, gpsObrigatorio: false }))
+      .toThrow(expect.objectContaining({ codigo: 'GPS_EMERGENCIA_INDISPONIVEL' }));
+    expect(() => prepararCheckpointGps(emergencia, contexto))
+      .toThrow(expect.objectContaining({ codigo: 'GPS_EMERGENCIA_INDISPONIVEL' }));
     expect(prepararCheckpointGps(emergencia, { ...contexto, emergenciaHabilitada: true }))
       .toMatchObject({ revisaoPendente: true, motivo: emergencia.motivo });
     const administrativo = { ...contexto, ator: { tipo: 'ADMINISTRATIVO', id: 2 } as const };
