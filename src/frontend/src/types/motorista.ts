@@ -1,3 +1,5 @@
+import type { ResumoConferenciaCnh } from './conferenciaCnh';
+
 /**
  * Espelha a tabela `motoristas` do banco (migration 20261014000001_create_initial_schema.js).
  * `nome` NÃO é coluna de `motoristas`: vem de `usuarios.nome` via `usuario_id`.
@@ -42,6 +44,8 @@ export interface MotoristaBase {
 export interface Motorista extends MotoristaBase {
   impedimento_cnh_no_periodo?: string | null;
   cnh_final: string;
+  /** Última conferência (SCRUM-310); ausente com a conferência desativada no servidor. */
+  conferencia_cnh?: ResumoConferenciaCnh;
 }
 
 /** Identificação usada pelo condutor no abastecimento. */

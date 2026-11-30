@@ -96,6 +96,12 @@ function validarEstadoMinimoPrivilegio(estado, opcoes = {}) {
     );
   }
 
+  if (estado.podeAlterarConferenciasCnh) {
+    violacoes.push(
+      'role nao pode ter privilegio UPDATE ou DELETE sobre conferencias_cnh (historico de conferencias da CNH e so de acrescimo)'
+    );
+  }
+
   if (
     Array.isArray(estado.privilegiosExcessivosTabelas) &&
     estado.privilegiosExcessivosTabelas.length > 0
@@ -223,8 +229,16 @@ async function inspecionarEstadoRole(conexao, appUser) {
          WHEN to_regclass('public.solicitacoes_svo_recuperacoes_tentativa') IS NOT NULL THEN
            has_table_privilege(?, 'public.solicitacoes_svo_recuperacoes_tentativa', 'DELETE')
          ELSE false
-       END AS pode_deletar_dados_externos_svo`,
+       END AS pode_deletar_dados_externos_svo,
+       CASE
+         WHEN to_regclass('public.conferencias_cnh') IS NOT NULL THEN
+           has_table_privilege(?, 'public.conferencias_cnh', 'UPDATE')
+           OR has_table_privilege(?, 'public.conferencias_cnh', 'DELETE')
+         ELSE false
+       END AS pode_alterar_conferencias_cnh`,
     [
+      appUser,
+      appUser,
       appUser,
       appUser,
       appUser,
@@ -265,6 +279,7 @@ async function inspecionarEstadoRole(conexao, appUser) {
     podeDeletarNotificacaoOutbox: Boolean(privRows[0]?.pode_deletar_notificacao_outbox),
     podeDeletarPreferenciasNotificacao: Boolean(privRows[0]?.pode_deletar_preferencias_notificacao),
     podeDeletarDadosExternosSvo: Boolean(privRows[0]?.pode_deletar_dados_externos_svo),
+    podeAlterarConferenciasCnh: Boolean(privRows[0]?.pode_alterar_conferencias_cnh),
     privilegiosExcessivosTabelas: excessivosRows.map(
       (r) => `${r.table_name}:${r.privilege_type}`
     ),
@@ -397,6 +412,9 @@ async function provisionarUsuarioAplicacao() {
           END IF;
           IF to_regclass('public.preferencias_notificacao') IS NOT NULL THEN
             EXECUTE format('REVOKE DELETE ON TABLE public.preferencias_notificacao FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.conferencias_cnh') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.conferencias_cnh FROM %I', '${appUser}');
           END IF;
           IF to_regclass('public.reprogramacoes_viagem_frota') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.reprogramacoes_viagem_frota FROM %I', '${appUser}');

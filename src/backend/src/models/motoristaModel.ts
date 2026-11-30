@@ -14,6 +14,8 @@ export interface Motorista {
   validade_cnh: string;
   tipo_motorista: TipoMotorista;
   status: StatusMotorista;
+  /** Sobe a cada edição de número, categoria ou validade (SCRUM-310). */
+  revisao_cnh: number;
 }
 
 export interface MotoristaComNome extends Motorista {
@@ -67,6 +69,7 @@ function colunasDetalhe(conexao: Knex | Knex.Transaction) {
     conexao.raw("coalesce(to_char(m.validade_cnh, 'YYYY-MM-DD'), m.validade_cnh::text) as validade_cnh"),
     'm.tipo_motorista',
     'm.status',
+    'm.revisao_cnh',
   ];
 }
 
@@ -83,7 +86,8 @@ export const motoristaModel = {
         'm.categoria_cnh',
         db.raw("coalesce(to_char(m.validade_cnh, 'YYYY-MM-DD'), m.validade_cnh::text) as validade_cnh"),
         'm.tipo_motorista',
-        'm.status'
+        'm.status',
+        'm.revisao_cnh'
       )
       .orderBy('u.nome', 'asc');
 
@@ -159,7 +163,8 @@ export const motoristaModel = {
   },
 
   async atualizarCnh(id: number, alteracoes: AlteracoesCnh, trx: Knex.Transaction): Promise<void> {
-    await trx('motoristas').where({ id }).update(alteracoes);
+    // A revisão torna não aplicável a conferência feita sobre os dados anteriores (SCRUM-310)
+    await trx('motoristas').where({ id }).update({ ...alteracoes, revisao_cnh: trx.raw('revisao_cnh + 1') });
   },
 
   /** Usuários ativos com perfil de motorista do tipo permitido e ainda sem registro em motoristas. */

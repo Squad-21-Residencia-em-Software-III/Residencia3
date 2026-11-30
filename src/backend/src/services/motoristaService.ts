@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { Knex } from 'knex';
+import { configConferenciaCnh } from '../config/conferenciaCnh';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { cnhVencida, hojeCivil, normalizarCnh, validarEstruturaCnh } from '../constants/cnh';
@@ -7,6 +8,8 @@ import { dataCivilDoBanco, indicarCnh, mensagemCnhVencidaNoPeriodo, type Indicac
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
+import { conferenciaCnhModel } from '../models/conferenciaCnhModel';
+import { resumirConferencia, resumoSemConferencia, type ResumoConferenciaCnh } from './conferenciaCnhResumo';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { unidadeModel } from '../models/unidadeModel';
 import {
@@ -40,6 +43,8 @@ export interface MotoristaDetalhe extends MotoristaComNome {
 export interface MotoristaResumoComSituacao extends MotoristaResumo {
   situacao_cnh: IndicacaoCnh;
   impedimento_cnh_no_periodo?: string | null;
+  /** Só com CONFERENCIA_CNH_ATIVA (SCRUM-310). */
+  conferencia_cnh?: ResumoConferenciaCnh;
 }
 
 /** Indicação para quem tem o número integral em mãos (detalhe e gravação). */
@@ -71,7 +76,7 @@ export function tiposGerenciaveis(perfil: Perfil): TipoMotorista[] {
   return [];
 }
 
-async function conferirAutor(autor: AutorMotorista, trx: Knex.Transaction): Promise<TipoMotorista[]> {
+export async function conferirAutor(autor: AutorMotorista, trx: Knex.Transaction): Promise<TipoMotorista[]> {
   const tipos = tiposGerenciaveis(autor.perfil);
   if (!tipos.length || !(await motoristaModel.travarAutorAtivo(autor.id, autor.perfil, trx))) {
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
@@ -80,6 +85,12 @@ async function conferirAutor(autor: AutorMotorista, trx: Knex.Transaction): Prom
     throw new AppError('Você não está associado à unidade SVO', 403);
   }
   return tipos;
+}
+
+async function resumirConferencias(linhas: { id: number; revisao_cnh: number }[]): Promise<Map<number, ResumoConferenciaCnh>> {
+  const revisoes = new Map(linhas.map((l) => [l.id, l.revisao_cnh]));
+  const ultimas = await conferenciaCnhModel.ultimasPorMotoristas([...revisoes.keys()]);
+  return new Map(ultimas.map((c) => [c.motorista_id, resumirConferencia(c, revisoes.get(c.motorista_id) ?? 0)]));
 }
 
 function traduzirConflito(erro: unknown): never {
@@ -91,10 +102,20 @@ function traduzirConflito(erro: unknown): never {
   throw erro;
 }
 
-function versaoCnh(motorista: MotoristaComNome): string {
+export function versaoCnh(motorista: MotoristaComNome): string {
   return createHmac('sha256', env.jwtSecret)
     .update(JSON.stringify(['motoristas.cnh.v1', motorista.id, motorista.numero_cnh, motorista.categoria_cnh, motorista.validade_cnh]))
     .digest('base64url');
+}
+
+/** Garante que a operação parte dos dados da CNH que o gestor viu (SCRUM-308; reaproveitado na 310). */
+export function exigirVersaoCnh(atual: MotoristaComNome, versaoEsperada: string | undefined, operacao: string): void {
+  if (versaoEsperada?.length !== 43 || Buffer.from(versaoEsperada, 'base64url').toString('base64url') !== versaoEsperada) {
+    throw new AppError(`Informe a revisão da CNH obtida no detalhe antes de ${operacao}.`, 400, 'VERSAO_CNH_INVALIDA');
+  }
+  if (versaoEsperada !== versaoCnh(atual)) {
+    throw new AppError(`Os dados da CNH foram alterados. Recarregue o cadastro antes de ${operacao}.`, 409, 'CNH_DESATUALIZADA');
+  }
 }
 
 function respostaGravacao(motorista: MotoristaComNome): MotoristaGravado {
@@ -107,6 +128,7 @@ export const motoristaService = {
     const hoje = hojeCivil();
     const ultimoDia = filtros.fim_previsto && hojeCivil(new Date(filtros.fim_previsto));
     const linhas = ultimoDia ? await motoristaModel.listar(filtros, ultimoDia) : await motoristaModel.listar(filtros);
+    const conferencias = configConferenciaCnh.ativa ? await resumirConferencias(linhas) : undefined;
     return linhas.map(({ numero_estrutural, cnh_cobre_periodo, ...motorista }) => ({
       ...motorista,
       ...(ultimoDia && {
@@ -118,6 +140,7 @@ export const motoristaService = {
         categoria_cnh: motorista.categoria_cnh,
         validade_cnh: motorista.validade_cnh,
       }, hoje),
+      ...(conferencias && { conferencia_cnh: conferencias.get(motorista.id) ?? resumoSemConferencia() }),
     }));
   },
 
@@ -184,12 +207,7 @@ export const motoristaService = {
         const tipos = await conferirAutor(autor, trx);
         const atual = await motoristaModel.buscarDetalhe(id, tipos, trx, true);
         if (!atual) throw motoristaNaoEncontrado();
-        if (versaoEsperada?.length !== 43 || Buffer.from(versaoEsperada, 'base64url').toString('base64url') !== versaoEsperada) {
-          throw new AppError('Informe a revisão da CNH obtida no detalhe antes de editar.', 400, 'VERSAO_CNH_INVALIDA');
-        }
-        if (versaoEsperada !== versaoCnh(atual)) {
-          throw new AppError('Os dados da CNH foram alterados. Recarregue o cadastro antes de editar.', 409, 'CNH_DESATUALIZADA');
-        }
+        exigirVersaoCnh(atual, versaoEsperada, 'editar');
 
         const alteracoes: AlteracoesCnh = {};
         if (dados.numero_cnh !== undefined) {
@@ -211,7 +229,7 @@ export const motoristaService = {
             trx,
           );
         }
-        return respostaGravacao({ ...atual, ...alteracoes });
+        return respostaGravacao({ ...atual, ...alteracoes, revisao_cnh: atual.revisao_cnh + (campos.length ? 1 : 0) });
       });
     } catch (erro) {
       traduzirConflito(erro);

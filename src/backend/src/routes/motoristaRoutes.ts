@@ -1,4 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { configConferenciaCnh } from '../config/conferenciaCnh';
 import { configMotoristas } from '../config/motoristas';
 import { PERFIS } from '../constants/perfis';
 import { motoristaController } from '../controllers/motoristaController';
@@ -14,6 +15,12 @@ const gestores = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GES
 // Fica depois da autorização para que perfis sem permissão recebam 403 com a flag em qualquer estado.
 function exigirEscritaMotoristas(_req: Request, _res: Response, next: NextFunction): void {
   if (!configMotoristas.escritaAtiva) throw new AppError('Recurso não encontrado', 404);
+  next();
+}
+
+// SCRUM-310: conferências só depois do aceite da FSPH (CONFERENCIA_CNH_ATIVA), na mesma posição da cadeia.
+function exigirConferenciaCnh(_req: Request, _res: Response, next: NextFunction): void {
+  if (!configConferenciaCnh.ativa) throw new AppError('Recurso não encontrado', 404);
   next();
 }
 
@@ -37,3 +44,18 @@ motoristaRoutes.get(
 motoristaRoutes.get('/:id', gestores, exigirAssociacaoSvo, exigirEscritaMotoristas, motoristaController.buscar);
 motoristaRoutes.post('/', gestores, exigirAssociacaoSvo, exigirEscritaMotoristas, motoristaController.criar);
 motoristaRoutes.patch('/:id', gestores, exigirAssociacaoSvo, exigirEscritaMotoristas, motoristaController.atualizar);
+
+motoristaRoutes.get(
+  '/:id/conferencias',
+  gestores,
+  exigirAssociacaoSvo,
+  exigirConferenciaCnh,
+  motoristaController.listarConferencias
+);
+motoristaRoutes.post(
+  '/:id/conferencias',
+  gestores,
+  exigirAssociacaoSvo,
+  exigirConferenciaCnh,
+  motoristaController.registrarConferencia
+);
