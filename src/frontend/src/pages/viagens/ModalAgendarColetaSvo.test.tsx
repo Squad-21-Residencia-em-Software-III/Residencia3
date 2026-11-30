@@ -10,7 +10,7 @@ import { roteiroSvoApi } from '../../services/api/roteiroSvoApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista } from '../../types/motorista';
 import type { Veiculo } from '../../types/veiculo';
-import { CODIGO_CONFIRMAR_INTERVALO, type ConflitoIntervaloSvo, type Viagem } from '../../types/viagem';
+import { CODIGO_CONFIRMAR_INTERVALO, type ConflitoIntervaloSvo, type OrdemPendenteSvo, type Viagem } from '../../types/viagem';
 import { ModalAgendarColetaSvo } from './ModalAgendarColetaSvo';
 
 vi.mock('../../services/api/equipesSvoApi', () => ({ equipesSvoApi: { listarDisponiveis: vi.fn(), integrantesEquipe: vi.fn(), disponibilidadeIntegrantes: vi.fn(), designacoes: vi.fn() } }));
@@ -38,12 +38,12 @@ const ordem = {
 
 const api = vi.mocked(viagensApi);
 
-function abrir(onAtualizarRecursos = vi.fn().mockResolvedValue(undefined), viagensSvo: Viagem[] = []) {
+function abrir(onAtualizarRecursos = vi.fn().mockResolvedValue(undefined), viagensSvo: Viagem[] = [], ordemSelecionada: OrdemPendenteSvo = ordem) {
   const onAgendada = vi.fn();
   const onClose = vi.fn();
   render(
     <ModalAgendarColetaSvo
-      ordem={ordem}
+      ordem={ordemSelecionada}
       viagensSvo={viagensSvo}
       veiculos={veiculos}
       motoristas={motoristas}
@@ -369,7 +369,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
     RECURSOS_BACKEND.mapasSvo = true;
     vi.mocked(roteiroSvoApi.sede).mockResolvedValue({ endereco: 'Sede', coordenadas: null });
     vi.mocked(roteiroSvoApi.porOrdem).mockResolvedValue({
-      deslocamentoId: 7, status: 'PLANEJADO', versao: 2, versaoSaida: null, distanciaMetros: null,
+      deslocamentoId: 7, status: 'PLANEJADO', versao: 2, versaoSaida: null, encerramento: null, distanciaMetros: null,
       metodo: 'INDISPONIVEL', geometria: null,
       roteiro: {
         origem: { endereco: 'Sede', coordenadas: null }, destinoFinal: { endereco: 'Pátio', coordenadas: null },
@@ -380,12 +380,13 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
       },
     });
     api.agendarColetaSvo.mockResolvedValue({} as never);
-    abrir(undefined, [{ id: 22, tipo_operacao: 'SVO', status: 'AGENDADA', veiculo_id: 2, motorista_id: 5 } as Viagem]);
+    abrir(undefined, [{ id: 22, tipo_operacao: 'SVO', status: 'AGENDADA', veiculo_id: 2, motorista_id: 5 } as Viagem], {
+      ...ordem, local_lat: 0, local_lng: -37, destino: 'Destino B', destino_lat: -10, destino_lng: 0,
+    });
     fireEvent.change(screen.getByLabelText(/Início previsto/), { target: { value: daquiA(2) } });
     fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(3) } });
     await userEvent.selectOptions(screen.getByLabelText('Ordem de um deslocamento existente'), '22');
     await userEvent.click(await screen.findByRole('button', { name: 'Carregar roteiro v2' }));
-    fireEvent.change(screen.getByLabelText(/4. Entrega da ordem #40/, { selector: 'input' }), { target: { value: 'Destino B' } });
     await userEvent.click(screen.getByRole('button', { name: 'Subir coleta da ordem #40' }));
     fireEvent.change(screen.getByLabelText('Justificativa do roteiro'), { target: { value: 'Inclusão da ordem 40' } });
     await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
@@ -393,6 +394,8 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
     const agendamento = api.agendarColetaSvo.mock.calls[0]![0].roteiro_svo!;
     expect(agendamento).toMatchObject({ deslocamentoId: 7, versao: 2, justificativa: 'Inclusão da ordem 40' });
     expect(agendamento.roteiro.etapas.map(({ endereco }) => endereco)).toEqual(['Ocorrência A', ordem.local_ocorrencia, 'Destino A', 'Destino B']);
+    expect(agendamento.roteiro.etapas[1]?.coordenadas).toEqual({ latitude: 0, longitude: -37 });
+    expect(agendamento.roteiro.etapas[3]?.coordenadas).toEqual({ latitude: -10, longitude: 0 });
     expect(agendamento.roteiro.etapas[2]?.id).toBe(5);
   });
 

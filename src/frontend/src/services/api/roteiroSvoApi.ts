@@ -17,6 +17,7 @@ export interface RoteiroSvoVigente {
   status: 'PLANEJADO' | 'EM_CURSO' | 'CONCLUIDO' | 'CANCELADO';
   versao: number;
   versaoSaida: number | null;
+  encerramento: { ordemReferenciaId: number; kmInicial: number; kmMinimo: number } | null;
   roteiro: Omit<RoteiroSvo, 'etapas'> & { etapas: (EtapaSvo & { id: number; realizadaEm: string | null })[] };
   distanciaMetros: number | null;
   metodo: MetodoDistanciaRota;

@@ -1,4 +1,5 @@
 import type { AgendamentoRoteiroSvo } from '../services/api/roteiroSvoApi';
+import type { LocalizacoesSolicitacaoSvo } from './solicitacaoSvo';
 
 /**
  * Espelha a tabela `viagens_frota` e `ordens_svo` do banco
@@ -75,10 +76,9 @@ export interface NovaViagemInput {
  * `ordem_id` é nulo enquanto a lista vem das solicitações confirmadas (a listagem delas não
  * traz o id da ordem); com `GET /viagens/ordens-svo/pendentes` (SCRUM-182) ele vem preenchido.
  */
-export interface OrdemPendenteSvo {
+export interface OrdemPendenteSvo extends LocalizacoesSolicitacaoSvo {
   ordem_id: number | null;
   solicitacao_id: number; // solicitacoes_svo.id (não é solicitação administrativa)
-  local_ocorrencia: string;
   material_sensivel: boolean;
   confirmado_em: string | null;
 }

@@ -235,8 +235,14 @@ export function ModalAgendarColetaSvo({
   function iniciarRoteiro(base: RoteiroSvoVigente | null) {
     if (ordem.ordem_id === null) return;
     if (edicao) setEdicaoAnterior(edicao.roteiro);
+    const localSalvo = (endereco: string, latitude?: number | null, longitude?: number | null): LocalSvo => ({
+      endereco,
+      coordenadas: latitude != null && longitude != null ? { latitude, longitude } : null,
+    });
     const inicial = roteiroSvoInicial([{
-      ordemId: ordem.ordem_id, localOcorrencia: { endereco: ordem.local_ocorrencia, coordenadas: null },
+      ordemId: ordem.ordem_id,
+      localOcorrencia: localSalvo(ordem.local_ocorrencia, ordem.local_lat, ordem.local_lng),
+      destino: ordem.destino ? localSalvo(ordem.destino, ordem.destino_lat, ordem.destino_lng) : undefined,
     }], sede);
     setEdicao({
       base,

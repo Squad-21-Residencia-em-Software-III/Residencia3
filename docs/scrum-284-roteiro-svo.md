@@ -10,5 +10,5 @@ O mapa reutiliza o `VisualizadorRotaMapa`. As distâncias do roteiro são estima
 
 ## Dependências
 
-- A publicação, o histórico, os pedidos de correção, a leitura por designação e o encerramento físico dependem da SCRUM-283 (#259). A validação usa uma composição local com o backend desse PR.
-- `POST /api/solicitacoes-svo` aceita o endereço da ocorrência em texto e mantém o destino em `dados_solicitante`. O backend ainda precisa autorizar e expor campos para persistência estruturada na própria solicitação. As coordenadas selecionadas nesse formulário ficam disponíveis durante o preenchimento. Coordenadas e destinos registrados no agendamento ou em uma revisão são persistidos no roteiro.
+- A publicação, o histórico, os pedidos de correção, a leitura por designação e o encerramento físico usam os contratos da SCRUM-283 (#259), integrados à `develop`.
+- `POST /api/solicitacoes-svo` aceita o endereço da ocorrência e o destino estruturado, com coordenadas opcionais em pares. O agendamento usa esses locais para a coleta e a entrega. Quando uma solicitação legada só tem o endereço da ocorrência, o agendamento sugere a sede para a entrega se ela estiver cadastrada.

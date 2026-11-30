@@ -41,7 +41,7 @@ export function ModalNovaSolicitacaoSvo({
         const sede = resultados.find((resultado) => resultado.fonte === 'unidade');
         if (controle.signal.aborted || !sede) return;
         const endereco = formatarEnderecoMapa(sede);
-        if (!endereco || endereco.length > LIMITE_LOCAL) return;
+        if (endereco.trim().length < 3 || endereco.length > LIMITE_LOCAL) return;
         setDestino((atual) => atual === LOCAL_VAZIO ? { endereco, coordenadas: sede.coordenadas } : atual);
       })
       .catch(() => { /* O preenchimento manual continua disponível. */ });
@@ -59,11 +59,15 @@ export function ModalNovaSolicitacaoSvo({
       setErro('Os endereços devem ter até 255 caracteres.');
       return;
     }
+    if (destino.endereco.trim().length < 3) {
+      setErro('O endereço do destino deve ter pelo menos 3 caracteres.');
+      return;
+    }
     if (retorno && retorno <= saida) {
       setErro('O horário de retorno previsto deve ser posterior à saída.');
       return;
     }
-    const detalhes = `${solicitante.trim()}\nDestino: ${destino.endereco.trim()}\nSaída desejada: ${saida}\n${retorno ? `Retorno previsto: ${retorno}\n` : ''}Finalidade: ${finalidade.trim()}`;
+    const detalhes = `${solicitante.trim()}\nSaída desejada: ${saida}\n${retorno ? `Retorno previsto: ${retorno}\n` : ''}Finalidade: ${finalidade.trim()}`;
     if (detalhes.length > 2000) {
       setErro('Os dados da solicitação excedem o limite permitido.');
       return;
@@ -75,6 +79,11 @@ export function ModalNovaSolicitacaoSvo({
       const criada = await solicitacoesSvoApi.criar({
         dados_solicitante: detalhes,
         local_ocorrencia: local.endereco.trim(),
+        local_lat: local.coordenadas?.latitude ?? null,
+        local_lng: local.coordenadas?.longitude ?? null,
+        destino: destino.endereco.trim(),
+        destino_lat: destino.coordenadas?.latitude ?? null,
+        destino_lng: destino.coordenadas?.longitude ?? null,
       });
       onCriada(criada.id);
     } catch (error) {
@@ -131,7 +140,6 @@ export function ModalNovaSolicitacaoSvo({
               obrigatorio
               desabilitado={enviando}
             />
-            <p className="text-xs text-text-muted">O registro salva os endereços em texto. As coordenadas ficam disponíveis durante o preenchimento.</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

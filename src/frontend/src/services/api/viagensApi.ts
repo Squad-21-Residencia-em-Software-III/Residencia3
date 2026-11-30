@@ -84,7 +84,9 @@ export const viagensApi = {
     }
     return detalhes.filter((s) => s.status === 'CONFIRMADA' && s.ordem?.status === 'AGUARDANDO_ALOCACAO' && s.ordem.solicitacao_id === s.id)
       .map((s) => ({ ordem_id: s.ordem!.id, solicitacao_id: s.id,
-        local_ocorrencia: s.local_ocorrencia, material_sensivel: s.material_sensivel,
+        local_ocorrencia: s.local_ocorrencia, local_lat: s.local_lat, local_lng: s.local_lng,
+        destino: s.destino, destino_lat: s.destino_lat, destino_lng: s.destino_lng,
+        material_sensivel: s.material_sensivel,
         confirmado_em: s.confirmado_em ?? null }))
   },
 

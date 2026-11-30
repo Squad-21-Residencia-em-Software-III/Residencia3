@@ -17,14 +17,13 @@ interface ModalFinalizarViagemProps {
   onSalvar: (kmFinal: number, evidenciaId?: string) => Promise<void>;
   /** Motorista no celular: folha inferior, dados essenciais e botões maiores. */
   compacto?: boolean;
-  deslocamentoId?: number;
-  kmMinimo?: number;
+  encerramento?: { deslocamentoId: number; ordemReferenciaId: number; kmInicial: number; kmMinimo: number };
   onEntregue?: () => void;
 }
 
 export function ModalFinalizarViagem(props: ModalFinalizarViagemProps) {
-  const { viagem, deslocamentoId, onClose, compacto } = props;
-  const consulta = useRoteiroSvoPorOrdem(viagem.tipo_operacao === 'SVO' && !deslocamentoId ? viagem.id : undefined);
+  const { viagem, encerramento, onClose, compacto } = props;
+  const consulta = useRoteiroSvoPorOrdem(viagem.tipo_operacao === 'SVO' && !encerramento ? viagem.id : undefined);
   if (consulta.carregando || consulta.erro) {
     return <Modal title="Concluir coleta SVO" onClose={onClose} gerenciarFoco folhaInferior={compacto}>
       {consulta.erro ? <Alert tone="danger">
@@ -36,17 +35,18 @@ export function ModalFinalizarViagem(props: ModalFinalizarViagemProps) {
 }
 
 function FormularioFinalizarViagem({
-  viagem, onClose, onSalvar, compacto = false, somenteOrdem, deslocamentoId, kmMinimo, onEntregue,
+  viagem, onClose, onSalvar, compacto = false, somenteOrdem, encerramento, onEntregue,
 }: ModalFinalizarViagemProps & { somenteOrdem: boolean }) {
-  const kmInicial = viagem.km_inicial ?? 0;
-  const minimo = kmMinimo ?? kmInicial;
+  const deslocamentoId = encerramento?.deslocamentoId;
+  const kmInicial = encerramento?.kmInicial ?? viagem.km_inicial ?? 0;
+  const minimo = encerramento?.kmMinimo ?? kmInicial;
 
   const [kmFinal, setKmFinal] = useState<string>('');
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
   const envioEmCurso = useRef(false);
-  const foto = useFotoOdometro(viagem, 'CHEGADA', !somenteOrdem);
+  const foto = useFotoOdometro({ id: encerramento?.ordemReferenciaId ?? viagem.id, tipo_operacao: viagem.tipo_operacao }, 'CHEGADA', !somenteOrdem);
 
   const kmFinalNum = Number(kmFinal);
   const kmRodados = kmFinal && Number.isInteger(kmFinalNum)
@@ -67,9 +67,9 @@ function FormularioFinalizarViagem({
 
     if (kmFinalNum < minimo) {
       setErro(
-        kmMinimo === undefined
+        !encerramento
           ? `O odômetro final (${kmFinalNum} km) não pode ser menor que o odômetro inicial (${kmInicial} km).`
-          : `O odômetro final deve ser de pelo menos ${minimo} km, registrado na última entrega.`,
+          : `O odômetro final deve ser de pelo menos ${minimo} km, conforme o último marco válido do deslocamento.`,
       );
       return;
     }

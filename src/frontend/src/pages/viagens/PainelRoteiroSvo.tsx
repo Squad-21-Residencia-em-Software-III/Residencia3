@@ -13,7 +13,6 @@ import { ModalFinalizarViagem } from './ModalFinalizarViagem';
 
 export interface AcessoRoteiroSvo {
   perfil: 'gestao' | 'motorista';
-  viagens: readonly Viagem[];
   podeEncerrar?: boolean;
   onEncerrado?: () => void | Promise<void>;
 }
@@ -132,14 +131,10 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
     return consulta.carregando && recursoAtivo('mapasSvo') ? <p role="status">Consultando roteiro SVO…</p> : null;
   }
 
-  const ordensDoRoteiro = new Set(dados?.roteiro.etapas.map((e) => e.ordemId));
-  const vinculadas = acesso.viagens.filter((v) => v.tipo_operacao === 'SVO' && ordensDoRoteiro.has(v.id));
-  const ultimaEntrega = vinculadas.filter((v) => v.status === 'CONCLUIDA').sort((a, b) =>
-    (Date.parse(b.data_hora_efetiva_chegada ?? '') || 0) - (Date.parse(a.data_hora_efetiva_chegada ?? '') || 0) || b.id - a.id,
-  )[0];
+  const encerramento = dados?.encerramento;
+  const encerramentoPendente = dados?.status === 'EM_CURSO' && encerramento != null;
+  const podeEncerrar = encerramentoPendente && acesso.podeEncerrar === true;
   const retorno = dados?.roteiro.retornarOrigem ? dados.roteiro.origem : dados?.roteiro.destinoFinal;
-  const pendente = dados?.status === 'EM_CURSO' && vinculadas.length === ordensDoRoteiro.size &&
-    vinculadas.every((v) => v.status === 'CONCLUIDA' || v.status === 'CANCELADA') && ultimaEntrega;
   const pedidosPendentes = pedidos.filter((pedido) => pedido.status === 'PENDENTE');
   const podeDecidir = pedidosPendentes.some((pedido) => String(pedido.id) === pedidoId);
 
@@ -157,22 +152,23 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
       <p className="text-sm">Versão publicada {dados.versao}
         {dados.versaoSaida != null && ` · Saída registrada na versão ${dados.versaoSaida}`}</p>
       <p className="text-sm">
-        {dados.status === 'EM_CURSO' ? (pendente ? 'Entregas concluídas. Encerramento físico pendente.' : 'Deslocamento físico em curso.')
+        {dados.status === 'EM_CURSO' ? (encerramentoPendente ? 'Ordens concluídas ou canceladas. Encerramento físico pendente.' : 'Deslocamento físico em curso.')
           : dados.status === 'CONCLUIDO' ? 'Deslocamento físico encerrado.'
             : dados.status === 'CANCELADO' ? 'Deslocamento cancelado.' : 'Deslocamento planejado.'}
       </p>
       {dados.status === 'EM_CURSO' && retorno && <p className="break-words text-sm">Local de encerramento: {retorno.endereco}</p>}
-      {pendente && acesso.podeEncerrar && <Button type="button" onClick={() => setEncerrando(true)}>Registrar encerramento físico</Button>}
-      {encerrando && pendente && retorno && <ModalFinalizarViagem
-        viagem={{ ...pendente, origem: dados.roteiro.origem.endereco, destino: retorno.endereco }}
-        deslocamentoId={dados.deslocamentoId} kmMinimo={pendente.km_final ?? undefined} compacto={!gestor}
+      {podeEncerrar && <Button type="button" onClick={() => setEncerrando(true)}>Registrar encerramento físico</Button>}
+      {encerrando && podeEncerrar && encerramento && retorno && <ModalFinalizarViagem
+        key={encerramento.ordemReferenciaId}
+        viagem={{ ...ordem, origem: dados.roteiro.origem.endereco, destino: retorno.endereco }}
+        encerramento={{ ...encerramento, deslocamentoId: dados.deslocamentoId }} compacto={!gestor}
         onClose={() => setEncerrando(false)}
         onSalvar={async (km, evidenciaId) => {
           await viagensApi.finalizarDeslocamentoSvo(dados.deslocamentoId, km, evidenciaId);
           setEncerrando(false);
           setMensagem('Deslocamento físico encerrado.');
           consulta.recarregar();
-          await acesso.onEncerrado?.();
+          void acesso.onEncerrado?.();
         }}
       />}
       {!edicao && <RoteiroPublicado dados={dados} />}

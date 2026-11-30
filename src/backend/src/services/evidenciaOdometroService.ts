@@ -98,7 +98,7 @@ async function criarProvisoria(
       throw new AppError('Conclua as ordens pendentes antes de enviar a foto de chegada do deslocamento', 409);
     }
     if (referencia.referenciaId !== dados.viagem_id) {
-      throw new AppError('Envie a foto de chegada na última ordem entregue do deslocamento', 409);
+      throw new AppError('Envie a foto de chegada na ordem de referência do deslocamento', 409);
     }
   } else if (viagem.status !== statusEsperado && !noLocal) {
     throw new AppError(

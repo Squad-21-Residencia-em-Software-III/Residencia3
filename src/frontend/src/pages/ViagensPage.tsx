@@ -1023,7 +1023,7 @@ function PainelViagens({ operacao, somenteProprias, filtros, atualizarFiltros }:
       {/* Drawer de Detalhes da Viagem */}
       <DrawerDetalhesViagem
         viagem={viagemDetalhes}
-        acessoRoteiroSvo={podeAlocarSvo ? { perfil: 'gestao', viagens } : undefined}
+        acessoRoteiroSvo={podeAlocarSvo ? { perfil: 'gestao' } : undefined}
         somentePropria={somenteProprias}
         onClose={() => setChaveDetalhes(null)}
         onRegistrarChegada={podeRegistrarChegada ? handleRegistrarChegada : undefined}

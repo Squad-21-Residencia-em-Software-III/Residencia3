@@ -10,13 +10,21 @@ export type StatusOrdemSvo =
 
 export type CanalOrigemSolicitacaoSvo = 'INTERNA' | 'EXTERNA';
 
-export interface SolicitacaoSvo {
+export interface LocalizacoesSolicitacaoSvo {
+  local_ocorrencia: string;
+  local_lat?: number | null;
+  local_lng?: number | null;
+  destino?: string | null;
+  destino_lat?: number | null;
+  destino_lng?: number | null;
+}
+
+export interface SolicitacaoSvo extends LocalizacoesSolicitacaoSvo {
   id: number;
   registrante_id: number | null;
   canal_origem?: CanalOrigemSolicitacaoSvo;
   protocolo?: string | null;
   dados_solicitante: string;
-  local_ocorrencia: string;
   material_sensivel: boolean;
   status: StatusSolicitacaoSvo;
   observacoes?: string | null;

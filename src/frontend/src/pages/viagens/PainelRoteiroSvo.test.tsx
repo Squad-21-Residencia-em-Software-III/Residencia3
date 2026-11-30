@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { ApiError } from '../../services/api/http';
+import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { roteiroSvoApi, type RoteiroSvoVigente } from '../../services/api/roteiroSvoApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Viagem } from '../../types/viagem';
@@ -14,12 +15,13 @@ vi.mock('../../services/api/roteiroSvoApi', () => ({ roteiroSvoApi: {
 vi.mock('../../services/api/viagensApi', () => ({ viagensApi: { finalizarDeslocamentoSvo: vi.fn() } }));
 
 const api = vi.mocked(roteiroSvoApi);
+const consultarEvidencia = vi.spyOn(evidenciasOdometroApi, 'consultar');
 const coord = { latitude: -10.91, longitude: -37.07 };
 const ponto = (endereco: string) => ({ endereco, coordenadas: null });
 const etapa = (id: number, ordemId: number, tipo: 'COLETA' | 'ENTREGA', endereco: string, realizadaEm: string | null = null) =>
   ({ id, chave: tipo.toLowerCase() + '-' + ordemId, ordemId, tipo, realizadaEm, ...ponto(endereco) });
 const roteiro: RoteiroSvoVigente = {
-  deslocamentoId: 80, versao: 2, versaoSaida: 1, status: 'EM_CURSO', distanciaMetros: 2500,
+  deslocamentoId: 80, versao: 2, versaoSaida: 1, encerramento: null, status: 'EM_CURSO', distanciaMetros: 2500,
   metodo: 'HAVERSINE_APROXIMADO', geometria: null,
   roteiro: {
     origem: { endereco: 'Sede da saída', coordenadas: coord }, destinoFinal: ponto('Pátio de passagem'), retornarOrigem: true,
@@ -54,7 +56,7 @@ describe('Roteiro compartilhado nas ações de viagem', () => {
     api.porOrdem.mockResolvedValueOnce(roteiro).mockResolvedValue(atualizado);
     api.publicar.mockRejectedValueOnce(new ApiError('Rede indisponível', 0))
       .mockRejectedValueOnce(new ApiError('Versão desatualizada', 409));
-    render(<PainelRoteiroSvo ordem={viagem} acesso={{ perfil: 'gestao', viagens: [viagem] }} />);
+    render(<PainelRoteiroSvo ordem={viagem} acesso={{ perfil: 'gestao' }} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Editar roteiro publicado' }));
     expect(screen.getByLabelText('Saída', { exact: false, selector: 'input' })).toBeDisabled();
     expect(screen.getByLabelText(/1. Coleta da ordem #1/, { selector: 'input' })).toBeDisabled();
@@ -82,7 +84,7 @@ describe('Roteiro compartilhado nas ações de viagem', () => {
 
   it('motorista envia motivo e versão sem receber o editor ou a publicação', async () => {
     api.solicitarCorrecao.mockResolvedValue({});
-    render(<PainelRoteiroSvo ordem={viagem} acesso={{ perfil: 'motorista', viagens: [viagem] }} />);
+    render(<PainelRoteiroSvo ordem={viagem} acesso={{ perfil: 'motorista' }} />);
     fireEvent.change(await screen.findByLabelText('Motivo da correção'), { target: { value: 'Acesso interditado' } });
     fireEvent.click(screen.getByRole('button', { name: 'Solicitar correção' }));
     expect(await screen.findByText('Pedido de correção enviado.')).toBeVisible();
@@ -91,19 +93,44 @@ describe('Roteiro compartilhado nas ações de viagem', () => {
     expect(screen.queryByRole('button', { name: /editar|publicar/i })).not.toBeInTheDocument();
   });
 
-  it('preserva a finalização física na flag desligada e vincula o odômetro à última entrega', async () => {
+  it('encerra após cancelamentos sem mapas, usa a referência do servidor e preserva os dados após falha', async () => {
     RECURSOS_BACKEND.mapasSvo = false;
-    const a = { ...viagem, status: 'CONCLUIDA' as const, km_final: 110, data_hora_efetiva_chegada: '2026-11-29T11:00:00Z' };
-    const b = { ...a, id: 2, km_final: 115, data_hora_efetiva_chegada: '2026-11-29T12:00:00Z' };
-    vi.mocked(viagensApi.finalizarDeslocamentoSvo).mockResolvedValue({ deslocamentoId: 80, status: 'CONCLUIDO' });
-    render(<PainelRoteiroSvo ordem={a} acesso={{ perfil: 'motorista', viagens: [b, a], podeEncerrar: true }} />);
+    RECURSOS_BACKEND.fotosOdometro = true;
+    consultarEvidencia.mockResolvedValue({
+      tipo_operacao: 'SVO', viagem_id: 1, motorista_nome: null, veiculo_placa: null,
+      saida: { id: null, fase: 'SAIDA', situacao: 'SEM_REGISTRO', km: null, registrada_em: null,
+        autor_nome: null, compartilhada: false, excecao: null, pode_baixar: false },
+      chegada: { id: null, fase: 'CHEGADA', situacao: 'PENDENTE', km: null, registrada_em: null,
+        autor_nome: null, compartilhada: false, excecao: null, pode_baixar: false },
+      fotos_disponiveis: false, fotos_obrigatorias: false,
+    });
+    api.porOrdem.mockResolvedValueOnce({ ...roteiro, encerramento: { ordemReferenciaId: 1, kmInicial: 105, kmMinimo: 115 } })
+      .mockResolvedValue({ ...roteiro, status: 'CONCLUIDO' });
+    vi.mocked(viagensApi.finalizarDeslocamentoSvo).mockRejectedValueOnce(new ApiError('Falha no encerramento', 500))
+      .mockResolvedValue({ deslocamentoId: 80, status: 'CONCLUIDO' });
+    const onEncerrado = vi.fn();
+    const cancelada = { ...viagem, id: 2, status: 'CANCELADA' as const, km_inicial: null };
+    render(<PainelRoteiroSvo ordem={cancelada} acesso={{ perfil: 'motorista', podeEncerrar: true, onEncerrado }} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Registrar encerramento físico' }));
     expect(screen.getByRole('dialog', { name: 'Encerrar deslocamento SVO #80' })).toBeInTheDocument();
+    expect(screen.getByText(/105 km/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Odômetro Final/)).toHaveAttribute('min', '115');
+    expect(consultarEvidencia).toHaveBeenCalledWith({ id: 1, tipo_operacao: 'SVO' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirmar encerramento físico' })).toBeEnabled());
     fireEvent.change(screen.getByLabelText(/Odômetro Final/), { target: { value: '119' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar encerramento físico' }));
-    await waitFor(() => expect(viagensApi.finalizarDeslocamentoSvo).toHaveBeenCalledWith(80, 119, undefined));
+    expect(await screen.findByText('Falha no encerramento')).toBeVisible();
+    expect(screen.getByLabelText(/Odômetro Final/)).toHaveValue(119);
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    await waitFor(() => expect(viagensApi.finalizarDeslocamentoSvo).toHaveBeenLastCalledWith(80, 119, undefined));
+    await waitFor(() => expect(onEncerrado).toHaveBeenCalledOnce());
     expect(screen.queryByRole('button', { name: 'Solicitar correção' })).not.toBeInTheDocument();
+  });
+
+  it('mantém o encerramento indisponível quando o servidor sinaliza ordens pendentes', async () => {
+    render(<PainelRoteiroSvo ordem={viagem} acesso={{ perfil: 'motorista', podeEncerrar: true }} />);
+    expect(await screen.findByText('Deslocamento físico em curso.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Registrar encerramento físico' })).not.toBeInTheDocument();
   });
 
   it('registra a entrega da ordem sem solicitar foto de encerramento físico', async () => {

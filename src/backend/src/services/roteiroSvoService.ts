@@ -8,7 +8,7 @@ import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import type { Usuario } from '../models/usuarioModel';
 import { travarAgendaSvo } from './agendaSvoService';
 import { validarLotacaoCabineSvo } from './designacoesSvoService';
-import { STATUS_DA_FASE } from './evidenciaOdometroTransicao';
+import { odometroMinimoSvo, ordemReferenciaFinalizacaoSvo, STATUS_DA_FASE } from './evidenciaOdometroTransicao';
 import { criarMapasService } from './mapasService';
 import { AppError } from '../errors/AppError';
 import {
@@ -93,6 +93,7 @@ interface DeslocamentoRoteiro {
   motorista_id: number;
   status: 'PLANEJADO' | 'EM_CURSO' | 'CONCLUIDO' | 'CANCELADO';
   versao_roteiro_saida: number | null;
+  km_inicial: number | null;
 }
 interface EtapaPersistida {
   id: number;
@@ -136,7 +137,7 @@ async function exigirMotorista(trx: Knex, deslocamento: DeslocamentoRoteiro, aut
 async function carregarDeslocamento(trx: Knex.Transaction, id: number, escrita = false): Promise<DeslocamentoRoteiro> {
   const consulta = trx<DeslocamentoRoteiro>('deslocamentos_svo').where({ id });
   const deslocamento = await (escrita ? consulta.forUpdate() : consulta.forShare()).first(
-    'id', 'veiculo_id', 'motorista_id', 'status', 'versao_roteiro_saida',
+    'id', 'veiculo_id', 'motorista_id', 'status', 'versao_roteiro_saida', 'km_inicial',
   );
   if (!deslocamento) throw new AppError('Deslocamento SVO não encontrado', 404);
   return deslocamento;
@@ -404,7 +405,19 @@ export const roteiroSvoService = {
       const rota = await trx(ROTEIROS).where({ deslocamento_id: id }).first();
       if (!rota) throw new AppError('Roteiro SVO não encontrado', 404);
       const etapas = await trx<EtapaPersistida>(ETAPAS).where({ deslocamento_id: id }).orderBy('sequencia').select();
+      let encerramento: { ordemReferenciaId: number; kmInicial: number; kmMinimo: number } | null = null;
+      if (autor.perfil === PERFIS.MOTORISTA_SVO && deslocamento.status === 'EM_CURSO' && deslocamento.km_inicial !== null) {
+        const referencia = await ordemReferenciaFinalizacaoSvo(trx, id);
+        if (!referencia.pendente && referencia.referenciaId !== undefined) {
+          encerramento = {
+            ordemReferenciaId: referencia.referenciaId,
+            kmInicial: deslocamento.km_inicial,
+            kmMinimo: await odometroMinimoSvo(trx, { id, km_inicial: deslocamento.km_inicial }),
+          };
+        }
+      }
       return {
+        encerramento,
         deslocamentoId: id, status: deslocamento.status, versao: rota.versao, versaoSaida: deslocamento.versao_roteiro_saida,
         roteiro: {
           origem: ponto(rota.origem_endereco, rota.origem_lat, rota.origem_lng),

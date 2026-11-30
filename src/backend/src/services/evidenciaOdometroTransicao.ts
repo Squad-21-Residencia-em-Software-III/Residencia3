@@ -110,25 +110,23 @@ export async function evidenciaDaFase(
 export async function ordemReferenciaFinalizacaoSvo(
   conexao: Knex | Knex.Transaction,
   deslocamentoId: number,
-): Promise<{ pendente: boolean; ultimaConcluida: Record<string, any> | undefined; referenciaId: number | undefined }> {
+): Promise<{ pendente: boolean; ultimaConcluida: { id: number } | undefined; referenciaId: number | undefined }> {
   const ordens = conexao('ordens_svo as o')
     .join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
     .where('v.deslocamento_svo_id', deslocamentoId);
   const pendente = Boolean(await ordens.clone().whereNotIn('o.status', ['CONCLUIDA', 'CANCELADA']).first('o.id'));
   if (pendente) return { pendente: true, ultimaConcluida: undefined, referenciaId: undefined };
   const ultimaConcluida = await ordens.clone().where('o.status', 'CONCLUIDA')
-    .orderBy('o.data_hora_conclusao', 'desc', 'last').orderBy('o.id', 'desc').first('o.*');
+    .orderBy('o.data_hora_conclusao', 'desc', 'last').orderBy('o.id', 'desc').first('o.id');
   const cancelada = ultimaConcluida ? undefined : await ordens.clone().where('o.status', 'CANCELADA')
     .orderBy('o.id').first('o.id');
   return { pendente: false, ultimaConcluida, referenciaId: ultimaConcluida?.id ?? cancelada?.id };
 }
 
-/** Consultar após bloquear o deslocamento e antes de gravar qualquer etapa ou evidência. */
-export async function validarProgressaoOdometroSvo(
+export async function odometroMinimoSvo(
   trx: Knex.Transaction,
-  deslocamento: DeslocamentoSvo,
-  km: number,
-): Promise<void> {
+  deslocamento: Pick<DeslocamentoSvo, 'id' | 'km_inicial'>,
+): Promise<number> {
   const ordens = await trx('ordens_svo as o')
     .join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
     .where('v.deslocamento_svo_id', deslocamento.id)
@@ -139,7 +137,16 @@ export async function validarProgressaoOdometroSvo(
     .where({ tipo_operacao: 'SVO', deslocamento_svo_id: deslocamento.id })
     .whereIn('status', STATUS_DA_FASE)
     .max('km_registrado as km').first();
-  const minimo = Math.max(deslocamento.km_inicial, ordens?.saida ?? 0, ordens?.entrega ?? 0, evidencia?.km ?? 0);
+  return Math.max(deslocamento.km_inicial, ordens?.saida ?? 0, ordens?.entrega ?? 0, evidencia?.km ?? 0);
+}
+
+/** Consultar após bloquear o deslocamento e antes de gravar qualquer etapa ou evidência. */
+export async function validarProgressaoOdometroSvo(
+  trx: Knex.Transaction,
+  deslocamento: DeslocamentoSvo,
+  km: number,
+): Promise<void> {
+  const minimo = await odometroMinimoSvo(trx, deslocamento);
   if (km < minimo) {
     throw new AppError(`O odômetro não pode ser menor que o último marco válido do deslocamento (${minimo} km)`, 409);
   }
@@ -369,6 +376,11 @@ export async function concluirOperacao(trx: Knex.Transaction, t: Transicao, conc
       data_hora_conclusao: trx.fn.now(),
     });
   await iniciarRetencao(trx('evidencias_odometro').where({ tipo_operacao: 'SVO', deslocamento_svo_id: deslocamento.id }));
+  if (conclusaoFisica) {
+    await excecoesDoRegistro(trx, 'SVO', t.viagemId).where({ fase: 'CHEGADA' })
+      .whereNull('encerrada_em').whereIn('status', ['PENDENTE', 'APROVADA'])
+      .update({ encerrada_em: trx.fn.now() });
+  }
   const ordens: number[] = await trx('deslocamentos_svo_ordens as v')
     .join('ordens_svo as o', 'o.id', 'v.ordem_svo_id')
     .where('v.deslocamento_svo_id', deslocamento.id).where('o.status', 'CONCLUIDA')

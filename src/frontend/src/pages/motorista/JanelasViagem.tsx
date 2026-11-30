@@ -19,7 +19,7 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
         compacto
         viagem={detalhes}
         acessoRoteiroSvo={painel.isSvo ? {
-          perfil: 'motorista', viagens: painel.viagens, podeEncerrar: podeExecutar, onEncerrado: painel.recarregar,
+          perfil: 'motorista', podeEncerrar: podeExecutar, onEncerrado: painel.recarregar,
         } : undefined}
         onClose={painel.fecharDetalhes}
         onIniciar={podeExecutar && !painel.saidaBloqueada ? aposFechar(painel.setIniciando) : undefined}
