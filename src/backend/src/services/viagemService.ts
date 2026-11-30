@@ -976,11 +976,11 @@ export const viagemService = {
   },
 
   // cancelarSolicitacao: também cancela a solicitação; sem ele, a solicitação pode ser atendida de novo
-  async cancelarViagem(tipo: TipoOperacao, viagemId: number, autor: Autor, cancelarSolicitacao = false) {
+  async cancelarViagem(tipo: TipoOperacao, viagemId: number, autor: Autor, cancelarSolicitacao = false, trxExistente?: Knex.Transaction) {
     garantirAcesso(autor.perfil, tipo);
     const operacao = OPERACOES[tipo];
 
-    return db.transaction(async (trx) => {
+    const executar = async (trx: Knex.Transaction) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
       const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       // Ordem SVO confirmada e ainda sem recursos (BL27) também pode ser cancelada,
@@ -1054,6 +1054,7 @@ export const viagemService = {
       }
 
       return detalhar(trx, tipo, viagemId);
-    });
+    };
+    return trxExistente ? executar(trxExistente) : db.transaction(executar);
   },
 };

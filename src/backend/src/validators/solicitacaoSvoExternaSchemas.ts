@@ -6,8 +6,8 @@ import {
   CABECALHO_PROVA_TENTATIVA,
   REGEX_CHAVE_IDEMPOTENCIA_CRIACAO,
   REGEX_PROVA_TENTATIVA_CRIACAO,
+  chaveIdempotenciaCriacaoSchema,
 } from './acompanhamentoExternoSvoSchemas';
-
 export { CABECALHO_CHAVE_IDEMPOTENCIA, CABECALHO_PROVA_TENTATIVA };
 
 /**
@@ -230,3 +230,103 @@ export const cabecalhosCriacaoExternaSchema = z.object({
     .trim()
     .regex(REGEX_PROVA_TENTATIVA_CRIACAO, 'X-Prova-Tentativa inválido'),
 });
+
+//Correções externas e pedido de cancelamento
+
+const camposAutenticacaoExterna = {
+  protocolo: z.string().max(64),
+  credencial: z.string().max(256),
+  versao: z.number().int().min(1).max(2147483647),
+};
+
+export const correcaoExternaSvoSchema = z
+  .strictObject(
+    {
+      ...camposAutenticacaoExterna,
+
+      telefone_solicitante: telefoneSchema.optional(),
+      email_solicitante: emailSchema.optional(),
+
+      local_ocorrencia: texto(
+        'O endereço da ocorrência',
+        LIMITES_SOLICITACAO_EXTERNA.endereco,
+      ).optional(),
+
+      numero_imovel: texto(
+        'O número do imóvel',
+        LIMITES_SOLICITACAO_EXTERNA.numeroImovel,
+      ).optional(),
+
+      sem_numero_imovel: z.boolean().optional(),
+
+      complemento_ocorrencia: texto(
+        'O complemento',
+        LIMITES_SOLICITACAO_EXTERNA.complemento,
+      ).optional(),
+
+      ponto_referencia: texto(
+        'O ponto de referência',
+        LIMITES_SOLICITACAO_EXTERNA.pontoReferencia,
+      ).optional(),
+    },
+    { error: 'Campo não permitido na correção externa' },
+  )
+  .superRefine((dados, ctx) => {
+    const possuiCorrecao = [
+      dados.telefone_solicitante,
+      dados.email_solicitante,
+      dados.local_ocorrencia,
+      dados.numero_imovel,
+      dados.sem_numero_imovel,
+      dados.complemento_ocorrencia,
+      dados.ponto_referencia,
+    ].some((valor) => valor !== undefined);
+
+    if (!possuiCorrecao) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Informe pelo menos um campo para corrigir',
+      });
+    }
+
+    if (dados.sem_numero_imovel === true && dados.numero_imovel) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['numero_imovel'],
+        message: 'Imóvel sem número não deve ter número informado',
+      });
+    }
+
+    if (dados.sem_numero_imovel === false && !dados.numero_imovel) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['numero_imovel'],
+        message: 'Informe o número do imóvel',
+      });
+    }
+  });
+
+export const pedidoCancelamentoExternoSvoSchema = z.strictObject(
+  {
+    ...camposAutenticacaoExterna,
+
+    motivo: texto('O motivo do cancelamento', {
+      min: 5,
+      max: 500,
+    }),
+  },
+  { error: 'Campo não permitido no pedido de cancelamento' },
+);
+
+export const cabecalhosAlteracaoExternaSvoSchema = z.object({
+  [CABECALHO_CHAVE_IDEMPOTENCIA]:
+    chaveIdempotenciaCriacaoSchema,
+});
+
+export type CorrecaoExternaSvoInput = z.infer<
+  typeof correcaoExternaSvoSchema
+>;
+
+export type PedidoCancelamentoExternoSvoInput = z.infer<
+  typeof pedidoCancelamentoExternoSvoSchema
+>;
