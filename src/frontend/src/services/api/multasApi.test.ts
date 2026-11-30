@@ -35,6 +35,7 @@ describe('multasApi e documentosApi', () => {
 
       const criada = await multasApi.criar({
         veiculo_id: 2,
+        id_infracao: '\u00a0000X',
         data_infracao: '2026-11-09T14:00',
         valor: 293.47,
         pontos: 7,
@@ -42,6 +43,7 @@ describe('multasApi e documentosApi', () => {
       });
 
       expect(criada.id).toBe(4);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).id_infracao).toBe('\u00a0000X');
       expect(fetchMock).toHaveBeenCalledWith(
         expect.objectContaining({ href: expect.stringContaining('/api/multas') }),
         expect.objectContaining({
