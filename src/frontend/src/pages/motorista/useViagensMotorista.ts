@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { useMarcarReferenciaLida } from '../../contexts/NotificacoesContext';
+import { useCapturaPercursoMotorista } from '../../hooks/useCapturaPercursoMotorista';
 import { mensagemDeErro } from '../../services/api/http';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
@@ -46,6 +47,8 @@ export function useViagensMotorista() {
   const [finalizando, setFinalizando] = useState<Viagem | null>(null);
   const [chaveDetalhes, setChaveDetalhes] = useState<string | null>(null);
   const { aviso, avisar, fecharAviso } = useAviso();
+  const avisarFalhaDeCaptura = useCallback((texto: string) => avisar(texto, true), [avisar]);
+  const captura = useCapturaPercursoMotorista(avisarFalhaDeCaptura);
   // Ordem das consultas: com a rede lenta, uma resposta antiga não pode desfazer o que já está na tela
   const ultimaConsulta = useRef(0);
   const consultaNaTela = useRef(0);
@@ -102,6 +105,7 @@ export function useViagensMotorista() {
   const salvarInicio = async (km: number, evidenciaId?: string) => {
     if (!iniciando) return;
     await viagensApi.iniciar(iniciando, km, evidenciaId);
+    void captura.current?.revalidar();
     await recarregar();
     avisar(isSvo ? 'Coleta iniciada.' : 'Viagem iniciada.');
   };
@@ -109,6 +113,8 @@ export function useViagensMotorista() {
   const salvarFim = async (km: number, evidenciaId?: string) => {
     if (!finalizando) return;
     await viagensApi.finalizar(finalizando, km, evidenciaId);
+    captura.current?.parar();
+    captura.current?.iniciar();
     await recarregar();
     avisar(isSvo ? 'Coleta finalizada.' : 'Viagem finalizada.');
   };

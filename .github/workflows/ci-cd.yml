@@ -126,8 +126,10 @@ jobs:
         run: |
           npm run db:provisionar-app-user
           npm run migrate
+          npm run db:validar-checkpoints-gps
           npm run db:provisionar-app-user
           npm run db:validar-solicitacoes-externas-svo
+          npm run db:validar-localizacao-unidades
 
       - name: Compilar backend
         run: npm run build
