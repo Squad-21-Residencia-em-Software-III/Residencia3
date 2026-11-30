@@ -414,7 +414,7 @@ async function provisionarUsuarioAplicacao() {
             EXECUTE format('REVOKE DELETE ON TABLE public.preferencias_notificacao FROM %I', '${appUser}');
           END IF;
           IF to_regclass('public.conferencias_cnh') IS NOT NULL THEN
-            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.conferencias_cnh FROM %I', '${appUser}');
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.conferencias_cnh FROM PUBLIC, %I', '${appUser}');
           END IF;
           IF to_regclass('public.reprogramacoes_viagem_frota') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.reprogramacoes_viagem_frota FROM %I', '${appUser}');

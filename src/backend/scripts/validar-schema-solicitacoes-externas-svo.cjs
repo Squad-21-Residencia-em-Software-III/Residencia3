@@ -10,6 +10,7 @@ const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
 // A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
 const SANEAMENTO_295 = '20261129100000_scrum_295_saneamento_diario.js';
+const CONFERENCIAS_310 = '20261130120000_scrum_310_conferencias_cnh.js';
 const COMPLEMENTO_295 = '20261129090000_scrum_295_complemento_retencao.js';
 const RETENCAO_295 = '20261129060000_scrum_295_retencao_fase3.js';
 const COORDENADAS_274 = '20261129010000_scrum_274_coordenadas_enderecos.js';
@@ -114,6 +115,15 @@ async function snapshot(db, migrado) {
             assert.equal(linha[col], null);
             delete linha[col];
           }
+        }
+      }
+    }
+    // SCRUM-310: a coluna posterior nasce com o default em todas as linhas legadas.
+    if (migrado && tabela === 'motoristas') {
+      for (const linha of dados[tabela]) {
+        if ('revisao_cnh' in linha) {
+          assert.equal(linha.revisao_cnh, 1);
+          delete linha.revisao_cnh;
         }
       }
     }
@@ -274,6 +284,7 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: CONFERENCIAS_310 });
       await db.migrate.down({ name: SANEAMENTO_295 });
       await db.migrate.down({ name: COMPLEMENTO_295 });
       await db.migrate.down({ name: RETENCAO_295 });

@@ -39,6 +39,8 @@ exports.up = async (knex) => {
     $$;
     CREATE TRIGGER trg_conferencias_cnh_imutavel BEFORE UPDATE ON conferencias_cnh
       FOR EACH ROW EXECUTE FUNCTION conferencias_cnh_imutavel();
+    -- Grants herdados de default privileges não podem reabrir alteração do histórico.
+    REVOKE UPDATE, DELETE, TRUNCATE ON conferencias_cnh FROM PUBLIC;
   `);
 };
 
