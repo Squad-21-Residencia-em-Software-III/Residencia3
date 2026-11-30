@@ -66,6 +66,10 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 
 Rotas públicas: `GET /status`, `POST /auth/login`, `POST /auth/refresh` e `POST /auth/logout`. As três rotas de autenticação validam a origem. Login e refresh também têm limites próprios de tentativas.
 
+Rotas públicas do Portal SVO (atrás de flags independentes `PORTAL_SVO_ATIVO` e `ACOMPANHAMENTO_EXTERNO_SVO_ATIVO`, detalhadas em `docs/scrum-272-acesso-publico-interno.md`):
+- `POST /solicitacoes-svo/externas`: aberta a visitantes anônimos e a usuários autenticados sem permissão efetiva de solicitação SVO interna (grava `EXTERNA` com `registrante_id = null`, sem ampliar RBAC). `ADMINISTRADOR` e `GESTOR_SVO` associados à unidade SVO recebem `403` (`USAR_FLUXO_INTERNO_SVO`). Token inválido/expirado recebe `401` explícito.
+- `POST /solicitacoes-svo/externas/acompanhamento`, `GET /solicitacoes-svo/externas/acompanhamento/:protocolo` e `POST /solicitacoes-svo/externas/recuperar-comprovante`: operam por credencial/prova própria, independentes de sessão, e nunca liberam acesso às rotas internas `/solicitacoes-svo/*`.
+
 ## Regras por registro
 
 1. **Motorista e veículos vinculados.** O motorista só lista, abastece e consulta abastecimentos de veículos **vinculados a ele**: os das suas viagens (`AGENDADA` ou `EM_ANDAMENTO`) ou ordens SVO (`ALOCADA` ou `EM_DESLOCAMENTO`). Além disso, o veículo precisa ser do seu tipo de frota. Ao registrar um abastecimento, o `motorista_id` do corpo é ignorado e vale o motorista do token. Implementação: `veiculoModel.idsVinculadosAoUsuarioMotorista`, `abastecimentoService` e `veiculoService.listar`.
