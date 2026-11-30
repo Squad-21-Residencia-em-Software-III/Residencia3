@@ -74,6 +74,7 @@ vi.mock('../services/notificacaoSvoService', () => ({
 // O vínculo das fotos do odômetro tem testes próprios (evidenciaOdometroTransicao.test.ts)
 vi.mock('../services/evidenciaOdometroTransicao', () => ({
   registrarEvidenciaNaTransicao: vi.fn(async () => undefined),
+  deslocamentoDaOrdem: vi.fn().mockResolvedValue(undefined),
   concluirOperacao: vi.fn(async () => undefined),
 }));
 
@@ -289,6 +290,9 @@ function responder(
       if (temChamada(chamadas, 'forUpdate')) return estado.viagem ?? estado.ordemPendente;
       return estado.ordemAtivaDaSolicitacao;
 
+    case 'deslocamentos_svo as d':
+      return [];
+
     default:
       return undefined;
   }
@@ -306,8 +310,10 @@ function criarConsulta(tabela: string, chamadas: Chamada[] = []) {
     'whereNull',
     'orWhereNull',
     'orderBy',
+    'groupBy',
     'whereRaw',
     'join',
+    'leftJoin',
     'select',
     'forUpdate',
     'insert',

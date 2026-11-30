@@ -121,6 +121,8 @@ vi.mock('../config/database', () => {
           },
           modify(callback: (q: Linha) => void) { callback(consulta); return consulta; },
           join() { return consulta; },
+          leftJoin() { return consulta; },
+          groupBy() { return consulta; },
           whereRaw() { return consulta; },
           orderBy() { return consulta; },
           forUpdate() {
@@ -164,17 +166,19 @@ vi.mock('../config/database', () => {
       },
       {
         // Situação do recurso (bool_or) a partir das ordens SVO visíveis na transação
-        raw: async (sql: string, [id]: number[]) => {
+        raw: (sql: string, params?: number[]) => {
+          if (!params) return sql;
+          const [id] = params;
           const coluna = sql.includes('motorista_id = ?') ? 'motorista_id' : 'veiculo_id';
           const status = (vista().ordens_svo ?? []).filter((o) => o[coluna] === id).map((o) => o.status);
-          return {
+          return Promise.resolve({
             rows: [
               {
                 em_andamento: status.some((s) => ['EM_ANDAMENTO', 'EM_DESLOCAMENTO'].includes(s)),
                 agendada: status.some((s) => ['AGENDADA', 'ALOCADA'].includes(s)),
               },
             ],
-          };
+          });
         },
       }
     );

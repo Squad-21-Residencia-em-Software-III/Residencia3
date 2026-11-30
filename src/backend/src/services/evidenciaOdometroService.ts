@@ -16,6 +16,7 @@ import {
   deslocamentoEmCursoDoVeiculo,
   evidenciaDaFase,
   expiraEm,
+  ordemReferenciaFinalizacaoSvo,
   STATUS_DA_FASE,
   type EvidenciaOdometroRow,
   type FaseOdometro,
@@ -85,7 +86,21 @@ async function criarProvisoria(
 
   const statusEsperado = dados.fase === 'SAIDA' ? operacao.agendada : operacao.emAndamento;
   const noLocal = dados.tipo_operacao === 'SVO' && dados.fase === 'CHEGADA' && viagem.status === 'NO_LOCAL';
-  if (viagem.status !== statusEsperado && !noLocal) {
+  const deslocamentoChegada = tipo === 'SVO' && dados.fase === 'CHEGADA'
+    ? await deslocamentoDaOrdem(trx, dados.viagem_id)
+    : undefined;
+  if (deslocamentoChegada?.tem_roteiro) {
+    if (deslocamentoChegada.status !== 'EM_CURSO') {
+      throw new AppError('A foto de chegada só pode ser enviada para deslocamentos em curso', 409);
+    }
+    const referencia = await ordemReferenciaFinalizacaoSvo(trx, deslocamentoChegada.id);
+    if (referencia.pendente) {
+      throw new AppError('Conclua as ordens pendentes antes de enviar a foto de chegada do deslocamento', 409);
+    }
+    if (referencia.referenciaId !== dados.viagem_id) {
+      throw new AppError('Envie a foto de chegada na última ordem entregue do deslocamento', 409);
+    }
+  } else if (viagem.status !== statusEsperado && !noLocal) {
     throw new AppError(
       dados.fase === 'SAIDA'
         ? 'A foto de saída só pode ser enviada para viagens agendadas'
@@ -100,7 +115,7 @@ async function criarProvisoria(
   if (tipo === 'SVO') {
     const deslocamento = dados.fase === 'SAIDA'
       ? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id)
-      : await deslocamentoDaOrdem(trx, dados.viagem_id);
+      : deslocamentoChegada;
     alvoId = deslocamento?.id;
     // Na chegada, a foto já nasce ligada ao deslocamento da ordem
     if (dados.fase === 'CHEGADA') deslocamentoId = deslocamento?.id ?? null;
@@ -300,7 +315,7 @@ export const evidenciaOdometroService = {
       const deslocamento = (await deslocamentoDaOrdem(db, viagemId)) ??
         (viagem.status === 'AGENDADA'
           ? await deslocamentoEmCursoDoVeiculo(db, viagem.veiculo_id).then((d) =>
-              d && d.motorista_id === viagem.motorista_id ? d : undefined)
+              d && !d.tem_roteiro && d.motorista_id === viagem.motorista_id ? d : undefined)
           : undefined);
       if (deslocamento) evidencias = await evidenciasComNomes(tipo, deslocamento.id);
     }

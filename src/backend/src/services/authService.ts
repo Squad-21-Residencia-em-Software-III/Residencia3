@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
+import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import type { Perfil } from '../constants/perfis';
@@ -139,8 +140,9 @@ function verificar(token: string, typ: TipoToken): PayloadToken {
 
 // Confere no banco que o usuário existe, continua ativo e que a versão da sessão não mudou
 // desde a emissão (ela é incrementada ao alterar ou redefinir a senha)
-async function usuarioDaSessao(payload: PayloadToken): Promise<UsuarioComSenha> {
-  const usuario = await usuarioModel.buscarPorIdComSenha(Number(payload.sub));
+async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction): Promise<UsuarioComSenha> {
+  const id = Number(payload.sub);
+  const usuario = trx ? await usuarioModel.buscarPorIdComSenha(id, trx) : await usuarioModel.buscarPorIdComSenha(id);
   if (!usuario || usuario.versao_sessao !== payload.sv) {
     throw new AppError(TOKEN_INVALIDO, 401);
   }
@@ -180,8 +182,8 @@ export const authService = {
   },
 
   // Usuário e perfil vêm sempre do banco, nunca do payload do token
-  async usuarioDoToken(token: string): Promise<Usuario> {
-    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access')));
+  async usuarioDoToken(token: string, trx?: Knex.Transaction): Promise<Usuario> {
+    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx));
   },
 
   async sessaoDeCaptura(token: string) {
