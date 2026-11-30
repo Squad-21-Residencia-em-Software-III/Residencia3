@@ -1,16 +1,10 @@
-﻿import request from 'supertest';
+import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TipoUnidade } from '../constants/unidades';
 import type { LocalizacaoUnidade } from '../models/unidadeModel';
 
 const { transaction } = vi.hoisted(() => {
-  const trx = {
-    fn: { now: vi.fn(() => new Date().toISOString()) },
-    where: vi.fn().mockReturnThis(),
-    select: vi.fn().mockReturnThis(),
-    forUpdate: vi.fn().mockReturnThis(),
-    first: vi.fn(),
-  };
+  const trx = {};
   return {
     transaction: vi.fn(async (callback: (conn: unknown) => unknown) => callback(trx)),
   };
@@ -101,22 +95,6 @@ function autenticarComo(id: number, perfil: string) {
   } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 }
 
-function mockAdminAtivoNaTransacao(autorId = 1) {
-  const encadeamento = {
-    select: vi.fn().mockReturnThis(),
-    where: vi.fn().mockReturnThis(),
-    forUpdate: vi.fn().mockReturnThis(),
-    first: vi.fn().mockResolvedValue({
-      id: autorId,
-      perfil: 'ADMINISTRADOR',
-      ativo: true,
-    }),
-  };
-  const trxMock = vi.fn(() => encadeamento);
-
-  transaction.mockImplementationOnce(async (callback: (conn: unknown) => unknown) => callback(trxMock));
-}
-
 describe('Localização auditada de unidades (/api/unidades/:id/localizacao)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -191,7 +169,6 @@ describe('Localização auditada de unidades (/api/unidades/:id/localizacao)', (
 
   it('permite ao ADMINISTRADOR atualizar endereço e coordenadas mantendo identidade e registrando antes/depois', async () => {
     autenticarComo(1, 'ADMINISTRADOR');
-    mockAdminAtivoNaTransacao(1);
 
     const estadoAnterior = criarLocalizacao({
       id: 2,
@@ -273,7 +250,6 @@ describe('Localização auditada de unidades (/api/unidades/:id/localizacao)', (
 
   it('permite atualizar apenas o endereço preservando coordenadas existentes', async () => {
     autenticarComo(1, 'ADMINISTRADOR');
-    mockAdminAtivoNaTransacao(1);
 
     const estadoAnterior = criarLocalizacao({
       id: 2,
@@ -320,7 +296,6 @@ describe('Localização auditada de unidades (/api/unidades/:id/localizacao)', (
 
   it('retorna 404 na atualização quando a unidade não existe', async () => {
     autenticarComo(1, 'ADMINISTRADOR');
-    mockAdminAtivoNaTransacao(1);
     vi.mocked(unidadeModel.buscarParaAtualizarLocalizacao).mockResolvedValueOnce(undefined);
 
     const resposta = await request(app)
@@ -409,7 +384,6 @@ describe('Localização auditada de unidades (/api/unidades/:id/localizacao)', (
 
   it('retorna 409 em conflito de versão concorrente sem aplicar atualização nem auditoria', async () => {
     autenticarComo(1, 'ADMINISTRADOR');
-    mockAdminAtivoNaTransacao(1);
 
     vi.mocked(unidadeModel.buscarParaAtualizarLocalizacao).mockResolvedValueOnce(
       criarLocalizacao({
@@ -437,7 +411,6 @@ describe('Localização auditada de unidades (/api/unidades/:id/localizacao)', (
 
   it('propaga erro e não conclui atualização se registro de auditoria falhar na transação', async () => {
     autenticarComo(1, 'ADMINISTRADOR');
-    mockAdminAtivoNaTransacao(1);
 
     vi.mocked(unidadeModel.buscarParaAtualizarLocalizacao).mockResolvedValueOnce(
       criarLocalizacao({

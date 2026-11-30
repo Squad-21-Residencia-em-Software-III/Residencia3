@@ -1,4 +1,4 @@
-﻿import { z } from 'zod';
+import { z } from 'zod';
 
 const idSchema = (campo: string) =>
   z.coerce
@@ -13,6 +13,11 @@ export const associarGestorSchema = z.object({
 export const gestorUnidadeParamSchema = z.object({
   id: idSchema('id'),
   gestorId: idSchema('gestorId'),
+});
+
+export const auditoriaLocalizacaoParamSchema = z.object({
+  id: idSchema('id'),
+  auditoriaId: idSchema('auditoriaId'),
 });
 
 const enderecoSchema = z.preprocess(

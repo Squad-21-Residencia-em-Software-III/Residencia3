@@ -1,4 +1,3 @@
-import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { PERFIS } from '../constants/perfis';
 import { podeGerirUnidade } from '../constants/unidades';
@@ -6,12 +5,14 @@ import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import {
   unidadeModel,
+  type AuditoriaLocalizacaoUnidade,
   type LocalizacaoUnidade,
   type Unidade,
   type UnidadeComGestores,
 } from '../models/unidadeModel';
 import { usuarioModel } from '../models/usuarioModel';
 import type { AtualizarLocalizacaoUnidadeInput } from '../validators/unidadeSchemas';
+import { authService } from './authService';
 
 const CHAVE_DUPLICADA = '23505';
 const JA_ASSOCIADO = 'Este gestor já está associado a esta unidade';
@@ -27,23 +28,8 @@ function anexarVersao(loc: LocalizacaoUnidade): LocalizacaoUnidadeComVersao {
   };
 }
 
-async function validarAdministradorAtivoNaTransacao(autorId: number, trx: Knex.Transaction): Promise<void> {
-  const autor = await trx('usuarios')
-    .select('id', 'perfil', 'ativo')
-    .where({ id: autorId })
-    .forUpdate()
-    .first();
-
-  if (!autor || !autor.ativo) {
-    throw new AppError('Usuário autenticado inativo ou inexistente', 401);
-  }
-
-  if (autor.perfil !== PERFIS.ADMINISTRADOR) {
-    throw new AppError('Apenas administradores podem atualizar a localização da unidade', 403);
-  }
-}
-
 export const unidadeService = {
+  // Opções para o solicitante escolher a unidade, sem dados dos gestores.
   async listar(): Promise<Unidade[]> {
     return unidadeModel.listar();
   },
@@ -60,13 +46,23 @@ export const unidadeService = {
     return anexarVersao(localizacao);
   },
 
+  async buscarAuditoriaLocalizacao(unidadeId: number, auditoriaId: number): Promise<AuditoriaLocalizacaoUnidade> {
+    const auditoria = await unidadeModel.buscarDetalheAuditoriaLocalizacao(unidadeId, auditoriaId);
+    if (!auditoria) throw new AppError('Auditoria de localização não encontrada', 404);
+    return auditoria;
+  },
+
   async atualizarLocalizacao(
     unidadeId: number,
     dados: AtualizarLocalizacaoUnidadeInput,
-    autorId: number
+    token: string
   ): Promise<LocalizacaoUnidadeComVersao> {
     return db.transaction(async (trx) => {
-      await validarAdministradorAtivoNaTransacao(autorId, trx);
+      // O bloqueio da sessão protege a autorização até o commit.
+      const autor = await authService.usuarioDoToken(token, trx);
+      if (autor.perfil !== PERFIS.ADMINISTRADOR) {
+        throw new AppError('Apenas administradores podem atualizar a localização da unidade', 403);
+      }
 
       const atual = await unidadeModel.buscarParaAtualizarLocalizacao(unidadeId, trx);
       if (!atual) {
@@ -114,10 +110,11 @@ export const unidadeService = {
 
       const antes = anexarVersao(atual);
       const depois = anexarVersao(atualizada);
+      if (depois.versao === antes.versao) return depois;
 
       const auditoriaId = await auditoriaModel.registrarComId(
         {
-          usuario_id: autorId,
+          usuario_id: autor.id,
           acao: `ATUALIZOU_LOCALIZACAO_UNIDADE unidade=${atual.nome} v${antes.versao}->v${depois.versao}`,
           modulo: MODULOS_AUDITORIA.UNIDADES,
         },
@@ -183,6 +180,7 @@ export const unidadeService = {
       try {
         await unidadeModel.associar(unidadeId, gestorId, trx);
       } catch (erro) {
+        // Duas associações simultâneas do mesmo par.
         if ((erro as { code?: string }).code === CHAVE_DUPLICADA) {
           throw new AppError(JA_ASSOCIADO, 409);
         }

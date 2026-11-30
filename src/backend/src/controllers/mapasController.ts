@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
 import { env } from '../config/env';
+import { AppError } from '../errors/AppError';
 import { unidadeModel } from '../models/unidadeModel';
 import { criarMapasService, type EnderecoMapa } from '../services/mapasService';
 import {
@@ -31,7 +32,8 @@ const service = criarMapasService({
         foraDeSergipe: false,
       };
     } catch {
-      return null;
+      sinal.throwIfAborted();
+      throw new AppError('Localização da unidade indisponível. Informe o endereço manualmente.', 503, 'MAPAS_UNIDADE_INDISPONIVEL');
     }
   },
 });

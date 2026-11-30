@@ -1,4 +1,4 @@
-﻿import type { Knex } from 'knex';
+import type { Knex } from 'knex';
 import { db } from '../config/database';
 import type { NomeUnidade, TipoUnidade } from '../constants/unidades';
 
@@ -33,8 +33,20 @@ export interface DetalheAuditoriaLocalizacao {
   unidade_id: number;
   versao_anterior: number;
   versao_nova: number;
-  estado_antes: Record<string, unknown>;
-  estado_depois: Record<string, unknown>;
+  estado_antes: EstadoAuditoriaLocalizacao;
+  estado_depois: EstadoAuditoriaLocalizacao;
+}
+
+type EstadoAuditoriaLocalizacao = Omit<LocalizacaoUnidade, 'versao_localizacao'> & { versao: number };
+type LocalizacaoParaMapa = Pick<LocalizacaoUnidade, 'endereco' | 'latitude' | 'longitude'>;
+
+export interface AuditoriaLocalizacaoUnidade {
+  auditoria_id: number;
+  unidade_id: number;
+  usuario_id: number | null;
+  data_hora: Date;
+  antes: EstadoAuditoriaLocalizacao;
+  depois: EstadoAuditoriaLocalizacao;
 }
 
 const COLUNAS_UNIDADE = [
@@ -56,18 +68,6 @@ export interface GestorAssociado {
 
 export interface UnidadeComGestores extends Unidade {
   gestores: GestorAssociado[];
-}
-
-function normalizarLocalizacao(linha: Unidade): LocalizacaoUnidade {
-  return {
-    id: linha.id,
-    nome: linha.nome,
-    tipo: linha.tipo,
-    endereco: linha.endereco ?? null,
-    latitude: linha.latitude != null ? Number(linha.latitude) : null,
-    longitude: linha.longitude != null ? Number(linha.longitude) : null,
-    versao_localizacao: linha.versao_localizacao != null ? Number(linha.versao_localizacao) : 1,
-  };
 }
 
 export const unidadeModel = {
@@ -102,28 +102,25 @@ export const unidadeModel = {
   },
 
   async buscarLocalizacaoPorId(id: number, conexao: Knex = db): Promise<LocalizacaoUnidade | undefined> {
-    const linha = await conexao<Unidade>('unidades').select(...COLUNAS_UNIDADE).where({ id }).first();
-    return linha ? normalizarLocalizacao(linha) : undefined;
+    return conexao<LocalizacaoUnidade>('unidades').select(...COLUNAS_UNIDADE).where({ id }).first();
   },
 
   async buscarLocalizacaoPorNome(
     nome: NomeUnidade,
     conexao: Knex = db
-  ): Promise<LocalizacaoUnidade | undefined> {
-    const linha = await conexao<Unidade>('unidades').select(...COLUNAS_UNIDADE).where({ nome }).first();
-    return linha ? normalizarLocalizacao(linha) : undefined;
+  ): Promise<LocalizacaoParaMapa | undefined> {
+    return conexao<LocalizacaoUnidade>('unidades').where({ nome }).first('endereco', 'latitude', 'longitude');
   },
 
   async buscarParaAtualizarLocalizacao(
     id: number,
     conexao: Knex.Transaction
   ): Promise<LocalizacaoUnidade | undefined> {
-    const linha = await conexao<Unidade>('unidades')
+    return conexao<LocalizacaoUnidade>('unidades')
       .select(...COLUNAS_UNIDADE)
       .where({ id })
       .forUpdate()
       .first();
-    return linha ? normalizarLocalizacao(linha) : undefined;
   },
 
   async atualizarLocalizacao(
@@ -131,17 +128,15 @@ export const unidadeModel = {
     dados: DadosAtualizacaoLocalizacao,
     conexao: Knex.Transaction
   ): Promise<LocalizacaoUnidade | undefined> {
-    const atualizadas = await conexao('unidades')
+    const [atualizada] = await conexao<LocalizacaoUnidade>('unidades')
       .where({ id })
       .update({
         endereco: dados.endereco,
         latitude: dados.latitude,
         longitude: dados.longitude,
-      });
-
-    if (!atualizadas) return undefined;
-
-    return this.buscarLocalizacaoPorId(id, conexao);
+      })
+      .returning(COLUNAS_UNIDADE);
+    return atualizada;
   },
 
   async registrarDetalheAuditoriaLocalizacao(
@@ -158,6 +153,18 @@ export const unidadeModel = {
     });
   },
 
+  async buscarDetalheAuditoriaLocalizacao(
+    unidadeId: number, auditoriaId: number
+  ): Promise<AuditoriaLocalizacaoUnidade | undefined> {
+    return db('auditorias_localizacao_unidade as d')
+      .join('auditorias as a', 'a.id', 'd.auditoria_id')
+      .where({ 'd.unidade_id': unidadeId, 'd.auditoria_id': auditoriaId })
+      .first<AuditoriaLocalizacaoUnidade>(
+        'd.auditoria_id', 'd.unidade_id', 'a.usuario_id', 'a.data_hora',
+        'd.estado_antes as antes', 'd.estado_depois as depois'
+      );
+  },
+
   async estaAssociado(unidadeId: number, usuarioId: number, conexao: Knex = db): Promise<boolean> {
     const encontrado = await conexao('gestores_unidades')
       .select('unidade_id')
@@ -166,6 +173,7 @@ export const unidadeModel = {
     return Boolean(encontrado);
   },
 
+  // Associação do gestor a uma unidade identificada pelo nome (ex.: SVO).
   async estaAssociadoPorNome(nome: string, usuarioId: number, conexao: Knex = db, travar = false): Promise<boolean> {
     const consulta = conexao('gestores_unidades as gu')
       .join('unidades as u', 'u.id', 'gu.unidade_id')
@@ -184,6 +192,7 @@ export const unidadeModel = {
     await conexao('gestores_unidades').insert({ unidade_id: unidadeId, usuario_id: usuarioId });
   },
 
+  // Retorna se havia associação para remover.
   async desassociar(unidadeId: number, usuarioId: number, conexao: Knex = db): Promise<boolean> {
     const removidas = await conexao('gestores_unidades')
       .where({ unidade_id: unidadeId, usuario_id: usuarioId })
@@ -191,6 +200,7 @@ export const unidadeModel = {
     return removidas > 0;
   },
 
+  // Remove as associações a unidades que o perfil do usuário não pode gerir.
   async removerAssociacoesInvalidas(
     usuarioId: number,
     nomesPermitidos: NomeUnidade[],
