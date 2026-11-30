@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { STATUS_SOLICITACAO_SVO } from '../models/solicitacaoSvoModel';
+import { coordenadasSchema } from './mapasSchemas';
 
 export const TAMANHO_MAXIMO_MOTIVO_RECUSA_SVO = 500;
 
@@ -27,13 +28,28 @@ export const criarSolicitacaoSvoSchema = z.strictObject(
       .min(1, 'O local da ocorrência é obrigatório')
       .max(255, 'O local da ocorrência deve ter no máximo 255 caracteres'),
 
+    local_lat: coordenadasSchema.shape.latitude.nullish(),
+    local_lng: coordenadasSchema.shape.longitude.nullish(),
+    destino: z.string().trim().min(3).max(255).nullish(),
+    destino_lat: coordenadasSchema.shape.latitude.nullish(),
+    destino_lng: coordenadasSchema.shape.longitude.nullish(),
+
     material_sensivel: z
       .boolean({ error: 'O campo material sensível deve ser verdadeiro ou falso' })
       .optional()
       .default(false),
   },
   { error: 'Campo não permitido na solicitação SVO' },
-);
+).superRefine((dados, ctx) => {
+  for (const [latitude, longitude] of [['local_lat', 'local_lng'], ['destino_lat', 'destino_lng']] as const) {
+    if ((dados[latitude] == null) !== (dados[longitude] == null)) {
+      ctx.addIssue({ code: 'custom', path: [latitude], message: 'Informe latitude e longitude juntas.' });
+    }
+  }
+  if (dados.destino_lat != null && dados.destino == null) {
+    ctx.addIssue({ code: 'custom', path: ['destino'], message: 'Informe o endereço do destino para usar coordenadas.' });
+  }
+});
 
 export const listarSolicitacoesSvoQuerySchema = z.object({
   pagina: z.coerce.number().int().min(1).default(1),

@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
-import { request } from '../services/api/http';
+import { ApiError, request } from '../services/api/http';
 import MinhasColetasSvoPage from './MinhasColetasSvoPage';
 
 vi.mock('../services/api/http', async (importOriginal) => ({
@@ -56,4 +56,21 @@ it.each([
   } finally {
     RECURSOS_BACKEND.mapasSvo = anterior;
   }
+});
+
+it('renderiza as etapas da consulta individual e respeita a indisponibilidade devolvida pela API', async () => {
+  vi.mocked(request).mockReset();
+  vi.mocked(request).mockResolvedValueOnce({ dados: [
+    { id: 101, origem: 'Ocorrência A', status: 'ALOCADA' },
+    { id: 102, origem: 'Ocorrência B', status: 'ALOCADA' },
+  ], paginacao: { pagina: 1, totalPaginas: 1 } })
+    .mockResolvedValueOnce({ etapas: [{ ordemId: 101, tipo: 'ENTREGA', endereco: 'Destino atribuído', coordenadas: null }] })
+    .mockRejectedValueOnce(new ApiError('Roteiro SVO não disponível para esta designação', 404));
+  render(<MinhasColetasSvoPage />);
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Ver detalhes' }))[0]!);
+  expect(await screen.findByText(/Entrega da ordem #101 · Destino atribuído/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Ver detalhes' }));
+  await waitFor(() => expect(vi.mocked(request)).toHaveBeenCalledWith('GET', '/viagens/ordens-svo/102/roteiro', expect.anything()));
+  expect(screen.queryByText(/Destino atribuído/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('list', { name: 'Etapas da sua designação' })).not.toBeInTheDocument();
 });

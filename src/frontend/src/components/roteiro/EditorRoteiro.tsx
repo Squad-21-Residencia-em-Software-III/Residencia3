@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Checkbox } from '../ui/Checkbox';
 import { SeletorLocalMapa } from '../mapas/SeletorLocalMapa';
-import { mapasApi } from '../../services/api/mapasApi';
+import { textoPreviaRota, usePreviaRota, type EstadoPreviaRota } from '../../hooks/usePreviaRota';
 import { recursoAtivo } from '../../config/recursosBackend';
 import type { CoordenadaMapa, OperacaoMapa, RespostaRotaMapa } from '../../types/mapa';
 import {
@@ -23,14 +23,7 @@ import {
 
 export const editorParadasDisponivel = () => recursoAtivo('multiplasParadas');
 
-export const ATRASO_PREVIA_MS = 600;
-
-type EstadoPrevia =
-  | { tipo: 'incompleto' }
-  | { tipo: 'mapas-desativados' }
-  | { tipo: 'calculando' }
-  | { tipo: 'pronto'; rota: RespostaRotaMapa }
-  | { tipo: 'indisponivel' };
+export { ATRASO_PREVIA_MS } from '../../hooks/usePreviaRota';
 
 export interface EditorRoteiroProps {
   roteiro: RoteiroEditavel;
@@ -49,11 +42,6 @@ export interface EditorRoteiroProps {
 
 const SEM_PARADAS_DECIDIDAS = new Set<number>();
 
-const formatarDistancia = (metros: number) =>
-  metros < 1000
-    ? `${Math.round(metros)} m`
-    : `${(metros / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`;
-
 export function EditorRoteiro({
   roteiro,
   onChange,
@@ -66,7 +54,6 @@ export function EditorRoteiro({
 }: EditorRoteiroProps) {
   const idBase = useId();
   const [aviso, setAviso] = useState('');
-  const [resultado, setResultado] = useState<{ chave: string; previa: EstadoPrevia } | null>(null);
   const atual = useRef({ roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado });
   useLayoutEffect(() => {
     atual.current = { roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado };
@@ -82,39 +69,11 @@ export function EditorRoteiro({
   const erroDe = (campo: string) => problemas.find((p) => p.campo === campo)?.mensagem;
   const limiteAtingido = roteiro.paradas.length >= MAXIMO_PARADAS;
 
-  // Prévia: recalcula depois de uma pausa na edição. Qualquer mudança descarta o resultado anterior.
-  const pontos = pontosDoRoteiro(roteiro);
-  const mapasAtivos = recursoAtivo(operacao === 'SVO' ? 'mapasSvo' : 'mapasInternos');
-  const completos = pontos.every((p): p is CoordenadaMapa =>
-    p !== null && Number.isFinite(p.latitude) && Math.abs(p.latitude) <= 90 &&
-    Number.isFinite(p.longitude) && Math.abs(p.longitude) <= 180);
-  const chavePontos = JSON.stringify([chaveRegistro, operacao, roteiro]);
-  const previa: EstadoPrevia = !mapasAtivos ? { tipo: 'mapas-desativados' }
-    : !completos ? { tipo: 'incompleto' }
-    : resultado?.chave === chavePontos ? resultado.previa : { tipo: 'calculando' };
-  useLayoutEffect(() => {
-    setResultado(null);
-  }, [chavePontos, mapasAtivos]);
-
-  useEffect(() => {
-    if (!mapasAtivos || !completos) return;
-    const controle = new AbortController();
-    const espera = setTimeout(() => {
-      mapasApi
-        .calcularRota({ pontos, operacao, retornarOrigem: roteiro.retornarOrigem, signal: controle.signal })
-        .then((rota) => {
-          if (!controle.signal.aborted) setResultado({ chave: chavePontos, previa: { tipo: 'pronto', rota } });
-        })
-        .catch(() => {
-          if (!controle.signal.aborted) setResultado({ chave: chavePontos, previa: { tipo: 'indisponivel' } });
-        });
-    }, ATRASO_PREVIA_MS);
-    return () => {
-      clearTimeout(espera);
-      controle.abort();
-    };
-    // `chavePontos` resume os pontos e o retorno; `pontos` muda de referência a cada render.
-  }, [chavePontos, completos, mapasAtivos, operacao]);
+  const previa = usePreviaRota(pontosDoRoteiro(roteiro), {
+    operacao,
+    retornarOrigem: roteiro.retornarOrigem,
+    identidade: JSON.stringify([chaveRegistro, roteiro]),
+  });
 
   // Só devolve o foco a controles que continuam disponíveis após a edição.
   useEffect(() => {
@@ -320,8 +279,8 @@ export function EditorRoteiro({
         Retornar à origem no fim
       </Checkbox>
 
-      <PreviaRoteiro previa={previa} />
-      {mapasAtivos && renderizarMapa?.(roteiro, previa.tipo === 'pronto' ? previa.rota : null)}
+      <PreviaRoteiro previa={previa} operacao={operacao} />
+      {previa.tipo !== 'mapas-desativados' && renderizarMapa?.(roteiro, previa.tipo === 'pronto' ? previa.rota : null)}
 
       <p className="sr-only" role="status" aria-live="polite">
         {aviso}
@@ -330,24 +289,10 @@ export function EditorRoteiro({
   );
 }
 
-function PreviaRoteiro({ previa }: { previa: EstadoPrevia }) {
-  let texto: string;
-  if (previa.tipo === 'mapas-desativados') {
-    texto = 'A prévia do mapa e da distância está desativada.';
-  } else if (previa.tipo === 'incompleto') {
-    texto = 'Escolha todos os locais no mapa ou na busca para ver a distância do roteiro completo.';
-  } else if (previa.tipo === 'calculando') {
-    texto = 'Calculando a distância…';
-  } else if (previa.tipo === 'indisponivel') {
-    texto = 'Não foi possível calcular a rota agora. Você pode continuar e salvar a viagem mesmo assim.';
-  } else if (previa.rota.metodo === 'OSRM') {
-    texto = `Rota calculada: ${formatarDistancia(previa.rota.distanciaMetros)}.`;
-  } else {
-    texto = `Distância estimada: ${formatarDistancia(previa.rota.distanciaMetros)}. Soma das distâncias em linha reta multiplicada por 1,3.`;
-  }
+function PreviaRoteiro({ previa, operacao }: { previa: EstadoPreviaRota; operacao: OperacaoMapa }) {
   return (
     <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm text-text" data-testid="previa-roteiro" role="status" aria-atomic="true">
-      {texto}
+      {textoPreviaRota(previa, operacao)}
     </div>
   );
 }

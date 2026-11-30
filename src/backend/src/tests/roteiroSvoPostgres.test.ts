@@ -1,6 +1,7 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
+import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { app } from '../app';
 import { db } from '../config/database';
@@ -53,6 +54,32 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect(papel.rows[0].nome).toBe(process.env.POSTGRES_APP_USER);
   });
   afterAll(async () => { await db.destroy(); });
+
+  it('persiste as localizações internas e as devolve na triagem e no agendamento', async () => {
+    const [gestor, condutor] = await Promise.all([usuario('GESTOR_SVO'), usuario('MOTORISTA_SVO')]);
+    const geografia = { local_lat: 0, local_lng: -37, destino: 'Instituto SVO', destino_lat: -10, destino_lng: 0 };
+    const criar = (campos: object) => request(app).post('/api/solicitacoes-svo').set('Authorization', gestor.token)
+      .send({ dados_solicitante: 'Dados sintéticos', local_ocorrencia: 'Rua da ocorrência', ...campos });
+    const criada = await criar({ ...geografia, material_sensivel: true });
+    expect(criada.status, JSON.stringify(criada.body)).toBe(201);
+    expect(criada.body).toMatchObject({ ...geografia, material_sensivel: true });
+    const caminho = '/api/solicitacoes-svo/' + criada.body.id;
+    const detalhe = await request(app).get(caminho).set('Authorization', gestor.token);
+    expect(detalhe.body).toMatchObject(geografia);
+    const confirmada = await request(app).patch(caminho + '/confirmar').set('Authorization', gestor.token).send({});
+    expect(confirmada.status, JSON.stringify(confirmada.body)).toBe(201);
+    const pendentes = (token: string) => request(app).get('/api/viagens/ordens-svo/pendentes').set('Authorization', token);
+    const lista = await pendentes(gestor.token);
+    expect(lista.body.dados).toContainEqual(expect.objectContaining({ ...geografia, ordem_id: confirmada.body.ordem.id }));
+    expect((await pendentes(condutor.token)).status).toBe(403);
+
+    const legado = await criar({});
+    expect(legado.status).toBe(201);
+    expect(legado.body).toMatchObject({ local_lat: null, local_lng: null, destino: null });
+    const manual = await criar({ destino: 'Endereço manual', destino_lat: null, destino_lng: null });
+    expect(manual.status).toBe(201);
+    expect(manual.body).toMatchObject({ destino: 'Endereço manual', destino_lat: null, destino_lng: null });
+  });
 
   it('publica no agendamento, valida reservas e sequência, preserva histórico, segregação e retorno físico', async () => {
     const [gestor, condutor, outroCondutor, integrante] = await Promise.all([
@@ -159,6 +186,8 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect(executado.status, JSON.stringify(executado.body)).toBe(200);
     expect(executado.body.versaoSaida).toBe(4);
     expect((await entregar(b.ordemId, 1005)).status).toBe(200);
+    expect((await porOrdem(b.ordemId, condutor.token)).body.encerramento).toBeNull();
+    expect((await request(app).patch(url + '/finalizar').set('Authorization', condutor.token).send({ km_final: 1010 })).status).toBe(409);
     expect((await iniciar(a.ordemId, 1005)).status).toBe(200);
     expect((await chegar(a.ordemId)).status).toBe(200);
     // Uma ordem legada pode ter saída inferior a uma entrega anterior do mesmo deslocamento.
@@ -175,6 +204,9 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect((await alocar(alheia.solicitacaoId)).status).toBe(409);
     // Simula dados anteriores à validação, com uma entrega mais antiga acima da última.
     await db('ordens_svo').where({ id: b.ordemId }).update({ km_final: 1015 });
+    expect((await porOrdem(b.ordemId, condutor.token)).body.encerramento).toEqual({
+      ordemReferenciaId: a.ordemId, kmInicial: 1000, kmMinimo: 1015,
+    });
     const finalizar = (km: number) => request(app).patch(url + '/finalizar')
       .set('Authorization', condutor.token).send({ km_final: km });
     expect((await finalizar(1012)).status).toBe(409);
@@ -198,4 +230,89 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect(historico.body[2].snapshot.roteiro.etapas[1].endereco).toBe('Destino B');
     expect(await db('auditorias').where('acao', 'like', 'PUBLICOU_ROTEIRO_SVO deslocamento=' + id + ' %')).toHaveLength(5);
   }, 45_000);
+
+  it.each(['FOTO', 'EXCECAO_GESTOR'] as const)('encerra todas as ordens canceladas com %s na ordem de menor ID', async (modalidade) => {
+    const [gestor, condutor] = await Promise.all([usuario('GESTOR_SVO'), usuario('MOTORISTA_SVO')]);
+    const [veiculo] = await db('veiculos').insert({
+      placa: chave().slice(0, 7), modelo: 'QA Encerramento SVO', tipo_frota: 'SVO',
+      capacidade_maxima: 3, lotacao_cabine: 3, km_atual: 2000, status: 'EM_USO',
+    }).returning('id');
+    const [motorista] = await db('motoristas').insert({
+      usuario_id: condutor.id, numero_cnh: chave(), categoria_cnh: 'B', validade_cnh: '2099-12-31',
+      tipo_motorista: 'SVO', status: 'EM_VIAGEM',
+    }).returning('id');
+    const a = await ordemPendente(gestor.id);
+    const b = await ordemPendente(gestor.id);
+    const saida = instante(-5);
+    await db('ordens_svo').whereIn('id', [a.ordemId, b.ordemId]).update({
+      status: 'CANCELADA', veiculo_id: veiculo.id, motorista_id: motorista.id,
+    });
+    await db('ordens_svo').where({ id: b.ordemId }).update({ data_hora_saida: saida, km_inicial: 2010 });
+    const deslocamento = await db.transaction(async (trx) => {
+      const [registro] = await trx('deslocamentos_svo').insert({
+        status: 'EM_CURSO', veiculo_id: veiculo.id, motorista_id: motorista.id,
+        km_inicial: 2000, iniciado_por: condutor.id, data_hora_saida: saida,
+      }).returning('id');
+      const deslocamento_id = registro.id;
+      await trx('deslocamentos_svo_ordens').insert([b, a].map(({ ordemId }) => ({
+        deslocamento_svo_id: deslocamento_id, ordem_svo_id: ordemId, vinculado_por: gestor.id,
+      })));
+      await trx('deslocamentos_svo_roteiro_versoes').insert({
+        deslocamento_id, versao: 1, autor_id: gestor.id, justificativa: 'Roteiro publicado',
+        snapshot: { roteiro: { ...base, etapas: [...etapas(a.ordemId, 'A'), ...etapas(b.ordemId, 'B')] } },
+      });
+      await trx('deslocamentos_svo_roteiros').insert({
+        deslocamento_id, versao: 1, origem_endereco: base.origem.endereco,
+        destino_final_endereco: base.destinoFinal.endereco, atualizado_por: gestor.id,
+      });
+      await trx('deslocamentos_svo').where({ id: deslocamento_id }).update({ versao_roteiro_saida: 1 });
+      return registro;
+    });
+    const url = '/api/viagens/deslocamentos-svo/' + deslocamento.id;
+    const consulta = await request(app).get(url + '/roteiro').set('Authorization', condutor.token);
+    expect(consulta.status, JSON.stringify(consulta.body)).toBe(200);
+    expect(consulta.body.encerramento).toEqual({ ordemReferenciaId: a.ordemId, kmInicial: 2000, kmMinimo: 2010 });
+    const originais = { storage: env.evidenciasStorage, fotos: env.fotosOdometroObrigatorias, excecoes: env.excecoesOdometroAtivas };
+    env.evidenciasStorage = 'postgres';
+    env.fotosOdometroObrigatorias = true;
+    env.excecoesOdometroAtivas = true;
+    const finalizar = (km: number, evidencia_id?: string) => request(app).patch(url + '/finalizar')
+      .set('Authorization', condutor.token).send({ km_final: km, evidencia_id });
+    try {
+      expect((await finalizar(2009)).status).toBe(409);
+      expect((await finalizar(2010)).body.codigo).toBe('EVIDENCIA_OBRIGATORIA');
+      let fotoId: string | undefined;
+      if (modalidade === 'FOTO') {
+        const foto = await sharp({ create: { width: 16, height: 16, channels: 3, background: 'gold' } }).jpeg().toBuffer();
+        const enviar = (ordemId: number) => request(app).post('/api/evidencias-odometro')
+          .set('Authorization', condutor.token).field('tipo_operacao', 'SVO').field('viagem_id', String(ordemId))
+          .field('fase', 'CHEGADA').field('chave_idempotencia', randomUUID())
+          .attach('arquivo', foto, { filename: 'odometro.jpg', contentType: 'image/jpeg' });
+        expect((await enviar(b.ordemId)).status).toBe(409);
+        const enviada = await enviar(a.ordemId);
+        expect(enviada.status, JSON.stringify(enviada.body)).toBe(201);
+        fotoId = enviada.body.id;
+      } else {
+        const excecoes = '/api/evidencias-odometro/excecoes';
+        const pedir = (ordemId: number) => request(app).post(excecoes).set('Authorization', condutor.token)
+          .send({ tipo_operacao: 'SVO', viagem_id: ordemId, fase: 'CHEGADA', motivo: 'Câmera indisponível' });
+        expect((await pedir(b.ordemId)).status).toBe(409);
+        const pedida = await pedir(a.ordemId);
+        expect(pedida.status, JSON.stringify(pedida.body)).toBe(201);
+        const aprovada = await request(app).patch(excecoes + '/' + pedida.body.id).set('Authorization', gestor.token)
+          .send({ tipo_operacao: 'SVO', decisao: 'APROVADA', justificativa: 'Impossibilidade verificada' });
+        expect(aprovada.status, JSON.stringify(aprovada.body)).toBe(200);
+      }
+      const final = await finalizar(2012, fotoId);
+      expect(final.status, JSON.stringify(final.body)).toBe(200);
+      expect(await db('evidencias_odometro').where({ deslocamento_svo_id: deslocamento.id, fase: 'CHEGADA' }).first())
+        .toMatchObject({ modalidade, ordem_svo_id: a.ordemId, status: 'ATIVA', km_registrado: 2012 });
+      expect((await db('veiculos').where({ id: veiculo.id }).first()).status).toBe('DISPONIVEL');
+      expect((await db('motoristas').where({ id: motorista.id }).first()).status).toBe('DISPONIVEL');
+    } finally {
+      env.evidenciasStorage = originais.storage;
+      env.fotosOdometroObrigatorias = originais.fotos;
+      env.excecoesOdometroAtivas = originais.excecoes;
+    }
+  });
 });
