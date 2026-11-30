@@ -38,7 +38,7 @@ export function lerArgumentosRetencaoDados(argv: readonly string[]): ArgumentosR
   let aplicar = false;
   let limite = 100;
   let lotes = 1;
-  let motivo = 'RETENCAO_LEGAL_12_MESES';
+  let motivo: string | undefined;
   let executorId: number | undefined;
 
   for (const arg of argv) {
@@ -75,18 +75,14 @@ export function lerArgumentosRetencaoDados(argv: readonly string[]): ArgumentosR
     }
   }
 
-  return { politica, aplicar, limite, lotes, motivo, executorId };
+  return { politica, aplicar, limite, lotes, motivo: motivo ?? (politica === 'gps_intermediarios'
+    ? 'RETENCAO_GPS_90_DIAS' : 'RETENCAO_12_MESES'), executorId };
 }
 
 function garantirPoliticaAutorizadaParaAplicacao(
   politica: PoliticaRetencaoFase3,
   flags: FlagsOperacionais
 ): void {
-  if (politica === 'gps_intermediarios') {
-    throw new Error(
-      'Expurgo de pontos intermediários GPS desativado (falha fechada): o prazo de retenção menor que 12 meses permanece pendente de decisão institucional.'
-    );
-  }
   const flag = FLAG_POR_POLITICA[politica];
   if (!flags[flag]) {
     throw new Error(
@@ -95,22 +91,22 @@ function garantirPoliticaAutorizadaParaAplicacao(
   }
 }
 
-async function simular(db: Knex, opcoes: ArgumentosRetencaoFase3): Promise<ResultadoLoteRetencao[]> {
+async function simular(db: Knex, opcoes: ArgumentosRetencaoFase3, credencialDedicada: boolean): Promise<ResultadoLoteRetencao[]> {
   const base = { politica: opcoes.politica, modo: 'simulacao' as const, tratados: 0 };
-  if (opcoes.politica === 'gps_intermediarios') {
-    const contagem = await db('public.pontos_percurso_gps').count<{ total: string }[]>({ total: '*' }).first();
-    return [{ ...base, elegiveis: 0, inventariados: Number(contagem?.total ?? 0) }];
-  }
-  const tabela = opcoes.politica === 'externa' ? 'retencao_fase3_externa' : 'retencao_fase3_checkpoints';
+  const tabela = {
+    externa: 'retencao_fase3_externa',
+    gps_checkpoints: 'retencao_fase3_checkpoints',
+    gps_intermediarios: 'retencao_fase3_intermediarios',
+  }[opcoes.politica];
   const { rows: [contagem] } = await db.raw<
-    { rows: Array<{ elegiveis: string; preservacao: string; revisao: string; copias: string }> }
-  >(`
-    SELECT count(*) FILTER (WHERE situacao = 'elegivel') AS elegiveis,
+    { rows: Array<{ total: string; elegiveis: string; preservacao: string; revisao: string; copias: string }> }
+  >(credencialDedicada ? 'SELECT * FROM retencao_fase3.simular(?)' : `
+    SELECT count(*) AS total, count(*) FILTER (WHERE situacao = 'elegivel') AS elegiveis,
            count(*) FILTER (WHERE situacao = 'preservacao') AS preservacao,
            count(*) FILTER (WHERE situacao = 'revisao') AS revisao,
            count(*) FILTER (WHERE situacao = 'copias') AS copias
     FROM public.??
-  `, [tabela]);
+  `, [credencialDedicada ? opcoes.politica : tabela]);
   // Uma leitura consistente basta para distribuir a contagem sem reler registros entre lotes.
   let restantes = Number(contagem!.elegiveis);
   const resultados: ResultadoLoteRetencao[] = [];
@@ -120,6 +116,7 @@ async function simular(db: Knex, opcoes: ArgumentosRetencaoFase3): Promise<Resul
     restantes -= elegiveis;
   } while (restantes > 0 && resultados.length < opcoes.lotes);
   Object.assign(resultados[0]!, {
+    inventariados: Number(contagem!.total),
     bloqueadosPreservacao: Number(contagem!.preservacao),
     bloqueadosRevisao: Number(contagem!.revisao),
     bloqueadosCopias: Number(contagem!.copias),
@@ -131,8 +128,9 @@ export async function executarRetencaoDadosFase3(
   db: Knex,
   opcoes: ArgumentosRetencaoFase3,
   flags: FlagsOperacionais = env.recursosOperacionais.flags,
+  credencialDedicada = false,
 ): Promise<{ lotes: ResultadoLoteRetencao[] }> {
-  if (!opcoes.aplicar) return { lotes: await simular(db, opcoes) };
+  if (!opcoes.aplicar) return { lotes: await simular(db, opcoes, credencialDedicada) };
 
   garantirPoliticaAutorizadaParaAplicacao(opcoes.politica, flags);
   if (!Number.isInteger(opcoes.executorId) || !opcoes.executorId || opcoes.executorId <= 0) {

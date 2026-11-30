@@ -123,6 +123,8 @@ node scripts/restaurar-backup-db.cjs ../../backups/<nome-do-arquivo>.backup.enc
 7. Remove o schema temporário ao final (`DROP SCHEMA ... CASCADE`), mantendo o banco limpo (para manter o schema para inspeção manual, adicione a flag `--manter-schema`).
 
 ### 5.4. Cenário C — Recuperação Pontual no Console do Provedor (Neon PITR)
+Com retenção geográfica ou do portal SVO ativada, siga a [recuperação da seção 7](#7-recuperação-com-retenção-geográfica-e-do-portal-svo) antes de restaurar ou liberar qualquer endpoint.
+
 Em caso de corrupção ou exclusão acidental ocorrida nas últimas 24 horas:
 1. Acesse o painel do projeto no **Neon Console** (`console.neon.tech`).
 2. Navegue até **Branches** → selecione a branch principal (`main`) → clique em **Restore**.
@@ -165,3 +167,15 @@ A validação prática completa de geração de backup criptografado e restaura�
 | 15 | `ordens_svo` | 1 / 1 | `e3ffbcef92affbc72c63bc4246e6a6539c5cb723729f718b441374e1112b5987` | Íntegro |
 | 16 | `solicitacoes_viagem` | 3 / 3 | `ce55e6b3250af4ce83ddc19994d6da90996adcd55e3b8866e5081ba9282fae99` | Íntegro |
 | 17 | `viagens_frota` | 2 / 2 | `4ecd3f16f0f989108961d5fe72df08f36a4c1ead2609aa394b469db6769ed726` | Íntegro |
+
+## 7. Recuperação com retenção geográfica e do portal SVO
+
+Para recuperar um ponto anterior à retenção da SCRUM-295, use o procedimento abaixo antes de conectar a aplicação ou disponibilizar consultas, exportações e jobs ao destino. O validador de backup lógico continua sendo uma verificação de integridade em isolamento. A prova de integridade do backup não é autorização de liberação.
+
+1. Suspenda o job de retenção, revogue suas autorizações na origem e aguarde transações em andamento. Em recuperação pelo provedor, preserve o estado mais recente em uma ramificação separada antes de qualquer restauração ou use uma ramificação isolada como destino.
+2. Na origem preservada, com as credenciais administrativas e uma chave própria mantida fora do banco, execute `npm run db:retencao-fase3:recuperar -- exportar /local/restrito/retencao.diario.enc`. Use `RETENCAO_DIARIO_CHAVE` com pelo menos 32 caracteres e mantenha o arquivo cifrado em armazenamento separado do banco restaurado. Ele contém IDs, datas, políticas e identificadores de proteções ativas. Nenhum conteúdo descartado é copiado. Conserve uma cópia externa junto às evidências operacionais de backup e confirme que o diário cobre o último descarte da origem. Se o diário ou a cobertura não puderem ser comprovados, mantenha o destino isolado.
+3. Atualize o schema do destino isolado e distinto, cujo banco deve se chamar `fsph_restore_...`. Com as credenciais do destino, execute `npm run db:retencao-fase3:recuperar -- preparar /local/restrito/retencao.diario.enc`. O modo de recuperação restringe os jobs aos registros do diário e recupera bloqueios ativos. Um bloqueio existente no backup permanece vigente até decisão expressa.
+4. Provisione o login dedicado e autorize as três políticas somente no destino. Execute `dados:retencao-fase3 -- --aplicar` com o executor autorizado por categoria, na ordem intermediários, checkpoints e externa. Repita os lotes até esgotar o trabalho. Revise bloqueios com o responsável, mantendo a proteção e o ambiente isolado enquanto houver divergência.
+5. Execute `npm run db:retencao-fase3:recuperar -- concluir /local/restrito/retencao.diario.enc`. O comando verifica a ausência de dados ainda reaplicáveis, recupera os marcadores, ajusta as sequências e encerra o modo de recuperação. Guarde a evidência e valide os acessos e as proteções antes de liberar o ambiente. A janela do backup e do diário segue a guarda definida para cada artefato. Não destrua cópias de backup fora da política.
+
+Para manter uma cópia independente atualizada, exporte novamente o diário após lotes autorizados conforme a rotina de backup operacional. A recuperação de perda simultânea da origem, da ramificação preservada e dos diários depende de uma cópia externa com cobertura comprovada. Essa condição exige manter o destino isolado.

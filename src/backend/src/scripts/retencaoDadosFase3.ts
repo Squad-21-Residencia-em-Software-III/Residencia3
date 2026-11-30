@@ -7,8 +7,9 @@ async function executar(): Promise<void> {
   };
   const args = lerArgumentosRetencaoDados(process.argv.slice(2));
   const origem = { ...process.env, DB_ROLE: 'app' };
-  if (args.aplicar) {
-    const { POSTGRES_RETENCAO_FASE3_USER: usuario, POSTGRES_RETENCAO_FASE3_PASSWORD: senha } = process.env;
+  const { POSTGRES_RETENCAO_FASE3_USER: usuario, POSTGRES_RETENCAO_FASE3_PASSWORD: senha } = process.env;
+  const credencialDedicada = args.aplicar || Boolean(usuario || senha);
+  if (credencialDedicada) {
     if (!usuario || !senha || usuario === process.env.POSTGRES_APP_USER) {
       throw new Error('Credenciais dedicadas da retenção são obrigatórias');
     }
@@ -20,7 +21,7 @@ async function executar(): Promise<void> {
     log: { warn: () => {}, error: () => {}, deprecate: () => {}, debug: () => {} },
   });
   try {
-    const { lotes } = await executarRetencaoDadosFase3(db, args);
+    const { lotes } = await executarRetencaoDadosFase3(db, args, undefined, credencialDedicada);
     for (const lote of lotes) {
       console.info(JSON.stringify({ evento: 'retencao_dados_fase3', ...lote }));
     }

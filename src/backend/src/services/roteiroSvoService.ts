@@ -267,7 +267,7 @@ async function publicar(
   }
   const etapas = await trx<EtapaPersistida>(ETAPAS).where(filtro).orderBy('sequencia').select();
   const resposta = {
-    deslocamentoId: deslocamento.id,
+    deslocamentoId: deslocamento.id, origemDados: 'PLANEJAMENTO' as const,
     versao, versaoOriginal: 1, versaoSaida: deslocamento.versao_roteiro_saida,
     roteiro: {
       origem: roteiro.origem, etapas: etapas.map(dto), destinoFinal: roteiro.destinoFinal,
@@ -412,6 +412,8 @@ export const roteiroSvoService = {
           retornarOrigem: rota.retornar_origem, etapas: etapas.map(dto),
         },
         distanciaMetros: rota.distancia_estimada_metros, metodo: rota.metodo_calculo_distancia, geometria: rota.geometria_roteiro,
+        origemDados: 'PLANEJAMENTO',
+        estadoLocal: rota.local_descartado_em ? 'DESCARTADO_RETENCAO' : 'DISPONIVEL',
       };
     });
   },
@@ -429,7 +431,8 @@ export const roteiroSvoService = {
   async historico(id: number, autor: AutorRoteiro) {
     exigirGestor(autor);
     return db(VERSOES).where({ deslocamento_id: id }).orderBy('versao', 'desc')
-      .select('versao', 'autor_id', 'justificativa', 'criado_em', 'snapshot');
+      .select('versao', 'autor_id', 'justificativa', 'criado_em')
+      .select(db.raw("snapshot || jsonb_build_object('origemDados', 'PLANEJAMENTO') AS snapshot"));
   },
 
   async listarCorrecoes(id: number, autor: AutorRoteiro) {

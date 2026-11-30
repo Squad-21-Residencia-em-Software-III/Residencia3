@@ -1,0 +1,94 @@
+name: Retenção de GPS e portal SVO
+
+on:
+  schedule:
+    - cron: '23 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fsph-retencao-fase3
+  cancel-in-progress: false
+
+jobs:
+  retencao:
+    if: >-
+      github.repository == 'Squad-21-Residencia-em-Software-III/Residencia3' &&
+      github.ref == 'refs/heads/main' &&
+      vars.FSPH_RETENCAO_FASE3_SUSPENSA != 'true' &&
+      ((vars.FSPH_RETENCAO_FASE3_GPS_INTERMEDIARIOS != '' && vars.FSPH_RETENCAO_FASE3_GPS_INTERMEDIARIOS != 'desligado') ||
+        (vars.FSPH_RETENCAO_FASE3_GPS_CHECKPOINTS != '' && vars.FSPH_RETENCAO_FASE3_GPS_CHECKPOINTS != 'desligado') ||
+        (vars.FSPH_RETENCAO_FASE3_EXTERNA != '' && vars.FSPH_RETENCAO_FASE3_EXTERNA != 'desligado'))
+    environment:
+      name: fsph-retencao-fase3
+      deployment: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: src/backend
+    env:
+      DB_ROLE: app
+      POSTGRES_SSL: 'true'
+      POSTGRES_POOL_MIN: '0'
+      POSTGRES_POOL_MAX: '1'
+      NODE_ENV: production
+      EVIDENCIAS_STORAGE: postgres
+      TRUST_PROXY: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/backend/package-lock.json
+      - name: Preparar comando
+        run: npm ci && npm run build
+      - name: Processar políticas habilitadas
+        env:
+          POSTGRES_HOST: ${{ secrets.FSPH_FASE3_PG_HOST }}
+          POSTGRES_DB: ${{ secrets.FSPH_FASE3_PG_DATABASE }}
+          POSTGRES_RETENCAO_FASE3_USER: ${{ secrets.FSPH_FASE3_PG_USER }}
+          POSTGRES_RETENCAO_FASE3_PASSWORD: ${{ secrets.FSPH_FASE3_PG_PASSWORD }}
+          MODO_INTERMEDIARIOS: ${{ vars.FSPH_RETENCAO_FASE3_GPS_INTERMEDIARIOS }}
+          MODO_CHECKPOINTS: ${{ vars.FSPH_RETENCAO_FASE3_GPS_CHECKPOINTS }}
+          MODO_EXTERNA: ${{ vars.FSPH_RETENCAO_FASE3_EXTERNA }}
+          EXECUTOR: ${{ vars.FSPH_RETENCAO_FASE3_EXECUTOR }}
+          LIMITE: ${{ vars.FSPH_RETENCAO_FASE3_LIMITE || '100' }}
+          LOTES: ${{ vars.FSPH_RETENCAO_FASE3_LOTES || '10' }}
+          RETENCAO_GPS_INTERMEDIARIOS_INVENTARIO_VALIDADO: ${{ vars.RETENCAO_GPS_INTERMEDIARIOS_INVENTARIO_VALIDADO }}
+          RETENCAO_GPS_INTERMEDIARIOS_SIMULACAO_VALIDADA: ${{ vars.RETENCAO_GPS_INTERMEDIARIOS_SIMULACAO_VALIDADA }}
+          RETENCAO_GPS_INTERMEDIARIOS_AUTORIZADA: ${{ vars.RETENCAO_GPS_INTERMEDIARIOS_AUTORIZADA }}
+          RETENCAO_GPS_CHECKPOINTS_INVENTARIO_VALIDADO: ${{ vars.RETENCAO_GPS_CHECKPOINTS_INVENTARIO_VALIDADO }}
+          RETENCAO_GPS_CHECKPOINTS_SIMULACAO_VALIDADA: ${{ vars.RETENCAO_GPS_CHECKPOINTS_SIMULACAO_VALIDADA }}
+          RETENCAO_GPS_CHECKPOINTS_AUTORIZADA: ${{ vars.RETENCAO_GPS_CHECKPOINTS_AUTORIZADA }}
+          RETENCAO_SOLICITACOES_EXTERNAS_SVO_INVENTARIO_VALIDADO: ${{ vars.RETENCAO_SOLICITACOES_EXTERNAS_SVO_INVENTARIO_VALIDADO }}
+          RETENCAO_SOLICITACOES_EXTERNAS_SVO_SIMULACAO_VALIDADA: ${{ vars.RETENCAO_SOLICITACOES_EXTERNAS_SVO_SIMULACAO_VALIDADA }}
+          RETENCAO_SOLICITACOES_EXTERNAS_SVO_AUTORIZADA: ${{ vars.RETENCAO_SOLICITACOES_EXTERNAS_SVO_AUTORIZADA }}
+        run: |
+          if [[ -z "$POSTGRES_HOST" || -z "$POSTGRES_DB" || -z "$POSTGRES_RETENCAO_FASE3_USER" || -z "$POSTGRES_RETENCAO_FASE3_PASSWORD" ]]; then
+            echo "::error::Configure a conexão do job dedicado no ambiente protegido."
+            exit 1
+          fi
+          export JWT_SECRET="$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')"
+          executar() {
+            local politica="$1" modo="${2:-desligado}" flag="$3"
+            local args=( "--politica=$politica" "--limite=$LIMITE" "--lotes=$LOTES" )
+            case "$modo" in
+              desligado) return ;;
+              simular) npm run dados:retencao-fase3 -- "${args[@]}" ;;
+              aplicar)
+                env "$flag=true" npm run dados:retencao-fase3 -- "${args[@]}" --aplicar "--executor-id=$EXECUTOR"
+                ;;
+              *) echo "::error::Modo de retenção inválido para $politica"; return 1 ;;
+            esac
+          }
+          falha=0
+          executar gps_intermediarios "$MODO_INTERMEDIARIOS" RETENCAO_GPS_INTERMEDIARIOS_ATIVA || falha=1
+          executar gps_checkpoints "$MODO_CHECKPOINTS" RETENCAO_GPS_CHECKPOINTS_ATIVA || falha=1
+          executar externa "$MODO_EXTERNA" RETENCAO_SOLICITACOES_EXTERNAS_SVO_ATIVA || falha=1
+          exit "$falha"

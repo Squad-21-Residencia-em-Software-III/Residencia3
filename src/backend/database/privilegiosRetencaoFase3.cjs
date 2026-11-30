@@ -17,9 +17,34 @@ const CAMPOS_GEOS_SOLICITACAO = [
   'local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng',
 ];
 
-async function concederColunas(trx, operacao, tabela, colunas) {
+async function concederColunas(trx, operacao, tabela, colunas, schema = 'public') {
   await trx.raw(`GRANT ${operacao} (${colunas.map(() => '??').join(', ')}) ON ??.?? TO ??`,
-    [...colunas, 'public', tabela, DEFINER]);
+    [...colunas, schema, tabela, DEFINER]);
+}
+
+async function concederComplemento(trx, schema, retencao) {
+  await trx.raw('GRANT USAGE ON SCHEMA ?? TO ??', [retencao, DEFINER]);
+  await trx.raw('GRANT SELECT ON ??.retencao_fase3_intermediarios, ??.retencao_fase3_externa_base TO ??',
+    [schema, schema, DEFINER]);
+  await trx.raw('GRANT INSERT, SELECT ON ??.descartes TO ??', [retencao, DEFINER]);
+  await trx.raw('GRANT DELETE ON ??.pontos_percurso_gps TO ??', [schema, DEFINER]);
+  await trx.raw('GRANT EXECUTE ON FUNCTION ??.descartar_pontos(integer) TO ??', [retencao, DEFINER]);
+  await concederColunas(trx, 'SELECT', 'auditorias', ['acao', 'modulo'], schema);
+  await concederColunas(trx, 'UPDATE', 'auditorias', ['acao'], schema);
+  await concederColunas(trx, 'SELECT', 'pontos_percurso_gps',
+    ['id', 'viagem_frota_id', 'deslocamento_svo_id'], schema);
+  await concederColunas(trx, 'SELECT', 'checkpoints_gps', ['id', 'viagem_frota_id', 'deslocamento_svo_id'], schema);
+  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiros', ['deslocamento_id', 'local_descartado_em'], schema);
+  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_roteiros', [
+    'origem_endereco', 'destino_final_endereco', 'origem_lat', 'origem_lng', 'destino_final_lat', 'destino_final_lng',
+    'geometria_roteiro', 'distancia_estimada_metros', 'metodo_calculo_distancia', 'local_descartado_em',
+  ], schema);
+  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiro_etapas', ['deslocamento_id'], schema);
+  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_roteiro_etapas', ['endereco', 'latitude', 'longitude'], schema);
+  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiro_versoes', ['deslocamento_id', 'versao', 'snapshot'], schema);
+  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_roteiro_versoes', ['justificativa', 'snapshot'], schema);
+  await concederColunas(trx, 'SELECT', 'deslocamentos_svo_solicitacoes_correcao', ['deslocamento_id'], schema);
+  await concederColunas(trx, 'UPDATE', 'deslocamentos_svo_solicitacoes_correcao', ['motivo', 'justificativa_decisao'], schema);
 }
 
 /** Executar com a conta de administração do schema, somente para um login exclusivo do job. */
@@ -83,6 +108,10 @@ async function provisionarRetencaoFase3(trx, login) {
   await trx.raw(`ALTER FUNCTION ${FUNCAO} OWNER TO ??`, [DEFINER]);
   await trx.raw('REVOKE CREATE ON SCHEMA retencao_fase3 FROM ??', [DEFINER]);
   await trx.raw(`GRANT EXECUTE ON FUNCTION ${FUNCAO} TO ??`, [login]);
+  if (await trx.schema.withSchema('retencao_fase3').hasTable('descartes')) {
+    await concederComplemento(trx, 'public', 'retencao_fase3');
+    await trx.raw('GRANT EXECUTE ON FUNCTION retencao_fase3.simular(text) TO ??', [login]);
+  }
 }
 
-module.exports = { provisionarRetencaoFase3, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };
+module.exports = { provisionarRetencaoFase3, concederComplemento, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };
