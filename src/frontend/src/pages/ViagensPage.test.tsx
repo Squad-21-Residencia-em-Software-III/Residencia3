@@ -34,7 +34,7 @@ vi.mock('../services/api/veiculosApi', () => ({
 }));
 vi.mock('../services/api/motoristasApi', () => ({ motoristasApi: { listar: vi.fn() } }));
 vi.mock('../services/api/solicitacoesApi', () => ({
-  solicitacoesApi: { listarAprovadas: vi.fn().mockResolvedValue([]) },
+  solicitacoesApi: { listarAprovadas: vi.fn().mockResolvedValue([]), consultarDisponibilidade: vi.fn().mockResolvedValue({ veiculos_disponiveis: [], motoristas_disponiveis: [], motoristas_impedidos: [] }) },
 }));
 
 const sessao = vi.hoisted(() => ({ perfil: 'ADMINISTRADOR' }));
@@ -187,6 +187,7 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
       id: 1, nome: 'Marcos', usuario_id: 10, cnh_final: '1234', categoria_cnh: 'B',
       validade_cnh: '2099-12-31', tipo_motorista: 'FROTA', status: 'DISPONIVEL',
     }]);
+    vi.mocked(solicitacoesApi.consultarDisponibilidade).mockResolvedValue({ veiculos_disponiveis: [], motoristas_disponiveis: [{ id: 1 }], motoristas_impedidos: [] });
     api.criar.mockRejectedValueOnce(new ApiError('A solicitação expirou.', 409, [], 'SOLICITACAO_EXPIRADA'));
     abrir();
 
@@ -195,6 +196,7 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
     const seletor = modal.getByLabelText('Solicitação Vinculada *');
     const agendar = modal.getByRole('button', { name: 'Agendar Viagem' });
     expect(seletor).toHaveValue('21');
+    await waitFor(() => expect(agendar).toBeEnabled());
     await userEvent.click(agendar);
 
     expect(await modal.findByText('A solicitação expirou.')).toBeInTheDocument();
@@ -203,7 +205,7 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
     expect(seletor).toHaveValue('');
     expect(agendar).toBeDisabled();
     await userEvent.selectOptions(seletor, '22');
-    expect(agendar).toBeEnabled();
+    await waitFor(() => expect(agendar).toBeEnabled());
   });
 
   it('Gestor de Frota só vê o Administrativo, sem seletor e sem ordens SVO', async () => {

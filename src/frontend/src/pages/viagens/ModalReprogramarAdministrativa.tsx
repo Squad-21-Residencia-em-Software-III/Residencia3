@@ -38,7 +38,8 @@ export function ModalReprogramarAdministrativa({ viagem, onClose, onSalva }: Pro
   const emCurso = useRef(false);
   // A mesma combinação de dados reaproveita a chave em retries, inclusive após erro de rede.
   const comandos = useRef(new Map<string, string>());
-  const [cnh, setCnh] = useState<{ fim: string; motorista: number; impedimento: string | null } | null>(null);
+  const [cnh, setCnh] = useState<{ chave: string; impedimento: string | null; erro?: string } | null>(null);
+  const [revisaoCnh, setRevisaoCnh] = useState(0);
   const novoInicio = new Date(inicio);
   const novoFim = new Date(fim);
   const periodoValido = Number.isFinite(novoInicio.getTime()) && novoFim > novoInicio;
@@ -50,26 +51,32 @@ export function ModalReprogramarAdministrativa({ viagem, onClose, onSalva }: Pro
     novoFim.getTime() !== new Date(viagem.fim_previsto ?? '').getTime());
   const fimParaConsulta = mudou ? dados.fim_previsto : null;
   const identidade = JSON.stringify(dados);
-  const impedimento = fimParaConsulta && !comandos.current.has(identidade)
-    ? cnh?.fim === fimParaConsulta && cnh.motorista === viagem.motorista_id ? cnh.impedimento : AGUARDANDO_CNH_NO_PERIODO
+  const recuperarComando = comandos.current.has(identidade);
+  const chaveConsultaCnh = JSON.stringify([identidade, viagem.motorista_id, revisaoCnh]);
+  const consultaAtual = cnh?.chave === chaveConsultaCnh ? cnh : null;
+  const erroConsultaCnh = consultaAtual?.erro ?? null;
+  const consultandoCnh = Boolean(fimParaConsulta && !recuperarComando && !consultaAtual);
+  const impedimento = fimParaConsulta && !recuperarComando
+    ? erroConsultaCnh ? 'Consulta de elegibilidade indisponível.' : consultaAtual ? consultaAtual.impedimento : AGUARDANDO_CNH_NO_PERIODO
     : null;
 
   useEffect(() => {
-    if (!fimParaConsulta) return;
+    if (!fimParaConsulta || recuperarComando) return;
+    setCnh(null);
     const controle = new AbortController();
     motoristasApi.consultarCnhNoPeriodo('FROTA', fimParaConsulta, controle.signal)
       .then((motoristas) => {
         if (controle.signal.aborted) return;
         const motorista = motoristas.find((m) => m.id === viagem.motorista_id);
-        setCnh({ fim: fimParaConsulta, motorista: viagem.motorista_id,
+        setCnh({ chave: chaveConsultaCnh,
           impedimento: motorista?.impedimento_cnh_no_periodo === undefined
             ? 'Motorista indisponível no período.' : motorista.impedimento_cnh_no_periodo });
       })
       .catch((erro) => {
-        if (!controle.signal.aborted) setCnh({ fim: fimParaConsulta, motorista: viagem.motorista_id, impedimento: mensagemDeErro(erro) });
+        if (!controle.signal.aborted) setCnh({ chave: chaveConsultaCnh, impedimento: null, erro: mensagemDeErro(erro) });
       });
     return () => controle.abort();
-  }, [fimParaConsulta, viagem.motorista_id]);
+  }, [fimParaConsulta, viagem.motorista_id, chaveConsultaCnh, recuperarComando]);
 
   async function enviar(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -116,7 +123,17 @@ export function ModalReprogramarAdministrativa({ viagem, onClose, onSalva }: Pro
           <p className="mt-1 text-xs text-slate-600">A aprovação original e os recursos permanecem vinculados.</p>
         </div>
         {erro && <div role="alert"><Alert tone="danger">{erro}</Alert></div>}
-        {impedimento && impedimento !== erro && <Alert tone="warning">{impedimento}</Alert>}
+        {impedimento && !erroConsultaCnh && impedimento !== erro && <Alert tone="warning">{impedimento}</Alert>}
+        {!recuperarComando && erroConsultaCnh && <Alert tone="warning">Não foi possível consultar a elegibilidade: {erroConsultaCnh}</Alert>}
+        {fimParaConsulta && !recuperarComando && (
+          <div className="flex flex-wrap items-center gap-2">
+            {consultandoCnh && <p role="status">Consultando elegibilidade da CNH…</p>}
+            <Button type="button" variant="outline" disabled={salvando || consultandoCnh}
+              onClick={() => setRevisaoCnh((v) => v + 1)}>
+              {erroConsultaCnh ? 'Tentar novamente' : 'Atualizar elegibilidade'}
+            </Button>
+          </div>
+        )}
         <Input label="Novo início planejado" type="datetime-local" step="0.001" required value={inicio}
           disabled={salvando} onChange={(e) => setInicio(e.target.value)} />
         <Input label="Novo término planejado" type="datetime-local" step="0.001" required value={fim}

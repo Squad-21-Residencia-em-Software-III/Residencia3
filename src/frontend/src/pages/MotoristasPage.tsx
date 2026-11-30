@@ -135,6 +135,7 @@ function ListagemMotoristas() {
       emViagem: motoristas.filter((m) => m.status === 'EM_VIAGEM').length,
       // SCRUM-309: a situação vem do backend (dia civil em Brasília), não do relógio do navegador
       vencidas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'VENCIDA').length,
+      impedidos: motoristas.filter((m) => m.situacao_cnh?.impedido_por_validade ?? m.situacao_cnh?.situacao === 'VENCIDA').length,
       aVencer: motoristas.filter((m) => m.situacao_cnh?.situacao === 'A_VENCER').length,
       incompletas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'INCOMPLETA').length,
     }),
@@ -204,10 +205,10 @@ function ListagemMotoristas() {
           className="px-5 py-4"
         />
         <MetricCard
-          label="CNH Vencida"
-          value={totais.vencidas}
+          label="Impedidos pela CNH"
+          value={totais.impedidos}
           tone="danger"
-          subtitle={`${totais.aVencer} a vencer em até 30 dias · ${totais.incompletas} com cadastro incompleto`}
+          subtitle={`${totais.vencidas} CNH vencida(s) · ${totais.aVencer} a vencer · ${totais.incompletas} com cadastro incompleto`}
           className="col-span-2 px-5 py-4 lg:col-span-1"
         />
       </div>

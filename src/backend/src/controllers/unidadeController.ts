@@ -1,12 +1,33 @@
 import type { Request, Response } from 'express';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { unidadeService } from '../services/unidadeService';
 import { idParamSchema } from '../validators/comuns';
-import { associarGestorSchema, gestorUnidadeParamSchema } from '../validators/unidadeSchemas';
+import {
+  associarGestorSchema,
+  auditoriaLocalizacaoParamSchema,
+  atualizarLocalizacaoUnidadeSchema,
+  gestorUnidadeParamSchema,
+} from '../validators/unidadeSchemas';
 
 export const unidadeController = {
   async listar(_req: Request, res: Response): Promise<void> {
     res.json(await unidadeService.listar());
+  },
+
+  async buscarLocalizacao(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    res.set('Cache-Control', 'private, no-store').json(await unidadeService.buscarLocalizacao(id));
+  },
+
+  async buscarAuditoriaLocalizacao(req: Request, res: Response): Promise<void> {
+    const { id, auditoriaId } = auditoriaLocalizacaoParamSchema.parse(req.params);
+    res.set('Cache-Control', 'private, no-store').json(await unidadeService.buscarAuditoriaLocalizacao(id, auditoriaId));
+  },
+
+  async atualizarLocalizacao(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    const dados = atualizarLocalizacaoUnidadeSchema.parse(req.body ?? {});
+    res.json(await unidadeService.atualizarLocalizacao(id, dados, tokenDaRequisicao(req)));
   },
 
   async listarComGestores(_req: Request, res: Response): Promise<void> {

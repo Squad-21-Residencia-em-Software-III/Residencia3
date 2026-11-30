@@ -14,6 +14,8 @@ interface OrdemFila {
   inicio_previsto: Date | null;
   fim_previsto: Date | null;
   liberada_em: Date | null;
+  deslocamento_id: number | null;
+  outro_deslocamento_ativo: boolean;
 }
 
 const disputa = (a: OrdemFila, b: OrdemFila) =>
@@ -34,7 +36,20 @@ export async function reavaliarFilaSvo(trx: Knex.Transaction, usuarioId: number)
   const ordens: OrdemFila[] = await trx('ordens_svo')
     .whereIn('status', ORDENS_SVO_COM_RESERVA)
     .select('id', 'status', 'veiculo_id', 'motorista_id', 'equipe_id', 'capacidade_utilizada',
-      'inicio_previsto', 'fim_previsto', 'liberada_em')
+      'inicio_previsto', 'fim_previsto', 'liberada_em',
+      trx.raw(`(
+        SELECT r.deslocamento_id FROM deslocamentos_svo_ordens l
+        JOIN deslocamentos_svo_roteiros r ON r.deslocamento_id = l.deslocamento_svo_id
+        WHERE l.ordem_svo_id = ordens_svo.id
+      ) AS deslocamento_id`),
+      trx.raw(`EXISTS (
+        SELECT 1 FROM deslocamentos_svo d
+        JOIN deslocamentos_svo_roteiros r ON r.deslocamento_id = d.id
+        WHERE d.status = 'EM_CURSO'
+          AND (d.veiculo_id = ordens_svo.veiculo_id OR d.motorista_id = ordens_svo.motorista_id)
+          AND NOT EXISTS (SELECT 1 FROM deslocamentos_svo_ordens l
+            WHERE l.deslocamento_svo_id = d.id AND l.ordem_svo_id = ordens_svo.id)
+      ) AS outro_deslocamento_ativo`))
     .orderBy('inicio_previsto', 'asc', 'last').orderBy('id');
   const emCurso = ordens.filter((o) => ordemSvoEmCurso(o.status));
   const candidatas = ordens.filter((o) => o.status === 'ALOCADA' && o.inicio_previsto && o.fim_previsto);
@@ -47,12 +62,15 @@ export async function reavaliarFilaSvo(trx: Knex.Transaction, usuarioId: number)
     if (!integrantesPorOrdem.has(d.ordem_id)) integrantesPorOrdem.set(d.ordem_id, new Set());
     integrantesPorOrdem.get(d.ordem_id)!.add(d.usuario_id);
   }
-  const disputam = (a: OrdemFila, b: OrdemFila) => disputa(a, b) ||
-    [...(integrantesPorOrdem.get(a.id) ?? [])].some((id) => integrantesPorOrdem.get(b.id)?.has(id));
+  const disputam = (a: OrdemFila, b: OrdemFila) => {
+    if (a.deslocamento_id && a.deslocamento_id === b.deslocamento_id) return false;
+    return disputa(a, b)
+      || [...(integrantesPorOrdem.get(a.id) ?? [])].some((id) => integrantesPorOrdem.get(b.id)?.has(id));
+  };
 
   for (const ordem of candidatas) {
     const inicio = new Date(ordem.inicio_previsto!);
-    let livre = inicio <= agora && !emCurso.some((ativa) => disputam(ativa, ordem)) &&
+    let livre = inicio <= agora && !ordem.outro_deslocamento_ativo && !emCurso.some((ativa) => disputam(ativa, ordem)) &&
       !selecionadas.some((outra) => disputam(outra, ordem));
     if (livre) {
       const veiculo = await trx('veiculos').where({ id: ordem.veiculo_id }).forUpdate()

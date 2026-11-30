@@ -33,7 +33,11 @@ function instanteAmostra(amostra: AmostraPercursoGps): number {
 /** Produz representações para o histórico. A SCRUM-285 deve consumir as amostras GPS originais. */
 export function classificarSegmentosPercurso(
   amostras: readonly AmostraPercursoGps[],
-  opcoes?: { intervaloMaximoSegundos?: number; incluirEstimativaLacuna?: boolean }
+  opcoes?: {
+    intervaloMaximoSegundos?: number;
+    incluirEstimativaLacuna?: boolean;
+    permiteEstimativaDeLacuna?: boolean;
+  }
 ): SegmentoPercurso[] {
   const limite = opcoes?.intervaloMaximoSegundos;
   const limiteMs = limite !== undefined && Number.isFinite(limite) && limite > 0 ? limite * 1000 : null;
@@ -57,7 +61,8 @@ export function classificarSegmentosPercurso(
       continue;
     }
 
-    if (ultimoPonto) {
+    // Após descarte parcial, as amostras remanescentes não demonstram continuidade.
+    if (ultimoPonto && opcoes?.permiteEstimativaDeLacuna !== false) {
       const deltaMs = Date.parse(item.capturadoEm) - Date.parse(ultimoPonto.capturadoEm);
       if (limiteMs !== null && deltaMs <= limiteMs) {
         segmentos.push({

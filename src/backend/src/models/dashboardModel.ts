@@ -5,8 +5,8 @@ import { INICIO_PLANEJADO_SQL } from './periodoViagemAdministrativa';
 
 // Mesma precedência de indicarCnh (constants/situacaoCnh.ts): validade fora dos limites é
 // incompleta (sem inferir vencimento); depois vencida; depois número/categoria; depois a vencer.
-const VALIDADE_NOS_LIMITES = `(validade_cnh BETWEEN DATE '${VALIDADE_CNH_MINIMA}' AND DATE '${VALIDADE_CNH_MAXIMA}')`;
-const CNH_COM_PENDENCIA = `(NOT ${sqlNumeroCnhEstrutural()} OR NOT ${sqlCategoriaCnhAprovada()})`;
+const VALIDADE_NOS_LIMITES = `COALESCE((validade_cnh BETWEEN DATE '${VALIDADE_CNH_MINIMA}' AND DATE '${VALIDADE_CNH_MAXIMA}'), false)`;
+const CNH_COM_PENDENCIA = `(NOT COALESCE(${sqlNumeroCnhEstrutural()}, false) OR NOT COALESCE(${sqlCategoriaCnhAprovada()}, false))`;
 
 export interface FiltrosIndicadores {
   // AAAA-MM-DD, inclusivos; ausentes deixam o lado do período aberto
@@ -24,6 +24,7 @@ export interface Indicadores {
   veiculos_disponiveis_svo: number;
   veiculos_em_manutencao: number;
   motoristas_cnh_vencida: number;
+  motoristas_cnh_impedida: number;
   motoristas_cnh_a_vencer: number;
   motoristas_cnh_incompleta: number;
 }
@@ -50,6 +51,7 @@ export const dashboardModel = {
         v.veiculos_disponiveis_svo,
         v.veiculos_em_manutencao,
         m.motoristas_cnh_vencida,
+        m.motoristas_cnh_impedida,
         m.motoristas_cnh_a_vencer,
         m.motoristas_cnh_incompleta
       FROM (
@@ -76,8 +78,9 @@ export const dashboardModel = {
       CROSS JOIN (
         SELECT
           COUNT(*) FILTER (WHERE ${VALIDADE_NOS_LIMITES} AND validade_cnh < CAST(? AS date)) AS motoristas_cnh_vencida,
+          COUNT(*) FILTER (WHERE NOT COALESCE(validade_cnh >= CAST(? AS date), false)) AS motoristas_cnh_impedida,
           COUNT(*) FILTER (
-            WHERE validade_cnh >= CAST(? AS date) AND validade_cnh <= CAST(? AS date) + ${DIAS_AVISO_CNH}
+            WHERE ${VALIDADE_NOS_LIMITES} AND validade_cnh >= CAST(? AS date) AND validade_cnh <= CAST(? AS date) + ${DIAS_AVISO_CNH}
               AND NOT ${CNH_COM_PENDENCIA}
           ) AS motoristas_cnh_a_vencer,
           COUNT(*) FILTER (
@@ -86,7 +89,7 @@ export const dashboardModel = {
         FROM motoristas
       ) m
       `,
-      [...periodo, ...periodo, filtros.hoje, filtros.hoje, filtros.hoje, filtros.hoje]
+      [...periodo, ...periodo, filtros.hoje, filtros.hoje, filtros.hoje, filtros.hoje, filtros.hoje]
     );
 
     // O pg devolve COUNT (bigint) como texto

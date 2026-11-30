@@ -15,6 +15,8 @@ export type PendenciaCadastroCnh = 'NUMERO' | 'CATEGORIA' | 'VALIDADE';
 
 export interface IndicacaoCnh {
   situacao: SituacaoCnh;
+  /** Ausente apenas em respostas antigas do backend. */
+  impedido_por_validade?: boolean;
   validade: string | null;
   dias_para_vencimento: number | null;
   pendencias: PendenciaCadastroCnh[];

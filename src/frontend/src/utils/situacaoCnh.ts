@@ -42,7 +42,7 @@ export function apresentarCnh(indicacao: IndicacaoCnh | undefined): Apresentacao
       return {
         rotulo: dias === 0 ? 'Vence hoje' : dias === 1 ? 'Vence amanhã' : `Vence em ${dias} dias`,
         tom: 'warning',
-        detalhe: 'Vale até o fim do dia da validade. Viagens que terminem depois dessa data são recusadas.',
+        detalhe: 'Vale até o fim do dia da validade. Agendamento e reprogramação conferem o fim previsto; a liberação da fila SVO confere o dia atual.',
       };
     case 'INCOMPLETA':
       return {
@@ -66,5 +66,7 @@ export function impedimentoNoPeriodoAdministrativo(disponibilidade: Disponibilid
 
 /** Motivo da indisponibilidade de CNH na alocação imediata, sem período previsto no formulário. */
 export function motivoImpedimentoCnh(motorista: Pick<Motorista, 'situacao_cnh'>): string | null {
-  return motorista.situacao_cnh?.situacao === 'VENCIDA' ? 'CNH vencida' : null;
+  const indicacao = motorista.situacao_cnh;
+  if (indicacao?.situacao === 'VENCIDA') return 'CNH vencida';
+  return indicacao?.impedido_por_validade ? 'CNH não cobre a data atual' : null;
 }

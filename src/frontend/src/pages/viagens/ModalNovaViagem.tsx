@@ -83,8 +83,9 @@ export function ModalNovaViagem({
     return primeiro ? String(primeiro.id) : '';
   });
   const [motoristaEscolhido, setMotoristaEscolhido] = useState<string | null>(null);
-  const [disponibilidadeAdm, setDisponibilidadeAdm] = useState<DisponibilidadeSolicitacao | null>(null);
-  const [erroDisponibilidadeAdm, setErroDisponibilidadeAdm] = useState<string | null>(null);
+  const [disponibilidadeAdm, setDisponibilidadeAdm] = useState<{ chave: string; dados: DisponibilidadeSolicitacao } | null>(null);
+  const [erroDisponibilidadeAdm, setErroDisponibilidadeAdm] = useState<{ chave: string; mensagem: string } | null>(null);
+  const [revisaoDisponibilidadeAdm, setRevisaoDisponibilidadeAdm] = useState(0);
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const envioAtivo = useRef(false);
@@ -105,11 +106,19 @@ export function ModalNovaViagem({
   const veiculosFiltrados = veiculosDoTipo(tipoOperacao);
   const motoristasFiltrados = motoristasDoTipo(tipoOperacao);
   const isSvo = tipoOperacao === 'SVO';
+  const solicitacaoSelecionada = solicitacoesAprovadas.find((s) => String(s.id) === solicitacaoId);
+  const chaveConsultaAdm = JSON.stringify([isSvo, solicitacaoId, revisaoDisponibilidadeAdm,
+    solicitacaoSelecionada?.data_saida_desejada, solicitacaoSelecionada?.data_chegada_desejada,
+    solicitacaoSelecionada?.inicio_planejado, solicitacaoSelecionada?.fim_planejado,
+    motoristasFiltrados.map((m) => [m.id, m.status, m.validade_cnh])]);
+  const disponibilidadeAtual = disponibilidadeAdm?.chave === chaveConsultaAdm ? disponibilidadeAdm.dados : null;
+  const erroConsultaAdm = erroDisponibilidadeAdm?.chave === chaveConsultaAdm ? erroDisponibilidadeAdm.mensagem : null;
+  const consultandoAdm = !isSvo && Boolean(solicitacaoId) && !disponibilidadeAtual && !erroConsultaAdm;
   const impedimentoMotorista = (m: Motorista) => isSvo || !solicitacaoId
     ? motivoImpedimentoCnh(m)
-    : disponibilidadeAdm
-      ? impedimentoNoPeriodoAdministrativo(disponibilidadeAdm, m.id)
-      : erroDisponibilidadeAdm ?? AGUARDANDO_CNH_NO_PERIODO;
+    : disponibilidadeAtual
+      ? impedimentoNoPeriodoAdministrativo(disponibilidadeAtual, m.id)
+      : erroConsultaAdm ? 'Consulta de disponibilidade indisponível.' : AGUARDANDO_CNH_NO_PERIODO;
   const motoristaSelecionado = motoristaEscolhido === null
     ? motoristasFiltrados.find((m) => !impedimentoMotorista(m))
     : motoristasFiltrados.find((m) => String(m.id) === motoristaEscolhido);
@@ -118,11 +127,13 @@ export function ModalNovaViagem({
   useEffect(() => {
     if (isSvo || !solicitacaoId) return;
     let vigente = true;
+    setDisponibilidadeAdm(null);
+    setErroDisponibilidadeAdm(null);
     solicitacoesApi.consultarDisponibilidade(Number(solicitacaoId))
-      .then((dados) => { if (vigente) setDisponibilidadeAdm(dados); })
-      .catch((erro) => { if (vigente) setErroDisponibilidadeAdm(mensagemDeErro(erro)); });
+      .then((dados) => { if (vigente) setDisponibilidadeAdm({ chave: chaveConsultaAdm, dados }); })
+      .catch((erro) => { if (vigente) setErroDisponibilidadeAdm({ chave: chaveConsultaAdm, mensagem: mensagemDeErro(erro) }); });
     return () => { vigente = false; };
-  }, [isSvo, solicitacaoId]);
+  }, [isSvo, solicitacaoId, chaveConsultaAdm]);
   const ocupacaoDoVeiculo = ocupacoes.find((o) => String(o.id) === veiculoId);
   const ocupacaoPorId = (id: number) => ocupacoes.find((o) => o.id === id);
   const bloqueioSvo = isSvo && ocupacaoDoVeiculo ? motivoBloqueioSvo(ocupacaoDoVeiculo) : null;
@@ -402,8 +413,20 @@ export function ModalNovaViagem({
           </Select>
         </div>
 
-        {!isSvo && (erroDisponibilidadeAdm || impedimentoSelecionado) && (
-          <Alert tone="warning" className="mt-3.5">{erroDisponibilidadeAdm ?? impedimentoSelecionado}</Alert>
+        {!isSvo && erroConsultaAdm && (
+          <Alert tone="warning" className="mt-3.5">Não foi possível consultar a disponibilidade: {erroConsultaAdm}</Alert>
+        )}
+        {!isSvo && disponibilidadeAtual && impedimentoSelecionado && (
+          <Alert tone="warning" className="mt-3.5">{impedimentoSelecionado}</Alert>
+        )}
+        {!isSvo && solicitacaoId && (
+          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+            {consultandoAdm && <p role="status">Consultando disponibilidade…</p>}
+            <Button type="button" variant="outline" disabled={salvando || consultandoAdm}
+              onClick={() => setRevisaoDisponibilidadeAdm((v) => v + 1)}>
+              {erroConsultaAdm ? 'Tentar novamente' : 'Atualizar disponibilidade'}
+            </Button>
+          </div>
         )}
 
         {isSvo && !carregandoOcupacao && erroOcupacao && (

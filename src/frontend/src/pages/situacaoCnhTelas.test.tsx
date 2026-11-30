@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { motoristasApi } from '../services/api/motoristasApi';
@@ -59,7 +59,7 @@ describe('MotoristasPage', () => {
     expect(within(linha('Caio Vencido')).getByText('Vencida').closest('[data-tom]')?.getAttribute('data-tom')).toBe('danger');
 
     expect(screen.getByText(/Indicação pelo cadastro do sistema/)).toBeTruthy();
-    expect(screen.getByText('1 a vencer em até 30 dias · 1 com cadastro incompleto')).toBeTruthy();
+    expect(screen.getByText('1 CNH vencida(s) · 1 a vencer · 1 com cadastro incompleto')).toBeTruthy();
   });
 });
 
@@ -87,6 +87,24 @@ describe('seleção de motorista na Nova Viagem', () => {
     expect(vencido.disabled).toBe(true);
     expect((screen.getByRole('option', { name: /Beto Hoje/ }) as HTMLOptionElement).disabled).toBe(false);
     expect((screen.getByLabelText('Motorista Responsável *') as HTMLSelectElement).value).toBe('2');
+  });
+});
+
+describe('recuperação da disponibilidade ADM', () => {
+  it('permite repetir a consulta sem alterar a solicitação nem enviar durante a falha', async () => {
+    vi.mocked(solicitacoesApi.consultarDisponibilidade).mockRejectedValueOnce(new Error('Falha temporária'))
+      .mockResolvedValueOnce({ veiculos_disponiveis: [], motoristas_disponiveis: [{ id: 2 }], motoristas_impedidos: [] });
+    const veiculo: Veiculo = { id: 11, placa: 'ABC1D23', modelo: 'Sintético', tipo_frota: 'ADMINISTRATIVA', capacidade_maxima: 4, km_atual: 1000, status: 'DISPONIVEL' };
+    const aprovada = { id: 7, status: 'APROVADA', origem: 'A', destino: 'B' } as unknown as SolicitacaoViagem;
+    const onSalvar = vi.fn();
+    render(<ModalNovaViagem solicitacoesAprovadas={[aprovada]} veiculos={[veiculo]} motoristas={[motoristas[1]]} onClose={vi.fn()} onSalvar={onSalvar} />);
+    const retry = await screen.findByRole('button', { name: 'Tentar novamente' });
+    expect(screen.getByRole('button', { name: 'Agendar Viagem' })).toBeDisabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Agendar Viagem' })).toBeEnabled());
+    expect(screen.getByLabelText('Solicitação Vinculada *')).toHaveValue('7');
+    expect(screen.getByLabelText('Motorista Responsável *')).toHaveValue('2');
+    expect(onSalvar).not.toHaveBeenCalled();
   });
 });
 
@@ -121,7 +139,7 @@ describe('alerta de vencimentos em Multas', () => {
     ]);
     render(<MultasPage />);
 
-    expect(await screen.findByText(/1 documento\(s\) vencido\(s\) e 2 com vencimento em até 30/)).toBeTruthy();
+    expect(await screen.findByText(/1 documento\(s\) vencido\(s\) e 2 com vencimento próximo/)).toBeTruthy();
     expect(screen.getByText(/1 CNH vencida\(s\), que impedem escalar o motorista, e 1 CNH a vencer/)).toBeTruthy();
   });
 });

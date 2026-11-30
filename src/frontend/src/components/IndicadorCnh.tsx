@@ -8,6 +8,9 @@ export function IndicadorCnh({ indicacao, mostrarDetalhe = false }: { indicacao:
   return (
     <span className="inline-flex flex-col items-start gap-0.5" title={detalhe}>
       <Badge tone={tom}>{rotulo}</Badge>
+      {indicacao?.impedido_por_validade && indicacao.situacao !== 'VENCIDA' && (
+        <Badge tone="danger">Impedimento pela validade</Badge>
+      )}
       {/* Lido logo após o selo; visível quando a tela tem espaço para o detalhe */}
       <span className={mostrarDetalhe ? 'text-xs text-text-muted' : 'sr-only'}>
         {detalhe}

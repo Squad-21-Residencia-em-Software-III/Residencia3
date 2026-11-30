@@ -126,13 +126,13 @@ export default function HomePage() {
   const svoDisp = metricasApi?.veiculos_disponiveis.svo ?? 0;
   const totalAlertas = metricasApi?.alertas.total ?? 0;
   const totalVeiculosManutencao = metricasApi?.alertas.veiculos_em_manutencao ?? 0;
-  const totalCnhVencida = metricasApi?.alertas.motoristas_cnh_vencida ?? 0;
+  const totalCnhImpedida = metricasApi?.alertas.motoristas_cnh_impedida ?? metricasApi?.alertas.motoristas_cnh_vencida ?? 0;
   // SCRUM-309: informativos (não entram no total de alertas)
   const totalCnhAVencer = metricasApi?.alertas.motoristas_cnh_a_vencer ?? 0;
   const totalCnhIncompleta = metricasApi?.alertas.motoristas_cnh_incompleta ?? 0;
   const diasAvisoCnh = metricasApi?.alertas.dias_aviso_cnh ?? 30;
 
-  const temCnhIrregular = totalCnhVencida > 0;
+  const temCnhIrregular = totalCnhImpedida > 0;
 
   return (
     <div className="flex flex-col gap-6">
@@ -204,7 +204,7 @@ export default function HomePage() {
             value={totalAlertas}
             tone="danger"
             icon={<AlertTriangle size={20} className="text-rose-600" />}
-            subtitle={`${totalVeiculosManutencao} manutenção • ${totalCnhVencida} CNH`}
+            subtitle={`${totalVeiculosManutencao} manutenção • ${totalCnhImpedida} CNH`}
             onClick={irPara('/veiculos', 'veiculos.detalhes')}
           />
         </div>
@@ -372,9 +372,9 @@ export default function HomePage() {
                       Motoristas com CNH Vencida
                     </div>
                     <div className="mt-0.5 text-xs text-text-muted">
-                      {totalCnhVencida === 0
-                        ? 'Nenhum condutor com restrição de habilitação.'
-                        : `${totalCnhVencida} motorista(s) impedidos de conduzir.`}
+                      {totalCnhImpedida === 0
+                        ? 'Nenhum condutor impedido pela validade cadastrada.'
+                        : `${totalCnhImpedida} motorista(s) impedidos pela validade cadastrada.`}
                     </div>
                     {(totalCnhAVencer > 0 || totalCnhIncompleta > 0) && (
                       <div className="mt-0.5 text-xs text-text-muted">

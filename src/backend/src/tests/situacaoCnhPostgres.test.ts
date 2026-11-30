@@ -227,7 +227,7 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     await motorista('FROTA', somarDias(hoje, 31)); // válida
     await motorista('FROTA', somarDias(hoje, 200), { categoria_cnh: 'ACC' }); // incompleta
     await motorista('SVO', somarDias(hoje, 200), { numero_cnh: `${nonce()}-x` }); // incompleta
-    await motorista('FROTA', '1999-01-01'); // fora dos limites: revisão cadastral, sem inferir vencimento
+    const legado = await motorista('FROTA', '1999-01-01'); // cadastro incompleto e impedimento operacional
 
     const lista = await request(app).get('/api/motoristas').set('Authorization', admin.token);
     const dashboard = await request(app).get('/api/dashboard').set('Authorization', admin.token);
@@ -237,11 +237,15 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     const conta = (situacao: string) => lista.body.filter((m: { situacao_cnh: { situacao: string } }) => m.situacao_cnh.situacao === situacao).length;
     expect(dashboard.body.alertas).toMatchObject({
       motoristas_cnh_vencida: conta('VENCIDA'),
+      motoristas_cnh_impedida: lista.body.filter((m: { situacao_cnh: { impedido_por_validade: boolean } }) => m.situacao_cnh.impedido_por_validade).length,
       motoristas_cnh_a_vencer: conta('A_VENCER'),
       motoristas_cnh_incompleta: conta('INCOMPLETA'),
       referencia_cnh: hoje,
       dias_aviso_cnh: 30,
     });
+    expect(lista.body.find((m: { id: number }) => m.id === legado.id).situacao_cnh)
+      .toMatchObject({ situacao: 'INCOMPLETA', impedido_por_validade: true });
+    expect(dashboard.body.alertas.total).toBe(dashboard.body.alertas.veiculos_em_manutencao + dashboard.body.alertas.motoristas_cnh_impedida);
     const cnhs = vencimentos.body.filter((d: { origem: string }) => d.origem === 'MOTORISTA');
     if (cnhs.length < 200) {
       expect(cnhs.filter((d: { status_vencimento: string }) => d.status_vencimento === 'VENCIDO').length).toBe(conta('VENCIDA'));

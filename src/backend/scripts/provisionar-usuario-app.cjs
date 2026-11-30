@@ -401,6 +401,12 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.reprogramacoes_viagem_frota') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.reprogramacoes_viagem_frota FROM %I', '${appUser}');
           END IF;
+          IF to_regclass('public.deslocamentos_svo_roteiro_versoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.deslocamentos_svo_roteiro_versoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.deslocamentos_svo_solicitacoes_correcao') IS NOT NULL THEN
+            EXECUTE format('REVOKE DELETE, TRUNCATE ON TABLE public.deslocamentos_svo_solicitacoes_correcao FROM %I', '${appUser}');
+          END IF;
           IF to_regclass('public.solicitacoes_viagem_roteiro_versoes') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.solicitacoes_viagem_roteiro_versoes FROM %I', '${appUser}');
           END IF;
@@ -418,6 +424,9 @@ async function provisionarUsuarioAplicacao() {
           END IF;
           IF to_regclass('public.pontos_percurso_gps') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.pontos_percurso_gps FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.auditorias_localizacao_unidade') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.auditorias_localizacao_unidade FROM PUBLIC, %I', '${appUser}');
           END IF;
         END $$;`
       );

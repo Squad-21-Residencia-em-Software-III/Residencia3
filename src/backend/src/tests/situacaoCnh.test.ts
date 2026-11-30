@@ -90,6 +90,15 @@ describe('indicarCnh', () => {
     expect(r).toMatchObject({ situacao: 'INCOMPLETA', validade: null, dias_para_vencimento: null, pendencias: ['VALIDADE'] });
   });
 
+  it('distingue validade antiga, cadastro incompleto e o último dia inclusivo', () => {
+    expect(indicarCnh(completo('1999-12-31'), hoje)).toMatchObject({ situacao: 'INCOMPLETA', impedido_por_validade: true });
+    expect(indicarCnh({ ...completo('2030-01-01'), numero_estrutural: false }, hoje)).toMatchObject({ situacao: 'INCOMPLETA', impedido_por_validade: false });
+    expect(indicarCnh(completo(hoje), hoje).impedido_por_validade).toBe(false);
+    expect(indicarCnh(completo(null), hoje).impedido_por_validade).toBe(true);
+    expect(indicarCnh(completo('-infinity'), hoje).impedido_por_validade).toBe(true);
+    expect(indicarCnh(completo('infinity'), hoje).impedido_por_validade).toBe(false);
+  });
+
   it('declara a fonte e que não houve conferência oficial', () => {
     expect(indicarCnh(completo('2030-01-01'), hoje)).toMatchObject({
       fonte: 'CADASTRO',

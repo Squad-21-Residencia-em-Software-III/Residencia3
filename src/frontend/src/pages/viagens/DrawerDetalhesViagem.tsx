@@ -3,8 +3,11 @@ import { Camera, Download, Flag, MapPin, Play } from 'lucide-react';
 import { Alert, Avatar, Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
 import { rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } from '../../types/viagem';
 
+import { PainelRoteiroSvo, type AcessoRoteiroSvo } from './PainelRoteiroSvo';
+
 interface DrawerDetalhesViagemProps {
   viagem: Viagem | null;
+  acessoRoteiroSvo?: AcessoRoteiroSvo;
   somentePropria?: boolean;
   /** Motorista no celular: rodapé com voltar e a ação do momento, em botões grandes. */
   compacto?: boolean;
@@ -66,6 +69,7 @@ function calcularDuracaoViagem(
 
 export function DrawerDetalhesViagem({
   viagem: viagemProp,
+  acessoRoteiroSvo,
   onClose,
   onIniciar,
   onRegistrarChegada,
@@ -234,6 +238,8 @@ export function DrawerDetalhesViagem({
       {mensagemSucesso && <Alert tone="success">{mensagemSucesso}</Alert>}
       {mensagemErro && <Alert tone="danger">{mensagemErro}</Alert>}
       <div className="flex flex-col gap-6">
+        {viagemProp?.tipo_operacao === 'SVO' && acessoRoteiroSvo && <PainelRoteiroSvo
+          key={viagemProp.id} ordem={viagemProp} acesso={acessoRoteiroSvo} />}
         {/* 1. Card de Partida e Destino (Fundo suave estilizado) */}
         <div className="rounded-2xl border border-blue-100 bg-[#f4f8fe] p-5">
           <div className="grid grid-cols-2 gap-4 items-start">

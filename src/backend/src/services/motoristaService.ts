@@ -104,6 +104,7 @@ function respostaGravacao(motorista: MotoristaComNome): MotoristaGravado {
 
 export const motoristaService = {
   async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumoComSituacao[]> {
+    const hoje = hojeCivil();
     const ultimoDia = filtros.fim_previsto && hojeCivil(new Date(filtros.fim_previsto));
     const linhas = ultimoDia ? await motoristaModel.listar(filtros, ultimoDia) : await motoristaModel.listar(filtros);
     return linhas.map(({ numero_estrutural, cnh_cobre_periodo, ...motorista }) => ({
@@ -116,7 +117,7 @@ export const motoristaService = {
         numero_estrutural: Boolean(numero_estrutural),
         categoria_cnh: motorista.categoria_cnh,
         validade_cnh: motorista.validade_cnh,
-      }),
+      }, hoje),
     }));
   },
 

@@ -63,6 +63,17 @@ describe('A6 interface administrativa', () => {
     expect(onSalva).not.toHaveBeenCalled(); fireEvent.click(confirmar());
     await waitFor(() => expect(onSalva).toHaveBeenCalledTimes(1)); expect(api.mock.calls[1][1]).toEqual(api.mock.calls[0][1]);
   });
+  it('recupera a consulta de CNH sem editar novamente as datas', async () => {
+    cnh.mockRejectedValue(new Error('Falha temporária'));
+    abrir(); alterar();
+    const retry = await screen.findByRole('button', { name: 'Tentar novamente' });
+    expect(confirmar()).toBeDisabled();
+    cnh.mockResolvedValue([{ ...motorista, impedimento_cnh_no_periodo: null }]);
+    fireEvent.click(retry);
+    await waitFor(() => expect(confirmar()).toBeEnabled());
+    expect(screen.getByLabelText('Novo término planejado')).toHaveValue('2099-01-13T10:00');
+    expect(api).not.toHaveBeenCalled();
+  });
   it('exibe o impedimento do motorista designado e bloqueia o novo período', async () => {
     const motivo = 'A CNH do motorista vence antes do fim previsto.';
     cnh.mockResolvedValue([{ ...motorista, impedimento_cnh_no_periodo: motivo }]);

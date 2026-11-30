@@ -17,6 +17,8 @@ export type ConferenciaCnh = 'NAO_REALIZADA';
 
 export interface IndicacaoCnh {
   situacao: SituacaoCnh;
+  /** Impedimento operacional pela validade cadastrada, na data de referência. */
+  impedido_por_validade: boolean;
   /** AAAA-MM-DD; null quando a validade gravada é ilegível ou fora dos limites do cadastro. */
   validade: string | null;
   /** Dias civis até a validade (0 = vence hoje, negativo = vencida); null sem validade utilizável. */
@@ -93,7 +95,12 @@ export function indicarCnh(dados: DadosCadastroCnh, hoje: string = hojeCivil()):
   if (!dados.categoria_cnh || !(CATEGORIAS_CNH_APROVADAS as readonly string[]).includes(dados.categoria_cnh)) {
     pendencias.push('CATEGORIA');
   }
-  const validade = validadeUtilizavel(dados.validade_cnh) ? dados.validade_cnh : null;
+  const validadeRegistrada = dataCivilDoBanco(dados.validade_cnh);
+  const validade = validadeUtilizavel(validadeRegistrada) ? validadeRegistrada : null;
+  // Não confundir faixa cadastral com a barreira já usada pelo agendamento (data >= referência).
+  // PostgreSQL aceita infinity: o comparador SQL de agendamento o considera posterior a qualquer dia.
+  const impedidoPorValidade = dados.validade_cnh === 'infinity' ? false :
+    validadeRegistrada === null || !cnhCobreAte(validadeRegistrada, hoje);
   if (!validade) pendencias.push('VALIDADE');
 
   const dias = validade ? diasEntreDatasCivis(hoje, validade) : null;
@@ -105,6 +112,7 @@ export function indicarCnh(dados: DadosCadastroCnh, hoje: string = hojeCivil()):
 
   return {
     situacao,
+    impedido_por_validade: impedidoPorValidade,
     validade,
     dias_para_vencimento: dias,
     pendencias,

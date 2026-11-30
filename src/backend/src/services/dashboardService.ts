@@ -12,6 +12,7 @@ export interface Dashboard {
     total: number;
     veiculos_em_manutencao: number;
     motoristas_cnh_vencida: number;
+    motoristas_cnh_impedida: number;
     // SCRUM-309: informativos; não entram no total, que segue contando só impedimentos
     motoristas_cnh_a_vencer: number;
     motoristas_cnh_incompleta: number;
@@ -38,9 +39,10 @@ export const dashboardService = {
         svo: indicadores.veiculos_disponiveis_svo,
       },
       alertas: {
-        total: indicadores.veiculos_em_manutencao + indicadores.motoristas_cnh_vencida,
+        total: indicadores.veiculos_em_manutencao + indicadores.motoristas_cnh_impedida,
         veiculos_em_manutencao: indicadores.veiculos_em_manutencao,
         motoristas_cnh_vencida: indicadores.motoristas_cnh_vencida,
+        motoristas_cnh_impedida: indicadores.motoristas_cnh_impedida,
         motoristas_cnh_a_vencer: indicadores.motoristas_cnh_a_vencer,
         motoristas_cnh_incompleta: indicadores.motoristas_cnh_incompleta,
         dias_aviso_cnh: DIAS_AVISO_CNH,

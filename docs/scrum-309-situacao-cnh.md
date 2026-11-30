@@ -11,6 +11,7 @@ O cálculo é feito só no backend, em `src/backend/src/constants/situacaoCnh.ts
 ```ts
 situacao_cnh: {
   situacao: 'VALIDA' | 'A_VENCER' | 'VENCIDA' | 'INCOMPLETA';
+  impedido_por_validade: boolean;     // barreira de agendamento na data de referência, separada da situação cadastral
   validade: 'AAAA-MM-DD' | null;        // null: data ilegível
   dias_para_vencimento: number | null;  // 0 = vence hoje; negativo = vencida
   pendencias: ('NUMERO' | 'CATEGORIA' | 'VALIDADE')[];

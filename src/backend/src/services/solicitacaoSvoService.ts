@@ -63,6 +63,11 @@ export const solicitacaoSvoService = {
           registrante_id: registranteId,
           dados_solicitante: dados.dados_solicitante,
           local_ocorrencia: dados.local_ocorrencia,
+          local_lat: dados.local_lat,
+          local_lng: dados.local_lng,
+          destino: dados.destino,
+          destino_lat: dados.destino_lat,
+          destino_lng: dados.destino_lng,
           material_sensivel: dados.material_sensivel,
           status: 'EM_TRIAGEM',
         },
@@ -236,7 +241,9 @@ export const solicitacaoSvoService = {
       await auditoriaModel.registrar(
         {
           usuario_id: autor.id,
-          acao: `RECUSOU_SOLICITACAO_SVO id=${id} motivo="${resumoMotivo}"`,
+          acao: recusada.canal_origem === 'EXTERNA'
+            ? `RECUSOU_SOLICITACAO_SVO id=${id}`
+            : `RECUSOU_SOLICITACAO_SVO id=${id} motivo="${resumoMotivo}"`,
           modulo: MODULOS_AUDITORIA.SOLICITACOES_SVO,
         },
         trx,

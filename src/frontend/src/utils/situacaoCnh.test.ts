@@ -43,11 +43,13 @@ describe('apresentarCnh', () => {
 });
 
 describe('motivoImpedimentoCnh', () => {
-  it('só a CNH vencida impede a seleção (o mesmo bloqueio do backend)', () => {
+  it('a validade vencida e o impedimento operacional explícito impedem a seleção', () => {
     expect(motivoImpedimentoCnh({ situacao_cnh: indicacao({ situacao: 'VENCIDA' }) })).toBe('CNH vencida');
     for (const situacao of ['VALIDA', 'A_VENCER', 'INCOMPLETA'] as const) {
       expect(motivoImpedimentoCnh({ situacao_cnh: indicacao({ situacao }) })).toBeNull();
     }
+    expect(motivoImpedimentoCnh({ situacao_cnh: indicacao({ situacao: 'INCOMPLETA', impedido_por_validade: true }) })).toBe('CNH não cobre a data atual');
+    expect(motivoImpedimentoCnh({ situacao_cnh: indicacao({ situacao: 'INCOMPLETA', impedido_por_validade: false }) })).toBeNull();
     expect(motivoImpedimentoCnh({})).toBeNull();
   });
 });

@@ -24,6 +24,6 @@ describe('Controles documentais na tela de Multas', () => {
     render(<MultasPage />);
 
     expect(await screen.findByText('1 documento(s) com validade que precisa ser conferida.')).toBeVisible();
-    expect(screen.getByText(/1 documento\(s\) vencido\(s\) e 0 com vencimento em até 30/)).toBeVisible();
+    expect(screen.getByText(/1 documento\(s\) vencido\(s\) e 0 com vencimento próximo/)).toBeVisible();
   });
 });
