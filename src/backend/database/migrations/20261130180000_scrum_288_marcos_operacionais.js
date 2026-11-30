@@ -150,6 +150,48 @@ exports.up = async (knex) => {
   await privilegios(knex, process.env.POSTGRES_APP_USER || 'frotas_app', schema);
 };
 
-exports.down = () => {
-  throw new Error('A SCRUM-288 preserva recibos e evidências operacionais. Utilize roll-forward.');
+exports.down = async (knex) => {
+  await knex.raw(`
+    LOCK TABLE viagens_frota, deslocamentos_svo, checkpoints_gps, recibos_marcos_gps,
+      pedidos_dispensa_gps, politica_emergencia_gps IN ACCESS EXCLUSIVE MODE;
+    DO $$
+    BEGIN
+      IF EXISTS (SELECT FROM recibos_marcos_gps) OR EXISTS (SELECT FROM pedidos_dispensa_gps)
+        OR EXISTS (SELECT FROM politica_emergencia_gps WHERE autorizada)
+        OR EXISTS (SELECT FROM viagens_frota WHERE gps_obrigatorio_na_saida IS NOT NULL)
+        OR EXISTS (SELECT FROM deslocamentos_svo WHERE gps_obrigatorio_na_saida IS NOT NULL)
+        OR EXISTS (SELECT FROM checkpoints_gps WHERE versao_roteiro_svo IS NOT NULL OR decisao_revisao IS NOT NULL) THEN
+        RAISE EXCEPTION 'Rollback bloqueado com histórico operacional da SCRUM-288. Utilize roll-forward.';
+      END IF;
+    END $$;
+
+    CREATE OR REPLACE FUNCTION preparar_checkpoint_gps()
+    RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+    BEGIN
+      NEW.recebido_em := clock_timestamp();
+      IF NEW.origem = 'EMERGENCIA' OR NEW.revisao_pendente OR NEW.revisado_em IS NOT NULL THEN
+        RAISE EXCEPTION 'Exceção emergencial ainda desativada.' USING ERRCODE = '23514';
+      END IF;
+      IF NEW.origem = 'REGISTRO_ADMINISTRATIVO'
+        AND NOT autor_gps_competente(NEW.autor_id, NEW.operacao, NEW.viagem_frota_id) THEN
+        RAISE EXCEPTION 'Perfil incompatível com registro administrativo GPS.' USING ERRCODE = '23514';
+      END IF;
+      IF NEW.origem IN ('GPS', 'DISPENSA')
+        AND NOT motorista_gps_designado(NEW.autor_id, NEW.operacao, NEW.viagem_frota_id, NEW.deslocamento_svo_id) THEN
+        RAISE EXCEPTION 'Motorista incompatível com o marco GPS.' USING ERRCODE = '23514';
+      END IF;
+      RETURN NEW;
+    END $$;
+
+    DROP TRIGGER trg_decisao_emergencia_gps ON checkpoints_gps;
+    DROP FUNCTION proteger_decisao_emergencia_gps();
+    DROP TRIGGER trg_proteger_pedido_dispensa_gps ON pedidos_dispensa_gps;
+    DROP FUNCTION proteger_pedido_dispensa_gps();
+    DROP TABLE pedidos_dispensa_gps, recibos_marcos_gps, politica_emergencia_gps;
+    ALTER TABLE checkpoints_gps DROP COLUMN decisao_revisao, DROP COLUMN versao_roteiro_svo;
+    DROP TRIGGER trg_disponibilidade_marco_adm ON viagens_frota;
+    DROP FUNCTION renovar_disponibilidade_marco_adm();
+    ALTER TABLE viagens_frota DROP COLUMN gps_marco_disponivel_em, DROP COLUMN gps_obrigatorio_na_saida;
+    ALTER TABLE deslocamentos_svo DROP COLUMN gps_obrigatorio_na_saida;
+  `);
 };

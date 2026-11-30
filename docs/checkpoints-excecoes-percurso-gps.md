@@ -30,6 +30,8 @@ Emergências novas permanecem desativadas por padrão. A SCRUM-288 acrescenta au
 
 Execute `npm --prefix src/backend run db:validar-checkpoints-gps` em PostgreSQL descartável já migrado. Configure a credencial de aplicação restrita para verificar os privilégios efetivos.
 
+A migration 20261130180000 pode ser revertida antes de registrar histórico operacional ou autorizar emergência. Com histórico da SCRUM-288, aplique a correção por roll-forward.
+
 ## 5. Contrato de transição (SCRUM-288)
 
 As operações mantêm seus payloads e aceitam `marco_gps` na saída e final administrativos (`PATCH /api/viagens/:id/iniciar` e `/:id/finalizar`), na saída física SVO (início da primeira ordem), na chegada (`PATCH /api/viagens/ordens-svo/:id/chegar-local`), na entrega (finalizar a ordem com `tipo_operacao: "SVO"`) e na finalização física (`PATCH /api/viagens/deslocamentos-svo/:id/finalizar`). A primeira saída física grava um checkpoint. Ordens que ingressam no deslocamento em curso usam a saída já registrada. Em deslocamentos com roteiro ou iniciados com GPS obrigatório, a última entrega conserva a reserva até a finalização física, inclusive quando só restam ordens canceladas.
