@@ -65,6 +65,16 @@ function assinatura(dados: DadosAgendaSvo, conflitos: Conflito[]): string {
   })).digest('hex');
 }
 
+interface DeslocamentoAtivoSvo {
+  id: number;
+  veiculo_id: number;
+  motorista_id: number;
+  data_hora_saida: Date | string | null;
+  inicio_previsto: Date | string | null;
+  fim_previsto: Date | string | null;
+  ordem_referencia_id: number | null;
+}
+
 /** Executar dentro da transação, após bloquear as linhas de veículo, motorista e equipe. */
 export async function validarAgendaSvo(trx: Knex.Transaction, dados: DadosAgendaSvo): Promise<Conflito[]> {
   if (!Number.isFinite(dados.inicio.getTime()) || !Number.isFinite(dados.fim.getTime()) ||
@@ -72,14 +82,64 @@ export async function validarAgendaSvo(trx: Knex.Transaction, dados: DadosAgenda
     throw new AppError('Informe um período futuro válido para a coleta', 400);
   }
 
-  const deslocamentoAtivo = await trx('deslocamentos_svo as d')
+  const deslocamentosAtivos: DeslocamentoAtivoSvo[] = await trx('deslocamentos_svo as d')
     .join('deslocamentos_svo_roteiros as r', 'r.deslocamento_id', 'd.id')
+    .leftJoin('deslocamentos_svo_ordens as v', 'v.deslocamento_svo_id', 'd.id')
+    .leftJoin('ordens_svo as o', 'o.id', 'v.ordem_svo_id')
     .where('d.status', 'EM_CURSO')
     .andWhere((q) => q.where('d.veiculo_id', dados.veiculoId).orWhere('d.motorista_id', dados.motoristaId))
     .modify((q) => { if (dados.deslocamentoId !== undefined) q.whereNot('d.id', dados.deslocamentoId); })
-    .first('d.id');
-  if (deslocamentoAtivo) {
-    throw new AppError('Um recurso está em deslocamento físico SVO', 409, 'CONFLITO_AGENDA');
+    .groupBy('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.data_hora_saida')
+    .orderBy('d.id')
+    .select(
+      'd.id',
+      'd.veiculo_id',
+      'd.motorista_id',
+      'd.data_hora_saida',
+      trx.raw("COALESCE(MIN(o.inicio_previsto) FILTER (WHERE o.status <> 'CANCELADA'), MIN(o.inicio_previsto)) AS inicio_previsto"),
+      trx.raw("COALESCE(MAX(o.fim_previsto) FILTER (WHERE o.status <> 'CANCELADA'), MAX(o.fim_previsto)) AS fim_previsto"),
+      trx.raw("COALESCE(MIN(o.id) FILTER (WHERE o.status <> 'CANCELADA'), MIN(o.id)) AS ordem_referencia_id"),
+    );
+
+  const conflitosDeslocamento: Conflito[] = [];
+  for (const ativo of deslocamentosAtivos) {
+    const fimAtivo = ativo.fim_previsto ? new Date(ativo.fim_previsto) : null;
+    if (!fimAtivo || !Number.isFinite(fimAtivo.getTime()) || fimAtivo.getTime() <= Date.now()) {
+      throw new AppError('Um recurso permanece ocupado por um deslocamento físico SVO em andamento e atrasado', 409, 'CONFLITO_AGENDA');
+    }
+    const candidatosInicio = [ativo.data_hora_saida, ativo.inicio_previsto]
+      .filter((v): v is Date | string => v !== null && v !== undefined)
+      .map((v) => new Date(v))
+      .filter((d) => Number.isFinite(d.getTime()));
+    const inicioAtivo = candidatosInicio.length
+      ? new Date(Math.min(...candidatosInicio.map((d) => d.getTime())))
+      : new Date(Math.min(Date.now(), fimAtivo.getTime() - 1));
+    const periodoAtivo = {
+      inicio: inicioAtivo < fimAtivo ? inicioAtivo : new Date(fimAtivo.getTime() - 1),
+      fim: fimAtivo,
+    };
+    const resultado = classificarIntervalo({ inicio: dados.inicio, fim: dados.fim }, periodoAtivo);
+    if (resultado.sobrepoe) {
+      throw new AppError('Um recurso está em deslocamento físico SVO no período solicitado', 409, 'CONFLITO_AGENDA');
+    }
+    if (resultado.folgaMs < VINTE_MINUTOS_MS) {
+      const recursosAtivos: [Recurso, number | null][] = [
+        ['VEICULO', ativo.veiculo_id === dados.veiculoId ? dados.veiculoId : null],
+        ['MOTORISTA', ativo.motorista_id === dados.motoristaId ? dados.motoristaId : null],
+      ];
+      for (const [recurso, id] of recursosAtivos) {
+        if (id !== null) {
+          conflitosDeslocamento.push({
+            ordem_id: ativo.ordem_referencia_id ?? ativo.id,
+            recurso,
+            descricao: `#${id}`,
+            inicio: periodoAtivo.inicio.toISOString(),
+            fim: periodoAtivo.fim.toISOString(),
+            intervalo_minutos: resultado.folgaMs / 60_000,
+          });
+        }
+      }
+    }
   }
 
   const designacoes: { ordem_id: number; usuario_id: number }[] = dados.integrantesIds?.length
@@ -134,6 +194,11 @@ export async function validarAgendaSvo(trx: Knex.Transaction, dados: DadosAgenda
         intervalo_minutos: resultado.folgaMs / 60_000,
       });
     }
+  }
+
+  for (const conflito of conflitosDeslocamento) {
+    const jaRegistrado = conflitos.some((c) => c.recurso === conflito.recurso && c.descricao === conflito.descricao);
+    if (!jaRegistrado) conflitos.push(conflito);
   }
 
   if (conflitos.length) {

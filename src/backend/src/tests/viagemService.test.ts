@@ -290,6 +290,9 @@ function responder(
       if (temChamada(chamadas, 'forUpdate')) return estado.viagem ?? estado.ordemPendente;
       return estado.ordemAtivaDaSolicitacao;
 
+    case 'deslocamentos_svo as d':
+      return [];
+
     default:
       return undefined;
   }
@@ -307,8 +310,10 @@ function criarConsulta(tabela: string, chamadas: Chamada[] = []) {
     'whereNull',
     'orWhereNull',
     'orderBy',
+    'groupBy',
     'whereRaw',
     'join',
+    'leftJoin',
     'select',
     'forUpdate',
     'insert',

@@ -12,7 +12,17 @@ const dados = (minutos: number): DadosAgendaSvo => ({
   inicio: new Date(Date.parse('2099-01-01T16:00:00Z') + minutos * 60_000),
   fim: new Date(Date.parse('2099-01-01T17:00:00Z') + minutos * 60_000),
 });
-function conexao(reservas: ReservaSvo[], deslocamentoEmCurso?: number): Knex.Transaction {
+interface DeslocamentoMock {
+  id: number;
+  veiculo_id?: number;
+  motorista_id?: number;
+  data_hora_saida?: string | null;
+  inicio_previsto?: string | null;
+  fim_previsto?: string | null;
+  ordem_referencia_id?: number | null;
+}
+
+function conexao(reservas: ReservaSvo[], deslocamentosEmCurso: DeslocamentoMock[] = []): Knex.Transaction {
   let linhas = [...reservas];
   const q: Record<string, any> = {
     whereIn(campo: keyof ReservaSvo, valores: unknown[]) { linhas = linhas.filter((r) => valores.includes(r[campo])); return q; },
@@ -34,12 +44,25 @@ function conexao(reservas: ReservaSvo[], deslocamentoEmCurso?: number): Knex.Tra
   };
   const deslocamentos = {
     join: () => deslocamentos,
+    leftJoin: () => deslocamentos,
     where: () => deslocamentos,
     andWhere: () => deslocamentos,
     modify: () => deslocamentos,
-    first: async () => deslocamentoEmCurso === undefined ? undefined : { id: deslocamentoEmCurso },
+    groupBy: () => deslocamentos,
+    orderBy: () => deslocamentos,
+    select: async () => deslocamentosEmCurso.map((d) => ({
+      veiculo_id: 2,
+      motorista_id: 3,
+      data_hora_saida: '2099-01-01T11:30:00Z',
+      inicio_previsto: '2099-01-01T11:30:00Z',
+      fim_previsto: null,
+      ordem_referencia_id: 8,
+      ...d,
+    })),
   };
-  return ((tabela: string) => tabela === 'deslocamentos_svo as d' ? deslocamentos : q) as unknown as Knex.Transaction;
+  const trx = ((tabela: string) => tabela === 'deslocamentos_svo as d' ? deslocamentos : q) as unknown as Knex.Transaction;
+  (trx as unknown as { raw: (sql: string) => string }).raw = (sql: string) => sql;
+  return trx;
 }
 async function desafio(input: DadosAgendaSvo, reservas = [reserva]) {
   try { await validarAgendaSvo(conexao(reservas), input); throw new Error('Deveria exigir confirmação'); }
@@ -62,9 +85,28 @@ describe('agenda temporal SVO', () => {
     }
   });
 
-  it('bloqueia reserva enquanto o deslocamento físico está ativo sem ordens em curso', async () => {
-    await expect(validarAgendaSvo(conexao([], 1), dados(30)))
-      .rejects.toMatchObject({ statusCode: 409, codigo: 'CONFLITO_AGENDA' });
+  it('bloqueia reserva sobreposta ao deslocamento físico ativo mesmo sem ordens em curso', async () => {
+    await expect(
+      validarAgendaSvo(conexao([], [{ id: 1, fim_previsto: '2099-01-01T17:00:00Z' }]), dados(30))
+    ).rejects.toMatchObject({ statusCode: 409, codigo: 'CONFLITO_AGENDA' });
+  });
+
+  it('bloqueia reserva futura quando o deslocamento físico em curso está atrasado', async () => {
+    await expect(
+      validarAgendaSvo(conexao([], [{ id: 1, fim_previsto: '2099-01-01T11:50:00Z' }]), dados(30))
+    ).rejects.toMatchObject({ statusCode: 409, codigo: 'CONFLITO_AGENDA' });
+  });
+
+  it('permite reserva futura fora da janela do deslocamento físico em curso no prazo', async () => {
+    await expect(
+      validarAgendaSvo(conexao([], [{ id: 1, fim_previsto: '2099-01-01T14:00:00Z' }]), dados(30))
+    ).resolves.toEqual([]);
+  });
+
+  it('exige confirmação para folga menor que 20 minutos após deslocamento físico em curso', async () => {
+    await expect(
+      validarAgendaSvo(conexao([], [{ id: 1, fim_previsto: '2099-01-01T16:20:00Z' }]), dados(30))
+    ).rejects.toMatchObject({ statusCode: 409, codigo: 'CONFIRMACAO_INTERVALO_REDUZIDO' });
   });
 
   it('ignora recursos diferentes', async () => {

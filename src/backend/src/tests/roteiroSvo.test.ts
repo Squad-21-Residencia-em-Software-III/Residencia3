@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { Knex } from 'knex';
 import {
+  contextoAgendaRoteiroSvo,
   filtrarRoteiroParaIntegrante,
   validarAtualizacaoRoteiroSvo,
   validarRoteiroSvo,
@@ -91,5 +93,67 @@ describe('Roteiro compartilhado SVO (SCRUM-283)', () => {
     );
 
     expect(filtrado.etapas.map((e) => e.ordemId)).toEqual([10, 10]);
+  });
+
+  it('impede incluir ordem futura fora do período em execução em deslocamento EM_CURSO', async () => {
+    const agora = Date.now();
+    const fimEmCurso = new Date(agora + 60 * 60_000).toISOString();
+
+    const criarTrx = (fimPrevisto: string | null) => {
+      const trx = ((tabela: string) => {
+        if (tabela === 'deslocamentos_svo') {
+          const q = {
+            where: () => q,
+            forUpdate: () => q,
+            forShare: () => q,
+            first: async () => ({
+              id: 7,
+              veiculo_id: 2,
+              motorista_id: 3,
+              status: 'EM_CURSO',
+              versao_roteiro_saida: 1,
+            }),
+          };
+          return q;
+        }
+        if (tabela === 'deslocamentos_svo_ordens as v') {
+          const q = {
+            join: () => q,
+            where: () => q,
+            modify: () => q,
+            first: async () => ({ fim_previsto: fimPrevisto }),
+          };
+          return q;
+        }
+        return {
+          where: () => ({ pluck: async () => [10] }),
+        };
+      }) as unknown as Knex.Transaction;
+      (trx as unknown as { raw: (sql: string) => string }).raw = (sql: string) => sql;
+      return trx;
+    };
+
+    // Ordem que cabe no período em execução é aceita
+    const aceita = await contextoAgendaRoteiroSvo(criarTrx(fimEmCurso), 7, 2, 3, {
+      inicio: new Date(agora + 15 * 60_000),
+      fim: new Date(agora + 45 * 60_000),
+    });
+    expect(aceita).toEqual([10]);
+
+    // Ordem marcada para a semana que vem é rejeitada com 409
+    await expect(
+      contextoAgendaRoteiroSvo(criarTrx(fimEmCurso), 7, 2, 3, {
+        inicio: new Date(agora + 7 * 24 * 60 * 60_000),
+        fim: new Date(agora + 7 * 24 * 60 * 60_000 + 60 * 60_000),
+      })
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // Deslocamento em curso já expirado também recusa novas ordens
+    await expect(
+      contextoAgendaRoteiroSvo(criarTrx(new Date(agora - 10 * 60_000).toISOString()), 7, 2, 3, {
+        inicio: new Date(agora + 15 * 60_000),
+        fim: new Date(agora + 45 * 60_000),
+      })
+    ).rejects.toMatchObject({ statusCode: 409 });
   });
 });

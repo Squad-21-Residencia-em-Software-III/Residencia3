@@ -106,6 +106,23 @@ export async function evidenciaDaFase(
     .first();
 }
 
+/** Identifica se há pendências e qual ordem é referência da finalização física de um deslocamento SVO. */
+export async function ordemReferenciaFinalizacaoSvo(
+  conexao: Knex | Knex.Transaction,
+  deslocamentoId: number,
+): Promise<{ pendente: boolean; ultimaConcluida: Record<string, any> | undefined; referenciaId: number | undefined }> {
+  const ordens = conexao('ordens_svo as o')
+    .join('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
+    .where('v.deslocamento_svo_id', deslocamentoId);
+  const pendente = Boolean(await ordens.clone().whereNotIn('o.status', ['CONCLUIDA', 'CANCELADA']).first('o.id'));
+  if (pendente) return { pendente: true, ultimaConcluida: undefined, referenciaId: undefined };
+  const ultimaConcluida = await ordens.clone().where('o.status', 'CONCLUIDA')
+    .orderBy('o.data_hora_conclusao', 'desc', 'last').orderBy('o.id', 'desc').first('o.*');
+  const cancelada = ultimaConcluida ? undefined : await ordens.clone().where('o.status', 'CANCELADA')
+    .orderBy('o.id').first('o.id');
+  return { pendente: false, ultimaConcluida, referenciaId: ultimaConcluida?.id ?? cancelada?.id };
+}
+
 /** Consultar após bloquear o deslocamento e antes de gravar qualquer etapa ou evidência. */
 export async function validarProgressaoOdometroSvo(
   trx: Knex.Transaction,

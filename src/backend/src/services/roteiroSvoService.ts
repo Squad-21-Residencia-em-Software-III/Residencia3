@@ -146,9 +146,19 @@ async function auditar(trx: Knex.Transaction, autorId: number, acao: string) {
   await auditoriaModel.registrar({ usuario_id: autorId, modulo: MODULOS_AUDITORIA.VIAGENS, acao }, trx);
 }
 
-async function estimativa(roteiro: RoteiroSvoInput) {
+export interface EstimativaRoteiroSvo {
+  metodo_calculo_distancia: string;
+  distancia_estimada_metros: number | null;
+  geometria_roteiro: string | null;
+}
+
+export async function estimarRoteiroSvo(roteiro: RoteiroSvoInput): Promise<EstimativaRoteiroSvo> {
   const pontos = [roteiro.origem, ...roteiro.etapas, roteiro.destinoFinal].map((p) => p.coordenadas ?? null);
-  const indisponivel = { metodo_calculo_distancia: 'INDISPONIVEL', distancia_estimada_metros: null, geometria_roteiro: null };
+  const indisponivel: EstimativaRoteiroSvo = {
+    metodo_calculo_distancia: 'INDISPONIVEL',
+    distancia_estimada_metros: null,
+    geometria_roteiro: null,
+  };
   if (pontos.some((coordenadas) => !coordenadas)) return indisponivel;
   try {
     const rota = await mapas.rota({ operacao: 'SVO', pontos, retornarOrigem: roteiro.retornarOrigem ?? false }, {
@@ -204,6 +214,7 @@ async function validarRecursos(trx: Knex.Transaction, deslocamento: Deslocamento
 async function publicar(
   trx: Knex.Transaction, deslocamento: DeslocamentoRoteiro,
   entrada: AtualizacaoRoteiroSvoInput, autorId: number,
+  estimativaCalculada?: EstimativaRoteiroSvo,
 ) {
   if (!['PLANEJADO', 'EM_CURSO'].includes(deslocamento.status)) {
     throw new AppError('O deslocamento já foi encerrado', 409);
@@ -233,7 +244,7 @@ async function publicar(
     destino_final_lat: roteiro.destinoFinal.coordenadas?.latitude ?? null,
     destino_final_lng: roteiro.destinoFinal.coordenadas?.longitude ?? null,
     retornar_origem: roteiro.retornarOrigem ?? false,
-    ...await estimativa(roteiro),
+    ...(estimativaCalculada ?? await estimarRoteiroSvo(roteiro)),
   };
   const filtro = { deslocamento_id: deslocamento.id };
   if (anterior) await trx(ROTEIROS).where(filtro).update(dados);
@@ -287,11 +298,28 @@ function origemAlterada(anterior: { origem_endereco: string; origem_lat: number 
 
 export async function contextoAgendaRoteiroSvo(
   trx: Knex.Transaction, id: number, veiculoId: number, motoristaId: number,
+  periodo?: { inicio: Date; fim: Date }, ordemAtualId?: number,
 ): Promise<number[]> {
   const deslocamento = await carregarDeslocamento(trx, id, true);
   if (deslocamento.veiculo_id !== veiculoId || deslocamento.motorista_id !== motoristaId
     || !['PLANEJADO', 'EM_CURSO'].includes(deslocamento.status)) {
     throw new AppError('O deslocamento selecionado não usa os recursos informados ou foi encerrado', 409);
+  }
+  if (deslocamento.status === 'EM_CURSO' && periodo) {
+    const resumo = await trx(VINCULOS + ' as v')
+      .join('ordens_svo as o', 'o.id', 'v.ordem_svo_id')
+      .where('v.deslocamento_svo_id', id)
+      .modify((q) => { if (ordemAtualId !== undefined) q.whereNot('o.id', ordemAtualId); })
+      .first(trx.raw(
+        "COALESCE(MAX(o.fim_previsto) FILTER (WHERE o.status <> 'CANCELADA'), MAX(o.fim_previsto)) AS fim_previsto"
+      ));
+    const fimEmCurso = resumo?.fim_previsto ? new Date(resumo.fim_previsto) : null;
+    if (!fimEmCurso || !Number.isFinite(fimEmCurso.getTime()) || fimEmCurso.getTime() <= Date.now()) {
+      throw new AppError('Não é possível vincular novas ordens a um deslocamento em curso cujo período previsto já expirou', 409);
+    }
+    if (periodo.inicio.getTime() >= fimEmCurso.getTime() || periodo.fim.getTime() > fimEmCurso.getTime()) {
+      throw new AppError('A ordem precisa caber no período em execução do deslocamento SVO', 409);
+    }
   }
   return trx(VINCULOS).where({ deslocamento_svo_id: id }).pluck('ordem_svo_id');
 }
@@ -300,6 +328,7 @@ export async function salvarRoteiroNoAgendamentoSvo(
   trx: Knex.Transaction, ordemId: number, veiculoId: number, motoristaId: number,
   { deslocamentoId, ...entrada }: z.infer<typeof roteiroAgendamentoSvoSchema>,
   autorId: number,
+  estimativaCalculada?: EstimativaRoteiroSvo,
 ) {
   if (deslocamentoId === undefined) {
     if (entrada.versao !== 0) throw new AppError('A primeira versão esperada é 0', 409);
@@ -317,7 +346,7 @@ export async function salvarRoteiroNoAgendamentoSvo(
   if (!vinculo) await trx(VINCULOS).insert({
     deslocamento_svo_id: deslocamentoId, ordem_svo_id: ordemId, vinculado_por: autorId,
   });
-  return publicar(trx, deslocamento, entrada, autorId);
+  return publicar(trx, deslocamento, entrada, autorId, estimativaCalculada);
 }
 
 export async function registrarEtapaRoteiroSvo(
@@ -358,7 +387,10 @@ export const roteiroSvoService = {
       if (autor.perfil === PERFIS.INTEGRANTE_SVO) {
         const designada = trx('ordens_svo_integrantes as i')
           .whereRaw('i.ordem_id = e.ordem_id').where('i.usuario_id', autor.id).whereNull('i.revogado_em');
-        const etapas = await trx<EtapaPersistida>(ETAPAS + ' as e').where('e.deslocamento_id', id)
+        const etapas = await trx<EtapaPersistida>(ETAPAS + ' as e')
+          .join('ordens_svo as o', 'o.id', 'e.ordem_id')
+          .where('e.deslocamento_id', id)
+          .whereIn('o.status', ORDENS_SVO_COM_RESERVA)
           .whereExists(designada)
           .modify((q) => { if (ordemConsultada !== undefined) q.where('e.ordem_id', ordemConsultada); })
           .orderBy('e.sequencia').select<EtapaPersistida[]>('e.*');
@@ -386,9 +418,11 @@ export const roteiroSvoService = {
 
   async salvar(id: number, entrada: AtualizacaoRoteiroSvoInput, autor: AutorRoteiro) {
     exigirGestor(autor);
+    const validada = atualizacaoRoteiroSvoSchema.parse(entrada);
+    const estimativaCalculada = await estimarRoteiroSvo(validada.roteiro);
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
-      return publicar(trx, await carregarDeslocamento(trx, id, true), entrada, autor.id);
+      return publicar(trx, await carregarDeslocamento(trx, id, true), validada, autor.id, estimativaCalculada);
     });
   },
 
@@ -433,6 +467,9 @@ export const roteiroSvoService = {
 
   async decidirCorrecao(id: number, pedidoId: number, dados: z.infer<typeof decisaoCorrecaoSvoSchema>, autor: AutorRoteiro) {
     exigirGestor(autor);
+    const estimativaCalculada = dados.status === 'ATENDIDA'
+      ? await estimarRoteiroSvo(dados.revisao.roteiro)
+      : undefined;
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
       const deslocamento = await carregarDeslocamento(trx, id, true);
@@ -440,7 +477,9 @@ export const roteiroSvoService = {
       const pedido = await consulta.clone().forUpdate().first('status');
       if (!pedido) throw new AppError('Pedido de correção não encontrado', 404);
       if (pedido.status !== 'PENDENTE') throw new AppError('Pedido já decidido', 409);
-      const publicada = dados.status === 'ATENDIDA' ? await publicar(trx, deslocamento, dados.revisao, autor.id) : null;
+      const publicada = dados.status === 'ATENDIDA'
+        ? await publicar(trx, deslocamento, dados.revisao, autor.id, estimativaCalculada)
+        : null;
       const [decidido] = await consulta.update({
         status: dados.status, decidido_por: autor.id, decidido_em: trx.fn.now(),
         versao_atendida: publicada?.versao ?? null,
