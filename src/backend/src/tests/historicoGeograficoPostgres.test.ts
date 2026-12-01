@@ -1084,7 +1084,7 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         destino_lng: -37.06,
         distancia_estimada_metros: 4000,
         metodo_calculo_distancia: 'OSRM',
-        geometria_roteiro: 'abc',
+        geometria_roteiro: '?ABC?DEF',
         snapshot_paradas: '[]',
       });
     });
@@ -1104,11 +1104,6 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       estado: 'REALIZADA',
       decidido_em: t(45),
       decidido_por: motFrota1.usuarioId,
-    });
-    await schema('viagens_frota').where({ id: viagemPag.id }).update({
-      status: 'CONCLUIDA',
-      data_hora_efetiva_chegada: t(600),
-      km_final: 4020,
     });
 
     await schema('checkpoints_gps').insert([
@@ -1138,6 +1133,11 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         capturado_em: t(45),
       },
     ]);
+    await schema('viagens_frota').where({ id: viagemPag.id }).update({
+      status: 'CONCLUIDA',
+      data_hora_efetiva_chegada: t(600),
+      km_final: 4020,
+    });
 
     const [lotePag] = await schema('lotes_percurso_gps')
       .insert({
