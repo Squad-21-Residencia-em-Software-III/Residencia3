@@ -1,12 +1,16 @@
 import type { Request, Response } from 'express';
 import { usuarioAutenticado } from '../middlewares/autenticar';
 import { multaService } from '../services/multaService';
+<<<<<<< HEAD
 import {
   criarMultaSchema,
   atualizarMultaSchema,
   consultaCandidatosSchema,
   decidirVinculoSchema,
 } from '../validators/multaSchemas';
+=======
+import { INTEIRO_MAXIMO_MULTA, criarMultaSchema, atualizarMultaSchema } from '../validators/multaSchemas';
+>>>>>>> origin/develop
 import { AppError } from '../errors/AppError';
 import { INTEIRO_MAXIMO_MULTA } from '../validators/multaSchemas';
 
@@ -16,10 +20,13 @@ export const multaController = {
   },
 
   async criar(req: Request, res: Response): Promise<void> {
-    const dados = criarMultaSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
 
+<<<<<<< HEAD
     const multa = await multaService.criar(dados, autor.id, autor.perfil);
+=======
+    const multa = await multaService.criar(criarMultaSchema.parse(req.body), autor.id, autor.perfil);
+>>>>>>> origin/develop
 
     res.status(201).location(`/api/multas/${multa.id}`).json(multa);
   },
@@ -60,10 +67,13 @@ export const multaController = {
       throw new AppError('ID da multa inválido', 400);
     }
 
-    const dados = atualizarMultaSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
 
+<<<<<<< HEAD
     const multa = await multaService.atualizar(id, dados, autor.id, autor.perfil);
+=======
+    const multa = await multaService.atualizar(id, atualizarMultaSchema.parse(req.body), autor.id, autor.perfil);
+>>>>>>> origin/develop
     res.json(multa);
   },
 

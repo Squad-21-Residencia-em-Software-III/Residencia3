@@ -314,6 +314,11 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               <div className="sm:col-span-2">
                 <Campo rotulo="Local da ocorrência">{detalhe.local_ocorrencia}</Campo>
               </div>
+              {detalhe.destino && (
+                <div className="sm:col-span-2">
+                  <Campo rotulo="Destino">{detalhe.destino}</Campo>
+                </div>
+              )}
               {detalhe.observacoes && (
                 <div className="sm:col-span-2">
                   <Campo rotulo="Observações">{detalhe.observacoes}</Campo>

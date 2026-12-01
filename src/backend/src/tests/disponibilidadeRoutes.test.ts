@@ -56,6 +56,8 @@ describe('GET /api/solicitacoes-viagem/:id/disponibilidade', () => {
           status: 'DISPONIVEL',
         },
       ],
+      ultimo_dia: '2026-11-10',
+      motoristas_impedidos: [],
     });
   });
 

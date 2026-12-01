@@ -41,6 +41,7 @@ export type ExibicaoMapa = 'expansivel' | 'aberto';
 export interface SeletorLocalMapaProps {
   id?: string;
   /** Identifica o registro quando o mesmo seletor é reutilizado pelo formulário. */
+  maxLength?: number;
   chaveRegistro?: string | number;
   label?: string;
   placeholder?: string;
@@ -135,6 +136,7 @@ function mensagemErroGps(codigo: number): string {
 
 export function SeletorLocalMapa({
   id,
+  maxLength,
   chaveRegistro,
   label = 'Endereço / Localização',
   placeholder,
@@ -661,6 +663,7 @@ export function SeletorLocalMapa({
             aria-invalid={erro ? true : undefined}
             aria-required={obrigatorio || undefined}
             value={valor}
+            maxLength={maxLength}
             onChange={(evento) => handleTextoChange(evento.target.value)}
             onKeyDown={handleKeyDown}
             onBlur={() => {

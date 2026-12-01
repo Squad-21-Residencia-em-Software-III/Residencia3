@@ -1,10 +1,14 @@
 import { Router } from 'express';
+import { cancelamentoExternoSvoController } from '../controllers/cancelamentoExternoSvoController';
 import {
   acompanhamentoExternoSvoController,
   aplicarCabecalhosSemCachePublicoMiddleware,
 } from '../controllers/acompanhamentoExternoSvoController';
 import { exigirRecursoAtivo } from '../middlewares/exigirRecursoAtivo';
 import { criarLimitador } from '../middlewares/limitarTentativasLogin';
+import {
+  correcaoExternaSvoController,
+} from '../controllers/correcaoExternaSvoController';
 
 const QUINZE_MINUTOS_MS = 15 * 60 * 1000;
 
@@ -19,6 +23,14 @@ export const limitarTentativasAcompanhamentoExterno = criarLimitador({
 });
 
 export const acompanhamentoExternoSvoRoutes = Router();
+
+acompanhamentoExternoSvoRoutes.post(
+  '/pedido-cancelamento',
+  aplicarCabecalhosSemCachePublicoMiddleware,
+  exigirRecursoAtivo('acompanhamentoExterno'),
+  limitarTentativasAcompanhamentoExterno,
+  cancelamentoExternoSvoController.pedir,
+);
 
 // Middlewares aplicados por endpoint (sem .use global) para manter independencia entre flags
 // de portal de cadastro (portalSvo) e consulta publica (acompanhamentoExterno) no prefixo /externas.
@@ -48,4 +60,13 @@ acompanhamentoExternoSvoRoutes.post(
   exigirRecursoAtivo('portalSvo'),
   limitarTentativasAcompanhamentoExterno,
   acompanhamentoExternoSvoController.recuperarComprovanteTentativa
+);
+
+// 4. Correção pública de contato e localização.
+acompanhamentoExternoSvoRoutes.post(
+  '/correcao',
+  aplicarCabecalhosSemCachePublicoMiddleware,
+  exigirRecursoAtivo('acompanhamentoExterno'),
+  limitarTentativasAcompanhamentoExterno,
+  correcaoExternaSvoController.corrigir,
 );

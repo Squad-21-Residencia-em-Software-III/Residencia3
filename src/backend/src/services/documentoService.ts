@@ -1,3 +1,4 @@
+import { hojeCivil } from '../constants/cnh';
 import {
   DIAS_ALERTA_VENCIMENTO,
   documentoModel,
@@ -28,8 +29,9 @@ function definirStatus(dias: number | null): StatusVencimento {
 }
 
 export const documentoService = {
-  async listarVencimentos(): Promise<DocumentoComAlerta[]> {
-    const documentos = await documentoModel.listarVencimentos();
+  async listarVencimentos(agora: Date = new Date()): Promise<DocumentoComAlerta[]> {
+    // Dia civil em Brasília, o mesmo da lista de motoristas e das operações
+    const documentos = await documentoModel.listarVencimentos(hojeCivil(agora));
 
     return documentos.map((documento) => ({
       ...documento,

@@ -1,16 +1,22 @@
-import { useEffect, useState } from 'react';
+import { EditorRoteiroSvo } from '../../components/roteiro/EditorRoteiroSvo';
+import { useRoteiroSvoPorOrdem } from '../../hooks/useRoteiroSvoPorOrdem';
+import { roteiroSvoApi, type RoteiroSvoVigente } from '../../services/api/roteiroSvoApi';
+import { pontosVisuaisRoteiroSvo, roteiroSvoInicial, serializarRoteiroSvo, validarRoteiroSvo, type LocalSvo, type RoteiroSvo } from '../../utils/roteiroSvo';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { AlertTriangle } from 'lucide-react';
-import { Alert, Button, Checkbox, IdBadge, Input, Modal, ModalFooter, Select } from '../../components/ui';
+import { Alert, Button, Checkbox, IdBadge, Input, Modal, ModalFooter, Select, Textarea } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { equipesSvoApi, type IntegranteSvo } from '../../services/api/equipesSvoApi';
+import { motoristasApi } from '../../services/api/motoristasApi';
 import type { EquipeSvo } from '../../types/equipeSvo';
 import { periodoConsultaEquipes } from '../../utils/periodoEquipesSvo';
 import { SeletorEquipeSvo } from './SeletorEquipeSvo';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista, StatusMotorista } from '../../types/motorista';
+import { AGUARDANDO_CNH_NO_PERIODO, motivoImpedimentoCnh } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, Veiculo } from '../../types/veiculo';
 import {
   CODIGO_CONFIRMAR_INTERVALO,
@@ -30,6 +36,7 @@ interface ModalAgendarColetaSvoProps {
   onAgendada: () => Promise<void> | void;
   onAtualizarRecursos?: () => Promise<void>;
   viagemReprogramar?: Viagem;
+  viagensSvo?: readonly Viagem[];
 }
 
 const CABINE_NAO_CADASTRADA = 'Cadastre a lotação da cabine deste veículo para agendar uma coleta com equipe.';
@@ -78,8 +85,10 @@ export function ModalAgendarColetaSvo({
   onAgendada,
   onAtualizarRecursos,
   viagemReprogramar,
+  viagensSvo = [],
 }: ModalAgendarColetaSvoProps) {
   const comPeriodo = recursoAtivo('agendamentoTemporalSvo');
+  const comRoteiro = comPeriodo && recursoAtivo('mapasSvo') && ordem.ordem_id !== null;
   const veiculosSvo = veiculos.filter((v) => v.tipo_frota === 'SVO' && v.status !== 'MANUTENCAO');
   const motoristasSvo = motoristas.filter(
     (m) => m.tipo_motorista === 'SVO' && !MOTORISTA_BLOQUEADO.includes(m.status),
@@ -88,9 +97,35 @@ export function ModalAgendarColetaSvo({
   const [inicio, setInicio] = useState(() => paraCampoLocal(viagemReprogramar?.inicio_previsto));
   const [fim, setFim] = useState(() => paraCampoLocal(viagemReprogramar?.fim_previsto));
   const [veiculoId, setVeiculoId] = useState(viagemReprogramar ? String(viagemReprogramar.veiculo_id) : veiculosSvo[0] ? String(veiculosSvo[0].id) : '');
-  const [motoristaId, setMotoristaId] = useState(
-    viagemReprogramar ? String(viagemReprogramar.motorista_id) : motoristasSvo[0] ? String(motoristasSvo[0].id) : '',
+  const [motoristaEscolhido, setMotoristaEscolhido] = useState(
+    viagemReprogramar ? String(viagemReprogramar.motorista_id) : null,
   );
+  const [cnhNoPeriodo, setCnhNoPeriodo] = useState<{
+    chave: string; impedimentos: Map<number, string | null>;
+  } | null>(null);
+  const [erroCnhNoPeriodo, setErroCnhNoPeriodo] = useState<{ chave: string; mensagem: string } | null>(null);
+  const [revisaoCnhNoPeriodo, setRevisaoCnhNoPeriodo] = useState(0);
+  const periodoValido = inicio && fim && new Date(inicio) < new Date(fim);
+  const chaveConsultaCnh = JSON.stringify([comPeriodo, inicio, fim, revisaoCnhNoPeriodo,
+    motoristasSvo.map((m) => [m.id, m.status, m.validade_cnh])]);
+  const impedimentosCnh = cnhNoPeriodo?.chave === chaveConsultaCnh ? cnhNoPeriodo.impedimentos : null;
+  const erroConsultaCnh = erroCnhNoPeriodo?.chave === chaveConsultaCnh ? erroCnhNoPeriodo.mensagem : null;
+  const consultandoCnh = Boolean(comPeriodo && periodoValido && !impedimentosCnh && !erroConsultaCnh);
+  const impedimentoMotorista = (m: Motorista) => {
+    if (!comPeriodo) return motivoImpedimentoCnh(m);
+    if (!periodoValido) return 'Informe um período válido.';
+    if (erroConsultaCnh) return 'Consulta de elegibilidade indisponível.';
+    if (!impedimentosCnh) return AGUARDANDO_CNH_NO_PERIODO;
+    const motivo = impedimentosCnh.get(m.id);
+    return motivo === undefined ? 'Motorista indisponível para o período.' : motivo;
+  };
+  const motoristaSelecionado = motoristaEscolhido === null
+    ? motoristasSvo.find((m) => !impedimentoMotorista(m))
+    : motoristasSvo.find((m) => String(m.id) === motoristaEscolhido);
+  const impedimentoSelecionado = motoristaSelecionado && impedimentoMotorista(motoristaSelecionado);
+  const motoristaId = motoristaSelecionado && !impedimentoSelecionado ? String(motoristaSelecionado.id) : '';
+  const motoristaAnterior = motoristasSvo.find((m) => m.id === viagemReprogramar?.motorista_id);
+  const impedimentoAnterior = motoristaAnterior ? impedimentoMotorista(motoristaAnterior) : 'Motorista indisponível.';
   const [equipes, setEquipes] = useState<EquipeSvo[]>([]);
   const [revisaoEquipes, setRevisaoEquipes] = useState(0);
   const [equipeId, setEquipeId] = useState(viagemReprogramar?.equipe_id ? String(viagemReprogramar.equipe_id) : '');
@@ -112,8 +147,44 @@ export function ModalAgendarColetaSvo({
   const [salvando, setSalvando] = useState(false);
   // Pedido de segunda confirmação devolvido pelo servidor (intervalo menor que 20 min)
   const [conflitos, setConflitos] = useState<ConflitoIntervaloSvo[] | null>(null);
+  const envioEmCurso = useRef(false);
+  const [sede, setSede] = useState<LocalSvo | null>(null);
+  const [sedeCarregada, setSedeCarregada] = useState(false);
+  const [erroSede, setErroSede] = useState<string | null>(null);
+  const [referencia, setReferencia] = useState('');
+  const fonte = useRoteiroSvoPorOrdem(comRoteiro ? viagemReprogramar?.id ?? (Number(referencia) || undefined) : undefined);
+  const [edicao, setEdicao] = useState<{ roteiro: RoteiroSvo; base: RoteiroSvoVigente | null } | null>(null);
+  const [edicaoAnterior, setEdicaoAnterior] = useState<RoteiroSvo | null>(null);
+  const [justificativa, setJustificativa] = useState('');
+  const [conflitoRoteiro, setConflitoRoteiro] = useState(false);
+  const opcoesCompartilhadas = viagensSvo.filter((v) =>
+    v.tipo_operacao === 'SVO' && String(v.veiculo_id) === veiculoId && String(v.motorista_id) === motoristaId &&
+    ['AGENDADA', 'EM_ANDAMENTO', 'NO_LOCAL'].includes(v.status),
+  );
+  const problemasRoteiro = edicao ? validarRoteiroSvo(edicao.roteiro) : [];
+
   const [ciente, setCiente] = useState(false);
   const [tokenConfirmacao, setTokenConfirmacao] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!comPeriodo || !periodoValido) return;
+    setCnhNoPeriodo(null);
+    setErroCnhNoPeriodo(null);
+    const controle = new AbortController();
+    motoristasApi.consultarCnhNoPeriodo('SVO', paraIso(fim), controle.signal)
+      .then((dados) => {
+        if (controle.signal.aborted) return;
+        const impedimentos = new Map<number, string | null>();
+        for (const m of dados) {
+          if (m.impedimento_cnh_no_periodo !== undefined) impedimentos.set(m.id, m.impedimento_cnh_no_periodo);
+        }
+        setCnhNoPeriodo({ chave: chaveConsultaCnh, impedimentos });
+      })
+      .catch((erro) => {
+        if (!controle.signal.aborted) setErroCnhNoPeriodo({ chave: chaveConsultaCnh, mensagem: mensagemDeErro(erro) });
+      });
+    return () => controle.abort();
+  }, [comPeriodo, periodoValido, fim, chaveConsultaCnh]);
 
   useEffect(() => {
     let ativo = true;
@@ -198,11 +269,64 @@ export function ModalAgendarColetaSvo({
     setErro(null);
   };
 
+  useEffect(() => {
+    if (!comRoteiro) return;
+    const controle = new AbortController();
+    roteiroSvoApi.sede(controle.signal).then((dados) => {
+      if (!controle.signal.aborted) setSede(dados);
+    }).catch((error) => {
+      if (!controle.signal.aborted) setErroSede(mensagemDeErro(error));
+    }).finally(() => { if (!controle.signal.aborted) setSedeCarregada(true); });
+    return () => controle.abort();
+  }, [comRoteiro]);
+
+  function iniciarRoteiro(base: RoteiroSvoVigente | null) {
+    if (ordem.ordem_id === null) return;
+    if (edicao) setEdicaoAnterior(edicao.roteiro);
+    const localSalvo = (endereco: string, latitude?: number | null, longitude?: number | null): LocalSvo => ({
+      endereco,
+      coordenadas: latitude != null && longitude != null ? { latitude, longitude } : null,
+    });
+    const inicial = roteiroSvoInicial([{
+      ordemId: ordem.ordem_id,
+      localOcorrencia: localSalvo(ordem.local_ocorrencia, ordem.local_lat, ordem.local_lng),
+      destino: ordem.destino ? localSalvo(ordem.destino, ordem.destino_lat, ordem.destino_lng) : undefined,
+    }], sede);
+    setEdicao({
+      base,
+      roteiro: base ? {
+        ...base.roteiro,
+        etapas: viagemReprogramar ? base.roteiro.etapas : [...base.roteiro.etapas, ...inicial.etapas],
+      } : inicial,
+    });
+    setConflitoRoteiro(false);
+    setErro(null);
+    setConflitos(null);
+    setTokenConfirmacao(null);
+    setCiente(false);
+  }
+
   const aguardandoDesignacoes = Boolean(ordemReprogramadaId && !designacoesOriginais);
   const selecionadosSemVinculo = selecionados.filter((id) => !integrantes.some((item) => item.id === id));
 
   function validar(): string | null {
+    if (comRoteiro && viagemReprogramar && (fonte.carregando || fonte.erro)) {
+      return fonte.erro ?? 'Aguarde a consulta do roteiro atual.';
+    }
+    if (comRoteiro && (referencia || fonte.dados) && !edicao) return 'Carregue o roteiro do deslocamento selecionado.';
+    if (edicao && conflitoRoteiro) return 'Compare a versão publicada antes de reenviar o agendamento.';
+    if (edicao && problemasRoteiro.length) return problemasRoteiro[0]!.mensagem;
+    if (edicao && justificativa.trim().length < 3) return 'Informe uma justificativa com pelo menos 3 caracteres.';
+    if (edicao?.base && !viagemReprogramar && !opcoesCompartilhadas.some((v) => String(v.id) === referencia)) {
+      return 'O deslocamento compartilhado usa outro veículo ou motorista. Verifique os recursos selecionados.';
+    }
     if (aguardandoDesignacoes) return erroDesignacoes ?? 'Aguarde o carregamento das designações atuais.';
+    if (comPeriodo) {
+      if (!inicio || !fim) return 'Informe o início e o término previstos da coleta.';
+      if (!periodoValido) return 'O término previsto deve ser depois do início.';
+      if (new Date(inicio) < new Date(Date.now() - 60_000)) return 'O início previsto não pode estar no passado.';
+    }
+    if (impedimentoSelecionado) return impedimentoSelecionado;
     if (!veiculosSvo.some((v) => String(v.id) === veiculoId) || !motoristasSvo.some((m) => String(m.id) === motoristaId)) return 'Selecione o veículo e o motorista da coleta.';
     if (bloqueio) return bloqueio;
     if (equipeId && lotacaoCabine == null) return CABINE_NAO_CADASTRADA;
@@ -213,12 +337,6 @@ export function ModalAgendarColetaSvo({
     if (equipeId && selecionados.some((id) => disponibilidade?.[id] !== true)) return 'Um integrante selecionado está indisponível no período.';
     if (equipeId && selecionados.length < 1) return 'Selecione pelo menos um integrante da equipe.';
     if (equipeId && selecionados.length > maxIntegrantes) return 'A lotação da cabine não comporta os integrantes selecionados.';
-    if (!comPeriodo) return null;
-    if (!inicio || !fim) return 'Informe o início e o término previstos da coleta.';
-    if (new Date(fim) <= new Date(inicio)) return 'O término previsto deve ser depois do início.';
-    if (new Date(inicio) < new Date(Date.now() - 60_000)) {
-      return 'O início previsto não pode estar no passado.';
-    }
     return null;
   }
 
@@ -228,9 +346,15 @@ export function ModalAgendarColetaSvo({
       setErro(problema);
       return;
     }
-    if (salvando) return;
+    if (envioEmCurso.current) return;
     const dados: AgendamentoColetaSvoInput = {
       solicitacao_id: ordem.solicitacao_id,
+      ...(comRoteiro && edicao ? { roteiro_svo: {
+        versao: edicao.base?.versao ?? 0,
+        ...(edicao.base ? { deslocamentoId: edicao.base.deslocamentoId } : {}),
+        justificativa: justificativa.trim(),
+        roteiro: serializarRoteiroSvo(edicao.roteiro),
+      } } : {}),
       veiculo_id: Number(veiculoId),
       motorista_id: Number(motoristaId),
       ...(viagemReprogramar?.capacidade_utilizada
@@ -247,6 +371,7 @@ export function ModalAgendarColetaSvo({
         : {}),
     };
 
+    envioEmCurso.current = true;
     setSalvando(true);
     setErro(null);
     try {
@@ -255,6 +380,7 @@ export function ModalAgendarColetaSvo({
       await onAgendada();
       onClose();
     } catch (error) {
+      envioEmCurso.current = false;
       setSalvando(false);
       if (
         comPeriodo &&
@@ -266,6 +392,10 @@ export function ModalAgendarColetaSvo({
         setTokenConfirmacao(typeof contexto?.token_confirmacao === 'string' ? contexto.token_confirmacao : null);
         setCiente(false);
         return;
+      }
+      if (edicao?.base && error instanceof ApiError && error.status === 409) {
+        fonte.recarregar();
+        setConflitoRoteiro(true);
       }
       // Sobreposição real, recurso ocupado, CNH ou capacidade: só a mensagem, sem forçar
       setConflitos(null);
@@ -283,9 +413,9 @@ export function ModalAgendarColetaSvo({
   };
 
   return (
-    <Modal title={viagemReprogramar ? 'Reagendar coleta SVO' : 'Agendar coleta SVO'} onClose={onClose} bloquearFechamento={salvando} maxWidth="600px">
+    <Modal title={viagemReprogramar ? 'Reagendar coleta SVO' : 'Agendar coleta SVO'} onClose={onClose} gerenciarFoco bloquearFechamento={salvando} maxWidth="600px">
       <form onSubmit={handleSubmit} noValidate>
-        <fieldset disabled={salvando || aguardandoDesignacoes}>
+        <fieldset className="min-w-0" disabled={salvando || aguardandoDesignacoes}>
         {erroDesignacoes && <Alert tone="danger" className="mb-4">{erroDesignacoes}</Alert>}
         {aguardandoDesignacoes && !erroDesignacoes && <p role="status">Carregando participantes da coleta…</p>}
         {erro && (
@@ -308,7 +438,11 @@ export function ModalAgendarColetaSvo({
               label="Início previsto *"
               type="datetime-local"
               value={inicio}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => alterar(setInicio)(e.target.value)}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                setCnhNoPeriodo(null);
+                setErroCnhNoPeriodo(null);
+                alterar(setInicio)(e.target.value);
+              }}
               required
             />
             <Input
@@ -316,7 +450,11 @@ export function ModalAgendarColetaSvo({
               type="datetime-local"
               value={fim}
               min={inicio || undefined}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => alterar(setFim)(e.target.value)}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                setCnhNoPeriodo(null);
+                setErroCnhNoPeriodo(null);
+                alterar(setFim)(e.target.value);
+              }}
               required
             />
           </div>
@@ -349,18 +487,38 @@ export function ModalAgendarColetaSvo({
             label="Motorista SVO *"
             value={motoristaId}
             onChange={(e: ChangeEvent<HTMLSelectElement>) =>
-              alterar(setMotoristaId)(e.target.value)
+              alterar((valor) => setMotoristaEscolhido(valor))(e.target.value)
             }
             required
           >
-            {motoristasSvo.length === 0 && <option value="">Nenhum motorista SVO disponível</option>}
-            {motoristasSvo.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nome} (CNH {m.categoria_cnh})
-              </option>
-            ))}
+            <option value="">{motoristasSvo.length === 0 ? 'Nenhum motorista SVO disponível' : 'Selecione um motorista'}</option>
+            {motoristasSvo.map((m) => {
+              const impedimento = impedimentoMotorista(m);
+              const atual = viagemReprogramar?.motorista_id === m.id;
+              return (
+                <option key={m.id} value={m.id} disabled={Boolean(impedimento)}>
+                  {m.nome} (CNH {m.categoria_cnh}){atual ? ' — designado anteriormente' : ''}{impedimento ? ` — ${impedimento}` : ''}
+                </option>
+              );
+            })}
           </Select>
         </div>
+
+        {viagemReprogramar && impedimentoAnterior && (
+          <Alert tone="warning" className="mb-3.5">
+            Motorista designado anteriormente: {viagemReprogramar.motorista_nome}. {impedimentoAnterior}
+          </Alert>
+        )}
+        {erroConsultaCnh && <Alert tone="warning" className="mb-3.5">Não foi possível consultar a elegibilidade: {erroConsultaCnh}</Alert>}
+        {comPeriodo && periodoValido && (
+          <div className="mb-3.5 flex flex-wrap items-center gap-2">
+            {consultandoCnh && <p role="status">Consultando elegibilidade da CNH…</p>}
+            <Button type="button" variant="outline" disabled={salvando || consultandoCnh}
+              onClick={() => setRevisaoCnhNoPeriodo((v) => v + 1)}>
+              {erroConsultaCnh ? 'Tentar novamente' : 'Atualizar elegibilidade'}
+            </Button>
+          </div>
+        )}
 
         <SeletorEquipeSvo equipes={equipes} carregando={carregandoEquipes} erro={erroEquipes}
           valor={equipeId} onChange={(valor) => {
@@ -435,6 +593,83 @@ export function ModalAgendarColetaSvo({
         )}
 
         </fieldset>
+        {comRoteiro && <section className="my-4 min-w-0 space-y-3" aria-label="Planejamento do roteiro">
+          {erroSede && <Alert tone="info">Sede indisponível. Você pode informar os endereços manualmente.</Alert>}
+          {!edicao && !viagemReprogramar && <>
+            {opcoesCompartilhadas.length > 0 && <Select label="Ordem de um deslocamento existente" value={referencia}
+              disabled={salvando} onChange={(e) => setReferencia(e.target.value)}>
+              <option value="">Novo deslocamento</option>
+              {opcoesCompartilhadas.map((v) => <option key={v.id} value={v.id}>Ordem #{v.id}</option>)}
+            </Select>}
+            {!referencia && <Button type="button" variant="outline" disabled={salvando || !sedeCarregada}
+              onClick={() => iniciarRoteiro(null)}>Planejar novo roteiro</Button>}
+          </>}
+          {(referencia || viagemReprogramar) && !edicao && <>
+            {fonte.carregando && <p role="status">Consultando roteiro…</p>}
+            {fonte.erro && <Alert tone="danger">{fonte.erro}{' '}
+              <Button type="button" variant="outline" onClick={fonte.recarregar}>Tentar novamente</Button>
+            </Alert>}
+            {!fonte.carregando && !fonte.erro && referencia && !fonte.dados && <p>Esta ordem não tem um roteiro publicado.</p>}
+            {fonte.dados && <Button type="button" variant="outline" disabled={salvando || !sedeCarregada}
+              onClick={() => iniciarRoteiro(fonte.dados)}>Carregar roteiro v{fonte.dados.versao}</Button>}
+          </>}
+          {edicao && <>
+            {conflitoRoteiro && <Alert tone="warning">
+              Sua edição está aberta. {fonte.carregando ? 'Consultando a versão publicada…' : fonte.erro ??
+                (fonte.dados ? `Versão publicada: ${fonte.dados.versao}.` : 'O roteiro publicado está indisponível.')}
+              {fonte.dados && <details><summary className="cursor-pointer">Ver versão publicada</summary>
+                <ol className="list-inside list-decimal break-words text-sm">
+                  {pontosVisuaisRoteiroSvo(fonte.dados.roteiro).map((ponto) => <li key={ponto.id ?? ponto.tipo}>
+                    {ponto.rotulo} · {ponto.endereco}
+                    {ponto.coordenadas && ` (${ponto.coordenadas.latitude}, ${ponto.coordenadas.longitude})`}
+                  </li>)}
+                </ol>
+              </details>}
+              {fonte.dados && (fonte.dados.deslocamentoId !== edicao.base?.deslocamentoId ||
+                fonte.dados.versao !== edicao.base?.versao || fonte.dados.status !== edicao.base?.status ||
+                fonte.dados.roteiro.etapas.some((e, i) => e.realizadaEm !== edicao.base?.roteiro.etapas[i]?.realizadaEm)) &&
+                <Button type="button" variant="outline" onClick={() => iniciarRoteiro(fonte.dados)}>
+                  Usar versão publicada como base
+                </Button>}
+              {fonte.dados && fonte.dados.deslocamentoId === edicao.base?.deslocamentoId &&
+                fonte.dados.versao === edicao.base?.versao && fonte.dados.status === edicao.base?.status &&
+                fonte.dados.roteiro.etapas.every((e, i) => e.realizadaEm === edicao.base?.roteiro.etapas[i]?.realizadaEm) &&
+                <Button type="button" variant="outline" onClick={() => setConflitoRoteiro(false)}>Continuar editando</Button>}
+              {fonte.erro && <Button type="button" variant="outline" onClick={fonte.recarregar}>Consultar novamente</Button>}
+            </Alert>}
+            {edicaoAnterior && <details><summary className="cursor-pointer">Consultar a edição anterior</summary>
+              <ol className="list-inside list-decimal break-words text-sm">
+                {pontosVisuaisRoteiroSvo(edicaoAnterior).map((ponto) => <li key={ponto.id ?? ponto.tipo}>
+                  {ponto.rotulo} · {ponto.endereco}
+                  {ponto.coordenadas && ` (${ponto.coordenadas.latitude}, ${ponto.coordenadas.longitude})`}
+                </li>)}
+              </ol>
+            </details>}
+            <EditorRoteiroSvo chaveRegistro={`agendamento-${ordem.ordem_id}-${edicao.base?.deslocamentoId ?? 0}-${edicao.base?.versao ?? 0}`}
+              roteiro={edicao.roteiro} desabilitado={salvando}
+              origemBloqueada={edicao.base?.status === 'EM_CURSO'}
+              etapasRealizadas={new Set(edicao.base?.roteiro.etapas.filter((e) => e.realizadaEm).map((e) => e.id))}
+              problemas={problemasRoteiro}
+              onChange={(roteiro) => {
+                setEdicao({ ...edicao, roteiro });
+                setConflitos(null);
+                setTokenConfirmacao(null);
+                setCiente(false);
+              }} />
+            <Textarea label="Justificativa do roteiro" maxLength={500} value={justificativa} disabled={salvando}
+              onChange={(e) => setJustificativa(e.target.value)} />
+            {!viagemReprogramar && <Button type="button" variant="outline" disabled={salvando} onClick={() => {
+              setEdicao(null);
+              setEdicaoAnterior(null);
+              setReferencia('');
+              setConflitoRoteiro(false);
+              setConflitos(null);
+              setTokenConfirmacao(null);
+              setCiente(false);
+            }}>Remover roteiro deste agendamento</Button>}
+          </>}
+        </section>}
+
         <ModalFooter>
           <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
             Cancelar
@@ -443,12 +678,13 @@ export function ModalAgendarColetaSvo({
             <Button
               type="button"
               onClick={() => void enviar(true)}
-              disabled={!ciente || !tokenConfirmacao || salvando || aguardandoDesignacoes}
+              disabled={!ciente || !tokenConfirmacao || salvando || aguardandoDesignacoes || !motoristaId}
             >
               {salvando ? 'Agendando...' : 'Confirmar agendamento'}
             </Button>
           ) : (
-            <Button type="submit" disabled={salvando || aguardandoDesignacoes || Boolean(bloqueio) || veiculosSvo.length === 0 || motoristasSvo.length === 0}>
+            <Button type="submit" disabled={salvando || aguardandoDesignacoes || Boolean(bloqueio) || veiculosSvo.length === 0 ||
+              motoristasSvo.length === 0 || ((!comPeriodo || Boolean(periodoValido)) && !motoristaId)}>
               {salvando ? 'Agendando...' : viagemReprogramar ? 'Reagendar coleta' : 'Agendar coleta'}
             </Button>
           )}

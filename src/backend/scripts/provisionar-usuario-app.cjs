@@ -1,7 +1,12 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
 const knex = require('knex');
-const { aplicarPrivilegiosSolicitacoesExternasSvo, DADOS } = require('../database/privilegiosSolicitacoesExternasSvo.cjs');
+const {
+  aplicarPrivilegiosSolicitacoesExternasSvo,
+  aplicarPrivilegiosAlteracoesExternasSvo,
+  DADOS,
+  ALTERACOES,
+} = require('../database/privilegiosSolicitacoesExternasSvo.cjs');const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
 const knexConfig = require('../knexfile');
 
 /**
@@ -403,6 +408,33 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.reprogramacoes_viagem_frota') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.reprogramacoes_viagem_frota FROM %I', '${appUser}');
           END IF;
+          IF to_regclass('public.deslocamentos_svo_roteiro_versoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.deslocamentos_svo_roteiro_versoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.deslocamentos_svo_solicitacoes_correcao') IS NOT NULL THEN
+            EXECUTE format('REVOKE DELETE, TRUNCATE ON TABLE public.deslocamentos_svo_solicitacoes_correcao FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.solicitacoes_viagem_roteiro_versoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.solicitacoes_viagem_roteiro_versoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.solicitacoes_viagem_roteiro_paradas') IS NOT NULL THEN
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.solicitacoes_viagem_roteiro_paradas FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.viagens_frota_roteiro_usos') IS NOT NULL THEN
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.viagens_frota_roteiro_usos FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.checkpoints_gps') IS NOT NULL THEN
+            EXECUTE format('REVOKE DELETE ON TABLE public.checkpoints_gps FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.excecoes_gps_autorizacoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE DELETE ON TABLE public.excecoes_gps_autorizacoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.pontos_percurso_gps') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.pontos_percurso_gps FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.auditorias_localizacao_unidade') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.auditorias_localizacao_unidade FROM PUBLIC, %I', '${appUser}');
+          END IF;
         END $$;`
       );
 
@@ -435,6 +467,17 @@ async function provisionarUsuarioAplicacao() {
           .where({ name: '20261128100000_scrum_266_acompanhamento_e_recuperacao_svo.js' })
           .first('id');
         await aplicarPrivilegiosSolicitacoesExternasSvo(trx, 'public', appUser, corrigida, Boolean(acompanhamento));
+      }
+
+      await aplicarPrivilegiosGps(trx, appUser);
+
+      // SCRUM-268 — Proteção do histórico de alterações externas SVO
+      if (await trx.schema.withSchema('public').hasTable(ALTERACOES)) {
+        await aplicarPrivilegiosAlteracoesExternasSvo(
+          trx,
+          'public',
+        appUser,
+        );
       }
 
       // Validacao obrigatoria dos atributos efetivos e privilegios antes de confirmar a transacao

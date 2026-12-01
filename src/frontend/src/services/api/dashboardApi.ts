@@ -13,6 +13,12 @@ export interface DashboardData {
     total: number;
     veiculos_em_manutencao: number;
     motoristas_cnh_vencida: number;
+    motoristas_cnh_impedida?: number;
+    // SCRUM-309: informativos, fora do total
+    motoristas_cnh_a_vencer?: number;
+    motoristas_cnh_incompleta?: number;
+    dias_aviso_cnh?: number;
+    referencia_cnh?: string;
   };
 }
 

@@ -149,6 +149,7 @@ export const viagemModel = {
       .where('s.status', 'CONFIRMADA');
     const [dados, contagem] = await Promise.all([
       base().select('o.id as ordem_id', 'o.solicitacao_id', 's.local_ocorrencia',
+        's.local_lat', 's.local_lng', 's.destino', 's.destino_lat', 's.destino_lng',
         's.material_sensivel', 's.confirmado_em', 'o.status',
         'o.veiculo_id', 'o.motorista_id', 'o.equipe_id')
         .orderBy('s.confirmado_em', 'asc', 'last').orderBy('o.id', 'asc')

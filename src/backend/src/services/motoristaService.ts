@@ -2,7 +2,8 @@ import { createHmac } from 'node:crypto';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
-import { cnhVencida, normalizarCnh } from '../constants/cnh';
+import { cnhVencida, hojeCivil, normalizarCnh, validarEstruturaCnh } from '../constants/cnh';
+import { dataCivilDoBanco, indicarCnh, mensagemCnhVencidaNoPeriodo, type IndicacaoCnh } from '../constants/situacaoCnh';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
@@ -26,11 +27,28 @@ export interface AutorMotorista {
 
 export interface MotoristaGravado extends Omit<MotoristaComNome, 'numero_cnh'> {
   cnh_vencida: boolean;
+  situacao_cnh: IndicacaoCnh;
 }
 
 export interface MotoristaDetalhe extends MotoristaComNome {
   cnh_vencida: boolean;
   versao_cnh: string;
+  situacao_cnh: IndicacaoCnh;
+}
+
+/** Item da lista com a indicação cadastral calculada no backend (SCRUM-309). */
+export interface MotoristaResumoComSituacao extends MotoristaResumo {
+  situacao_cnh: IndicacaoCnh;
+  impedimento_cnh_no_periodo?: string | null;
+}
+
+/** Indicação para quem tem o número integral em mãos (detalhe e gravação). */
+function indicarComNumero(m: MotoristaComNome): IndicacaoCnh {
+  return indicarCnh({
+    numero_estrutural: validarEstruturaCnh(normalizarCnh(m.numero_cnh ?? '')) === null,
+    categoria_cnh: m.categoria_cnh,
+    validade_cnh: m.validade_cnh,
+  });
 }
 
 const cnhDuplicada = () => new AppError('Já existe um motorista cadastrado com esta CNH', 409, 'CNH_DUPLICADA');
@@ -81,12 +99,26 @@ function versaoCnh(motorista: MotoristaComNome): string {
 
 function respostaGravacao(motorista: MotoristaComNome): MotoristaGravado {
   const { numero_cnh: _numero, ...dados } = motorista;
-  return { ...dados, cnh_vencida: cnhVencida(dados.validade_cnh) };
+  return { ...dados, cnh_vencida: cnhVencida(dados.validade_cnh), situacao_cnh: indicarComNumero(motorista) };
 }
 
 export const motoristaService = {
-  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumo[]> {
-    return motoristaModel.listar(filtros);
+  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumoComSituacao[]> {
+    const hoje = hojeCivil();
+    const ultimoDia = filtros.fim_previsto && hojeCivil(new Date(filtros.fim_previsto));
+    const linhas = ultimoDia ? await motoristaModel.listar(filtros, ultimoDia) : await motoristaModel.listar(filtros);
+    return linhas.map(({ numero_estrutural, cnh_cobre_periodo, ...motorista }) => ({
+      ...motorista,
+      ...(ultimoDia && {
+        impedimento_cnh_no_periodo: cnh_cobre_periodo === true
+          ? null : mensagemCnhVencidaNoPeriodo(dataCivilDoBanco(motorista.validade_cnh), ultimoDia),
+      }),
+      situacao_cnh: indicarCnh({
+        numero_estrutural: Boolean(numero_estrutural),
+        categoria_cnh: motorista.categoria_cnh,
+        validade_cnh: motorista.validade_cnh,
+      }, hoje),
+    }));
   },
 
   async buscarPorUsuarioId(usuarioId: number): Promise<MotoristaIdentificacao | undefined> {
@@ -105,7 +137,12 @@ export const motoristaService = {
       const tipos = await conferirAutor(autor, trx);
       const motorista = await motoristaModel.buscarDetalhe(id, tipos, trx);
       if (!motorista) throw motoristaNaoEncontrado();
-      return { ...motorista, cnh_vencida: cnhVencida(motorista.validade_cnh), versao_cnh: versaoCnh(motorista) };
+      return {
+        ...motorista,
+        cnh_vencida: cnhVencida(motorista.validade_cnh),
+        versao_cnh: versaoCnh(motorista),
+        situacao_cnh: indicarComNumero(motorista),
+      };
     });
   },
 

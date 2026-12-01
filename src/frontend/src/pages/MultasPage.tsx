@@ -109,6 +109,8 @@ export default function MultasPage() {
         const mot = m.motorista_id ? mapaMotoristas.get(m.motorista_id) : undefined;
         return {
           ...m,
+          placa_veiculo: m.placa_veiculo ?? null,
+          placa_veiculo_origem: m.placa_veiculo_origem ?? null,
           veiculo_placa: v?.placa,
           veiculo_modelo: v?.modelo,
           veiculo_tipo_frota: v?.tipo_frota,
@@ -131,6 +133,17 @@ export default function MultasPage() {
     carregarDados();
   }, [carregarDados]);
 
+  // SCRUM-309: o status vem do backend, calculado no dia civil de Brasília
+  const alertaDocumentos = useMemo(() => {
+    const cnh = documentosAlerta.filter((d) => d.tipo_documento === 'CNH');
+    return {
+      vencidos: documentosAlerta.filter((d) => d.status_vencimento === 'VENCIDO').length,
+      proximos: documentosAlerta.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
+      cnhVencidas: cnh.filter((d) => d.status_vencimento === 'VENCIDO').length,
+      cnhProximas: cnh.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
+    };
+  }, [documentosAlerta]);
+
   const kpis = useMemo(() => {
     const pendentes = multas.filter((m) => m.status_pagamento === 'PENDENTE');
     return {
@@ -151,6 +164,7 @@ export default function MultasPage() {
       if (ate && dia > ate) return false;
       if (!termo) return true;
       return (
+        m.placa_veiculo?.toLowerCase().includes(termo) ||
         m.veiculo_placa?.toLowerCase().includes(termo) ||
         m.motorista_nome?.toLowerCase().includes(termo) ||
         m.descricao?.toLowerCase().includes(termo) ||
@@ -248,9 +262,10 @@ export default function MultasPage() {
         </Alert>
       )}
       {alertasVencimento > 0 && (
-        <Alert tone="warning">
-          <strong>Atenção operacional (RN15):</strong> Existem {alertasVencimento}{' '}
-          documento(s) com vencimento próximo (menos de 30 dias) ou vencidos na frota.
+        <Alert tone={alertaDocumentos.vencidos > 0 ? 'danger' : 'warning'}>
+          <strong>Atenção operacional (RN15):</strong>{' '}
+          {alertaDocumentos.vencidos} documento(s) vencido(s) e {alertaDocumentos.proximos} com vencimento próximo. Entre eles, {alertaDocumentos.cnhVencidas} CNH vencida(s), que impedem escalar o motorista, e{' '}
+          {alertaDocumentos.cnhProximas} CNH a vencer.
         </Alert>
       )}
 
@@ -387,8 +402,22 @@ export default function MultasPage() {
                   </td>
                   <td>
                     <div>
-                      <span className="font-semibold text-slate-900">{m.veiculo_placa ?? 'N/D'}</span>
-                      <div className="text-[0.6875rem] text-slate-500">{m.veiculo_modelo ?? ''}</div>
+                      <span className="font-semibold text-slate-900">
+                        {m.placa_veiculo ?? 'Sem placa histórica'}
+                      </span>
+                      {m.placa_veiculo && m.placa_veiculo_origem === 'BACKFILL_LEGADO' && (
+                        <div className="text-[0.6875rem] text-amber-700">
+                          Placa do cadastro na migração (legado)
+                        </div>
+                      )}
+                      {m.veiculo_placa && m.veiculo_placa !== m.placa_veiculo && (
+                        <div className="text-[0.6875rem] text-slate-500">
+                          Cadastro atual: {m.veiculo_placa}
+                        </div>
+                      )}
+                      {m.veiculo_modelo && (
+                        <div className="text-[0.6875rem] text-slate-500">{m.veiculo_modelo}</div>
+                      )}
                     </div>
                   </td>
                   <td>
