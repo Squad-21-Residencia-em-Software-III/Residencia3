@@ -157,7 +157,6 @@ export function AuthProvider({
     })
       .then((sessao) => {
         if (!atual() || !sessao || logoutPendente()) return;
-        marcarSessaoConhecida(true);
         setFalhaVerificacaoSessao(null);
         tokenStorage.set(sessao.token);
         setUsuario(sessao.usuario);
