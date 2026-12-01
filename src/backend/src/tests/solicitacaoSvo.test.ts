@@ -73,12 +73,28 @@ beforeEach(() => {
   vi.mocked(model.listar).mockResolvedValue({ dados: [solicitacao], total: 1 });
 });
 
+describe('Localizações da solicitação SVO', () => {
+  it.each([
+    { local_lat: 0 },
+    { local_lat: null, local_lng: 0 },
+    { local_lat: 91, local_lng: 0 },
+    { destino: 'Hospital', destino_lat: 0, destino_lng: 181 },
+    { destino_lat: 0, destino_lng: 0 },
+    { destino: 'A'.repeat(256) },
+  ])('recusa localizações inválidas sem persistir %o', async (geografia) => {
+    const resposta = await request(app).post('/api/solicitacoes-svo').set('Authorization', token)
+      .send({ dados_solicitante: 'Hospital', local_ocorrencia: 'Rua da ocorrência', ...geografia });
+    expect(resposta.status).toBe(400);
+    expect(model.cadastrar).not.toHaveBeenCalled();
+  });
+});
+
 // Listagem e paginação são cobertas em solicitacaoSvoRoutes.test.ts (BL26)
 describe('BL27 — análise SVO', () => {
   it('expõe os dados da ocorrência e a ordem atual para análise', async () => {
     const resposta = await request(app).get('/api/solicitacoes-svo/7').set('Authorization', token);
     expect(resposta.status).toBe(200);
-    expect(resposta.body).toEqual({ ...solicitacao, ordem: null });
+    expect(resposta.body).toEqual({ ...solicitacao, ordem: null, analise_iniciada_em: null });
     vi.mocked(model.buscarPorId).mockResolvedValue(confirmada);
     vi.mocked(model.buscarOrdemAtiva).mockResolvedValue(ordem);
     const confirmadaResposta = await request(app).get('/api/solicitacoes-svo/7').set('Authorization', token);

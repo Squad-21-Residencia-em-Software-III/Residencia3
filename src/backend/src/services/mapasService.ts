@@ -42,7 +42,6 @@ interface ConfiguracaoMapa {
   http?: typeof fetch;
   agora?: () => number;
   registrar?: RegistrarMetricaMapa;
-  // SCRUM-274 fará a leitura das coordenadas verificadas no banco, no escopo permitido.
   consultarUnidade?: (unidade: UnidadeMapa, sinal: AbortSignal) => Promise<EnderecoMapa | null>;
 }
 
@@ -83,17 +82,15 @@ function distanciaAproximada(pontos: CoordenadasMapa[]): number {
   return Math.round(metros * 1.3);
 }
 
-function aguardar(consulta: ConsultaEmCurso, sinal: AbortSignal, liberar: () => void): Promise<Resposta> {
+function aguardar<T>(tarefa: Promise<T>, sinal: AbortSignal): Promise<T> {
   let abortar: () => void;
-  consulta.clientes++;
-  return new Promise<Resposta>((resolve, reject) => {
+  return new Promise<T>((resolve, reject) => {
     abortar = () => reject(sinal.reason);
     sinal.addEventListener('abort', abortar, { once: true });
     if (sinal.aborted) abortar();
-    void consulta.tarefa.then(resolve, reject);
+    void tarefa.then(resolve, reject);
   }).finally(() => {
     sinal.removeEventListener('abort', abortar);
-    liberar();
   });
 }
 
@@ -106,6 +103,11 @@ export function criarMapasService(config: ConfiguracaoMapa) {
   const cache = new CacheMapas<Resposta>(config.entradas, agora);
   const emCurso = new Map<string, ConsultaEmCurso>();
   let ativas = 0;
+
+  function reservarConsulta(): void {
+    if (ativas >= 8) throw new AppError('Consultas a mapas temporariamente ocupadas.', 503, 'MAPAS_OCUPADOS');
+    ativas++;
+  }
 
   async function comCache<T extends Resposta>(operacao: Operacao, parametros: unknown, solicitante: Solicitante,
     consultar: (sinal: AbortSignal) => Promise<T>): Promise<T> {
@@ -123,12 +125,11 @@ export function criarMapasService(config: ConfiguracaoMapa) {
     if (consulta) {
       registrar({ evento: 'mapas_cache', operacao, resultado: 'deduplicado' });
     } else {
-      if (ativas >= 8) throw new AppError('Consultas a mapas temporariamente ocupadas.', 503, 'MAPAS_OCUPADOS');
+      reservarConsulta();
       registrar({ evento: 'mapas_cache', operacao, resultado: 'miss' });
       const controle = new AbortController();
       const prazo = AbortSignal.timeout(prazoMs);
       const sinal = AbortSignal.any([prazo, controle.signal]);
-      ativas++;
       const tarefa = consultar(sinal).then((valor) => {
         controle.signal.throwIfAborted();
         const reutilizavel = 'resultados' in valor
@@ -157,25 +158,47 @@ export function criarMapasService(config: ConfiguracaoMapa) {
       }
     };
     try {
-      return await aguardar(compartilhada, sinalCliente, liberar) as T;
+      compartilhada.clientes++;
+      return await aguardar(compartilhada.tarefa, sinalCliente) as T;
     } catch (erro) {
       if (sinalCliente.aborted && !solicitante.sinal.aborted) {
         throw new AppError('Tempo insuficiente para consultar mapas.', 503, 'MAPAS_ORCAMENTO');
       }
       throw erro;
+    } finally {
+      liberar();
     }
   }
 
   async function buscar(query: z.infer<typeof buscarMapaSchema>, solicitante: Solicitante): Promise<BuscaMapa> {
     const alias = unidadeMapaSchema.safeParse(query.unidade ?? query.q?.toUpperCase());
     if (alias.success) {
-      return comCache('buscar', ['unidade', alias.data], solicitante, async (sinal) => {
-        const unidade = await config.consultarUnidade?.(alias.data, sinal);
+      solicitante.sinal.throwIfAborted();
+      const prazoMs = Math.min(solicitante.prazoMs, config.orcamentoMs);
+      if (prazoMs <= 0) throw new AppError('Tempo insuficiente para consultar mapas.', 503, 'MAPAS_ORCAMENTO');
+      const consultarUnidade = config.consultarUnidade;
+      if (!consultarUnidade) return { resultados: [], degradado: false };
+
+      const prazo = AbortSignal.timeout(prazoMs);
+      const sinal = AbortSignal.any([solicitante.sinal, prazo]);
+      reservarConsulta();
+      // Cada requisição lê seu próprio estado confirmado, inclusive quando outra leitura ainda está em curso.
+      const tarefa = Promise.resolve().then(() => consultarUnidade(alias.data, sinal)).finally(() => {
+        ativas--;
+        if (prazo.aborted) registrar({ evento: 'mapas_orcamento', operacao: 'buscar' });
+      });
+      try {
+        const unidade = await aguardar(tarefa, sinal);
         return {
           resultados: unidade && coordenadasSchema.safeParse(unidade.coordenadas).success ? [unidade] : [],
           degradado: false,
         };
-      });
+      } catch (erro) {
+        if (prazo.aborted && !solicitante.sinal.aborted) {
+          throw new AppError('Tempo insuficiente para consultar mapas.', 503, 'MAPAS_ORCAMENTO');
+        }
+        throw erro;
+      }
     }
     return comCache('buscar', [query.cep, query.q?.toLocaleLowerCase('pt-BR')], solicitante, async (sinal) => {
       let enderecoSemCoordenadas: EnderecoMapa | undefined;

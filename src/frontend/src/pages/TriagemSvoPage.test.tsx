@@ -18,7 +18,13 @@ import type {
 } from '../types/solicitacaoSvo';
 
 vi.mock('../services/api/solicitacoesSvoApi', () => ({
-  solicitacoesSvoApi: { listar: vi.fn(), buscarPorId: vi.fn(), confirmar: vi.fn(), recusar: vi.fn() },
+  solicitacoesSvoApi: {
+    listar: vi.fn(),
+    buscarPorId: vi.fn(),
+    confirmar: vi.fn(),
+    recusar: vi.fn(),
+    iniciarAnalise: vi.fn(),
+  },
 }));
 
 const sessao = vi.hoisted(() => ({ perfil: 'GESTOR_SVO' }));
@@ -442,5 +448,162 @@ describe('TriagemSvoPage', () => {
     expect(
       await within(painel).findByRole('link', { name: /Agendar coleta em Viagens > SVO/ }),
     ).toHaveAttribute('href', '/viagens?aba=svo');
+  });
+});
+
+describe('TriagemSvoPage: chamados externos (SCRUM-270)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    sessao.perfil = 'GESTOR_SVO';
+    RECURSOS_BACKEND.recusaSvo = false;
+  });
+
+  afterEach(() => {
+    RECURSOS_BACKEND.recusaSvo = true;
+  });
+
+  const externa = (id: number, extra: Partial<SolicitacaoSvo> = {}) =>
+    solicitacao(id, { canal_origem: 'EXTERNA', protocolo: `SVO-2026-00000${id}`, ...extra });
+
+  it('mostra internos e externos na mesma fila, com o canal distinguível pelo texto', async () => {
+    api.listar.mockResolvedValue(
+      lista([externa(3), solicitacao(2, { canal_origem: 'INTERNA' }), solicitacao(1)]),
+    );
+
+    render(<TriagemSvoPage />);
+
+    expect(await screen.findByText('Rua 3, Aracaju')).toBeInTheDocument();
+    expect(screen.getAllByText('Externa')).toHaveLength(1);
+    // O registro sem canal_origem (dado antigo) conta como interno
+    expect(screen.getAllByText('Interna')).toHaveLength(2);
+    expect(api.listar).toHaveBeenCalledTimes(1);
+  });
+
+  it('no detalhe do chamado externo mostra canal e protocolo e oferece iniciar a análise', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null });
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+
+    expect(await within(painel).findByText('SVO-2026-000005')).toBeInTheDocument();
+    expect(within(painel).getByText('Externa')).toBeInTheDocument();
+    expect(within(painel).getByRole('button', { name: 'Iniciar análise' })).toBeEnabled();
+  });
+
+  it('inicia a análise pela API e mostra o marco devolvido pelo servidor', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null });
+    api.iniciarAnalise.mockResolvedValue({
+      solicitacao: externa(5),
+      analise_iniciada_em: '2026-11-28T15:00:00.000Z',
+    });
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+
+    expect(api.iniciarAnalise).toHaveBeenCalledWith(5);
+    expect(await within(painel).findByText(/Análise iniciada em/)).toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Iniciar análise' })).not.toBeInTheDocument();
+  });
+
+  it('em falha ao iniciar a análise mostra o erro e permite tentar de novo', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null });
+    api.iniciarAnalise.mockRejectedValue(new ApiError('Falha de comunicação', 500));
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+
+    expect(await within(painel).findByText('Não foi possível iniciar a análise')).toBeInTheDocument();
+    expect(within(painel).getByRole('button', { name: 'Iniciar análise' })).toBeEnabled();
+  });
+
+  it('carrega o marco persistido no detalhe mesmo antes de clicar em iniciar', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: '2026-11-28T15:00:00.000Z' });
+    const { unmount } = render(<TriagemSvoPage />);
+    expect(await within(await abrirSolicitacao(5)).findByText(/Análise iniciada em/)).toBeInTheDocument();
+    unmount();
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    expect(await within(painel).findByText(/Análise iniciada em/)).toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Iniciar análise' })).not.toBeInTheDocument();
+    expect(api.iniciarAnalise).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia as demais decisões enquanto inicia e revalida se o marco retornou nulo', async () => {
+    RECURSOS_BACKEND.recusaSvo = true;
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: null });
+    let responder!: (valor: { solicitacao: SolicitacaoSvo; analise_iniciada_em: null }) => void;
+    api.iniciarAnalise.mockImplementation(() => new Promise((resolve) => { responder = resolve; }));
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+    expect(within(painel).getByRole('button', { name: 'Confirmar e gerar ordem' })).toBeDisabled();
+    expect(within(painel).getByRole('button', { name: 'Recusar' })).toBeDisabled();
+    responder({ solicitacao: externa(5), analise_iniciada_em: null });
+    expect(await within(painel).findByText(/O servidor não registrou/)).toBeInTheDocument();
+    expect(api.buscarPorId).toHaveBeenCalledTimes(2);
+    expect(within(painel).getByRole('button', { name: 'Iniciar análise' })).toBeEnabled();
+  });
+
+  it('solicitação interna não oferece iniciar análise', async () => {
+    api.listar.mockResolvedValue(lista([solicitacao(4)]));
+    api.buscarPorId.mockResolvedValue({ ...solicitacao(4), ordem: null });
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(4);
+
+    expect(await within(painel).findByText('Interna')).toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Iniciar análise' })).not.toBeInTheDocument();
+    expect(api.iniciarAnalise).not.toHaveBeenCalled();
+  });
+
+  it('anuncia o marco em região de status e mantém o foco dentro do painel', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: null });
+    api.iniciarAnalise.mockResolvedValue({
+      solicitacao: externa(5),
+      analise_iniciada_em: '2026-11-28T15:00:00.000Z',
+    });
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+
+    const mensagem = await within(painel).findByText(/Análise iniciada em/);
+    expect(within(painel).getByRole('status')).toContainElement(mensagem);
+    expect(mensagem).toHaveFocus();
+  });
+
+  it('não deixa fechar o painel enquanto a análise está sendo iniciada', async () => {
+    api.listar.mockResolvedValue(lista([externa(5)]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5), ordem: null, analise_iniciada_em: null });
+    let responder!: (valor: { solicitacao: SolicitacaoSvo; analise_iniciada_em: string }) => void;
+    api.iniciarAnalise.mockImplementation(() => new Promise((resolve) => { responder = resolve; }));
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Iniciar análise' }));
+    await userEvent.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    responder({ solicitacao: externa(5), analise_iniciada_em: '2026-11-28T15:00:00.000Z' });
+    expect(await within(painel).findByText(/Análise iniciada em/)).toBeInTheDocument();
+  });
+
+  it('chamado externo sem registrante mostra Portal público em "Registrada por"', async () => {
+    api.listar.mockResolvedValue(lista([externa(5, { registrante_id: null })]));
+    api.buscarPorId.mockResolvedValue({ ...externa(5, { registrante_id: null }), ordem: null });
+
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+
+    expect(await within(painel).findByText('Portal público')).toBeInTheDocument();
+    expect(within(painel).queryByText('Não informado')).not.toBeInTheDocument();
   });
 });

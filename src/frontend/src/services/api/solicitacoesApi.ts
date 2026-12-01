@@ -47,5 +47,5 @@ export const solicitacoesApi = {
   recusar: (id: number, motivo?: string) =>
     request<SolicitacaoViagem>('PATCH', `/solicitacoes-viagem/${id}/recusar`, { body: { motivo } }),
   consultarDisponibilidade: (id: number) =>
-    request<DisponibilidadeSolicitacao>('GET', `/solicitacoes-viagem/${id}/disponibilidade`),
+    request<DisponibilidadeSolicitacao>('GET', `/solicitacoes-viagem/${id}/disponibilidade`, { cache: 'no-store' }),
 }

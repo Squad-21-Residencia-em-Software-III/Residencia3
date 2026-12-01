@@ -25,10 +25,12 @@ async function garantirVeiculoExiste(veiculoId: number) {
 async function validarInicioManutencaoSvo(trx: Knex.Transaction, veiculoId: number, status?: StatusManutencao) {
   if (status !== 'EM_ANDAMENTO') return;
   await travarAgendaSvo(trx);
-  await trx('veiculos').where({ id: veiculoId }).forUpdate().first('id');
+  const veiculo = await trx('veiculos').where({ id: veiculoId }).forUpdate().first('tipo_frota');
   const coletaAtiva = await trx('ordens_svo').where({ veiculo_id: veiculoId })
     .whereIn('status', ['EM_DESLOCAMENTO', 'NO_LOCAL']).first('id');
-  if (coletaAtiva) throw new AppError('O veículo permanece ocupado por uma coleta SVO em andamento', 409);
+  const deslocamentoAtivo = veiculo?.tipo_frota === 'SVO' && await trx('deslocamentos_svo')
+    .where({ veiculo_id: veiculoId, status: 'EM_CURSO' }).first('id');
+  if (coletaAtiva || deslocamentoAtivo) throw new AppError('O veículo permanece ocupado por uma coleta SVO em andamento', 409);
 }
 
 export async function recalcularStatusVeiculo(
@@ -70,7 +72,9 @@ export async function recalcularStatusVeiculo(
     .whereIn('status', ['EM_DESLOCAMENTO', 'NO_LOCAL'])
     .first();
 
-  if (viagemEmAndamento || ordemEmAndamento) {
+  const deslocamentoEmAndamento = veiculo.tipo_frota === 'SVO' && await trx('deslocamentos_svo')
+    .where({ veiculo_id: veiculoId, status: 'EM_CURSO' }).first('id');
+  if (viagemEmAndamento || ordemEmAndamento || deslocamentoEmAndamento) {
     if (veiculo.status !== 'EM_USO') {
       await trx('veiculos').where({ id: veiculoId }).update({ status: 'EM_USO' });
     }

@@ -1,16 +1,17 @@
 import { request } from './http';
 
-export type StatusVencimento = 'VENCIDO' | 'PROXIMO_VENCIMENTO' | 'VALIDO';
+export type StatusVencimento = 'VENCIDO' | 'PROXIMO_VENCIMENTO' | 'VALIDO' | 'REVISAO_CADASTRAL';
 
 export interface DocumentoComAlerta {
-  id: number;
-  entidade_tipo: 'MOTORISTA' | 'VEICULO';
-  entidade_id: number;
+  id: string;
+  documento_id: number;
+  origem: 'MOTORISTA' | 'VEICULO';
+  referencia_id: number;
   tipo_documento: string;
-  data_vencimento: string;
-  dias_para_vencimento: number;
+  data_vencimento: string | null;
+  dias_para_vencimento: number | null;
   status_vencimento: StatusVencimento;
-  numero?: string;
+  identificacao: string;
 }
 
 export const documentosApi = {

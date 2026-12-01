@@ -1,5 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { Modal } from '../ui/Modal';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificacoesProvider, useNotificacoes } from '../../contexts/NotificacoesContext';
@@ -115,4 +117,46 @@ describe('ToastNotificacao', () => {
     await user.click(screen.getByRole('button', { name: 'Fechar notificação' }));
     expect(screen.queryByTestId('toast-notificacao')).not.toBeInTheDocument();
   });
+});
+
+it('anuncia somente no topo e preserva o toast, o conteúdo e o foco até fechar a pilha', async () => {
+  vi.useFakeTimers();
+  try {
+    mockUseAuth.mockReturnValue({ usuario: { id: 1, perfil: PERFIS.ADMINISTRADOR } });
+    function Dialogos() {
+      const [primeiro, setPrimeiro] = useState(true);
+      const [segundo, setSegundo] = useState(false);
+      return (
+        <Modal title="Viagem" isOpen={primeiro} onClose={() => setPrimeiro(false)}>
+          <input aria-label="Destino" defaultValue="Viagem preenchida" />
+          <button type="button" onClick={() => setSegundo(true)}>Revisar viagem</button>
+          <Modal title="Revisar" isOpen={segundo} onClose={() => setSegundo(false)}>
+            <DisparadorToast urlDestino="/viagens" />
+          </Modal>
+        </Modal>
+      );
+    }
+    render(<MemoryRouter><NotificacoesProvider ativoOverride><Dialogos /><ToastNotificacao /></NotificacoesProvider></MemoryRouter>);
+    const revisar = screen.getByRole('button', { name: 'Revisar viagem' });
+    revisar.focus();
+    fireEvent.click(revisar);
+    const superior = screen.getByRole('dialog', { name: 'Revisar' });
+    const disparar = within(superior).getByRole('button', { name: 'Disparar' });
+    fireEvent.click(disparar);
+    expect(within(superior).getByRole('status')).toHaveTextContent('Nova notificação');
+    expect(disparar).toHaveFocus();
+    expect(screen.queryByTestId('toast-notificacao')).not.toBeInTheDocument();
+    await act(async () => vi.advanceTimersByTimeAsync(9000));
+    fireEvent.keyDown(disparar, { key: 'Escape' });
+    const viagem = screen.getByRole('dialog', { name: 'Viagem' });
+    expect(within(viagem).getByLabelText('Destino')).toHaveValue('Viagem preenchida');
+    expect(within(viagem).getByRole('status')).toHaveTextContent('Nova notificação');
+    expect(revisar).toHaveFocus();
+    fireEvent.keyDown(revisar, { key: 'Escape' });
+    expect(screen.getByTestId('toast-notificacao')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Dispensar' }));
+    expect(screen.queryByTestId('toast-notificacao')).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
