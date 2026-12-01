@@ -116,6 +116,24 @@ describe('Rotas de mapa no app real com autenticação e provedores simulados', 
     expect(http).not.toHaveBeenCalled();
   });
 
+  it('devolve o endereço salvo da unidade mesmo sem coordenadas', async () => {
+    vi.mocked(unidadeModel.buscarLocalizacaoPorNome).mockResolvedValueOnce({
+      endereco: 'Rua Sintética, 10', latitude: null, longitude: null,
+    });
+    const resposta = await request(app).get('/api/mapas/buscar?unidade=HEMOSE').set('Authorization', token).expect(200);
+    expect(resposta.body.resultados).toHaveLength(1);
+    expect(resposta.body.resultados[0]).toMatchObject({ fonte: 'unidade', logradouro: 'Rua Sintética, 10', coordenadas: null });
+    expect(http).not.toHaveBeenCalled();
+  });
+
+  it('não devolve resultado quando a unidade não tem endereço nem coordenadas', async () => {
+    vi.mocked(unidadeModel.buscarLocalizacaoPorNome).mockResolvedValueOnce({
+      endereco: null, latitude: null, longitude: null,
+    });
+    const resposta = await request(app).get('/api/mapas/buscar?unidade=HEMOSE').set('Authorization', token).expect(200);
+    expect(resposta.body.resultados).toEqual([]);
+  });
+
   it('exige flag de paradas ADM e não a aplica às paradas SVO', async () => {
     env.recursosOperacionais = carregarRecursosOperacionais({ ...configuracao, MULTIPLAS_PARADAS_ATIVAS: 'false' });
     await request(app).get(urlRota(['0,0', '1,1', '2,2'])).set('Authorization', token).expect(404);

@@ -13,9 +13,10 @@ const service = criarMapasService({
     sinal.throwIfAborted();
     try {
       const registro = await unidadeModel.buscarLocalizacaoPorNome(unidade);
-      if (!registro || registro.latitude === null || registro.longitude === null) {
-        return null;
-      }
+      if (!registro) return null;
+      const temCoordenadas = registro.latitude !== null && registro.longitude !== null;
+      // Endereço salvo sem coordenadas continua útil: o cliente preenche o texto e deixa o ponto para ajuste manual.
+      if (!temCoordenadas && !registro.endereco) return null;
 
       return {
         fonte: 'unidade',
@@ -25,10 +26,9 @@ const service = criarMapasService({
         municipio: null,
         estado: 'SE',
         cep: null,
-        coordenadas: {
-          latitude: registro.latitude,
-          longitude: registro.longitude,
-        },
+        coordenadas: temCoordenadas
+          ? { latitude: registro.latitude as number, longitude: registro.longitude as number }
+          : null,
         foraDeSergipe: false,
       };
     } catch {

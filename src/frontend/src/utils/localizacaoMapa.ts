@@ -89,6 +89,9 @@ export function determinarForaDeSergipe(
 }
 
 export function formatarEnderecoMapa(endereco: EnderecoMapa): string {
+  // Endereço institucional vale como cadastrado: sem sufixos artificiais e sem texto numérico no lugar do endereço.
+  if (endereco.fonte === 'unidade') return endereco.logradouro?.trim() ?? '';
+
   const linhaLogradouro = [endereco.logradouro, endereco.numero].filter(Boolean).join(', ');
   const linhaLocalidade = [endereco.municipio, endereco.estado].filter(Boolean).join(' - ');
   const partes = [linhaLogradouro, endereco.bairro, linhaLocalidade].filter(Boolean);

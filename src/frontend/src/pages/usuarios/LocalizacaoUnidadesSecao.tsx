@@ -241,7 +241,15 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
     !conflito &&
     snapshot === null;
   const podeDescartar = (avaliacao.houveMudanca || bloqueadoPeloSeletor) && !ocupado && snapshot === null;
-  const semLocalizacao = localizacao.latitude === null || localizacao.longitude === null;
+  const semPar = localizacao.latitude === null || localizacao.longitude === null;
+  const semEndereco = !localizacao.endereco;
+  const avisoCadastro = semPar && semEndereco
+    ? 'Localização oficial ainda não cadastrada. Informe o endereço ou marque o ponto no mapa.'
+    : semPar
+      ? 'Endereço oficial cadastrado, sem coordenadas. Marque o ponto no mapa se quiser.'
+      : semEndereco
+        ? 'Coordenadas oficiais cadastradas, sem endereço. Informe o endereço se quiser.'
+        : null;
 
   const orientacao = pendencia.processando
     ? 'Consultando o ponto no mapa. Aguarde para salvar.'
@@ -343,10 +351,10 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
         <span className="ml-auto text-xs text-slate-500">Versão {localizacao.versao_localizacao}</span>
       </div>
 
-      {semLocalizacao && (
+      {avisoCadastro && (
         <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-amber-700">
           <MapPinOff size={16} className="shrink-0" aria-hidden="true" />
-          Localização oficial ainda não cadastrada. Informe o endereço ou marque o ponto no mapa.
+          {avisoCadastro}
         </div>
       )}
 

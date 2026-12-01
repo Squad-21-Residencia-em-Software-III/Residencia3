@@ -190,7 +190,7 @@ export function criarMapasService(config: ConfiguracaoMapa) {
       try {
         const unidade = await aguardar(tarefa, sinal);
         return {
-          resultados: unidade && coordenadasSchema.safeParse(unidade.coordenadas).success ? [unidade] : [],
+          resultados: unidade && (unidade.coordenadas === null || coordenadasSchema.safeParse(unidade.coordenadas).success) ? [unidade] : [],
           degradado: false,
         };
       } catch (erro) {

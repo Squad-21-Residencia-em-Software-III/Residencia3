@@ -493,6 +493,59 @@ describe('SeletorLocalMapa', () => {
     ).toBeInTheDocument();
   });
 
+  describe('atalho institucional com endereço oficial e coordenadas independentes', () => {
+    const unidade = (parcial: Partial<EnderecoMapa>): EnderecoMapa => ({
+      fonte: 'unidade', logradouro: null, numero: null, bairro: null, municipio: null,
+      estado: 'SE', cep: null, coordenadas: null, foraDeSergipe: false, ...parcial,
+    });
+
+    it('endereço oficial sem coordenadas preenche o texto cadastrado, sem pin e sem sufixo', async () => {
+      vi.mocked(mapasApi.buscar).mockResolvedValueOnce({
+        resultados: [unidade({ logradouro: 'Avenida Exemplo, 150' })], degradado: false,
+      });
+      const onSelecaoSpy = vi.fn();
+      render(<Harness onSelecaoSpy={onSelecaoSpy} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'HEMOSE' }));
+
+      await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('Avenida Exemplo, 150'));
+      expect(onSelecaoSpy).toHaveBeenCalledWith(expect.objectContaining({
+        endereco: 'Avenida Exemplo, 150', coordenadas: null, origem: 'unidade',
+      }));
+      expect(screen.getByText(/Endereço oficial de HEMOSE selecionado, sem coordenadas cadastradas/)).toBeInTheDocument();
+      expect(mapasApi.reverso).not.toHaveBeenCalled();
+    });
+
+    it('coordenadas oficiais sem endereço (0/0 é válido) usam o nome como texto manual, não como endereço oficial', async () => {
+      vi.mocked(mapasApi.buscar).mockResolvedValueOnce({
+        resultados: [unidade({ coordenadas: { latitude: 0, longitude: 0 } })], degradado: false,
+      });
+      const onSelecaoSpy = vi.fn();
+      render(<Harness onSelecaoSpy={onSelecaoSpy} />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'HEMOSE' }));
+
+      await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('HEMOSE — Centro de Hemoterapia de Sergipe'));
+      expect(onSelecaoSpy).toHaveBeenCalledWith(expect.objectContaining({
+        coordenadas: { latitude: 0, longitude: 0 }, origem: 'unidade',
+      }));
+      expect(screen.getByText(/O endereço oficial ainda não foi cadastrado/)).toBeInTheDocument();
+    });
+
+    it('consulta de novo a cada acionamento e usa o estado oficial atual', async () => {
+      vi.mocked(mapasApi.buscar)
+        .mockResolvedValueOnce({ resultados: [unidade({ logradouro: 'Endereço antigo, 1' })], degradado: false })
+        .mockResolvedValueOnce({ resultados: [unidade({ logradouro: 'Endereço atualizado, 2' })], degradado: false });
+      render(<Harness />);
+
+      fireEvent.click(screen.getByRole('button', { name: 'HEMOSE' }));
+      await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('Endereço antigo, 1'));
+      fireEvent.click(screen.getByRole('button', { name: 'HEMOSE' }));
+      await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('Endereço atualizado, 2'));
+      expect(mapasApi.buscar).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it('dispara geocodificação reversa ao clicar no mapa e no dragend do pin, e permite limpar coordenadas', async () => {
     vi.mocked(mapasApi.reverso)
       .mockResolvedValueOnce({ resultados: [ENDERECO_ARACAJU], degradado: false })

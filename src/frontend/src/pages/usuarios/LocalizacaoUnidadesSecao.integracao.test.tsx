@@ -461,3 +461,51 @@ describe('LocalizacaoUnidadesSecao com o SeletorLocalMapa real', () => {
     });
   });
 });
+
+describe('GPS e mensagens de cadastro no cartão com o seletor real', () => {
+  it('bloqueia o salvamento com o GPS pendente e ignora o retorno tardio depois de descartar', async () => {
+    const user = userEvent.setup();
+    let gps!: PositionCallback;
+    const anterior = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: { getCurrentPosition: (callback: PositionCallback) => { gps = callback; } },
+    });
+    try {
+      await abrirSecao(HEMOSE);
+      await user.type(campoEndereco('HEMOSE'), ' X');
+      await waitFor(() => expect(botaoSalvar()).toBeEnabled());
+
+      await user.click(screen.getByRole('button', { name: /usar minha localização/i }));
+      expect(botaoSalvar()).toBeDisabled();
+
+      await user.click(botaoDescartar());
+      await act(async () => { gps({ coords: { latitude: -10.9, longitude: -37.1 } } as GeolocationPosition); });
+
+      expect(mapasApi.reverso).not.toHaveBeenCalled();
+      expect(campoEndereco('HEMOSE')).toHaveValue(HEMOSE.endereco as string);
+      expect(botaoSalvar()).toBeDisabled();
+      expect(unidadesApi.atualizarLocalizacao).not.toHaveBeenCalled();
+    } finally {
+      if (anterior) Object.defineProperty(navigator, 'geolocation', anterior);
+      else Reflect.deleteProperty(navigator, 'geolocation');
+    }
+  });
+
+  it('distingue endereço cadastrado sem coordenadas, coordenadas sem endereço e ausência total', async () => {
+    prepararApi({ ...HEMOSE, latitude: null, longitude: null });
+    const primeira = render(<LocalizacaoUnidadesSecao onFeedback={onFeedback} />);
+    expect(await screen.findByText(/Endereço oficial cadastrado, sem coordenadas/)).toBeInTheDocument();
+    expect(screen.queryByText(/Localização oficial ainda não cadastrada/)).not.toBeInTheDocument();
+    primeira.unmount();
+
+    prepararApi(SEM_ENDERECO_COM_PONTO);
+    const segunda = render(<LocalizacaoUnidadesSecao onFeedback={onFeedback} />);
+    expect(await screen.findByText(/Coordenadas oficiais cadastradas, sem endereço/)).toBeInTheDocument();
+    segunda.unmount();
+
+    prepararApi(SEM_NADA);
+    render(<LocalizacaoUnidadesSecao onFeedback={onFeedback} />);
+    expect(await screen.findByText(/Localização oficial ainda não cadastrada/)).toBeInTheDocument();
+  });
+});

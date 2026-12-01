@@ -84,6 +84,20 @@ describe('Proxy cartográfico com upstream simulado', () => {
     expect(http).not.toHaveBeenCalled();
   });
 
+  it('mantém o endereço da unidade quando ainda não há coordenadas e descarta coordenadas inválidas', async () => {
+    const http = vi.fn<typeof fetch>();
+    const semPonto: EnderecoMapa = {
+      fonte: 'unidade', logradouro: 'Endereço sintético', numero: null, bairro: null,
+      municipio: null, estado: 'SE', cep: null, coordenadas: null, foraDeSergipe: false,
+    };
+    const consultarUnidade = vi.fn().mockResolvedValueOnce(semPonto)
+      .mockResolvedValueOnce({ ...semPonto, coordenadas: { latitude: 999, longitude: 0 } });
+    const service = criarMapasService({ entradas: 10, orcamentoMs: 5000, http, consultarUnidade, registrar: vi.fn() });
+    expect(await service.buscar(buscar('HEMOSE'), agora())).toEqual({ resultados: [semPonto], degradado: false });
+    expect(await service.buscar(buscar('HEMOSE'), agora())).toEqual({ resultados: [], degradado: false });
+    expect(http).not.toHaveBeenCalled();
+  });
+
   it('consulta a localização vigente mesmo enquanto uma resposta institucional anterior está em curso', async () => {
     const http = vi.fn<typeof fetch>();
     const anterior: EnderecoMapa = {

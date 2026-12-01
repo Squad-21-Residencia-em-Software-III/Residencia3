@@ -314,8 +314,9 @@ export function SeletorLocalMapa({
   }, []);
 
   const confirmarSelecao = useCallback(
-    (endereco: EnderecoMapa, origem: OrigemLocalSelecionado) => {
-      const textoFormatado = formatarEnderecoMapa(endereco) || (endereco.coordenadas ? [endereco.coordenadas.latitude, endereco.coordenadas.longitude].join(', ') : '');
+    (endereco: EnderecoMapa, origem: OrigemLocalSelecionado, textoAlternativo?: string) => {
+      const textoFormatado = formatarEnderecoMapa(endereco) || textoAlternativo ||
+        (endereco.coordenadas && endereco.fonte !== 'unidade' ? [endereco.coordenadas.latitude, endereco.coordenadas.longitude].join(', ') : '');
       const coords = endereco.coordenadas
         ? {
             latitude: arredondarCoordenada(endereco.coordenadas.latitude),
@@ -572,7 +573,20 @@ export function SeletorLocalMapa({
 
       const encontrado = resposta.resultados[0];
       if (encontrado) {
-        confirmarSelecao(encontrado, 'unidade');
+        const nomeInstitucional = definicao?.nomeCompleto ?? unidade;
+        const enderecoOficial = Boolean(encontrado.logradouro?.trim());
+        confirmarSelecao(encontrado, 'unidade', nomeInstitucional);
+        if (!encontrado.coordenadas) {
+          setAviso({
+            tom: 'info',
+            texto: `Endereço oficial de ${unidade} selecionado, sem coordenadas cadastradas. Você pode ajustar o ponto no mapa.`,
+          });
+        } else if (!enderecoOficial) {
+          setAviso({
+            tom: 'info',
+            texto: `Coordenadas oficiais de ${unidade} selecionadas. O endereço oficial ainda não foi cadastrado; o nome foi preenchido em modo manual.`,
+          });
+        }
       } else {
         const textoUnidade = definicao?.nomeCompleto ?? unidade;
         setForaDeSergipe(false);
