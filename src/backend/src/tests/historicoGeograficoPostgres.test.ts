@@ -1,0 +1,919 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import knex, { type Knex } from 'knex';
+import request from 'supertest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { app } from '../app';
+import { db } from '../config/database';
+import { env } from '../config/env';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
+import { PERFIS, type Perfil } from '../constants/perfis';
+import { executarRetencaoDadosFase3 } from '../services/retencaoDadosFase3';
+
+const habilitado = process.env.HISTORICO_GEO_POSTGRES_TESTS === '1';
+const sufixo = () => randomBytes(4).toString('hex');
+
+const conexao = (usuario: string, senha: string) =>
+  knex({
+    client: 'pg',
+    connection: {
+      host: '127.0.0.1',
+      port: Number(process.env.POSTGRES_PORT || 5432),
+      database: process.env.POSTGRES_DB,
+      user: usuario,
+      password: senha,
+    },
+  });
+
+const flagsRetencao = {
+  ...carregarRecursosOperacionais({}).flags,
+  retencaoGpsCheckpoints: true,
+  retencaoGpsIntermediarios: true,
+};
+
+function emitirToken(usuario: { id: number; perfil: string; versao_sessao: number }) {
+  return (
+    'Bearer ' +
+    jwt.sign(
+      {
+        typ: 'access',
+        sid: randomUUID(),
+        perfil: usuario.perfil,
+        sv: usuario.versao_sessao,
+        sessao_exp: Math.floor(Date.now() / 1000) + 3600,
+      },
+      env.jwtSecret,
+      {
+        algorithm: 'HS256',
+        issuer: 'fsph-frotas-api',
+        audience: 'fsph-frotas-web',
+        subject: String(usuario.id),
+        expiresIn: 1800,
+      },
+    )
+  );
+}
+
+describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreSQL restrito', () => {
+  let schema: Knex;
+  let job: Knex;
+  let unidadeAdmA: number;
+  let unidadeAdmB: number;
+  let unidadeSvo: number;
+  let admin: { id: number; token: string };
+  let gestorA: { id: number; token: string };
+  let gestorB: { id: number; token: string };
+  let gestorSvo: { id: number; token: string };
+  let gestorSvoSemVinculo: { id: number; token: string };
+  let solicitante: { id: number; token: string };
+  let integranteSvo: { id: number; token: string };
+  let motFrota1: { usuarioId: number; motoristaId: number; token: string };
+  let motFrota2: { usuarioId: number; motoristaId: number; token: string };
+  let motSvo1: { usuarioId: number; motoristaId: number; token: string };
+  let motSvo2: { usuarioId: number; motoristaId: number; token: string };
+  let veiculoAdmId: number;
+  let veiculoSvoId: number;
+
+  async function criarUsuario(perfil: Perfil, nome = `QA ${perfil}`) {
+    const [u] = await schema('usuarios')
+      .insert({
+        nome,
+        email: `${sufixo()}@testes.invalid`,
+        senha: 'hash-local',
+        perfil,
+        ativo: true,
+        tipo_usuario: perfil.startsWith('MOTORISTA_') ? 'MOTORISTA' : perfil,
+      })
+      .returning<{ id: number; perfil: string; versao_sessao: number }[]>('*');
+    return { id: u!.id, token: emitirToken(u!) };
+  }
+
+  async function criarMotorista(perfil: 'MOTORISTA_FROTA' | 'MOTORISTA_SVO', nome: string) {
+    const u = await criarUsuario(perfil, nome);
+    const [m] = await schema('motoristas')
+      .insert({
+        usuario_id: u.id,
+        numero_cnh: sufixo(),
+        categoria_cnh: 'B',
+        validade_cnh: '2099-01-01',
+        tipo_motorista: perfil === 'MOTORISTA_FROTA' ? 'FROTA' : 'SVO',
+        status: 'DISPONIVEL',
+      })
+      .returning<{ id: number }[]>('id');
+    return { usuarioId: u.id, motoristaId: m!.id, token: u.token };
+  }
+
+  beforeAll(async () => {
+    if (process.env.POSTGRES_HOST !== '127.0.0.1' || process.env.POSTGRES_DB !== 'frotas_pr243') {
+      throw new Error('Execute exclusivamente no banco descartável frotas_pr243.');
+    }
+    const { rows: [papel] } = await db.raw('SELECT current_user AS nome');
+    expect(papel.nome).toBe(process.env.POSTGRES_APP_USER);
+
+    schema = conexao(process.env.POSTGRES_USER!, process.env.POSTGRES_PASSWORD!);
+    job = conexao(process.env.POSTGRES_RETENCAO_FASE3_USER!, process.env.POSTGRES_RETENCAO_FASE3_PASSWORD!);
+
+    const [uA] = await schema('unidades').insert({ nome: 'Unidade Adm A ' + sufixo() }).returning('id');
+    const [uB] = await schema('unidades').insert({ nome: 'Unidade Adm B ' + sufixo() }).returning('id');
+    let uSvo = await schema('unidades').where({ nome: 'SVO' }).first('id');
+    if (!uSvo) {
+      [uSvo] = await schema('unidades').insert({ nome: 'SVO' }).returning('id');
+    }
+    unidadeAdmA = uA.id;
+    unidadeAdmB = uB.id;
+    unidadeSvo = uSvo.id;
+
+    [admin, gestorA, gestorB, gestorSvo, gestorSvoSemVinculo, solicitante, integranteSvo] =
+      await Promise.all([
+        criarUsuario(PERFIS.ADMINISTRADOR, 'Admin QA'),
+        criarUsuario(PERFIS.GESTOR_FROTA, 'Gestor A'),
+        criarUsuario(PERFIS.GESTOR_FROTA, 'Gestor B'),
+        criarUsuario(PERFIS.GESTOR_SVO, 'Gestor SVO'),
+        criarUsuario(PERFIS.GESTOR_SVO, 'Gestor SVO Sem Unidade'),
+        criarUsuario(PERFIS.SOLICITANTE, 'Solicitante PII Confidencial'),
+        criarUsuario(PERFIS.INTEGRANTE_SVO, 'Integrante SVO'),
+      ]);
+
+    await schema('gestores_unidades').insert([
+      { usuario_id: gestorA.id, unidade_id: unidadeAdmA },
+      { usuario_id: gestorB.id, unidade_id: unidadeAdmB },
+      { usuario_id: gestorSvo.id, unidade_id: unidadeSvo },
+    ]);
+
+    [motFrota1, motFrota2, motSvo1, motSvo2] = await Promise.all([
+      criarMotorista(PERFIS.MOTORISTA_FROTA, 'Motorista Frota Um PII'),
+      criarMotorista(PERFIS.MOTORISTA_FROTA, 'Motorista Frota Dois'),
+      criarMotorista(PERFIS.MOTORISTA_SVO, 'Motorista SVO Um PII'),
+      criarMotorista(PERFIS.MOTORISTA_SVO, 'Motorista SVO Dois'),
+    ]);
+
+    const [vAdm] = await schema('veiculos')
+      .insert({
+        placa: ('A' + sufixo()).slice(0, 7).toUpperCase(),
+        modelo: 'Strada ADM',
+        tipo_frota: 'ADMINISTRATIVA',
+        capacidade_maxima: 4,
+        lotacao_cabine: 2,
+        km_atual: 1000,
+        status: 'DISPONIVEL',
+      })
+      .returning('id');
+    const [vSvo] = await schema('veiculos')
+      .insert({
+        placa: ('S' + sufixo()).slice(0, 7).toUpperCase(),
+        modelo: 'Rabecao SVO',
+        tipo_frota: 'SVO',
+        capacidade_maxima: 4,
+        lotacao_cabine: 3,
+        km_atual: 2000,
+        status: 'DISPONIVEL',
+      })
+      .returning('id');
+    veiculoAdmId = vAdm.id;
+    veiculoSvoId = vSvo.id;
+
+    // Provisiona janela diária e autorizações de retenção para testes reais de expurgo SCRUM-295.
+    await schema.raw("SELECT retencao_fase3.abrir_diario('293', NULL, true)");
+    process.env.RETENCAO_DIARIO_RODADA = '293';
+    await schema('retencao_fase3.autorizacoes').insert(
+      ['gps_checkpoints', 'gps_intermediarios'].map((politica) => ({
+        login: process.env.POSTGRES_RETENCAO_FASE3_USER,
+        executor_id: admin.id,
+        politica,
+        autorizada_ate: schema.raw("now() + interval '1 hour'"),
+      })),
+    );
+  });
+
+  afterAll(async () => {
+    delete process.env.RETENCAO_DIARIO_RODADA;
+    await Promise.all([schema?.destroy(), job?.destroy(), db.destroy()]);
+  });
+
+  it('valida matriz de perfis, IDs coincidentes ADM/SVO, paginação com empate, CSV sem PII, auditoria e revogação', async () => {
+    const t0Iso = '2026-11-20T10:00:00.123456Z';
+    const t0 = new Date(t0Iso);
+    const t1 = new Date('2026-11-20T10:05:00.000000Z');
+    const t2 = new Date('2026-11-20T10:10:00.000000Z');
+    const t3 = new Date('2026-11-20T10:15:00.000000Z');
+    const t4 = new Date('2026-11-20T10:20:00.000000Z');
+
+    // 1. Cria viagem ADM #1 com 2 versões de roteiro, parada decidida, checkpoints (GPS + REGISTRO_ADM), pontos e lacuna.
+    const [solAdm] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede FSPH',
+        origem_lat: -10.911111,
+        origem_lng: -37.051111,
+        destino: 'Hemose Aracaju',
+        destino_lat: -10.922222,
+        destino_lng: -37.062222,
+        finalidade: 'Transporte de insumos',
+        data_saida_desejada: t0,
+        status: 'CONCLUIDA',
+      })
+      .returning('id');
+
+    let parada1Id!: number;
+    await schema.transaction(async (trx) => {
+      const [p1] = await trx('solicitacoes_viagem_paradas')
+        .insert({
+          solicitacao_id: solAdm.id,
+          ordem: 1,
+          endereco: 'Lacen Central',
+          latitude: -10.915555,
+          longitude: -37.055555,
+          estado: 'PENDENTE',
+        })
+        .returning('id');
+      parada1Id = p1.id;
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solAdm.id,
+        versao: 1,
+        justificativa: 'Roteiro inicial confidencial',
+        autor_id: gestorA.id,
+        retornar_origem: false,
+        origem: 'Sede FSPH',
+        origem_lat: -10.911111,
+        origem_lng: -37.051111,
+        destino: 'Hemose Aracaju',
+        destino_lat: -10.922222,
+        destino_lng: -37.062222,
+        distancia_estimada_metros: 5200,
+        metodo_calculo_distancia: 'OSRM',
+        geometria_roteiro: '?ABC?DEF',
+        snapshot_paradas: '[]',
+      });
+    });
+
+    const [viagemAdm] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solAdm.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'EM_ANDAMENTO',
+        data_hora_efetiva_saida: t0,
+        km_inicial: 1000,
+        versao_roteiro_aprovada: 1,
+      })
+      .returning('id');
+    await schema('viagens_frota').where({ id: viagemAdm.id }).update({ versao_roteiro_inicio: 1 });
+
+    // Checkpoint SAIDA na versão 1 com timestamp t0Iso (empate exato de microssegundos com ponto periódico!)
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemAdm.id,
+      versao_roteiro: 1,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.912345,
+      longitude: -37.054321,
+      precisao_metros: 18.5,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: t0Iso,
+    });
+
+    // Revisão v2 em execução + parada marcada REALIZADA
+    await schema.transaction(async (trx) => {
+      await trx('solicitacoes_viagem_paradas').where({ id: parada1Id }).update({
+        estado: 'REALIZADA',
+        decidido_em: t1,
+        decidido_por: motFrota1.usuarioId,
+        justificativa_decisao: 'Justificativa privada da parada',
+      });
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solAdm.id,
+        versao: 2,
+        justificativa: 'Revisão em execução',
+        autor_id: gestorA.id,
+        retornar_origem: true,
+        origem: 'Sede FSPH',
+        origem_lat: -10.911111,
+        origem_lng: -37.051111,
+        destino: 'Hemose Aracaju',
+        destino_lat: -10.922222,
+        destino_lng: -37.062222,
+        distancia_estimada_metros: 6100,
+        metodo_calculo_distancia: 'HAVERSINE_APROXIMADO',
+        geometria_roteiro: null,
+        viagem_frota_id: viagemAdm.id,
+        snapshot_paradas: '[]',
+      });
+    });
+
+    // Checkpoint PARADA (GPS) + FINAL (REGISTRO_ADMINISTRATIVO sem coordenadas) na v2
+    await schema('checkpoints_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemAdm.id,
+        parada_id: parada1Id,
+        versao_roteiro: 2,
+        etapa: 'PARADA',
+        origem: 'GPS',
+        latitude: -10.915555,
+        longitude: -37.055555,
+        precisao_metros: 200,
+        autor_id: motFrota1.usuarioId,
+        capturado_em: t1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemAdm.id,
+        versao_roteiro: 2,
+        etapa: 'FINAL',
+        origem: 'REGISTRO_ADMINISTRATIVO',
+        motivo: 'Motivo interno privado do gestor',
+        autor_id: admin.id,
+        ocorrido_em: t4,
+      },
+    ]);
+
+    const [loteAdm] = await schema('lotes_percurso_gps')
+      .insert({
+        viagem_frota_id: viagemAdm.id,
+        chave: randomUUID(),
+        motorista_id: motFrota1.usuarioId,
+        hash_conteudo: Buffer.alloc(32, 0xa),
+      })
+      .returning('id');
+    const geracaoAdm = randomUUID();
+    await schema('pontos_percurso_gps').insert([
+      // Mesmo timestamp exato (com microssegundos) que o checkpoint SAIDA -> testa empate!
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemAdm.id,
+        tipo: 'PONTO',
+        latitude: -10.913001,
+        longitude: -37.054999,
+        precisao_metros: 15,
+        capturado_em: t0Iso,
+        lote_id: loteAdm.id,
+        geracao: geracaoAdm,
+        sequencia: 1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemAdm.id,
+        tipo: 'LACUNA',
+        capturado_em: t3,
+        lacuna_inicio_em: t2,
+        lacuna_fim_em: t3,
+        lacuna_motivo: 'SINAL_PERDIDO',
+        lote_id: loteAdm.id,
+        geracao: geracaoAdm,
+        sequencia: 2,
+      },
+    ]);
+
+    await schema('viagens_frota').where({ id: viagemAdm.id }).update({
+      status: 'CONCLUIDA',
+      data_hora_efetiva_chegada: t4,
+      km_final: 1012,
+    });
+
+    // 2. Cria ordem SVO #1 (mesmo ID numérico de viagemAdm!) + deslocamento físico SVO #1 encerrado.
+    const [solSvo] = await schema('solicitacoes_svo')
+      .insert({
+        registrante_id: gestorSvo.id,
+        dados_solicitante: 'Solicitante SVO PII',
+        local_ocorrencia: 'Rua Coleta SVO',
+        status: 'CONCLUIDA',
+        confirmado_por: gestorSvo.id,
+        confirmado_em: t0,
+      })
+      .returning('id');
+    const [ordemSvo] = await schema('ordens_svo')
+      .insert({
+        solicitacao_id: solSvo.id,
+        status: 'CONCLUIDA',
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        data_hora_chamado: t0,
+        data_hora_saida: t0,
+        data_hora_conclusao: t4,
+        km_inicial: 2000,
+        km_final: 2025,
+      })
+      .returning('id');
+    const [deslocSvo] = await schema('deslocamentos_svo')
+      .insert({
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        status: 'CONCLUIDO',
+        data_hora_saida: t0,
+        data_hora_conclusao: t4,
+        km_inicial: 2000,
+        km_final: 2025,
+        iniciado_por: motSvo1.usuarioId,
+        finalizado_por: motSvo1.usuarioId,
+      })
+      .returning('id');
+    await schema('deslocamentos_svo_ordens').insert({
+      deslocamento_svo_id: deslocSvo.id,
+      ordem_svo_id: ordemSvo.id,
+      vinculado_por: gestorSvo.id,
+    });
+    await schema.transaction(async (trx) => {
+      await trx('deslocamentos_svo_roteiros').insert({
+        deslocamento_id: deslocSvo.id,
+        versao: 1,
+        origem_endereco: 'Sede SVO',
+        origem_lat: -10.9,
+        origem_lng: -37.05,
+        destino_final_endereco: 'Sede SVO',
+        destino_final_lat: -10.9,
+        destino_final_lng: -37.05,
+        retornar_origem: true,
+        distancia_estimada_metros: 4200,
+        metodo_calculo_distancia: 'OSRM',
+        geometria_roteiro: '?SVO?GEO',
+        atualizado_por: gestorSvo.id,
+      });
+      await trx('deslocamentos_svo_roteiro_versoes').insert({
+        deslocamento_id: deslocSvo.id,
+        versao: 1,
+        autor_id: gestorSvo.id,
+        justificativa: 'Roteiro SVO inicial',
+        snapshot: {
+          deslocamentoId: deslocSvo.id,
+          origemDados: 'PLANEJAMENTO',
+          versao: 1,
+          metodo: 'OSRM',
+          distanciaMetros: 4200,
+          geometria: '?SVO?GEO',
+          roteiro: {
+            origem: { endereco: 'Sede SVO', coordenadas: { latitude: -10.9, longitude: -37.05 } },
+            destinoFinal: { endereco: 'Sede SVO', coordenadas: { latitude: -10.9, longitude: -37.05 } },
+            retornarOrigem: true,
+            etapas: [
+              {
+                ordemId: ordemSvo.id,
+                tipo: 'COLETA',
+                sequencia: 1,
+                endereco: 'Rua Coleta SVO',
+                coordenadas: { latitude: -10.95, longitude: -37.08 },
+                realizadaEm: t1.toISOString(),
+                realizadaPor: motSvo1.usuarioId,
+              },
+            ],
+          },
+        },
+      });
+    });
+    await schema('checkpoints_gps').insert({
+      operacao: 'SVO',
+      deslocamento_svo_id: deslocSvo.id,
+      ordem_svo_id: ordemSvo.id,
+      versao_roteiro_svo: 1,
+      etapa: 'CHEGADA',
+      origem: 'GPS',
+      latitude: -10.955555,
+      longitude: -37.088888,
+      precisao_metros: 12,
+      autor_id: motSvo1.usuarioId,
+      capturado_em: t1,
+    });
+
+    // Confirma colisão real de IDs (ADM id === SVO id) sem mistura de dados.
+    expect(viagemAdm.id).toBe(ordemSvo.id);
+
+    // 3. Matriz de perfis, unidade, motorista próprio/alheio e cabeçalhos no-store.
+    const urlAdm = `/api/viagens/administrativas/${viagemAdm.id}/historico-geografico`;
+    const urlSvo = `/api/viagens/svo/${ordemSvo.id}/historico-geografico`;
+
+    expect((await request(app).get(urlAdm)).status).toBe(401);
+    expect((await request(app).get(urlSvo)).status).toBe(401);
+    for (const negado of [
+      gestorB.token,
+      gestorSvo.token,
+      motFrota2.token,
+      motSvo1.token,
+      solicitante.token,
+      integranteSvo.token,
+    ]) {
+      expect((await request(app).get(urlAdm).set('Authorization', negado)).status).toBe(403);
+    }
+    for (const negado of [
+      gestorA.token,
+      gestorSvoSemVinculo.token,
+      motFrota1.token,
+      motSvo2.token,
+      solicitante.token,
+      integranteSvo.token,
+    ]) {
+      expect((await request(app).get(urlSvo).set('Authorization', negado)).status).toBe(403);
+    }
+    // Motorista pode consultar, mas nunca exportar.
+    expect((await request(app).get(`${urlAdm}/exportacao`).set('Authorization', motFrota1.token)).status).toBe(403);
+    expect((await request(app).get(`${urlSvo}/exportacao`).set('Authorization', motSvo1.token)).status).toBe(403);
+    expect((await request(app).get(`${urlAdm}/exportacao`).set('Authorization', gestorB.token)).status).toBe(403);
+
+    // Params inválidos -> 400 estrito
+    expect((await request(app).get('/api/viagens/administrativas/abc/historico-geografico').set('Authorization', admin.token)).status).toBe(400);
+    expect((await request(app).get(`${urlAdm}?limite=101`).set('Authorization', admin.token)).status).toBe(400);
+    expect((await request(app).get(`${urlAdm}?invalido=1`).set('Authorization', admin.token)).status).toBe(400);
+
+    // 4. Paginação ADM com limite=2 atravessando empate exato de microssegundos (5 evidências -> 3 páginas, zero duplicatas).
+    const coletadas: Array<{ id: string; tipo: string }> = [];
+    let cursor: string | null = null;
+    let primeiroCursorAdm: string | null = null;
+    for (let pagina = 0; pagina < 5; pagina += 1) {
+      const qs: string = cursor ? `?limite=2&cursor=${encodeURIComponent(cursor)}` : '?limite=2';
+      const res: request.Response = await request(app).get(`${urlAdm}${qs}`).set('Authorization', motFrota1.token);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+      expect(res.body.operacao).toBe('ADMINISTRATIVA');
+      expect(res.body.id).toBe(viagemAdm.id);
+      expect(res.body.versaoUtilizada).toBe(2);
+      expect(res.body.roteiroOriginal).toMatchObject({
+        versao: 1,
+        origemDados: 'PLANEJAMENTO',
+        metodo: 'OSRM',
+        geometriaPlanejada: '?ABC?DEF',
+      });
+      expect(res.body.alteracoes).toHaveLength(1);
+      expect(res.body.alteracoes[0]).toMatchObject({
+        versao: 2,
+        metodo: 'HAVERSINE_APROXIMADO',
+        geometriaPlanejada: null,
+      });
+      expect(JSON.stringify(res.body)).not.toContain('Justificativa privada');
+      expect(JSON.stringify(res.body)).not.toContain('Motivo interno privado');
+      expect(JSON.stringify(res.body)).not.toContain('PII');
+      coletadas.push(...res.body.evidencias);
+      if (pagina === 0) primeiroCursorAdm = res.body.proximoCursor;
+      cursor = res.body.proximoCursor;
+      if (!cursor) break;
+    }
+
+    expect(coletadas).toHaveLength(5);
+    expect(new Set(coletadas.map((e) => e.id)).size).toBe(5);
+    expect(coletadas.map((e) => e.tipo)).toEqual([
+      'CHECKPOINT',
+      'PONTO_PERIODICO',
+      'CHECKPOINT',
+      'LACUNA',
+      'CHECKPOINT',
+    ]);
+    // Cursor ADM não pode ser reutilizado em SVO mesmo com ID coincidente!
+    expect(primeiroCursorAdm).toBeTruthy();
+    const reusoCruzado = await request(app)
+      .get(`${urlSvo}?cursor=${encodeURIComponent(primeiroCursorAdm!)}`)
+      .set('Authorization', admin.token);
+    expect(reusoCruzado.status).toBe(400);
+    expect(reusoCruzado.body.codigo).toBe('HISTORICO_CURSOR_INVALIDO');
+
+    // SVO devolve apenas seus próprios dados (nunca os da ADM #1!)
+    const resSvo = await request(app).get(urlSvo).set('Authorization', gestorSvo.token);
+    expect(resSvo.status, JSON.stringify(resSvo.body)).toBe(200);
+    expect(resSvo.headers['cache-control']).toBe('no-store');
+    expect(resSvo.body.operacao).toBe('SVO');
+    expect(resSvo.body.deslocamentoId).toBe(deslocSvo.id);
+    expect(resSvo.body.evidencias).toHaveLength(1);
+    expect(resSvo.body.evidencias[0]).toMatchObject({
+      tipo: 'CHECKPOINT',
+      marco: 'CHEGADA',
+      origem: 'GPS',
+      versaoRoteiro: 1,
+      ordemSvoId: ordemSvo.id,
+      coordenadas: { latitude: -10.955555, longitude: -37.088888 },
+    });
+    expect(JSON.stringify(resSvo.body)).not.toContain('-10.912345');
+
+    // 5. Exportação CSV + auditoria atômica na mesma transação.
+    const exp = await request(app).get(`${urlAdm}/exportacao`).set('Authorization', gestorA.token);
+    expect(exp.status).toBe(200);
+    expect(exp.headers['cache-control']).toBe('no-store');
+    expect(exp.headers['content-type']).toContain('text/csv; charset=utf-8');
+    expect(exp.headers['content-disposition']).toBe(
+      `attachment; filename="historico-administrativa-${viagemAdm.id}.csv"`,
+    );
+    expect(exp.text).toContain('-10,912345;-37,054321');
+    expect(exp.text).toContain('SINAL_PERDIDO');
+    expect(exp.text).not.toContain('Motorista Frota Um PII');
+    expect(exp.text).not.toContain('Solicitante PII');
+    const auditoriaExp = await schema('auditorias')
+      .where({
+        usuario_id: gestorA.id,
+        modulo: 'RELATORIOS',
+        acao: `EXPORTOU_HISTORICO_GEOGRAFICO operacao=ADMINISTRATIVA registro=${viagemAdm.id} linhas=5`,
+      })
+      .first();
+    expect(auditoriaExp).toBeDefined();
+
+    // 6. Revogação entre página 1 e página 2 e antes de nova exportação.
+    await schema('gestores_unidades')
+      .where({ usuario_id: gestorA.id, unidade_id: unidadeAdmA })
+      .del();
+    const pag2Revogada = await request(app)
+      .get(`${urlAdm}?cursor=${encodeURIComponent(primeiroCursorAdm!)}`)
+      .set('Authorization', gestorA.token);
+    expect(pag2Revogada.status).toBe(403);
+    const expRevogada = await request(app)
+      .get(`${urlAdm}/exportacao`)
+      .set('Authorization', gestorA.token);
+    expect(expRevogada.status).toBe(403);
+    const totalAuditoriasGestorA = await schema('auditorias')
+      .where({ usuario_id: gestorA.id, modulo: 'RELATORIOS' })
+      .count<{ count: string }[]>('*')
+      .first();
+    expect(Number(totalAuditoriasGestorA?.count)).toBe(1);
+    // Restaura vínculo de gestorA
+    await schema('gestores_unidades').insert({ usuario_id: gestorA.id, unidade_id: unidadeAdmA });
+  });
+
+  it('nega operação ativa, permite cancelada após saída, exige encerramento físico SVO e trata legado', async () => {
+    const agora = new Date();
+    const antes = new Date(agora.getTime() - 600_000);
+
+    // Viagem ADM em andamento -> negada (409)
+    const [solAtiva] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede',
+        destino: 'Unidade',
+        finalidade: 'Teste ativa',
+        data_saida_desejada: antes,
+        status: 'AGENDADA',
+      })
+      .returning('id');
+    const [viagemAtiva] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solAtiva.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'EM_ANDAMENTO',
+        data_hora_efetiva_saida: antes,
+        km_inicial: 1100,
+      })
+      .returning('id');
+    expect(
+      (await request(app).get(`/api/viagens/administrativas/${viagemAtiva.id}/historico-geografico`).set('Authorization', admin.token)).status,
+    ).toBe(409);
+
+    // Viagem ADM cancelada ANTES da saída -> negada (409); cancelada APÓS saída -> permitida (200 SEM_DADOS; exportação bloqueada 409)
+    const [viagemCancAntes] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solAtiva.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'CANCELADA',
+      })
+      .returning('id');
+    expect(
+      (await request(app).get(`/api/viagens/administrativas/${viagemCancAntes.id}/historico-geografico`).set('Authorization', admin.token)).status,
+    ).toBe(409);
+
+    const [viagemCancApos] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solAtiva.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'CANCELADA',
+        data_hora_efetiva_saida: antes,
+        km_inicial: 1110,
+      })
+      .returning('id');
+    const resCancApos = await request(app)
+      .get(`/api/viagens/administrativas/${viagemCancApos.id}/historico-geografico`)
+      .set('Authorization', admin.token);
+    expect(resCancApos.status).toBe(200);
+    expect(resCancApos.body).toMatchObject({
+      estadoEvidencias: 'SEM_DADOS',
+      evidencias: [],
+      proximoCursor: null,
+    });
+    expect(
+      (await request(app).get(`/api/viagens/administrativas/${viagemCancApos.id}/historico-geografico/exportacao`).set('Authorization', admin.token)).status,
+    ).toBe(409);
+
+    // SVO: Ordem 1 CONCLUIDA mas deslocamento físico compartilhado ainda EM_CURSO com Ordem 2 -> NEGADO (409)!
+    const [s1, s2] = await schema('solicitacoes_svo')
+      .insert([
+        { registrante_id: gestorSvo.id, dados_solicitante: 'S1', local_ocorrencia: 'L1', status: 'CONCLUIDA' },
+        { registrante_id: gestorSvo.id, dados_solicitante: 'S2', local_ocorrencia: 'L2', status: 'EM_ANDAMENTO' },
+      ])
+      .returning('id');
+    const [o1, o2] = await schema('ordens_svo')
+      .insert([
+        {
+          solicitacao_id: s1.id,
+          status: 'CONCLUIDA',
+          veiculo_id: veiculoSvoId,
+          motorista_id: motSvo1.motoristaId,
+          data_hora_chamado: antes,
+          data_hora_saida: antes,
+          data_hora_conclusao: agora,
+          km_inicial: 2100,
+          km_final: 2110,
+        },
+        {
+          solicitacao_id: s2.id,
+          status: 'EM_DESLOCAMENTO',
+          veiculo_id: veiculoSvoId,
+          motorista_id: motSvo1.motoristaId,
+          data_hora_chamado: antes,
+          data_hora_saida: antes,
+          km_inicial: 2100,
+        },
+      ])
+      .returning('id');
+    const [dsEmCurso] = await schema('deslocamentos_svo')
+      .insert({
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        status: 'EM_CURSO',
+        data_hora_saida: antes,
+        km_inicial: 2100,
+        iniciado_por: motSvo1.usuarioId,
+      })
+      .returning('id');
+    await schema('deslocamentos_svo_ordens').insert([
+      { deslocamento_svo_id: dsEmCurso.id, ordem_svo_id: o1.id, vinculado_por: gestorSvo.id },
+      { deslocamento_svo_id: dsEmCurso.id, ordem_svo_id: o2.id, vinculado_por: gestorSvo.id },
+    ]);
+    expect(
+      (await request(app).get(`/api/viagens/svo/${o1.id}/historico-geografico`).set('Authorization', gestorSvo.token)).status,
+    ).toBe(409);
+
+    // Ordem SVO legada concluída sem deslocamento físico -> 200 SEM_DADOS
+    const [sLeg] = await schema('solicitacoes_svo')
+      .insert({ registrante_id: gestorSvo.id, dados_solicitante: 'Legado', local_ocorrencia: 'Local', status: 'CONCLUIDA' })
+      .returning('id');
+    const [oLeg] = await schema('ordens_svo')
+      .insert({
+        solicitacao_id: sLeg.id,
+        status: 'CONCLUIDA',
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        data_hora_chamado: antes,
+        data_hora_saida: antes,
+        data_hora_conclusao: agora,
+        km_inicial: 2200,
+        km_final: 2215,
+      })
+      .returning('id');
+    const resLeg = await request(app)
+      .get(`/api/viagens/svo/${oLeg.id}/historico-geografico`)
+      .set('Authorization', gestorSvo.token);
+    expect(resLeg.status).toBe(200);
+    expect(resLeg.body).toMatchObject({ estadoEvidencias: 'SEM_DADOS', deslocamentoId: null, evidencias: [] });
+  });
+
+  it('prova que retenção SCRUM-295 (90d e 12m) elimina acesso na consulta, paginação e exportação', async () => {
+    const { rows: [datas] } = await schema.raw<{ rows: [{ antiga: Date; fimAntiga: Date }] }>(
+      "SELECT now() - interval '13 months' AS antiga, now() - interval '13 months' + interval '30 minutes' AS fimAntiga",
+    );
+    const [solAnt] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede',
+        destino: 'Interior',
+        finalidade: 'Retenção QA',
+        data_saida_desejada: datas.antiga,
+        status: 'CONCLUIDA',
+      })
+      .returning('id');
+    const [viagemAnt] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solAnt.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'CONCLUIDA',
+        data_hora_efetiva_saida: datas.antiga,
+        data_hora_efetiva_chegada: datas.fimAntiga,
+        km_inicial: 3000,
+        km_final: 3050,
+      })
+      .returning('id');
+
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemAnt.id,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.888888,
+      longitude: -37.111111,
+      precisao_metros: 10,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: datas.antiga,
+    });
+    const [loteAnt] = await schema('lotes_percurso_gps')
+      .insert({
+        viagem_frota_id: viagemAnt.id,
+        chave: randomUUID(),
+        motorista_id: motFrota1.usuarioId,
+        hash_conteudo: Buffer.alloc(32, 0xb),
+      })
+      .returning('id');
+    const geracaoAnt = randomUUID();
+    await schema('pontos_percurso_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemAnt.id,
+        tipo: 'PONTO',
+        latitude: -10.889999,
+        longitude: -37.112222,
+        precisao_metros: 12,
+        capturado_em: new Date(datas.antiga.getTime() + 60_000),
+        lote_id: loteAnt.id,
+        geracao: geracaoAnt,
+        sequencia: 1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemAnt.id,
+        tipo: 'PONTO',
+        latitude: -10.890111,
+        longitude: -37.113333,
+        precisao_metros: 12,
+        capturado_em: new Date(datas.antiga.getTime() + 120_000),
+        lote_id: loteAnt.id,
+        geracao: geracaoAnt,
+        sequencia: 2,
+      },
+    ]);
+
+    const url = `/api/viagens/administrativas/${viagemAnt.id}/historico-geografico`;
+
+    // Antes do expurgo: 3 evidências, captura cursor na página 1 (limite=1).
+    const antesExpurgo = await request(app).get(`${url}?limite=1`).set('Authorization', gestorA.token);
+    expect(antesExpurgo.status).toBe(200);
+    expect(antesExpurgo.body.estadoEvidencias).toBe('DISPONIVEL');
+    expect(antesExpurgo.body.proximoCursor).toBeTruthy();
+    const cursorSalvo = antesExpurgo.body.proximoCursor as string;
+
+    // 1) Expurgo de 90 dias (pontos intermediários): checkpoints preservados, pontos eliminados, sem estimativa de lacuna!
+    const exp90 = await executarRetencaoDadosFase3(
+      job,
+      { politica: 'gps_intermediarios', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_293', executorId: admin.id },
+      flagsRetencao,
+      true,
+    );
+    expect(exp90.lotes.reduce((s, l) => s + l.tratados, 0)).toBeGreaterThanOrEqual(2);
+
+    const apos90 = await request(app).get(url).set('Authorization', gestorA.token);
+    expect(apos90.status).toBe(200);
+    expect(apos90.body.estadoEvidencias).toBe('DISPONIVEL');
+    expect(apos90.body.estadoRetencao).toMatchObject({
+      checkpoints: 'DISPONIVEL',
+      pontosIntermediarios: 'DESCARTADO_RETENCAO',
+      permiteEstimativaDeLacuna: false,
+    });
+    expect(apos90.body.evidencias).toHaveLength(1);
+    expect(apos90.body.evidencias[0].tipo).toBe('CHECKPOINT');
+    expect(apos90.body.segmentos).toEqual([]);
+    expect(JSON.stringify(apos90.body)).not.toContain('-10.889999');
+
+    // 2) Expurgo de 12 meses (checkpoints): elimina acesso na página 1, no cursor já emitido E na exportação (410 sem auditoria)!
+    const auditoriasAntes = await schema('auditorias')
+      .whereLike('acao', `EXPORTOU_HISTORICO_GEOGRAFICO operacao=ADMINISTRATIVA registro=${viagemAnt.id} %`)
+      .count<{ count: string }[]>('*')
+      .first();
+
+    const exp12m = await executarRetencaoDadosFase3(
+      job,
+      { politica: 'gps_checkpoints', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_293', executorId: admin.id },
+      flagsRetencao,
+      true,
+    );
+    expect(exp12m.lotes.reduce((s, l) => s + l.tratados, 0)).toBeGreaterThanOrEqual(1);
+
+    const apos12m = await request(app).get(url).set('Authorization', gestorA.token);
+    expect(apos12m.status).toBe(200);
+    expect(apos12m.body).toMatchObject({
+      estadoEvidencias: 'DESCARTADO',
+      evidencias: [],
+      segmentos: [],
+      proximoCursor: null,
+    });
+    expect(JSON.stringify(apos12m.body)).not.toContain('-10.888888');
+
+    // Cursor salvo antes do expurgo também não recupera nenhum ponto!
+    const comCursorAntigo = await request(app)
+      .get(`${url}?cursor=${encodeURIComponent(cursorSalvo)}`)
+      .set('Authorization', gestorA.token);
+    expect(comCursorAntigo.status).toBe(200);
+    expect(comCursorAntigo.body).toMatchObject({
+      estadoEvidencias: 'DESCARTADO',
+      evidencias: [],
+      proximoCursor: null,
+    });
+
+    // Exportação bloqueada com 410 e sem gravar auditoria de exportação!
+    const expBloqueada = await request(app)
+      .get(`${url}/exportacao`)
+      .set('Authorization', gestorA.token);
+    expect(expBloqueada.status).toBe(410);
+    expect(expBloqueada.body.codigo).toBe('HISTORICO_EVIDENCIAS_DESCARTADAS');
+
+    const auditoriasDepois = await schema('auditorias')
+      .whereLike('acao', `EXPORTOU_HISTORICO_GEOGRAFICO operacao=ADMINISTRATIVA registro=${viagemAnt.id} %`)
+      .count<{ count: string }[]>('*')
+      .first();
+    expect(Number(auditoriasDepois?.count)).toBe(Number(auditoriasAntes?.count));
+  });
+});

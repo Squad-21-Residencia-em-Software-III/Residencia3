@@ -47,6 +47,10 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /viagens/ordens-svo/pendentes`, `GET /viagens/ordens-svo/:id/designacoes`, `POST /viagens/ordens-svo/:id/reprogramar` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `PATCH /viagens/ordens-svo/:id/chegar-local` | ❌ | ❌ | ❌ | ❌ | ❌ | 🔗⁷ | ❌ |
 | `PATCH /viagens/administrativas/:id/reprogramar` | ✅ | ❌ | 🔗³ | ❌ | ❌ | ❌ | ❌ |
+| `GET /viagens/administrativas/:id/historico-geografico` | ✅ | ❌ | 🔗³ | ❌ | 🔗⁷ | ❌ | ❌ |
+| `GET /viagens/administrativas/:id/historico-geografico/exportacao` | ✅ | ❌ | 🔗³ | ❌ | ❌ | ❌ | ❌ |
+| `GET /viagens/svo/:id/historico-geografico` | ✅ | ❌ | ❌ | 🔗² | ❌ | 🔗⁷ | ❌ |
+| `GET /viagens/svo/:id/historico-geografico/exportacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `GET /viagens` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | 🔗⁷ | 🔗⁷ | ❌ |
 | `POST /viagens`, `PATCH /viagens/:id/cancelar` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
 | `PATCH /viagens/:id/iniciar`, `/finalizar` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | 🔗⁷ | 🔗⁷ | ❌ |

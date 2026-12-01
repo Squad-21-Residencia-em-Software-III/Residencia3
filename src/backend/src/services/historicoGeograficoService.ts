@@ -1,0 +1,999 @@
+import type { Knex } from 'knex';
+import type { z } from 'zod';
+import { PERFIS, type Perfil } from '../constants/perfis';
+import { UNIDADES } from '../constants/unidades';
+import { AppError } from '../errors/AppError';
+import type { AmostraPercursoGps, MotivoLacunaGps } from '../validators/capturaPeriodicaGpsSchemas';
+import {
+  codificarCursorHistorico,
+  decodificarCursorHistorico,
+  type AutorHistorico,
+  type ConsultaHistorico,
+  type CursorHistoricoPayload,
+  type detalheHistoricoSchema,
+  type EstadoEvidenciasHistorico,
+  type evidenciaGeograficaSchema,
+  type pontoSnapshotHistoricoSchema,
+  type ReferenciaHistorico,
+  type revisaoHistoricoSchema,
+} from '../validators/historicoGeograficoSchemas';
+import type { TipoOperacao } from '../validators/viagemSchemas';
+import { classificarSegmentosPercurso } from './capturaPeriodicaGpsService';
+import { consultarHistoricoGeografico } from './consultaHistoricoGeografico';
+import { consultarEstadoHistoricoGps } from './estadoHistoricoGps';
+import {
+  exportarEvidenciasGeograficas,
+  type ResultadoLeituraExportacao,
+} from './exportacaoHistoricoGeografico';
+
+type RevisaoInput = z.input<typeof revisaoHistoricoSchema>;
+type PontoSnapshotInput = z.input<typeof pontoSnapshotHistoricoSchema>;
+type EvidenciaInput = z.input<typeof evidenciaGeograficaSchema>;
+
+interface LinhaEvidenciaSql {
+  identidade: string;
+  tipo: 'CHECKPOINT' | 'PONTO_PERIODICO' | 'LACUNA';
+  marco: 'SAIDA' | 'PARADA' | 'CHEGADA' | 'ENTREGA' | 'FINAL' | null;
+  origem: 'GPS' | 'DISPENSA' | 'REGISTRO_ADMINISTRATIVO' | 'EMERGENCIA' | null;
+  versao_roteiro: number | null;
+  parada_id: number | null;
+  ordem_svo_id: number | null;
+  baixa_precisao: boolean;
+  ocorrido_em: Date | string | null;
+  capturado_em: Date | string | null;
+  recebido_em: Date | string | null;
+  lacuna_inicio_em: Date | string | null;
+  lacuna_fim_em: Date | string | null;
+  lacuna_motivo: MotivoLacunaGps | null;
+  latitude: number | null;
+  longitude: number | null;
+  precisao_metros: number | null;
+  cursor_ts: string;
+  fonte_ordem: 0 | 1;
+  origem_id: string | number;
+}
+
+interface ContextoOperacaoResolvido {
+  operacao: TipoOperacao;
+  registroId: number;
+  operacaoFisicaId: number | null;
+  solicitacaoAdmId: number | null;
+  viagemAdm?: {
+    id: number;
+    solicitacao_id: number | null;
+    versao_roteiro_aprovada: number | null;
+    versao_roteiro_inicio: number | null;
+  };
+  solicitacaoAdm?: {
+    origem: string;
+    origem_lat: number | null;
+    origem_lng: number | null;
+    destino: string;
+    destino_lat: number | null;
+    destino_lng: number | null;
+    distancia_estimada_metros: number | null;
+    metodo_calculo_distancia: string | null;
+    geometria_roteiro: string | null;
+    retornar_origem: boolean;
+  };
+  deslocamentoSvo?: {
+    id: number;
+    versao_roteiro_saida: number | null;
+  };
+}
+
+function paraIso(valor: Date | string | null | undefined): string | null {
+  if (valor === null || valor === undefined) return null;
+  const data = valor instanceof Date ? valor : new Date(valor);
+  return Number.isFinite(data.getTime()) ? data.toISOString() : null;
+}
+
+function paraCoordenadas(
+  lat: unknown,
+  lng: unknown,
+): { latitude: number; longitude: number } | null {
+  if (lat === null || lat === undefined || lng === null || lng === undefined) return null;
+  const latitude = Number(lat);
+  const longitude = Number(lng);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  return { latitude, longitude };
+}
+
+function metodoSeguro(valor: unknown): 'OSRM' | 'HAVERSINE_APROXIMADO' | 'INDISPONIVEL' {
+  if (valor === 'OSRM' || valor === 'HAVERSINE_APROXIMADO' || valor === 'INDISPONIVEL') {
+    return valor;
+  }
+  return 'INDISPONIVEL';
+}
+
+function continuidadeConfigurada(): number | undefined {
+  const bruto = process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+  if (!bruto || !/^[1-9]\d*$/.test(bruto)) return undefined;
+  const valor = Number(bruto);
+  return Number.isSafeInteger(valor) && valor <= 86400 ? valor : undefined;
+}
+
+async function revalidarUsuarioAtivo(trx: Knex.Transaction, autor: AutorHistorico): Promise<void> {
+  const conta = await trx('usuarios')
+    .where({ id: autor.id })
+    .forShare()
+    .first<{ id: number; ativo: boolean; perfil: Perfil }>('id', 'ativo', 'perfil');
+  if (!conta?.ativo || conta.perfil !== autor.perfil) {
+    throw new AppError(
+      'Usuário inativo ou perfil alterado durante a operação.',
+      403,
+      'HISTORICO_ACESSO_REVOGADO',
+    );
+  }
+}
+
+async function resolverContextoAdministrativo(
+  trx: Knex.Transaction,
+  autor: AutorHistorico,
+  viagemId: number,
+): Promise<ContextoOperacaoResolvido | undefined> {
+  const viagem = await trx('viagens_frota')
+    .where({ id: viagemId })
+    .forShare()
+    .first<{
+      id: number;
+      solicitacao_id: number | null;
+      motorista_id: number;
+      status: string;
+      data_hora_efetiva_saida: Date | null;
+      data_hora_efetiva_chegada: Date | null;
+      versao_roteiro_aprovada: number | null;
+      versao_roteiro_inicio: number | null;
+    }>(
+      'id',
+      'solicitacao_id',
+      'motorista_id',
+      'status',
+      'data_hora_efetiva_saida',
+      'data_hora_efetiva_chegada',
+      'versao_roteiro_aprovada',
+      'versao_roteiro_inicio',
+    );
+  if (!viagem) return undefined;
+
+  const solicitacao =
+    viagem.solicitacao_id !== null
+      ? await trx('solicitacoes_viagem')
+          .where({ id: viagem.solicitacao_id })
+          .forShare()
+          .first<{
+            id: number;
+            unidade_id: number | null;
+            origem: string;
+            origem_lat: number | null;
+            origem_lng: number | null;
+            destino: string;
+            destino_lat: number | null;
+            destino_lng: number | null;
+            distancia_estimada_metros: number | null;
+            metodo_calculo_distancia: string | null;
+            geometria_roteiro: string | null;
+            retornar_origem: boolean;
+          }>(
+            'id',
+            'unidade_id',
+            'origem',
+            'origem_lat',
+            'origem_lng',
+            'destino',
+            'destino_lat',
+            'destino_lng',
+            'distancia_estimada_metros',
+            'metodo_calculo_distancia',
+            'geometria_roteiro',
+            'retornar_origem',
+          )
+      : undefined;
+
+  // Autorização por escopo/vínculo antes do estado de encerramento para não vazar metadados.
+  if (autor.perfil === PERFIS.GESTOR_FROTA) {
+    const unidadeId = solicitacao?.unidade_id ?? null;
+    const vinculoUnidade =
+      unidadeId !== null
+        ? await trx('gestores_unidades')
+            .where({ usuario_id: autor.id, unidade_id: unidadeId })
+            .forShare()
+            .first('unidade_id')
+        : undefined;
+    if (!vinculoUnidade) {
+      throw new AppError(
+        'Você não tem competência sobre a unidade desta viagem.',
+        403,
+        'HISTORICO_ACESSO_NEGADO',
+      );
+    }
+  } else if (autor.perfil === PERFIS.MOTORISTA_FROTA) {
+    const vinculoMotorista = await trx('motoristas')
+      .where({ id: viagem.motorista_id, usuario_id: autor.id })
+      .forShare()
+      .first('id');
+    if (!vinculoMotorista) {
+      throw new AppError(
+        'Esta viagem não está vinculada ao motorista autenticado.',
+        403,
+        'HISTORICO_ACESSO_NEGADO',
+      );
+    }
+  } else if (autor.perfil !== PERFIS.ADMINISTRADOR) {
+    throw new AppError('Perfil sem permissão para esta operação.', 403, 'HISTORICO_ACESSO_NEGADO');
+  }
+
+  const encerrada =
+    viagem.status === 'CONCLUIDA' ||
+    (viagem.status === 'CANCELADA' && viagem.data_hora_efetiva_saida !== null);
+  if (!encerrada) {
+    throw new AppError(
+      'O histórico geográfico só fica disponível após o encerramento efetivo da viagem.',
+      409,
+      'HISTORICO_OPERACAO_NAO_ENCERRADA',
+    );
+  }
+
+  return {
+    operacao: 'ADMINISTRATIVA',
+    registroId: viagem.id,
+    operacaoFisicaId: viagem.id,
+    solicitacaoAdmId: viagem.solicitacao_id,
+    viagemAdm: {
+      id: viagem.id,
+      solicitacao_id: viagem.solicitacao_id,
+      versao_roteiro_aprovada: viagem.versao_roteiro_aprovada,
+      versao_roteiro_inicio: viagem.versao_roteiro_inicio,
+    },
+    solicitacaoAdm: solicitacao,
+  };
+}
+
+async function resolverContextoSvo(
+  trx: Knex.Transaction,
+  autor: AutorHistorico,
+  ordemId: number,
+): Promise<ContextoOperacaoResolvido | undefined> {
+  const ordem = await trx('ordens_svo')
+    .where({ id: ordemId })
+    .forShare()
+    .first<{
+      id: number;
+      motorista_id: number | null;
+      status: string;
+      data_hora_saida: Date | null;
+      data_hora_conclusao: Date | null;
+    }>('id', 'motorista_id', 'status', 'data_hora_saida', 'data_hora_conclusao');
+  if (!ordem) return undefined;
+
+  const vinculoDeslocamento = await trx('deslocamentos_svo_ordens')
+    .where({ ordem_svo_id: ordem.id })
+    .forShare()
+    .first<{ deslocamento_svo_id: number }>('deslocamento_svo_id');
+
+  const deslocamento = vinculoDeslocamento
+    ? await trx('deslocamentos_svo')
+        .where({ id: vinculoDeslocamento.deslocamento_svo_id })
+        .forShare()
+        .first<{
+          id: number;
+          motorista_id: number;
+          status: string;
+          data_hora_saida: Date | null;
+          data_hora_conclusao: Date | null;
+          versao_roteiro_saida: number | null;
+        }>(
+          'id',
+          'motorista_id',
+          'status',
+          'data_hora_saida',
+          'data_hora_conclusao',
+          'versao_roteiro_saida',
+        )
+    : undefined;
+
+  // Autorização por competência SVO / vínculo do motorista antes de verificar encerramento.
+  if (autor.perfil === PERFIS.GESTOR_SVO) {
+    const unidadeSvo = await trx('unidades')
+      .where({ nome: UNIDADES.SVO })
+      .forShare()
+      .first<{ id: number }>('id');
+    const associado = unidadeSvo
+      ? await trx('gestores_unidades')
+          .where({ usuario_id: autor.id, unidade_id: unidadeSvo.id })
+          .forShare()
+          .first('unidade_id')
+      : undefined;
+    if (!associado) {
+      throw new AppError(
+        'Você não está associado à unidade SVO.',
+        403,
+        'HISTORICO_ACESSO_NEGADO',
+      );
+    }
+  } else if (autor.perfil === PERFIS.MOTORISTA_SVO) {
+    const motorista = await trx('motoristas')
+      .where({ usuario_id: autor.id })
+      .forShare()
+      .first<{ id: number }>('id');
+    const motoristaDaOrdem = motorista !== undefined && ordem.motorista_id === motorista.id;
+    const motoristaDoDeslocamento =
+      !deslocamento || (motorista !== undefined && deslocamento.motorista_id === motorista.id);
+    if (!motoristaDaOrdem || !motoristaDoDeslocamento) {
+      throw new AppError(
+        'Esta operação SVO não está vinculada ao motorista autenticado.',
+        403,
+        'HISTORICO_ACESSO_NEGADO',
+      );
+    }
+  } else if (autor.perfil !== PERFIS.ADMINISTRADOR) {
+    throw new AppError('Perfil sem permissão para esta operação.', 403, 'HISTORICO_ACESSO_NEGADO');
+  }
+
+  if (deslocamento) {
+    const ordensVinculadas = await trx('deslocamentos_svo_ordens as v')
+      .join('ordens_svo as o', 'o.id', 'v.ordem_svo_id')
+      .where('v.deslocamento_svo_id', deslocamento.id)
+      .forShare('o')
+      .select<{ id: number; status: string }[]>('o.id', 'o.status');
+    const todasOrdensEncerradas =
+      ordensVinculadas.length > 0 &&
+      ordensVinculadas.every((item) => item.status === 'CONCLUIDA' || item.status === 'CANCELADA');
+    const deslocamentoEncerrado =
+      (deslocamento.status === 'CONCLUIDO' &&
+        deslocamento.data_hora_saida !== null &&
+        deslocamento.data_hora_conclusao !== null) ||
+      (deslocamento.status === 'CANCELADO' && deslocamento.data_hora_saida !== null);
+    if (!deslocamentoEncerrado || !todasOrdensEncerradas) {
+      throw new AppError(
+        'O histórico geográfico SVO só fica disponível após o encerramento físico do deslocamento.',
+        409,
+        'HISTORICO_OPERACAO_NAO_ENCERRADA',
+      );
+    }
+  } else {
+    const ordemLegadaEncerrada =
+      ordem.status === 'CONCLUIDA' ||
+      (ordem.status === 'CANCELADA' && ordem.data_hora_saida !== null);
+    if (!ordemLegadaEncerrada) {
+      throw new AppError(
+        'O histórico geográfico SVO só fica disponível após o encerramento da operação.',
+        409,
+        'HISTORICO_OPERACAO_NAO_ENCERRADA',
+      );
+    }
+  }
+
+  return {
+    operacao: 'SVO',
+    registroId: ordem.id,
+    operacaoFisicaId: deslocamento?.id ?? null,
+    solicitacaoAdmId: null,
+    deslocamentoSvo: deslocamento
+      ? { id: deslocamento.id, versao_roteiro_saida: deslocamento.versao_roteiro_saida }
+      : undefined,
+  };
+}
+
+async function resolverContextoAutorizado(
+  trx: Knex.Transaction,
+  autor: AutorHistorico,
+  referencia: ReferenciaHistorico,
+): Promise<ContextoOperacaoResolvido | undefined> {
+  await revalidarUsuarioAtivo(trx, autor);
+  return referencia.operacao === 'ADMINISTRATIVA'
+    ? resolverContextoAdministrativo(trx, autor, referencia.id)
+    : resolverContextoSvo(trx, autor, referencia.id);
+}
+
+async function carregarRoteiroAdministrativo(
+  trx: Knex.Transaction,
+  ctx: ContextoOperacaoResolvido,
+): Promise<{
+  roteiroOriginal: RevisaoInput | null;
+  alteracoes: RevisaoInput[];
+  versaoUtilizada: number | null;
+}> {
+  if (!ctx.solicitacaoAdmId || !ctx.viagemAdm) {
+    return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
+  }
+
+  const [versoes, paradasAtuais, usoRecente] = await Promise.all([
+    trx('solicitacoes_viagem_roteiro_versoes')
+      .where({ solicitacao_id: ctx.solicitacaoAdmId })
+      .orderBy('versao', 'asc')
+      .select<{
+        versao: number;
+        retornar_origem: boolean;
+        origem: string;
+        origem_lat: number | null;
+        origem_lng: number | null;
+        destino: string;
+        destino_lat: number | null;
+        destino_lng: number | null;
+        distancia_estimada_metros: number | null;
+        metodo_calculo_distancia: string | null;
+        geometria_roteiro: string | null;
+        snapshot_paradas: unknown;
+      }[]>(
+        'versao',
+        'retornar_origem',
+        'origem',
+        'origem_lat',
+        'origem_lng',
+        'destino',
+        'destino_lat',
+        'destino_lng',
+        'distancia_estimada_metros',
+        'metodo_calculo_distancia',
+        'geometria_roteiro',
+        'snapshot_paradas',
+      ),
+    trx('solicitacoes_viagem_paradas')
+      .where({ solicitacao_id: ctx.solicitacaoAdmId })
+      .select<{ id: number; estado: 'PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA'; decidido_em: Date | null }[]>(
+        'id',
+        'estado',
+        'decidido_em',
+      ),
+    trx('viagens_frota_roteiro_usos')
+      .where({ viagem_frota_id: ctx.viagemAdm.id })
+      .orderBy('versao', 'desc')
+      .first<{ versao: number }>('versao'),
+  ]);
+
+  const paradasPorId = new Map(paradasAtuais.map((p) => [p.id, p]));
+
+  if (versoes.length === 0) {
+    const sol = ctx.solicitacaoAdm;
+    if (!sol || (!sol.metodo_calculo_distancia && sol.origem_lat === null && sol.destino_lat === null)) {
+      return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
+    }
+    const metodo = metodoSeguro(sol.metodo_calculo_distancia);
+    const pontos: PontoSnapshotInput[] = [];
+    if (sol.origem?.trim()) {
+      pontos.push({
+        tipo: 'ORIGEM',
+        ordem: null,
+        endereco: sol.origem.trim(),
+        coordenadas: paraCoordenadas(sol.origem_lat, sol.origem_lng),
+      });
+    }
+    if (sol.destino?.trim()) {
+      pontos.push({
+        tipo: 'DESTINO',
+        ordem: null,
+        endereco: sol.destino.trim(),
+        coordenadas: paraCoordenadas(sol.destino_lat, sol.destino_lng),
+      });
+    }
+    return {
+      roteiroOriginal: {
+        versao: 0,
+        origemDados: 'PLANEJAMENTO',
+        metodo,
+        distanciaMetros: sol.distancia_estimada_metros,
+        geometriaPlanejada: metodo === 'OSRM' ? sol.geometria_roteiro : null,
+        retornarOrigem: sol.retornar_origem,
+        pontos,
+      },
+      alteracoes: [],
+      versaoUtilizada: 0,
+    };
+  }
+
+  const revisoes: RevisaoInput[] = versoes.map((row) => {
+    const metodo = metodoSeguro(row.metodo_calculo_distancia);
+    const brutoParadas = Array.isArray(row.snapshot_paradas) ? row.snapshot_paradas : [];
+    const pontos: PontoSnapshotInput[] = [
+      {
+        tipo: 'ORIGEM',
+        ordem: null,
+        endereco: row.origem,
+        coordenadas: paraCoordenadas(row.origem_lat, row.origem_lng),
+      },
+    ];
+
+    for (const item of brutoParadas) {
+      if (!item || typeof item !== 'object') continue;
+      const p = item as Record<string, unknown>;
+      const paradaId = Number(p.id);
+      const ordem = Number(p.ordem);
+      const endereco = typeof p.endereco === 'string' ? p.endereco.trim() : '';
+      if (!Number.isInteger(paradaId) || paradaId <= 0 || !endereco) continue;
+      const atual = paradasPorId.get(paradaId);
+      const estadoBruto = atual?.estado ?? p.estado;
+      const estado =
+        estadoBruto === 'PENDENTE' || estadoBruto === 'REALIZADA' || estadoBruto === 'NAO_REALIZADA'
+          ? estadoBruto
+          : null;
+      pontos.push({
+        tipo: 'PARADA',
+        ordem: Number.isInteger(ordem) && ordem > 0 ? ordem : null,
+        paradaId,
+        endereco,
+        coordenadas: paraCoordenadas(p.latitude, p.longitude),
+        estado,
+        realizadaEm: paraIso(atual?.decidido_em ?? (p.decidido_em as string | null | undefined)),
+      });
+    }
+
+    pontos.push({
+      tipo: 'DESTINO',
+      ordem: null,
+      endereco: row.destino,
+      coordenadas: paraCoordenadas(row.destino_lat, row.destino_lng),
+    });
+
+    return {
+      versao: row.versao,
+      origemDados: 'PLANEJAMENTO',
+      metodo,
+      distanciaMetros: row.distancia_estimada_metros,
+      geometriaPlanejada: metodo === 'OSRM' ? row.geometria_roteiro : null,
+      retornarOrigem: row.retornar_origem,
+      pontos,
+    };
+  });
+
+  const versaoUtilizada =
+    usoRecente?.versao ??
+    ctx.viagemAdm.versao_roteiro_inicio ??
+    ctx.viagemAdm.versao_roteiro_aprovada ??
+    revisoes[revisoes.length - 1]!.versao;
+
+  return {
+    roteiroOriginal: revisoes[0] ?? null,
+    alteracoes: revisoes.slice(1),
+    versaoUtilizada,
+  };
+}
+
+function extrairPontoSvoSnapshot(
+  tipo: 'ORIGEM' | 'DESTINO',
+  bruto: unknown,
+  descartado: boolean,
+): PontoSnapshotInput | null {
+  if (!bruto || typeof bruto !== 'object') return null;
+  const obj = bruto as Record<string, unknown>;
+  const endereco = typeof obj.endereco === 'string' ? obj.endereco.trim() : '';
+  if (!endereco) return null;
+  const coord =
+    !descartado && obj.coordenadas && typeof obj.coordenadas === 'object'
+      ? paraCoordenadas(
+          (obj.coordenadas as Record<string, unknown>).latitude,
+          (obj.coordenadas as Record<string, unknown>).longitude,
+        )
+      : null;
+  return {
+    tipo,
+    ordem: null,
+    endereco,
+    coordenadas: coord,
+    ...(descartado ? { estadoLocal: 'DESCARTADO_RETENCAO' as const } : {}),
+  };
+}
+
+async function carregarRoteiroSvo(
+  trx: Knex.Transaction,
+  ctx: ContextoOperacaoResolvido,
+): Promise<{
+  roteiroOriginal: RevisaoInput | null;
+  alteracoes: RevisaoInput[];
+  versaoUtilizada: number | null;
+}> {
+  if (!ctx.deslocamentoSvo) {
+    return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
+  }
+
+  const [versoes, vigente] = await Promise.all([
+    trx('deslocamentos_svo_roteiro_versoes')
+      .where({ deslocamento_id: ctx.deslocamentoSvo.id })
+      .orderBy('versao', 'asc')
+      .select<{ versao: number; snapshot: unknown }[]>('versao', 'snapshot'),
+    trx('deslocamentos_svo_roteiros')
+      .where({ deslocamento_id: ctx.deslocamentoSvo.id })
+      .first<{ versao: number; local_descartado_em: Date | null }>('versao', 'local_descartado_em'),
+  ]);
+
+  if (versoes.length === 0) {
+    return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
+  }
+
+  const revisoes: RevisaoInput[] = versoes.map((row) => {
+    const snap = (row.snapshot && typeof row.snapshot === 'object'
+      ? row.snapshot
+      : {}) as Record<string, unknown>;
+    const descartadoGeral =
+      snap.estadoLocal === 'DESCARTADO_RETENCAO' || vigente?.local_descartado_em != null;
+    const metodo = descartadoGeral ? 'INDISPONIVEL' : metodoSeguro(snap.metodo);
+    const distanciaBruta =
+      !descartadoGeral && typeof snap.distanciaMetros === 'number' && Number.isInteger(snap.distanciaMetros)
+        ? snap.distanciaMetros
+        : null;
+    const geometria =
+      !descartadoGeral && metodo === 'OSRM' && typeof snap.geometria === 'string'
+        ? snap.geometria
+        : null;
+    const roteiro =
+      snap.roteiro && typeof snap.roteiro === 'object'
+        ? (snap.roteiro as Record<string, unknown>)
+        : {};
+    const pontos: PontoSnapshotInput[] = [];
+
+    const origem = extrairPontoSvoSnapshot('ORIGEM', roteiro.origem, descartadoGeral);
+    if (origem) pontos.push(origem);
+
+    const etapas = Array.isArray(roteiro.etapas) ? roteiro.etapas : [];
+    for (const [indice, item] of etapas.entries()) {
+      if (!item || typeof item !== 'object') continue;
+      const e = item as Record<string, unknown>;
+      const endereco = typeof e.endereco === 'string' ? e.endereco.trim() : '';
+      if (!endereco) continue;
+      const etapaDescartada = descartadoGeral || e.estadoLocal === 'DESCARTADO_RETENCAO';
+      const tipoEtapa = e.tipo === 'ENTREGA' ? 'ENTREGA' : 'COLETA';
+      const seq = Number(e.sequencia ?? indice + 1);
+      const ordemSvoId = Number(e.ordemId);
+      const coord =
+        !etapaDescartada && e.coordenadas && typeof e.coordenadas === 'object'
+          ? paraCoordenadas(
+              (e.coordenadas as Record<string, unknown>).latitude,
+              (e.coordenadas as Record<string, unknown>).longitude,
+            )
+          : null;
+      pontos.push({
+        tipo: tipoEtapa,
+        ordem: Number.isInteger(seq) && seq > 0 ? seq : indice + 1,
+        ordemSvoId: Number.isInteger(ordemSvoId) && ordemSvoId > 0 ? ordemSvoId : null,
+        endereco,
+        coordenadas: coord,
+        realizadaEm: paraIso(e.realizadaEm as string | Date | null | undefined),
+        ...(etapaDescartada ? { estadoLocal: 'DESCARTADO_RETENCAO' as const } : {}),
+      });
+    }
+
+    const destino = extrairPontoSvoSnapshot('DESTINO', roteiro.destinoFinal, descartadoGeral);
+    if (destino) pontos.push(destino);
+
+    return {
+      versao: row.versao,
+      origemDados: 'PLANEJAMENTO',
+      metodo,
+      distanciaMetros: distanciaBruta,
+      geometriaPlanejada: geometria,
+      ...(typeof roteiro.retornarOrigem === 'boolean' ? { retornarOrigem: roteiro.retornarOrigem } : {}),
+      pontos,
+    };
+  });
+
+  const versaoUtilizada =
+    vigente?.versao ??
+    ctx.deslocamentoSvo.versao_roteiro_saida ??
+    revisoes[revisoes.length - 1]!.versao;
+
+  return {
+    roteiroOriginal: revisoes[0] ?? null,
+    alteracoes: revisoes.slice(1),
+    versaoUtilizada,
+  };
+}
+
+function mapearLinhaEvidencia(row: LinhaEvidenciaSql): EvidenciaInput {
+  return {
+    id: row.identidade,
+    tipo: row.tipo,
+    marco: row.marco,
+    origem: row.origem,
+    versaoRoteiro: row.versao_roteiro,
+    paradaId: row.parada_id,
+    ordemSvoId: row.ordem_svo_id,
+    baixaPrecisao: Boolean(row.baixa_precisao),
+    ocorridoEm: paraIso(row.ocorrido_em),
+    capturadoEm: paraIso(row.capturado_em),
+    recebidoEm: paraIso(row.recebido_em),
+    lacunaInicioEm: paraIso(row.lacuna_inicio_em),
+    lacunaFimEm: paraIso(row.lacuna_fim_em),
+    lacunaMotivo: row.lacuna_motivo,
+    coordenadas: paraCoordenadas(row.latitude, row.longitude),
+    precisaoMetros:
+      row.precisao_metros === null || row.precisao_metros === undefined
+        ? null
+        : Number(row.precisao_metros),
+  };
+}
+
+async function avaliarRetencaoEBuscarEvidencias(
+  trx: Knex.Transaction,
+  ctx: ContextoOperacaoResolvido,
+  limiteBusca: number,
+  cursor?: CursorHistoricoPayload,
+): Promise<{
+  estadoEvidencias: EstadoEvidenciasHistorico;
+  estadoRetencao: {
+    checkpoints: 'DISPONIVEL' | 'NAO_REGISTRADO' | 'DESCARTADO_RETENCAO';
+    pontosIntermediarios: 'DISPONIVEL' | 'NAO_REGISTRADO' | 'DESCARTADO_RETENCAO';
+    permiteEstimativaDeLacuna: boolean;
+    descartadoEm: string | null;
+  };
+  linhas: LinhaEvidenciaSql[];
+}> {
+  if (ctx.operacaoFisicaId === null) {
+    return {
+      estadoEvidencias: 'SEM_DADOS',
+      estadoRetencao: {
+        checkpoints: 'NAO_REGISTRADO',
+        pontosIntermediarios: 'NAO_REGISTRADO',
+        permiteEstimativaDeLacuna: true,
+        descartadoEm: null,
+      },
+      linhas: [],
+    };
+  }
+
+  const estadoGps = await consultarEstadoHistoricoGps(trx, ctx.operacao, ctx.operacaoFisicaId);
+  const colunaEscopo = ctx.operacao === 'ADMINISTRATIVA' ? 'viagem_frota_id' : 'deslocamento_svo_id';
+  const checkpointsDescartados = estadoGps.checkpoints.estado === 'DESCARTADO_RETENCAO';
+  const pontosDescartados = estadoGps.pontos.estado === 'DESCARTADO_RETENCAO';
+
+  let checkpointsAcessiveis = estadoGps.checkpoints.disponiveis;
+  if (checkpointsDescartados && checkpointsAcessiveis > 0) {
+    const { rows: [contagem] } = await trx.raw<{ rows: [{ total: string }] }>(
+      'SELECT count(*) AS total FROM public.checkpoints_gps WHERE operacao = ? AND ?? = ? AND preservacao_legal = true',
+      [ctx.operacao, colunaEscopo, ctx.operacaoFisicaId],
+    );
+    checkpointsAcessiveis = Number(contagem?.total ?? 0);
+  }
+
+  const incluirTodosCheckpoints = !checkpointsDescartados;
+  const incluirPontos = !pontosDescartados && !checkpointsDescartados;
+  const incluirLacunas = incluirPontos || checkpointsAcessiveis > 0;
+  const totalAcessivel =
+    checkpointsAcessiveis +
+    (incluirPontos ? estadoGps.pontos.disponiveis : 0) +
+    (incluirLacunas ? estadoGps.lacunasRegistradas : 0);
+
+  const descartes = [estadoGps.checkpoints.descartadoEm, estadoGps.pontos.descartadoEm]
+    .filter((d): d is Date => d instanceof Date)
+    .sort((a, b) => a.getTime() - b.getTime());
+
+  const estadoRetencao = {
+    checkpoints: estadoGps.checkpoints.estado,
+    pontosIntermediarios: estadoGps.pontos.estado,
+    permiteEstimativaDeLacuna: estadoGps.permiteEstimativaDeLacuna,
+    descartadoEm: descartes[0] ? descartes[0].toISOString() : null,
+  };
+
+  if (totalAcessivel === 0) {
+    return {
+      estadoEvidencias: checkpointsDescartados || pontosDescartados ? 'DESCARTADO' : 'SEM_DADOS',
+      estadoRetencao,
+      linhas: [],
+    };
+  }
+
+  const { rows } = await trx.raw<{ rows: LinhaEvidenciaSql[] }>(
+    `
+    WITH evidencias_unificadas AS (
+      SELECT
+        ('checkpoint:' || c.id::text) AS identidade,
+        'CHECKPOINT'::text AS tipo,
+        c.etapa::text AS marco,
+        c.origem::text AS origem,
+        COALESCE(c.versao_roteiro, c.versao_roteiro_svo) AS versao_roteiro,
+        c.parada_id,
+        c.ordem_svo_id,
+        c.baixa_precisao,
+        c.ocorrido_em,
+        c.capturado_em,
+        c.recebido_em,
+        NULL::timestamptz AS lacuna_inicio_em,
+        NULL::timestamptz AS lacuna_fim_em,
+        NULL::text AS lacuna_motivo,
+        CASE WHEN c.origem = 'GPS' THEN c.latitude ELSE NULL::double precision END AS latitude,
+        CASE WHEN c.origem = 'GPS' THEN c.longitude ELSE NULL::double precision END AS longitude,
+        CASE WHEN c.origem = 'GPS' THEN c.precisao_metros ELSE NULL::double precision END AS precisao_metros,
+        COALESCE(c.capturado_em, c.ocorrido_em, c.recebido_em) AS ordem_ts,
+        0::integer AS fonte_ordem,
+        c.id::bigint AS origem_id
+      FROM public.checkpoints_gps c
+      WHERE c.operacao = ?
+        AND c.?? = ?
+        AND (?::boolean OR c.preservacao_legal = true)
+
+      UNION ALL
+
+      SELECT
+        ('percurso:' || p.id::text) AS identidade,
+        CASE WHEN p.tipo = 'PONTO' THEN 'PONTO_PERIODICO' ELSE 'LACUNA' END AS tipo,
+        NULL::text AS marco,
+        NULL::text AS origem,
+        NULL::integer AS versao_roteiro,
+        NULL::integer AS parada_id,
+        NULL::integer AS ordem_svo_id,
+        false AS baixa_precisao,
+        NULL::timestamptz AS ocorrido_em,
+        p.capturado_em,
+        p.recebido_em,
+        p.lacuna_inicio_em,
+        p.lacuna_fim_em,
+        p.lacuna_motivo::text AS lacuna_motivo,
+        CASE WHEN p.tipo = 'PONTO' THEN p.latitude ELSE NULL::double precision END AS latitude,
+        CASE WHEN p.tipo = 'PONTO' THEN p.longitude ELSE NULL::double precision END AS longitude,
+        CASE WHEN p.tipo = 'PONTO' THEN p.precisao_metros ELSE NULL::double precision END AS precisao_metros,
+        COALESCE(p.lacuna_inicio_em, p.capturado_em) AS ordem_ts,
+        1::integer AS fonte_ordem,
+        p.id::bigint AS origem_id
+      FROM public.pontos_percurso_gps p
+      WHERE p.operacao = ?
+        AND p.?? = ?
+        AND ((p.tipo = 'PONTO' AND ?::boolean) OR (p.tipo = 'LACUNA' AND ?::boolean))
+    )
+    SELECT
+      identidade, tipo, marco, origem, versao_roteiro, parada_id, ordem_svo_id,
+      baixa_precisao, ocorrido_em, capturado_em, recebido_em,
+      lacuna_inicio_em, lacuna_fim_em, lacuna_motivo,
+      latitude, longitude, precisao_metros,
+      to_char(ordem_ts AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts,
+      fonte_ordem, origem_id
+    FROM evidencias_unificadas
+    WHERE (?::timestamptz IS NULL OR (ordem_ts, fonte_ordem, origem_id) > (?::timestamptz, ?::integer, ?::bigint))
+    ORDER BY ordem_ts ASC, fonte_ordem ASC, origem_id ASC
+    LIMIT ?
+    `,
+    [
+      ctx.operacao,
+      colunaEscopo,
+      ctx.operacaoFisicaId,
+      incluirTodosCheckpoints,
+      ctx.operacao,
+      colunaEscopo,
+      ctx.operacaoFisicaId,
+      incluirPontos,
+      incluirLacunas,
+      cursor?.t ?? null,
+      cursor?.t ?? null,
+      cursor?.k ?? 0,
+      cursor?.i ?? 0,
+      limiteBusca,
+    ],
+  );
+
+  return {
+    estadoEvidencias: 'DISPONIVEL',
+    estadoRetencao,
+    linhas: rows,
+  };
+}
+
+function classificarSegmentosDaPagina(
+  evidencias: EvidenciaInput[],
+  permiteEstimativaDeLacuna: boolean,
+) {
+  const amostras: AmostraPercursoGps[] = [];
+  let sequencia = 0;
+  for (const item of evidencias) {
+    if (item.tipo === 'PONTO_PERIODICO' && item.coordenadas && item.capturadoEm) {
+      sequencia += 1;
+      amostras.push({
+        tipo: 'PONTO',
+        sequencia,
+        coordenadas: item.coordenadas,
+        precisaoMetros: item.precisaoMetros ?? 0,
+        capturadoEm: item.capturadoEm,
+      });
+    } else if (
+      item.tipo === 'LACUNA' &&
+      item.lacunaInicioEm &&
+      item.lacunaFimEm &&
+      item.lacunaMotivo
+    ) {
+      sequencia += 1;
+      amostras.push({
+        tipo: 'LACUNA',
+        sequencia,
+        motivo: item.lacunaMotivo,
+        inicioEm: item.lacunaInicioEm,
+        fimEm: item.lacunaFimEm,
+      });
+    }
+  }
+  return classificarSegmentosPercurso(amostras, {
+    intervaloMaximoSegundos: continuidadeConfigurada(),
+    permiteEstimativaDeLacuna,
+    incluirEstimativaLacuna: false,
+  });
+}
+
+export async function lerDetalheHistoricoAutorizadoSql(
+  trx: Knex.Transaction,
+  autor: AutorHistorico,
+  consulta: ConsultaHistorico,
+): Promise<z.input<typeof detalheHistoricoSchema> | undefined> {
+  const cursorDecodificado = consulta.cursor
+    ? decodificarCursorHistorico(consulta.cursor, consulta.operacao, consulta.id)
+    : undefined;
+
+  const ctx = await resolverContextoAutorizado(trx, autor, {
+    operacao: consulta.operacao,
+    id: consulta.id,
+  });
+  if (!ctx) return undefined;
+
+  const roteiro =
+    ctx.operacao === 'ADMINISTRATIVA'
+      ? await carregarRoteiroAdministrativo(trx, ctx)
+      : await carregarRoteiroSvo(trx, ctx);
+
+  const { estadoEvidencias, estadoRetencao, linhas } = await avaliarRetencaoEBuscarEvidencias(
+    trx,
+    ctx,
+    consulta.limite + 1,
+    cursorDecodificado,
+  );
+
+  if (estadoEvidencias !== 'DISPONIVEL') {
+    return {
+      ...(ctx.operacao === 'SVO' ? { deslocamentoId: ctx.operacaoFisicaId } : {}),
+      ...roteiro,
+      estadoEvidencias,
+      estadoRetencao,
+      evidencias: [],
+      segmentos: [],
+      proximoCursor: null,
+    };
+  }
+
+  const temProxima = linhas.length > consulta.limite;
+  const pagina = temProxima ? linhas.slice(0, consulta.limite) : linhas;
+  const evidencias = pagina.map(mapearLinhaEvidencia);
+  const ultimo = pagina[pagina.length - 1];
+  const proximoCursor =
+    temProxima && ultimo
+      ? codificarCursorHistorico({
+          o: consulta.operacao,
+          r: consulta.id,
+          t: ultimo.cursor_ts,
+          k: ultimo.fonte_ordem,
+          i: Number(ultimo.origem_id),
+        })
+      : null;
+
+  return {
+    ...(ctx.operacao === 'SVO' ? { deslocamentoId: ctx.operacaoFisicaId } : {}),
+    ...roteiro,
+    estadoEvidencias,
+    estadoRetencao,
+    evidencias,
+    segmentos: classificarSegmentosDaPagina(evidencias, estadoRetencao.permiteEstimativaDeLacuna),
+    proximoCursor,
+  };
+}
+
+export async function lerEvidenciasExportaveisSql(
+  trx: Knex.Transaction,
+  autor: AutorHistorico,
+  referencia: ReferenciaHistorico,
+  limite: number,
+): Promise<ResultadoLeituraExportacao | undefined> {
+  const ctx = await resolverContextoAutorizado(trx, autor, referencia);
+  if (!ctx) return undefined;
+
+  const { estadoEvidencias, linhas } = await avaliarRetencaoEBuscarEvidencias(trx, ctx, limite);
+  if (estadoEvidencias !== 'DISPONIVEL') {
+    return { estadoEvidencias, evidencias: [] };
+  }
+  return {
+    estadoEvidencias,
+    evidencias: linhas.map(mapearLinhaEvidencia),
+  };
+}
+
+export const historicoGeograficoService = {
+  consultar(entrada: unknown, autor: AutorHistorico) {
+    return consultarHistoricoGeografico(entrada, autor, lerDetalheHistoricoAutorizadoSql);
+  },
+
+  exportar(entrada: unknown, autor: AutorHistorico) {
+    return exportarEvidenciasGeograficas(entrada, autor, lerEvidenciasExportaveisSql);
+  },
+};
