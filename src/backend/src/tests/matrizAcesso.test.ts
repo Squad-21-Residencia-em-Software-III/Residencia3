@@ -113,6 +113,9 @@ const MATRIZ: Regra[] = [
   ['get', '/api/motoristas/1', [A, GF, GS], true],
   ['post', '/api/motoristas', [A, GF, GS], true],
   ['patch', '/api/motoristas/1', [A, GF, GS], true],
+  // SCRUM-310: conferências da CNH (atrás de CONFERENCIA_CNH_ATIVA)
+  ['get', '/api/motoristas/1/conferencias', [A, GF, GS], true],
+  ['post', '/api/motoristas/1/conferencias', [A, GF, GS], true],
 
   ['get', '/api/unidades', [A, S, GF, GS, MF, MS]],
   ['get', '/api/unidades/gestores', [A]],
