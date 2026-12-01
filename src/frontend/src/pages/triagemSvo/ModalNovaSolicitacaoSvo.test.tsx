@@ -4,9 +4,22 @@ import { describe, expect, it, vi } from 'vitest';
 import { ModalNovaSolicitacaoSvo } from './ModalNovaSolicitacaoSvo';
 import { solicitacoesSvoApi } from '../../services/api/solicitacoesSvoApi';
 import { ApiError } from '../../services/api/http';
+import type { CoordenadaMapa } from '../../types/mapa';
+import { recursoAtivo } from '../../config/recursosBackend';
 
 vi.mock('../../services/api/solicitacoesSvoApi', () => ({
   solicitacoesSvoApi: { criar: vi.fn() },
+}));
+vi.mock('../../services/api/mapasApi', () => ({ mapasApi: { buscar: vi.fn(async () => ({ resultados: [], degradado: false })) } }));
+vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: vi.fn(() => false) }));
+// Com a chave de mapas SVO, o seletor real busca endereços; aqui basta um campo de texto.
+vi.mock('../../components/mapas/SeletorLocalMapa', () => ({
+  SeletorLocalMapa: ({ label, valor, onChange }: { label: string; valor: string; onChange: (v: string, c: CoordenadaMapa | null) => void }) => (
+    <label>
+      {label} (mapa)
+      <input value={valor} onChange={(e) => onChange(e.target.value, { latitude: 0, longitude: label.includes('destino') ? 0 : -37 })} />
+    </label>
+  ),
 }));
 vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { nome: 'Gestor SVO' } }) }));
 
@@ -41,8 +54,9 @@ describe('Nova solicitação SVO', () => {
     fireEvent.submit(form);
     expect(solicitacoesSvoApi.criar).toHaveBeenCalledTimes(1);
     expect(solicitacoesSvoApi.criar).toHaveBeenCalledWith({
-      dados_solicitante: 'Pessoa\nDestino: SVO\nSaída desejada: 2099-01-01T10:00\nFinalidade: Coleta',
-      local_ocorrencia: 'Rua A',
+      dados_solicitante: 'Pessoa\nSaída desejada: 2099-01-01T10:00\nFinalidade: Coleta',
+      local_ocorrencia: 'Rua A', local_lat: null, local_lng: null,
+      destino: 'SVO', destino_lat: null, destino_lng: null,
     });
     resolver({ id: 42 } as never);
     await waitFor(() => expect(criada).toHaveBeenCalledWith(42));
@@ -67,4 +81,24 @@ describe('Nova solicitação SVO', () => {
       expect(screen.getByRole('button', { name: 'Registrar solicitação' })).toBeEnabled();
     },
   );
+
+  it('envia coleta e destino estruturados com coordenadas iguais a zero', async () => {
+    vi.mocked(recursoAtivo).mockImplementation((r) => r === 'mapasSvo');
+    vi.mocked(solicitacoesSvoApi.criar).mockReset().mockResolvedValue({ id: 7 } as never);
+    const criada = vi.fn();
+    render(<ModalNovaSolicitacaoSvo onClose={vi.fn()} onCriada={criada} />);
+    await userEvent.type(screen.getByLabelText('Dados do solicitante *'), 'Pessoa');
+    await userEvent.type(screen.getByLabelText('Local de origem da ocorrência (mapa)'), 'Rua A');
+    await userEvent.type(screen.getByLabelText('Local de destino (mapa)'), 'SVO');
+    fireEvent.change(screen.getByLabelText('Data/Hora de Saída Desejada *'), { target: { value: '2099-01-01T10:00' } });
+    await userEvent.type(screen.getByLabelText('Finalidade Institucional *'), 'Coleta');
+    await userEvent.click(screen.getByRole('button', { name: 'Registrar solicitação' }));
+    await waitFor(() => expect(criada).toHaveBeenCalledWith(7));
+    expect(solicitacoesSvoApi.criar).toHaveBeenCalledWith({
+      dados_solicitante: 'Pessoa\nSaída desejada: 2099-01-01T10:00\nFinalidade: Coleta',
+      local_ocorrencia: 'Rua A', local_lat: 0, local_lng: -37,
+      destino: 'SVO', destino_lat: 0, destino_lng: 0,
+    });
+    vi.mocked(recursoAtivo).mockReturnValue(false);
+  });
 });

@@ -23,15 +23,16 @@ import { documentosApi, type DocumentoComAlerta } from '../services/api/document
 import { mensagemDeErro } from '../services/api/http';
 import { ModalMulta } from './multas/ModalMulta';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
+import { dataHoraLocalMulta, FUSO_MULTAS } from '../utils/dataMulta';
 import { usePermissao } from '../utils/permissoes';
 
 function formatarDataHora(iso: string): string {
   try {
     const d = new Date(iso);
     return (
-      d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }) +
+      d.toLocaleDateString('pt-BR', { timeZone: FUSO_MULTAS, day: '2-digit', month: '2-digit', year: 'numeric' }) +
       ' ' +
-      d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      d.toLocaleTimeString('pt-BR', { timeZone: FUSO_MULTAS, hour: '2-digit', minute: '2-digit' })
     );
   } catch {
     return iso;
@@ -47,7 +48,7 @@ export default function MultasPage() {
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('multas.gerenciar');
   // Cada gestor só altera multas de veículos da própria frota (o Administrador, nas duas)
-  const podeGerenciar = (m: Multa) => podeNaFrota('multas.gerenciar', m.veiculo_tipo_frota);
+  const podeGerenciar = (m: Multa) => !m.somente_leitura && podeNaFrota('multas.gerenciar', m.veiculo_tipo_frota);
   const [documentosAlerta, setDocumentosAlerta] = useState<DocumentoComAlerta[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
@@ -61,6 +62,7 @@ export default function MultasPage() {
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
+  const [avisoDuplicidade, setAvisoDuplicidade] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; erro: boolean } | null>(null);
 
   const exibirFeedback = (msg: string, erro = false) => {
@@ -107,6 +109,8 @@ export default function MultasPage() {
         const mot = m.motorista_id ? mapaMotoristas.get(m.motorista_id) : undefined;
         return {
           ...m,
+          placa_veiculo: m.placa_veiculo ?? null,
+          placa_veiculo_origem: m.placa_veiculo_origem ?? null,
           veiculo_placa: v?.placa,
           veiculo_modelo: v?.modelo,
           veiculo_tipo_frota: v?.tipo_frota,
@@ -129,13 +133,24 @@ export default function MultasPage() {
     carregarDados();
   }, [carregarDados]);
 
+  // SCRUM-309: o status vem do backend, calculado no dia civil de Brasília
+  const alertaDocumentos = useMemo(() => {
+    const cnh = documentosAlerta.filter((d) => d.tipo_documento === 'CNH');
+    return {
+      vencidos: documentosAlerta.filter((d) => d.status_vencimento === 'VENCIDO').length,
+      proximos: documentosAlerta.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
+      cnhVencidas: cnh.filter((d) => d.status_vencimento === 'VENCIDO').length,
+      cnhProximas: cnh.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
+    };
+  }, [documentosAlerta]);
+
   const kpis = useMemo(() => {
     const pendentes = multas.filter((m) => m.status_pagamento === 'PENDENTE');
     return {
       total: multas.length,
       qtdPendentes: pendentes.length,
       valorPendentes: brl(pendentes.reduce((acc, m) => acc + Number(m.valor), 0)),
-      semMotorista: multas.filter((m) => !m.motorista_id && m.status_pagamento !== 'CANCELADO')
+      semMotorista: multas.filter((m) => !m.motorista_id && !m.somente_leitura && m.status_pagamento !== 'CANCELADO')
         .length,
     };
   }, [multas]);
@@ -144,11 +159,12 @@ export default function MultasPage() {
     const termo = busca.trim().toLowerCase();
     return multas.filter((m) => {
       if (filtroStatus && m.status_pagamento !== filtroStatus) return false;
-      const dia = m.data_infracao.slice(0, 10);
+      const dia = dataHoraLocalMulta(m.data_infracao).slice(0, 10);
       if (de && dia < de) return false;
       if (ate && dia > ate) return false;
       if (!termo) return true;
       return (
+        m.placa_veiculo?.toLowerCase().includes(termo) ||
         m.veiculo_placa?.toLowerCase().includes(termo) ||
         m.motorista_nome?.toLowerCase().includes(termo) ||
         m.descricao?.toLowerCase().includes(termo) ||
@@ -181,10 +197,16 @@ export default function MultasPage() {
   const handleSalvar = async (dados: NovaMultaInput) => {
     try {
       if (multaEditando) {
-        await multasApi.atualizar(multaEditando.id, dados);
+        const { data_infracao, ...demaisCampos } = dados;
+        const atualizada = await multasApi.atualizar(multaEditando.id, {
+          ...demaisCampos,
+          ...(data_infracao !== multaEditando.data_infracao ? { data_infracao } : {}),
+        });
+        setAvisoDuplicidade(atualizada?.aviso_duplicidade === true);
         exibirFeedback(`Multa MLT-${String(multaEditando.id).padStart(4, '0')} atualizada com sucesso.`);
       } else {
         const criada = await multasApi.criar(dados);
+        setAvisoDuplicidade(criada.aviso_duplicidade === true);
         exibirFeedback(`Multa MLT-${String(criada.id).padStart(4, '0')} registrada com sucesso.`);
       }
       carregarDados();
@@ -207,16 +229,31 @@ export default function MultasPage() {
     }
   };
 
+  const paraRevisao = documentosAlerta.filter((d) => d.status_vencimento === 'REVISAO_CADASTRAL').length;
+  const alertasVencimento = documentosAlerta.length - paraRevisao;
+
   return (
     <div className="grid gap-6">
       {feedback && <Alert tone={feedback.erro ? 'danger' : 'success'}>{feedback.msg}</Alert>}
+      {avisoDuplicidade && (
+        <Alert tone="info" onClose={() => setAvisoDuplicidade(false)}>
+          Possível duplicidade. Confira os registros do veículo com a mesma data e valor.
+        </Alert>
+      )}
       {avisoDependencias && <Alert tone="warning">{avisoDependencias}</Alert>}
 
       {/* Alerta Preventivo de Vencimento de CNH/CRLV (RN15) */}
-      {documentosAlerta.length > 0 && (
+      {paraRevisao > 0 && (
         <Alert tone="warning">
-          <strong>Atenção operacional (RN15):</strong> Existem {documentosAlerta.length}{' '}
-          documento(s) com vencimento próximo (menos de 30 dias) ou vencidos na frota.
+          <strong>Revisão cadastral de documentos</strong>
+          <p>{paraRevisao} documento(s) com validade que precisa ser conferida.</p>
+        </Alert>
+      )}
+      {alertasVencimento > 0 && (
+        <Alert tone={alertaDocumentos.vencidos > 0 ? 'danger' : 'warning'}>
+          <strong>Atenção operacional (RN15):</strong>{' '}
+          {alertaDocumentos.vencidos} documento(s) vencido(s) e {alertaDocumentos.proximos} com vencimento próximo. Entre eles, {alertaDocumentos.cnhVencidas} CNH vencida(s), que impedem escalar o motorista, e{' '}
+          {alertaDocumentos.cnhProximas} CNH a vencer.
         </Alert>
       )}
 
@@ -344,22 +381,38 @@ export default function MultasPage() {
                     <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
                   </td>
                   <td>
-                    <div className="text-[13px] text-slate-700">{formatarDataHora(m.data_infracao)}</div>
+                    <div className="text-[0.8125rem] text-slate-700">{formatarDataHora(m.data_infracao)}</div>
                     {m.data_vencimento && (
-                      <div className="text-[11px] text-slate-400">
-                        Venc.: {new Date(m.data_vencimento).toLocaleDateString('pt-BR')}
+                      <div className="text-[0.6875rem] text-slate-400">
+                        Venc.: {m.data_vencimento.slice(0, 10).split('-').reverse().join('/')}
                       </div>
                     )}
                   </td>
                   <td>
                     <div>
-                      <span className="font-semibold text-slate-900">{m.veiculo_placa ?? 'N/D'}</span>
-                      <div className="text-[11px] text-slate-500">{m.veiculo_modelo ?? ''}</div>
+                      <span className="font-semibold text-slate-900">
+                        {m.placa_veiculo ?? 'Sem placa histórica'}
+                      </span>
+                      {m.placa_veiculo && m.placa_veiculo_origem === 'BACKFILL_LEGADO' && (
+                        <div className="text-[0.6875rem] text-amber-700">
+                          Placa do cadastro na migração (legado)
+                        </div>
+                      )}
+                      {m.veiculo_placa && m.veiculo_placa !== m.placa_veiculo && (
+                        <div className="text-[0.6875rem] text-slate-500">
+                          Cadastro atual: {m.veiculo_placa}
+                        </div>
+                      )}
+                      {m.veiculo_modelo && (
+                        <div className="text-[0.6875rem] text-slate-500">{m.veiculo_modelo}</div>
+                      )}
                     </div>
                   </td>
                   <td>
-                    {m.motorista_nome ? (
-                      <span className="text-[13px] text-slate-700">{m.motorista_nome}</span>
+                    {m.somente_leitura ? (
+                      <Badge tone="neutral">Vínculo restrito</Badge>
+                    ) : m.motorista_nome ? (
+                      <span className="text-[0.8125rem] text-slate-700">{m.motorista_nome}</span>
                     ) : (
                       <Badge tone="danger">
                         Não identificado
@@ -367,11 +420,11 @@ export default function MultasPage() {
                     )}
                   </td>
                   <td>
-                    <div className="text-[13px] text-slate-800">
+                    <div className="text-[0.8125rem] text-slate-800">
                       {m.id_infracao ?? (m.descricao ? m.descricao.slice(0, 30) : '—')}
                     </div>
                     {m.orgao_autuador && (
-                      <div className="text-[11px] text-slate-400">{m.orgao_autuador}</div>
+                      <div className="text-[0.6875rem] text-slate-400">{m.orgao_autuador}</div>
                     )}
                   </td>
                   <td>

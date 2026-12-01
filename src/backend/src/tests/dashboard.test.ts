@@ -26,7 +26,20 @@ const semRegistros = {
   veiculos_disponiveis_svo: 0,
   veiculos_em_manutencao: 0,
   motoristas_cnh_vencida: 0,
+  motoristas_cnh_impedida: 0,
+  motoristas_cnh_a_vencer: 0,
+  motoristas_cnh_incompleta: 0,
 };
+
+// SCRUM-309: a referência é o dia civil em Brasília e a janela é a do aviso atual (30 dias)
+const alertasCnh = (vencida = 0, aVencer = 0, incompleta = 0, impedida = vencida) => ({
+  motoristas_cnh_vencida: vencida,
+  motoristas_cnh_impedida: impedida,
+  motoristas_cnh_a_vencer: aVencer,
+  motoristas_cnh_incompleta: incompleta,
+  dias_aviso_cnh: 30,
+  referencia_cnh: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+});
 
 const autenticarComo = (perfil: Perfil) =>
   vi.mocked(authService.usuarioDoToken).mockResolvedValue({
@@ -47,7 +60,7 @@ describe('dashboardService.consultar', () => {
       solicitacoes_pendentes: 0,
       viagens_em_andamento: 0,
       veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
-      alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
+      alertas: { total: 0, veiculos_em_manutencao: 0, ...alertasCnh() },
     });
   });
 
@@ -60,6 +73,9 @@ describe('dashboardService.consultar', () => {
       veiculos_disponiveis_svo: 1,
       veiculos_em_manutencao: 2,
       motoristas_cnh_vencida: 1,
+      motoristas_cnh_impedida: 2,
+      motoristas_cnh_a_vencer: 2,
+      motoristas_cnh_incompleta: 1,
     });
 
     const dashboard = await dashboardService.consultar({ inicio: '2026-11-01', fim: '2026-11-30' });
@@ -69,7 +85,8 @@ describe('dashboardService.consultar', () => {
       solicitacoes_pendentes: 3,
       viagens_em_andamento: 1,
       veiculos_disponiveis: { total: 4, administrativa: 3, svo: 1 },
-      alertas: { total: 3, veiculos_em_manutencao: 2, motoristas_cnh_vencida: 1 },
+      // a vencer e incompleta são informativos: o total segue contando só impedimentos
+      alertas: { total: 4, veiculos_em_manutencao: 2, ...alertasCnh(1, 2, 1, 2) },
     });
   });
 
@@ -107,7 +124,7 @@ describe('GET /api/dashboard', () => {
     const resposta = await request(app).get('/api/dashboard').set('Authorization', token);
 
     expect(resposta.status).toBe(200);
-    expect(resposta.body.alertas).toEqual({ total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 });
+    expect(resposta.body.alertas).toEqual({ total: 0, veiculos_em_manutencao: 0, ...alertasCnh() });
   });
 
   it('deve aplicar o período informado', async () => {

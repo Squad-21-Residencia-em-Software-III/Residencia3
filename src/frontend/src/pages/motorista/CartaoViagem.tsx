@@ -5,6 +5,8 @@ import { rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } fro
 import { cn } from '../../utils/cn';
 import { BOTAO_GRANDE, BOTAO_PRINCIPAL } from './comuns';
 import { formatarQuando } from './formatarQuando';
+import { NavegacaoExterna } from './NavegacaoExterna';
+import { recursoAtivo } from '../../config/recursosBackend';
 import type { ViagensMotorista } from './useViagensMotorista';
 
 const TOM_STATUS: Record<StatusViagem, BadgeTone> = {
@@ -45,6 +47,10 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
       ? v.km_final - v.km_inicial
       : null;
   const botao = completo ? BOTAO_PRINCIPAL : BOTAO_GRANDE;
+  // Navegação externa (SCRUM-286): até o destino da viagem ou o local da coleta, antes e durante o trajeto.
+  // Na coleta já no local, o próximo destino (entrega) ainda não vem na viagem
+  const mapaLigado = isSvo ? recursoAtivo('mapasSvo') : recursoAtivo('mapasInternos');
+  const navegar = mapaLigado && Boolean(v.destino) && (v.status === 'AGENDADA' || v.status === 'EM_ANDAMENTO');
 
   return (
     <Card
@@ -80,7 +86,7 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
           <span className="mt-2.5 flex items-start gap-2">
             <MapPin size={19} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
             <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 text-[17px] leading-snug font-bold wrap-anywhere text-text">
+              <span className="line-clamp-2 text-[1.0625rem] leading-snug font-bold wrap-anywhere text-text">
                 {destino}
               </span>
               {v.origem && (
@@ -119,6 +125,9 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
 
       {podeExecutar && (v.status === 'AGENDADA' || emCurso) && (
         <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
+          {navegar && (
+            <NavegacaoExterna destino={{ endereco: v.destino }} rotulo={isSvo ? 'Local da coleta' : 'Destino'} />
+          )}
           {v.status === 'AGENDADA' && isSvo && v.inicio_previsto && !v.liberada_em && (
             <p className="m-0 text-center text-sm text-neutral">Aguardando liberação</p>
           )}

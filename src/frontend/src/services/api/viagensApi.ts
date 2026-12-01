@@ -73,7 +73,7 @@ export const viagensApi = {
       query: { pagina: 1, limite: LIMITE_PAGINA, status: 'CONFIRMADA' },
     })
     if (primeira.paginacao.total > LIMITE_PAGINA || primeira.paginacao.totalPaginas > 1) {
-      throw new Error('Há solicitações demais para verificar as ordens com segurança. A listagem depende da SCRUM-182.')
+      throw new Error('Há solicitações demais para verificar as ordens com segurança. A listagem precisa da consulta paginada de ordens pendentes do servidor.')
     }
     const detalhes: SolicitacaoSvoDetalhada[] = []
     for (let i = 0; i < primeira.dados.length; i += 4) {
@@ -84,7 +84,9 @@ export const viagensApi = {
     }
     return detalhes.filter((s) => s.status === 'CONFIRMADA' && s.ordem?.status === 'AGUARDANDO_ALOCACAO' && s.ordem.solicitacao_id === s.id)
       .map((s) => ({ ordem_id: s.ordem!.id, solicitacao_id: s.id,
-        local_ocorrencia: s.local_ocorrencia, material_sensivel: s.material_sensivel,
+        local_ocorrencia: s.local_ocorrencia, local_lat: s.local_lat, local_lng: s.local_lng,
+        destino: s.destino, destino_lat: s.destino_lat, destino_lng: s.destino_lng,
+        material_sensivel: s.material_sensivel,
         confirmado_em: s.confirmado_em ?? null }))
   },
 
@@ -154,6 +156,11 @@ export const viagensApi = {
   finalizar: ({ id, tipo_operacao }: ReferenciaViagem, km_final: number, evidenciaId?: string) =>
     request<Viagem>('PATCH', `/viagens/${id}/finalizar`, {
       body: { tipo_operacao, km_final, ...comEvidencia(evidenciaId) },
+    }),
+
+  finalizarDeslocamentoSvo: (id: number, km_final: number, evidenciaId?: string) =>
+    request<{ deslocamentoId: number; status: 'CONCLUIDO' }>('PATCH', `/viagens/deslocamentos-svo/${id}/finalizar`, {
+      body: { km_final, ...comEvidencia(evidenciaId) },
     }),
 
   cancelar: ({ id, tipo_operacao }: ReferenciaViagem) =>
