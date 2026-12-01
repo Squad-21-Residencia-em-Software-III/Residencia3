@@ -32,8 +32,6 @@ export interface Multa {
   valor: number; // decimal(10,2), > 0
   descricao?: string | null; // text
   pontos: number; // integer, >= 0
-  aviso_duplicidade?: boolean;
-  somente_leitura?: boolean;
 
   // Campos de exibição (joins), não existem na tabela
   /** Placa cadastral atual do veículo vinculado (pode diferir da placa histórica da multa). */

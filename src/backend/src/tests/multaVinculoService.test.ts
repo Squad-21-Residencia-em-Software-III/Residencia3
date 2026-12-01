@@ -366,7 +366,10 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     it('sem motorista, registra a multa sem decisão de vínculo', async () => {
       await multaService.criar(base, 99, PERFIS.GESTOR_FROTA);
 
-      expect(multaModel.cadastrar).toHaveBeenCalledWith({ ...base, motorista_id: null }, expect.anything());
+      expect(multaModel.cadastrar).toHaveBeenCalledWith(
+  { ...base, motorista_id: null, placa_veiculo: 'ABC1D23' },
+  expect.anything()
+);
       expect(multaModel.registrarHistoricoVinculo).not.toHaveBeenCalled();
     });
 
@@ -381,7 +384,10 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
         PERFIS.GESTOR_FROTA
       );
 
-      expect(multaModel.cadastrar).toHaveBeenCalledWith({ ...base, motorista_id: null }, expect.anything());
+      expect(multaModel.cadastrar).toHaveBeenCalledWith(
+  { ...base, motorista_id: null, placa_veiculo: 'ABC1D23' },
+  expect.anything()
+);
       expect(multaModel.aplicarVinculo).toHaveBeenCalledWith(7, 10, 1, expect.anything());
       expect(multaModel.registrarHistoricoVinculo).toHaveBeenCalledWith(
         expect.objectContaining({ tipo_decisao: 'VINCULO', versao_anterior: 1, versao_nova: 2, autor_id: 99 }),
