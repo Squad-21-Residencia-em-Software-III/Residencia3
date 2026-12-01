@@ -441,7 +441,7 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.pedidos_confirmacao_parada_adm') IS NOT NULL THEN
             EXECUTE format('REVOKE ALL ON TABLE public.pedidos_confirmacao_parada_adm FROM PUBLIC, %I', '${appUser}');
             EXECUTE format('GRANT SELECT, INSERT ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
-            EXECUTE format('GRANT UPDATE (apresentado_em, sessao_apresentacao, respondido_em, origem_decisao, chave_idempotencia, hash_decisao, invalidado_em, motivo_invalidacao) ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
+            EXECUTE format('GRANT UPDATE (apresentado_em, apresentado_por, sessao_apresentacao, sessao_apresentacao_versao, sessao_apresentacao_expira_em, respondido_em, origem_decisao, chave_idempotencia, hash_decisao, invalidado_em, motivo_invalidacao) ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
           END IF;
           IF to_regclass('public.checkpoints_gps') IS NOT NULL THEN
             EXECUTE format('REVOKE DELETE ON TABLE public.checkpoints_gps FROM %I', '${appUser}');

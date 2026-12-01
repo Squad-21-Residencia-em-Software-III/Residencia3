@@ -21,7 +21,15 @@ import type { CriarViagemInput, ReprogramarViagemAdministrativaInput, TipoOperac
 import { travarAgendaSvo, validarAgendaSvo } from './agendaSvoService';
 import { garantirPerfilOperacional } from './autorizacaoOperacionalSvo';
 import { concluirOperacao, deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
-import { gestorCompetenteGps, gravarMarcoGps, prepararReenvioMarco, revalidarAutorGps, versaoAtualMarco, type AutorMarcoGps } from './marcoGpsOperacional';
+import {
+  gestorCompetenteGps,
+  gravarMarcoGps,
+  prepararReenvioMarco,
+  revalidarAutorGps,
+  versaoAtualMarco,
+  type AutorMarcoGps,
+  type SessaoOperacionalValidada,
+} from './marcoGpsOperacional';
 import type { EntradaMarcoGps, Marco } from './checkpointGps';
 import { validarParadaDoMarco } from './excecaoGpsService';
 import { reavaliarFilaSvo } from './filaSvoService';
@@ -541,7 +549,7 @@ export async function registrarCheckpointParadaAdministrativa(
   paradaId: number,
   autor: AutorMarcoGps,
   gps: EntradaMarcoGps,
-  opcoes?: { sessaoValidada?: string; auditorId?: number },
+  opcoes?: { sessaoValidada?: SessaoOperacionalValidada; auditorId?: number },
 ) {
   await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
   const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);

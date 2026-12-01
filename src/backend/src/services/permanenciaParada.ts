@@ -49,11 +49,28 @@ function mesmaAmostra(a: AmostraPermanencia, b: AmostraPermanencia): boolean {
   );
 }
 
+function identidadeCadeiaValida(ponto: AmostraPermanencia): { geracao: string; sequencia: number } | null {
+  if (typeof ponto.geracao !== 'string') return null;
+  const geracao = ponto.geracao.trim();
+  if (geracao.length === 0) return null;
+  if (
+    typeof ponto.sequencia !== 'number' ||
+    !Number.isSafeInteger(ponto.sequencia) ||
+    ponto.sequencia <= 0
+  ) {
+    return null;
+  }
+  return { geracao, sequencia: ponto.sequencia };
+}
+
 /**
  * Avalia permanência automática exclusivamente para paradas administrativas (regra C03):
  * - Exige flag habilitada, operação ADMINISTRATIVA (nunca SVO), parada pendente e pedido sem resposta.
  * - Exige cumulativamente >= 5 min sem resposta ao pedido persistido E >= 1 min contínuo real dentro de 100 m
  *   mantido até a janela de frescor de `agora` (permanência antiga após saída ou lacuna nunca confirma).
+ * - Exige continuidade verificável da cadeia de captura SCRUM-291 (mesma geração não vazia e sequências
+ *   estritamente contíguas `n -> n + 1`, permitindo recomposição de lotes recebidos fora de ordem, mas
+ *   reiniciando o segmento em troca de geração, sequência faltante, lacuna ou identidade ausente/incompatível).
  * - Deduplica reenvios idênticos pela identidade persistida (#258/#262) e rejeita conflito de conteúdo.
  */
 export function avaliarPermanenciaParada(contexto: {
@@ -113,14 +130,21 @@ export function avaliarPermanenciaParada(contexto: {
     if (!Number.isFinite(ponto.capturadoEm) || !Number.isFinite(ponto.recebidoEm)) {
       return null;
     }
-    if (ponto.geracao && ponto.sequencia != null) {
-      const chave = `${ponto.geracao}:${ponto.sequencia}`;
+    const idCadeia = identidadeCadeiaValida(ponto);
+    if (idCadeia) {
+      const chave = `${idCadeia.geracao}:${idCadeia.sequencia}`;
       const existente = porChavePersistida.get(chave);
       if (existente) {
         if (!mesmaAmostra(existente, ponto)) return null;
         continue;
       }
-      porChavePersistida.set(chave, ponto);
+      const normalizada: AmostraPermanencia = {
+        ...ponto,
+        geracao: idCadeia.geracao,
+        sequencia: idCadeia.sequencia,
+      };
+      porChavePersistida.set(chave, normalizada);
+      ordenaveis.push(normalizada);
     } else {
       const existente = porTimestamp.get(ponto.capturadoEm);
       if (existente) {
@@ -129,19 +153,20 @@ export function avaliarPermanenciaParada(contexto: {
         return null;
       }
       porTimestamp.set(ponto.capturadoEm, ponto);
+      ordenaveis.push(ponto);
     }
-    ordenaveis.push(ponto);
   }
 
   ordenaveis.sort((a, b) =>
     a.capturadoEm - b.capturadoEm ||
-    a.recebidoEm - b.recebidoEm ||
+    (a.geracao ?? '').localeCompare(b.geracao ?? '') ||
     (a.sequencia ?? 0) - (b.sequencia ?? 0) ||
+    a.recebidoEm - b.recebidoEm ||
     (a.id ?? 0) - (b.id ?? 0),
   );
 
   let inicioSegmento: number | undefined;
-  let ultimoValido: AmostraPermanencia | undefined;
+  let ultimoValido: (AmostraPermanencia & { geracao: string; sequencia: number }) | undefined;
   let confirmacaoSegmentoAtual: AmostraPermanencia | null = null;
 
   for (const ponto of ordenaveis) {
@@ -160,8 +185,11 @@ export function avaliarPermanenciaParada(contexto: {
       continue;
     }
 
-    // Qualquer LACUNA, ESTIMATIVA, imprecisão ou saída do raio de 100 m invalida qualquer segmento anterior.
+    // Qualquer LACUNA, ESTIMATIVA, identidade de cadeia ausente/incompatível, imprecisão ou saída do raio de 100 m
+    // invalida qualquer segmento anterior.
+    const idCadeia = identidadeCadeiaValida(ponto);
     const foraDoRaioOuInvalida =
+      !idCadeia ||
       ponto.tipo !== 'GPS_REAL' ||
       !coordenadas ||
       !coordenadasSchema.safeParse(coordenadas).success ||
@@ -178,17 +206,22 @@ export function avaliarPermanenciaParada(contexto: {
       continue;
     }
 
-    if (
-      inicioSegmento === undefined ||
-      ultimoValido === undefined ||
-      capturadoEm - ultimoValido.capturadoEm > parametros.intervaloMaximoMs
-    ) {
+    // Contrato SCRUM-291: continuidade real exige mesma geração e sequências estritamente contíguas (n -> n + 1),
+    // além de respeitar intervaloMaximoMs. Troca de geração ou sequência faltante reinicia o segmento.
+    const cadeiaContinua =
+      inicioSegmento !== undefined &&
+      ultimoValido !== undefined &&
+      ultimoValido.geracao === idCadeia.geracao &&
+      idCadeia.sequencia === ultimoValido.sequencia + 1 &&
+      capturadoEm - ultimoValido.capturadoEm <= parametros.intervaloMaximoMs;
+
+    if (!cadeiaContinua) {
       inicioSegmento = capturadoEm;
       confirmacaoSegmentoAtual = null;
     }
 
-    ultimoValido = ponto;
-    if (capturadoEm - inicioSegmento >= UM_MINUTO_MS) {
+    ultimoValido = { ...ponto, geracao: idCadeia.geracao, sequencia: idCadeia.sequencia };
+    if (capturadoEm - inicioSegmento! >= UM_MINUTO_MS) {
       confirmacaoSegmentoAtual = ponto;
     }
   }

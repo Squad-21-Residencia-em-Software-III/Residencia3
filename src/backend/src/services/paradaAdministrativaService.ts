@@ -14,8 +14,9 @@ import {
 } from './decisaoManualParada';
 import {
   gestorCompetenteGps,
-  revalidarAutorGps,
+  revalidarSessaoOperacionalGps,
   type AutorMarcoGps,
+  type SessaoOperacionalValidada,
 } from './marcoGpsOperacional';
 import {
   avaliarPermanenciaParada,
@@ -43,7 +44,10 @@ interface PedidoConfirmacaoRow {
   versao_roteiro: number;
   motorista_id: number;
   solicitado_por: number;
+  apresentado_por: number | null;
   sessao_apresentacao: string | null;
+  sessao_apresentacao_versao: number | null;
+  sessao_apresentacao_expira_em: Date | null;
   apresentado_em: Date | null;
   registrado_em: Date;
   respondido_em: Date | null;
@@ -141,6 +145,110 @@ async function carregarContextoParada(trx: Knex.Transaction, viagemId: number, p
   };
 }
 
+async function validarSessaoApresentacaoSobLock(
+  trx: Knex.Transaction,
+  pedido: PedidoConfirmacaoRow,
+  ctx: Awaited<ReturnType<typeof carregarContextoParada>>,
+  agoraMs: number,
+  sessaoMotoristaChamador?: SessaoOperacionalValidada,
+): Promise<
+  | { valida: true; sessao: SessaoOperacionalValidada }
+  | { valida: false; motivo: 'PEDIDO_DESATUALIZADO' | 'PEDIDO_NAO_APRESENTADO' | 'SESSAO_APRESENTACAO_INVALIDA' }
+> {
+  if (
+    pedido.versao_roteiro !== ctx.solicitacao.versao_roteiro ||
+    pedido.motorista_id !== ctx.viagem.motorista_id
+  ) {
+    return { valida: false, motivo: 'PEDIDO_DESATUALIZADO' };
+  }
+
+  if (
+    !pedido.apresentado_em ||
+    !pedido.apresentado_por ||
+    !pedido.sessao_apresentacao ||
+    !pedido.sessao_apresentacao_versao ||
+    !pedido.sessao_apresentacao_expira_em
+  ) {
+    return { valida: false, motivo: 'PEDIDO_NAO_APRESENTADO' };
+  }
+
+  if (!ctx.motoristaUsuarioId || Number(pedido.apresentado_por) !== Number(ctx.motoristaUsuarioId)) {
+    return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
+  }
+
+  // Revalida conta, perfil e versão da sessão do motorista sob lock (captura desativação e revogação por troca de senha).
+  const contaMotorista = await trx('usuarios')
+    .where({ id: ctx.motoristaUsuarioId })
+    .forShare()
+    .first<{ id: number; ativo: boolean; perfil: string; versao_sessao: number }>(
+      'id',
+      'ativo',
+      'perfil',
+      'versao_sessao',
+    );
+  if (
+    !contaMotorista ||
+    !contaMotorista.ativo ||
+    contaMotorista.perfil !== PERFIS.MOTORISTA_FROTA ||
+    Number(contaMotorista.versao_sessao) !== Number(pedido.sessao_apresentacao_versao)
+  ) {
+    return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
+  }
+
+  // Revalida validade absoluta da sessão de apresentação contra clock_timestamp() do servidor.
+  const sessaoExpiraEmMs = new Date(pedido.sessao_apresentacao_expira_em).getTime();
+  if (!Number.isFinite(sessaoExpiraEmMs) || sessaoExpiraEmMs <= agoraMs) {
+    return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
+  }
+
+  // Quando o próprio motorista dispara a avaliação, a sessão ativa precisa ser exatamente a da apresentação.
+  if (
+    sessaoMotoristaChamador &&
+    (sessaoMotoristaChamador.id !== pedido.sessao_apresentacao ||
+      sessaoMotoristaChamador.versao !== Number(pedido.sessao_apresentacao_versao) ||
+      sessaoMotoristaChamador.expiraEm <= agoraMs)
+  ) {
+    return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
+  }
+
+  // Detecta troca de sessão posterior à apresentação sem exigir token do motorista no disparo pelo gestor:
+  // novo LOGIN autenticado, novo recibo GPS em outra sessão ou nova apresentação em outra sessão invalidam o SID antigo.
+  const loginPosterior = await trx('auditorias')
+    .where({ usuario_id: ctx.motoristaUsuarioId, modulo: MODULOS_AUDITORIA.AUTENTICACAO, acao: 'LOGIN' })
+    .andWhere('data_hora', '>', pedido.apresentado_em)
+    .first('id');
+  if (loginPosterior) {
+    return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
+  }
+
+  const reciboOutraSessao = await trx('recibos_marcos_gps')
+    .where({ autor_id: ctx.motoristaUsuarioId })
+    .andWhere('confirmado_em', '>=', pedido.apresentado_em)
+    .andWhere('sessao', '<>', pedido.sessao_apresentacao)
+    .first('chave');
+  if (reciboOutraSessao) {
+    return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
+  }
+
+  const pedidoOutraSessao = await trx(PEDIDOS)
+    .where({ apresentado_por: ctx.motoristaUsuarioId })
+    .andWhere('apresentado_em', '>', pedido.apresentado_em)
+    .andWhere('sessao_apresentacao', '<>', pedido.sessao_apresentacao)
+    .first('id');
+  if (pedidoOutraSessao) {
+    return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
+  }
+
+  return {
+    valida: true,
+    sessao: {
+      id: pedido.sessao_apresentacao,
+      versao: Number(pedido.sessao_apresentacao_versao),
+      expiraEm: sessaoExpiraEmMs,
+    },
+  };
+}
+
 export const paradaAdministrativaService = {
   async solicitarConfirmacao(viagemId: number, paradaId: number, autor: AutorMarcoGps) {
     if (!env.recursosOperacionais.flags.multiplasParadas) {
@@ -148,7 +256,7 @@ export const paradaAdministrativaService = {
     }
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
-      const sessao = await revalidarAutorGps(trx, autor);
+      const sessao = await revalidarSessaoOperacionalGps(trx, autor);
 
       const ehMotorista = autor.perfil === PERFIS.MOTORISTA_FROTA && ctx.motoristaUsuarioId === autor.id;
       const ehGestor =
@@ -160,12 +268,25 @@ export const paradaAdministrativaService = {
       if (!sessao) {
         throw new AppError('Sessão operacional necessária para solicitar confirmação da parada.', 401);
       }
+      const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+      const agoraMs = new Date(agora).getTime();
+      if (sessao.expiraEm <= agoraMs) {
+        throw new AppError('Sessão operacional expirada.', 401);
+      }
       if (ctx.viagem.status !== 'EM_ANDAMENTO' || !ctx.solicitacao.versao_roteiro) {
         throw new AppError('A viagem precisa estar em andamento com roteiro publicado.', 409);
       }
       if (ctx.parada.estado !== 'PENDENTE' || ctx.proximaPendente?.id !== paradaId) {
         throw new AppError('Apenas a próxima parada pendente pode receber pedido de confirmação.', 409, 'PARADA_ESTADO_DESATUALIZADO');
       }
+
+      const dadosApresentacaoMotorista = {
+        apresentado_em: trx.raw('clock_timestamp()'),
+        apresentado_por: autor.id,
+        sessao_apresentacao: sessao.id,
+        sessao_apresentacao_versao: sessao.versao,
+        sessao_apresentacao_expira_em: new Date(sessao.expiraEm),
+      };
 
       const versaoAtual = ctx.solicitacao.versao_roteiro;
       const aberto = await trx<PedidoConfirmacaoRow>(PEDIDOS)
@@ -182,10 +303,7 @@ export const paradaAdministrativaService = {
           if (ehMotorista && aberto.apresentado_em === null) {
             const [apresentado] = await trx<PedidoConfirmacaoRow>(PEDIDOS)
               .where({ id: aberto.id })
-              .update({
-                apresentado_em: trx.raw('clock_timestamp()'),
-                sessao_apresentacao: sessao,
-              })
+              .update(dadosApresentacaoMotorista)
               .returning('*');
             await auditoriaModel.registrar(
               {
@@ -197,25 +315,58 @@ export const paradaAdministrativaService = {
             );
             return apresentado!;
           }
-          return aberto;
-        }
 
-        // Roteiro foi revisado (ex.: v1 -> v2) ou atribuição mudou: invalida explicitamente o pedido
-        // anterior preservando o histórico imutável e sem reutilizar seu relógio ou recibo.
-        await trx(PEDIDOS)
-          .where({ id: aberto.id })
-          .update({
-            invalidado_em: trx.raw('clock_timestamp()'),
-            motivo_invalidacao: 'VERSAO_ROTEIRO_SUPERADA',
-          });
-        await auditoriaModel.registrar(
-          {
-            usuario_id: autor.id,
-            modulo: MODULOS_AUDITORIA.VIAGENS,
-            acao: `INVALIDOU_CONFIRMACAO_PARADA viagem=${viagemId} parada=${paradaId} pedido=${aberto.id} versao_anterior=${aberto.versao_roteiro} versao_nova=${versaoAtual}`,
-          },
-          trx,
-        );
+          if (aberto.apresentado_em === null) {
+            return aberto;
+          }
+
+          // Mantém idempotência somente se a sessão de apresentação original continua íntegra e sem troca.
+          const estadoSessao = await validarSessaoApresentacaoSobLock(
+            trx,
+            aberto,
+            ctx,
+            agoraMs,
+            ehMotorista ? sessao : undefined,
+          );
+          if (estadoSessao.valida) {
+            return aberto;
+          }
+
+          const motivoInvalidacao = ehMotorista ? 'SESSAO_APRESENTACAO_SUPERADA' : 'SESSAO_APRESENTACAO_INVALIDA';
+          await trx(PEDIDOS)
+            .where({ id: aberto.id })
+            .update({
+              invalidado_em: trx.raw('clock_timestamp()'),
+              motivo_invalidacao: motivoInvalidacao,
+            });
+          await auditoriaModel.registrar(
+            {
+              usuario_id: autor.id,
+              modulo: MODULOS_AUDITORIA.VIAGENS,
+              acao: `INVALIDOU_CONFIRMACAO_PARADA viagem=${viagemId} parada=${paradaId} pedido=${aberto.id} motivo=${motivoInvalidacao}`,
+            },
+            trx,
+          );
+        } else {
+          // Roteiro foi revisado (ex.: v1 -> v2) ou atribuição mudou: invalida explicitamente o pedido
+          // anterior preservando o histórico imutável e sem reutilizar seu relógio ou recibo.
+          const motivoInvalidacao =
+            aberto.versao_roteiro !== versaoAtual ? 'VERSAO_ROTEIRO_SUPERADA' : 'MOTORISTA_ALTERADO';
+          await trx(PEDIDOS)
+            .where({ id: aberto.id })
+            .update({
+              invalidado_em: trx.raw('clock_timestamp()'),
+              motivo_invalidacao: motivoInvalidacao,
+            });
+          await auditoriaModel.registrar(
+            {
+              usuario_id: autor.id,
+              modulo: MODULOS_AUDITORIA.VIAGENS,
+              acao: `INVALIDOU_CONFIRMACAO_PARADA viagem=${viagemId} parada=${paradaId} pedido=${aberto.id} versao_anterior=${aberto.versao_roteiro} versao_nova=${versaoAtual} motivo=${motivoInvalidacao}`,
+            },
+            trx,
+          );
+        }
       }
 
       const [criado] = await trx<PedidoConfirmacaoRow>(PEDIDOS)
@@ -227,9 +378,7 @@ export const paradaAdministrativaService = {
           motorista_id: ctx.viagem.motorista_id,
           solicitado_por: autor.id,
           // Somente a sessão autenticada do motorista designado comprova apresentação do aviso na interface (C03/SCRUM-286).
-          ...(ehMotorista
-            ? { apresentado_em: trx.raw('clock_timestamp()'), sessao_apresentacao: sessao }
-            : {}),
+          ...(ehMotorista ? dadosApresentacaoMotorista : {}),
         })
         .returning('*');
 
@@ -262,9 +411,13 @@ export const paradaAdministrativaService = {
 
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
-      const sessao = await revalidarAutorGps(trx, autor);
+      const sessao = await revalidarSessaoOperacionalGps(trx, autor);
       if (!sessao) {
         throw new AppError('Sessão operacional necessária para decidir a parada.', 401);
+      }
+      const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+      if (sessao.expiraEm <= new Date(agora).getTime()) {
+        throw new AppError('Sessão operacional expirada.', 401);
       }
       if (ctx.motoristaUsuarioId !== autor.id) {
         throw new AppError('Motorista sem vínculo com a viagem.', 403, 'PARADA_MOTORISTA_INDEVIDO');
@@ -340,8 +493,16 @@ export const paradaAdministrativaService = {
           });
       }
 
-      // Revalida o vínculo de versão do pedido aberto antes de marcá-lo respondido:
-      // pedido de versão anterior é explicitamente invalidado e a decisão é gravada na versão vigente.
+      const dadosApresentacaoAtual = {
+        apresentado_em: trx.raw('clock_timestamp()'),
+        apresentado_por: autor.id,
+        sessao_apresentacao: sessao.id,
+        sessao_apresentacao_versao: sessao.versao,
+        sessao_apresentacao_expira_em: new Date(sessao.expiraEm),
+      };
+
+      // Revalida o vínculo de versão e sessão do pedido aberto antes de marcá-lo respondido:
+      // pedido de versão/sessão anterior é explicitamente invalidado e a decisão é gravada na versão/sessão vigentes.
       const pedidoAberto = await trx<PedidoConfirmacaoRow>(PEDIDOS)
         .where({ viagem_frota_id: viagemId, parada_id: paradaId })
         .whereNull('respondido_em')
@@ -349,13 +510,20 @@ export const paradaAdministrativaService = {
         .forUpdate()
         .first();
 
-      if (pedidoAberto && pedidoAberto.versao_roteiro === decisao.versaoRoteiro && pedidoAberto.motorista_id === ctx.viagem.motorista_id) {
+      const pedidoAbertoCompativel =
+        pedidoAberto &&
+        pedidoAberto.versao_roteiro === decisao.versaoRoteiro &&
+        pedidoAberto.motorista_id === ctx.viagem.motorista_id &&
+        (pedidoAberto.apresentado_em === null ||
+          (Number(pedidoAberto.apresentado_por) === autor.id &&
+            pedidoAberto.sessao_apresentacao === sessao.id &&
+            Number(pedidoAberto.sessao_apresentacao_versao) === sessao.versao));
+
+      if (pedidoAbertoCompativel) {
         await trx(PEDIDOS)
           .where({ id: pedidoAberto.id })
           .update({
-            ...(pedidoAberto.apresentado_em === null
-              ? { apresentado_em: trx.raw('clock_timestamp()'), sessao_apresentacao: sessao }
-              : {}),
+            ...(pedidoAberto.apresentado_em === null ? dadosApresentacaoAtual : {}),
             respondido_em: trx.raw('clock_timestamp()'),
             origem_decisao: 'MANUAL',
             chave_idempotencia: decisao.chaveIdempotencia,
@@ -363,11 +531,17 @@ export const paradaAdministrativaService = {
           });
       } else {
         if (pedidoAberto) {
+          const motivoInvalidacao =
+            pedidoAberto.versao_roteiro !== decisao.versaoRoteiro
+              ? 'VERSAO_ROTEIRO_SUPERADA'
+              : pedidoAberto.motorista_id !== ctx.viagem.motorista_id
+                ? 'MOTORISTA_ALTERADO'
+                : 'SESSAO_APRESENTACAO_SUPERADA';
           await trx(PEDIDOS)
             .where({ id: pedidoAberto.id })
             .update({
               invalidado_em: trx.raw('clock_timestamp()'),
-              motivo_invalidacao: 'VERSAO_ROTEIRO_SUPERADA',
+              motivo_invalidacao: motivoInvalidacao,
             });
         }
         await trx(PEDIDOS).insert({
@@ -377,8 +551,7 @@ export const paradaAdministrativaService = {
           versao_roteiro: decisao.versaoRoteiro,
           motorista_id: ctx.viagem.motorista_id,
           solicitado_por: autor.id,
-          apresentado_em: trx.raw('clock_timestamp()'),
-          sessao_apresentacao: sessao,
+          ...dadosApresentacaoAtual,
           respondido_em: trx.raw('clock_timestamp()'),
           origem_decisao: 'MANUAL',
           chave_idempotencia: decisao.chaveIdempotencia,
@@ -436,7 +609,7 @@ export const paradaAdministrativaService = {
 
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
-      const sessao = await revalidarAutorGps(trx, autor);
+      const sessao = await revalidarSessaoOperacionalGps(trx, autor);
 
       const ehMotorista = autor.perfil === PERFIS.MOTORISTA_FROTA && ctx.motoristaUsuarioId === autor.id;
       const ehGestor =
@@ -447,6 +620,12 @@ export const paradaAdministrativaService = {
       }
       if (!sessao) {
         throw new AppError('Sessão operacional necessária para avaliar permanência.', 401);
+      }
+
+      const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+      const agoraMs = new Date(agora).getTime();
+      if (sessao.expiraEm <= agoraMs) {
+        throw new AppError('Sessão operacional expirada.', 401);
       }
 
       if (ctx.viagem.status !== 'EM_ANDAMENTO' || !ctx.solicitacao.versao_roteiro || !ctx.motoristaUsuarioId) {
@@ -469,11 +648,18 @@ export const paradaAdministrativaService = {
       if (!pedido) {
         return { confirmada: false as const, motivo: 'PEDIDO_AUSENTE_OU_RESPONDIDO' as const };
       }
-      if (pedido.versao_roteiro !== versaoAtual || pedido.motorista_id !== ctx.viagem.motorista_id) {
-        return { confirmada: false as const, motivo: 'PEDIDO_DESATUALIZADO' as const };
-      }
-      if (!pedido.apresentado_em || !pedido.sessao_apresentacao) {
-        return { confirmada: false as const, motivo: 'PEDIDO_NAO_APRESENTADO' as const };
+
+      // Revalida sob lock a versão, validade temporal, titularidade e ausência de troca da sessão de apresentação
+      // antes de aceitar qualquer confirmação automática (tanto no disparo do motorista quanto no do gestor).
+      const validacaoSessao = await validarSessaoApresentacaoSobLock(
+        trx,
+        pedido,
+        ctx,
+        agoraMs,
+        ehMotorista ? sessao : undefined,
+      );
+      if (!validacaoSessao.valida) {
+        return { confirmada: false as const, motivo: validacaoSessao.motivo };
       }
 
       const versaoRow = await trx('solicitacoes_viagem_roteiro_versoes')
@@ -483,9 +669,7 @@ export const paradaAdministrativaService = {
         return { confirmada: false as const, motivo: 'PEDIDO_DESATUALIZADO' as const };
       }
 
-      const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
-      const agoraMs = new Date(agora).getTime();
-      const apresentadoEmMs = new Date(pedido.apresentado_em).getTime();
+      const apresentadoEmMs = new Date(pedido.apresentado_em!).getTime();
       const versaoCriadaEmMs = new Date(versaoRow.criado_em).getTime();
       const inicioVigenciaMs = Math.max(apresentadoEmMs, versaoCriadaEmMs);
       const janelaLookbackMs = Math.max(
@@ -540,19 +724,23 @@ export const paradaAdministrativaService = {
       const amostras: AmostraPermanencia[] = linhas.map((l) => {
         const capturadoEm = new Date(l.capturado_em).getTime();
         const recebidoEm = new Date(l.recebido_em).getTime();
+        const sequenciaNum = l.sequencia !== null ? Number(l.sequencia) : null;
+        const geracaoValida = typeof l.geracao === 'string' && l.geracao.trim().length > 0 ? l.geracao.trim() : null;
         const identidadePersistidaValida =
           l.lote_id !== null &&
           l.lote_motorista_id !== null &&
-          l.geracao !== null &&
-          l.sequencia !== null;
+          geracaoValida !== null &&
+          sequenciaNum !== null &&
+          Number.isSafeInteger(sequenciaNum) &&
+          sequenciaNum > 0;
         const dentroDaVersaoVigente = capturadoEm >= versaoCriadaEmMs - parametros.toleranciaRelogioMs;
 
         if (l.tipo === 'LACUNA') {
           // Lacunas nunca são descartadas por autoria/versão para impedir falso positivo após suspensão/perda de sinal.
           return {
             id: Number(l.id),
-            geracao: l.geracao,
-            sequencia: l.sequencia,
+            geracao: geracaoValida,
+            sequencia: sequenciaNum,
             viagemId,
             motoristaId: ctx.motoristaUsuarioId!,
             paradaId,
@@ -567,8 +755,8 @@ export const paradaAdministrativaService = {
 
         return {
           id: Number(l.id),
-          geracao: l.geracao,
-          sequencia: l.sequencia,
+          geracao: geracaoValida,
+          sequencia: sequenciaNum,
           viagemId,
           // Usa estritamente a autoria persistida do lote (lotes_percurso_gps.motorista_id), nunca presunção de contexto.
           motoristaId: identidadePersistidaValida ? Number(l.lote_motorista_id) : -1,
@@ -649,7 +837,7 @@ export const paradaAdministrativaService = {
           ocorridoEm: capturadoIso,
           evidencia: evidenciaGps,
         },
-        ehMotorista ? undefined : { sessaoValidada: pedido.sessao_apresentacao, auditorId: autor.id },
+        ehMotorista ? undefined : { sessaoValidada: validacaoSessao.sessao, auditorId: autor.id },
       );
 
       const hashAuto = hashDecisaoParada({

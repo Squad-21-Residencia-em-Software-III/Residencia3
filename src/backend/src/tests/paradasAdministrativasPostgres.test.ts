@@ -15,6 +15,35 @@ const recursosOriginais = env.recursosOperacionais;
 const parametrosOriginais = env.confirmacaoAutomaticaParadas;
 const chave = () => randomBytes(4).toString('hex');
 
+function assinarTokenSessao(
+  usuarioId: number,
+  perfil: Perfil,
+  versaoSessao: number,
+  opcoes?: { sid?: string; sessaoExpSegundos?: number },
+) {
+  const sid = opcoes?.sid ?? randomUUID();
+  const sessaoExp = opcoes?.sessaoExpSegundos ?? Math.floor(Date.now() / 1000) + 3600;
+  const restante = Math.max(60, sessaoExp - Math.floor(Date.now() / 1000));
+  const token = jwt.sign(
+    {
+      typ: 'access',
+      sid,
+      perfil,
+      sv: versaoSessao,
+      sessao_exp: sessaoExp,
+    },
+    env.jwtSecret,
+    {
+      algorithm: 'HS256',
+      issuer: 'fsph-frotas-api',
+      audience: 'fsph-frotas-web',
+      subject: String(usuarioId),
+      expiresIn: Math.min(1800, restante),
+    },
+  );
+  return { sid, sessaoExp, token: `Bearer ${token}` };
+}
+
 async function criarUsuario(perfil: Perfil, unidadeId?: number) {
   const [u] = await db('usuarios')
     .insert({
@@ -28,24 +57,8 @@ async function criarUsuario(perfil: Perfil, unidadeId?: number) {
   if (unidadeId !== undefined && (perfil === PERFIS.GESTOR_FROTA || perfil === PERFIS.GESTOR_SVO)) {
     await db('gestores_unidades').insert({ unidade_id: unidadeId, usuario_id: u.id });
   }
-  const token = jwt.sign(
-    {
-      typ: 'access',
-      sid: randomUUID(),
-      perfil,
-      sv: u.versao_sessao,
-      sessao_exp: Math.floor(Date.now() / 1000) + 3600,
-    },
-    env.jwtSecret,
-    {
-      algorithm: 'HS256',
-      issuer: 'fsph-frotas-api',
-      audience: 'fsph-frotas-web',
-      subject: String(u.id),
-      expiresIn: 1800,
-    },
-  );
-  return { ...u, token: `Bearer ${token}` };
+  const sessao = assinarTokenSessao(u.id, perfil, u.versao_sessao);
+  return { ...u, sid: sessao.sid, sessaoExp: sessao.sessaoExp, token: sessao.token };
 }
 
 describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em paradas por HTTP com PostgreSQL e role restrita', () => {
@@ -621,6 +634,361 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     expect([200, 409]).toContain(resDec.status);
   });
 
+  it('bloqueia confirmação automática quando a cadeia de geração/sequência é interrompida e mantém decisão manual disponível', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      MULTIPLAS_PARADAS_ATIVAS: 'true',
+      CAPTURA_PERIODICA_GPS_ATIVA: 'true',
+      CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'true',
+      PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS: 'true',
+    });
+    env.confirmacaoAutomaticaParadas = carregarParametrosConfirmacaoParadas({
+      CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '30000',
+      CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '15',
+      CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS: '30000',
+      CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS: '5000',
+    });
+
+    const { motoristaUser, viagem, sol, p1, p2 } = await criarViagemComDuasParadas();
+    const urlSolicitar = (pid: number) => `/api/viagens/administrativas/${viagem.id}/paradas/${pid}/solicitar-confirmacao`;
+    const urlAvaliar = (pid: number) => `/api/viagens/administrativas/${viagem.id}/paradas/${pid}/avaliar-permanencia`;
+    const urlDecidir = (pid: number) => `/api/viagens/administrativas/${viagem.id}/paradas/${pid}/decidir`;
+
+    const pedidoP1 = await request(app).post(urlSolicitar(p1.id)).set('Authorization', motoristaUser.token).expect(201);
+    await retrocederLinhaDoTempoFixture(viagem.id, sol.id, 1, pedidoP1.body.id, 6);
+
+    const { rows: [{ agora }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+    const baseMs = new Date(agora).getTime();
+
+    // 1. Sequência faltante (1, 3, 4 sem a 2) em -60s, -30s, -2s dentro do intervalo de 30s -> não cria checkpoint nem muda estado.
+    const [loteFaltante] = await db('lotes_percurso_gps').insert({
+      viagem_frota_id: viagem.id,
+      chave: randomUUID(),
+      motorista_id: motoristaUser.id,
+      hash_conteudo: Buffer.alloc(32, 2),
+    }).returning('id');
+    const genFaltante = randomUUID();
+    await db('pontos_percurso_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.915, longitude: -37.07, precisao_metros: 5,
+        capturado_em: new Date(baseMs - 62_000), lote_id: loteFaltante.id, geracao: genFaltante, sequencia: 1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.915, longitude: -37.07, precisao_metros: 5,
+        capturado_em: new Date(baseMs - 32_000), lote_id: loteFaltante.id, geracao: genFaltante, sequencia: 3,
+      },
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.915, longitude: -37.07, precisao_metros: 5,
+        capturado_em: new Date(baseMs - 2_000), lote_id: loteFaltante.id, geracao: genFaltante, sequencia: 4,
+      },
+    ]);
+    const resFaltante = await request(app).post(urlAvaliar(p1.id)).set('Authorization', motoristaUser.token).send({}).expect(200);
+    expect(resFaltante.body).toEqual({ confirmada: false, motivo: 'CRITERIOS_NAO_ATENDIDOS' });
+    expect((await db('solicitacoes_viagem_paradas').where({ id: p1.id }).first()).estado).toBe('PENDENTE');
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: viagem.id, parada_id: p1.id })).toHaveLength(0);
+
+    // 2. Troca de geração no meio da permanência (genA -> genB) -> não cria checkpoint nem muda estado.
+    await owner('pontos_percurso_gps').where({ viagem_frota_id: viagem.id }).del();
+    const [loteTroca] = await db('lotes_percurso_gps').insert({
+      viagem_frota_id: viagem.id,
+      chave: randomUUID(),
+      motorista_id: motoristaUser.id,
+      hash_conteudo: Buffer.alloc(32, 3),
+    }).returning('id');
+    const genA = randomUUID();
+    const genB = randomUUID();
+    await db('pontos_percurso_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.915, longitude: -37.07, precisao_metros: 5,
+        capturado_em: new Date(baseMs - 62_000), lote_id: loteTroca.id, geracao: genA, sequencia: 1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.915, longitude: -37.07, precisao_metros: 5,
+        capturado_em: new Date(baseMs - 32_000), lote_id: loteTroca.id, geracao: genB, sequencia: 1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.915, longitude: -37.07, precisao_metros: 5,
+        capturado_em: new Date(baseMs - 2_000), lote_id: loteTroca.id, geracao: genB, sequencia: 2,
+      },
+    ]);
+    const resTroca = await request(app).post(urlAvaliar(p1.id)).set('Authorization', motoristaUser.token).send({}).expect(200);
+    expect(resTroca.body).toEqual({ confirmada: false, motivo: 'CRITERIOS_NAO_ATENDIDOS' });
+    expect((await db('solicitacoes_viagem_paradas').where({ id: p1.id }).first()).estado).toBe('PENDENTE');
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: viagem.id, parada_id: p1.id })).toHaveLength(0);
+
+    // 3. Mesmo sem confirmação automática, o fluxo manual continua plenamente disponível em p1.
+    const { rows: [{ agora: agoraManual }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+    const resManualP1 = await request(app)
+      .post(urlDecidir(p1.id))
+      .set('Authorization', motoristaUser.token)
+      .send({
+        paradaId: p1.id,
+        versaoRoteiro: 1,
+        chaveIdempotencia: randomUUID(),
+        decisao: 'REALIZADA',
+        evidencia: {
+          origem: 'GPS',
+          gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 5, capturadoEm: agoraManual.toISOString() },
+        },
+      })
+      .expect(200);
+    expect(resManualP1.body).toMatchObject({ paradaId: p1.id, estado: 'REALIZADA', origemDecisao: 'MANUAL' });
+
+    // 4. Lotes recebidos fora de ordem que recompõem cadeia contígua (seq 3,4 primeiro; depois seq 1,2) confirmam p2.
+    await owner('pontos_percurso_gps').where({ viagem_frota_id: viagem.id }).del();
+    await owner.transaction(async (trx) => {
+      await trx.raw('ALTER TABLE checkpoints_gps DISABLE TRIGGER USER');
+      await trx('checkpoints_gps')
+        .where({ id: resManualP1.body.checkpointId })
+        .update({
+          capturado_em: trx.raw("now() - interval '3 minutes'"),
+          ocorrido_em: trx.raw("now() - interval '3 minutes'"),
+        });
+      await trx.raw('ALTER TABLE checkpoints_gps ENABLE TRIGGER USER');
+    });
+    const pedidoP2 = await request(app).post(urlSolicitar(p2.id)).set('Authorization', motoristaUser.token).expect(201);
+    await owner.transaction(async (trx) => {
+      await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm DISABLE TRIGGER USER');
+      await trx('pedidos_confirmacao_parada_adm')
+        .where({ id: pedidoP2.body.id })
+        .update({
+          registrado_em: trx.raw("now() - interval '6 minutes'"),
+          apresentado_em: trx.raw("now() - interval '6 minutes'"),
+        });
+      await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm ENABLE TRIGGER USER');
+    });
+
+    const { rows: [{ agora: agoraP2 }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+    const baseP2 = new Date(agoraP2).getTime();
+    const genRecomp = randomUUID();
+    const [loteTardio] = await db('lotes_percurso_gps').insert({
+      viagem_frota_id: viagem.id, chave: randomUUID(), motorista_id: motoristaUser.id, hash_conteudo: Buffer.alloc(32, 4),
+    }).returning('id');
+    const [loteInicial] = await db('lotes_percurso_gps').insert({
+      viagem_frota_id: viagem.id, chave: randomUUID(), motorista_id: motoristaUser.id, hash_conteudo: Buffer.alloc(32, 5),
+    }).returning('id');
+    // Chega primeiro o final da cadeia (seq 3, 4), depois o começo (seq 1, 2).
+    await db('pontos_percurso_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.92, longitude: -37.065, precisao_metros: 5,
+        capturado_em: new Date(baseP2 - 22_000), lote_id: loteTardio.id, geracao: genRecomp, sequencia: 3,
+      },
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.92, longitude: -37.065, precisao_metros: 5,
+        capturado_em: new Date(baseP2 - 2_000), lote_id: loteTardio.id, geracao: genRecomp, sequencia: 4,
+      },
+    ]);
+    await db('pontos_percurso_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.92, longitude: -37.065, precisao_metros: 5,
+        capturado_em: new Date(baseP2 - 64_000), lote_id: loteInicial.id, geracao: genRecomp, sequencia: 1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA', viagem_frota_id: viagem.id, tipo: 'PONTO',
+        latitude: -10.92, longitude: -37.065, precisao_metros: 5,
+        capturado_em: new Date(baseP2 - 44_000), lote_id: loteInicial.id, geracao: genRecomp, sequencia: 2,
+      },
+    ]);
+    const resRecomp = await request(app).post(urlAvaliar(p2.id)).set('Authorization', motoristaUser.token).send({}).expect(200);
+    expect(resRecomp.body).toMatchObject({ confirmada: true, paradaId: p2.id, estado: 'REALIZADA', origemDecisao: 'AUTOMATICA' });
+  });
+
+  it('revalida sessão de apresentação no disparo por gestor e motorista (revogação de senha/versão, expiração, troca de sessão, reatribuição e preservação do GPS)', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      MULTIPLAS_PARADAS_ATIVAS: 'true',
+      CAPTURA_PERIODICA_GPS_ATIVA: 'true',
+      CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'true',
+      PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS: 'true',
+    });
+    env.confirmacaoAutomaticaParadas = carregarParametrosConfirmacaoParadas({
+      CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '20000',
+      CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '15',
+      CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS: '25000',
+      CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS: '5000',
+    });
+
+    // Caso 1: Revogação por mudança de senha (versao_sessao incrementada) -> gestor NÃO confirma, zero checkpoint/recibo, GPS intacto.
+    const cRevogada = await criarViagemComDuasParadas();
+    const pedRev = await request(app)
+      .post(`/api/viagens/administrativas/${cRevogada.viagem.id}/paradas/${cRevogada.p1.id}/solicitar-confirmacao`)
+      .set('Authorization', cRevogada.motoristaUser.token)
+      .expect(201);
+    await retrocederLinhaDoTempoFixture(cRevogada.viagem.id, cRevogada.sol.id, 1, pedRev.body.id, 6);
+    await inserirAmostrasContinuas(cRevogada.viagem.id, cRevogada.motoristaUser.id, -10.915, -37.07);
+    const pontosAntesRev = await db('pontos_percurso_gps').where({ viagem_frota_id: cRevogada.viagem.id });
+    expect(pontosAntesRev).toHaveLength(5);
+
+    await owner('usuarios')
+      .where({ id: cRevogada.motoristaUser.id })
+      .update({ versao_sessao: owner.raw('versao_sessao + 1') });
+
+    const resRev = await request(app)
+      .post(`/api/viagens/administrativas/${cRevogada.viagem.id}/paradas/${cRevogada.p1.id}/avaliar-permanencia`)
+      .set('Authorization', cRevogada.gestor.token)
+      .send({})
+      .expect(200);
+    expect(resRev.body).toEqual({ confirmada: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' });
+    expect((await db('solicitacoes_viagem_paradas').where({ id: cRevogada.p1.id }).first()).estado).toBe('PENDENTE');
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: cRevogada.viagem.id, parada_id: cRevogada.p1.id })).toHaveLength(0);
+    expect(await db('recibos_marcos_gps').where({ autor_id: cRevogada.motoristaUser.id })).toHaveLength(0);
+    // Histórico de GPS permanece íntegro após revogação.
+    expect(await db('pontos_percurso_gps').where({ viagem_frota_id: cRevogada.viagem.id })).toHaveLength(5);
+
+    // Caso 2: Sessão de apresentação expirada -> gestor NÃO confirma, zero checkpoint/recibo, GPS intacto.
+    const cExpirada = await criarViagemComDuasParadas();
+    const pedExp = await request(app)
+      .post(`/api/viagens/administrativas/${cExpirada.viagem.id}/paradas/${cExpirada.p1.id}/solicitar-confirmacao`)
+      .set('Authorization', cExpirada.motoristaUser.token)
+      .expect(201);
+    await retrocederLinhaDoTempoFixture(cExpirada.viagem.id, cExpirada.sol.id, 1, pedExp.body.id, 6);
+    await owner.transaction(async (trx) => {
+      await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm DISABLE TRIGGER USER');
+      await trx('pedidos_confirmacao_parada_adm')
+        .where({ id: pedExp.body.id })
+        .update({ sessao_apresentacao_expira_em: trx.raw("now() - interval '1 minute'") });
+      await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm ENABLE TRIGGER USER');
+    });
+    await inserirAmostrasContinuas(cExpirada.viagem.id, cExpirada.motoristaUser.id, -10.915, -37.07);
+
+    const resExp = await request(app)
+      .post(`/api/viagens/administrativas/${cExpirada.viagem.id}/paradas/${cExpirada.p1.id}/avaliar-permanencia`)
+      .set('Authorization', cExpirada.gestor.token)
+      .send({})
+      .expect(200);
+    expect(resExp.body).toEqual({ confirmada: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' });
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: cExpirada.viagem.id, parada_id: cExpirada.p1.id })).toHaveLength(0);
+    expect(await db('recibos_marcos_gps').where({ autor_id: cExpirada.motoristaUser.id })).toHaveLength(0);
+    expect(await db('pontos_percurso_gps').where({ viagem_frota_id: cExpirada.viagem.id })).toHaveLength(5);
+
+    // Caso 3: Troca de sessão do motorista (novo LOGIN ou outra sessão ativa) -> tanto motorista com nova sessão quanto gestor são bloqueados;
+    //         mas decisão manual com a nova sessão válida continua disponível.
+    const cTroca = await criarViagemComDuasParadas();
+    const pedTroca = await request(app)
+      .post(`/api/viagens/administrativas/${cTroca.viagem.id}/paradas/${cTroca.p1.id}/solicitar-confirmacao`)
+      .set('Authorization', cTroca.motoristaUser.token)
+      .expect(201);
+    await retrocederLinhaDoTempoFixture(cTroca.viagem.id, cTroca.sol.id, 1, pedTroca.body.id, 6);
+    await inserirAmostrasContinuas(cTroca.viagem.id, cTroca.motoristaUser.id, -10.915, -37.07);
+
+    // Motorista abre nova sessão (outro SID) sem novo login ainda: disparo pelo próprio motorista com SID diferente é recusado.
+    const novaSessaoMotorista = assinarTokenSessao(
+      cTroca.motoristaUser.id,
+      PERFIS.MOTORISTA_FROTA,
+      cTroca.motoristaUser.versao_sessao,
+    );
+    const resTrocaMot = await request(app)
+      .post(`/api/viagens/administrativas/${cTroca.viagem.id}/paradas/${cTroca.p1.id}/avaliar-permanencia`)
+      .set('Authorization', novaSessaoMotorista.token)
+      .send({})
+      .expect(200);
+    expect(resTrocaMot.body).toEqual({ confirmada: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' });
+
+    // Novo LOGIN auditado após a apresentação invalida o SID anterior também para disparo por gestor.
+    await db('auditorias').insert({
+      usuario_id: cTroca.motoristaUser.id,
+      modulo: 'AUTENTICACAO',
+      acao: 'LOGIN',
+    });
+    const resTrocaGestor = await request(app)
+      .post(`/api/viagens/administrativas/${cTroca.viagem.id}/paradas/${cTroca.p1.id}/avaliar-permanencia`)
+      .set('Authorization', cTroca.gestor.token)
+      .send({})
+      .expect(200);
+    expect(resTrocaGestor.body).toEqual({ confirmada: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' });
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: cTroca.viagem.id, parada_id: cTroca.p1.id })).toHaveLength(0);
+    expect(await db('recibos_marcos_gps').where({ autor_id: cTroca.motoristaUser.id })).toHaveLength(0);
+    expect(await db('pontos_percurso_gps').where({ viagem_frota_id: cTroca.viagem.id })).toHaveLength(5);
+
+    // Decisão manual pela nova sessão válida continua funcionando normalmente (invalida pedido da sessão antiga).
+    const { rows: [{ agora: agoraTrocaManual }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+    const resManualTroca = await request(app)
+      .post(`/api/viagens/administrativas/${cTroca.viagem.id}/paradas/${cTroca.p1.id}/decidir`)
+      .set('Authorization', novaSessaoMotorista.token)
+      .send({
+        paradaId: cTroca.p1.id,
+        versaoRoteiro: 1,
+        chaveIdempotencia: randomUUID(),
+        decisao: 'REALIZADA',
+        evidencia: {
+          origem: 'GPS',
+          gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 5, capturadoEm: agoraTrocaManual.toISOString() },
+        },
+      })
+      .expect(200);
+    expect(resManualTroca.body).toMatchObject({ paradaId: cTroca.p1.id, estado: 'REALIZADA', origemDecisao: 'MANUAL' });
+    const pedAntigoTroca = await db('pedidos_confirmacao_parada_adm').where({ id: pedTroca.body.id }).first();
+    expect(pedAntigoTroca.motivo_invalidacao).toBe('SESSAO_APRESENTACAO_SUPERADA');
+
+    // Caso 4: Motorista não mais atribuído à viagem -> gestor NÃO confirma, zero checkpoint/recibo, GPS intacto.
+    const cReatrib = await criarViagemComDuasParadas();
+    const pedReatrib = await request(app)
+      .post(`/api/viagens/administrativas/${cReatrib.viagem.id}/paradas/${cReatrib.p1.id}/solicitar-confirmacao`)
+      .set('Authorization', cReatrib.motoristaUser.token)
+      .expect(201);
+    await retrocederLinhaDoTempoFixture(cReatrib.viagem.id, cReatrib.sol.id, 1, pedReatrib.body.id, 6);
+    await inserirAmostrasContinuas(cReatrib.viagem.id, cReatrib.motoristaUser.id, -10.915, -37.07);
+    const [novoMotorista] = await db('motoristas').insert({
+      usuario_id: cReatrib.outroMotorista.id,
+      numero_cnh: `7${Math.floor(Math.random() * 1e10).toString().padStart(10, '0')}`.slice(0, 11),
+      categoria_cnh: 'B',
+      validade_cnh: '2035-12-31',
+      tipo_motorista: 'FROTA',
+      status: 'DISPONIVEL',
+    }).returning('*');
+    await owner('viagens_frota').where({ id: cReatrib.viagem.id }).update({ motorista_id: novoMotorista.id });
+
+    const resReatrib = await request(app)
+      .post(`/api/viagens/administrativas/${cReatrib.viagem.id}/paradas/${cReatrib.p1.id}/avaliar-permanencia`)
+      .set('Authorization', cReatrib.gestor.token)
+      .send({})
+      .expect(200);
+    expect(resReatrib.body).toEqual({ confirmada: false, motivo: 'PEDIDO_DESATUALIZADO' });
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: cReatrib.viagem.id, parada_id: cReatrib.p1.id })).toHaveLength(0);
+    expect(await db('recibos_marcos_gps').where({ autor_id: cReatrib.motoristaUser.id })).toHaveLength(0);
+    expect(await db('pontos_percurso_gps').where({ viagem_frota_id: cReatrib.viagem.id })).toHaveLength(5);
+
+    // Caso 5: Corrida entre disparo automático por GESTOR autorizado (apresentação válida) e decisão MANUAL do motorista.
+    const cCorrida = await criarViagemComDuasParadas();
+    const pedCorrida = await request(app)
+      .post(`/api/viagens/administrativas/${cCorrida.viagem.id}/paradas/${cCorrida.p1.id}/solicitar-confirmacao`)
+      .set('Authorization', cCorrida.motoristaUser.token)
+      .expect(201);
+    await retrocederLinhaDoTempoFixture(cCorrida.viagem.id, cCorrida.sol.id, 1, pedCorrida.body.id, 6);
+    await inserirAmostrasContinuas(cCorrida.viagem.id, cCorrida.motoristaUser.id, -10.915, -37.07);
+    const { rows: [{ agora: agoraCorrida }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+    const [rMan, rGest] = await Promise.all([
+      request(app)
+        .post(`/api/viagens/administrativas/${cCorrida.viagem.id}/paradas/${cCorrida.p1.id}/decidir`)
+        .set('Authorization', cCorrida.motoristaUser.token)
+        .send({
+          paradaId: cCorrida.p1.id,
+          versaoRoteiro: 1,
+          chaveIdempotencia: randomUUID(),
+          decisao: 'REALIZADA',
+          evidencia: {
+            origem: 'GPS',
+            gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 5, capturadoEm: agoraCorrida.toISOString() },
+          },
+        }),
+      request(app)
+        .post(`/api/viagens/administrativas/${cCorrida.viagem.id}/paradas/${cCorrida.p1.id}/avaliar-permanencia`)
+        .set('Authorization', cCorrida.gestor.token)
+        .send({}),
+    ]);
+    expect(rMan.status).not.toBe(500);
+    expect(rGest.status).not.toBe(500);
+    expect((rMan.status === 200) !== (rGest.status === 200 && rGest.body.confirmada === true)).toBe(true);
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: cCorrida.viagem.id, parada_id: cCorrida.p1.id })).toHaveLength(1);
+  });
+
   it('valida migration SCRUM-285 em schema isolado (up vazio, rollback vazio, rollback bloqueado com dados e privilégios mínimos)', async () => {
     const schema = `scrum285_mig_${chave()}`;
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -653,6 +1021,14 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
             parada_id integer NOT NULL,
             PRIMARY KEY (solicitacao_id, versao, parada_id)
           );
+        `);
+
+        // 1. up + down em banco vazio.
+        await migration.up(trx);
+        await migration.down(trx);
+
+        // 2. up em banco populado, privilégios da role restrita, imutabilidade da sessão de apresentação e bloqueio do down com dados.
+        await trx.raw(`
           INSERT INTO usuarios VALUES (1);
           INSERT INTO motoristas VALUES (1);
           INSERT INTO solicitacoes_viagem VALUES (1);
@@ -660,12 +1036,6 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
           INSERT INTO solicitacoes_viagem_paradas VALUES (1, 1);
           INSERT INTO solicitacoes_viagem_roteiro_paradas VALUES (1, 1, 1), (1, 2, 1);
         `);
-
-        // 1. up em banco populado + down em tabela vazia.
-        await migration.up(trx);
-        await migration.down(trx);
-
-        // 2. up novamente, verifica privilégios da role restrita e bloqueio do down com dados.
         await migration.up(trx);
         const { rows: [priv] } = await trx.raw(
           `SELECT
@@ -673,8 +1043,9 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
              has_table_privilege(?, '${schema}.pedidos_confirmacao_parada_adm', 'INSERT') AS pode_insert,
              has_table_privilege(?, '${schema}.pedidos_confirmacao_parada_adm', 'DELETE') AS pode_delete,
              has_column_privilege(?, '${schema}.pedidos_confirmacao_parada_adm', 'registrado_em', 'UPDATE') AS pode_upd_reg,
-             has_column_privilege(?, '${schema}.pedidos_confirmacao_parada_adm', 'invalidado_em', 'UPDATE') AS pode_upd_inv`,
-          [appUser, appUser, appUser, appUser, appUser],
+             has_column_privilege(?, '${schema}.pedidos_confirmacao_parada_adm', 'invalidado_em', 'UPDATE') AS pode_upd_inv,
+             has_column_privilege(?, '${schema}.pedidos_confirmacao_parada_adm', 'sessao_apresentacao_versao', 'UPDATE') AS pode_upd_sv`,
+          [appUser, appUser, appUser, appUser, appUser, appUser],
         );
         expect(priv).toEqual({
           pode_select: true,
@@ -682,16 +1053,27 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
           pode_delete: false,
           pode_upd_reg: false,
           pode_upd_inv: true,
+          pode_upd_sv: true,
         });
 
-        await trx('pedidos_confirmacao_parada_adm').insert({
+        const [inserido] = await trx('pedidos_confirmacao_parada_adm').insert({
           viagem_frota_id: 1,
           solicitacao_id: 1,
           parada_id: 1,
           versao_roteiro: 1,
           motorista_id: 1,
           solicitado_por: 1,
-        });
+          apresentado_em: trx.raw('clock_timestamp()'),
+          apresentado_por: 1,
+          sessao_apresentacao: randomUUID(),
+          sessao_apresentacao_versao: 1,
+          sessao_apresentacao_expira_em: trx.raw("clock_timestamp() + interval '1 hour'"),
+        }).returning('id');
+        await trx.raw('SAVEPOINT sp_imutavel');
+        await expect(
+          trx('pedidos_confirmacao_parada_adm').where({ id: inserido.id }).update({ sessao_apresentacao_versao: 2 }),
+        ).rejects.toThrow(/imutável/i);
+        await trx.raw('ROLLBACK TO SAVEPOINT sp_imutavel');
         await expect(migration.down(trx)).rejects.toThrow(/rollback bloqueado/i);
       });
     } finally {
