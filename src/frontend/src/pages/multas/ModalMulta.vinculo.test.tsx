@@ -61,9 +61,22 @@ describe('ModalMulta e decisão de vínculo', () => {
     };
     render(<ModalMulta multa={multa} onClose={vi.fn()} onSalvar={vi.fn()} />);
 
-    expect(screen.getByLabelText('Data da infração *')).toHaveValue('2026-11-15');
+    expect(screen.getByLabelText('Data da infração *')).toHaveValue('2026-11-14');
     expect(screen.getByText(/Horário não informado ou não determinável/)).toHaveAttribute('role', 'status');
     expect(buscar).not.toHaveBeenCalled();
+  });
+
+  it('começa sem inventar horário e aceita meia-noite informada explicitamente', async () => {
+    render(<ModalMulta onClose={vi.fn()} onSalvar={vi.fn()} />);
+    const data = screen.getByLabelText('Data da infração *');
+    const horario = screen.getByLabelText('Horário (se conhecido)');
+    const dia = (data as HTMLInputElement).value;
+    expect(dia).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(horario).toHaveValue('');
+    fireEvent.change(horario, { target: { value: '00:00' } });
+    expect(await screen.findByLabelText('Data e hora da infração *')).toHaveValue(`${dia}T00:00`);
+    fireEvent.click(screen.getByRole('button', { name: 'Não sei informar o horário' }));
+    expect(screen.getByLabelText('Data da infração *')).toHaveValue(dia);
   });
 
   it('recupera o estado persistido após falha de comunicação e exige nova decisão', async () => {
@@ -87,5 +100,27 @@ describe('ModalMulta e decisão de vínculo', () => {
     await waitFor(() => expect(buscarPorId).toHaveBeenCalledWith(4));
     expect(await screen.findByText(/Estado persistido atualizado/)).toBeInTheDocument();
     expect(onDecidirVinculo).toHaveBeenCalledTimes(1);
+  });
+
+  it('não inicia uma segunda releitura enquanto a primeira segue pendente', async () => {
+    const multa: Multa = {
+      id: 8, veiculo_id: 1, motorista_id: null, versao_vinculo: 1, valor: 100, pontos: 0,
+      data_infracao: '2026-11-15T11:00:30.000Z', status_pagamento: 'PENDENTE',
+      precisao_data_infracao: 'INSTANTE',
+    };
+    const onDecidirVinculo = vi.fn().mockRejectedValue(new ApiError('resultado incerto', 500));
+    buscar.mockResolvedValue({ candidatos: [], avisos: [] });
+    buscarPorId.mockReturnValue(new Promise(() => {}));
+    render(<ModalMulta multa={multa} onClose={vi.fn()} onSalvar={vi.fn()} onDecidirVinculo={onDecidirVinculo} />);
+
+    fireEvent.click(screen.getByRole('radio', { name: /Escolher outro motorista/ }));
+    fireEvent.change(await screen.findByLabelText('Motorista *'), { target: { value: '5' } });
+    fireEvent.change(screen.getByLabelText(/Motivo da decisão/), { target: { value: 'Conferência humana' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /confirmo esta decisão/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar decisão de vínculo' }));
+
+    const consultar = await screen.findByRole('button', { name: 'Tentar consultar estado salvo novamente' });
+    await waitFor(() => expect(buscarPorId).toHaveBeenCalledTimes(1));
+    expect(consultar).toBeDisabled();
   });
 });

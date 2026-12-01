@@ -35,6 +35,10 @@ describe.skipIf(process.env.MULTAS_VINCULOS_POSTGRES_TESTS !== '1')('Decisão de
     if (process.env.POSTGRES_HOST !== '127.0.0.1' || process.env.POSTGRES_DB !== 'frotas_pr263') {
       throw new Error('Use o PostgreSQL descartável de composição em 127.0.0.1/frotas_pr263');
     }
+    const { rows: [conexao] } = await db.raw('SELECT current_user');
+    if (conexao.current_user !== process.env.POSTGRES_APP_USER) {
+      throw new Error(`Os testes de aplicação devem usar DB_ROLE=app; current_user=${conexao.current_user}`);
+    }
     proprietario = knex(criarConfigKnex({ ...process.env, DB_ROLE: 'migration' }));
     const pref = String(randomInt(100000, 999999));
     const usuarios = await db('usuarios').insert([gestor, admin].map((perfil) => ({
@@ -113,7 +117,37 @@ describe.skipIf(process.env.MULTAS_VINCULOS_POSTGRES_TESTS !== '1')('Decisão de
     const consulta = { veiculo_id: veiculoSvo, data_infracao: instante };
     await expect(multaService.sugerirMotoristas(consulta, autor, gestor)).rejects.toMatchObject({ statusCode: 403 });
     const resposta = await multaService.sugerirMotoristas(consulta, administrador, admin);
-    expect(resposta.candidatos[0].evidencias).toEqual([{ origem: 'DESLOCAMENTO_SVO', registro_id: deslocamento.id }]);
+    const evidencias = resposta.candidatos[0].evidencias;
+    expect(evidencias).toHaveLength(1);
+    expect(evidencias[0]).toMatchObject({
+      origem: 'DESLOCAMENTO_SVO', registro_id: deslocamento.id, confianca: 'JANELA_COMPLETA',
+      no_limite_da_janela: false, justificativa: expect.stringContaining('20/11/2026'),
+    });
+    expect(Date.parse(evidencias[0].janela.inicio)).toBe(Date.parse(inicio));
+    expect(Date.parse(evidencias[0].janela.fim!)).toBe(Date.parse('2026-11-20T11:00:00Z'));
+  });
+
+  it('audita decisões SEM_VINCULO e rejeita versão ou vínculo direto sem histórico', async () => {
+    const criada = await multaService.criar({
+      ...dados(), motorista_id: null,
+      vinculo: { origem_evidencia: 'MANUAL', motivo: 'Cadastro explícito sem condutor identificado' },
+    }, autor, gestor);
+    expect(criada.versao_vinculo).toBe(2);
+    const manterSemVinculo = (versao_vinculo: number) => multaService.decidirVinculo(criada.id, {
+      motorista_id: null, versao_vinculo, origem_evidencia: 'MANUAL', motivo: 'Conferência sem condutor identificado',
+    }, autor, gestor);
+
+    expect((await manterSemVinculo(2)).versao_vinculo).toBe(3);
+    expect(await multaService.listarHistoricoVinculo(criada.id, autor, gestor)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tipo_decisao: 'SEM_VINCULO', motorista_anterior_id: null, motorista_novo_id: null, versao_nova: 2 }),
+      expect.objectContaining({ tipo_decisao: 'SEM_VINCULO', motorista_anterior_id: null, motorista_novo_id: null, versao_nova: 3 }),
+    ]));
+
+    await expect(db('multas').where({ id: criada.id }).update({ versao_vinculo: 4 }))
+      .rejects.toMatchObject({ code: '23514' });
+    await expect(db.transaction((trx) => trx('multas').insert({
+      ...dados(), motorista_id: motorista, precisao_data_infracao: 'INSTANTE',
+    }))).rejects.toMatchObject({ code: '23514' });
   });
 
   it('serializa decisões HTTP, protege contexto e envia 409 na versão obsoleta', async () => {
@@ -217,5 +251,21 @@ describe.skipIf(process.env.MULTAS_VINCULOS_POSTGRES_TESTS !== '1')('Decisão de
     }).returning('id');
     expect(await db('multas').where({ id: legada.id }).first('precisao_data_infracao'))
       .toMatchObject({ precisao_data_infracao: 'LEGADO_DESCONHECIDO' });
+  });
+
+  it('preserva DATA e LEGADO_DESCONHECIDO ao editar somente campos comuns', async () => {
+    const soData = await multaService.criar({ ...dados(), data_infracao: '2026-11-20' }, autor, gestor);
+    await multaService.atualizar(soData.id, {
+      data_infracao: String(soData.data_infracao), valor: 121.22,
+    }, autor, gestor);
+    expect((await db('multas').where({ id: soData.id }).first('precisao_data_infracao'))
+      .precisao_data_infracao).toBe('DATA');
+
+    const [legada] = await db('multas').insert({
+      veiculo_id: veiculo, data_infracao: instante, valor: 120.11, pontos: 0, motorista_id: null,
+    }).returning('id');
+    await multaService.atualizar(legada.id, { data_infracao: instante, descricao: 'Ajuste de descrição' }, autor, gestor);
+    expect((await db('multas').where({ id: legada.id }).first('precisao_data_infracao'))
+      .precisao_data_infracao).toBe('LEGADO_DESCONHECIDO');
   });
 });

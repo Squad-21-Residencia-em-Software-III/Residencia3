@@ -20,14 +20,14 @@ import { HistoricoVinculoMulta } from './HistoricoVinculoMulta';
 import { encontrarCandidato, ESCOLHA_INICIAL, resolverDecisao } from './decisaoCondutor';
 import type { EscolhaCondutor } from './decisaoCondutor';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../../utils/veiculoPermitido';
-import { dataHoraLocalMulta } from '../../utils/dataMulta';
+import { dataCivilLocalMulta, dataHoraLocalMulta } from '../../utils/dataMulta';
 import { tokenStorage } from '../../services/api/http';
 
 interface ModalMultaProps {
   /** Quando informado, o modal edita a multa (ex.: para vincular o motorista depois). */
   multa?: Multa;
   onClose: () => void;
-  onSalvar: (multa: NovaMultaInput) => Promise<void> | void;
+  onSalvar: (multa: NovaMultaInput) => Promise<Multa | void> | Multa | void;
   /**
    * Grava, corrige ou remove o vínculo de uma multa já registrada (decisão auditada, com versão e
    * motivo). Devolve a multa atualizada, com a nova `versao_vinculo`.
@@ -37,6 +37,16 @@ interface ModalMultaProps {
   veiculoIdInicial?: string;
   /** Restringe os veículos selecionáveis (ex.: Gestor de Frota só registra multa de veículo da frota administrativa). */
   filtrarVeiculo?: (veiculo: Veiculo) => boolean;
+}
+
+function dtoMultaValido(atual: Multa | void, id: number): atual is Multa {
+  return Boolean(atual && atual.id === id && Number.isInteger(atual.versao_vinculo) && (atual.versao_vinculo ?? 0) >= 1 &&
+    Number.isInteger(atual.veiculo_id) && atual.veiculo_id > 0 &&
+    ['DATA', 'INSTANTE', 'LEGADO_DESCONHECIDO'].includes(atual.precisao_data_infracao ?? '') &&
+    typeof atual.data_infracao === 'string' && Number.isFinite(Date.parse(atual.data_infracao)) &&
+    Number.isFinite(Number(atual.valor)) && Number(atual.valor) > 0 && Number.isInteger(atual.pontos) && atual.pontos >= 0 &&
+    (atual.motorista_id == null || Number.isInteger(atual.motorista_id)) &&
+    ['PENDENTE', 'PAGO', 'CANCELADO'].includes(atual.status_pagamento));
 }
 
 export function ModalMulta({
@@ -67,18 +77,24 @@ export function ModalMulta({
   const [decidindo, setDecidindo] = useState(false);
   const [avisoVinculo, setAvisoVinculo] = useState('');
   const [versaoHistorico, setVersaoHistorico] = useState(0);
-  const precisaoOriginal = multa?.precisao_data_infracao ?? (multa ? 'LEGADO_DESCONHECIDO' : 'INSTANTE');
+  const [estadoPersistidoPendente, setEstadoPersistidoPendente] = useState<Multa | null>(null);
+  const precisaoOriginal = multa?.precisao_data_infracao ?? (multa ? 'LEGADO_DESCONHECIDO' : 'DATA');
   const dataOriginal = multa
-    ? (precisaoOriginal === 'INSTANTE' ? dataHoraLocalMulta(multa.data_infracao) : multa.data_infracao.slice(0, 10))
+    ? (precisaoOriginal === 'INSTANTE' ? dataHoraLocalMulta(multa.data_infracao) : dataCivilLocalMulta(multa.data_infracao))
     : undefined;
   const [precisaoData, setPrecisaoData] = useState<'DATA' | 'INSTANTE' | 'LEGADO_DESCONHECIDO'>(precisaoOriginal);
-  const [dataInfracao, setDataInfracao] = useState(dataOriginal ?? agora);
+  const [dataInfracao, setDataInfracao] = useState(dataOriginal ?? (multa ? agora : dataCivilLocalMulta(agora)));
+  const [horarioInfracao, setHorarioInfracao] = useState(
+    precisaoOriginal === 'INSTANTE' ? dataOriginal?.slice(11, 16) ?? '' : '',
+  );
   const [contextoPersistido, setContextoPersistido] = useState({
     veiculoId: multa?.veiculo_id ?? null,
     data: dataOriginal ?? '',
     instante: multa?.data_infracao ?? '',
   });
   const operacaoEmAndamento = useRef(false);
+  const recargaEmAndamento = useRef(false);
+  const montado = useRef(true);
   const [recarregarObrigatorio, setRecarregarObrigatorio] = useState(false);
   const [dataVencimento, setDataVencimento] = useState(multa?.data_vencimento ?? '');
   const [idInfracao, setIdInfracao] = useState(multa?.id_infracao ?? '');
@@ -92,32 +108,69 @@ export function ModalMulta({
   const multaIdAtual = useRef(multa?.id);
   multaIdAtual.current = multa?.id;
 
+  useEffect(() => {
+    montado.current = true;
+    return () => { montado.current = false; };
+  }, []);
+
+  const aplicarEstadoPersistido = (atual: Multa) => {
+    const precisao = atual.precisao_data_infracao!;
+    const dataExibida = precisao === 'INSTANTE'
+      ? dataHoraLocalMulta(atual.data_infracao)
+      : dataCivilLocalMulta(atual.data_infracao);
+    setVeiculoId(String(atual.veiculo_id));
+    setPrecisaoData(precisao);
+    setDataInfracao(dataExibida);
+    setHorarioInfracao(precisao === 'INSTANTE' ? dataExibida.slice(11, 16) : '');
+    setContextoPersistido({ veiculoId: atual.veiculo_id, data: dataExibida, instante: atual.data_infracao });
+    setVinculoAtual({ motoristaId: atual.motorista_id ?? null, versao: atual.versao_vinculo });
+    setDataVencimento(atual.data_vencimento ?? '');
+    setIdInfracao(atual.id_infracao ?? '');
+    setOrgao(atual.orgao_autuador ?? '');
+    setValor(String(atual.valor));
+    setPontos(String(atual.pontos));
+    setStatus(atual.status_pagamento);
+    setDescricao(atual.descricao ?? '');
+    setEscolha(ESCOLHA_INICIAL);
+    setSugestao(null);
+    setChaveSugestao('');
+    setEstadoPersistidoPendente(null);
+    setRecarregarObrigatorio(false);
+    setVersaoHistorico((v) => v + 1);
+    setErro('');
+    setAvisoVinculo('Estado persistido atualizado. Revise e confirme novamente antes de decidir.');
+  };
+
   const relerEstadoPersistido = async (id: number) => {
+    if (recargaEmAndamento.current) return;
+    recargaEmAndamento.current = true;
+    setRecarregarObrigatorio(true);
     const revisaoSessao = tokenStorage.revisao();
     try {
       const atual = await multasApi.buscarPorId(id);
-      if (multaIdAtual.current !== id || tokenStorage.revisao() !== revisaoSessao) return;
-      if (atual.id !== id || !Number.isInteger(atual.versao_vinculo) || (atual.versao_vinculo ?? 0) < 1) {
+      if (!montado.current || multaIdAtual.current !== id || tokenStorage.revisao() !== revisaoSessao) return;
+      if (!dtoMultaValido(atual, id)) {
         throw new Error('A resposta não corresponde à multa ou não contém uma versão válida.');
       }
-      setVeiculoId(String(atual.veiculo_id));
-      const precisao = atual.precisao_data_infracao ?? 'LEGADO_DESCONHECIDO';
-      setPrecisaoData(precisao);
-      const dataExibida = precisao === 'INSTANTE' ? dataHoraLocalMulta(atual.data_infracao) : atual.data_infracao.slice(0, 10);
-      setDataInfracao(dataExibida);
-      setContextoPersistido({ veiculoId: atual.veiculo_id, data: dataExibida, instante: atual.data_infracao });
-      setVinculoAtual({ motoristaId: atual.motorista_id ?? null, versao: atual.versao_vinculo });
-      setEscolha(ESCOLHA_INICIAL);
-      setSugestao(null);
-      setChaveSugestao('');
-      setRecarregarObrigatorio(false);
-      setVersaoHistorico((v) => v + 1);
-      setErro('');
-      setAvisoVinculo('Estado persistido atualizado. Revise e confirme novamente antes de decidir.');
+      const alteracoesLocais = multa && (
+        veiculoId !== String(multa.veiculo_id) || dataInfracao !== dataOriginal ||
+        dataVencimento !== (multa.data_vencimento ?? '') || idInfracao !== (multa.id_infracao ?? '') ||
+        orgao !== (multa.orgao_autuador ?? '') || valor !== String(multa.valor) ||
+        pontos !== String(multa.pontos) || status !== multa.status_pagamento || descricao !== (multa.descricao ?? '')
+      );
+      if (alteracoesLocais) {
+        setEstadoPersistidoPendente(atual);
+        setErro('O estado salvo foi consultado. Há alterações locais não salvas; escolha explicitamente se deseja descartá-las e carregar o estado salvo.');
+      } else {
+        aplicarEstadoPersistido(atual);
+      }
+      onRecarregar?.();
     } catch (erroLeitura) {
-      if (multaIdAtual.current !== id || tokenStorage.revisao() !== revisaoSessao) return;
+      if (!montado.current || multaIdAtual.current !== id || tokenStorage.revisao() !== revisaoSessao) return;
       setRecarregarObrigatorio(true);
       setErro(`Não foi possível confirmar o estado salvo. Nenhuma nova decisão está liberada. ${mensagemDeErro(erroLeitura)}`);
+    } finally {
+      recargaEmAndamento.current = false;
     }
   };
 
@@ -225,7 +278,7 @@ export function ModalMulta({
   const registrarDecisao = async () => {
     const decisao = resolucao.decisao;
     if (!multa || !onDecidirVinculo || !decisao || resolucao.erro || contextoEditado ||
-        !vinculoAtual.versao || recarregarObrigatorio || operacaoEmAndamento.current) return;
+        !vinculoAtual.versao || recarregarObrigatorio || recargaEmAndamento.current || operacaoEmAndamento.current) return;
     if (decisao.origem_evidencia === 'MANUAL' && decisao.motorista_id !== null &&
         !motoristasPermitidos.some((m) => m.id === decisao.motorista_id)) return;
     operacaoEmAndamento.current = true;
@@ -270,7 +323,7 @@ export function ModalMulta({
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
-    if (operacaoEmAndamento.current || recarregarObrigatorio) return;
+    if (operacaoEmAndamento.current || recarregarObrigatorio || recargaEmAndamento.current) return;
 
     const vId = Number(veiculoId);
     const v = Number(valor.replace(',', '.'));
@@ -302,7 +355,7 @@ export function ModalMulta({
     setErro('');
     setEnviando(true);
     try {
-      await onSalvar({
+      const resposta = await onSalvar({
         veiculo_id: vId,
         ...(!multa ? { motorista_id: decisaoCriacao?.motorista_id ?? null } : {}),
         ...(decisaoCriacao
@@ -323,9 +376,21 @@ export function ModalMulta({
         descricao: descricao.trim() || undefined,
         pontos: p,
       });
+      if (multa && !dtoMultaValido(resposta, multa.id)) {
+        setRecarregarObrigatorio(true);
+        setErro('A resposta do salvamento não corresponde ao contrato esperado. Consultando o estado salvo antes de liberar novas alterações.');
+        await relerEstadoPersistido(multa.id);
+        return;
+      }
       onClose();
     } catch (err: any) {
-      setErro(err.message || 'Erro ao salvar multa.');
+      if (multa && err instanceof ApiError && (err.status === 0 || err.status === 409 || err.status >= 500)) {
+        setRecarregarObrigatorio(true);
+        setErro('O resultado do salvamento é incerto. Consultando o estado salvo antes de liberar outra gravação.');
+        await relerEstadoPersistido(multa.id);
+      } else {
+        setErro(err.message || 'Erro ao salvar multa.');
+      }
     } finally {
       operacaoEmAndamento.current = false;
       setEnviando(false);
@@ -347,9 +412,16 @@ export function ModalMulta({
           </Alert>
         )}
         {recarregarObrigatorio && multa && (
-          <Button type="button" variant="outline" className="mb-4" onClick={() => void relerEstadoPersistido(multa.id)}>
-            Tentar consultar estado salvo novamente
-          </Button>
+          <div className="mb-4 flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => void relerEstadoPersistido(multa.id)} disabled={recargaEmAndamento.current}>
+              Tentar consultar estado salvo novamente
+            </Button>
+            {estadoPersistidoPendente && (
+              <Button type="button" variant="outline" onClick={() => aplicarEstadoPersistido(estadoPersistidoPendente)}>
+                Descartar alterações locais e carregar estado salvo
+              </Button>
+            )}
+          </div>
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -390,16 +462,26 @@ export function ModalMulta({
           </div>
 
           {precisaoData === 'INSTANTE' ? (
-            <Input
-              label="Data e hora da infração *"
-              type="datetime-local"
-              value={dataInfracao}
-              max={agora}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                setPrecisaoData('INSTANTE');
-                alterarContexto(setDataInfracao, e.target.value);
-              }}
-            />
+            <div>
+              <Input
+                label="Data e hora da infração *"
+                type="datetime-local"
+                value={dataInfracao}
+                max={agora}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  setPrecisaoData('INSTANTE');
+                  setHorarioInfracao(e.target.value.slice(11, 16));
+                  alterarContexto(setDataInfracao, e.target.value);
+                }}
+              />
+              <Button type="button" variant="outline" className="mt-2" onClick={() => {
+                setPrecisaoData('DATA');
+                setHorarioInfracao('');
+                alterarContexto(setDataInfracao, dataCivilLocalMulta(dataInfracao));
+              }}>
+                Não sei informar o horário
+              </Button>
+            </div>
           ) : (
             <div className="grid grid-cols-2 gap-2">
               <Input
@@ -415,11 +497,17 @@ export function ModalMulta({
                 label="Horário (se conhecido)"
                 type="time"
                 step="1"
-                value=""
+                value={horarioInfracao}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                  if (!e.target.value) return;
+                  const horario = e.target.value;
+                  setHorarioInfracao(horario);
+                  if (!horario) {
+                    setPrecisaoData('DATA');
+                    alterarContexto(setDataInfracao, dataCivilLocalMulta(dataInfracao));
+                    return;
+                  }
                   setPrecisaoData('INSTANTE');
-                  alterarContexto(setDataInfracao, `${dataInfracao.slice(0, 10)}T${e.target.value}`);
+                  alterarContexto(setDataInfracao, `${dataCivilLocalMulta(dataInfracao)}T${horario}`);
                 }}
               />
             </div>

@@ -359,15 +359,24 @@ export const multaService = {
       if (dados.motorista_id !== undefined && motoristaId !== (multaExistente.motorista_id ?? null)) {
         throw new AppError('Altere o motorista pela decisão auditada do vínculo.', 409, 'VINCULO_EXIGE_DECISAO');
       }
+      const mesmoInstante = dados.data_infracao === undefined
+        ? false
+        : await multaModel.mesmoInstante(id, dados.data_infracao, trx);
+      // A tela envia o instante canônico (com offset) ao editar campos comuns. Esse eco não
+      // altera a precisão original; uma data civil ou um horário local digitado é uma mudança
+      // explícita de precisão, mesmo quando representa o mesmo relógio.
+      const ecoInstantePersistido = mesmoInstante && temOffset(dados.data_infracao!);
+      const precisaoSolicitada = dados.data_infracao === undefined ? multaExistente.precisao_data_infracao
+        : /^\d{4}-\d{2}-\d{2}$/.test(dados.data_infracao) ? 'DATA' : 'INSTANTE';
       const mudouContexto = veiculoId !== multaExistente.veiculo_id ||
-        (dados.data_infracao !== undefined && (
-          !await multaModel.mesmoInstante(id, dados.data_infracao, trx) ||
-          (multaExistente.precisao_data_infracao !== (/^\d{4}-\d{2}-\d{2}$/.test(dados.data_infracao) ? 'DATA' : 'INSTANTE'))
-        ));
+        (dados.data_infracao !== undefined && (!mesmoInstante ||
+          (!ecoInstantePersistido && multaExistente.precisao_data_infracao !== precisaoSolicitada)));
       if (mudouContexto && (multaExistente.motorista_id != null || await multaModel.possuiHistoricoVinculo(id, trx))) {
         throw new AppError('A multa possui um vínculo ou decisão para este veículo e horário.', 409, 'CONTEXTO_VINCULO_PROTEGIDO');
       }
-      const { motorista_id: _motorista, ...dadosMulta } = dados;
+      const { motorista_id: _motorista, ...dadosMultaOriginal } = dados;
+      const dadosMulta = { ...dadosMultaOriginal };
+      if (ecoInstantePersistido) delete dadosMulta.data_infracao;
       if (Object.keys(dadosMulta).length === 0) return multaExistente;
 
       const dataCivil = dataCivilInfracao(dados.data_infracao ?? multaExistente.data_infracao);

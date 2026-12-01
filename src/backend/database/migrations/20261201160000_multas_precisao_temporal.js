@@ -36,6 +36,9 @@ exports.up = async (knex) => {
     CREATE FUNCTION validar_evidencia_historico_vinculo() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       IF NEW.origem_evidencia = 'MANUAL' THEN RETURN NEW; END IF;
+      IF NEW.precisao_data_infracao <> 'INSTANTE' THEN
+        RAISE EXCEPTION 'Evidência operacional exige instante de infração conhecido' USING ERRCODE = '23514';
+      END IF;
       IF NEW.origem_evidencia = 'VIAGEM_ADMINISTRATIVA' THEN
         PERFORM 1 FROM viagens_frota
           WHERE id = NEW.evidencia_id AND veiculo_id = NEW.veiculo_id
@@ -85,6 +88,12 @@ exports.up = async (knex) => {
 
     CREATE FUNCTION exigir_historico_para_alteracao_motorista() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
+      IF TG_OP = 'INSERT' THEN
+        IF NEW.motorista_id IS NOT NULL OR NEW.versao_vinculo <> 1 THEN
+          RAISE EXCEPTION 'A multa deve ser criada sem vínculo; registre a decisão auditada em seguida' USING ERRCODE = '23514';
+        END IF;
+        RETURN NULL;
+      END IF;
       IF (NEW.veiculo_id IS DISTINCT FROM OLD.veiculo_id
           OR NEW.data_infracao IS DISTINCT FROM OLD.data_infracao
           OR NEW.precisao_data_infracao IS DISTINCT FROM OLD.precisao_data_infracao)
@@ -93,12 +102,27 @@ exports.up = async (knex) => {
          )) THEN
         RAISE EXCEPTION 'O contexto da multa possui decisão de vínculo protegida' USING ERRCODE = '23514';
       END IF;
-      IF NEW.motorista_id IS NOT DISTINCT FROM OLD.motorista_id
-         AND NEW.versao_vinculo IS DISTINCT FROM OLD.versao_vinculo
-         AND NEW.veiculo_id IS NOT DISTINCT FROM OLD.veiculo_id
-         AND NEW.data_infracao IS NOT DISTINCT FROM OLD.data_infracao
-         AND NEW.precisao_data_infracao IS NOT DISTINCT FROM OLD.precisao_data_infracao THEN
-        RAISE EXCEPTION 'Não é permitido alterar a versão do vínculo isoladamente' USING ERRCODE = '23514';
+      IF NEW.versao_vinculo IS DISTINCT FROM OLD.versao_vinculo THEN
+        IF NEW.versao_vinculo <> OLD.versao_vinculo + 1 THEN
+          RAISE EXCEPTION 'A decisão exige incremento unitário de versão' USING ERRCODE = '23514';
+        END IF;
+        IF NOT EXISTS (
+          SELECT 1 FROM multas_vinculos_historico
+           WHERE multa_id = NEW.id AND versao_anterior = OLD.versao_vinculo
+             AND versao_nova = NEW.versao_vinculo
+             AND motorista_anterior_id IS NOT DISTINCT FROM OLD.motorista_id
+             AND motorista_novo_id IS NOT DISTINCT FROM NEW.motorista_id
+             AND veiculo_id = NEW.veiculo_id AND instante_infracao = NEW.data_infracao
+             AND precisao_data_infracao = NEW.precisao_data_infracao
+             AND tipo_decisao = CASE
+               WHEN OLD.motorista_id IS NULL AND NEW.motorista_id IS NULL THEN 'SEM_VINCULO'
+               WHEN OLD.motorista_id IS NULL THEN 'VINCULO'
+               WHEN NEW.motorista_id IS NULL THEN 'REMOCAO'
+               ELSE 'CORRECAO'
+             END
+        ) THEN
+          RAISE EXCEPTION 'O incremento de versão exige decisão histórica correspondente' USING ERRCODE = '23514';
+        END IF;
       END IF;
       IF (NEW.veiculo_id IS DISTINCT FROM OLD.veiculo_id
           OR NEW.data_infracao IS DISTINCT FROM OLD.data_infracao
@@ -124,7 +148,7 @@ exports.up = async (knex) => {
     END;
     $$;
     CREATE CONSTRAINT TRIGGER multas_vinculos_exigem_historico
-      AFTER UPDATE ON multas DEFERRABLE INITIALLY DEFERRED
+      AFTER INSERT OR UPDATE ON multas DEFERRABLE INITIALLY DEFERRED
       FOR EACH ROW EXECUTE FUNCTION exigir_historico_para_alteracao_motorista();
   `);
 };
@@ -132,6 +156,8 @@ exports.up = async (knex) => {
 /** @param {import('knex').Knex} knex */
 exports.down = async (knex) => {
   await knex.raw(`
+    LOCK TABLE multas IN ACCESS EXCLUSIVE MODE;
+    LOCK TABLE multas_vinculos_historico IN ACCESS EXCLUSIVE MODE;
     DO $$
     BEGIN
       IF EXISTS (SELECT 1 FROM multas WHERE precisao_data_infracao <> 'LEGADO_DESCONHECIDO') THEN
