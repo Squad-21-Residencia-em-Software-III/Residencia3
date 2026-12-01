@@ -1,10 +1,12 @@
 import { db } from '../config/database';
+import { env } from '../config/env';
 import { PERFIS_ANALISAM_TODAS } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import {
   auditoriaModel,
   MODULOS_AUDITORIA,
 } from '../models/auditoriaModel';
+import { roteiroAdministrativoModel } from '../models/roteiroAdministrativoModel';
 import {
   solicitacaoViagemModel,
   type SolicitacaoViagem,
@@ -13,6 +15,11 @@ import {
 } from '../models/solicitacaoViagemModel';
 import { unidadeModel } from '../models/unidadeModel';
 import { avisosSolicitacao } from './avisosSolicitacao';
+import { roteiroAdministrativoSchema } from './roteiroAdministrativo';
+import {
+  estimarRoteiroAdministrativo,
+  montarPlanejamentoAdministrativo,
+} from './roteiroAdministrativoService';
 import type { Usuario } from '../models/usuarioModel';
 import type {
   CriarSolicitacaoViagemInput,
@@ -138,6 +145,44 @@ export const solicitacaoViagemService = {
       }
     }
 
+    let planejamentoInicial: ReturnType<typeof montarPlanejamentoAdministrativo> | undefined;
+    if (dados.roteiro !== undefined) {
+      if (!env.recursosOperacionais.flags.multiplasParadas) {
+        throw new AppError(
+          'O planejamento de múltiplas paradas está desativado neste ambiente.',
+          404,
+          'RECURSO_DESATIVADO',
+        );
+      }
+      const fimRoteiro = dados.data_chegada_desejada ?? new Date(dataSaida.getTime() + 60 * 60 * 1000).toISOString();
+      const roteiroValidado = roteiroAdministrativoSchema.parse({
+        origem: {
+          endereco: dados.origem,
+          coordenadas: dados.origem_lat != null && dados.origem_lng != null
+            ? { latitude: dados.origem_lat, longitude: dados.origem_lng }
+            : null,
+        },
+        destino: {
+          endereco: dados.destino,
+          coordenadas: dados.destino_lat != null && dados.destino_lng != null
+            ? { latitude: dados.destino_lat, longitude: dados.destino_lng }
+            : null,
+        },
+        paradas: dados.roteiro.paradas,
+        retornarOrigem: dados.roteiro.retornarOrigem,
+        inicioPrevisto: dados.data_saida_desejada,
+        fimPrevisto: fimRoteiro,
+      });
+      const estimativa = await estimarRoteiroAdministrativo(roteiroValidado);
+      planejamentoInicial = montarPlanejamentoAdministrativo(
+        roteiroValidado,
+        'Planejamento inicial da solicitação',
+        solicitanteId,
+        estimativa,
+        null,
+      );
+    }
+
     return db.transaction(async (trx) => {
       if (!(await unidadeModel.buscarPorId(dados.unidade_id, trx))) {
         throw new AppError(
@@ -146,16 +191,25 @@ export const solicitacaoViagemService = {
         );
       }
 
-      const { material_sensivel, ...campos } = dados;
+      const { material_sensivel, roteiro: _roteiro, ...campos } = dados;
       const solicitacao =
         await solicitacaoViagemModel.cadastrar(
           {
             ...campos,
+            ...(planejamentoInicial ? {
+              distancia_estimada_metros: planejamentoInicial.distancia_estimada_metros,
+              metodo_calculo_distancia: planejamentoInicial.metodo_calculo_distancia,
+              geometria_roteiro: planejamentoInicial.geometria_roteiro,
+            } : {}),
             ...(material_sensivel ? { material_sensivel: true } : {}),
             solicitante_id: solicitanteId,
           },
           trx
         );
+
+      if (planejamentoInicial) {
+        await roteiroAdministrativoModel.salvarVersao(solicitacao.id, 0, planejamentoInicial, trx);
+      }
 
       await auditoriaModel.registrar(
         {

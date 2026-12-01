@@ -1,8 +1,10 @@
 import { Router } from 'express';
 import { solicitacaoViagemController } from '../controllers/solicitacaoViagemController';
 import { disponibilidadeController } from '../controllers/disponibilidadeController';
+import { roteiroAdministrativoController } from '../controllers/roteiroAdministrativoController';
 import { autenticar } from '../middlewares/autenticar';
 import { autorizar } from '../middlewares/autorizar';
+import { exigirRecursoAtivo } from '../middlewares/exigirRecursoAtivo';
 import { PERFIS, PERFIS_SOLICITANTES } from '../constants/perfis';
 
 export const solicitacaoViagemRoutes = Router();
@@ -52,4 +54,23 @@ solicitacaoViagemRoutes.patch(
   '/:id/recusar',
   autorizar(...ANALISTAS_ADMINISTRATIVOS),
   solicitacaoViagemController.recusar
+);
+
+// Roteiro administrativo versionado com múltiplas paradas (SCRUM-281)
+solicitacaoViagemRoutes.get(
+  '/:id/roteiro',
+  roteiroAdministrativoController.consultar
+);
+
+solicitacaoViagemRoutes.get(
+  '/:id/roteiro/versoes',
+  autorizar(...ANALISTAS_ADMINISTRATIVOS),
+  roteiroAdministrativoController.historico
+);
+
+solicitacaoViagemRoutes.put(
+  '/:id/roteiro',
+  exigirRecursoAtivo('multiplasParadas'),
+  autorizar(...ANALISTAS_ADMINISTRATIVOS),
+  roteiroAdministrativoController.revisar
 );

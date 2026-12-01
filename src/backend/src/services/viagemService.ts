@@ -36,6 +36,11 @@ import {
 } from './eventosViagemAdministrativa';
 import { prepararEventoViagem } from './publicacaoEventosViagem';
 import {
+  estimarRoteiroAdministrativo,
+  persistirRevisaoRoteiroAdministrativoNaTransacao,
+} from './roteiroAdministrativoService';
+import type { ResultadoCalculoRoteiroAdministrativo } from './roteiroAdministrativo';
+import {
   contextoAgendaRoteiroSvo,
   estimarRoteiroSvo,
   registrarEtapaRoteiroSvo,
@@ -263,7 +268,12 @@ function erroSolicitacaoExpirada(): AppError {
   );
 }
 
-async function criarViagemFrota(trx: Knex.Transaction, dados: CriarViagemFrotaInput) {
+async function criarViagemFrota(
+  trx: Knex.Transaction,
+  dados: CriarViagemFrotaInput,
+  autor: Autor,
+  estimativaRoteiroAdm?: ResultadoCalculoRoteiroAdministrativo,
+) {
   // 1. Valida a solicitação
   const solicitacao = await trx('solicitacoes_viagem').where({ id: dados.solicitacao_id }).forUpdate().first();
   if (!solicitacao) {
@@ -282,6 +292,25 @@ async function criarViagemFrota(trx: Knex.Transaction, dados: CriarViagemFrotaIn
   }
   if (await solicitacaoViagemModel.prazoDeAgendamentoVencido(trx, solicitacao.id)) {
     throw erroSolicitacaoExpirada();
+  }
+  let versaoRoteiroAprovada: number | null = solicitacao.versao_roteiro ?? null;
+  if (dados.roteiro_administrativo) {
+    if (!env.recursosOperacionais.flags.multiplasParadas) {
+      throw new AppError(
+        'O planejamento de múltiplas paradas está desativado neste ambiente.',
+        404,
+        'RECURSO_DESATIVADO',
+      );
+    }
+    const { versao } = await persistirRevisaoRoteiroAdministrativoNaTransacao(
+      trx,
+      solicitacao,
+      dados.roteiro_administrativo,
+      autor,
+      estimativaRoteiroAdm ?? { metodo: 'INDISPONIVEL', motivo: 'SEM_COORDENADAS' },
+      undefined,
+    );
+    versaoRoteiroAprovada = versao.versao;
   }
   const { inicio, fim } = periodoDaSolicitacao(solicitacao);
 
@@ -324,6 +353,7 @@ async function criarViagemFrota(trx: Knex.Transaction, dados: CriarViagemFrotaIn
       status: 'AGENDADA',
       inicio_previsto: inicio,
       fim_previsto: fim,
+      ...(versaoRoteiroAprovada !== null ? { versao_roteiro_aprovada: versaoRoteiroAprovada } : {}),
     })
     .returning('id');
 
@@ -765,6 +795,7 @@ export const viagemService = {
   async criar(dados: CriarViagemInput, autor: Autor): Promise<ViagemDetalhada> {
     garantirAcesso(autor.perfil, dados.tipo_operacao);
     let estimativaRoteiro: EstimativaRoteiroSvo | undefined;
+    let estimativaRoteiroAdm: ResultadoCalculoRoteiroAdministrativo | undefined;
     if (dados.tipo_operacao === 'SVO' && dados.roteiro_svo) {
       if (!env.recursosOperacionais.flags.mapasSvo) {
         throw new AppError(
@@ -775,12 +806,22 @@ export const viagemService = {
       }
       estimativaRoteiro = await estimarRoteiroSvo(dados.roteiro_svo.roteiro);
     }
+    if (dados.tipo_operacao === 'ADMINISTRATIVA' && dados.roteiro_administrativo) {
+      if (!env.recursosOperacionais.flags.multiplasParadas) {
+        throw new AppError(
+          'O planejamento de múltiplas paradas está desativado neste ambiente.',
+          404,
+          'RECURSO_DESATIVADO'
+        );
+      }
+      estimativaRoteiroAdm = await estimarRoteiroAdministrativo(dados.roteiro_administrativo.roteiro);
+    }
 
     return db.transaction(async (trx) => {
       const id =
         dados.tipo_operacao === 'SVO'
           ? (await travarAgendaSvo(trx), await alocarOrdemSvo(trx, dados, autor.id, undefined, estimativaRoteiro))
-          : await criarViagemFrota(trx, dados);
+          : await criarViagemFrota(trx, dados, autor, estimativaRoteiroAdm);
 
       // Veículo → RESERVADO e motorista → DESIGNADO
       await sincronizarStatus(trx, dados.veiculo_id, dados.motorista_id);
@@ -841,9 +882,12 @@ export const viagemService = {
       }
 
       // A saída só pode ser registrada com destino definido (BL18), independentemente da interface
+      const colunasSolicitacao = tipo === 'ADMINISTRATIVA'
+        ? [operacao.colunaDestino, 'versao_roteiro']
+        : [operacao.colunaDestino];
       const solicitacao = await trx(operacao.tabelaSolicitacao)
         .where({ id: viagem.solicitacao_id })
-        .first(operacao.colunaDestino);
+        .first(...colunasSolicitacao);
       const destino = solicitacao?.[operacao.colunaDestino];
       if (typeof destino !== 'string' || destino.trim() === '') {
         throw new AppError('Informe o destino antes de registrar a saída do veículo', 400);
@@ -898,12 +942,16 @@ export const viagemService = {
       }
       const marcoGps = await recibo?.confirmar(checkpointId);
       // Atualiza a viagem
+      const versaoRoteiroInicio = tipo === 'ADMINISTRATIVA' && typeof solicitacao?.versao_roteiro === 'number'
+        ? solicitacao.versao_roteiro
+        : undefined;
       await trx(operacao.tabela)
         .where({ id: viagemId })
         .update({
           status: operacao.emAndamento,
           km_inicial: kmInicial,
           ...(tipo === 'ADMINISTRATIVA' && gpsObrigatorio && { gps_obrigatorio_na_saida: true }),
+          ...(versaoRoteiroInicio !== undefined && { versao_roteiro_inicio: versaoRoteiroInicio }),
           ...(operacao.colunaSaida && { [operacao.colunaSaida]: new Date() }),
         });
 
