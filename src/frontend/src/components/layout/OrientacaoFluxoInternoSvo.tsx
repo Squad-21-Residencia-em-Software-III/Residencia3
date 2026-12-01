@@ -57,9 +57,7 @@ export function OrientacaoFluxoInternoSvo() {
         <div className="my-4 h-px bg-divider" aria-hidden="true" />
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <p className="text-xs text-text-muted">
-            Precisa enviar um chamado pessoal como cidadão?
-          </p>
+          <p className="text-xs text-text-muted">Precisa enviar um chamado pessoal como cidadão?</p>
           <Button type="button" variant="ghost" size="sm" onClick={logout}>
             <LogOut size={14} aria-hidden="true" />
             Sair da conta
