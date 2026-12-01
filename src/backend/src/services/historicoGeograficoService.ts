@@ -535,7 +535,10 @@ async function carregarRoteiroAdministrativo(
         endereco,
         coordenadas: paraCoordenadas(p.latitude, p.longitude),
         estado,
-        realizadaEm: paraIso(atual?.decidido_em ?? (p.decidido_em as string | null | undefined)),
+        realizadaEm:
+          estado === 'REALIZADA'
+            ? paraIso(atual?.decidido_em ?? (p.decidido_em as string | null | undefined))
+            : null,
       });
     }
 
@@ -607,7 +610,7 @@ async function carregarRoteiroSvo(
     return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
   }
 
-  const [versoes, vigente] = await Promise.all([
+  const [versoes, vigente, etapasAtuais] = await Promise.all([
     trx('deslocamentos_svo_roteiro_versoes')
       .where({ deslocamento_id: ctx.deslocamentoSvo.id })
       .orderBy('versao', 'asc')
@@ -615,11 +618,22 @@ async function carregarRoteiroSvo(
     trx('deslocamentos_svo_roteiros')
       .where({ deslocamento_id: ctx.deslocamentoSvo.id })
       .first<{ versao: number; local_descartado_em: Date | null }>('versao', 'local_descartado_em'),
+    trx('deslocamentos_svo_roteiro_etapas')
+      .where({ deslocamento_id: ctx.deslocamentoSvo.id })
+      .select<{ ordem_id: number; tipo: 'COLETA' | 'ENTREGA'; realizada_em: Date | null }[]>(
+        'ordem_id',
+        'tipo',
+        'realizada_em',
+      ),
   ]);
 
   if (versoes.length === 0) {
     return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
   }
+
+  const etapasPorChave = new Map(
+    etapasAtuais.map((etapa) => [`${etapa.ordem_id}:${etapa.tipo}`, etapa]),
+  );
 
   const revisoes: RevisaoInput[] = versoes.map((row) => {
     const snap = (row.snapshot && typeof row.snapshot === 'object'
@@ -662,13 +676,17 @@ async function carregarRoteiroSvo(
               (e.coordenadas as Record<string, unknown>).longitude,
             )
           : null;
+      const etapaAtual =
+        Number.isInteger(ordemSvoId) && ordemSvoId > 0
+          ? etapasPorChave.get(`${ordemSvoId}:${tipoEtapa}`)
+          : undefined;
       pontos.push({
         tipo: tipoEtapa,
         ordem: Number.isInteger(seq) && seq > 0 ? seq : indice + 1,
         ordemSvoId: Number.isInteger(ordemSvoId) && ordemSvoId > 0 ? ordemSvoId : null,
         endereco,
         coordenadas: coord,
-        realizadaEm: paraIso(e.realizadaEm as string | Date | null | undefined),
+        realizadaEm: paraIso(etapaAtual?.realizada_em ?? (e.realizadaEm as string | Date | null | undefined)),
         ...(etapaDescartada ? { estadoLocal: 'DESCARTADO_RETENCAO' as const } : {}),
       });
     }
@@ -769,7 +787,9 @@ async function avaliarRetencaoEBuscarEvidencias(
   }
 
   const incluirTodosCheckpoints = !checkpointsDescartados;
-  const incluirPontos = !pontosDescartados && !checkpointsDescartados;
+  // Pontos intermediários seguem estritamente sua própria política (gps_intermediarios), mantendo coerência
+  // com estadoRetencao.pontosIntermediarios; permiteEstimativaDeLacuna permanece false após qualquer descarte.
+  const incluirPontos = !pontosDescartados;
   const incluirLacunas = incluirPontos || checkpointsAcessiveis > 0;
   const totalAcessivel =
     checkpointsAcessiveis +

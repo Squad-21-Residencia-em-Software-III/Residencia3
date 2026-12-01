@@ -214,18 +214,30 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       .returning('id');
 
     let parada1Id!: number;
+    let parada2Id!: number;
     await schema.transaction(async (trx) => {
-      const [p1] = await trx('solicitacoes_viagem_paradas')
-        .insert({
-          solicitacao_id: solAdm.id,
-          ordem: 1,
-          endereco: 'Lacen Central',
-          latitude: -10.915555,
-          longitude: -37.055555,
-          estado: 'PENDENTE',
-        })
+      const [p1, p2] = await trx('solicitacoes_viagem_paradas')
+        .insert([
+          {
+            solicitacao_id: solAdm.id,
+            ordem: 1,
+            endereco: 'Lacen Central',
+            latitude: -10.915555,
+            longitude: -37.055555,
+            estado: 'PENDENTE',
+          },
+          {
+            solicitacao_id: solAdm.id,
+            ordem: 2,
+            endereco: 'Unidade Fechada Teste',
+            latitude: -10.918888,
+            longitude: -37.058888,
+            estado: 'PENDENTE',
+          },
+        ])
         .returning('id');
       parada1Id = p1.id;
+      parada2Id = p2.id;
       await trx('solicitacoes_viagem_roteiro_versoes').insert({
         solicitacao_id: solAdm.id,
         versao: 1,
@@ -272,13 +284,19 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       capturado_em: t0Iso,
     });
 
-    // Revisão v2 em execução + parada marcada REALIZADA
+    // Revisão v2 em execução + parada 1 REALIZADA e parada 2 NAO_REALIZADA (não pode ganhar realizadaEm!)
     await schema.transaction(async (trx) => {
       await trx('solicitacoes_viagem_paradas').where({ id: parada1Id }).update({
         estado: 'REALIZADA',
         decidido_em: t1,
         decidido_por: motFrota1.usuarioId,
         justificativa_decisao: 'Justificativa privada da parada',
+      });
+      await trx('solicitacoes_viagem_paradas').where({ id: parada2Id }).update({
+        estado: 'NAO_REALIZADA',
+        decidido_em: t2,
+        decidido_por: motFrota1.usuarioId,
+        justificativa_decisao: 'Unidade fechada no horário',
       });
       await trx('solicitacoes_viagem_roteiro_versoes').insert({
         solicitacao_id: solAdm.id,
@@ -428,6 +446,17 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         geometria_roteiro: '?SVO?GEO',
         atualizado_por: gestorSvo.id,
       });
+      await trx('deslocamentos_svo_roteiro_etapas').insert({
+        deslocamento_id: deslocSvo.id,
+        ordem_id: ordemSvo.id,
+        tipo: 'COLETA',
+        sequencia: 1,
+        endereco: 'Rua Coleta SVO',
+        latitude: -10.95,
+        longitude: -37.08,
+        realizada_em: t1,
+        realizada_por: motSvo1.usuarioId,
+      });
       await trx('deslocamentos_svo_roteiro_versoes').insert({
         deslocamento_id: deslocSvo.id,
         versao: 1,
@@ -451,8 +480,8 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
                 sequencia: 1,
                 endereco: 'Rua Coleta SVO',
                 coordenadas: { latitude: -10.95, longitude: -37.08 },
-                realizadaEm: t1.toISOString(),
-                realizadaPor: motSvo1.usuarioId,
+                realizadaEm: null,
+                realizadaPor: null,
               },
             ],
           },
@@ -562,12 +591,16 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     expect(reusoCruzado.status).toBe(400);
     expect(reusoCruzado.body.codigo).toBe('HISTORICO_CURSOR_INVALIDO');
 
-    // SVO devolve apenas seus próprios dados (nunca os da ADM #1!)
+    // SVO devolve apenas seus próprios dados (nunca os da ADM #1!) e cruza realizadaEm vivo de deslocamentos_svo_roteiro_etapas
     const resSvo = await request(app).get(urlSvo).set('Authorization', gestorSvo.token);
     expect(resSvo.status, JSON.stringify(resSvo.body)).toBe(200);
     expect(resSvo.headers['cache-control']).toBe('no-store');
     expect(resSvo.body.operacao).toBe('SVO');
     expect(resSvo.body.deslocamentoId).toBe(deslocSvo.id);
+    const etapaColetaSvo = resSvo.body.roteiroOriginal.pontos.find(
+      (p: { tipo: string; ordemSvoId?: number }) => p.tipo === 'COLETA' && p.ordemSvoId === ordemSvo.id,
+    );
+    expect(etapaColetaSvo?.realizadaEm).toBe(t1.toISOString());
     expect(resSvo.body.evidencias).toHaveLength(1);
     expect(resSvo.body.evidencias[0]).toMatchObject({
       tipo: 'CHECKPOINT',
@@ -579,7 +612,24 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     });
     expect(JSON.stringify(resSvo.body)).not.toContain('-10.912345');
 
-    // 5. Exportação CSV + auditoria atômica na mesma transação.
+    // Parada REALIZADA traz realizadaEm; parada NAO_REALIZADA mantém realizadaEm=null (nunca copia decidido_em!).
+    const admCompleto = await request(app).get(`${urlAdm}?limite=20`).set('Authorization', gestorA.token);
+    expect(admCompleto.status).toBe(200);
+    const pontosRoteiroV1 = admCompleto.body.roteiroOriginal.pontos as Array<{
+      paradaId?: number | null;
+      estado?: string | null;
+      realizadaEm?: string | null;
+    }>;
+    expect(pontosRoteiroV1.find((p) => p.paradaId === parada1Id)).toMatchObject({
+      estado: 'REALIZADA',
+      realizadaEm: t1.toISOString(),
+    });
+    expect(pontosRoteiroV1.find((p) => p.paradaId === parada2Id)).toMatchObject({
+      estado: 'NAO_REALIZADA',
+      realizadaEm: null,
+    });
+
+    // 5. Exportação CSV + auditoria atômica na mesma transação (preservando paradaId, ordemSvoId, baixaPrecisao e ocorridoEm).
     const exp = await request(app).get(`${urlAdm}/exportacao`).set('Authorization', gestorA.token);
     expect(exp.status).toBe(200);
     expect(exp.headers['cache-control']).toBe('no-store');
@@ -587,10 +637,16 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     expect(exp.headers['content-disposition']).toBe(
       `attachment; filename="historico-administrativa-${viagemAdm.id}.csv"`,
     );
+    expect(exp.text).toContain('Parada ID;Ordem SVO ID;Baixa precisão;Ocorrido em (ISO 8601)');
+    expect(exp.text).toContain(`;${parada1Id};;SIM;`);
+    expect(exp.text).toContain(`;REGISTRO_ADMINISTRATIVO;2;;;NAO;${t4.toISOString()};`);
     expect(exp.text).toContain('-10,912345;-37,054321');
     expect(exp.text).toContain('SINAL_PERDIDO');
     expect(exp.text).not.toContain('Motorista Frota Um PII');
     expect(exp.text).not.toContain('Solicitante PII');
+    const expSvo = await request(app).get(`${urlSvo}/exportacao`).set('Authorization', gestorSvo.token);
+    expect(expSvo.status).toBe(200);
+    expect(expSvo.text).toContain(`;1;;${ordemSvo.id};NAO;`);
     const auditoriaExp = await schema('auditorias')
       .where({
         usuario_id: gestorA.id,
@@ -1579,6 +1635,83 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         .count<{ count: string }[]>('*')
         .first();
       expect(Number(auditoriasDepois?.count)).toBe(Number(auditoriasAntes?.count));
+
+      // 3) Coerência quando somente gps_checkpoints foi descartado sem descarte de gps_intermediarios:
+      //    pontosIntermediarios='DISPONIVEL' exibe os pontos ainda vigentes, mas permiteEstimativaDeLacuna=false.
+      const [solSoCp] = await schema('solicitacoes_viagem')
+        .insert({
+          solicitante_id: solicitante.id,
+          unidade_id: unidadeAdmA,
+          origem: 'Sede',
+          destino: 'Checkpoint Descartado',
+          finalidade: 'Coerência retenção QA',
+          data_saida_desejada: datas.antiga,
+          status: 'CONCLUIDA',
+        })
+        .returning('id');
+      const [viagemSoCp] = await schema('viagens_frota')
+        .insert({
+          solicitacao_id: solSoCp.id,
+          veiculo_id: veiculoAdmId,
+          motorista_id: motFrota1.motoristaId,
+          status: 'CONCLUIDA',
+          data_hora_efetiva_saida: datas.antiga,
+          data_hora_efetiva_chegada: datas.fim_antiga,
+          km_inicial: 3200,
+          km_final: 3220,
+        })
+        .returning('id');
+      await schema('checkpoints_gps').insert({
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemSoCp.id,
+        etapa: 'SAIDA',
+        origem: 'GPS',
+        latitude: -10.866666,
+        longitude: -37.133333,
+        precisao_metros: 10,
+        autor_id: motFrota1.usuarioId,
+        capturado_em: datas.antiga,
+      });
+      const [loteSoCp] = await schema('lotes_percurso_gps')
+        .insert({
+          viagem_frota_id: viagemSoCp.id,
+          chave: randomUUID(),
+          motorista_id: motFrota1.usuarioId,
+          hash_conteudo: Buffer.alloc(32, 0xd),
+        })
+        .returning('id');
+      await schema('pontos_percurso_gps').insert({
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemSoCp.id,
+        tipo: 'PONTO',
+        latitude: -10.867777,
+        longitude: -37.134444,
+        precisao_metros: 11,
+        capturado_em: new Date(datas.antiga.getTime() + 60_000),
+        lote_id: loteSoCp.id,
+        geracao: randomUUID(),
+        sequencia: 1,
+      });
+
+      await executarRetencaoDadosFase3(
+        job,
+        { politica: 'gps_checkpoints', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_293', executorId: admin.id },
+        flagsRetencao,
+        true,
+      );
+      const resSoCp = await request(app)
+        .get(`/api/viagens/administrativas/${viagemSoCp.id}/historico-geografico`)
+        .set('Authorization', gestorA.token);
+      expect(resSoCp.status).toBe(200);
+      expect(resSoCp.body.estadoEvidencias).toBe('DISPONIVEL');
+      expect(resSoCp.body.estadoRetencao).toMatchObject({
+        checkpoints: 'DESCARTADO_RETENCAO',
+        pontosIntermediarios: 'DISPONIVEL',
+        permiteEstimativaDeLacuna: false,
+      });
+      expect(resSoCp.body.evidencias).toHaveLength(1);
+      expect(resSoCp.body.evidencias[0].tipo).toBe('PONTO_PERIODICO');
+      expect(resSoCp.body.segmentos).toEqual([]);
     } finally {
       if (continuidadeAnterior === undefined) {
         delete process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;

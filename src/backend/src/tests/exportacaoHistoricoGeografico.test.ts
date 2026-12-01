@@ -30,6 +30,10 @@ const ponto = {
   marco: 'SAIDA' as const,
   origem: 'GPS' as const,
   versaoRoteiro: 2,
+  paradaId: 9,
+  ordemSvoId: null,
+  baixaPrecisao: true,
+  ocorridoEm: '2026-11-27T12:00:05Z',
   capturadoEm: '2026-11-27T12:00:00Z',
   recebidoEm: '2026-11-27T12:00:10Z',
   coordenadas: { latitude: -10.123456, longitude: -37.987654 },
@@ -96,14 +100,18 @@ describe('exportação de histórico geográfico', () => {
     const resultado = await exportarEvidenciasGeograficas({ operacao: 'ADMINISTRATIVA', id: '11' }, autor, ler);
     expect(ler).toHaveBeenCalledWith(trx, autor, adm, LIMITE_LINHAS_EXPORTACAO + 1);
     const csv = resultado.conteudo.toString('utf8');
+    expect(csv).toContain('Parada ID;Ordem SVO ID;Baixa precisão;Ocorrido em (ISO 8601)');
     expect(csv).toContain('-10,123456;-37,987654');
     expect(csv).toContain("'=SUM(A1:A2)");
     expect(csv).not.toContain('campo-externo-reservado');
     const linhasCsv = csv.split('\r\n');
+    const linhaPonto = linhasCsv.find((linha) => linha.startsWith("'=SUM(A1:A2);CHECKPOINT;"));
+    expect(linhaPonto).toContain(';2;9;;SIM;2026-11-27T12:00:05Z;');
     const linhaLacuna = linhasCsv.find((linha) => linha.startsWith('percurso:2;LACUNA;'));
     expect(linhaLacuna).toContain('2026-11-27T12:01:00Z;2026-11-27T12:05:00Z;SINAL_PERDIDO;;;');
     expect(linhaLacuna).not.toContain('-10,123456');
     const linhaDispensa = linhasCsv.find((linha) => linha.startsWith('checkpoint:3;CHECKPOINT;SAIDA;DISPENSA;'));
+    expect(linhaDispensa).toContain(';NAO;2026-11-27T12:00:05Z;');
     expect(linhaDispensa).not.toContain('-10,123456');
     expect(registrar).toHaveBeenCalledOnce();
     expect(registrar).toHaveBeenCalledWith(

@@ -35,6 +35,10 @@ const colunas = [
   { chave: 'marco', titulo: 'Marco', tipo: 'texto' },
   { chave: 'origem', titulo: 'Origem', tipo: 'texto' },
   { chave: 'versaoRoteiro', titulo: 'Versão do roteiro', tipo: 'inteiro' },
+  { chave: 'paradaId', titulo: 'Parada ID', tipo: 'inteiro' },
+  { chave: 'ordemSvoId', titulo: 'Ordem SVO ID', tipo: 'inteiro' },
+  { chave: 'baixaPrecisao', titulo: 'Baixa precisão', tipo: 'texto' },
+  { chave: 'ocorridoEm', titulo: 'Ocorrido em (ISO 8601)', tipo: 'texto' },
   { chave: 'capturadoEm', titulo: 'Capturado em (ISO 8601)', tipo: 'texto' },
   { chave: 'recebidoEm', titulo: 'Recebido em (ISO 8601)', tipo: 'texto' },
   { chave: 'lacunaInicioEm', titulo: 'Início da lacuna (ISO 8601)', tipo: 'texto' },
@@ -79,7 +83,9 @@ export async function exportarEvidenciasGeograficas(
   if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== gestor) {
     throw new AppError('Perfil sem permissão para exportar evidências.', 403, 'HISTORICO_EXPORTACAO_NEGADA');
   }
-  return db.transaction(async (trx) => {
+  // Leitura autorizada, validação e auditoria ocorrem atomicamente na transação;
+  // a serialização CSV roda fora da transação para liberar locks FOR SHARE de imediato.
+  const linhas = await db.transaction(async (trx) => {
     const leitura = await lerEvidenciasExportaveis(trx, autor, referencia, LIMITE_LINHAS_EXPORTACAO + 1);
     if (leitura === undefined) throw new AppError('Histórico geográfico não encontrado.', 404);
     const estado = estadoEvidenciasSchema.safeParse(leitura.estadoEvidencias);
@@ -100,7 +106,7 @@ export async function exportarEvidenciasGeograficas(
       );
     }
 
-    const linhas = leitura.evidencias.map((ponto) => {
+    const normalizadas = leitura.evidencias.map((ponto) => {
       const analisado = evidenciaGeograficaSchema.safeParse(ponto);
       if (!analisado.success) {
         throw new AppError(
@@ -109,27 +115,31 @@ export async function exportarEvidenciasGeograficas(
           'HISTORICO_DADOS_INCONSISTENTES',
         );
       }
-      const { coordenadas, ...dados } = analisado.data;
+      const { coordenadas, baixaPrecisao, ...dados } = analisado.data;
       return {
         ...dados,
+        baixaPrecisao: dados.tipo === 'LACUNA' ? null : baixaPrecisao ? 'SIM' : 'NAO',
         latitude: coordenadas?.latitude ?? null,
         longitude: coordenadas?.longitude ?? null,
       };
     });
-    const conteudo = gerarCsv({ titulo: 'Evidências geográficas', colunas: [...colunas], linhas });
 
     await auditoriaModel.registrar(
       {
         usuario_id: autor.id,
-        acao: `EXPORTOU_HISTORICO_GEOGRAFICO operacao=${referencia.operacao} registro=${referencia.id} linhas=${linhas.length}`,
+        acao: `EXPORTOU_HISTORICO_GEOGRAFICO operacao=${referencia.operacao} registro=${referencia.id} linhas=${normalizadas.length}`,
         modulo: MODULOS_AUDITORIA.RELATORIOS,
       },
       trx,
     );
-    return {
-      nomeArquivo: `historico-${referencia.operacao.toLowerCase()}-${referencia.id}.csv`,
-      contentType: 'text/csv; charset=utf-8',
-      conteudo,
-    };
+
+    return normalizadas;
   });
+
+  const conteudo = gerarCsv({ titulo: 'Evidências geográficas', colunas: [...colunas], linhas });
+  return {
+    nomeArquivo: `historico-${referencia.operacao.toLowerCase()}-${referencia.id}.csv`,
+    contentType: 'text/csv; charset=utf-8',
+    conteudo,
+  };
 }
