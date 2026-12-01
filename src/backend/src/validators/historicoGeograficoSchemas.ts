@@ -213,12 +213,26 @@ export const estadoRetencaoHistoricoSchema = z.object({
   descartadoEm: z.iso.datetime({ offset: true }).nullable(),
 });
 
+export const execucaoEtapaHistoricoSchema = z.object({
+  tipo: z.enum(['PARADA', 'COLETA', 'ENTREGA']),
+  paradaId: z.number().int().positive().nullable().optional(),
+  ordemSvoId: z.number().int().positive().nullable().optional(),
+  estadoOperacional: z.enum(['PENDENTE', 'REALIZADA', 'NAO_REALIZADA']),
+  realizadaEm: z.iso.datetime({ offset: true }).nullable(),
+  versaoExecucao: z.number().int().positive().nullable(),
+  vinculoExecucao: z.enum(['CHECKPOINT', 'SNAPSHOT', 'INDETERMINADO', 'NAO_APLICAVEL']),
+  estadoLocal: z.enum(['DISPONIVEL', 'DESCARTADO_RETENCAO']).optional(),
+});
+
+export type ExecucaoEtapaHistorico = z.infer<typeof execucaoEtapaHistoricoSchema>;
+
 export const detalheHistoricoSchema = z
   .object({
     deslocamentoId: z.number().int().positive().nullable().optional(),
     roteiroOriginal: revisaoHistoricoSchema.nullable(),
     alteracoes: z.array(revisaoHistoricoSchema),
     versaoUtilizada: z.number().int().nonnegative().nullable(),
+    execucaoEtapas: z.array(execucaoEtapaHistoricoSchema).optional(),
     estadoEvidencias: estadoEvidenciasSchema,
     estadoRetencao: estadoRetencaoHistoricoSchema.optional(),
     evidencias: z.array(evidenciaGeograficaSchema).max(100),

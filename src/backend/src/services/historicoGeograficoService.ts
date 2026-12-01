@@ -13,6 +13,7 @@ import {
   type detalheHistoricoSchema,
   type EstadoEvidenciasHistorico,
   type evidenciaGeograficaSchema,
+  type ExecucaoEtapaHistorico,
   type pontoSnapshotHistoricoSchema,
   type ReferenciaHistorico,
   type revisaoHistoricoSchema,
@@ -407,24 +408,177 @@ async function resolverContextoAutorizado(
     : resolverContextoSvo(trx, autor, referencia.id);
 }
 
+function paraMs(valor: Date | string | null | undefined): number | null {
+  if (valor === null || valor === undefined) return null;
+  const data = valor instanceof Date ? valor : new Date(valor);
+  const ms = data.getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function normalizarEnderecoComparacao(endereco: string | null | undefined): string {
+  return (endereco ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function mesmaCoordenada(
+  a: { latitude: number; longitude: number } | null,
+  b: { latitude: number; longitude: number } | null,
+): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  return Math.abs(a.latitude - b.latitude) < 1e-6 && Math.abs(a.longitude - b.longitude) < 1e-6;
+}
+
+function mesmoLocalHistorico(
+  aEndereco: string,
+  aCoord: { latitude: number; longitude: number } | null,
+  bEndereco: string,
+  bCoord: { latitude: number; longitude: number } | null,
+): boolean {
+  return (
+    normalizarEnderecoComparacao(aEndereco) === normalizarEnderecoComparacao(bEndereco) &&
+    mesmaCoordenada(aCoord, bCoord)
+  );
+}
+
+interface OcorrenciaSnapshotEtapa {
+  versao: number;
+  criadoEmMs: number | null;
+  endereco: string;
+  coordenadas: { latitude: number; longitude: number } | null;
+  decididaNoSnapshot: boolean;
+  localDescartado: boolean;
+}
+
+interface AtribuicaoHistoricaEtapa {
+  versaoEfetiva: number | null;
+  vinculo: 'CHECKPOINT' | 'SNAPSHOT' | 'INDETERMINADO' | 'NAO_APLICAVEL';
+}
+
+/**
+ * Resolve em qual versão publicada uma etapa/parada foi efetivamente decidida sem projetar
+ * execuções futuras sobre revisões anteriores que planejavam outro endereço/local, e sem
+ * inventar versão de execução quando registros legados ou descartados não provam o vínculo.
+ */
+function resolverAtribuicaoHistoricaEtapa(params: {
+  decidida: boolean;
+  decididoEmMs: number | null;
+  checkpointVersao: number | null;
+  enderecoAtual: string;
+  coordenadasAtuais: { latitude: number; longitude: number } | null;
+  localDescartadoGeral: boolean;
+  ocorrencias: readonly OcorrenciaSnapshotEtapa[];
+}): AtribuicaoHistoricaEtapa {
+  const {
+    decidida,
+    decididoEmMs,
+    checkpointVersao,
+    enderecoAtual,
+    coordenadasAtuais,
+    localDescartadoGeral,
+    ocorrencias,
+  } = params;
+
+  if (!decidida) {
+    return { versaoEfetiva: null, vinculo: 'NAO_APLICAVEL' };
+  }
+  if (ocorrencias.length === 0) {
+    return { versaoEfetiva: null, vinculo: 'INDETERMINADO' };
+  }
+
+  const localBate = (s: OcorrenciaSnapshotEtapa) =>
+    !s.localDescartado &&
+    !localDescartadoGeral &&
+    mesmoLocalHistorico(s.endereco, s.coordenadas, enderecoAtual, coordenadasAtuais);
+
+  // 1. Vínculo comprobatório primário: checkpoint operacional persistido com versão de roteiro.
+  if (checkpointVersao !== null) {
+    const snapCp = ocorrencias.find((s) => s.versao === checkpointVersao);
+    if (snapCp && (localDescartadoGeral || snapCp.localDescartado || localBate(snapCp))) {
+      return { versaoEfetiva: checkpointVersao, vinculo: 'CHECKPOINT' };
+    }
+  }
+
+  // 2. Se alguma revisão posterior já congelou o estado decidido no próprio snapshot,
+  //    a decisão ocorreu antes da publicação dessa revisão (na versão imediatamente anterior
+  //    se o local foi preservado, ou já naquela versão caso contrário).
+  const idxPrimeiroDecidido = ocorrencias.findIndex((s) => s.decididaNoSnapshot);
+  if (idxPrimeiroDecidido >= 0) {
+    const dec = ocorrencias[idxPrimeiroDecidido]!;
+    if (idxPrimeiroDecidido > 0) {
+      const prev = ocorrencias[idxPrimeiroDecidido - 1]!;
+      if (
+        !localDescartadoGeral &&
+        !prev.localDescartado &&
+        !dec.localDescartado &&
+        mesmoLocalHistorico(prev.endereco, prev.coordenadas, dec.endereco, dec.coordenadas) &&
+        localBate(prev)
+      ) {
+        return { versaoEfetiva: prev.versao, vinculo: 'SNAPSHOT' };
+      }
+    }
+    return { versaoEfetiva: dec.versao, vinculo: 'SNAPSHOT' };
+  }
+
+  // 3. Nenhuma versão congelou a decisão no snapshot e não há checkpoint disponível
+  //    (ex.: NAO_REALIZADA, legado sem GPS ou checkpoints descartados pela retenção).
+  if (localDescartadoGeral || ocorrencias.some((s) => s.localDescartado)) {
+    // Após descarte de localização sem checkpoint, apenas uma versão única é inequívoca.
+    if (ocorrencias.length === 1) {
+      return { versaoEfetiva: ocorrencias[0]!.versao, vinculo: 'SNAPSHOT' };
+    }
+    return { versaoEfetiva: null, vinculo: 'INDETERMINADO' };
+  }
+
+  const compativeis = ocorrencias.filter(localBate);
+  if (compativeis.length === 0) {
+    return { versaoEfetiva: null, vinculo: 'INDETERMINADO' };
+  }
+  if (compativeis.length === 1) {
+    return { versaoEfetiva: compativeis[0]!.versao, vinculo: 'SNAPSHOT' };
+  }
+
+  // Múltiplas revisões compartilham o mesmo local: só atribui se o timestamp de decisão
+  // posicionar inequivocamente a versão vigente naquele instante.
+  if (decididoEmMs !== null) {
+    const publicadasAntes = ocorrencias.filter(
+      (s) => s.criadoEmMs !== null && s.criadoEmMs <= decididoEmMs,
+    );
+    if (publicadasAntes.length > 0) {
+      const ativa = publicadasAntes[publicadasAntes.length - 1]!;
+      const anterior = publicadasAntes.length > 1 ? publicadasAntes[publicadasAntes.length - 2]! : null;
+      const ordemInequivoca =
+        anterior === null ||
+        (ativa.criadoEmMs !== null && anterior.criadoEmMs !== null && ativa.criadoEmMs > anterior.criadoEmMs);
+      if (ordemInequivoca && localBate(ativa)) {
+        return { versaoEfetiva: ativa.versao, vinculo: 'SNAPSHOT' };
+      }
+    }
+  }
+
+  return { versaoEfetiva: null, vinculo: 'INDETERMINADO' };
+}
+
 async function carregarRoteiroAdministrativo(
   trx: Knex.Transaction,
   ctx: ContextoOperacaoResolvido,
+  checkpointsDescartados: boolean,
 ): Promise<{
   roteiroOriginal: RevisaoInput | null;
   alteracoes: RevisaoInput[];
   versaoUtilizada: number | null;
+  execucaoEtapas?: ExecucaoEtapaHistorico[];
 }> {
   if (!ctx.solicitacaoAdmId || !ctx.viagemAdm) {
     return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
   }
 
-  const [versoes, paradasAtuais, usoRecente] = await Promise.all([
+  const [versoes, paradasAtuais, usoRecente, checkpointsParadas] = await Promise.all([
     trx('solicitacoes_viagem_roteiro_versoes')
       .where({ solicitacao_id: ctx.solicitacaoAdmId })
       .orderBy('versao', 'asc')
       .select<{
         versao: number;
+        criado_em: Date | string;
         retornar_origem: boolean;
         origem: string;
         origem_lat: number | null;
@@ -438,6 +592,7 @@ async function carregarRoteiroAdministrativo(
         snapshot_paradas: unknown;
       }[]>(
         'versao',
+        'criado_em',
         'retornar_origem',
         'origem',
         'origem_lat',
@@ -452,8 +607,19 @@ async function carregarRoteiroAdministrativo(
       ),
     trx('solicitacoes_viagem_paradas')
       .where({ solicitacao_id: ctx.solicitacaoAdmId })
-      .select<{ id: number; estado: 'PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA'; decidido_em: Date | null }[]>(
+      .orderByRaw('ordem ASC NULLS LAST, id ASC')
+      .select<{
+        id: number;
+        endereco: string;
+        latitude: number | null;
+        longitude: number | null;
+        estado: 'PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA';
+        decidido_em: Date | null;
+      }[]>(
         'id',
+        'endereco',
+        'latitude',
+        'longitude',
         'estado',
         'decidido_em',
       ),
@@ -461,14 +627,44 @@ async function carregarRoteiroAdministrativo(
       .where({ viagem_frota_id: ctx.viagemAdm.id })
       .orderBy('versao', 'desc')
       .first<{ versao: number }>('versao'),
+    trx('checkpoints_gps')
+      .where({
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: ctx.viagemAdm.id,
+        etapa: 'PARADA',
+      })
+      .whereNotNull('parada_id')
+      .where((qb) => {
+        if (checkpointsDescartados) {
+          qb.where('preservacao_legal', true);
+        }
+      })
+      .select<{ parada_id: number; versao_roteiro: number | null }[]>('parada_id', 'versao_roteiro'),
   ]);
 
   const paradasPorId = new Map(paradasAtuais.map((p) => [p.id, p]));
+  const checkpointPorParada = new Map<number, number | null>(
+    checkpointsParadas.map((cp) => [cp.parada_id, cp.versao_roteiro]),
+  );
 
   if (versoes.length === 0) {
+    const execucaoLegado: ExecucaoEtapaHistorico[] = paradasAtuais.map((p) => ({
+      tipo: 'PARADA',
+      paradaId: p.id,
+      estadoOperacional: p.estado,
+      realizadaEm: p.estado === 'REALIZADA' ? paraIso(p.decidido_em) : null,
+      versaoExecucao: null,
+      vinculoExecucao: p.estado === 'PENDENTE' ? 'NAO_APLICAVEL' : 'INDETERMINADO',
+    }));
+
     const sol = ctx.solicitacaoAdm;
     if (!sol || (!sol.metodo_calculo_distancia && sol.origem_lat === null && sol.destino_lat === null)) {
-      return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
+      return {
+        roteiroOriginal: null,
+        alteracoes: [],
+        versaoUtilizada: null,
+        ...(execucaoLegado.length > 0 ? { execucaoEtapas: execucaoLegado } : {}),
+      };
     }
     const metodo = metodoSeguro(sol.metodo_calculo_distancia);
     const pontos: PontoSnapshotInput[] = [];
@@ -500,7 +696,52 @@ async function carregarRoteiroAdministrativo(
       },
       alteracoes: [],
       versaoUtilizada: 0,
+      ...(execucaoLegado.length > 0 ? { execucaoEtapas: execucaoLegado } : {}),
     };
+  }
+
+  // Coleta as ocorrências de cada parada em todas as revisões para atribuir execução apenas à versão comprovada.
+  const ocorrenciasPorParada = new Map<number, OcorrenciaSnapshotEtapa[]>();
+  for (const row of versoes) {
+    const criadoEmMs = paraMs(row.criado_em);
+    const brutoParadas = Array.isArray(row.snapshot_paradas) ? row.snapshot_paradas : [];
+    for (const item of brutoParadas) {
+      if (!item || typeof item !== 'object') continue;
+      const p = item as Record<string, unknown>;
+      const paradaId = Number(p.id);
+      const endereco = typeof p.endereco === 'string' ? p.endereco.trim() : '';
+      if (!Number.isInteger(paradaId) || paradaId <= 0 || !endereco) continue;
+      const estadoSnap =
+        p.estado === 'PENDENTE' || p.estado === 'REALIZADA' || p.estado === 'NAO_REALIZADA'
+          ? p.estado
+          : null;
+      const lista = ocorrenciasPorParada.get(paradaId) ?? [];
+      lista.push({
+        versao: row.versao,
+        criadoEmMs,
+        endereco,
+        coordenadas: paraCoordenadas(p.latitude, p.longitude),
+        decididaNoSnapshot: estadoSnap === 'REALIZADA' || estadoSnap === 'NAO_REALIZADA',
+        localDescartado: false,
+      });
+      ocorrenciasPorParada.set(paradaId, lista);
+    }
+  }
+
+  const atribuicaoPorParada = new Map<number, AtribuicaoHistoricaEtapa>();
+  for (const atual of paradasAtuais) {
+    atribuicaoPorParada.set(
+      atual.id,
+      resolverAtribuicaoHistoricaEtapa({
+        decidida: atual.estado === 'REALIZADA' || atual.estado === 'NAO_REALIZADA',
+        decididoEmMs: paraMs(atual.decidido_em),
+        checkpointVersao: atual.estado === 'REALIZADA' ? (checkpointPorParada.get(atual.id) ?? null) : null,
+        enderecoAtual: atual.endereco,
+        coordenadasAtuais: paraCoordenadas(atual.latitude, atual.longitude),
+        localDescartadoGeral: false,
+        ocorrencias: ocorrenciasPorParada.get(atual.id) ?? [],
+      }),
+    );
   }
 
   const revisoes: RevisaoInput[] = versoes.map((row) => {
@@ -522,23 +763,53 @@ async function carregarRoteiroAdministrativo(
       const ordem = Number(p.ordem);
       const endereco = typeof p.endereco === 'string' ? p.endereco.trim() : '';
       if (!Number.isInteger(paradaId) || paradaId <= 0 || !endereco) continue;
-      const atual = paradasPorId.get(paradaId);
-      const estadoBruto = atual?.estado ?? p.estado;
-      const estado =
-        estadoBruto === 'PENDENTE' || estadoBruto === 'REALIZADA' || estadoBruto === 'NAO_REALIZADA'
-          ? estadoBruto
+
+      const coordenadasSnap = paraCoordenadas(p.latitude, p.longitude);
+      const estadoSnap =
+        p.estado === 'PENDENTE' || p.estado === 'REALIZADA' || p.estado === 'NAO_REALIZADA'
+          ? p.estado
           : null;
+      const atual = paradasPorId.get(paradaId);
+      const atrib = atribuicaoPorParada.get(paradaId);
+
+      let estado: 'PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA' | null;
+      let realizadaEm: string | null;
+
+      if (estadoSnap === 'REALIZADA' || estadoSnap === 'NAO_REALIZADA') {
+        // Snapshot já congelou a decisão imutável desta parada na publicação desta versão.
+        estado = estadoSnap;
+        realizadaEm =
+          estadoSnap === 'REALIZADA'
+            ? paraIso((p.decidido_em as string | Date | null | undefined) ?? atual?.decidido_em)
+            : null;
+      } else if (
+        atual &&
+        (atual.estado === 'REALIZADA' || atual.estado === 'NAO_REALIZADA') &&
+        atrib?.versaoEfetiva === row.versao &&
+        mesmoLocalHistorico(
+          endereco,
+          coordenadasSnap,
+          atual.endereco,
+          paraCoordenadas(atual.latitude, atual.longitude),
+        )
+      ) {
+        // Decisão comprovadamente vinculada a esta versão e ao mesmo endereço/coordenadas do snapshot.
+        estado = atual.estado;
+        realizadaEm = atual.estado === 'REALIZADA' ? paraIso(atual.decidido_em) : null;
+      } else {
+        // Revisão anterior a alteração de endereço/execução ou sem vínculo comprobatório: conserva o plano original.
+        estado = estadoSnap ?? 'PENDENTE';
+        realizadaEm = null;
+      }
+
       pontos.push({
         tipo: 'PARADA',
         ordem: Number.isInteger(ordem) && ordem > 0 ? ordem : null,
         paradaId,
         endereco,
-        coordenadas: paraCoordenadas(p.latitude, p.longitude),
+        coordenadas: coordenadasSnap,
         estado,
-        realizadaEm:
-          estado === 'REALIZADA'
-            ? paraIso(atual?.decidido_em ?? (p.decidido_em as string | null | undefined))
-            : null,
+        realizadaEm,
       });
     }
 
@@ -560,6 +831,18 @@ async function carregarRoteiroAdministrativo(
     };
   });
 
+  const execucaoEtapas: ExecucaoEtapaHistorico[] = paradasAtuais.map((p) => {
+    const atrib = atribuicaoPorParada.get(p.id);
+    return {
+      tipo: 'PARADA',
+      paradaId: p.id,
+      estadoOperacional: p.estado,
+      realizadaEm: p.estado === 'REALIZADA' ? paraIso(p.decidido_em) : null,
+      versaoExecucao: atrib?.versaoEfetiva ?? null,
+      vinculoExecucao: atrib?.vinculo ?? (p.estado === 'PENDENTE' ? 'NAO_APLICAVEL' : 'INDETERMINADO'),
+    };
+  });
+
   const versaoUtilizada =
     usoRecente?.versao ??
     ctx.viagemAdm.versao_roteiro_inicio ??
@@ -570,6 +853,7 @@ async function carregarRoteiroAdministrativo(
     roteiroOriginal: revisoes[0] ?? null,
     alteracoes: revisoes.slice(1),
     versaoUtilizada,
+    ...(execucaoEtapas.length > 0 ? { execucaoEtapas } : {}),
   };
 }
 
@@ -601,46 +885,160 @@ function extrairPontoSvoSnapshot(
 async function carregarRoteiroSvo(
   trx: Knex.Transaction,
   ctx: ContextoOperacaoResolvido,
+  checkpointsDescartados: boolean,
 ): Promise<{
   roteiroOriginal: RevisaoInput | null;
   alteracoes: RevisaoInput[];
   versaoUtilizada: number | null;
+  execucaoEtapas?: ExecucaoEtapaHistorico[];
 }> {
   if (!ctx.deslocamentoSvo) {
     return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
   }
 
-  const [versoes, vigente, etapasAtuais] = await Promise.all([
+  const [versoes, vigente, etapasAtuais, checkpointsEtapas] = await Promise.all([
     trx('deslocamentos_svo_roteiro_versoes')
       .where({ deslocamento_id: ctx.deslocamentoSvo.id })
       .orderBy('versao', 'asc')
-      .select<{ versao: number; snapshot: unknown }[]>('versao', 'snapshot'),
+      .select<{ versao: number; criado_em: Date | string; snapshot: unknown }[]>(
+        'versao',
+        'criado_em',
+        'snapshot',
+      ),
     trx('deslocamentos_svo_roteiros')
       .where({ deslocamento_id: ctx.deslocamentoSvo.id })
       .first<{ versao: number; local_descartado_em: Date | null }>('versao', 'local_descartado_em'),
     trx('deslocamentos_svo_roteiro_etapas')
       .where({ deslocamento_id: ctx.deslocamentoSvo.id })
-      .select<{ ordem_id: number; tipo: 'COLETA' | 'ENTREGA'; realizada_em: Date | null }[]>(
+      .orderBy('sequencia', 'asc')
+      .select<{
+        ordem_id: number;
+        tipo: 'COLETA' | 'ENTREGA';
+        endereco: string;
+        latitude: number | null;
+        longitude: number | null;
+        realizada_em: Date | null;
+      }[]>(
         'ordem_id',
         'tipo',
+        'endereco',
+        'latitude',
+        'longitude',
         'realizada_em',
+      ),
+    trx('checkpoints_gps')
+      .where({
+        operacao: 'SVO',
+        deslocamento_svo_id: ctx.deslocamentoSvo.id,
+      })
+      .whereIn('etapa', ['CHEGADA', 'ENTREGA'])
+      .whereNotNull('ordem_svo_id')
+      .where((qb) => {
+        if (checkpointsDescartados) {
+          qb.where('preservacao_legal', true);
+        }
+      })
+      .select<{ ordem_svo_id: number; etapa: 'CHEGADA' | 'ENTREGA'; versao_roteiro_svo: number | null }[]>(
+        'ordem_svo_id',
+        'etapa',
+        'versao_roteiro_svo',
       ),
   ]);
 
   if (versoes.length === 0) {
-    return { roteiroOriginal: null, alteracoes: [], versaoUtilizada: null };
+    const execucaoSemVersoes: ExecucaoEtapaHistorico[] = etapasAtuais.map((etapa) => ({
+      tipo: etapa.tipo,
+      ordemSvoId: etapa.ordem_id,
+      estadoOperacional: etapa.realizada_em ? 'REALIZADA' : 'PENDENTE',
+      realizadaEm: paraIso(etapa.realizada_em),
+      versaoExecucao: null,
+      vinculoExecucao: etapa.realizada_em ? 'INDETERMINADO' : 'NAO_APLICAVEL',
+      ...(vigente?.local_descartado_em != null ? { estadoLocal: 'DESCARTADO_RETENCAO' as const } : {}),
+    }));
+    return {
+      roteiroOriginal: null,
+      alteracoes: [],
+      versaoUtilizada: null,
+      ...(execucaoSemVersoes.length > 0 ? { execucaoEtapas: execucaoSemVersoes } : {}),
+    };
   }
 
   const etapasPorChave = new Map(
     etapasAtuais.map((etapa) => [`${etapa.ordem_id}:${etapa.tipo}`, etapa]),
   );
+  // Mantém coleta (checkpoint CHEGADA) e entrega (checkpoint ENTREGA) estritamente separadas por ordem_id + tipo.
+  const checkpointPorEtapa = new Map<string, number | null>(
+    checkpointsEtapas.map((cp) => [
+      `${cp.ordem_svo_id}:${cp.etapa === 'ENTREGA' ? 'ENTREGA' : 'COLETA'}`,
+      cp.versao_roteiro_svo,
+    ]),
+  );
+
+  const localDescartadoNoVigente = vigente?.local_descartado_em != null;
+  const ocorrenciasPorEtapa = new Map<string, OcorrenciaSnapshotEtapa[]>();
+  for (const row of versoes) {
+    const criadoEmMs = paraMs(row.criado_em);
+    const snap = (row.snapshot && typeof row.snapshot === 'object'
+      ? row.snapshot
+      : {}) as Record<string, unknown>;
+    const descartadoGeral = snap.estadoLocal === 'DESCARTADO_RETENCAO' || localDescartadoNoVigente;
+    const roteiro =
+      snap.roteiro && typeof snap.roteiro === 'object'
+        ? (snap.roteiro as Record<string, unknown>)
+        : {};
+    const etapas = Array.isArray(roteiro.etapas) ? roteiro.etapas : [];
+    for (const item of etapas) {
+      if (!item || typeof item !== 'object') continue;
+      const e = item as Record<string, unknown>;
+      const endereco = typeof e.endereco === 'string' ? e.endereco.trim() : '';
+      const ordemSvoId = Number(e.ordemId);
+      if (!endereco || !Number.isInteger(ordemSvoId) || ordemSvoId <= 0) continue;
+      const tipoEtapa = e.tipo === 'ENTREGA' ? 'ENTREGA' : 'COLETA';
+      const etapaDescartada = descartadoGeral || e.estadoLocal === 'DESCARTADO_RETENCAO';
+      const coord =
+        !etapaDescartada && e.coordenadas && typeof e.coordenadas === 'object'
+          ? paraCoordenadas(
+              (e.coordenadas as Record<string, unknown>).latitude,
+              (e.coordenadas as Record<string, unknown>).longitude,
+            )
+          : null;
+      const chave = `${ordemSvoId}:${tipoEtapa}`;
+      const lista = ocorrenciasPorEtapa.get(chave) ?? [];
+      lista.push({
+        versao: row.versao,
+        criadoEmMs,
+        endereco,
+        coordenadas: coord,
+        decididaNoSnapshot: paraIso(e.realizadaEm as string | Date | null | undefined) !== null,
+        localDescartado: etapaDescartada,
+      });
+      ocorrenciasPorEtapa.set(chave, lista);
+    }
+  }
+
+  const atribuicaoPorEtapa = new Map<string, AtribuicaoHistoricaEtapa>();
+  for (const etapa of etapasAtuais) {
+    const chave = `${etapa.ordem_id}:${etapa.tipo}`;
+    atribuicaoPorEtapa.set(
+      chave,
+      resolverAtribuicaoHistoricaEtapa({
+        decidida: etapa.realizada_em !== null,
+        decididoEmMs: paraMs(etapa.realizada_em),
+        checkpointVersao: checkpointPorEtapa.get(chave) ?? null,
+        enderecoAtual: etapa.endereco,
+        coordenadasAtuais: paraCoordenadas(etapa.latitude, etapa.longitude),
+        localDescartadoGeral: localDescartadoNoVigente,
+        ocorrencias: ocorrenciasPorEtapa.get(chave) ?? [],
+      }),
+    );
+  }
 
   const revisoes: RevisaoInput[] = versoes.map((row) => {
     const snap = (row.snapshot && typeof row.snapshot === 'object'
       ? row.snapshot
       : {}) as Record<string, unknown>;
     const descartadoGeral =
-      snap.estadoLocal === 'DESCARTADO_RETENCAO' || vigente?.local_descartado_em != null;
+      snap.estadoLocal === 'DESCARTADO_RETENCAO' || localDescartadoNoVigente;
     const metodo = descartadoGeral ? 'INDISPONIVEL' : metodoSeguro(snap.metodo);
     const distanciaBruta =
       !descartadoGeral && typeof snap.distanciaMetros === 'number' && Number.isInteger(snap.distanciaMetros)
@@ -676,17 +1074,40 @@ async function carregarRoteiroSvo(
               (e.coordenadas as Record<string, unknown>).longitude,
             )
           : null;
-      const etapaAtual =
-        Number.isInteger(ordemSvoId) && ordemSvoId > 0
-          ? etapasPorChave.get(`${ordemSvoId}:${tipoEtapa}`)
-          : undefined;
+      const chave = Number.isInteger(ordemSvoId) && ordemSvoId > 0 ? `${ordemSvoId}:${tipoEtapa}` : null;
+      const etapaAtual = chave ? etapasPorChave.get(chave) : undefined;
+      const atrib = chave ? atribuicaoPorEtapa.get(chave) : undefined;
+      const realizadaNoSnap = paraIso(e.realizadaEm as string | Date | null | undefined);
+
+      let realizadaEm: string | null;
+      if (realizadaNoSnap !== null) {
+        // Snapshot já congelou a etapa como realizada antes da publicação desta versão.
+        realizadaEm = realizadaNoSnap;
+      } else if (
+        etapaAtual?.realizada_em &&
+        atrib?.versaoEfetiva === row.versao &&
+        (etapaDescartada ||
+          mesmoLocalHistorico(
+            endereco,
+            coord,
+            etapaAtual.endereco,
+            paraCoordenadas(etapaAtual.latitude, etapaAtual.longitude),
+          ))
+      ) {
+        // Realização comprovadamente vinculada a esta revisão (e ao mesmo local quando disponível).
+        realizadaEm = paraIso(etapaAtual.realizada_em);
+      } else {
+        // Revisão anterior a alteração de local/execução ou sem vínculo comprobatório: não afirma realização no local antigo.
+        realizadaEm = null;
+      }
+
       pontos.push({
         tipo: tipoEtapa,
         ordem: Number.isInteger(seq) && seq > 0 ? seq : indice + 1,
         ordemSvoId: Number.isInteger(ordemSvoId) && ordemSvoId > 0 ? ordemSvoId : null,
         endereco,
         coordenadas: coord,
-        realizadaEm: paraIso(etapaAtual?.realizada_em ?? (e.realizadaEm as string | Date | null | undefined)),
+        realizadaEm,
         ...(etapaDescartada ? { estadoLocal: 'DESCARTADO_RETENCAO' as const } : {}),
       });
     }
@@ -705,6 +1126,20 @@ async function carregarRoteiroSvo(
     };
   });
 
+  const execucaoEtapas: ExecucaoEtapaHistorico[] = etapasAtuais.map((etapa) => {
+    const chave = `${etapa.ordem_id}:${etapa.tipo}`;
+    const atrib = atribuicaoPorEtapa.get(chave);
+    return {
+      tipo: etapa.tipo,
+      ordemSvoId: etapa.ordem_id,
+      estadoOperacional: etapa.realizada_em ? 'REALIZADA' : 'PENDENTE',
+      realizadaEm: paraIso(etapa.realizada_em),
+      versaoExecucao: atrib?.versaoEfetiva ?? null,
+      vinculoExecucao: atrib?.vinculo ?? (etapa.realizada_em ? 'INDETERMINADO' : 'NAO_APLICAVEL'),
+      ...(localDescartadoNoVigente ? { estadoLocal: 'DESCARTADO_RETENCAO' as const } : {}),
+    };
+  });
+
   const versaoUtilizada =
     vigente?.versao ??
     ctx.deslocamentoSvo.versao_roteiro_saida ??
@@ -714,6 +1149,7 @@ async function carregarRoteiroSvo(
     roteiroOriginal: revisoes[0] ?? null,
     alteracoes: revisoes.slice(1),
     versaoUtilizada,
+    ...(execucaoEtapas.length > 0 ? { execucaoEtapas } : {}),
   };
 }
 
@@ -1036,11 +1472,6 @@ export async function lerDetalheHistoricoAutorizadoSql(
   });
   if (!ctx) return undefined;
 
-  const roteiro =
-    ctx.operacao === 'ADMINISTRATIVA'
-      ? await carregarRoteiroAdministrativo(trx, ctx)
-      : await carregarRoteiroSvo(trx, ctx);
-
   const { estadoEvidencias, estadoRetencao, linhas, pontoAnterior } =
     await avaliarRetencaoEBuscarEvidencias(
       trx,
@@ -1049,6 +1480,12 @@ export async function lerDetalheHistoricoAutorizadoSql(
       cursorDecodificado,
       true,
     );
+
+  const checkpointsDescartados = estadoRetencao.checkpoints === 'DESCARTADO_RETENCAO';
+  const roteiro =
+    ctx.operacao === 'ADMINISTRATIVA'
+      ? await carregarRoteiroAdministrativo(trx, ctx, checkpointsDescartados)
+      : await carregarRoteiroSvo(trx, ctx, checkpointsDescartados);
 
   if (estadoEvidencias !== 'DISPONIVEL') {
     return {

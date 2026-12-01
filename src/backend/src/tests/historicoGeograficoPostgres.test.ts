@@ -9,6 +9,7 @@ import { env } from '../config/env';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { executarRetencaoDadosFase3 } from '../services/retencaoDadosFase3';
+import { detalheHistoricoSchema } from '../validators/historicoGeograficoSchemas';
 
 const habilitado = process.env.HISTORICO_GEO_POSTGRES_TESTS === '1';
 const sufixo = () => randomBytes(4).toString('hex');
@@ -612,7 +613,7 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     });
     expect(JSON.stringify(resSvo.body)).not.toContain('-10.912345');
 
-    // Parada REALIZADA traz realizadaEm; parada NAO_REALIZADA mantém realizadaEm=null (nunca copia decidido_em!).
+    // Parada REALIZADA na v2 não é atribuída retroativamente à v1; parada NAO_REALIZADA mantém realizadaEm=null (nunca copia decidido_em!).
     const admCompleto = await request(app).get(`${urlAdm}?limite=20`).set('Authorization', gestorA.token);
     expect(admCompleto.status).toBe(200);
     const pontosRoteiroV1 = admCompleto.body.roteiroOriginal.pontos as Array<{
@@ -620,11 +621,26 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       estado?: string | null;
       realizadaEm?: string | null;
     }>;
+    const pontosRoteiroV2 = admCompleto.body.alteracoes[0].pontos as Array<{
+      paradaId?: number | null;
+      estado?: string | null;
+      realizadaEm?: string | null;
+    }>;
+    // Checkpoint da parada 1 foi gravado na v2: v1 conserva o plano original (PENDENTE), v2 exibe REALIZADA com t1.
     expect(pontosRoteiroV1.find((p) => p.paradaId === parada1Id)).toMatchObject({
+      estado: 'PENDENTE',
+      realizadaEm: null,
+    });
+    expect(pontosRoteiroV2.find((p) => p.paradaId === parada1Id)).toMatchObject({
       estado: 'REALIZADA',
       realizadaEm: t1.toISOString(),
     });
+    // Parada 2 foi decidida NAO_REALIZADA antes da v2 e preservada na v2, sempre com realizadaEm nulo.
     expect(pontosRoteiroV1.find((p) => p.paradaId === parada2Id)).toMatchObject({
+      estado: 'NAO_REALIZADA',
+      realizadaEm: null,
+    });
+    expect(pontosRoteiroV2.find((p) => p.paradaId === parada2Id)).toMatchObject({
       estado: 'NAO_REALIZADA',
       realizadaEm: null,
     });
@@ -1719,5 +1735,786 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = continuidadeAnterior;
       }
     }
+  });
+
+  it('atribui execução histórica fielmente por versão/local em ADM e SVO, separa legado/descarte e preserva contrato DTO #251', async () => {
+    const base = Date.now() - 3_600_000;
+    const t0 = new Date(base);
+    const t1 = new Date(base + 120_000);
+    const t2 = new Date(base + 240_000);
+    const t3 = new Date(base + 360_000);
+    const t4 = new Date(base + 480_000);
+
+    // 1) ADM: v1 planeja P no Endereço A; antes da execução, v2 altera P (mesmo ID estável!) para Endereço B;
+    //    motorista realiza P na v2 -> v1 conserva A como plano (PENDENTE, realizadaEm=null) e v2 indica REALIZADA em B.
+    const [solAdmTroca] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede FSPH',
+        destino: 'LACEN',
+        finalidade: 'Troca de endereço ADM v1->v2',
+        data_saida_desejada: t0,
+        status: 'AGENDADA',
+      })
+      .returning('id');
+    let paradaTrocaId = 0;
+    await schema.transaction(async (trx) => {
+      const [p] = await trx('solicitacoes_viagem_paradas')
+        .insert({
+          solicitacao_id: solAdmTroca.id,
+          ordem: 1,
+          endereco: 'Endereço A (plano original v1)',
+          latitude: -10.911,
+          longitude: -37.051,
+          estado: 'PENDENTE',
+        })
+        .returning('id');
+      paradaTrocaId = p.id;
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solAdmTroca.id,
+        versao: 1,
+        justificativa: 'Plano v1',
+        autor_id: gestorA.id,
+        retornar_origem: false,
+        origem: 'Sede FSPH',
+        origem_lat: -10.91,
+        origem_lng: -37.05,
+        destino: 'LACEN',
+        destino_lat: -10.93,
+        destino_lng: -37.07,
+        distancia_estimada_metros: 4100,
+        metodo_calculo_distancia: 'OSRM',
+        geometria_roteiro: '?V1?GEO',
+        snapshot_paradas: '[]',
+      });
+    });
+    const [viagemTroca] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solAdmTroca.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'EM_ANDAMENTO',
+        data_hora_efetiva_saida: t0,
+        km_inicial: 5000,
+        versao_roteiro_aprovada: 1,
+      })
+      .returning('id');
+    await schema('viagens_frota').where({ id: viagemTroca.id }).update({ versao_roteiro_inicio: 1 });
+
+    // Gestor altera parada (mesmo ID estável) para Endereço B e publica v2 ANTES da realização.
+    await schema.transaction(async (trx) => {
+      await trx('solicitacoes_viagem_paradas')
+        .where({ id: paradaTrocaId })
+        .update({
+          endereco: 'Endereço B (revisão v2)',
+          latitude: -10.922,
+          longitude: -37.062,
+        });
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solAdmTroca.id,
+        versao: 2,
+        justificativa: 'Alteração de endereço antes da visita',
+        autor_id: gestorA.id,
+        retornar_origem: false,
+        origem: 'Sede FSPH',
+        origem_lat: -10.91,
+        origem_lng: -37.05,
+        destino: 'LACEN',
+        destino_lat: -10.93,
+        destino_lng: -37.07,
+        distancia_estimada_metros: 4500,
+        metodo_calculo_distancia: 'OSRM',
+        geometria_roteiro: '?V2?GEO',
+        viagem_frota_id: viagemTroca.id,
+        snapshot_paradas: '[]',
+      });
+    });
+
+    // Motorista realiza P na v2 (Endereço B) com checkpoint na v2.
+    await schema('solicitacoes_viagem_paradas')
+      .where({ id: paradaTrocaId })
+      .update({
+        estado: 'REALIZADA',
+        decidido_em: t2,
+        decidido_por: motFrota1.usuarioId,
+      });
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemTroca.id,
+      parada_id: paradaTrocaId,
+      versao_roteiro: 2,
+      etapa: 'PARADA',
+      origem: 'GPS',
+      latitude: -10.922,
+      longitude: -37.062,
+      precisao_metros: 8,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: t2,
+    });
+    await schema('viagens_frota').where({ id: viagemTroca.id }).update({
+      status: 'CONCLUIDA',
+      data_hora_efetiva_chegada: t4,
+      km_final: 5015,
+    });
+
+    const resTroca = await request(app)
+      .get(`/api/viagens/administrativas/${viagemTroca.id}/historico-geografico`)
+      .set('Authorization', gestorA.token);
+    expect(resTroca.status, JSON.stringify(resTroca.body)).toBe(200);
+    // Contrato DTO compatível com #251 / SCRUM-294
+    expect(() => detalheHistoricoSchema.parse(resTroca.body)).not.toThrow();
+    const pV1Troca = resTroca.body.roteiroOriginal.pontos.find((p: { paradaId?: number }) => p.paradaId === paradaTrocaId);
+    const pV2Troca = resTroca.body.alteracoes[0].pontos.find((p: { paradaId?: number }) => p.paradaId === paradaTrocaId);
+    expect(pV1Troca).toMatchObject({
+      endereco: 'Endereço A (plano original v1)',
+      estado: 'PENDENTE',
+      realizadaEm: null,
+    });
+    expect(pV2Troca).toMatchObject({
+      endereco: 'Endereço B (revisão v2)',
+      estado: 'REALIZADA',
+      realizadaEm: t2.toISOString(),
+    });
+    expect(resTroca.body.evidencias).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          tipo: 'CHECKPOINT',
+          marco: 'PARADA',
+          paradaId: paradaTrocaId,
+          versaoRoteiro: 2,
+        }),
+      ]),
+    );
+    expect(resTroca.body.execucaoEtapas).toEqual([
+      {
+        tipo: 'PARADA',
+        paradaId: paradaTrocaId,
+        estadoOperacional: 'REALIZADA',
+        realizadaEm: t2.toISOString(),
+        versaoExecucao: 2,
+        vinculoExecucao: 'CHECKPOINT',
+      },
+    ]);
+
+    // 2) ADM: parada P1 realizada na v1 e P2 marcada NAO_REALIZADA na v1 ANTES da publicação da v2,
+    //    que preserva P1 e P2 imutavelmente e altera P3 (C -> D, depois NAO_REALIZADA na v2).
+    const [solAdmV1Dec] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede FSPH',
+        destino: 'HEMOSE',
+        finalidade: 'Parada decidida na v1 preservada na v2',
+        data_saida_desejada: t0,
+        status: 'AGENDADA',
+      })
+      .returning('id');
+    let p1V1 = 0;
+    let p2V1 = 0;
+    let p3V1 = 0;
+    await schema.transaction(async (trx) => {
+      const [a, b, c] = await trx('solicitacoes_viagem_paradas')
+        .insert([
+          { solicitacao_id: solAdmV1Dec.id, ordem: 1, endereco: 'Local P1 v1', latitude: -10.912, longitude: -37.052, estado: 'PENDENTE' },
+          { solicitacao_id: solAdmV1Dec.id, ordem: 2, endereco: 'Local P2 v1', latitude: -10.914, longitude: -37.054, estado: 'PENDENTE' },
+          { solicitacao_id: solAdmV1Dec.id, ordem: 3, endereco: 'Local P3 antigo v1', latitude: -10.916, longitude: -37.056, estado: 'PENDENTE' },
+        ])
+        .returning('id');
+      p1V1 = a.id;
+      p2V1 = b.id;
+      p3V1 = c.id;
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solAdmV1Dec.id,
+        versao: 1,
+        justificativa: 'Plano inicial v1',
+        autor_id: gestorA.id,
+        retornar_origem: false,
+        origem: 'Sede FSPH',
+        origem_lat: -10.91,
+        origem_lng: -37.05,
+        destino: 'HEMOSE',
+        destino_lat: -10.93,
+        destino_lng: -37.07,
+        distancia_estimada_metros: 5000,
+        metodo_calculo_distancia: 'HAVERSINE_APROXIMADO',
+        snapshot_paradas: '[]',
+      });
+    });
+    const [viagemV1Dec] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solAdmV1Dec.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'EM_ANDAMENTO',
+        data_hora_efetiva_saida: t0,
+        km_inicial: 5100,
+        versao_roteiro_aprovada: 1,
+      })
+      .returning('id');
+    await schema('viagens_frota').where({ id: viagemV1Dec.id }).update({ versao_roteiro_inicio: 1 });
+
+    // P1 realizada na v1 (checkpoint versao_roteiro=1) e P2 NAO_REALIZADA na v1.
+    await schema('solicitacoes_viagem_paradas').where({ id: p1V1 }).update({
+      estado: 'REALIZADA',
+      decidido_em: t1,
+      decidido_por: motFrota1.usuarioId,
+    });
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemV1Dec.id,
+      parada_id: p1V1,
+      versao_roteiro: 1,
+      etapa: 'PARADA',
+      origem: 'GPS',
+      latitude: -10.912,
+      longitude: -37.052,
+      precisao_metros: 7,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: t1,
+    });
+    await schema('solicitacoes_viagem_paradas').where({ id: p2V1 }).update({
+      estado: 'NAO_REALIZADA',
+      decidido_em: t2,
+      decidido_por: motFrota1.usuarioId,
+      justificativa_decisao: 'Unidade sem recebimento na v1',
+    });
+
+    // Publica v2 preservando P1/P2 decididas e alterando P3 (ainda PENDENTE) para novo endereço D.
+    await schema.transaction(async (trx) => {
+      await trx('solicitacoes_viagem_paradas').where({ id: p3V1 }).update({
+        endereco: 'Local P3 revisado v2',
+        latitude: -10.925,
+        longitude: -37.065,
+      });
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solAdmV1Dec.id,
+        versao: 2,
+        justificativa: 'Revisão v2 preservando P1/P2',
+        autor_id: gestorA.id,
+        retornar_origem: false,
+        origem: 'Sede FSPH',
+        origem_lat: -10.91,
+        origem_lng: -37.05,
+        destino: 'HEMOSE',
+        destino_lat: -10.93,
+        destino_lng: -37.07,
+        distancia_estimada_metros: 5400,
+        metodo_calculo_distancia: 'HAVERSINE_APROXIMADO',
+        viagem_frota_id: viagemV1Dec.id,
+        snapshot_paradas: '[]',
+      });
+    });
+    // P3 marcada NAO_REALIZADA na v2.
+    await schema('solicitacoes_viagem_paradas').where({ id: p3V1 }).update({
+      estado: 'NAO_REALIZADA',
+      decidido_em: t3,
+      decidido_por: motFrota1.usuarioId,
+      justificativa_decisao: 'Portão fechado na v2',
+    });
+    await schema('viagens_frota').where({ id: viagemV1Dec.id }).update({
+      status: 'CONCLUIDA',
+      data_hora_efetiva_chegada: t4,
+      km_final: 5120,
+    });
+
+    const resV1Dec = await request(app)
+      .get(`/api/viagens/administrativas/${viagemV1Dec.id}/historico-geografico`)
+      .set('Authorization', gestorA.token);
+    expect(resV1Dec.status, JSON.stringify(resV1Dec.body)).toBe(200);
+    expect(() => detalheHistoricoSchema.parse(resV1Dec.body)).not.toThrow();
+    const v1Pts = resV1Dec.body.roteiroOriginal.pontos as Array<{ paradaId?: number; endereco: string; estado?: string; realizadaEm?: string | null }>;
+    const v2Pts = resV1Dec.body.alteracoes[0].pontos as Array<{ paradaId?: number; endereco: string; estado?: string; realizadaEm?: string | null }>;
+    // P1 realizada na v1 permanece REALIZADA na v1 e preservada na v2; versaoExecucao = 1 (não empurrada para a final!).
+    expect(v1Pts.find((p) => p.paradaId === p1V1)).toMatchObject({ endereco: 'Local P1 v1', estado: 'REALIZADA', realizadaEm: t1.toISOString() });
+    expect(v2Pts.find((p) => p.paradaId === p1V1)).toMatchObject({ endereco: 'Local P1 v1', estado: 'REALIZADA', realizadaEm: t1.toISOString() });
+    // P2 NAO_REALIZADA na v1 permanece com realizadaEm nulo na v1 e na v2.
+    expect(v1Pts.find((p) => p.paradaId === p2V1)).toMatchObject({ endereco: 'Local P2 v1', estado: 'NAO_REALIZADA', realizadaEm: null });
+    expect(v2Pts.find((p) => p.paradaId === p2V1)).toMatchObject({ endereco: 'Local P2 v1', estado: 'NAO_REALIZADA', realizadaEm: null });
+    // P3 alterada de v1 -> v2 e marcada NAO_REALIZADA na v2: v1 conserva endereço antigo como PENDENTE; v2 marca NAO_REALIZADA com realizadaEm nulo.
+    expect(v1Pts.find((p) => p.paradaId === p3V1)).toMatchObject({ endereco: 'Local P3 antigo v1', estado: 'PENDENTE', realizadaEm: null });
+    expect(v2Pts.find((p) => p.paradaId === p3V1)).toMatchObject({ endereco: 'Local P3 revisado v2', estado: 'NAO_REALIZADA', realizadaEm: null });
+    expect(resV1Dec.body.execucaoEtapas).toEqual([
+      { tipo: 'PARADA', paradaId: p1V1, estadoOperacional: 'REALIZADA', realizadaEm: t1.toISOString(), versaoExecucao: 1, vinculoExecucao: 'CHECKPOINT' },
+      { tipo: 'PARADA', paradaId: p2V1, estadoOperacional: 'NAO_REALIZADA', realizadaEm: null, versaoExecucao: 1, vinculoExecucao: 'SNAPSHOT' },
+      { tipo: 'PARADA', paradaId: p3V1, estadoOperacional: 'NAO_REALIZADA', realizadaEm: null, versaoExecucao: 2, vinculoExecucao: 'SNAPSHOT' },
+    ]);
+    // Motivo auditável de NAO_REALIZADA permanece íntegro na base.
+    const p2Db = await schema('solicitacoes_viagem_paradas').where({ id: p2V1 }).first('justificativa_decisao');
+    expect(p2Db.justificativa_decisao).toBe('Unidade sem recebimento na v1');
+
+    // 3) SVO: mesma ordem/tipo com mudança autorizada de localização antes da execução, mantendo COLETA e ENTREGA distintas.
+    //    COLETA da ordem é alterada de Local A (v1) -> Local B (v2) e realizada em v2;
+    //    ENTREGA da mesma ordem já tem local próprio e é realizada em v2 após a coleta (sem misturar com COLETA).
+    const [solSvoRev] = await schema('solicitacoes_svo')
+      .insert({
+        registrante_id: gestorSvo.id,
+        dados_solicitante: 'SVO revisão local',
+        local_ocorrencia: 'Hospital Local B SVO',
+        status: 'CONCLUIDA',
+        confirmado_por: gestorSvo.id,
+        confirmado_em: t0,
+      })
+      .returning('id');
+    const [ordSvoRev] = await schema('ordens_svo')
+      .insert({
+        solicitacao_id: solSvoRev.id,
+        status: 'CONCLUIDA',
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        data_hora_chamado: t0,
+        data_hora_saida: t0,
+        data_hora_conclusao: t4,
+        km_inicial: 5200,
+        km_final: 5225,
+      })
+      .returning('id');
+    const [dsSvoRev] = await schema('deslocamentos_svo')
+      .insert({
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        status: 'CONCLUIDO',
+        data_hora_saida: t0,
+        data_hora_conclusao: t4,
+        km_inicial: 5200,
+        km_final: 5225,
+        iniciado_por: motSvo1.usuarioId,
+        finalizado_por: motSvo1.usuarioId,
+      })
+      .returning('id');
+    await schema('deslocamentos_svo_ordens').insert({
+      deslocamento_svo_id: dsSvoRev.id,
+      ordem_svo_id: ordSvoRev.id,
+      vinculado_por: gestorSvo.id,
+    });
+    await schema.transaction(async (trx) => {
+      await trx('deslocamentos_svo_roteiros').insert({
+        deslocamento_id: dsSvoRev.id,
+        versao: 1,
+        origem_endereco: 'Sede SVO',
+        origem_lat: -10.9,
+        origem_lng: -37.05,
+        destino_final_endereco: 'Sede SVO',
+        destino_final_lat: -10.9,
+        destino_final_lng: -37.05,
+        retornar_origem: true,
+        distancia_estimada_metros: 4000,
+        metodo_calculo_distancia: 'OSRM',
+        geometria_roteiro: '?SVO1',
+        atualizado_por: gestorSvo.id,
+      });
+      await trx('deslocamentos_svo_roteiro_versoes').insert({
+        deslocamento_id: dsSvoRev.id,
+        versao: 1,
+        autor_id: gestorSvo.id,
+        justificativa: 'Roteiro SVO v1',
+        snapshot: {
+          deslocamentoId: dsSvoRev.id,
+          origemDados: 'PLANEJAMENTO',
+          versao: 1,
+          metodo: 'OSRM',
+          distanciaMetros: 4000,
+          geometria: '?SVO1',
+          roteiro: {
+            origem: { endereco: 'Sede SVO', coordenadas: { latitude: -10.9, longitude: -37.05 } },
+            destinoFinal: { endereco: 'Sede SVO', coordenadas: { latitude: -10.9, longitude: -37.05 } },
+            retornarOrigem: true,
+            etapas: [
+              {
+                ordemId: ordSvoRev.id,
+                tipo: 'COLETA',
+                sequencia: 1,
+                endereco: 'Hospital Local A SVO (antigo v1)',
+                coordenadas: { latitude: -10.941, longitude: -37.081 },
+                realizadaEm: null,
+              },
+              {
+                ordemId: ordSvoRev.id,
+                tipo: 'ENTREGA',
+                sequencia: 2,
+                endereco: 'SVO Sede Entrega',
+                coordenadas: { latitude: -10.9, longitude: -37.05 },
+                realizadaEm: null,
+              },
+            ],
+          },
+        },
+      });
+      // Publica v2 alterando endereço de COLETA para Local B antes da execução.
+      await trx('deslocamentos_svo_roteiro_versoes').insert({
+        deslocamento_id: dsSvoRev.id,
+        versao: 2,
+        autor_id: gestorSvo.id,
+        justificativa: 'Correção autorizada do endereço de coleta',
+        snapshot: {
+          deslocamentoId: dsSvoRev.id,
+          origemDados: 'PLANEJAMENTO',
+          versao: 2,
+          metodo: 'OSRM',
+          distanciaMetros: 4800,
+          geometria: '?SVO2',
+          roteiro: {
+            origem: { endereco: 'Sede SVO', coordenadas: { latitude: -10.9, longitude: -37.05 } },
+            destinoFinal: { endereco: 'Sede SVO', coordenadas: { latitude: -10.9, longitude: -37.05 } },
+            retornarOrigem: true,
+            etapas: [
+              {
+                ordemId: ordSvoRev.id,
+                tipo: 'COLETA',
+                sequencia: 1,
+                endereco: 'Hospital Local B SVO (revisado v2)',
+                coordenadas: { latitude: -10.955, longitude: -37.095 },
+                realizadaEm: null,
+              },
+              {
+                ordemId: ordSvoRev.id,
+                tipo: 'ENTREGA',
+                sequencia: 2,
+                endereco: 'SVO Sede Entrega',
+                coordenadas: { latitude: -10.9, longitude: -37.05 },
+                realizadaEm: null,
+              },
+            ],
+          },
+        },
+      });
+      await trx('deslocamentos_svo_roteiros').where({ deslocamento_id: dsSvoRev.id }).update({ versao: 2 });
+      await trx('deslocamentos_svo_roteiro_etapas').insert([
+        {
+          deslocamento_id: dsSvoRev.id,
+          ordem_id: ordSvoRev.id,
+          tipo: 'COLETA',
+          sequencia: 1,
+          endereco: 'Hospital Local B SVO (revisado v2)',
+          latitude: -10.955,
+          longitude: -37.095,
+          realizada_em: t2,
+          realizada_por: motSvo1.usuarioId,
+        },
+        {
+          deslocamento_id: dsSvoRev.id,
+          ordem_id: ordSvoRev.id,
+          tipo: 'ENTREGA',
+          sequencia: 2,
+          endereco: 'SVO Sede Entrega',
+          latitude: -10.9,
+          longitude: -37.05,
+          realizada_em: t3,
+          realizada_por: motSvo1.usuarioId,
+        },
+      ]);
+    });
+    await schema('checkpoints_gps').insert([
+      {
+        operacao: 'SVO',
+        deslocamento_svo_id: dsSvoRev.id,
+        ordem_svo_id: ordSvoRev.id,
+        versao_roteiro_svo: 2,
+        etapa: 'CHEGADA',
+        origem: 'GPS',
+        latitude: -10.955,
+        longitude: -37.095,
+        precisao_metros: 9,
+        autor_id: motSvo1.usuarioId,
+        capturado_em: t2,
+      },
+      {
+        operacao: 'SVO',
+        deslocamento_svo_id: dsSvoRev.id,
+        ordem_svo_id: ordSvoRev.id,
+        versao_roteiro_svo: 2,
+        etapa: 'ENTREGA',
+        origem: 'GPS',
+        latitude: -10.9,
+        longitude: -37.05,
+        precisao_metros: 8,
+        autor_id: motSvo1.usuarioId,
+        capturado_em: t3,
+      },
+    ]);
+
+    const resSvoRev = await request(app)
+      .get(`/api/viagens/svo/${ordSvoRev.id}/historico-geografico`)
+      .set('Authorization', gestorSvo.token);
+    expect(resSvoRev.status, JSON.stringify(resSvoRev.body)).toBe(200);
+    expect(() => detalheHistoricoSchema.parse(resSvoRev.body)).not.toThrow();
+    const svoV1Coleta = resSvoRev.body.roteiroOriginal.pontos.find((p: { tipo: string; ordemSvoId?: number }) => p.tipo === 'COLETA' && p.ordemSvoId === ordSvoRev.id);
+    const svoV1Entrega = resSvoRev.body.roteiroOriginal.pontos.find((p: { tipo: string; ordemSvoId?: number }) => p.tipo === 'ENTREGA' && p.ordemSvoId === ordSvoRev.id);
+    const svoV2Coleta = resSvoRev.body.alteracoes[0].pontos.find((p: { tipo: string; ordemSvoId?: number }) => p.tipo === 'COLETA' && p.ordemSvoId === ordSvoRev.id);
+    const svoV2Entrega = resSvoRev.body.alteracoes[0].pontos.find((p: { tipo: string; ordemSvoId?: number }) => p.tipo === 'ENTREGA' && p.ordemSvoId === ordSvoRev.id);
+    // v1 não afirma realização no antigo endereço nem mistura coleta/entrega.
+    expect(svoV1Coleta).toMatchObject({ endereco: 'Hospital Local A SVO (antigo v1)', realizadaEm: null });
+    expect(svoV1Entrega).toMatchObject({ endereco: 'SVO Sede Entrega', realizadaEm: null });
+    // v2 apresenta realização distinta para COLETA (t2) e ENTREGA (t3).
+    expect(svoV2Coleta).toMatchObject({ endereco: 'Hospital Local B SVO (revisado v2)', realizadaEm: t2.toISOString() });
+    expect(svoV2Entrega).toMatchObject({ endereco: 'SVO Sede Entrega', realizadaEm: t3.toISOString() });
+    expect(resSvoRev.body.execucaoEtapas).toEqual([
+      { tipo: 'COLETA', ordemSvoId: ordSvoRev.id, estadoOperacional: 'REALIZADA', realizadaEm: t2.toISOString(), versaoExecucao: 2, vinculoExecucao: 'CHECKPOINT' },
+      { tipo: 'ENTREGA', ordemSvoId: ordSvoRev.id, estadoOperacional: 'REALIZADA', realizadaEm: t3.toISOString(), versaoExecucao: 2, vinculoExecucao: 'CHECKPOINT' },
+    ]);
+
+    // 4) Registro com evidências descartadas por retenção e versões múltiplas sem vínculo comprobatório:
+    //    não inventa versão, endereço de execução ou GPS; separa plano (snapshots) e estado operacional conhecido (execucaoEtapas).
+    const { rows: [datasAnt] } = await schema.raw<{ rows: [{ antiga: Date; fim_antiga: Date }] }>(
+      "SELECT CURRENT_TIMESTAMP - interval '14 months' AS antiga, CURRENT_TIMESTAMP - interval '14 months' + interval '30 minutes' AS fim_antiga",
+    );
+    const [solDesc] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede',
+        destino: 'Unidade Retenção',
+        finalidade: 'Teste atribuição após descarte 12m',
+        data_saida_desejada: datasAnt.antiga,
+        status: 'AGENDADA',
+      })
+      .returning('id');
+    let pDescId = 0;
+    await schema.transaction(async (trx) => {
+      const [p] = await trx('solicitacoes_viagem_paradas')
+        .insert({
+          solicitacao_id: solDesc.id,
+          ordem: 1,
+          endereco: 'Parada Retenção Mesmo Endereço',
+          latitude: -10.933,
+          longitude: -37.073,
+          estado: 'PENDENTE',
+        })
+        .returning('id');
+      pDescId = p.id;
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solDesc.id,
+        versao: 1,
+        justificativa: 'Plano retenção v1',
+        autor_id: gestorA.id,
+        retornar_origem: false,
+        origem: 'Sede',
+        origem_lat: -10.91,
+        origem_lng: -37.05,
+        destino: 'Unidade Retenção',
+        destino_lat: -10.94,
+        destino_lng: -37.08,
+        distancia_estimada_metros: 3000,
+        metodo_calculo_distancia: 'HAVERSINE_APROXIMADO',
+        snapshot_paradas: '[]',
+      });
+    });
+    const [viagemDesc] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solDesc.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'EM_ANDAMENTO',
+        data_hora_efetiva_saida: datasAnt.antiga,
+        km_inicial: 5300,
+        versao_roteiro_aprovada: 1,
+      })
+      .returning('id');
+    await schema('viagens_frota').where({ id: viagemDesc.id }).update({ versao_roteiro_inicio: 1 });
+    await schema('solicitacoes_viagem_roteiro_versoes').insert({
+      solicitacao_id: solDesc.id,
+      versao: 2,
+      justificativa: 'Revisão v2 mantendo mesma parada pendente',
+      autor_id: gestorA.id,
+      retornar_origem: true,
+      origem: 'Sede',
+      origem_lat: -10.91,
+      origem_lng: -37.05,
+      destino: 'Unidade Retenção',
+      destino_lat: -10.94,
+      destino_lng: -37.08,
+      distancia_estimada_metros: 3500,
+      metodo_calculo_distancia: 'HAVERSINE_APROXIMADO',
+      viagem_frota_id: viagemDesc.id,
+      snapshot_paradas: '[]',
+    });
+    // Parada realizada na viagem antiga (decidido_em anterior ao clock atual dos snapshots de teste -> sem checkpoint após descarte, versão fica indeterminada!)
+    await schema('solicitacoes_viagem_paradas').where({ id: pDescId }).update({
+      estado: 'REALIZADA',
+      decidido_em: datasAnt.antiga,
+      decidido_por: motFrota1.usuarioId,
+    });
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemDesc.id,
+      parada_id: pDescId,
+      versao_roteiro: 2,
+      etapa: 'PARADA',
+      origem: 'GPS',
+      latitude: -10.933,
+      longitude: -37.073,
+      precisao_metros: 10,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: datasAnt.antiga,
+    });
+    await schema('viagens_frota').where({ id: viagemDesc.id }).update({
+      status: 'CONCLUIDA',
+      data_hora_efetiva_chegada: datasAnt.fim_antiga,
+      km_final: 5320,
+    });
+
+    await executarRetencaoDadosFase3(
+      job,
+      { politica: 'gps_checkpoints', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_ATRIB_293', executorId: admin.id },
+      flagsRetencao,
+      true,
+    );
+
+    const resDesc = await request(app)
+      .get(`/api/viagens/administrativas/${viagemDesc.id}/historico-geografico`)
+      .set('Authorization', gestorA.token);
+    expect(resDesc.status, JSON.stringify(resDesc.body)).toBe(200);
+    expect(() => detalheHistoricoSchema.parse(resDesc.body)).not.toThrow();
+    expect(resDesc.body).toMatchObject({
+      estadoEvidencias: 'DESCARTADO',
+      evidencias: [],
+      segmentos: [],
+      proximoCursor: null,
+    });
+    // Sem checkpoint disponível e sem vínculo inequívoco entre v1 e v2, nenhuma versão inventa execução no snapshot:
+    expect(resDesc.body.roteiroOriginal.pontos.find((p: { paradaId?: number }) => p.paradaId === pDescId)).toMatchObject({
+      estado: 'PENDENTE',
+      realizadaEm: null,
+    });
+    expect(resDesc.body.alteracoes[0].pontos.find((p: { paradaId?: number }) => p.paradaId === pDescId)).toMatchObject({
+      estado: 'PENDENTE',
+      realizadaEm: null,
+    });
+    // Enquanto execucaoEtapas distingue explicitamente o estado operacional conhecido da versão de execução indeterminada!
+    expect(resDesc.body.execucaoEtapas).toEqual([
+      {
+        tipo: 'PARADA',
+        paradaId: pDescId,
+        estadoOperacional: 'REALIZADA',
+        realizadaEm: datasAnt.antiga.toISOString(),
+        versaoExecucao: null,
+        vinculoExecucao: 'INDETERMINADO',
+      },
+    ]);
+
+    // 5) SVO com descarte de localização por retenção (local_descartado_em) e múltiplas versões sem checkpoint:
+    //    não inventa versão, endereço de execução nem GPS, mantendo separação entre plano descartado e execução operacional.
+    const [solSvoDesc] = await schema('solicitacoes_svo')
+      .insert({
+        registrante_id: gestorSvo.id,
+        dados_solicitante: 'SVO descarte local',
+        local_ocorrencia: '[DESCARTADO POR RETENÇÃO]',
+        status: 'CONCLUIDA',
+        confirmado_por: gestorSvo.id,
+        confirmado_em: datasAnt.antiga,
+      })
+      .returning('id');
+    const [ordSvoDesc] = await schema('ordens_svo')
+      .insert({
+        solicitacao_id: solSvoDesc.id,
+        status: 'CONCLUIDA',
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        data_hora_chamado: datasAnt.antiga,
+        data_hora_saida: datasAnt.antiga,
+        data_hora_conclusao: datasAnt.fim_antiga,
+        km_inicial: 5400,
+        km_final: 5415,
+      })
+      .returning('id');
+    const [dsSvoDesc] = await schema('deslocamentos_svo')
+      .insert({
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        status: 'CONCLUIDO',
+        data_hora_saida: datasAnt.antiga,
+        data_hora_conclusao: datasAnt.fim_antiga,
+        km_inicial: 5400,
+        km_final: 5415,
+        iniciado_por: motSvo1.usuarioId,
+        finalizado_por: motSvo1.usuarioId,
+      })
+      .returning('id');
+    await schema('deslocamentos_svo_ordens').insert({
+      deslocamento_svo_id: dsSvoDesc.id,
+      ordem_svo_id: ordSvoDesc.id,
+      vinculado_por: gestorSvo.id,
+    });
+    await schema.transaction(async (trx) => {
+      await trx('deslocamentos_svo_roteiros').insert({
+        deslocamento_id: dsSvoDesc.id,
+        versao: 1,
+        origem_endereco: 'Local descartado conforme retenção',
+        destino_final_endereco: 'Local descartado conforme retenção',
+        retornar_origem: false,
+        metodo_calculo_distancia: 'INDISPONIVEL',
+        atualizado_por: gestorSvo.id,
+      });
+      const snapDesc = (versao: number) => ({
+        deslocamentoId: dsSvoDesc.id,
+        origemDados: 'PLANEJAMENTO',
+        versao,
+        estadoLocal: 'DESCARTADO_RETENCAO',
+        metodo: 'INDISPONIVEL',
+        roteiro: {
+          origem: { endereco: 'Local descartado conforme retenção', coordenadas: null },
+          destinoFinal: { endereco: 'Local descartado conforme retenção', coordenadas: null },
+          retornarOrigem: false,
+          etapas: [
+            {
+              ordemId: ordSvoDesc.id,
+              tipo: 'COLETA',
+              sequencia: 1,
+              endereco: 'Local descartado conforme retenção',
+              coordenadas: null,
+              realizadaEm: null,
+              estadoLocal: 'DESCARTADO_RETENCAO',
+            },
+          ],
+        },
+      });
+      await trx('deslocamentos_svo_roteiro_versoes').insert([
+        { deslocamento_id: dsSvoDesc.id, versao: 1, autor_id: gestorSvo.id, justificativa: 'v1 descartada', snapshot: snapDesc(1) },
+        { deslocamento_id: dsSvoDesc.id, versao: 2, autor_id: gestorSvo.id, justificativa: 'v2 descartada', snapshot: snapDesc(2) },
+      ]);
+      await trx('deslocamentos_svo_roteiros').where({ deslocamento_id: dsSvoDesc.id }).update({ versao: 2 });
+      await trx('deslocamentos_svo_roteiro_etapas').insert({
+        deslocamento_id: dsSvoDesc.id,
+        ordem_id: ordSvoDesc.id,
+        tipo: 'COLETA',
+        sequencia: 1,
+        endereco: 'Local descartado conforme retenção',
+        realizada_em: datasAnt.antiga,
+        realizada_por: motSvo1.usuarioId,
+      });
+    });
+    await schema.transaction(async (trx) => {
+      await trx.raw('ALTER TABLE deslocamentos_svo_roteiros DISABLE TRIGGER USER');
+      await trx('deslocamentos_svo_roteiros').where({ deslocamento_id: dsSvoDesc.id }).update({ local_descartado_em: trx.raw('now()') });
+      await trx.raw('ALTER TABLE deslocamentos_svo_roteiros ENABLE TRIGGER USER');
+    });
+
+    const resSvoDesc = await request(app)
+      .get(`/api/viagens/svo/${ordSvoDesc.id}/historico-geografico`)
+      .set('Authorization', gestorSvo.token);
+    expect(resSvoDesc.status, JSON.stringify(resSvoDesc.body)).toBe(200);
+    expect(() => detalheHistoricoSchema.parse(resSvoDesc.body)).not.toThrow();
+    expect(resSvoDesc.body.estadoEvidencias).toBe('SEM_DADOS');
+    expect(resSvoDesc.body.roteiroOriginal.pontos.find((p: { tipo: string }) => p.tipo === 'COLETA')).toMatchObject({
+      coordenadas: null,
+      realizadaEm: null,
+      estadoLocal: 'DESCARTADO_RETENCAO',
+    });
+    expect(resSvoDesc.body.alteracoes[0].pontos.find((p: { tipo: string }) => p.tipo === 'COLETA')).toMatchObject({
+      coordenadas: null,
+      realizadaEm: null,
+      estadoLocal: 'DESCARTADO_RETENCAO',
+    });
+    expect(resSvoDesc.body.execucaoEtapas).toEqual([
+      {
+        tipo: 'COLETA',
+        ordemSvoId: ordSvoDesc.id,
+        estadoOperacional: 'REALIZADA',
+        realizadaEm: datasAnt.antiga.toISOString(),
+        versaoExecucao: null,
+        vinculoExecucao: 'INDETERMINADO',
+        estadoLocal: 'DESCARTADO_RETENCAO',
+      },
+    ]);
   });
 });
