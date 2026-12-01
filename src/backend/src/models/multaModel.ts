@@ -1,11 +1,7 @@
 import type { OrigemEvidenciaDecisao } from '../services/sugestaoMotoristaMulta';
 import type { Knex } from 'knex';
-<<<<<<< HEAD
-import { FUSO_MULTAS, sqlInstanteIso, temOffset } from '../utils/dataMulta';
-=======
-import { FUSO_MULTAS, temOffset } from '../utils/dataMulta';
->>>>>>> origin/develop
 import { db } from '../config/database';
+import { FUSO_MULTAS, sqlInstanteIso, temOffset } from '../utils/dataMulta';
 
 export const LIMITE_MAXIMO_MULTAS = 200;
 
@@ -35,25 +31,18 @@ export interface NovaMulta {
   placa_veiculo?: string | null;
 }
 
-<<<<<<< HEAD
-=======
 export type OrigemPlacaMulta = 'CADASTRO' | 'TROCA_VEICULO' | 'BACKFILL_LEGADO';
 
->>>>>>> origin/develop
 export interface Multa extends Omit<NovaMulta, 'data_infracao'> {
   data_infracao: string | Date;
   id: number;
   status_pagamento: StatusPagamentoMulta;
-<<<<<<< HEAD
   versao_vinculo?: number;
-=======
   placa_veiculo_origem?: OrigemPlacaMulta | null;
->>>>>>> origin/develop
   aviso_duplicidade?: boolean;
   somente_leitura?: boolean;
 }
 
-<<<<<<< HEAD
 // Espelha a constraint chk_multas_vinculos_historico_tipo
 export const TIPOS_DECISAO_VINCULO = ['VINCULO', 'CORRECAO', 'REMOCAO', 'SEM_VINCULO'] as const;
 export type TipoDecisaoVinculo = (typeof TIPOS_DECISAO_VINCULO)[number];
@@ -103,7 +92,8 @@ function dadosParaPersistir(dados: Partial<NovaMulta>, conexao: Knex) {
 }
 
 function expressaoInstante(data: string, conexao: Knex) {
-  return temOffset(data) ? conexao.raw('?::timestamptz', [data])
+  return temOffset(data)
+    ? conexao.raw('?::timestamptz', [data])
     : conexao.raw('?::timestamp AT TIME ZONE ?', [data, FUSO_MULTAS]);
 }
 
@@ -122,21 +112,6 @@ function normalizar({ vencimento_civil, infracao_iso, ...multa }: Multa & {
   return {
     ...multa,
     data_infracao: infracao_iso ?? multa.data_infracao,
-=======
-function dadosParaPersistir(dados: Partial<NovaMulta>, conexao: Knex) {
-  const data = dados.data_infracao;
-  if (!data || temOffset(data)) return dados;
-  return { ...dados, data_infracao: conexao.raw('?::timestamp AT TIME ZONE ?', [data, FUSO_MULTAS]) };
-}
-
-function colunasMulta(conexao: Knex) {
-  return ['*', conexao.raw("to_char(data_vencimento, 'YYYY-MM-DD') AS vencimento_civil")];
-}
-
-function normalizar({ vencimento_civil, ...multa }: Multa & { vencimento_civil?: string | null }): Multa {
-  return {
-    ...multa,
->>>>>>> origin/develop
     data_vencimento: vencimento_civil ?? multa.data_vencimento,
     valor: Number(multa.valor),
   };
@@ -185,14 +160,11 @@ export const multaModel = {
     return Boolean(encontrada);
   },
 
-<<<<<<< HEAD
   async mesmoInstante(id: number, data: string, trx: Knex.Transaction): Promise<boolean> {
     const expressao = expressaoInstante(data, trx);
     return Boolean(await trx('multas').where({ id }).where('data_infracao', expressao).first('id'));
   },
 
-=======
->>>>>>> origin/develop
   async atualizar(
     id: number,
     dados: Partial<NovaMulta> & { versao_vinculo?: number },
@@ -228,8 +200,8 @@ export const multaModel = {
       .limit(normalizarLimite(limite));
 
     return multas.map((multa) => normalizar(multa.somente_leitura ? { ...multa, motorista_id: null } : multa));
-<<<<<<< HEAD
   },
+
   /**
    * Grava o vínculo só se a versão ainda for a que o gestor viu. Sem linha afetada, outra decisão
    * foi gravada antes (corrida) e o chamador deve recusar com 409, sem sobrescrever.
@@ -296,7 +268,5 @@ export const multaModel = {
   async possuiHistoricoVinculo(multaId: number, conexao: Knex = db): Promise<boolean> {
     const linha = await conexao('multas_vinculos_historico').where({ multa_id: multaId }).first('id');
     return Boolean(linha);
-=======
->>>>>>> origin/develop
   },
 };

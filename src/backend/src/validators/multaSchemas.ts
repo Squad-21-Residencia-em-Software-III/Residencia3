@@ -1,8 +1,5 @@
 import { z } from 'zod';
-<<<<<<< HEAD
 import { ORIGENS_EVIDENCIA } from '../services/sugestaoMotoristaMulta';
-=======
->>>>>>> origin/develop
 import { dataCivilInfracao } from '../utils/dataMulta';
 import { STATUS_PAGAMENTO_MULTA } from '../models/multaModel';
 
@@ -118,7 +115,6 @@ const baseMultaSchema = z.object({
     .nullable(),
 });
 
-<<<<<<< HEAD
 /** Justificativa da decisão de vínculo (texto livre, até 500 caracteres, sem dados de terceiros). */
 const motivoVinculoSchema = z
   .string()
@@ -177,9 +173,6 @@ export const criarMultaSchema = baseMultaSchema.extend({ vinculo: evidenciaVincu
       ctx.addIssue({ code: 'custom', path: ['vinculo'], message: 'Sem motorista, a decisão é manual' });
     }
   }
-=======
-export const criarMultaSchema = baseMultaSchema.strict().superRefine((dados, ctx) => {
->>>>>>> origin/develop
   if (dados.data_vencimento && dados.data_vencimento < dataCivilInfracao(dados.data_infracao)) {
     ctx.addIssue({
       code: 'custom',

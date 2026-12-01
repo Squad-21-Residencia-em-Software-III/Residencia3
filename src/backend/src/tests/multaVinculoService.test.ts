@@ -13,7 +13,7 @@ vi.mock('../config/database', () => {
         first: async () => {
           if (nome === 'usuarios') return { ativo: true, perfil: estado.perfilAutor ?? (id === 98 ? PERFIS.ADMINISTRADOR : PERFIS.GESTOR_FROTA) };
           if (nome === 'motoristas') return estado.tipoMotorista ? { id, tipo_motorista: estado.tipoMotorista } : undefined;
-          return estado.tipoFrota ? { id, tipo_frota: estado.tipoFrota } : undefined;
+          return estado.tipoFrota ? { id, tipo_frota: estado.tipoFrota, placa: 'ABC1D23' } : undefined;
         },
       }),
     }),

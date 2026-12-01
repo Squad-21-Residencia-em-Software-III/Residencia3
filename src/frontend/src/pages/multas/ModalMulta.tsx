@@ -1,5 +1,4 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
-import { dataHoraLocalMulta } from '../../utils/dataMulta';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
 import { LABELS_STATUS_MULTA, STATUS_MULTA } from '../../types/multa';
@@ -55,7 +54,6 @@ export function ModalMulta({
   const [veiculoId, setVeiculoId] = useState(
     multa ? String(multa.veiculo_id) : veiculoIdInicial ?? '',
   );
-<<<<<<< HEAD
   // Vínculo hoje gravado e a versão vista nesta tela (controle de decisão concorrente).
   const [vinculoAtual, setVinculoAtual] = useState<{ motoristaId: number | null; versao?: number }>({
     motoristaId: multa?.motorista_id ?? null,
@@ -72,11 +70,6 @@ export function ModalMulta({
   const [dataInfracao, setDataInfracao] = useState(dataOriginal ?? agora);
   const operacaoEmAndamento = useRef(false);
   const [recarregarObrigatorio, setRecarregarObrigatorio] = useState(false);
-=======
-  const [motoristaId, setMotoristaId] = useState(multa?.motorista_id ? String(multa.motorista_id) : '');
-  const dataInfracaoOriginal = multa && dataHoraLocalMulta(multa.data_infracao);
-  const [dataInfracao, setDataInfracao] = useState(dataInfracaoOriginal ?? agora);
->>>>>>> origin/develop
   const [dataVencimento, setDataVencimento] = useState(multa?.data_vencimento ?? '');
   const [idInfracao, setIdInfracao] = useState(multa?.id_infracao ?? '');
   const [orgao, setOrgao] = useState(multa?.orgao_autuador ?? '');
@@ -123,14 +116,15 @@ export function ModalMulta({
     setVeiculoId,
   );
 
-<<<<<<< HEAD
   const contextoEditado = Boolean(multa && (String(multa.veiculo_id) !== veiculoId || dataOriginal !== dataInfracao));
   const instanteConsulta = multa && !contextoEditado ? multa.data_infracao : dataInfracao;
   const buscaDisponivel = !contextoEditado && Boolean(veiculoId) && selecaoValida && Boolean(dataInfracao);
   const chaveContexto = JSON.stringify([multa?.id, veiculoId, instanteConsulta, vinculoAtual.versao]);
   const [chaveSugestao, setChaveSugestao] = useState('');
   const sugestaoAtual = chaveSugestao === chaveContexto ? sugestao : null;
-  const frota = veiculosPermitidos.find((v) => String(v.id) === veiculoId)?.tipo_frota;
+  const veiculoSelecionado = veiculosPermitidos.find((v) => String(v.id) === veiculoId);
+  const frota = veiculoSelecionado?.tipo_frota;
+  const trocouVeiculo = Boolean(multa && veiculoId && Number(veiculoId) !== multa.veiculo_id);
   const motoristasPermitidos = frota ? motoristas.filter((m) => m.tipo_motorista === (frota === 'SVO' ? 'SVO' : 'FROTA')) : [];
 
   const alterarContexto = (atualizar: (valor: string) => void, valor: string) => {
@@ -231,15 +225,6 @@ export function ModalMulta({
       setDecidindo(false);
     }
   };
-=======
-  const veiculoSelecionado = veiculosPermitidos.find((v) => String(v.id) === veiculoId);
-  const frota = veiculoSelecionado?.tipo_frota;
-  const trocouVeiculo = Boolean(multa && veiculoId && Number(veiculoId) !== multa.veiculo_id);
-  const motoristasPermitidos = frota
-    ? motoristas.filter((m) => m.tipo_motorista === (frota === 'ADMINISTRATIVA' ? 'FROTA' : 'SVO'))
-    : [];
-  const vinculoIncompativel = Boolean(motoristaId && !motoristasPermitidos.some((m) => String(m.id) === motoristaId));
->>>>>>> origin/develop
 
   const handleSubmit = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -251,7 +236,6 @@ export function ModalMulta({
 
     if (!vId) return setErro('Selecione o veículo.');
     if (!selecaoValida) return setErro(MENSAGEM_VEICULO_NAO_PERMITIDO);
-    if (vinculoIncompativel) return setErro('Selecione um motorista da frota do veículo ou remova o vínculo explicitamente.');
     if (!dataInfracao) return setErro('Informe a data e hora da infração.');
     if (dataInfracao > dataHoraLocalMulta(new Date())) return setErro('A data da infração não pode ser futura.');
     if (!Number.isFinite(v) || v <= 0) return setErro('Informe um valor maior que zero.');
@@ -278,7 +262,6 @@ export function ModalMulta({
     try {
       await onSalvar({
         veiculo_id: vId,
-<<<<<<< HEAD
         ...(!multa ? { motorista_id: decisaoCriacao?.motorista_id ?? null } : {}),
         ...(decisaoCriacao
           ? {
@@ -292,12 +275,6 @@ export function ModalMulta({
         id_infracao: idInfracao,
         orgao_autuador: orgao,
         data_infracao: multa && dataInfracao === dataOriginal ? multa.data_infracao : dataInfracao,
-=======
-        motorista_id: motoristaId ? Number(motoristaId) : null,
-        id_infracao: idInfracao,
-        orgao_autuador: orgao,
-        data_infracao: multa && dataInfracao === dataInfracaoOriginal ? multa.data_infracao : dataInfracao,
->>>>>>> origin/develop
         data_vencimento: dataVencimento || null,
         status_pagamento: status,
         valor: v,
@@ -329,26 +306,11 @@ export function ModalMulta({
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-<<<<<<< HEAD
-          <Select
-            label="Veículo *"
-            value={veiculoId}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => alterarContexto(setVeiculoId, e.target.value)}
-          >
-            <option value="">Selecione o veículo</option>
-            {veiculosPermitidos.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.placa} — {v.modelo}
-              </option>
-            ))}
-          </Select>
-
-=======
           <div>
             <Select
               label="Veículo *"
               value={veiculoId}
-              onChange={(e: ChangeEvent<HTMLSelectElement>) => setVeiculoId(e.target.value)}
+              onChange={(e: ChangeEvent<HTMLSelectElement>) => alterarContexto(setVeiculoId, e.target.value)}
             >
               <option value="">Selecione o veículo</option>
               {veiculosPermitidos.map((v) => (
@@ -380,25 +342,6 @@ export function ModalMulta({
             )}
           </div>
 
-          <Select
-            label="Motorista responsável"
-            value={motoristaId}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => setMotoristaId(e.target.value)}
-          >
-            <option value="">Sem condutor identificado (ainda)</option>
-            {vinculoIncompativel && (
-              <option value={motoristaId} disabled>Vínculo atual indisponível para este veículo</option>
-            )}
-            {motoristasPermitidos.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nome}
-              </option>
-            ))}
-          </Select>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
->>>>>>> origin/develop
           <Input
             label="Data e hora da infração *"
             type="datetime-local"

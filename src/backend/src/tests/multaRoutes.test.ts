@@ -109,7 +109,6 @@ describe('Rotas de Multas (/api/multas)', () => {
       expect(resposta.status).toBe(201);
       expect(resposta.headers.location).toBe('/api/multas/10');
       expect(resposta.body.id).toBe(10);
-<<<<<<< HEAD
       expect(multaService.criar).toHaveBeenCalledWith(multaValida, 1, PERFIS.GESTOR_FROTA);
     });
 
@@ -146,9 +145,6 @@ describe('Rotas de Multas (/api/multas)', () => {
 
       expect(resposta.status).toBe(400);
       expect(resposta.body.detalhes[0].campo).toBe('vinculo.evidencia_id');
-=======
-      expect(multaService.criar).toHaveBeenCalledWith(multaValida, 1, 'GESTOR_FROTA');
->>>>>>> origin/develop
     });
 
     it('deve rejeitar multa com valor negativo', async () => {
@@ -183,12 +179,7 @@ describe('Rotas de Multas (/api/multas)', () => {
       expect(multaService.atualizar).toHaveBeenCalledWith(
         10,
         { status_pagamento: 'PAGO', motorista_id: 3 },
-<<<<<<< HEAD
         1, PERFIS.GESTOR_FROTA
-=======
-        1,
-        'GESTOR_FROTA'
->>>>>>> origin/develop
       );
     });
 
@@ -214,7 +205,6 @@ describe('Rotas de Multas (/api/multas)', () => {
         .set('Authorization', token);
 
       expect(resposta.status).toBe(204);
-<<<<<<< HEAD
       expect(multaService.excluir).toHaveBeenCalledWith(10, 1, PERFIS.GESTOR_FROTA);
     });
   });
@@ -445,9 +435,6 @@ describe('Rotas de Multas (/api/multas)', () => {
 
       expect(resposta.status).toBe(403);
       expect(multaService.listarHistoricoVinculo).not.toHaveBeenCalled();
-=======
-      expect(multaService.excluir).toHaveBeenCalledWith(10, 1, 'GESTOR_FROTA');
->>>>>>> origin/develop
     });
   });
 });
