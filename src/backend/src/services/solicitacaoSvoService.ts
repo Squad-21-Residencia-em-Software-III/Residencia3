@@ -31,9 +31,15 @@ async function indicadoresExternos(ids: number[]) {
 }
 
 // Solicitação com a ordem de coleta ativa, quando houver (BL27)
-export type SolicitacaoSvoDetalhada = SolicitacaoSvo & { ordem: OrdemSvo | null; analise_iniciada_em: string | null;
-  versao_dados?: number; cancelamento_status?: string | null; cancelamento_pendente?: boolean;
-  correcao_externa_registrada?: boolean; pedido_cancelamento?: Record<string, unknown>;
+export type SolicitacaoSvoDetalhada = SolicitacaoSvo & {
+  ordem: OrdemSvo | null;
+  analise_iniciada_em: string | null;
+  possivel_duplicidade?: boolean;
+  versao_dados?: number;
+  cancelamento_status?: string | null;
+  cancelamento_pendente?: boolean;
+  correcao_externa_registrada?: boolean;
+  pedido_cancelamento?: Record<string, unknown>;
 };
 
 interface ConfirmacaoSvo {
@@ -123,17 +129,26 @@ export const solicitacaoSvoService = {
     if (!solicitacao) {
       throw new AppError('Solicitação SVO não encontrada', 404);
     }
-    const [ordem, analiseIniciadaEm] = await Promise.all([
+    const [ordem, analiseIniciadaEm, possivelDuplicidade] = await Promise.all([
       solicitacaoSvoModel.buscarOrdemAtiva(id),
       solicitacao.canal_origem === 'EXTERNA'
         ? acompanhamentoExternoSvoModel.buscarInicioAnalise(id)
         : Promise.resolve(null),
+      solicitacao.canal_origem === 'EXTERNA'
+        ? solicitacaoSvoModel.temPossivelDuplicidadeExterna(id)
+        : Promise.resolve(undefined),
     ]);
     const indicadores = solicitacao.canal_origem === 'EXTERNA' ? (await indicadoresExternos([id])).get(id) : undefined;
     const pedido = indicadores?.cancelamento_status ? await db('solicitacoes_svo_dados_externos').where({ solicitacao_id: id })
       .first('cancelamento_status', 'cancelamento_motivo', 'cancelamento_solicitado_em', 'cancelamento_decidido_em', 'cancelamento_decidido_por', 'cancelamento_justificativa_decisao', 'cancelamento_mensagem_publica') : undefined;
-    return { ...solicitacao, ordem: ordem ?? null, analise_iniciada_em: analiseIniciadaEm,
-      ...indicadores, ...(pedido ? { pedido_cancelamento: pedido } : {}) };
+    return {
+      ...solicitacao,
+      ordem: ordem ?? null,
+      analise_iniciada_em: analiseIniciadaEm,
+      ...(possivelDuplicidade === undefined ? {} : { possivel_duplicidade: possivelDuplicidade }),
+      ...indicadores,
+      ...(pedido ? { pedido_cancelamento: pedido } : {}),
+    };
   },
 
   // Marca início verificável da análise na triagem para solicitações externas (RECEBIDA -> EM_ANALISE)

@@ -17,6 +17,7 @@ const RETENCAO_295 = '20261129060000_scrum_295_retencao_fase3.js';
 const COORDENADAS_274 = '20261129010000_scrum_274_coordenadas_enderecos.js';
 const DESCARTE_RECUPERACAO = '20261128110000_descartar_envelopes_portal_svo.js';
 const ACOMPANHAMENTO_266 = '20261128100000_scrum_266_acompanhamento_e_recuperacao_svo.js';
+const LIMITES_271 = '20261127150000_scrum_271_limites_portal_svo.js';
 const SVO = 'solicitacoes_svo';
 const BASE = ['usuarios', SVO, 'ordens_svo', 'veiculos', 'motoristas', 'equipes_svo', 'notificacoes'];
 const externalRoot = {
@@ -306,6 +307,7 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await db.migrate.down({ name: COORDENADAS_274 });
       await db.migrate.down({ name: DESCARTE_RECUPERACAO });
       await db.migrate.down({ name: ACOMPANHAMENTO_266 });
+      await db.migrate.down({ name: LIMITES_271 });
       await db.migrate.down({ name: CORRECAO });
       await db.migrate.down({ name: ORIGINAL });
       assert.deepEqual(await snapshot(db, false), antes);
