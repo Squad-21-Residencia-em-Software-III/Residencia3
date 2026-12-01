@@ -59,6 +59,17 @@ export interface DisponibilidadeSolicitacao {
   periodo?: { inicio: string; fim: string };
   veiculos_disponiveis: VeiculoDisponivel[];
   motoristas_disponiveis: { id: number }[];
+  /** Último dia civil (Brasília) do período, usado na validade da CNH (SCRUM-309). */
+  ultimo_dia?: string;
+  /** Livres no período, mas fora pela CNH; o motivo vem pronto do backend. */
+  motoristas_impedidos?: MotoristaImpedido[];
+}
+
+export interface MotoristaImpedido {
+  id: number;
+  nome: string | null;
+  motivo: 'CNH_VENCIDA_NO_PERIODO';
+  mensagem: string;
 }
 
 /** Veículo livre no período, como devolvido pela API de disponibilidade. */

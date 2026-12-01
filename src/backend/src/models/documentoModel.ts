@@ -1,8 +1,10 @@
 import { sqlFinalCnh, VALIDADE_CNH_MAXIMA, VALIDADE_CNH_MINIMA } from '../constants/cnh';
+import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
 import { db } from '../config/database';
 
 export const LIMITE_MAXIMO_DOCUMENTOS = 200;
-export const DIAS_ALERTA_VENCIMENTO = 30;
+// RN15: mesma janela do aviso de CNH a vencer (SCRUM-309); novos intervalos dependem de aprovação.
+export const DIAS_ALERTA_VENCIMENTO = DIAS_AVISO_CNH;
 
 function normalizarLimite(limite?: number): number {
   if (!limite || !Number.isInteger(limite) || limite <= 0) {
@@ -25,7 +27,9 @@ export interface DocumentoComVencimento {
 }
 
 export const documentoModel = {
+  /** `hoje`: dia civil em Brasília (AAAA-MM-DD). CURRENT_DATE dependia do fuso da sessão do banco. */
   async listarVencimentos(
+    hoje: string,
     limite = LIMITE_MAXIMO_DOCUMENTOS
   ): Promise<DocumentoComVencimento[]> {
     // A data é formatada no SQL porque o pg converte DATE em Date com fuso,
@@ -42,7 +46,7 @@ export const documentoModel = {
         documentos.referencia_id,
         documentos.identificacao,
         to_char(documentos.data_vencimento, 'YYYY-MM-DD') AS data_vencimento,
-        (documentos.data_vencimento - CURRENT_DATE)::int AS dias_para_vencimento
+        (documentos.data_vencimento - CAST(? AS date))::int AS dias_para_vencimento
       FROM (
         SELECT
           dv.id AS documento_id,
@@ -68,14 +72,14 @@ export const documentoModel = {
       ) AS documentos
       ORDER BY
         CASE
-          WHEN documentos.data_vencimento <= CURRENT_DATE + ?::int THEN 0
+          WHEN documentos.data_vencimento <= CAST(? AS date) + ?::int THEN 0
           WHEN documentos.data_vencimento IS NULL THEN 1
           ELSE 2
         END,
         documentos.data_vencimento ASC, id ASC
       LIMIT ?
     `,
-      [VALIDADE_CNH_MINIMA, VALIDADE_CNH_MAXIMA, DIAS_ALERTA_VENCIMENTO, normalizarLimite(limite)]
+      [hoje, VALIDADE_CNH_MINIMA, VALIDADE_CNH_MAXIMA, hoje, DIAS_ALERTA_VENCIMENTO, normalizarLimite(limite)]
     );
 
     return resultado.rows;

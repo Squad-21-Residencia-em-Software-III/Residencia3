@@ -19,10 +19,14 @@ import type { Motorista, StatusMotorista, TipoMotorista } from '../types/motoris
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { ApiError, mensagemDeErro } from '../services/api/http';
 import { motoristasApi } from '../services/api/motoristasApi';
-import { cnhVencida, dataCivilValida, erroValidadeCnh, mascararCnh } from '../utils/cnh';
+import { IndicadorCnh } from '../components/IndicadorCnh';
+import { dataCivilValida, mascararCnh } from '../utils/cnh';
+import { AVISO_FONTE_CNH } from '../utils/situacaoCnh';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
 import { ModalMotorista } from './motoristas/ModalMotorista';
+import { ModalConferenciasCnh } from './motoristas/ModalConferenciasCnh';
+import { IndicadorConferenciaCnh } from '../components/IndicadorConferenciaCnh';
 
 type FiltroTipo = 'TODOS' | TipoMotorista;
 type FiltroStatus = 'TODOS' | StatusMotorista;
@@ -90,6 +94,11 @@ function ListagemMotoristas() {
   const { pode, podeGerenciarMotorista } = usePermissao();
   // SCRUM-308: a escrita depende da flag e da competência; o servidor repete as duas checagens.
   const escritaAtiva = RECURSOS_BACKEND.escritaMotoristas && listaAutorizada && pode('motoristas.gerenciar');
+  // SCRUM-310: conferência da CNH com a mesma competência; o servidor repete as checagens.
+  const conferenciaAtiva = RECURSOS_BACKEND.conferenciaCnh && listaAutorizada && pode('motoristas.gerenciar');
+  const [conferindo, setConferindo] = useState<number | null>(null);
+  const comAcoes = escritaAtiva || conferenciaAtiva;
+  const colunas = 6 + (conferenciaAtiva ? 1 : 0) + (comAcoes ? 1 : 0);
 
   const carregar = useCallback(async () => {
     consulta.current?.abort();
@@ -108,6 +117,7 @@ function ListagemMotoristas() {
         setMotoristas([]);
         setListaAutorizada(false);
         setModal(null);
+        setConferindo(null);
       }
       setErroCarga(mensagemDeErro(erro));
     } finally {
@@ -131,7 +141,11 @@ function ListagemMotoristas() {
       disponiveis: motoristas.filter((m) => m.status === 'DISPONIVEL').length,
       designados: motoristas.filter((m) => m.status === 'DESIGNADO').length,
       emViagem: motoristas.filter((m) => m.status === 'EM_VIAGEM').length,
-      vencidas: motoristas.filter((m) => cnhVencida(m.validade_cnh)).length,
+      // SCRUM-309: a situação vem do backend (dia civil em Brasília), não do relógio do navegador
+      vencidas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'VENCIDA').length,
+      impedidos: motoristas.filter((m) => m.situacao_cnh?.impedido_por_validade ?? m.situacao_cnh?.situacao === 'VENCIDA').length,
+      aVencer: motoristas.filter((m) => m.situacao_cnh?.situacao === 'A_VENCER').length,
+      incompletas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'INCOMPLETA').length,
     }),
     [motoristas],
   );
@@ -199,9 +213,10 @@ function ListagemMotoristas() {
           className="px-5 py-4"
         />
         <MetricCard
-          label="CNH Vencida"
-          value={totais.vencidas}
+          label="Impedidos pela CNH"
+          value={totais.impedidos}
           tone="danger"
+          subtitle={`${totais.vencidas} CNH vencida(s) · ${totais.aVencer} a vencer · ${totais.incompletas} com cadastro incompleto`}
           className="col-span-2 px-5 py-4 lg:col-span-1"
         />
       </div>
@@ -276,6 +291,7 @@ function ListagemMotoristas() {
           )}
         </TableFilterCollapse>
 
+        <p className="m-0 px-4 pb-2 text-xs text-text-muted sm:px-5">{AVISO_FONTE_CNH}</p>
         <Table>
           <thead>
             <tr>
@@ -283,15 +299,16 @@ function ListagemMotoristas() {
               <th>Número da CNH</th>
               <th>Categoria</th>
               <th>Validade da CNH</th>
+              {conferenciaAtiva && <th>Conferência</th>}
               <th>Tipo</th>
               <th>Status</th>
-              {escritaAtiva && <th>Ações</th>}
+              {comAcoes && <th>Ações</th>}
             </tr>
           </thead>
           <tbody>
             {filtrados.length === 0 ? (
               <tr>
-                <td colSpan={escritaAtiva ? 7 : 6} className="p-8 text-center text-slate-500">
+                <td colSpan={colunas} className="p-8 text-center text-slate-500">
                   {carregando ? 'Carregando motoristas...' : erroCarga ? 'Listagem indisponível.' : 'Nenhum motorista encontrado para este filtro.'}
                 </td>
               </tr>
@@ -313,29 +330,50 @@ function ListagemMotoristas() {
                     <td>
                       <span className="flex items-center gap-2">
                         {formatarData(m.validade_cnh)}
-                        {erroValidadeCnh(m.validade_cnh)
-                          ? <Badge tone="warning">Revisar validade</Badge>
-                          : cnhVencida(m.validade_cnh) && <Badge tone="danger">Vencida</Badge>}
+                        {/* SCRUM-309: validade fora dos limites aparece como "Cadastro incompleto" (revise validade) */}
+                        <IndicadorCnh indicacao={m.situacao_cnh} />
                       </span>
                     </td>
+                    {conferenciaAtiva && (
+                      <td>
+                        {/* SCRUM-310: o servidor só envia o resumo das linhas que o usuário pode consultar */}
+                        {podeGerenciarMotorista(m.tipo_motorista) ? (
+                          <IndicadorConferenciaCnh resumo={m.conferencia_cnh} />
+                        ) : (
+                          <span className="text-text-muted" title="Fora da sua operação">—</span>
+                        )}
+                      </td>
+                    )}
                     <td>
                       <Badge tone={m.tipo_motorista === 'SVO' ? 'purple' : 'neutral'}>{m.tipo_motorista}</Badge>
                     </td>
                     <td>
                       <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
                     </td>
-                    {escritaAtiva && (
+                    {comAcoes && (
                       <td>
-                        {m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            aria-label={`Editar CNH de ${m.nome}`}
-                            onClick={() => setModal({ modo: 'editar', motoristaId: m.id })}
-                          >
-                            Editar
-                          </Button>
-                        )}
+                        <span className="flex flex-wrap gap-1">
+                          {escritaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Editar CNH de ${m.nome}`}
+                              onClick={() => setModal({ modo: 'editar', motoristaId: m.id })}
+                            >
+                              Editar
+                            </Button>
+                          )}
+                          {conferenciaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && m.conferencia_cnh && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Conferências da CNH de ${m.nome}`}
+                              onClick={() => setConferindo(m.id)}
+                            >
+                              Conferências
+                            </Button>
+                          )}
+                        </span>
                       </td>
                     )}
                   </tr>
@@ -353,6 +391,16 @@ function ListagemMotoristas() {
           {...modal}
           onClose={() => setModal(null)}
           onSalvo={aoSalvar}
+        />
+      )}
+
+      {conferenciaAtiva && conferindo !== null && (
+        <ModalConferenciasCnh
+          motoristaId={conferindo}
+          podeRegistrar
+          leituraCadastral={RECURSOS_BACKEND.escritaMotoristas}
+          onClose={() => setConferindo(null)}
+          onRegistrada={() => void carregar()}
         />
       )}
     </div>

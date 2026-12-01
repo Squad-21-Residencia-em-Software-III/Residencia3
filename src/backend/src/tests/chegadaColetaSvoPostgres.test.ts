@@ -215,7 +215,7 @@ describe.skipIf(!habilitado)('Chegada SVO com PostgreSQL descartável e autentic
       const [o] = await trx('ordens_svo').insert({ solicitacao_id: s.id, status: 'EM_DESLOCAMENTO',
         veiculo_id: v.id, motorista_id: m.id, capacidade_utilizada: 1, km_inicial: 1000 }).returning('*');
       for (const nome of nomes.filter((n) => n >= primeira)) await require(path.join(pasta, nome)).up(trx);
-      expect(await trx('ordens_svo').where({ id: o.id }).first()).toEqual(o);
+      expect(await trx('ordens_svo').where({ id: o.id }).first()).toEqual({ ...o, gps_marco_disponivel_em: null });
       await trx('ordens_svo').where({ id: o.id }).update({ status: 'NO_LOCAL' });
       const indices = await trx('pg_indexes').where({ schemaname: schema }).whereIn('indexname',
         ['uq_ordens_svo_solicitacao_ativa', 'idx_ordens_svo_veiculo_status_ativo', 'idx_ordens_svo_periodo_previsto']);

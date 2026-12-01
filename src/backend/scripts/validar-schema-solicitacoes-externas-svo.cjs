@@ -8,7 +8,12 @@ const { DADOS, CREDENCIAIS } = require('../database/privilegiosSolicitacoesExter
 
 const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
-// A 266 cria tabela com FK para a credencial e a 274 adiciona colunas em solicitacoes_svo: revertem antes da 263
+// A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
+const ALTERACOES_268 = '20261130160000_scrum_268_alteracoes_externas_svo.js';
+const SANEAMENTO_295 = '20261129100000_scrum_295_saneamento_diario.js';
+const CONFERENCIAS_310 = '20261130120000_scrum_310_conferencias_cnh.js';
+const COMPLEMENTO_295 = '20261129090000_scrum_295_complemento_retencao.js';
+const RETENCAO_295 = '20261129060000_scrum_295_retencao_fase3.js';
 const COORDENADAS_274 = '20261129010000_scrum_274_coordenadas_enderecos.js';
 const DESCARTE_RECUPERACAO = '20261128110000_descartar_envelopes_portal_svo.js';
 const ACOMPANHAMENTO_266 = '20261128100000_scrum_266_acompanhamento_e_recuperacao_svo.js';
@@ -100,6 +105,14 @@ async function snapshot(db, migrado) {
   const dados = {};
   for (const tabela of BASE) {
     dados[tabela] = await db(tabela).orderBy('id');
+    if (tabela === 'ordens_svo') {
+      for (const linha of dados[tabela]) {
+        if ('gps_marco_disponivel_em' in linha) {
+          assert.equal(linha.gps_marco_disponivel_em, null);
+          delete linha.gps_marco_disponivel_em;
+        }
+      }
+    }
     if (migrado && tabela === SVO) {
       for (const linha of dados[tabela]) {
         assert.equal(linha.canal_origem, 'INTERNA');
@@ -111,6 +124,20 @@ async function snapshot(db, migrado) {
             assert.equal(linha[col], null);
             delete linha[col];
           }
+        }
+      }
+    }
+    // SCRUM-310: a coluna posterior nasce com o default em todas as linhas legadas.
+    if (migrado && tabela === 'motoristas') {
+      for (const linha of dados[tabela]) {
+        if ('revisao_cnh' in linha) {
+          assert.equal(linha.revisao_cnh, 1);
+          delete linha.revisao_cnh;
+        }
+        // Sem data inventada para o passado: a revisão 1 dos registros legados fica sem início conhecido.
+        if ('cnh_revisada_em' in linha) {
+          assert.equal(linha.cnh_revisada_em, null);
+          delete linha.cnh_revisada_em;
         }
       }
     }
@@ -271,6 +298,11 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: ALTERACOES_268 });
+      await db.migrate.down({ name: CONFERENCIAS_310 });
+      await db.migrate.down({ name: SANEAMENTO_295 });
+      await db.migrate.down({ name: COMPLEMENTO_295 });
+      await db.migrate.down({ name: RETENCAO_295 });
       await db.migrate.down({ name: COORDENADAS_274 });
       await db.migrate.down({ name: DESCARTE_RECUPERACAO });
       await db.migrate.down({ name: ACOMPANHAMENTO_266 });
@@ -287,6 +319,26 @@ async function validarSchemaSolicitacoesExternasSvo() {
       const app = knex(criarConfigKnex({ ...contexto, DB_ROLE: 'app' }));
       try {
         await validarOperacao(db, app);
+        // O cenário de rollback limpo acima já reverteu e reaplicou a SCRUM-268.
+        // Agora comprova que a nova migration recusa rollback com histórico persistido.
+        const { id } = await app(SVO).where({ protocolo: 'SVO-TESTE-VALIDO-01' }).first('id');
+        const historico = 'solicitacoes_svo_alteracoes_externas';
+        await app(historico).insert({ solicitacao_id: id, chave_digest: 'c'.repeat(64), payload_digest: 'd'.repeat(64), tipo: 'CORRECAO', versao_anterior: 1, versao_resultante: 2, versao_politica: 1, campos_alterados: ['telefone_solicitante'] });
+        await assert.rejects(() => db.migrate.down({ name: ALTERACOES_268 }), /SCRUM-268: rollback bloqueado/);
+        assert.equal((await app(historico).where({ solicitacao_id: id }).count('* as n').first()).n, '1');
+        assert.ok(await db('knex_migrations').where({ name: ALTERACOES_268 }).first());
+        console.log('SCRUM-268: rollback com histórico protegido bloqueado; registro e migration preservados.');
+
+        // SCRUM-310: o rollback limpo acima (sem conferências) reverteu e reaplicou a migration.
+        // Com uma conferência gravada pela role da aplicação, o down recusa e preserva tabela, coluna e trilha.
+        const motoristaId = antes.motoristas[0].id;
+        await app('conferencias_cnh').insert({ motorista_id: motoristaId, revisao_cnh: 1, modo: 'MANUAL', fonte: 'DOCUMENTO_FISICO_APRESENTADO',
+          resultado: 'CONFERE', data_conferencia: '2026-11-30', autor_id: reg, chave_idempotencia: '0b9f5a3e-6c1d-4e2f-8a7b-9c0d1e2f3a4b' });
+        await assert.rejects(() => db.migrate.down({ name: CONFERENCIAS_310 }), /SCRUM-310: rollback bloqueado/);
+        assert.equal((await db('conferencias_cnh').where({ motorista_id: motoristaId }).count('* as n').first()).n, '1');
+        assert.ok(await db('knex_migrations').where({ name: CONFERENCIAS_310 }).first());
+        assert.ok(await db.schema.hasColumn('motoristas', 'revisao_cnh'));
+        console.log('SCRUM-310: rollback com conferências bloqueado; histórico, coluna e migration preservados.');
       } finally {
         await app.destroy();
       }

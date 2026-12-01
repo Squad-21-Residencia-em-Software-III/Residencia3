@@ -1,6 +1,26 @@
+const { ATUALIZACAO_DADOS, DEFINER } = require('./privilegiosRetencaoFase3.cjs');
+
 const DADOS = 'solicitacoes_svo_dados_externos';
 const CREDENCIAIS = 'solicitacoes_svo_credenciais_externas';
 const RECUPERACOES = 'solicitacoes_svo_recuperacoes_tentativa';
+
+const ALTERACOES = 'solicitacoes_svo_alteracoes_externas';
+
+const PERMISSOES_ALTERACOES = {
+  [ALTERACOES]: {
+    insert: [
+      'solicitacao_id',
+      'chave_digest',
+      'payload_digest',
+      'tipo',
+      'versao_anterior',
+      'versao_resultante',
+      'versao_politica',
+      'campos_alterados',
+    ],
+    update: [],
+  },
+};
 
 const CONTATO_LOCAL = [
   'telefone_solicitante', 'email_solicitante', 'numero_imovel', 'sem_numero_imovel',
@@ -51,14 +71,21 @@ async function validarRoleAplicacao(knex, appUser, schema) {
   }
 }
 
-async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, corrigida = true, esquemaAtual) {
+async function aplicarPrivilegiosSolicitacoesExternasSvo(
+  knex,
+  schema,
+  appUser,
+  corrigida = true,
+  esquemaAtual,
+  tabelas = PERMISSOES,
+) {
   const catalogo = knex.schema.withSchema(schema);
   const acompanhamento = esquemaAtual ?? await catalogo.hasColumn(DADOS, 'analise_iniciada_em');
   if (appUser) await validarRoleAplicacao(knex, appUser, schema);
   const { rows: [server] } = await knex.raw("SELECT current_setting('server_version_num')::int AS versao");
   const manutencao = server.versao >= 170000 ? ', MAINTAIN' : '';
 
-  for (const [tabela, operacoes] of Object.entries(PERMISSOES)) {
+  for (const [tabela, operacoes] of Object.entries(tabelas)) {
     if (!acompanhamento && tabela === RECUPERACOES) continue;
     const { rows: colunas } = await knex.raw(`
       SELECT a.attname AS nome, c.oid AS tabela_oid, a.attnum AS numero
@@ -102,17 +129,33 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, 
     // Verifica acesso efetivo, inclusive concessões anteriores, default ACL e PUBLIC.
     const tabelaOid = colunas[0].tabela_oid;
     const { rows: [acl] } = await knex.raw(`
+      WITH retencao AS (
+        SELECT proowner FROM pg_proc
+        WHERE oid = to_regprocedure('retencao_fase3.aplicar(text, integer, text, integer)')
+          AND ?::boolean
+          AND proowner = (SELECT oid FROM pg_roles WHERE rolname = ?)
+      )
       SELECT EXISTS (
         SELECT FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a
          WHERE c.oid = ?::oid AND a.grantee <> c.relowner
            AND a.grantee IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname = ?)
+           AND NOT EXISTS (SELECT FROM retencao WHERE proowner = a.grantee
+             AND a.privilege_type = ? AND NOT a.is_grantable)
         UNION ALL
         SELECT FROM pg_class c JOIN pg_attribute col ON col.attrelid = c.oid
           CROSS JOIN LATERAL aclexplode(col.attacl) a
          WHERE c.oid = ?::oid AND col.attnum > 0 AND NOT col.attisdropped AND a.grantee <> c.relowner
            AND a.grantee IS DISTINCT FROM (SELECT oid FROM pg_roles WHERE rolname = ?)
+           AND NOT EXISTS (SELECT FROM retencao WHERE proowner = a.grantee
+             AND a.privilege_type = ? AND col.attname = ANY(?::text[]) AND NOT a.is_grantable)
       ) AS role_inesperada
-    `, [tabelaOid, appUser || null, tabelaOid, appUser || null]);
+    `, [
+      tabela !== ALTERACOES,
+      DEFINER,
+      tabelaOid, appUser || null, tabela === DADOS ? 'SELECT' : 'DELETE',
+      tabelaOid, appUser || null, tabela === DADOS ? 'UPDATE' : 'SELECT',
+      tabela === DADOS ? ATUALIZACAO_DADOS : ['solicitacao_id'],
+    ]);
     if (acl.role_inesperada) {
       throw new Error(`solicitacoes externas svo: existe uma concessão direta não prevista em ${tabela}; revise a ACL com o DBA.`);
     }
@@ -144,4 +187,26 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, 
   }
 }
 
-module.exports = { aplicarPrivilegiosSolicitacoesExternasSvo, DADOS, CREDENCIAIS, RECUPERACOES };
+async function aplicarPrivilegiosAlteracoesExternasSvo(
+  knex,
+  schema,
+  appUser,
+) {
+  await aplicarPrivilegiosSolicitacoesExternasSvo(
+    knex,
+    schema,
+    appUser,
+    true,
+    true,
+    PERMISSOES_ALTERACOES,
+  );
+}
+
+module.exports = {
+  aplicarPrivilegiosSolicitacoesExternasSvo,
+  aplicarPrivilegiosAlteracoesExternasSvo,
+  DADOS,
+  CREDENCIAIS,
+  RECUPERACOES,
+  ALTERACOES,
+};

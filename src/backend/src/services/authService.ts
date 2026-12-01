@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { randomUUID } from 'node:crypto';
+import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import type { Perfil } from '../constants/perfis';
@@ -47,6 +48,7 @@ export interface SessaoEmitida {
 
 const CREDENCIAIS_INVALIDAS = 'E-mail ou senha inválidos';
 const TOKEN_INVALIDO = 'Token inválido ou expirado';
+export const CODIGO_USUARIO_INATIVO = 'USUARIO_INATIVO';
 
 // Tentativas recusadas também são eventos de segurança (RN18). O e-mail digitado não é
 // gravado: pode conter erro de digitação com dados sensíveis (ex.: a própria senha).
@@ -139,13 +141,14 @@ function verificar(token: string, typ: TipoToken): PayloadToken {
 
 // Confere no banco que o usuário existe, continua ativo e que a versão da sessão não mudou
 // desde a emissão (ela é incrementada ao alterar ou redefinir a senha)
-async function usuarioDaSessao(payload: PayloadToken): Promise<UsuarioComSenha> {
-  const usuario = await usuarioModel.buscarPorIdComSenha(Number(payload.sub));
+async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction): Promise<UsuarioComSenha> {
+  const id = Number(payload.sub);
+  const usuario = trx ? await usuarioModel.buscarPorIdComSenha(id, trx) : await usuarioModel.buscarPorIdComSenha(id);
   if (!usuario || usuario.versao_sessao !== payload.sv) {
     throw new AppError(TOKEN_INVALIDO, 401);
   }
   if (!usuario.ativo) {
-    throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403);
+    throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403, CODIGO_USUARIO_INATIVO);
   }
   return usuario;
 }
@@ -180,16 +183,16 @@ export const authService = {
   },
 
   // Usuário e perfil vêm sempre do banco, nunca do payload do token
-  async usuarioDoToken(token: string): Promise<Usuario> {
-    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access')));
+  async usuarioDoToken(token: string, trx?: Knex.Transaction): Promise<Usuario> {
+    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx));
   },
 
-  async sessaoDeCaptura(token: string) {
+  async sessaoDeCaptura(token: string, trx?: Knex.Transaction) {
     const payload = verificar(token, 'access');
     if (!payload.sid || payload.sessao_exp <= agoraEmSegundos()) {
       throw new AppError(TOKEN_INVALIDO, 401);
     }
-    const usuario = await usuarioDaSessao(payload);
+    const usuario = await usuarioDaSessao(payload, trx);
     return { usuario: semDadosSensiveis(usuario), id: payload.sid, versao: payload.sv, expiraEm: payload.sessao_exp * 1000 };
   },
 

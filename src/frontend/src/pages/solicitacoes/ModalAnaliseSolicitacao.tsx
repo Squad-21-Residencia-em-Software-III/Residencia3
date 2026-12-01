@@ -311,6 +311,27 @@ export function ModalAnaliseSolicitacao({
                 </ul>
               )}
             </div>
+
+            {/* SCRUM-309: livres no período, mas fora pela CNH; o motivo vem do backend */}
+            {(disponibilidade.motoristas_impedidos?.length ?? 0) > 0 && (
+              <div className="mt-3 border-t border-black/5 pt-3">
+                <div className="mb-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase">
+                  Motoristas impedidos pela CNH
+                </div>
+                <ul className="m-0 grid list-none gap-1.5 p-0">
+                  {disponibilidade.motoristas_impedidos!.map((m) => (
+                    <li
+                      key={m.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2"
+                    >
+                      <span className="text-[0.8125rem] font-semibold text-slate-900">{m.nome ?? `Motorista #${m.id}`}</span>
+                      <Badge tone="danger">CNH não cobre o período</Badge>
+                      <span className="w-full text-xs text-slate-600">{m.mensagem}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
 

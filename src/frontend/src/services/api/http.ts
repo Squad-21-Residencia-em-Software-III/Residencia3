@@ -7,70 +7,72 @@
  *   requisição uma única vez; se falhar, limpa a memória e dispara "auth:expirada".
  */
 
-const CHAVES_LEGADAS_STORAGE = ['fsph.token', 'fsph.refresh']
-const PREFIXO_LEGADO_STORAGE = '@fsph:'
-export const EVENTO_SESSAO_EXPIRADA = 'auth:expirada'
+const CHAVES_LEGADAS_STORAGE = ['fsph.token', 'fsph.refresh'];
+const PREFIXO_LEGADO_STORAGE = '@fsph:';
+export const EVENTO_SESSAO_EXPIRADA = 'auth:expirada';
 
-const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api'
+const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api';
 
-let accessToken: string | null = null
-let revisaoSessao = 0
+let accessToken: string | null = null;
+let revisaoSessao = 0;
 
 /** Remove tokens ou caches legados que possam ter ficado no navegador de versões anteriores. */
 export function limparResiduosArmazenamento(): void {
   const limparStorage = (storage: Storage | undefined) => {
-    if (!storage) return
+    if (!storage) return;
     try {
       for (const chave of CHAVES_LEGADAS_STORAGE) {
-        storage.removeItem(chave)
+        storage.removeItem(chave);
       }
-      const chavesParaRemover: string[] = []
+      const chavesParaRemover: string[] = [];
       for (let i = 0; i < storage.length; i++) {
-        const chave = storage.key(i)
+        const chave = storage.key(i);
         if (chave && chave.startsWith(PREFIXO_LEGADO_STORAGE)) {
-          chavesParaRemover.push(chave)
+          chavesParaRemover.push(chave);
         }
       }
       for (const chave of chavesParaRemover) {
-        storage.removeItem(chave)
+        storage.removeItem(chave);
       }
     } catch {
       // Ignora ambientes onde o acesso ao Web Storage é bloqueado
     }
-  }
+  };
 
   if (typeof window !== 'undefined') {
-    limparStorage(window.localStorage)
-    limparStorage(window.sessionStorage)
+    limparStorage(window.localStorage);
+    limparStorage(window.sessionStorage);
   }
 }
 
 // Higiene inicial ao carregar a aplicação
-limparResiduosArmazenamento()
+limparResiduosArmazenamento();
 
-const ouvintesDaSessao = new Set<() => void>()
+const ouvintesDaSessao = new Set<() => void>();
 
 export const tokenStorage = {
   get: () => accessToken,
   revisao: () => revisaoSessao,
   aoMudar(ouvinte: () => void) {
-    ouvintesDaSessao.add(ouvinte)
-    return () => { ouvintesDaSessao.delete(ouvinte) }
+    ouvintesDaSessao.add(ouvinte);
+    return () => {
+      ouvintesDaSessao.delete(ouvinte);
+    };
   },
   set: (token: string) => {
-    revisaoSessao += 1
-    accessToken = token
-    for (const ouvinte of ouvintesDaSessao) ouvinte()
+    revisaoSessao += 1;
+    accessToken = token;
+    for (const ouvinte of ouvintesDaSessao) ouvinte();
   },
   clear: () => {
-    revisaoSessao += 1
-    accessToken = null
-    limparResiduosArmazenamento()
-    for (const ouvinte of ouvintesDaSessao) ouvinte()
+    revisaoSessao += 1;
+    accessToken = null;
+    limparResiduosArmazenamento();
+    for (const ouvinte of ouvintesDaSessao) ouvinte();
   },
-}
+};
 
-let renovacaoEmAndamento: { revisao: number; resultado: Promise<boolean> } | null = null
+let renovacaoEmAndamento: { revisao: number; resultado: Promise<boolean> } | null = null;
 
 async function renovarSessao(revisao: number): Promise<boolean> {
   try {
@@ -78,29 +80,29 @@ async function renovarSessao(revisao: number): Promise<boolean> {
       method: 'POST',
       headers: { Accept: 'application/json' },
       credentials: 'include',
-    })
-    if (!resposta.ok) return false
-    const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null
-    if (!sessao?.token || revisao !== revisaoSessao) return false
-    accessToken = sessao.token
-    return true
+    });
+    if (!resposta.ok) return false;
+    const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
+    if (!sessao?.token || revisao !== revisaoSessao) return false;
+    accessToken = sessao.token;
+    return true;
   } catch {
-    return false
+    return false;
   }
 }
 
 function renovarUmaVez(revisao: number): Promise<boolean> {
-  if (renovacaoEmAndamento?.revisao === revisao) return renovacaoEmAndamento.resultado
+  if (renovacaoEmAndamento?.revisao === revisao) return renovacaoEmAndamento.resultado;
   const resultado = renovarSessao(revisao).finally(() => {
-    if (renovacaoEmAndamento?.resultado === resultado) renovacaoEmAndamento = null
-  })
-  renovacaoEmAndamento = { revisao, resultado }
-  return resultado
+    if (renovacaoEmAndamento?.resultado === resultado) renovacaoEmAndamento = null;
+  });
+  renovacaoEmAndamento = { revisao, resultado };
+  return resultado;
 }
 
 export interface DetalheErro {
-  campo: string
-  mensagem: string
+  campo: string;
+  mensagem: string;
 }
 
 export class ApiError extends Error {
@@ -115,87 +117,96 @@ export class ApiError extends Error {
     /** Segundos pedidos pelo servidor (`Retry-After`) antes de tentar de novo, quando houver. */
     public readonly retryAfterSegundos?: number,
   ) {
-    super(message)
-    this.name = 'ApiError'
+    super(message);
+    this.name = 'ApiError';
   }
 
   /** Mensagem pronta para exibir ao usuário (inclui o primeiro detalhe de validação). */
   get mensagemCompleta(): string {
-    const primeiro = this.detalhes[0]
-    return primeiro ? `${primeiro.mensagem}` : this.message
+    const primeiro = this.detalhes[0];
+    return primeiro ? `${primeiro.mensagem}` : this.message;
   }
 }
 
 /** Mensagem de qualquer erro capturado, pronta para exibir ao usuário. */
 export function mensagemDeErro(erro: unknown): string {
-  if (erro instanceof ApiError) return erro.mensagemCompleta
-  return erro instanceof Error ? erro.message : 'Erro inesperado. Tente novamente.'
+  if (erro instanceof ApiError) return erro.mensagemCompleta;
+  return erro instanceof Error ? erro.message : 'Erro inesperado. Tente novamente.';
 }
 
 /** `codigo` do ApiError quando a requisição foi cancelada pelo próprio usuário. */
-export const CODIGO_CANCELADO = 'REQUISICAO_CANCELADA'
+export const CODIGO_CANCELADO = 'REQUISICAO_CANCELADA';
+/** `codigo` do ApiError quando a conta autenticada foi desativada no servidor (SCRUM-272). */
+export const CODIGO_USUARIO_INATIVO = 'USUARIO_INATIVO';
 
-type Metodo = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
+type Metodo = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 interface Opcoes {
-  body?: unknown
+  body?: unknown;
   /** Envio de arquivo (multipart). O navegador define o Content-Type com o boundary. */
-  formData?: FormData
+  formData?: FormData;
   /** Permite cancelar a requisição (ex.: envio de foto lento). */
-  signal?: AbortSignal
-  cache?: RequestCache
-  query?: Record<string, string | number | boolean | undefined>
+  signal?: AbortSignal;
+  cache?: RequestCache;
+  query?: Record<string, string | number | boolean | undefined>;
   /** Login não deve disparar "sessão expirada" quando a senha está errada. */
-  semAutenticacao?: boolean
+  semAutenticacao?: boolean;
   /**
    * Token de uma sessão que está acabando. Não renova nem avisa "sessão expirada", para não atingir
    * quem entrar em seguida.
    */
-  token?: string
+  token?: string;
   /**
    * Chamada pública (visitante anônimo): não envia token nem cookies, não usa cache e nunca tenta
    * renovar a sessão nem dispara "sessão expirada" (evita loop de login em páginas abertas).
    */
-  publico?: boolean
+  publico?: boolean;
+  /**
+   * Chamada pública com sessão opcional (ex.: POST /solicitacoes-svo/externas — SCRUM-272):
+   * nunca envia cookies, não usa cache e nunca tenta renovar a sessão via /auth/refresh. Se existir
+   * token em memória, envia Authorization para o backend aplicar a regra C05; em 401 com token
+   * enviado, limpa a sessão local e dispara "sessão expirada" de forma explícita.
+   */
+  publicoComSessaoOpcional?: boolean;
   /** Cabeçalhos extras, ex.: chave de idempotência. Nunca coloque segredo em URL. */
-  headers?: Record<string, string>
+  headers?: Record<string, string>;
 }
 
 function lerRetryAfter(resposta: Response): number | undefined {
-  const bruto = resposta.headers?.get?.('Retry-After')
-  if (!bruto) return undefined
-  const segundos = /^\d+$/.test(bruto) ? Number(bruto) : (Date.parse(bruto) - Date.now()) / 1000
-  return Number.isFinite(segundos) ? Math.max(0, Math.ceil(segundos)) : undefined
+  const bruto = resposta.headers?.get?.('Retry-After');
+  if (!bruto) return undefined;
+  const segundos = /^\d+$/.test(bruto) ? Number(bruto) : (Date.parse(bruto) - Date.now()) / 1000;
+  return Number.isFinite(segundos) ? Math.max(0, Math.ceil(segundos)) : undefined;
 }
 
 export async function request<T>(metodo: Metodo, caminho: string, opcoes: Opcoes = {}): Promise<T> {
-  return executar<T>(metodo, caminho, opcoes, true)
+  return executar<T>(metodo, caminho, opcoes, true);
 }
 
 export interface ResultadoDownload {
-  blob: Blob
-  filename: string | null
+  blob: Blob;
+  filename: string | null;
 }
 
 function extrairNomeArquivo(contentDisposition: string | null): string | null {
-  if (!contentDisposition) return null
-  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition)
+  if (!contentDisposition) return null;
+  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition);
   if (utf8Match?.[1]) {
     try {
-      return decodeURIComponent(utf8Match[1].trim())
+      return decodeURIComponent(utf8Match[1].trim());
     } catch {
-      return utf8Match[1].trim()
+      return utf8Match[1].trim();
     }
   }
-  const simpleMatch = /filename="?([^";]+)"?/i.exec(contentDisposition)
-  return simpleMatch?.[1]?.trim() ?? null
+  const simpleMatch = /filename="?([^";]+)"?/i.exec(contentDisposition);
+  return simpleMatch?.[1]?.trim() ?? null;
 }
 
 export async function downloadBlob(
   caminho: string,
   query?: Record<string, string | number | boolean | undefined>,
 ): Promise<ResultadoDownload> {
-  return executarDownload(caminho, query, true)
+  return executarDownload(caminho, query, true);
 }
 
 async function executarDownload(
@@ -203,54 +214,56 @@ async function executarDownload(
   query: Record<string, string | number | boolean | undefined> | undefined,
   podeRenovar: boolean,
 ): Promise<ResultadoDownload> {
-  const url = new URL(`${BASE_URL}${caminho}`, window.location.origin)
+  const url = new URL(`${BASE_URL}${caminho}`, window.location.origin);
   for (const [chave, valor] of Object.entries(query ?? {})) {
-    if (valor !== undefined && valor !== '') url.searchParams.set(chave, String(valor))
+    if (valor !== undefined && valor !== '') url.searchParams.set(chave, String(valor));
   }
 
-  const headers: Record<string, string> = {}
-  const revisao = revisaoSessao
-  const token = tokenStorage.get()
-  if (token) headers.Authorization = `Bearer ${token}`
+  const headers: Record<string, string> = {};
+  const revisao = revisaoSessao;
+  const token = tokenStorage.get();
+  if (token) headers.Authorization = `Bearer ${token}`;
 
-  let resposta: Response
+  let resposta: Response;
   try {
     resposta = await fetch(url, {
       method: 'GET',
       headers,
       credentials: 'include',
-    })
+    });
   } catch {
-    throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0)
+    throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0);
   }
 
   if (!resposta.ok) {
-    const dados = await resposta.json().catch(() => null)
+    const dados = await resposta.json().catch(() => null);
     if (resposta.status === 401 && revisao === revisaoSessao) {
-      const renovou = podeRenovar && await renovarUmaVez(revisao)
+      const renovou = podeRenovar && (await renovarUmaVez(revisao));
       if (renovou && revisao === revisaoSessao) {
-        return executarDownload(caminho, query, false)
+        return executarDownload(caminho, query, false);
       }
       if (revisao === revisaoSessao) {
-        tokenStorage.clear()
-        window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA))
+        tokenStorage.clear();
+        window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
       }
     }
-    const semCorpo = dados === null && resposta.status >= 500
+    const semCorpo = dados === null && resposta.status >= 500;
     throw new ApiError(
       dados?.erro ??
-        (semCorpo ? 'Servidor indisponível. Tente novamente em instantes.' : 'Erro inesperado. Tente novamente.'),
+        (semCorpo
+          ? 'Servidor indisponível. Tente novamente em instantes.'
+          : 'Erro inesperado. Tente novamente.'),
       resposta.status,
       dados?.detalhes ?? [],
       typeof dados?.codigo === 'string' ? dados.codigo : undefined,
       dados?.contexto,
-    )
+    );
   }
 
   return {
     blob: await resposta.blob(),
     filename: extrairNomeArquivo(resposta.headers.get('Content-Disposition')),
-  }
+  };
 }
 
 async function executar<T>(
@@ -259,63 +272,96 @@ async function executar<T>(
   opcoes: Opcoes,
   podeRenovar: boolean,
 ): Promise<T> {
-  const url = new URL(`${BASE_URL}${caminho}`, window.location.origin)
+  const url = new URL(`${BASE_URL}${caminho}`, window.location.origin);
   for (const [chave, valor] of Object.entries(opcoes.query ?? {})) {
-    if (valor !== undefined && valor !== '') url.searchParams.set(chave, String(valor))
+    if (valor !== undefined && valor !== '') url.searchParams.set(chave, String(valor));
   }
 
-  const headers: Record<string, string> = { Accept: 'application/json' }
-  const revisao = revisaoSessao
-  if (opcoes.body !== undefined) headers['Content-Type'] = 'application/json'
-  const publico = opcoes.publico === true
-  const token = opcoes.token ?? tokenStorage.get()
-  if (token && !opcoes.semAutenticacao && !publico) headers.Authorization = `Bearer ${token}`
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const revisao = revisaoSessao;
+  if (opcoes.body !== undefined) headers['Content-Type'] = 'application/json';
+  const publico = opcoes.publico === true;
+  const publicoComSessaoOpcional = opcoes.publicoComSessaoOpcional === true && !publico;
+  const modoPublico = publico || publicoComSessaoOpcional;
+  const token = opcoes.token ?? tokenStorage.get();
+  const enviouBearer = Boolean(token && !opcoes.semAutenticacao && !publico);
+  if (enviouBearer) headers.Authorization = `Bearer ${token}`;
   for (const [nome, valor] of Object.entries(opcoes.headers ?? {})) {
-    if (publico && ['authorization', 'proxy-authorization', 'cookie'].includes(nome.toLowerCase().trim())) continue
-    headers[nome] = valor
+    const chaveNormalizada = nome.toLowerCase().trim();
+    if (
+      modoPublico &&
+      ['authorization', 'proxy-authorization', 'cookie'].includes(chaveNormalizada)
+    )
+      continue;
+    headers[nome] = valor;
   }
 
-  let resposta: Response
+  let resposta: Response;
   try {
     resposta = await fetch(url, {
       method: metodo,
       headers,
-      credentials: publico ? 'omit' : 'include',
-      cache: publico ? 'no-store' : opcoes.cache,
-      body: opcoes.formData ?? (opcoes.body !== undefined ? JSON.stringify(opcoes.body) : undefined),
+      credentials: modoPublico ? 'omit' : 'include',
+      cache: modoPublico ? 'no-store' : opcoes.cache,
+      body:
+        opcoes.formData ?? (opcoes.body !== undefined ? JSON.stringify(opcoes.body) : undefined),
       signal: opcoes.signal,
-    })
+    });
   } catch {
-    if (opcoes.signal?.aborted) throw new ApiError('O envio foi cancelado.', 0, [], CODIGO_CANCELADO)
-    throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0)
+    if (opcoes.signal?.aborted)
+      throw new ApiError('O envio foi cancelado.', 0, [], CODIGO_CANCELADO);
+    throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0);
   }
 
-  if (resposta.status === 204) return undefined as T
+  if (resposta.status === 204) return undefined as T;
 
-  const dados = await resposta.json().catch(() => null)
+  const dados = await resposta.json().catch(() => null);
 
   if (!resposta.ok) {
-    if (resposta.status === 401 && !opcoes.semAutenticacao && !publico && opcoes.token === undefined && revisao === revisaoSessao) {
-      const renovou = podeRenovar && await renovarUmaVez(revisao)
-      if (renovou && revisao === revisaoSessao) {
-        return executar<T>(metodo, caminho, opcoes, false)
-      }
-      if (revisao === revisaoSessao) {
-        tokenStorage.clear()
-        window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA))
+    const codigoErro = typeof dados?.codigo === 'string' ? dados.codigo : undefined;
+    const contaDesativada = resposta.status === 403 && codigoErro === CODIGO_USUARIO_INATIVO;
+    if (
+      publicoComSessaoOpcional &&
+      enviouBearer &&
+      opcoes.token === undefined &&
+      revisao === revisaoSessao &&
+      (resposta.status === 401 || contaDesativada)
+    ) {
+      tokenStorage.clear();
+      window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
+    } else if (
+      !opcoes.semAutenticacao &&
+      !modoPublico &&
+      opcoes.token === undefined &&
+      revisao === revisaoSessao
+    ) {
+      if (contaDesativada) {
+        tokenStorage.clear();
+        window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
+      } else if (resposta.status === 401) {
+        const renovou = podeRenovar && (await renovarUmaVez(revisao));
+        if (renovou && revisao === revisaoSessao) {
+          return executar<T>(metodo, caminho, opcoes, false);
+        }
+        if (revisao === revisaoSessao) {
+          tokenStorage.clear();
+          window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
+        }
       }
     }
-    const semCorpo = dados === null && resposta.status >= 500
+    const semCorpo = dados === null && resposta.status >= 500;
     throw new ApiError(
       dados?.erro ??
-        (semCorpo ? 'Servidor indisponível. Tente novamente em instantes.' : 'Erro inesperado. Tente novamente.'),
+        (semCorpo
+          ? 'Servidor indisponível. Tente novamente em instantes.'
+          : 'Erro inesperado. Tente novamente.'),
       resposta.status,
       dados?.detalhes ?? [],
-      typeof dados?.codigo === 'string' ? dados.codigo : undefined,
+      codigoErro,
       dados?.contexto,
       lerRetryAfter(resposta),
-    )
+    );
   }
 
-  return dados as T
+  return dados as T;
 }

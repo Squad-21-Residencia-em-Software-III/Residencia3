@@ -10,6 +10,7 @@ import {
 } from '../models/solicitacaoSvoModel';
 import {
   TAMANHO_MAXIMO_MOTIVO_RECUSA_SVO,
+  textoJustificativaPublicaSvoSchema,
   type CriarSolicitacaoSvoInput,
   type ListarSolicitacoesSvoInput,
 } from '../validators/solicitacaoSvoSchemas';
@@ -18,8 +19,22 @@ import type { ListaPaginada } from './usuarioService';
 
 type Autor = { id: number; perfil: Perfil };
 
+async function indicadoresExternos(ids: number[]) {
+  if (!ids.length) return new Map<number, { versao_dados: number; cancelamento_status: string | null; cancelamento_pendente: boolean; correcao_externa_registrada: boolean }>();
+  const linhas = await db('solicitacoes_svo_dados_externos as d').whereIn('d.solicitacao_id', ids)
+    .select('d.solicitacao_id', 'd.versao_dados', 'd.cancelamento_status',
+      db.raw(`EXISTS (SELECT 1 FROM solicitacoes_svo_alteracoes_externas a WHERE a.solicitacao_id = d.solicitacao_id AND a.tipo = 'CORRECAO') AS correcao_externa_registrada`));
+  return new Map<number, { versao_dados: number; cancelamento_status: string | null; cancelamento_pendente: boolean; correcao_externa_registrada: boolean }>(linhas.map(l => [l.solicitacao_id, {
+    versao_dados: l.versao_dados, cancelamento_status: l.cancelamento_status,
+    cancelamento_pendente: l.cancelamento_status === 'PENDENTE', correcao_externa_registrada: l.correcao_externa_registrada,
+  }]));
+}
+
 // Solicitação com a ordem de coleta ativa, quando houver (BL27)
-export type SolicitacaoSvoDetalhada = SolicitacaoSvo & { ordem: OrdemSvo | null; analise_iniciada_em: string | null };
+export type SolicitacaoSvoDetalhada = SolicitacaoSvo & { ordem: OrdemSvo | null; analise_iniciada_em: string | null;
+  versao_dados?: number; cancelamento_status?: string | null; cancelamento_pendente?: boolean;
+  correcao_externa_registrada?: boolean; pedido_cancelamento?: Record<string, unknown>;
+};
 
 interface ConfirmacaoSvo {
   solicitacao: SolicitacaoSvo;
@@ -63,6 +78,11 @@ export const solicitacaoSvoService = {
           registrante_id: registranteId,
           dados_solicitante: dados.dados_solicitante,
           local_ocorrencia: dados.local_ocorrencia,
+          local_lat: dados.local_lat,
+          local_lng: dados.local_lng,
+          destino: dados.destino,
+          destino_lat: dados.destino_lat,
+          destino_lng: dados.destino_lng,
           material_sensivel: dados.material_sensivel,
           status: 'EM_TRIAGEM',
         },
@@ -86,9 +106,9 @@ export const solicitacaoSvoService = {
 
   async listar(filtros: ListarSolicitacoesSvoInput): Promise<ListaPaginada<SolicitacaoSvo>> {
     const { dados, total } = await solicitacaoSvoModel.listar(filtros);
-
+    const indicadores = await indicadoresExternos(dados.filter(s => s.canal_origem === 'EXTERNA').map(s => s.id));
     return {
-      dados,
+      dados: dados.map(s => ({ ...s, ...indicadores.get(s.id) })),
       paginacao: {
         pagina: filtros.pagina,
         limite: filtros.limite,
@@ -109,7 +129,11 @@ export const solicitacaoSvoService = {
         ? acompanhamentoExternoSvoModel.buscarInicioAnalise(id)
         : Promise.resolve(null),
     ]);
-    return { ...solicitacao, ordem: ordem ?? null, analise_iniciada_em: analiseIniciadaEm };
+    const indicadores = solicitacao.canal_origem === 'EXTERNA' ? (await indicadoresExternos([id])).get(id) : undefined;
+    const pedido = indicadores?.cancelamento_status ? await db('solicitacoes_svo_dados_externos').where({ solicitacao_id: id })
+      .first('cancelamento_status', 'cancelamento_motivo', 'cancelamento_solicitado_em', 'cancelamento_decidido_em', 'cancelamento_decidido_por', 'cancelamento_justificativa_decisao', 'cancelamento_mensagem_publica') : undefined;
+    return { ...solicitacao, ordem: ordem ?? null, analise_iniciada_em: analiseIniciadaEm,
+      ...indicadores, ...(pedido ? { pedido_cancelamento: pedido } : {}) };
   },
 
   // Marca início verificável da análise na triagem para solicitações externas (RECEBIDA -> EM_ANALISE)
@@ -200,7 +224,7 @@ export const solicitacaoSvoService = {
   },
 
   // Recusa a solicitação em triagem exigindo justificativa, sem gerar nem cancelar ordens
-  async recusar(id: number, motivoRecusa: string, autor: Autor): Promise<RecusaSvo> {
+  async recusar(id: number, motivoRecusa: string, autor: Autor, motivoPublico?: string): Promise<RecusaSvo> {
     garantirAcessoTriagem(autor);
     const motivoSanitizado = normalizarMotivoRecusa(motivoRecusa);
 
@@ -221,8 +245,29 @@ export const solicitacaoSvoService = {
         throw new AppError('A solicitação em triagem já possui uma ordem ativa', 409);
       }
 
+      // Q37: o canal persistido, sob bloqueio, determina o contrato da recusa.
+      const externa = solicitacao.canal_origem === 'EXTERNA';
+      if (!externa && motivoPublico !== undefined) {
+        throw new AppError('Justificativa pública é exclusiva de solicitações externas', 400);
+      }
+      let publico: string | undefined;
+      if (externa) {
+        const validado = textoJustificativaPublicaSvoSchema.safeParse(motivoPublico);
+        if (!validado.success) {
+          throw new AppError('Informe uma justificativa pública válida para a recusa externa', 400);
+        }
+        const comparar = (valor: string) => valor.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+        if (comparar(validado.data) === comparar(motivoSanitizado)) {
+          throw new AppError('Redija a justificativa pública separadamente da interna', 400);
+        }
+        publico = validado.data;
+      }
       const recusada = await solicitacaoSvoModel.recusar(id, motivoSanitizado, trx);
-      if (recusada.canal_origem === 'EXTERNA') {
+      if (externa) {
+        const alteradas = await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: id })
+          .where('versao_dados', '<', 2147483647).update({ motivo_recusa_publico: publico,
+            versao_dados: trx.raw('versao_dados + 1'), atualizado_em: trx.raw('GREATEST(atualizado_em, clock_timestamp())') });
+        if (alteradas !== 1) throw new AppError('Não foi possível registrar a justificativa pública', 409);
         const agora = new Date();
         await acompanhamentoExternoSvoModel.registrarEncerramentoOperacional(
           id,
@@ -236,7 +281,9 @@ export const solicitacaoSvoService = {
       await auditoriaModel.registrar(
         {
           usuario_id: autor.id,
-          acao: `RECUSOU_SOLICITACAO_SVO id=${id} motivo="${resumoMotivo}"`,
+          acao: recusada.canal_origem === 'EXTERNA'
+            ? `RECUSOU_SOLICITACAO_SVO id=${id}`
+            : `RECUSOU_SOLICITACAO_SVO id=${id} motivo="${resumoMotivo}"`,
           modulo: MODULOS_AUDITORIA.SOLICITACOES_SVO,
         },
         trx,

@@ -7,6 +7,10 @@ import {
   randomInt,
   timingSafeEqual,
 } from 'node:crypto';
+import {
+  podeCorrigirSolicitacaoExterna,
+  podePedirCancelamentoExterno,
+} from './regrasCorrecaoExternaSvo';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
@@ -73,6 +77,15 @@ export interface DtoAcompanhamentoExternoSvo {
   encerrada_em: string | null;
   consulta_disponivel_ate: string | null;
   versao_dados: number;
+  versao: number;
+  pode_corrigir: boolean;
+  pode_pedir_cancelamento: boolean;
+
+  pedido_cancelamento: {
+    estado: 'PENDENTE' | 'ACEITO' | 'NEGADO';
+    solicitado_em: string | null;
+    resposta_publica: string | null;
+  } | null;
   permite_editar_contato_local: boolean;
   permite_solicitar_cancelamento: boolean;
   cancelamento: {
@@ -843,10 +856,9 @@ export const acompanhamentoExternoSvoService = {
       await this.autenticarEObterRegistro(protocoloBruto, credencialBruta, opcoes);
 
     const mapeado = mapearStatusPublicoAcompanhamentoSvo(registro);
-    const emAnalise = registro.status_solicitacao === 'EM_TRIAGEM';
-    const encerrada = ['CONCLUIDA', 'RECUSADA', 'CANCELADA'].includes(
-      registro.status_solicitacao
-    );
+    const podeCorrigir =
+      podeCorrigirSolicitacaoExterna(registro);
+    const podePedirCancelamento = podePedirCancelamentoExterno(registro);
 
     return {
       protocolo: registro.protocolo!,
@@ -858,10 +870,24 @@ export const acompanhamentoExternoSvoService = {
       encerrada_em: paraIso(encerradoEm),
       consulta_disponivel_ate: paraIso(consultaDisponivelAte),
       versao_dados: registro.versao_dados,
-      permite_editar_contato_local:
-        emAnalise && registro.cancelamento_status !== 'ACEITO',
-      permite_solicitar_cancelamento:
-        !encerrada && registro.cancelamento_status !== 'PENDENTE',
+      versao: registro.versao_dados,
+
+      permite_editar_contato_local: podeCorrigir,
+      pode_corrigir: podeCorrigir,
+
+      pode_pedir_cancelamento: podePedirCancelamento,
+
+      pedido_cancelamento: registro.cancelamento_status
+        ? {
+            estado: registro.cancelamento_status,
+            solicitado_em: paraIso(
+              registro.cancelamento_solicitado_em,
+            ),
+            resposta_publica:
+              registro.cancelamento_mensagem_publica?.trim() || null,
+          }
+        : null,
+      permite_solicitar_cancelamento: podePedirCancelamento,
       cancelamento: {
         solicitado: registro.cancelamento_status !== null,
         status: registro.cancelamento_status,

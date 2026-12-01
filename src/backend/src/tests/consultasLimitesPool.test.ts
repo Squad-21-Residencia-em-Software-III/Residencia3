@@ -130,14 +130,16 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
   it('documentoModel.listarVencimentos parametriza a faixa de validade da CNH e o limite da consulta', async () => {
     dbMock.raw.mockResolvedValueOnce({ rows: [] });
 
-    await documentoModel.listarVencimentos();
+    await documentoModel.listarVencimentos('2026-11-28');
 
     expect(dbMock.raw).toHaveBeenCalledOnce();
-    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, [string, string, number, number]];
+    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, (string | number)[]];
     expect(sql).toContain('CASE WHEN m.validade_cnh BETWEEN ?::date AND ?::date THEN m.validade_cnh END');
     expect(sql).toContain('documentos.data_vencimento ASC, id ASC');
     expect(sql).toContain('LIMIT ?');
-    expect(bindings).toEqual(['2000-01-01', '2099-12-31', 30, LIMITE_MAXIMO_DOCUMENTOS]);
+    // SCRUM-309: o dia de referência vem do backend (Brasília), não de CURRENT_DATE
+    expect(sql).not.toContain('CURRENT_DATE');
+    expect(bindings).toEqual(['2026-11-28', '2000-01-01', '2099-12-31', '2026-11-28', 30, LIMITE_MAXIMO_DOCUMENTOS]);
   });
 
   it('mantém integridade e respeita o teto de conexões simultâneas do pool sob rajada de carga (30 requisições / max=10)', async () => {
