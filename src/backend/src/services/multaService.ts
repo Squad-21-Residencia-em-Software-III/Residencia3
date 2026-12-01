@@ -2,19 +2,32 @@ import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
-import { multaModel, type HistoricoVinculo, type Multa, type TipoDecisaoVinculo } from '../models/multaModel';
+import {
+  multaModel,
+  type ConferenciaMulta,
+  type HistoricoVinculo,
+  type Multa,
+  type ResumoMultas,
+  type TipoDecisaoVinculo,
+  type VerificacaoMulta,
+} from '../models/multaModel';
 import {
   atualizarMultaSchema,
   consultaCandidatosSchema,
   criarMultaSchema,
   decidirVinculoSchema,
+  filtrosMultasSchema,
   normalizarIdentificacaoMulta,
+  registrarConferenciaSchema,
   type AtualizarMultaInput,
   type ConsultaCandidatosInput,
   type CriarMultaInput,
   type DecidirVinculoInput,
   type EvidenciaVinculoInput,
+  type FiltrosMultasInput,
+  type RegistrarConferenciaInput,
 } from '../validators/multaSchemas';
+import { CATALOGO_FONTES_CONFERENCIA, type FonteConferenciaInfo } from '../constants/conferenciaMulta';
 import { dataCivilInfracao, FUSO_MULTAS, temOffset } from '../utils/dataMulta';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { viagemModel } from '../models/viagemModel';
@@ -200,6 +213,26 @@ async function registrarDecisao(
     autor_id: autorId,
   }, trx);
   return atualizada;
+}
+
+export interface ResultadoConferenciaMulta {
+  conferencia: ConferenciaMulta;
+  verificacao: VerificacaoMulta;
+}
+
+function exigirPerfilDeConsulta(perfil: Perfil): void {
+  if (perfil !== PERFIS.ADMINISTRADOR && perfil !== PERFIS.GESTOR_FROTA) {
+    throw new AppError('Sem permissão para consultar multas', 403);
+  }
+}
+
+/** Bloqueia a multa e confere autor, veículo e vínculo no escopo do perfil (mesma regra do vínculo). */
+async function multaNoEscopo(trx: Knex.Transaction, id: number, autorId: number, perfil: Perfil) {
+  const competencia = await validarAutor(trx, autorId, perfil);
+  const multa = await multaModel.buscarParaAtualizar(id, trx);
+  if (!multa) throw new AppError('Multa não encontrada', 404);
+  await bloquearVinculos(trx, competencia, multa, multa.veiculo_id, multa.motorista_id, false);
+  return multa;
 }
 
 function vinculoDesatualizado(): AppError {
@@ -410,6 +443,9 @@ export const multaService = {
       if (await multaModel.possuiHistoricoVinculo(id, trx)) {
         throw new AppError('A multa possui histórico de vínculo e não pode ser excluída.', 409, 'MULTA_COM_HISTORICO');
       }
+      if (await multaModel.possuiConferencia(id, trx)) {
+        throw new AppError('A multa possui conferências registradas e não pode ser excluída.', 409, 'MULTA_COM_CONFERENCIA');
+      }
       await multaModel.excluir(id, trx);
 
       await auditoriaModel.registrar(
@@ -423,10 +459,87 @@ export const multaService = {
     });
   },
 
-  async listar(perfil: Perfil): Promise<Multa[]> {
-    if (perfil !== PERFIS.ADMINISTRADOR && perfil !== PERFIS.GESTOR_FROTA) {
-      throw new AppError('Sem permissão para consultar multas', 403);
-    }
-    return perfil === PERFIS.GESTOR_FROTA ? multaModel.listar(undefined, true) : multaModel.listar();
+  async listar(perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<Multa[]> {
+    exigirPerfilDeConsulta(perfil);
+    filtros = filtrosMultasSchema.parse(filtros);
+    return multaModel.listar(undefined, perfil === PERFIS.GESTOR_FROTA, filtros);
+  },
+
+  /** Contagens consistentes com a listagem, inclusive além do limite de 200 registros. */
+  async resumo(perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<ResumoMultas> {
+    exigirPerfilDeConsulta(perfil);
+    filtros = filtrosMultasSchema.parse(filtros);
+    return multaModel.resumo(perfil === PERFIS.GESTOR_FROTA, filtros);
+  },
+
+  /** Inventário das fontes oficiais, com escopo, acesso e encaminhamento ao órgão autuador. */
+  fontesConferencia(perfil: Perfil): readonly FonteConferenciaInfo[] {
+    exigirPerfilDeConsulta(perfil);
+    return CATALOGO_FONTES_CONFERENCIA;
+  },
+
+  async listarConferencias(id: number, autorId: number, perfil: Perfil): Promise<ConferenciaMulta[]> {
+    return db.transaction(async (trx) => {
+      await multaNoEscopo(trx, id, autorId, perfil);
+      return multaModel.listarConferencias(id, trx);
+    });
+  },
+
+  /**
+   * Registra a conferência manual em fonte autorizada. Não altera o pagamento interno: a situação
+   * observada na fonte fica só no histórico de conferências.
+   */
+  async registrarConferencia(
+    id: number,
+    dados: RegistrarConferenciaInput,
+    autorId: number,
+    perfil: Perfil
+  ): Promise<ResultadoConferenciaMulta> {
+    dados = registrarConferenciaSchema.parse(dados);
+    return db.transaction(async (trx) => {
+      const multa = await multaNoEscopo(trx, id, autorId, perfil);
+      if (multa.versao_identificacao !== dados.versao_identificacao) {
+        throw new AppError(
+          'A identificação da multa foi alterada. Recarregue e confira novamente.',
+          409,
+          'IDENTIFICACAO_DESATUALIZADA'
+        );
+      }
+      const fonte = CATALOGO_FONTES_CONFERENCIA.find((f) => f.codigo === dados.fonte);
+      if (!fonte?.habilitada || fonte.canal !== 'MANUAL') {
+        throw new AppError('Fonte não habilitada para conferência manual.', 422, 'FONTE_NAO_HABILITADA');
+      }
+      const periodo = await multaModel.avaliarInstanteConsulta(id, dados.consultado_em, trx);
+      if (periodo.no_futuro) {
+        throw new AppError('A data da consulta não pode ser futura.', 422, 'CONSULTA_NO_FUTURO');
+      }
+      if (periodo.anterior_infracao) {
+        throw new AppError('A consulta não pode ser anterior à infração.', 422, 'CONSULTA_ANTERIOR_A_INFRACAO');
+      }
+
+      const conferencia = await multaModel.registrarConferencia({
+        multa_id: id,
+        fonte: dados.fonte,
+        resultado: dados.resultado,
+        situacao_fonte: dados.situacao_fonte ?? null,
+        consultado_em: dados.consultado_em,
+        referencia: dados.referencia ?? null,
+        observacao: dados.observacao ?? null,
+        orgao_autuador_conferido: normalizarIdentificacaoMulta(multa.orgao_autuador ?? '') || null,
+        versao_identificacao: dados.versao_identificacao,
+        autor_id: autorId,
+      }, trx);
+
+      // Auditoria sem referência, observação ou identificadores: só fonte e resultado.
+      await auditoriaModel.registrar({
+        usuario_id: autorId,
+        acao: `Multa ${id}: conferência registrada (${dados.fonte}, ${dados.resultado})`,
+        modulo: MODULOS_AUDITORIA.MULTAS,
+      }, trx);
+
+      const verificacao = await multaModel.buscarVerificacao(id, trx);
+      if (!verificacao) throw new AppError('Multa não encontrada', 404);
+      return { conferencia, verificacao };
+    });
   },
 };

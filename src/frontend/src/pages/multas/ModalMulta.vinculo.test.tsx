@@ -4,7 +4,9 @@ import type { Multa } from '../../types/multa';
 import { ModalMulta } from './ModalMulta';
 
 const { buscar } = vi.hoisted(() => ({ buscar: vi.fn() }));
-vi.mock('../../services/api/multasApi', () => ({ multasApi: { candidatosMotorista: buscar, historicoVinculo: async () => [] } }));
+vi.mock('../../services/api/multasApi', () => ({
+  multasApi: { candidatosMotorista: buscar, historicoVinculo: async () => [], fontesConferencia: async () => [] },
+}));
 vi.mock('../../services/api/veiculosApi', () => ({ veiculosApi: { listar: async () => [
   { id: 1, tipo_frota: 'ADMINISTRATIVA', placa: 'AAA1A11', modelo: 'ADM' },
   { id: 2, tipo_frota: 'SVO', placa: 'AAA1A12', modelo: 'SVO' },

@@ -35,6 +35,7 @@
     "db:validar-solicitacoes-externas-svo": "node scripts/validar-migration-solicitacoes-externas-svo.cjs",
     "db:validar-roteiro-svo": "node scripts/validar-migration-roteiro-svo.cjs",
     "db:inventariar-multas": "node scripts/inventariar-multas.cjs",
+    "db:inventariar-orgaos-multas": "node scripts/inventariar-orgaos-multas.cjs",
     "db:validar-multas-integridade": "node scripts/validar-migration-multas-integridade.cjs",
     "db:validar-checkpoints-gps": "node scripts/validar-migration-checkpoints-gps.cjs",
     "portal-svo:descartar-comprovantes-expirados": "node dist/scripts/descartarComprovantesExpiradosSvo.js",

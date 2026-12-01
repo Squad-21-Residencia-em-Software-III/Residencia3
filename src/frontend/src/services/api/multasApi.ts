@@ -1,14 +1,48 @@
 import { request } from './http';
 import type {
+  ConferenciaMulta,
   DecisaoVinculoInput,
+  FiltrosMultas,
+  FonteConferenciaInfo,
   HistoricoVinculo,
   Multa,
+  NovaConferenciaInput,
   NovaMultaInput,
+  ResultadoRegistroConferencia,
+  ResumoMultas,
   SugestaoMotoristas,
 } from '../../types/multa';
 
+/** Filtros vazios não são enviados: sem filtros a listagem é a mesma de antes. */
+function consultaDosFiltros(filtros: FiltrosMultas = {}): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(filtros).filter(([, valor]) => Boolean(valor)));
+}
+
 export const multasApi = {
-  listar: () => request<Multa[]>('GET', '/multas'),
+  listar: (filtros?: FiltrosMultas) =>
+    request<Multa[]>('GET', '/multas', filtros ? { query: consultaDosFiltros(filtros) } : {}),
+
+  /** Contagens no escopo do perfil; `total_filtrado` indica quando a listagem foi limitada. */
+  resumo: (filtros?: FiltrosMultas) =>
+    request<ResumoMultas>('GET', '/multas/resumo', { query: consultaDosFiltros(filtros) }),
+
+  fontesConferencia: () => request<FonteConferenciaInfo[]>('GET', '/multas/conferencias/fontes'),
+
+  conferencias: (id: number) => request<ConferenciaMulta[]>('GET', `/multas/${id}/conferencias`),
+
+  /** Conferência manual em fonte autorizada; não altera o pagamento interno. */
+  registrarConferencia: (id: number, dados: NovaConferenciaInput) =>
+    request<ResultadoRegistroConferencia>('POST', `/multas/${id}/conferencias`, {
+      body: {
+        fonte: dados.fonte,
+        resultado: dados.resultado,
+        situacao_fonte: dados.situacao_fonte,
+        consultado_em: dados.consultado_em,
+        referencia: dados.referencia?.trim() || null,
+        observacao: dados.observacao?.trim() || null,
+        versao_identificacao: dados.versao_identificacao,
+      },
+    }),
 
   criar: (dados: NovaMultaInput) => {
     const payload = {

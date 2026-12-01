@@ -59,6 +59,8 @@ Corpo do `PUT`: `{ motorista_id | null, versao_vinculo, origem_evidencia, eviden
 gravado ao escolher. Na edição há "Registrar decisão de vínculo" e o histórico; em conflito de versão a
 tela bloqueia novas operações até recarregar os dados e revisar de novo. A sugestão para multa existente usa os campos persistidos. Após editar veículo ou horário, é necessário salvar e reabrir o formulário para decidir.
 
+Para vencimentos e conferência por órgão, veja [Acompanhamento e conferência por órgão](multas-conferencia-orgao.md).
+
 ## Pendências
 
 A janela de 24 horas para deslocamentos efetivos sem encerramento e o procedimento de decisão continuam sujeitos ao aceite institucional.

@@ -2,6 +2,17 @@ import { z } from 'zod';
 import { ORIGENS_EVIDENCIA } from '../services/sugestaoMotoristaMulta';
 import { dataCivilInfracao } from '../utils/dataMulta';
 import { STATUS_PAGAMENTO_MULTA } from '../models/multaModel';
+import {
+  FONTES_CONFERENCIA_MANUAL,
+  ORDENACOES_MULTAS,
+  ORIGENS_VERIFICACAO,
+  RESULTADOS_CONFERENCIA,
+  RESULTADOS_LOCALIZADOS,
+  SITUACOES_FONTE,
+  SITUACOES_VENCIMENTO,
+  SITUACOES_VERIFICACAO,
+  contemDocumentoPessoal,
+} from '../constants/conferenciaMulta';
 
 export const VALOR_MAXIMO_MULTA = 99999999.99; // DECIMAL(10, 2) no PostgreSQL
 export const INTEIRO_MAXIMO_MULTA = 2147483647; // INTEGER no PostgreSQL
@@ -235,6 +246,103 @@ export const decidirVinculoSchema = evidenciaVinculoSchema
     validarEvidencia(dados, ctx);
   });
 
+// --- Acompanhamento e conferência por órgão -------------------------------------------------
+
+/** Parâmetro de consulta vazio (`?status=`) equivale a filtro ausente. */
+const parametroOpcional = <T extends z.ZodType>(schema: T) =>
+  z.preprocess((valor) => (valor === '' ? undefined : valor), schema.optional());
+
+const dataCivilFiltro = z.string().trim().refine(ehDataCivilValida, 'Use uma data válida no formato YYYY-MM-DD');
+
+/**
+ * Filtros opcionais de GET /multas e GET /multas/resumo. Sem filtros, a listagem é a mesma de antes
+ * (mais recentes primeiro, limitada a 200). Datas são dias civis de America/Sao_Paulo, inclusivos.
+ */
+export const filtrosMultasSchema = z
+  .object({
+    status_pagamento: parametroOpcional(z.enum(STATUS_PAGAMENTO_MULTA, {
+      error: `Status de pagamento inválido. Aceitos: ${STATUS_PAGAMENTO_MULTA.join(', ')}`,
+    })),
+    situacao_vencimento: parametroOpcional(z.enum(SITUACOES_VENCIMENTO, {
+      error: `Situação de vencimento inválida. Aceitas: ${SITUACOES_VENCIMENTO.join(', ')}`,
+    })),
+    situacao_verificacao: parametroOpcional(z.enum(SITUACOES_VERIFICACAO, {
+      error: `Situação de verificação inválida. Aceitas: ${SITUACOES_VERIFICACAO.join(', ')}`,
+    })),
+    origem_verificacao: parametroOpcional(z.enum(ORIGENS_VERIFICACAO, {
+      error: `Origem inválida. Aceitas: ${ORIGENS_VERIFICACAO.join(', ')}`,
+    })),
+    de: parametroOpcional(dataCivilFiltro),
+    ate: parametroOpcional(dataCivilFiltro),
+    ordenar: parametroOpcional(z.enum(ORDENACOES_MULTAS, {
+      error: `Ordenação inválida. Aceitas: ${ORDENACOES_MULTAS.join(', ')}`,
+    })),
+  })
+  .strict()
+  .refine((f) => !f.de || !f.ate || f.de <= f.ate, {
+    path: ['ate'],
+    message: 'A data final não pode ser anterior à data inicial',
+  });
+
+const textoConferencia = (maximo: number, rotulo: string) =>
+  textoPostgres
+    .transform((valor) => valor.trim())
+    .refine((valor) => Array.from(valor).length <= maximo, `${rotulo} deve ter no máximo ${maximo} caracteres`)
+    .refine((valor) => !contemDocumentoPessoal(valor), `${rotulo} não pode conter CPF, CNH ou Renavam`)
+    .transform((valor) => (valor === '' ? null : valor))
+    .nullable()
+    .optional();
+
+/**
+ * Conferência manual em fonte autorizada. `versao_identificacao` é a versão dos identificadores
+ * exibida na tela: se outro gestor alterar órgão, auto ou veículo antes, a API responde 409.
+ */
+export const registrarConferenciaSchema = z
+  .object({
+    fonte: z.enum(FONTES_CONFERENCIA_MANUAL, {
+      error: `Fonte não habilitada para conferência manual. Aceitas: ${FONTES_CONFERENCIA_MANUAL.join(', ')}`,
+    }),
+    resultado: z.enum(RESULTADOS_CONFERENCIA, {
+      error: `Resultado inválido. Aceitos: ${RESULTADOS_CONFERENCIA.join(', ')}`,
+    }),
+    situacao_fonte: z
+      .enum(SITUACOES_FONTE, { error: `Situação na fonte inválida. Aceitas: ${SITUACOES_FONTE.join(', ')}` })
+      .nullable()
+      .optional(),
+    consultado_em: z
+      .string({ error: 'Informe a data e a hora da consulta' })
+      .trim()
+      .refine((valor) => valor.includes('T') && ehDataOuTimestampValido(valor), {
+        message: 'A data da consulta deve ser data e hora ISO válidas',
+      }),
+    referencia: textoConferencia(120, 'A referência'),
+    observacao: textoConferencia(500, 'A observação'),
+    versao_identificacao: z
+      .number({ error: 'Informe a versão da identificação exibida na tela' })
+      .int()
+      .positive()
+      .max(INTEIRO_MAXIMO_MULTA),
+  })
+  .strict()
+  .superRefine((dados, ctx) => {
+    const localizado = RESULTADOS_LOCALIZADOS.includes(dados.resultado);
+    if (localizado && !dados.situacao_fonte) {
+      ctx.addIssue({ code: 'custom', path: ['situacao_fonte'], message: 'Informe a situação exibida pela fonte' });
+    }
+    if (!localizado && dados.situacao_fonte) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['situacao_fonte'],
+        message: 'Sem registro localizado na fonte não há situação a informar',
+      });
+    }
+    if (dados.resultado === 'DIVERGENTE' && !dados.observacao) {
+      ctx.addIssue({ code: 'custom', path: ['observacao'], message: 'Descreva a divergência encontrada' });
+    }
+  });
+
+export type FiltrosMultasInput = z.infer<typeof filtrosMultasSchema>;
+export type RegistrarConferenciaInput = z.infer<typeof registrarConferenciaSchema>;
 export type EvidenciaVinculoInput = EvidenciaVinculoEntrada;
 export type ConsultaCandidatosInput = z.infer<typeof consultaCandidatosSchema>;
 export type DecidirVinculoInput = z.infer<typeof decidirVinculoSchema>;

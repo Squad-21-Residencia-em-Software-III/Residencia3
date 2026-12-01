@@ -2,6 +2,20 @@ import type { OrigemEvidenciaDecisao } from '../services/sugestaoMotoristaMulta'
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { FUSO_MULTAS, sqlInstanteIso, temOffset } from '../utils/dataMulta';
+import {
+  DIAS_VENCIMENTO_PROXIMO,
+  ORIGENS_VERIFICACAO,
+  SITUACOES_VENCIMENTO,
+  SITUACOES_VERIFICACAO,
+  type CanalConferencia,
+  type FonteConferenciaManual,
+  type OrdenacaoMultas,
+  type OrigemVerificacao,
+  type ResultadoConferencia,
+  type SituacaoFonte,
+  type SituacaoVencimento,
+  type SituacaoVerificacao,
+} from '../constants/conferenciaMulta';
 
 export const LIMITE_MAXIMO_MULTAS = 200;
 
@@ -38,9 +52,96 @@ export interface Multa extends Omit<NovaMulta, 'data_infracao'> {
   id: number;
   status_pagamento: StatusPagamentoMulta;
   versao_vinculo?: number;
+  /** Versão dos identificadores (órgão, auto, placa); mantida pela trigger do banco. */
+  versao_identificacao?: number;
   placa_veiculo_origem?: OrigemPlacaMulta | null;
   aviso_duplicidade?: boolean;
   somente_leitura?: boolean;
+  /** Calculada no dia civil de America/Sao_Paulo (somente na listagem). */
+  situacao_vencimento?: SituacaoVencimento;
+  /** Conferência mais recente e situação derivada (somente na listagem). */
+  verificacao?: VerificacaoMulta;
+}
+
+/** Resumo da conferência mais recente, sem referência nem observação (vão só para o histórico). */
+export interface UltimaConferencia {
+  id: number;
+  fonte: FonteConferenciaManual;
+  canal: CanalConferencia;
+  resultado: ResultadoConferencia;
+  situacao_fonte: SituacaoFonte | null;
+  consultado_em: string;
+  versao_identificacao: number;
+}
+
+export interface VerificacaoMulta {
+  situacao: SituacaoVerificacao;
+  origem: OrigemVerificacao;
+  versao_identificacao: number;
+  ultima_conferencia: UltimaConferencia | null;
+}
+
+export interface NovaConferencia {
+  multa_id: number;
+  fonte: FonteConferenciaManual;
+  resultado: ResultadoConferencia;
+  situacao_fonte: SituacaoFonte | null;
+  consultado_em: string;
+  referencia: string | null;
+  observacao: string | null;
+  orgao_autuador_conferido: string | null;
+  versao_identificacao: number;
+  autor_id: number;
+}
+
+/** Registro do histórico de conferências: autor por nome, sem e-mail ou documentos. */
+export interface ConferenciaMulta {
+  id: number;
+  multa_id: number;
+  fonte: FonteConferenciaManual;
+  canal: CanalConferencia;
+  resultado: ResultadoConferencia;
+  situacao_fonte: SituacaoFonte | null;
+  consultado_em: string;
+  registrado_em: string;
+  referencia: string | null;
+  observacao: string | null;
+  orgao_autuador_conferido: string | null;
+  versao_identificacao: number;
+  /** A conferência foi feita sobre os identificadores atuais da multa. */
+  identificacao_vigente: boolean;
+  autor_id: number;
+  autor_nome: string | null;
+}
+
+export interface FiltrosListagemMultas {
+  status_pagamento?: StatusPagamentoMulta;
+  situacao_vencimento?: SituacaoVencimento;
+  situacao_verificacao?: SituacaoVerificacao;
+  origem_verificacao?: OrigemVerificacao;
+  /** Dia civil inicial (inclusivo) da infração. */
+  de?: string;
+  /** Dia civil final (inclusivo) da infração. */
+  ate?: string;
+  ordenar?: OrdenacaoMultas;
+}
+
+export interface ResumoMultas {
+  /** Dia civil usado nas situações de vencimento. */
+  data_referencia: string;
+  fuso: string;
+  dias_vencimento_proximo: number;
+  limite_listagem: number;
+  /** Multas no escopo do perfil, sem filtros. */
+  total: number;
+  /** Multas no escopo que atendem aos filtros (pode passar do limite da listagem). */
+  total_filtrado: number;
+  pendentes: number;
+  valor_pendente: number;
+  sem_condutor: number;
+  por_situacao_vencimento: Record<SituacaoVencimento, number>;
+  por_situacao_verificacao: Record<SituacaoVerificacao, number>;
+  por_origem_verificacao: Record<OrigemVerificacao, number>;
 }
 
 // Espelha a constraint chk_multas_vinculos_historico_tipo
@@ -117,6 +218,165 @@ function normalizar({ vencimento_civil, infracao_iso, ...multa }: Multa & {
   };
 }
 
+// --- Acompanhamento: vencimento e verificação calculados no banco ----------------------------
+
+type LinhaAcompanhamento = Multa & {
+  vencimento_civil?: string | null;
+  infracao_iso?: string;
+  origem_verificacao: OrigemVerificacao;
+  situacao_verificacao: SituacaoVerificacao;
+  uc_id: number | null;
+  uc_fonte: FonteConferenciaManual | null;
+  uc_canal: CanalConferencia | null;
+  uc_resultado: ResultadoConferencia | null;
+  uc_situacao_fonte: SituacaoFonte | null;
+  uc_consultado_em: string | null;
+  uc_versao_identificacao: number | null;
+};
+
+/**
+ * Multas no escopo do perfil com a conferência mais recente (por data da consulta) e as situações
+ * derivadas. `hoje` (YYYY-MM-DD) substitui o dia civil atual apenas em testes.
+ */
+function consultaAcompanhamento(conexao: Knex, apenasAdministrativa: boolean, hoje?: string) {
+  const dia = hoje ? '?::date' : '(CURRENT_TIMESTAMP AT TIME ZONE ?)::date';
+  const valorDia = hoje ?? FUSO_MULTAS;
+  return conexao('multas')
+    .joinRaw(`LEFT JOIN LATERAL (
+      SELECT c.id, c.fonte, c.canal, c.resultado, c.situacao_fonte, c.consultado_em, c.versao_identificacao
+        FROM multas_conferencias c
+       WHERE c.multa_id = multas.id
+       ORDER BY c.consultado_em DESC, c.id DESC
+       LIMIT 1
+    ) uc ON true`)
+    .select(
+      'multas.*',
+      conexao.raw("to_char(multas.data_vencimento, 'YYYY-MM-DD') AS vencimento_civil"),
+      conexao.raw(`${sqlInstanteIso('multas.data_infracao')} AS infracao_iso`),
+      conexao.raw(
+        `CASE
+           WHEN multas.status_pagamento <> 'PENDENTE' THEN 'ENCERRADA'
+           WHEN multas.data_vencimento IS NULL THEN 'SEM_VENCIMENTO'
+           WHEN multas.data_vencimento < ${dia} THEN 'VENCIDA'
+           WHEN multas.data_vencimento = ${dia} THEN 'VENCE_HOJE'
+           WHEN multas.data_vencimento <= ${dia} + ?::int THEN 'PROXIMA'
+           ELSE 'NO_PRAZO'
+         END AS situacao_vencimento`,
+        [valorDia, valorDia, valorDia, DIAS_VENCIMENTO_PROXIMO]
+      ),
+      conexao.raw(`CASE
+           WHEN uc.id IS NULL THEN 'NAO_VERIFICADA'
+           WHEN uc.versao_identificacao <> multas.versao_identificacao THEN 'IDENTIFICACAO_ALTERADA'
+           WHEN uc.resultado = 'CORRESPONDENTE' AND uc.canal = 'INTEGRACAO' THEN 'CONFIRMADA_INTEGRACAO'
+           WHEN uc.resultado = 'CORRESPONDENTE' THEN 'CONFERIDA_MANUALMENTE'
+           WHEN uc.resultado = 'DIVERGENTE' THEN 'CONFERIDA_COM_DIVERGENCIA'
+           ELSE 'INCONCLUSIVA'
+         END AS situacao_verificacao`),
+      conexao.raw(`CASE
+           WHEN uc.id IS NULL THEN 'REGISTRO_INTERNO'
+           WHEN uc.canal = 'INTEGRACAO' THEN 'INTEGRACAO'
+           ELSE 'CONFERENCIA_MANUAL'
+         END AS origem_verificacao`),
+      'uc.id as uc_id',
+      'uc.fonte as uc_fonte',
+      'uc.canal as uc_canal',
+      'uc.resultado as uc_resultado',
+      'uc.situacao_fonte as uc_situacao_fonte',
+      conexao.raw(`${sqlInstanteIso('uc.consultado_em')} AS uc_consultado_em`),
+      'uc.versao_identificacao as uc_versao_identificacao'
+    )
+    .modify((q) => {
+      if (!apenasAdministrativa) return;
+      q.whereIn('multas.veiculo_id', conexao('veiculos').select('id').where('tipo_frota', 'ADMINISTRATIVA'));
+      q.select(conexao.raw(`multas.motorista_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM motoristas WHERE motoristas.id = multas.motorista_id AND tipo_motorista = 'FROTA'
+      ) AS somente_leitura`));
+    });
+}
+
+function aplicarFiltros(q: Knex.QueryBuilder, filtros: FiltrosListagemMultas): void {
+  if (filtros.status_pagamento) q.where('m.status_pagamento', filtros.status_pagamento);
+  if (filtros.situacao_vencimento) q.where('m.situacao_vencimento', filtros.situacao_vencimento);
+  if (filtros.situacao_verificacao) q.where('m.situacao_verificacao', filtros.situacao_verificacao);
+  if (filtros.origem_verificacao) q.where('m.origem_verificacao', filtros.origem_verificacao);
+  // Limites inclusivos no dia civil: [de 00:00, ate+1 00:00) em America/Sao_Paulo.
+  if (filtros.de) q.whereRaw('m.data_infracao >= (?::date::timestamp AT TIME ZONE ?)', [filtros.de, FUSO_MULTAS]);
+  if (filtros.ate) q.whereRaw('m.data_infracao < ((?::date + 1)::timestamp AT TIME ZONE ?)', [filtros.ate, FUSO_MULTAS]);
+}
+
+function aplicarOrdenacao(q: Knex.QueryBuilder, ordenar: OrdenacaoMultas = 'infracao_desc'): void {
+  if (ordenar === 'infracao_asc') {
+    q.orderBy('m.data_infracao', 'asc').orderBy('m.id', 'asc');
+    return;
+  }
+  if (ordenar === 'vencimento_asc') q.orderByRaw('m.data_vencimento ASC NULLS LAST');
+  if (ordenar === 'valor_desc') q.orderBy('m.valor', 'desc');
+  q.orderBy('m.data_infracao', 'desc').orderBy('m.id', 'desc');
+}
+
+function normalizarAcompanhamento({
+  origem_verificacao,
+  situacao_verificacao,
+  uc_id,
+  uc_fonte,
+  uc_canal,
+  uc_resultado,
+  uc_situacao_fonte,
+  uc_consultado_em,
+  uc_versao_identificacao,
+  ...multa
+}: LinhaAcompanhamento): Multa {
+  const normalizada = normalizar(multa);
+  return {
+    ...normalizada,
+    verificacao: {
+      situacao: situacao_verificacao,
+      origem: origem_verificacao,
+      versao_identificacao: multa.versao_identificacao ?? 1,
+      ultima_conferencia:
+        uc_id == null
+          ? null
+          : {
+              id: uc_id,
+              fonte: uc_fonte!,
+              canal: uc_canal!,
+              resultado: uc_resultado!,
+              situacao_fonte: uc_situacao_fonte,
+              consultado_em: uc_consultado_em!,
+              versao_identificacao: uc_versao_identificacao!,
+            },
+    },
+  };
+}
+
+function consultaConferencias(conexao: Knex, multaId: number) {
+  return conexao('multas_conferencias as c')
+    .innerJoin('multas as m', 'm.id', 'c.multa_id')
+    .innerJoin('usuarios as autor', 'autor.id', 'c.autor_id')
+    .where('c.multa_id', multaId)
+    .select(
+      'c.id',
+      'c.multa_id',
+      'c.fonte',
+      'c.canal',
+      'c.resultado',
+      'c.situacao_fonte',
+      conexao.raw(`${sqlInstanteIso('c.consultado_em')} AS consultado_em`),
+      conexao.raw(`${sqlInstanteIso('c.registrado_em')} AS registrado_em`),
+      'c.referencia',
+      'c.observacao',
+      'c.orgao_autuador_conferido',
+      'c.versao_identificacao',
+      conexao.raw('c.versao_identificacao = m.versao_identificacao AS identificacao_vigente'),
+      'c.autor_id',
+      'autor.nome as autor_nome'
+    );
+}
+
+function normalizarConferencia(linha: ConferenciaMulta): ConferenciaMulta {
+  return { ...linha, identificacao_vigente: Boolean(linha.identificacao_vigente) };
+}
+
 export const multaModel = {
   async cadastrar(dados: NovaMulta, trx?: Knex.Transaction): Promise<Multa> {
     const conexao = trx || db;
@@ -185,21 +445,111 @@ export const multaModel = {
     return rows > 0;
   },
 
-  async listar(limite = LIMITE_MAXIMO_MULTAS, apenasAdministrativa = false): Promise<Multa[]> {
-    const multas: Multa[] = await db('multas')
-      .select(colunasMulta(db))
-      .modify((q) => {
-        if (!apenasAdministrativa) return;
-        q.whereIn('veiculo_id', db('veiculos').select('id').where('tipo_frota', 'ADMINISTRATIVA'));
-        q.select(db.raw(`motorista_id IS NOT NULL AND NOT EXISTS (
-          SELECT 1 FROM motoristas WHERE motoristas.id = multas.motorista_id AND tipo_motorista = 'FROTA'
-        ) AS somente_leitura`));
-      })
-      .orderBy('data_infracao', 'desc')
-      .orderBy('id', 'desc')
+  async listar(
+    limite = LIMITE_MAXIMO_MULTAS,
+    apenasAdministrativa = false,
+    filtros: FiltrosListagemMultas = {},
+    hoje?: string
+  ): Promise<Multa[]> {
+    const multas: LinhaAcompanhamento[] = await db
+      .from(consultaAcompanhamento(db, apenasAdministrativa, hoje).as('m'))
+      .select('m.*')
+      .modify((q) => aplicarFiltros(q, filtros))
+      .modify((q) => aplicarOrdenacao(q, filtros.ordenar))
       .limit(normalizarLimite(limite));
 
-    return multas.map((multa) => normalizar(multa.somente_leitura ? { ...multa, motorista_id: null } : multa));
+    return multas.map((multa) =>
+      normalizarAcompanhamento(multa.somente_leitura ? { ...multa, motorista_id: null } : multa)
+    );
+  },
+
+  /** Contagens no escopo do perfil; `total_filtrado` usa os mesmos filtros da listagem. */
+  async resumo(apenasAdministrativa = false, filtros: FiltrosListagemMultas = {}, hoje?: string): Promise<ResumoMultas> {
+    return db.transaction(async (trx) => {
+      const base = () => trx.from(consultaAcompanhamento(trx, apenasAdministrativa, hoje).as('m'));
+      const [totais] = await base().select(
+        trx.raw('count(*)::int AS total'),
+        trx.raw("count(*) FILTER (WHERE m.status_pagamento = 'PENDENTE')::int AS pendentes"),
+        trx.raw("COALESCE(sum(m.valor) FILTER (WHERE m.status_pagamento = 'PENDENTE'), 0)::text AS valor_pendente"),
+        trx.raw("count(*) FILTER (WHERE m.motorista_id IS NULL AND m.status_pagamento <> 'CANCELADO')::int AS sem_condutor")
+      );
+      const [filtrado] = await base().modify((q) => aplicarFiltros(q, filtros)).select(trx.raw('count(*)::int AS total'));
+      const agrupar = async <T extends string>(coluna: string, valores: readonly T[]): Promise<Record<T, number>> => {
+        const linhas: { chave: T; total: number }[] = await base()
+          .select(`m.${coluna} as chave`, trx.raw('count(*)::int AS total'))
+          .groupBy(`m.${coluna}`);
+        const contagem = Object.fromEntries(valores.map((v) => [v, 0])) as Record<T, number>;
+        for (const linha of linhas) contagem[linha.chave] = linha.total;
+        return contagem;
+      };
+      const {
+        rows: [referencia],
+      } = await trx.raw(`SELECT to_char(${hoje ? '?::date' : '(CURRENT_TIMESTAMP AT TIME ZONE ?)::date'}, 'YYYY-MM-DD') AS dia`, [
+        hoje ?? FUSO_MULTAS,
+      ]);
+      return {
+        data_referencia: referencia.dia,
+        fuso: FUSO_MULTAS,
+        dias_vencimento_proximo: DIAS_VENCIMENTO_PROXIMO,
+        limite_listagem: LIMITE_MAXIMO_MULTAS,
+        total: totais.total,
+        total_filtrado: filtrado.total,
+        pendentes: totais.pendentes,
+        valor_pendente: Number(totais.valor_pendente),
+        sem_condutor: totais.sem_condutor,
+        por_situacao_vencimento: await agrupar('situacao_vencimento', SITUACOES_VENCIMENTO),
+        por_situacao_verificacao: await agrupar('situacao_verificacao', SITUACOES_VERIFICACAO),
+        por_origem_verificacao: await agrupar('origem_verificacao', ORIGENS_VERIFICACAO),
+      };
+    });
+  },
+
+  /** Situação consolidada da verificação de uma multa (mesma regra da listagem). */
+  async buscarVerificacao(id: number, conexao: Knex = db): Promise<VerificacaoMulta | undefined> {
+    const linha: LinhaAcompanhamento | undefined = await conexao
+      .from(consultaAcompanhamento(conexao, false).as('m'))
+      .select('m.*')
+      .where('m.id', id)
+      .first();
+    return linha ? normalizarAcompanhamento(linha).verificacao : undefined;
+  },
+
+  /** Compara o instante informado com a infração e com o relógio do banco (fuso civil se sem offset). */
+  async avaliarInstanteConsulta(
+    id: number,
+    consultadoEm: string,
+    trx: Knex.Transaction
+  ): Promise<{ no_futuro: boolean; anterior_infracao: boolean }> {
+    const instante = temOffset(consultadoEm) ? '?::timestamptz' : '(?::timestamp AT TIME ZONE ?)';
+    const valores = temOffset(consultadoEm) ? [consultadoEm] : [consultadoEm, FUSO_MULTAS];
+    const linha = await trx('multas')
+      .where({ id })
+      .first(
+        trx.raw(`${instante} > CURRENT_TIMESTAMP + interval '5 minutes' AS no_futuro`, valores),
+        trx.raw(`${instante} < data_infracao AS anterior_infracao`, valores)
+      );
+    return { no_futuro: Boolean(linha?.no_futuro), anterior_infracao: Boolean(linha?.anterior_infracao) };
+  },
+
+  async registrarConferencia(dados: NovaConferencia, trx: Knex.Transaction): Promise<ConferenciaMulta> {
+    const [criada] = await trx('multas_conferencias')
+      .insert({ ...dados, canal: 'MANUAL', consultado_em: expressaoInstante(dados.consultado_em, trx) })
+      .returning('id');
+    const [conferencia] = await consultaConferencias(trx, dados.multa_id).where('c.id', criada.id);
+    return normalizarConferencia(conferencia);
+  },
+
+  async listarConferencias(multaId: number, conexao: Knex = db): Promise<ConferenciaMulta[]> {
+    const linhas = await consultaConferencias(conexao, multaId)
+      .orderBy('c.consultado_em', 'desc')
+      .orderBy('c.id', 'desc')
+      .limit(LIMITE_MAXIMO_MULTAS);
+    return linhas.map(normalizarConferencia);
+  },
+
+  async possuiConferencia(multaId: number, conexao: Knex = db): Promise<boolean> {
+    const linha = await conexao('multas_conferencias').where({ multa_id: multaId }).first('id');
+    return Boolean(linha);
   },
 
   /**

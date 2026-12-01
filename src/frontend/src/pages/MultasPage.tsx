@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Alert,
   Badge,
@@ -14,8 +14,25 @@ import {
   TableFilterCollapse,
   TableToolbar,
 } from '../components/ui';
-import { LABELS_STATUS_MULTA } from '../types/multa';
-import type { DecisaoVinculoInput, Multa, NovaMultaInput, StatusPagamentoMulta } from '../types/multa';
+import {
+  LABELS_ORIGEM_VERIFICACAO,
+  LABELS_RESULTADO_CONFERENCIA,
+  LABELS_SITUACAO_VENCIMENTO,
+  LABELS_SITUACAO_VERIFICACAO,
+  LABELS_STATUS_MULTA,
+} from '../types/multa';
+import type {
+  DecisaoVinculoInput,
+  FiltrosMultas,
+  Multa,
+  NovaMultaInput,
+  OrdenacaoMultas,
+  OrigemVerificacao,
+  ResumoMultas,
+  SituacaoVencimento,
+  SituacaoVerificacao,
+  StatusPagamentoMulta,
+} from '../types/multa';
 import { multasApi } from '../services/api/multasApi';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { motoristasApi } from '../services/api/motoristasApi';
@@ -25,6 +42,7 @@ import { ModalMulta } from './multas/ModalMulta';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
 import { dataHoraLocalMulta, FUSO_MULTAS } from '../utils/dataMulta';
 import { usePermissao } from '../utils/permissoes';
+import { TOM_SITUACAO_VENCIMENTO, TOM_SITUACAO_VERIFICACAO } from '../utils/conferenciaMulta';
 
 function formatarDataHora(iso: string): string {
   try {
@@ -43,6 +61,22 @@ function brl(valor: number): string {
   return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
+function dataCivil(iso: string): string {
+  return iso.slice(0, 10).split('-').reverse().join('/');
+}
+
+const ORDENACOES: { value: OrdenacaoMultas; label: string }[] = [
+  { value: 'infracao_desc', label: 'Infração mais recente' },
+  { value: 'infracao_asc', label: 'Infração mais antiga' },
+  { value: 'vencimento_asc', label: 'Vencimento mais próximo' },
+  { value: 'valor_desc', label: 'Maior valor' },
+];
+
+/** Rótulo de filtro com a contagem do escopo calculada pela API (quando disponível). */
+function comContagem(rotulo: string, contagem?: number): string {
+  return contagem === undefined ? rotulo : `${rotulo} (${contagem})`;
+}
+
 export default function MultasPage() {
   const [multas, setMultas] = useState<Multa[]>([]);
   const { pode, podeNaFrota } = usePermissao();
@@ -59,8 +93,14 @@ export default function MultasPage() {
   const [multaExcluir, setMultaExcluir] = useState<Multa | null>(null);
   const [busca, setBusca] = useState('');
   const [filtroStatus, setFiltroStatus] = useState<'' | StatusPagamentoMulta>('');
+  const [filtroVencimento, setFiltroVencimento] = useState<'' | SituacaoVencimento>('');
+  const [filtroVerificacao, setFiltroVerificacao] = useState<'' | SituacaoVerificacao>('');
+  const [filtroOrigem, setFiltroOrigem] = useState<'' | OrigemVerificacao>('');
+  const [ordenar, setOrdenar] = useState<OrdenacaoMultas>('infracao_desc');
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
+  const [resumo, setResumo] = useState<ResumoMultas | null>(null);
+  const requisicaoAtual = useRef(0);
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
   const [avisoDuplicidade, setAvisoDuplicidade] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; erro: boolean } | null>(null);
@@ -70,18 +110,36 @@ export default function MultasPage() {
     setTimeout(() => setFeedback(null), 4000);
   };
 
+  // Situação, vencimento, origem, datas e ordenação são aplicados pela API, no escopo do perfil.
+  const filtrosApi = useMemo<FiltrosMultas>(
+    () => ({
+      status_pagamento: filtroStatus || undefined,
+      situacao_vencimento: filtroVencimento || undefined,
+      situacao_verificacao: filtroVerificacao || undefined,
+      origem_verificacao: filtroOrigem || undefined,
+      de: de || undefined,
+      ate: ate || undefined,
+      ordenar,
+    }),
+    [filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, de, ate, ordenar],
+  );
+
   const carregarDados = useCallback(async () => {
+    const requisicao = ++requisicaoAtual.current;
     try {
       setCarregando(true);
       setErroCarga(null);
       setAvisoDependencias(null);
 
-      const [resMultas, resVeiculos, resMotoristas, resDocs] = await Promise.allSettled([
-        multasApi.listar(),
+      const [resMultas, resVeiculos, resMotoristas, resDocs, resResumo] = await Promise.allSettled([
+        multasApi.listar(filtrosApi),
         veiculosApi.listar(),
         motoristasApi.listar(),
         documentosApi.listarVencimentos(),
+        Promise.resolve().then(() => multasApi.resumo(filtrosApi)),
       ]);
+      // Uma troca rápida de filtros não deixa uma resposta antiga sobrescrever a atual.
+      if (requisicao !== requisicaoAtual.current) return;
 
       if (resMultas.status === 'rejected') {
         throw resMultas.reason;
@@ -119,15 +177,17 @@ export default function MultasPage() {
       });
 
       setMultas(enriquecidas);
+      setResumo(resResumo.status === 'fulfilled' ? resResumo.value : null);
       setDocumentosAlerta(listaDocs.filter((d) => d.status_vencimento !== 'VALIDO'));
     } catch (err) {
+      if (requisicao !== requisicaoAtual.current) return;
       const msg = mensagemDeErro(err);
       setErroCarga(msg);
       exibirFeedback(msg, true);
     } finally {
-      setCarregando(false);
+      if (requisicao === requisicaoAtual.current) setCarregando(false);
     }
-  }, []);
+  }, [filtrosApi]);
 
   useEffect(() => {
     carregarDados();
@@ -144,7 +204,17 @@ export default function MultasPage() {
     };
   }, [documentosAlerta]);
 
+  // Com o resumo da API, os indicadores cobrem todo o escopo (inclusive além do limite da listagem).
   const kpis = useMemo(() => {
+    if (resumo) {
+      return {
+        total: resumo.total,
+        qtdPendentes: resumo.pendentes,
+        valorPendentes: brl(resumo.valor_pendente),
+        semMotorista: resumo.sem_condutor,
+        vencidas: resumo.por_situacao_vencimento.VENCIDA + resumo.por_situacao_vencimento.VENCE_HOJE,
+      };
+    }
     const pendentes = multas.filter((m) => m.status_pagamento === 'PENDENTE');
     return {
       total: multas.length,
@@ -152,13 +222,21 @@ export default function MultasPage() {
       valorPendentes: brl(pendentes.reduce((acc, m) => acc + Number(m.valor), 0)),
       semMotorista: multas.filter((m) => !m.motorista_id && !m.somente_leitura && m.status_pagamento !== 'CANCELADO')
         .length,
+      vencidas: multas.filter((m) => m.situacao_vencimento === 'VENCIDA' || m.situacao_vencimento === 'VENCE_HOJE')
+        .length,
     };
-  }, [multas]);
+  }, [multas, resumo]);
+
+  const listagemLimitada = Boolean(resumo && resumo.total_filtrado > multas.length);
 
   const filtradas = useMemo(() => {
     const termo = busca.trim().toLowerCase();
     return multas.filter((m) => {
+      // Fallback local caso a API ainda não aplique os filtros (ex.: versão anterior do backend).
       if (filtroStatus && m.status_pagamento !== filtroStatus) return false;
+      if (filtroVencimento && m.situacao_vencimento && m.situacao_vencimento !== filtroVencimento) return false;
+      if (filtroVerificacao && m.verificacao && m.verificacao.situacao !== filtroVerificacao) return false;
+      if (filtroOrigem && m.verificacao && m.verificacao.origem !== filtroOrigem) return false;
       const dia = dataHoraLocalMulta(m.data_infracao).slice(0, 10);
       if (de && dia < de) return false;
       if (ate && dia > ate) return false;
@@ -173,13 +251,16 @@ export default function MultasPage() {
         String(m.id).includes(termo)
       );
     });
-  }, [multas, busca, filtroStatus, de, ate]);
+  }, [multas, busca, filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, de, ate]);
 
-  const temFiltro = Boolean(busca || filtroStatus || de || ate);
+  const temFiltro = Boolean(busca || filtroStatus || filtroVencimento || filtroVerificacao || filtroOrigem || de || ate);
 
   const limparFiltros = () => {
     setBusca('');
     setFiltroStatus('');
+    setFiltroVencimento('');
+    setFiltroVerificacao('');
+    setFiltroOrigem('');
     setDe('');
     setAte('');
   };
@@ -269,7 +350,7 @@ export default function MultasPage() {
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
           label="Multas registradas"
           value={kpis.total}
@@ -281,6 +362,12 @@ export default function MultasPage() {
           value={kpis.valorPendentes}
           tone={kpis.qtdPendentes > 0 ? 'danger' : 'success'}
           subtitle="Valor acumulado pendente"
+        />
+        <MetricCard
+          label="Vencidas ou vencendo hoje"
+          value={kpis.vencidas}
+          tone={kpis.vencidas > 0 ? 'danger' : 'neutral'}
+          subtitle={resumo ? `Dia de referência ${dataCivil(resumo.data_referencia)}` : 'Pendentes com prazo esgotado'}
         />
         <MetricCard
           label="Sem condutor identificado"
@@ -296,7 +383,9 @@ export default function MultasPage() {
           subtitle={
             carregando
               ? 'Carregando autuações...'
-              : `${filtradas.length} ${filtradas.length === 1 ? 'registro' : 'registros'}`
+              : listagemLimitada && resumo
+                ? `${filtradas.length} exibidos de ${resumo.total_filtrado} (limite de ${resumo.limite_listagem})`
+                : `${filtradas.length} ${filtradas.length === 1 ? 'registro' : 'registros'}`
           }
           actions={<BotaoExportarRelatorio tipo="multas" />}
           newLabel={podeRegistrar ? 'Registrar multa' : undefined}
@@ -324,10 +413,57 @@ export default function MultasPage() {
             ]}
           />
 
+          <FilterSelect
+            aria-label="Filtrar por vencimento"
+            value={filtroVencimento}
+            onChange={(val) => setFiltroVencimento(val as '' | SituacaoVencimento)}
+            options={[
+              { value: '', label: 'Todos os vencimentos' },
+              ...(Object.keys(LABELS_SITUACAO_VENCIMENTO) as SituacaoVencimento[]).map((s) => ({
+                value: s,
+                label: comContagem(LABELS_SITUACAO_VENCIMENTO[s], resumo?.por_situacao_vencimento[s]),
+              })),
+            ]}
+          />
+
+          <FilterSelect
+            aria-label="Filtrar por verificação"
+            value={filtroVerificacao}
+            onChange={(val) => setFiltroVerificacao(val as '' | SituacaoVerificacao)}
+            options={[
+              { value: '', label: 'Todas as verificações' },
+              ...(Object.keys(LABELS_SITUACAO_VERIFICACAO) as SituacaoVerificacao[]).map((s) => ({
+                value: s,
+                label: comContagem(LABELS_SITUACAO_VERIFICACAO[s], resumo?.por_situacao_verificacao[s]),
+              })),
+            ]}
+          />
+
+          <FilterSelect
+            aria-label="Filtrar por origem da informação"
+            value={filtroOrigem}
+            onChange={(val) => setFiltroOrigem(val as '' | OrigemVerificacao)}
+            options={[
+              { value: '', label: 'Todas as origens' },
+              ...(Object.keys(LABELS_ORIGEM_VERIFICACAO) as OrigemVerificacao[]).map((o) => ({
+                value: o,
+                label: comContagem(LABELS_ORIGEM_VERIFICACAO[o], resumo?.por_origem_verificacao[o]),
+              })),
+            ]}
+          />
+
+          <FilterSelect
+            aria-label="Ordenar multas"
+            value={ordenar}
+            onChange={(val) => setOrdenar(val as OrdenacaoMultas)}
+            options={ORDENACOES}
+          />
+
           <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span>De:</span>
+            <span>Infração de:</span>
             <input
               type="date"
+              aria-label="Infração a partir de"
               value={de}
               onChange={(e) => setDe(e.target.value)}
               className="h-[38px] rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -335,6 +471,7 @@ export default function MultasPage() {
             <span>Até:</span>
             <input
               type="date"
+              aria-label="Infração até"
               value={ate}
               onChange={(e) => setAte(e.target.value)}
               className="h-[38px] rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
@@ -348,6 +485,13 @@ export default function MultasPage() {
           )}
         </TableFilterCollapse>
 
+        {listagemLimitada && resumo && (
+          <Alert tone="info" className="mx-4 mb-3">
+            A consulta encontrou {resumo.total_filtrado} multas; são exibidas as {multas.length} primeiras pela ordenação
+            escolhida. Refine os filtros para ver as demais.
+          </Alert>
+        )}
+
         <Table>
           <thead>
             <tr>
@@ -359,19 +503,20 @@ export default function MultasPage() {
               <th>Valor</th>
               <th>Pontos</th>
               <th>Status</th>
+              <th>Verificação</th>
               <th>Ações</th>
             </tr>
           </thead>
           <tbody>
             {carregando ? (
               <tr>
-                <td colSpan={9} className="p-9 text-center text-slate-500">
+                <td colSpan={10} className="p-9 text-center text-slate-500">
                   Carregando autuações da API...
                 </td>
               </tr>
             ) : erroCarga ? (
               <tr>
-                <td colSpan={9} className="p-9 text-center text-rose-600">
+                <td colSpan={10} className="p-9 text-center text-rose-600">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                     <Button variant="outline" size="sm" onClick={carregarDados}>
@@ -382,7 +527,7 @@ export default function MultasPage() {
               </tr>
             ) : filtradas.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-8 text-center text-slate-400">
+                <td colSpan={10} className="p-8 text-center text-slate-400">
                   {temFiltro ? 'Nenhuma multa corresponde aos filtros aplicados.' : 'Nenhuma multa registrada.'}
                 </td>
               </tr>
@@ -396,7 +541,14 @@ export default function MultasPage() {
                     <div className="text-[0.8125rem] text-slate-700">{formatarDataHora(m.data_infracao)}</div>
                     {m.data_vencimento && (
                       <div className="text-[0.6875rem] text-slate-400">
-                        Venc.: {m.data_vencimento.slice(0, 10).split('-').reverse().join('/')}
+                        Venc.: {dataCivil(m.data_vencimento)}
+                      </div>
+                    )}
+                    {m.situacao_vencimento && m.situacao_vencimento !== 'ENCERRADA' && m.situacao_vencimento !== 'NO_PRAZO' && (
+                      <div className="mt-1">
+                        <Badge tone={TOM_SITUACAO_VENCIMENTO[m.situacao_vencimento]}>
+                          {LABELS_SITUACAO_VENCIMENTO[m.situacao_vencimento]}
+                        </Badge>
                       </div>
                     )}
                   </td>
@@ -461,6 +613,23 @@ export default function MultasPage() {
                     </Badge>
                   </td>
                   <td>
+                    {m.verificacao ? (
+                      <div>
+                        <Badge tone={TOM_SITUACAO_VERIFICACAO[m.verificacao.situacao]}>
+                          {LABELS_SITUACAO_VERIFICACAO[m.verificacao.situacao]}
+                        </Badge>
+                        {m.verificacao.ultima_conferencia && (
+                          <div className="mt-1 text-[0.6875rem] text-slate-500">
+                            {LABELS_RESULTADO_CONFERENCIA[m.verificacao.ultima_conferencia.resultado]} em{' '}
+                            {formatarDataHora(m.verificacao.ultima_conferencia.consultado_em)}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
+                  </td>
+                  <td>
                     <div className="flex items-center justify-start gap-1.5">
                       {podeGerenciar(m) ? (
                         <>
@@ -503,6 +672,7 @@ export default function MultasPage() {
           onSalvar={handleSalvar}
           onDecidirVinculo={handleDecidirVinculo}
           onRecarregar={() => { setModalAberto(false); void carregarDados(); }}
+          onConferenciaRegistrada={() => void carregarDados()}
         />
       )}
 
