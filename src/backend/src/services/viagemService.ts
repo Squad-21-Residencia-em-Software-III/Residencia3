@@ -38,6 +38,7 @@ import { prepararEventoViagem } from './publicacaoEventosViagem';
 import {
   estimarRoteiroAdministrativo,
   persistirRevisaoRoteiroAdministrativoNaTransacao,
+  preValidarGestorSolicitacaoRoteiro,
 } from './roteiroAdministrativoService';
 import type { ResultadoCalculoRoteiroAdministrativo } from './roteiroAdministrativo';
 import {
@@ -503,6 +504,21 @@ async function registrarAuditoria(trx: Knex.Transaction, autorId: number, acao: 
   );
 }
 
+export async function travarSolicitacaoAntesDaViagemAdministrativa(
+  trx: Knex.Transaction,
+  viagemId: number,
+  modo: 'SHARE' | 'UPDATE',
+): Promise<void> {
+  // Ordem canônica de bloqueio alinhada aos triggers da SCRUM-280 e às revisões da SCRUM-281:
+  // sempre travar solicitacoes_viagem antes de viagens_frota para impedir deadlock (40P01).
+  const ref = await trx('viagens_frota')
+    .where({ id: viagemId })
+    .first<{ solicitacao_id: number | null }>('solicitacao_id');
+  if (ref?.solicitacao_id == null) return;
+  const consulta = trx('solicitacoes_viagem').where({ id: ref.solicitacao_id });
+  await (modo === 'UPDATE' ? consulta.forUpdate() : consulta.forShare()).first('id');
+}
+
 export async function buscarParaAtualizar(trx: Knex.Transaction, tipo: TipoOperacao, id: number) {
   const viagem = await trx(OPERACOES[tipo].tabela).where({ id }).forUpdate().first();
   if (!viagem) {
@@ -522,6 +538,7 @@ async function detalhar(trx: Knex.Transaction, tipo: TipoOperacao, id: number): 
 export async function registrarCheckpointParadaAdministrativa(
   trx: Knex.Transaction, viagemId: number, paradaId: number, autor: AutorMarcoGps, gps: EntradaMarcoGps,
 ) {
+  await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
   const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);
   await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem);
   if (gps.versao === null) throw new AppError('Informe a versão da parada.', 422, 'GPS_MARCO_CONFLITO');
@@ -546,6 +563,7 @@ export const viagemService = {
   async consultarPoliticaGps(tipo: TipoOperacao, id: number, autor: AutorMarcoGps) {
     return db.transaction(async trx => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
+      else await travarSolicitacaoAntesDaViagemAdministrativa(trx, id, 'SHARE');
       const viagem = await buscarParaAtualizar(trx, tipo, id);
       await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
       await revalidarAutorGps(trx, autor);
@@ -715,11 +733,7 @@ export const viagemService = {
       throw new AppError('O término planejado deve ser posterior ao início', 400);
     }
     return db.transaction(async (trx) => {
-      // Ordem canônica alinhada às revisões de roteiro (SCRUM-280/281): solicitacoes_viagem -> viagens_frota.
-      const ref = await trx('viagens_frota').where({ id }).first<{ solicitacao_id: number | null }>('solicitacao_id');
-      if (ref?.solicitacao_id != null) {
-        await trx('solicitacoes_viagem').where({ id: ref.solicitacao_id }).forShare().first('id');
-      }
+      await travarSolicitacaoAntesDaViagemAdministrativa(trx, id, 'SHARE');
       const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', id);
       const solicitacao = await trx('solicitacoes_viagem').where({ id: viagem.solicitacao_id }).first();
       if (!solicitacao) throw new AppError('Solicitação da viagem não encontrada', 404);
@@ -819,6 +833,7 @@ export const viagemService = {
           'RECURSO_DESATIVADO'
         );
       }
+      await preValidarGestorSolicitacaoRoteiro(dados.solicitacao_id, autor);
       estimativaRoteiroAdm = await estimarRoteiroAdministrativo(dados.roteiro_administrativo.roteiro);
     }
 
@@ -870,11 +885,7 @@ export const viagemService = {
       if (tipo === 'SVO') {
         await travarAgendaSvo(trx);
       } else {
-        // Ordem canônica alinhada às revisões de roteiro (SCRUM-280/281): solicitacoes_viagem -> viagens_frota.
-        const ref = await trx('viagens_frota').where({ id: viagemId }).first<{ solicitacao_id: number | null }>('solicitacao_id');
-        if (ref?.solicitacao_id != null) {
-          await trx('solicitacoes_viagem').where({ id: ref.solicitacao_id }).forShare().first('id');
-        }
+        await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
       }
       let viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
@@ -1000,6 +1011,7 @@ export const viagemService = {
 
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
+      else await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'UPDATE');
       const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
       const recibo = await prepararReenvioMarco(trx, autor, viagem, tipo + ':FINALIZAR:' + viagemId, gps, kmFinal, evidenciaId);
@@ -1155,6 +1167,7 @@ export const viagemService = {
 
     const executar = async (trx: Knex.Transaction) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
+      else await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'UPDATE');
       const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       // Ordem SVO confirmada e ainda sem recursos (BL27) também pode ser cancelada,
       // senão a solicitação ficaria presa em CONFIRMADA

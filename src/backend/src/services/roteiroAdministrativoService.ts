@@ -11,6 +11,7 @@ import {
   type VersaoRoteiroAdministrativo,
 } from '../models/roteiroAdministrativoModel';
 import type { Usuario } from '../models/usuarioModel';
+import { periodoDaSolicitacao } from './disponibilidadeService';
 import { criarMapasService } from './mapasService';
 import {
   calcularRoteiroAdministrativo,
@@ -160,6 +161,67 @@ export function montarPlanejamentoAdministrativo(
   };
 }
 
+function paraIsoOuNulo(valor?: Date | string | null): string | null {
+  if (valor === undefined || valor === null) return null;
+  const data = typeof valor === 'string' ? new Date(valor) : valor;
+  return Number.isFinite(data.getTime()) ? data.toISOString() : null;
+}
+
+function periodoVigenteParaRoteiro(
+  solicitacao: Pick<SolicitacaoRoteiroRow, 'data_saida_desejada' | 'data_chegada_desejada'>,
+  viagemAtiva?: Pick<ViagemRoteiroRow, 'inicio_previsto' | 'fim_previsto'>,
+): {
+  inicioPrevisto: Date | string;
+  fimPrevisto: Date | string | null;
+  finsPrevistosAceitos: (Date | string)[];
+} {
+  const inicioPrevisto = viagemAtiva?.inicio_previsto ?? solicitacao.data_saida_desejada;
+  const fimExplicito = viagemAtiva?.fim_previsto ?? solicitacao.data_chegada_desejada;
+  if (fimExplicito !== undefined && fimExplicito !== null) {
+    return {
+      inicioPrevisto,
+      fimPrevisto: fimExplicito,
+      finsPrevistosAceitos: [fimExplicito],
+    };
+  }
+  const periodo = periodoDaSolicitacao({
+    data_saida_desejada: inicioPrevisto,
+    data_chegada_desejada: null,
+  });
+  const fimFallbackUmaHora = new Date(periodo.inicio.getTime() + 60 * 60 * 1000);
+  return {
+    inicioPrevisto,
+    fimPrevisto: null,
+    finsPrevistosAceitos: [periodo.fim, fimFallbackUmaHora],
+  };
+}
+
+export async function preValidarGestorSolicitacaoRoteiro(
+  solicitacaoId: number,
+  autor: AutorRoteiroAdm,
+): Promise<void> {
+  await db.transaction(async (trx) => {
+    const solicitacao = await trx<SolicitacaoRoteiroRow>('solicitacoes_viagem')
+      .where({ id: solicitacaoId })
+      .first('id', 'unidade_id', 'status');
+    if (!solicitacao) {
+      throw new AppError('Solicitação de viagem não encontrada', 404);
+    }
+    await garantirGestorRoteiroAdministrativo(trx, autor, solicitacao.unidade_id);
+    if (['RECUSADA', 'CANCELADA', 'EXPIRADA'].includes(solicitacao.status)) {
+      throw new AppError('Não é possível revisar o roteiro de uma solicitação encerrada.', 409);
+    }
+    const viagem = await trx<ViagemRoteiroRow>('viagens_frota')
+      .where({ solicitacao_id: solicitacaoId })
+      .whereNot('status', 'CANCELADA')
+      .orderBy('id', 'desc')
+      .first('id', 'status');
+    if (viagem && ['CONCLUIDA', 'CANCELADA'].includes(viagem.status)) {
+      throw new AppError('Não é possível revisar o roteiro de uma viagem encerrada.', 409);
+    }
+  });
+}
+
 export async function persistirRevisaoRoteiroAdministrativoNaTransacao(
   trx: Knex.Transaction,
   solicitacao: SolicitacaoRoteiroRow,
@@ -179,6 +241,7 @@ export async function persistirRevisaoRoteiroAdministrativoNaTransacao(
 
   const paradasVigentes = await roteiroAdministrativoModel.listarParadasPorSolicitacao(solicitacao.id, trx);
   const emExecucao = viagemAtiva?.status === 'EM_ANDAMENTO';
+  const periodoVigente = periodoVigenteParaRoteiro(solicitacao, viagemAtiva);
   const revisao = validarRevisaoRoteiroAdministrativo(revisaoEntrada, {
     versao: solicitacao.versao_roteiro ?? 0,
     paradas: paradasVigentes.map((p) => ({
@@ -195,7 +258,9 @@ export async function persistirRevisaoRoteiroAdministrativoNaTransacao(
         ? { latitude: solicitacao.origem_lat, longitude: solicitacao.origem_lng }
         : null,
     },
-    inicioPrevisto: viagemAtiva?.inicio_previsto ?? solicitacao.data_saida_desejada,
+    inicioPrevisto: periodoVigente.inicioPrevisto,
+    fimPrevisto: periodoVigente.fimPrevisto,
+    finsPrevistosAceitos: periodoVigente.finsPrevistosAceitos,
     emExecucao,
   });
 
@@ -256,6 +321,8 @@ function formatarRoteiroDto(
     versaoRoteiroInicio: viagem?.versao_roteiro_inicio ?? null,
     viagemId: viagem?.id ?? null,
     viagemStatus: viagem?.status ?? null,
+    inicioPrevisto: paraIsoOuNulo(viagem?.inicio_previsto ?? solicitacao.data_saida_desejada),
+    fimPrevisto: paraIsoOuNulo(viagem?.fim_previsto ?? solicitacao.data_chegada_desejada),
     retornarOrigem: Boolean(solicitacao.retornar_origem),
     origem: {
       endereco: solicitacao.origem,
@@ -289,6 +356,7 @@ function formatarRoteiroDto(
 
 export const roteiroAdministrativoService = {
   async consultar(solicitacaoId: number, autor: AutorRoteiroAdm) {
+    exigirMultiplasParadasAtivo();
     return db.transaction(async (trx) => {
       const conta = await trx('usuarios')
         .where({ id: autor.id })
@@ -336,6 +404,7 @@ export const roteiroAdministrativoService = {
   },
 
   async listarVersoes(solicitacaoId: number, autor: AutorRoteiroAdm): Promise<VersaoRoteiroAdministrativo[]> {
+    exigirMultiplasParadasAtivo();
     return db.transaction(async (trx) => {
       const solicitacao = await trx<SolicitacaoRoteiroRow>('solicitacoes_viagem')
         .where({ id: solicitacaoId })
@@ -359,6 +428,8 @@ export const roteiroAdministrativoService = {
       throw new AppError('Você não tem permissão para revisar o roteiro administrativo.', 403);
     }
     const revisao = revisaoRoteiroAdministrativoSchema.parse(entrada);
+    // Autoriza conta, perfil, unidade e situação do registro antes de chamar o provedor externo de mapas.
+    await preValidarGestorSolicitacaoRoteiro(solicitacaoId, autor);
     // Calcula a estimativa fora da transação para nunca segurar locks enquanto chama o provedor OSRM.
     const estimativa = await estimarRoteiroAdministrativo(revisao.roteiro, calcular);
 

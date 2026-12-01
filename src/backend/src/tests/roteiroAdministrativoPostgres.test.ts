@@ -5,12 +5,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
+import { configNotificacoes } from '../config/notificacoes';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { PERFIS, tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel';
 
 const habilitado = process.env.ROTEIRO_ADM_POSTGRES_TESTS === '1';
 const recursosOriginais = env.recursosOperacionais;
+const notificacoesOriginais = configNotificacoes.ativas;
 const chave = () => randomBytes(4).toString('hex');
 const instante = (minutos: number) => new Date(Date.now() + minutos * 60_000).toISOString();
 
@@ -65,6 +67,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
 
   afterEach(() => {
     env.recursosOperacionais = recursosOriginais;
+    configNotificacoes.ativas = notificacoesOriginais;
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -120,6 +123,19 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       })
       .expect(201);
 
+    // Flag desligada também bloqueia GET /roteiro, GET /roteiro/versoes e PUT /roteiro com 404 RECURSO_DESATIVADO.
+    await request(app)
+      .get(`/api/solicitacoes-viagem/${legada.body.id}/roteiro`)
+      .set('Authorization', gestor.token)
+      .expect(404)
+      .expect(({ body }) => expect(body.codigo).toBe('RECURSO_DESATIVADO'));
+
+    await request(app)
+      .get(`/api/solicitacoes-viagem/${legada.body.id}/roteiro/versoes`)
+      .set('Authorization', gestor.token)
+      .expect(404)
+      .expect(({ body }) => expect(body.codigo).toBe('RECURSO_DESATIVADO'));
+
     await request(app)
       .put(`/api/solicitacoes-viagem/${legada.body.id}/roteiro`)
       .set('Authorization', gestor.token)
@@ -128,11 +144,13 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
         justificativa: 'Tentativa com flag desligada',
         roteiro: roteiroBase(inicio, fim, []),
       })
-      .expect(404);
+      .expect(404)
+      .expect(({ body }) => expect(body.codigo).toBe('RECURSO_DESATIVADO'));
   });
 
   it('valida 0/8/9 paradas, IDs alheios, autorização por unidade/perfil, provedor fora, aprovação/início, execução, concorrência com A6 e rollback atômico', async () => {
     env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true' });
+    configNotificacoes.ativas = true;
     const osrmFora = vi.fn<typeof fetch>(async () => Response.json({ code: 'TooBig' }));
     vi.stubGlobal('fetch', osrmFora);
 
@@ -213,7 +231,8 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
     expect(consultaInicial.body.paradas).toHaveLength(8);
     expect(consultaInicial.body.metodoCalculoDistancia).toBe('INDISPONIVEL');
 
-    // Motorista e gestor de outra unidade são negados na revisão (403).
+    // Motorista e gestor de outra unidade são negados na revisão (403) ANTES de chamar o provedor de mapas.
+    const chamadasMapaAntes = osrmFora.mock.calls.length;
     await request(app)
       .put(`/api/solicitacoes-viagem/${solId}/roteiro`)
       .set('Authorization', motoristaUser.token)
@@ -224,6 +243,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       .set('Authorization', gestorB.token)
       .send({ versaoRoteiro: 1, justificativa: 'Unidade alheia', roteiro: roteiroBase(inicio, fim, []) })
       .expect(403);
+    expect(osrmFora).toHaveBeenCalledTimes(chamadasMapaAntes);
 
     // ID de parada alheio rejeitado (422).
     await request(app)
@@ -236,7 +256,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       })
       .expect(422);
 
-    // Aprovação e agendamento registram versao_roteiro_aprovada imutável (reduzindo para 2 paradas).
+    // Aprovação e agendamento: divergência de período no agendamento é rejeitada sem mutar versão/auditoria.
     await request(app)
       .patch(`/api/solicitacoes-viagem/${solId}/aprovar`)
       .set('Authorization', gestorA.token)
@@ -244,6 +264,36 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
 
     const p1 = consultaInicial.body.paradas[0];
     const p2 = consultaInicial.body.paradas[1];
+    const auditoriaAntesAgendamentoDivergente = await db('auditoria')
+      .where('acao', 'like', `%solicitacao=${solId}%`)
+      .count<{ total: string }[]>({ total: 'id' })
+      .first();
+    await request(app)
+      .post('/api/viagens')
+      .set('Authorization', gestorA.token)
+      .send({
+        tipo_operacao: 'ADMINISTRATIVA',
+        solicitacao_id: solId,
+        veiculo_id: veiculo.id,
+        motorista_id: motorista.id,
+        roteiro_administrativo: {
+          versaoRoteiro: 1,
+          justificativa: 'Período divergente no agendamento',
+          roteiro: roteiroBase(inicio, instante(240), [
+            { id: p1.id, endereco: p1.endereco, coordenadas: p1.coordenadas },
+          ]),
+        },
+      })
+      .expect(409)
+      .expect(({ body }) => expect(body.codigo).toBe('ROTEIRO_PERIODO_REQUER_REPROGRAMACAO'));
+    expect((await db('solicitacoes_viagem').where({ id: solId }).first()).versao_roteiro).toBe(1);
+    const auditoriaDepoisAgendamentoDivergente = await db('auditoria')
+      .where('acao', 'like', `%solicitacao=${solId}%`)
+      .count<{ total: string }[]>({ total: 'id' })
+      .first();
+    expect(auditoriaDepoisAgendamentoDivergente?.total).toBe(auditoriaAntesAgendamentoDivergente?.total);
+
+    // Agendamento válido com período coerente registra versao_roteiro_aprovada imutável (reduzindo para 2 paradas).
     const agendada = await request(app)
       .post('/api/viagens')
       .set('Authorization', gestorA.token)
@@ -265,7 +315,61 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
     const viagemId = agendada.body.id as number;
     expect((await db('viagens_frota').where({ id: viagemId }).first()).versao_roteiro_aprovada).toBe(2);
 
-    // Concorrência entre revisão de roteiro (v2 -> v3) e reprogramação A6 (v0 -> v1) mantém versões independentes.
+    // Cria outra viagem ocupando a janela [240, 360] para comprovar que tentativa temporal no PUT com recurso ocupado não altera roteiro/versão/auditoria.
+    const solOcupacao = await request(app)
+      .post('/api/solicitacoes-viagem')
+      .set('Authorization', solicitante.token)
+      .send({
+        unidade_id: unidadeA,
+        origem: 'HEMOSE',
+        destino: 'LACEN',
+        finalidade: 'Ocupação futura',
+        data_saida_desejada: instante(240),
+        data_chegada_desejada: instante(360),
+      })
+      .expect(201);
+    await request(app)
+      .patch(`/api/solicitacoes-viagem/${solOcupacao.body.id}/aprovar`)
+      .set('Authorization', gestorA.token)
+      .expect(200);
+    await request(app)
+      .post('/api/viagens')
+      .set('Authorization', gestorA.token)
+      .send({
+        tipo_operacao: 'ADMINISTRATIVA',
+        solicitacao_id: solOcupacao.body.id,
+        veiculo_id: veiculo.id,
+        motorista_id: motorista.id,
+      })
+      .expect(201);
+
+    const auditoriaAntesTemporal = await db('auditoria')
+      .where('acao', 'like', `%solicitacao=${solId}%`)
+      .count<{ total: string }[]>({ total: 'id' })
+      .first();
+    await request(app)
+      .put(`/api/solicitacoes-viagem/${solId}/roteiro`)
+      .set('Authorization', gestorA.token)
+      .send({
+        versaoRoteiro: 2,
+        justificativa: 'Tentativa de estender fim sobre janela ocupada',
+        roteiro: roteiroBase(instante(250), instante(330), [
+          { id: p1.id, endereco: p1.endereco, coordenadas: p1.coordenadas },
+          { id: p2.id, endereco: 'Não deve gravar', coordenadas: p2.coordenadas },
+        ]),
+      })
+      .expect(409)
+      .expect(({ body }) => expect(body.codigo).toBe('ROTEIRO_PERIODO_REQUER_REPROGRAMACAO'));
+    expect((await db('solicitacoes_viagem').where({ id: solId }).first()).versao_roteiro).toBe(2);
+    expect((await db('solicitacoes_viagem_paradas').where({ id: p2.id }).first()).endereco).toBe(p2.endereco);
+    const auditoriaDepoisTemporal = await db('auditoria')
+      .where('acao', 'like', `%solicitacao=${solId}%`)
+      .count<{ total: string }[]>({ total: 'id' })
+      .first();
+    expect(auditoriaDepoisTemporal?.total).toBe(auditoriaAntesTemporal?.total);
+
+    // Concorrência real entre revisão de roteiro (com período anterior) e reprogramação A6 (com novo período):
+    // sem deadlock (zero 500) e sem falso sucesso silencioso com período divergente.
     const novoInicio = instante(90);
     const novoFim = instante(210);
     const [resRev, resA6] = await Promise.all([
@@ -291,13 +395,37 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
           chave_idempotencia: randomUUID(),
         }),
     ]);
-    expect(resRev.status, JSON.stringify(resRev.body)).toBe(200);
     expect(resA6.status, JSON.stringify(resA6.body)).toBe(200);
-    expect((await db('solicitacoes_viagem').where({ id: solId }).first()).versao_roteiro).toBe(3);
+    expect([200, 409]).toContain(resRev.status);
+    if (resRev.status === 409) {
+      expect(resRev.body.codigo).toBe('ROTEIRO_PERIODO_REQUER_REPROGRAMACAO');
+      // Publica agora v3 com o período efetivo atualizado por A6.
+      await request(app)
+        .put(`/api/solicitacoes-viagem/${solId}/roteiro`)
+        .set('Authorization', gestorA.token)
+        .send({
+          versaoRoteiro: 2,
+          justificativa: 'Revisão geográfica alinhada ao novo período A6',
+          roteiro: roteiroBase(novoInicio, novoFim, [
+            { id: p1.id, endereco: p1.endereco, coordenadas: p1.coordenadas },
+            { id: p2.id, endereco: 'Parada 2 ajustada', coordenadas: p2.coordenadas },
+          ]),
+        })
+        .expect(200);
+    }
+    const solPosA6 = await db('solicitacoes_viagem').where({ id: solId }).first();
+    expect(solPosA6.versao_roteiro).toBe(3);
+    // A6 preserva o período solicitado original na solicitação e gera notificação operacional.
+    expect(new Date(solPosA6.data_saida_desejada).getTime()).toBe(Date.parse(inicio));
+    expect(new Date(solPosA6.data_chegada_desejada).getTime()).toBe(Date.parse(fim));
     expect((await db('viagens_frota').where({ id: viagemId }).first())).toMatchObject({
       versao_roteiro_aprovada: 2,
       versao_programacao: 1,
     });
+    const notificacoesA6 = await db('notificacoes')
+      .where({ referencia_tipo: 'VIAGEM_FROTA', referencia_id: viagemId, tipo: 'VIAGEM_REPROGRAMADA' })
+      .select('id');
+    expect(notificacoesA6.length).toBeGreaterThanOrEqual(1);
 
     // Início da viagem grava versao_roteiro_inicio = 3 e insere em viagens_frota_roteiro_usos.
     await request(app)
@@ -311,7 +439,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
     });
     expect(await db('viagens_frota_roteiro_usos').where({ viagem_frota_id: viagemId, versao: 3 })).toHaveLength(1);
 
-    // Marca parada 1 como NAO_REALIZADA e verifica preservação durante execução + proteção da origem.
+    // Marca parada 1 como NAO_REALIZADA e verifica preservação durante execução + proteção da origem e período.
     await db('solicitacoes_viagem_paradas')
       .where({ id: p1.id })
       .update({ estado: 'NAO_REALIZADA', decidido_em: db.fn.now(), decidido_por: motoristaUser.id, justificativa_decisao: 'Local fechado' });
@@ -333,6 +461,35 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       })
       .expect(409)
       .expect(({ body }) => expect(body.codigo).toBe('ROTEIRO_ORIGEM_CONSOLIDADA'));
+
+    // Tentar alterar início ou fim fictício em execução -> 409 explícito.
+    await request(app)
+      .put(`/api/solicitacoes-viagem/${solId}/roteiro`)
+      .set('Authorization', gestorA.token)
+      .send({
+        versaoRoteiro: 3,
+        justificativa: 'Início alterado em execução',
+        roteiro: roteiroBase(inicio, novoFim, [
+          { id: p1.id, endereco: p1.endereco, coordenadas: p1.coordenadas },
+          { id: p2.id, endereco: 'Parada 2 ajustada', coordenadas: p2.coordenadas },
+        ]),
+      })
+      .expect(409)
+      .expect(({ body }) => expect(body.codigo).toBe('ROTEIRO_INICIO_CONSOLIDADO'));
+
+    await request(app)
+      .put(`/api/solicitacoes-viagem/${solId}/roteiro`)
+      .set('Authorization', gestorA.token)
+      .send({
+        versaoRoteiro: 3,
+        justificativa: 'Fim fictício em execução',
+        roteiro: roteiroBase(novoInicio, instante(300), [
+          { id: p1.id, endereco: p1.endereco, coordenadas: p1.coordenadas },
+          { id: p2.id, endereco: 'Parada 2 ajustada', coordenadas: p2.coordenadas },
+        ]),
+      })
+      .expect(409)
+      .expect(({ body }) => expect(body.codigo).toBe('ROTEIRO_PERIODO_REQUER_REPROGRAMACAO'));
 
     // Tentar alterar parada NAO_REALIZADA -> 409 ROTEIRO_PARADA_DECIDIDA.
     await request(app)
@@ -390,5 +547,146 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
     });
     expect(await db('viagens_frota_roteiro_usos').where({ viagem_frota_id: viagemId, versao: 4 })).toHaveLength(1);
     expect((await db('solicitacoes_viagem_paradas').where({ id: p1.id }).first()).estado).toBe('NAO_REALIZADA');
+
+    // Concorrência real PUT /roteiro x finalizarViagem: ordem canônica de locks impede deadlock (40P01 / 500).
+    const [resRevFim, resFin] = await Promise.all([
+      request(app)
+        .put(`/api/solicitacoes-viagem/${solId}/roteiro`)
+        .set('Authorization', gestorA.token)
+        .send({
+          versaoRoteiro: 4,
+          justificativa: 'Corrida com finalização',
+          roteiro: {
+            ...roteiroBase(novoInicio, novoFim, [
+              { id: p1.id, endereco: p1.endereco, coordenadas: p1.coordenadas },
+              { id: p2.id, endereco: 'Parada 2 na corrida de conclusão', coordenadas: p2.coordenadas },
+            ]),
+            retornarOrigem: false,
+          },
+        }),
+      request(app)
+        .patch(`/api/viagens/${viagemId}/finalizar`)
+        .set('Authorization', motoristaUser.token)
+        .send({ tipo_operacao: 'ADMINISTRATIVA', km_final: 1020 }),
+    ]);
+    expect(resFin.status, JSON.stringify(resFin.body)).toBe(200);
+    expect([200, 409]).toContain(resRevFim.status);
+  });
+
+  it('serializa sem deadlock (40P01) corridas entre cancelarViagem e revisar/iniciar/reprogramar', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true' });
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ code: 'TooBig' })));
+
+    const solicitante = await criarUsuario(PERFIS.SOLICITANTE);
+    const gestorA = await criarUsuario(PERFIS.GESTOR_FROTA, unidadeA);
+
+    async function criarViagemAgendada(deslocamentoMinutos: number) {
+      const motoristaUser = await criarUsuario(PERFIS.MOTORISTA_FROTA);
+      const [veiculo] = await db('veiculos').insert({
+        placa: `B${chave().slice(0, 6).toUpperCase()}`,
+        modelo: 'Sintético Lock',
+        tipo_frota: 'ADMINISTRATIVA',
+        capacidade_maxima: 4,
+        lotacao_cabine: 3,
+        km_atual: 500,
+        status: 'DISPONIVEL',
+      }).returning('*');
+      const [motorista] = await db('motoristas').insert({
+        usuario_id: motoristaUser.id,
+        numero_cnh: `8${Math.floor(Math.random() * 1e10).toString().padStart(10, '0')}`.slice(0, 11),
+        categoria_cnh: 'B',
+        validade_cnh: '2035-12-31',
+        tipo_motorista: 'FROTA',
+        status: 'DISPONIVEL',
+      }).returning('*');
+      const inicio = instante(deslocamentoMinutos);
+      const fim = instante(deslocamentoMinutos + 60);
+      const criada = await request(app)
+        .post('/api/solicitacoes-viagem')
+        .set('Authorization', solicitante.token)
+        .send({
+          unidade_id: unidadeA,
+          origem: 'HEMOSE Sede',
+          destino: 'LACEN Central',
+          finalidade: 'Teste concorrência cancelamento',
+          data_saida_desejada: inicio,
+          data_chegada_desejada: fim,
+          roteiro: { paradas: [{ endereco: 'Parada única' }], retornarOrigem: false },
+        })
+        .expect(201);
+      await request(app)
+        .patch(`/api/solicitacoes-viagem/${criada.body.id}/aprovar`)
+        .set('Authorization', gestorA.token)
+        .expect(200);
+      const agendada = await request(app)
+        .post('/api/viagens')
+        .set('Authorization', gestorA.token)
+        .send({
+          tipo_operacao: 'ADMINISTRATIVA',
+          solicitacao_id: criada.body.id,
+          veiculo_id: veiculo.id,
+          motorista_id: motorista.id,
+        })
+        .expect(201);
+      return { solId: criada.body.id as number, viagemId: agendada.body.id as number, inicio, fim, motoristaUser };
+    }
+
+    // 1. revisar x cancelarViagem
+    const c1 = await criarViagemAgendada(400);
+    const [r1Rev, r1Can] = await Promise.all([
+      request(app)
+        .put(`/api/solicitacoes-viagem/${c1.solId}/roteiro`)
+        .set('Authorization', gestorA.token)
+        .send({
+          versaoRoteiro: 1,
+          justificativa: 'Revisão paralela ao cancelamento',
+          roteiro: { ...roteiroBase(c1.inicio, c1.fim, [{ endereco: 'Nova parada' }]), retornarOrigem: false },
+        }),
+      request(app)
+        .patch(`/api/viagens/${c1.viagemId}/cancelar`)
+        .set('Authorization', gestorA.token)
+        .send({ tipo_operacao: 'ADMINISTRATIVA', cancelar_solicitacao: true }),
+    ]);
+    expect(r1Can.status, JSON.stringify(r1Can.body)).toBe(200);
+    expect([200, 409]).toContain(r1Rev.status);
+
+    // 2. iniciarViagem x cancelarViagem
+    const c2 = await criarViagemAgendada(500);
+    const [r2Ini, r2Can] = await Promise.all([
+      request(app)
+        .patch(`/api/viagens/${c2.viagemId}/iniciar`)
+        .set('Authorization', c2.motoristaUser.token)
+        .send({ tipo_operacao: 'ADMINISTRATIVA', km_inicial: 505 }),
+      request(app)
+        .patch(`/api/viagens/${c2.viagemId}/cancelar`)
+        .set('Authorization', gestorA.token)
+        .send({ tipo_operacao: 'ADMINISTRATIVA', cancelar_solicitacao: false }),
+    ]);
+    expect(r2Ini.status).not.toBe(500);
+    expect(r2Can.status).not.toBe(500);
+    expect([r2Ini.status, r2Can.status].sort()).toEqual([200, 400]);
+
+    // 3. reprogramarAdministrativa x cancelarViagem
+    const c3 = await criarViagemAgendada(600);
+    const [r3A6, r3Can] = await Promise.all([
+      request(app)
+        .patch(`/api/viagens/administrativas/${c3.viagemId}/reprogramar`)
+        .set('Authorization', gestorA.token)
+        .send({
+          tipo_operacao: 'ADMINISTRATIVA',
+          inicio_previsto: instante(630),
+          fim_previsto: instante(690),
+          versao_programacao: 0,
+          chave_idempotencia: randomUUID(),
+        }),
+      request(app)
+        .patch(`/api/viagens/${c3.viagemId}/cancelar`)
+        .set('Authorization', gestorA.token)
+        .send({ tipo_operacao: 'ADMINISTRATIVA', cancelar_solicitacao: false }),
+    ]);
+    expect(r3A6.status).not.toBe(500);
+    expect(r3Can.status).not.toBe(500);
+    expect([200, 409]).toContain(r3A6.status);
+    expect(r3Can.status).toBe(200);
   });
 });

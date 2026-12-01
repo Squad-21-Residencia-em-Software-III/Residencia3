@@ -59,11 +59,13 @@ solicitacaoViagemRoutes.patch(
 // Roteiro administrativo versionado com múltiplas paradas (SCRUM-281)
 solicitacaoViagemRoutes.get(
   '/:id/roteiro',
+  exigirRecursoAtivo('multiplasParadas'),
   roteiroAdministrativoController.consultar
 );
 
 solicitacaoViagemRoutes.get(
   '/:id/roteiro/versoes',
+  exigirRecursoAtivo('multiplasParadas'),
   autorizar(...ANALISTAS_ADMINISTRATIVOS),
   roteiroAdministrativoController.historico
 );

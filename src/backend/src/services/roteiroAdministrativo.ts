@@ -80,7 +80,9 @@ export async function calcularRoteiroAdministrativo(
   } catch (erro) {
     if (
       erro instanceof AppError &&
-      (erro.codigo === 'ROTA_INDISPONIVEL' || erro.codigo === 'ROTA_LIMITE_PROVEDOR')
+      (erro.statusCode === 503 ||
+        erro.codigo === 'ROTA_INDISPONIVEL' ||
+        erro.codigo === 'ROTA_LIMITE_PROVEDOR')
     ) {
       return { metodo: 'INDISPONIVEL', motivo: 'SEM_ROTA' };
     }
@@ -106,6 +108,12 @@ export type ParadaVigente = LocalVigente & {
   estado: 'PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA';
 };
 
+function instanteParaMs(valor?: string | Date | null): number | null {
+  if (valor === undefined || valor === null) return null;
+  const ms = typeof valor === 'string' ? Date.parse(valor) : valor.getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export function validarRevisaoRoteiroAdministrativo(
   entrada: unknown,
   vigente: {
@@ -113,6 +121,8 @@ export function validarRevisaoRoteiroAdministrativo(
     paradas: readonly ParadaVigente[];
     origem?: LocalVigente;
     inicioPrevisto?: string | Date | null;
+    fimPrevisto?: string | Date | null;
+    finsPrevistosAceitos?: readonly (string | Date)[];
     emExecucao?: boolean;
   },
 ): RevisaoRoteiroAdministrativo {
@@ -139,6 +149,9 @@ export function validarRevisaoRoteiroAdministrativo(
     }
   }
 
+  const inicioVigenteMs = instanteParaMs(vigente.inicioPrevisto);
+  const inicioPropostoMs = Date.parse(revisao.roteiro.inicioPrevisto);
+
   if (vigente.emExecucao || possuiParadaDecidida) {
     if (
       vigente.origem &&
@@ -151,18 +164,39 @@ export function validarRevisaoRoteiroAdministrativo(
         'ROTEIRO_ORIGEM_CONSOLIDADA',
       );
     }
-    if (vigente.inicioPrevisto) {
-      const inicioVigenteMs = typeof vigente.inicioPrevisto === 'string'
-        ? Date.parse(vigente.inicioPrevisto)
-        : vigente.inicioPrevisto.getTime();
-      const inicioPropostoMs = Date.parse(revisao.roteiro.inicioPrevisto);
-      if (Number.isFinite(inicioVigenteMs) && inicioPropostoMs !== inicioVigenteMs) {
-        throw new AppError(
-          'O início previsto original não pode ser alterado durante a execução ou após decisão de paradas.',
-          409,
-          'ROTEIRO_INICIO_CONSOLIDADO',
-        );
-      }
+    if (inicioVigenteMs !== null && inicioPropostoMs !== inicioVigenteMs) {
+      throw new AppError(
+        'O início previsto original não pode ser alterado durante a execução ou após decisão de paradas.',
+        409,
+        'ROTEIRO_INICIO_CONSOLIDADO',
+      );
+    }
+  }
+
+  // A revisão do roteiro é exclusivamente geográfica; mudanças de horário seguem o fluxo A6 (reprogramação).
+  if (inicioVigenteMs !== null && inicioPropostoMs !== inicioVigenteMs) {
+    throw new AppError(
+      'A revisão do roteiro não altera o período planejado da viagem. Para mudar horários, utilize a reprogramação da viagem (A6).',
+      409,
+      'ROTEIRO_PERIODO_REQUER_REPROGRAMACAO',
+    );
+  }
+
+  const finsAceitosMs = [
+    ...(vigente.fimPrevisto !== undefined && vigente.fimPrevisto !== null ? [vigente.fimPrevisto] : []),
+    ...(vigente.finsPrevistosAceitos ?? []),
+  ]
+    .map((valor) => instanteParaMs(valor))
+    .filter((ms): ms is number => ms !== null);
+
+  if (finsAceitosMs.length > 0) {
+    const fimPropostoMs = Date.parse(revisao.roteiro.fimPrevisto);
+    if (!finsAceitosMs.includes(fimPropostoMs)) {
+      throw new AppError(
+        'A revisão do roteiro não altera o período planejado da viagem. Para mudar horários, utilize a reprogramação da viagem (A6).',
+        409,
+        'ROTEIRO_PERIODO_REQUER_REPROGRAMACAO',
+      );
     }
   }
 

@@ -64,10 +64,15 @@ describe('cálculo administrativo de roteiro (SCRUM-281)', () => {
     expect(calcular).not.toHaveBeenCalled();
   });
 
-  it('degrada ROTA_INDISPONIVEL e ROTA_LIMITE_PROVEDOR (TooBig) para INDISPONIVEL sem engolir outros erros', async () => {
+  it('degrada ROTA_INDISPONIVEL, ROTA_LIMITE_PROVEDOR (TooBig) e erros 503 de mapas (MAPAS_OCUPADOS/MAPAS_ORCAMENTO) para INDISPONIVEL sem engolir outros erros', async () => {
     const roteiro = roteiroAdministrativoSchema.parse(dados);
-    for (const codigo of ['ROTA_INDISPONIVEL', 'ROTA_LIMITE_PROVEDOR']) {
-      const calcular = vi.fn().mockRejectedValue(new AppError('Falha do provedor', 422, codigo));
+    for (const [status, codigo] of [
+      [422, 'ROTA_INDISPONIVEL'],
+      [422, 'ROTA_LIMITE_PROVEDOR'],
+      [503, 'MAPAS_OCUPADOS'],
+      [503, 'MAPAS_ORCAMENTO'],
+    ] as const) {
+      const calcular = vi.fn().mockRejectedValue(new AppError('Falha do provedor', status, codigo));
       expect(await calcularRoteiroAdministrativo(roteiro, calcular, contexto))
         .toEqual({ metodo: 'INDISPONIVEL', motivo: 'SEM_ROTA' });
     }
@@ -158,5 +163,26 @@ describe('cálculo administrativo de roteiro (SCRUM-281)', () => {
       ...propostaBase,
       roteiro: { ...propostaBase.roteiro, inicioPrevisto: '2026-11-27T13:10:00-03:00' },
     }, vigente)).toThrow(expect.objectContaining({ statusCode: 409, codigo: 'ROTEIRO_INICIO_CONSOLIDADO' }));
+
+    // Alteração de fimPrevisto durante execução ou antes dela -> 409 ROTEIRO_PERIODO_REQUER_REPROGRAMACAO.
+    expect(() => validarRevisaoRoteiroAdministrativo({
+      ...propostaBase,
+      roteiro: { ...propostaBase.roteiro, fimPrevisto: '2026-11-27T15:30:00-03:00' },
+    }, { ...vigente, fimPrevisto: dados.fimPrevisto })).toThrow(
+      expect.objectContaining({ statusCode: 409, codigo: 'ROTEIRO_PERIODO_REQUER_REPROGRAMACAO' }),
+    );
+
+    // Alteração de inicioPrevisto antes da execução (sem paradas decididas) -> 409 ROTEIRO_PERIODO_REQUER_REPROGRAMACAO.
+    expect(() => validarRevisaoRoteiroAdministrativo({
+      versaoRoteiro: 1,
+      justificativa: 'Tentativa de mudança temporal fora de A6',
+      roteiro: { ...dados, inicioPrevisto: '2026-11-27T13:15:00-03:00', fimPrevisto: '2026-11-27T14:15:00-03:00' },
+    }, {
+      versao: 1,
+      paradas: [],
+      inicioPrevisto: dados.inicioPrevisto,
+      fimPrevisto: dados.fimPrevisto,
+      emExecucao: false,
+    })).toThrow(expect.objectContaining({ statusCode: 409, codigo: 'ROTEIRO_PERIODO_REQUER_REPROGRAMACAO' }));
   });
 });
