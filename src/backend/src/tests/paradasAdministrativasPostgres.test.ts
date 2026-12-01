@@ -55,7 +55,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     }
     const { rows: [papel] } = await db.raw('SELECT current_user AS nome, rolsuper FROM pg_roles WHERE rolname = current_user');
     expect(papel).toEqual({ nome: process.env.POSTGRES_APP_USER, rolsuper: false });
-    const unidade = await db('unidades').orderBy('id').first('id');
+    const unidade = await db('unidades').where({ tipo: 'ADMINISTRATIVA' }).orderBy('id').first('id');
     unidadeId = unidade.id;
   });
 
@@ -77,6 +77,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       modelo: 'Sintético 285',
       tipo_frota: 'ADMINISTRATIVA',
       capacidade_maxima: 4,
+      lotacao_cabine: 3,
       km_atual: 1000,
       status: 'EM_USO',
     }).returning('*');
@@ -175,6 +176,8 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       .expect(400);
 
     // Falha de auditoria faz rollback de parada, checkpoint e pedido.
+    // Captura GPS ocorre após gps_marco_disponivel_em carimbado na criação/início da viagem (SCRUM-288).
+    const { rows: [{ agora: agoraP1 }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
     vi.spyOn(auditoriaModel, 'registrar').mockRejectedValueOnce(new Error('Falha auditoria 285'));
     const chave1 = randomUUID();
     const payloadP1 = {
@@ -184,7 +187,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       decisao: 'REALIZADA',
       evidencia: {
         origem: 'GPS',
-        gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 6, capturadoEm: new Date(Date.now() - 2_000).toISOString() },
+        gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 6, capturadoEm: agoraP1.toISOString() },
       },
     };
     await request(app).post(url(p1.id)).set('Authorization', motoristaUser.token).send(payloadP1).expect(500);
@@ -271,6 +274,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       })),
     );
 
+    const { rows: [{ agora: agoraCorrida }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
     const [resManual, resAuto] = await Promise.all([
       request(app)
         .post(`/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/decidir`)
@@ -282,7 +286,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
           decisao: 'REALIZADA',
           evidencia: {
             origem: 'GPS',
-            gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 5, capturadoEm: new Date(Date.now() - 2_000).toISOString() },
+            gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 5, capturadoEm: agoraCorrida.toISOString() },
           },
         }),
       request(app)
