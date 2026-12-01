@@ -21,7 +21,15 @@ import type { CriarViagemInput, ReprogramarViagemAdministrativaInput, TipoOperac
 import { travarAgendaSvo, validarAgendaSvo } from './agendaSvoService';
 import { garantirPerfilOperacional } from './autorizacaoOperacionalSvo';
 import { concluirOperacao, deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
-import { gestorCompetenteGps, gravarMarcoGps, prepararReenvioMarco, revalidarAutorGps, versaoAtualMarco, type AutorMarcoGps } from './marcoGpsOperacional';
+import {
+  gestorCompetenteGps,
+  gravarMarcoGps,
+  prepararReenvioMarco,
+  revalidarAutorGps,
+  versaoAtualMarco,
+  type AutorMarcoGps,
+  type SessaoOperacionalValidada,
+} from './marcoGpsOperacional';
 import type { EntradaMarcoGps, Marco } from './checkpointGps';
 import { validarParadaDoMarco } from './excecaoGpsService';
 import { reavaliarFilaSvo } from './filaSvoService';
@@ -509,7 +517,7 @@ export async function travarSolicitacaoAntesDaViagemAdministrativa(
   viagemId: number,
   modo: 'SHARE' | 'UPDATE',
 ): Promise<void> {
-  // Ordem canônica de bloqueio alinhada aos triggers da SCRUM-280 e às revisões da SCRUM-281:
+  // Ordem canônica de bloqueio alinhada aos triggers da SCRUM-280, revisões da SCRUM-281 e paradas da SCRUM-285:
   // sempre travar solicitacoes_viagem antes de viagens_frota para impedir deadlock (40P01).
   const ref = await trx('viagens_frota')
     .where({ id: viagemId })
@@ -536,7 +544,12 @@ async function detalhar(trx: Knex.Transaction, tipo: TipoOperacao, id: number): 
 }
 
 export async function registrarCheckpointParadaAdministrativa(
-  trx: Knex.Transaction, viagemId: number, paradaId: number, autor: AutorMarcoGps, gps: EntradaMarcoGps,
+  trx: Knex.Transaction,
+  viagemId: number,
+  paradaId: number,
+  autor: AutorMarcoGps,
+  gps: EntradaMarcoGps,
+  opcoes?: { sessaoValidada?: SessaoOperacionalValidada; auditorId?: number },
 ) {
   await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
   const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);
@@ -549,13 +562,22 @@ export async function registrarCheckpointParadaAdministrativa(
   if (parada?.estado !== 'REALIZADA') {
     throw new AppError('A decisão operacional da parada é necessária.', 409, 'GPS_PARADA_SEM_DECISAO');
   }
-  const recibo = await prepararReenvioMarco(trx, autor, viagem, 'ADMINISTRATIVA:PARADA:' + viagemId + ':' + paradaId, gps);
+  const recibo = await prepararReenvioMarco(
+    trx,
+    autor,
+    viagem,
+    'ADMINISTRATIVA:PARADA:' + viagemId + ':' + paradaId,
+    gps,
+    undefined,
+    undefined,
+    opcoes?.sessaoValidada,
+  );
   if (recibo?.existente) return recibo.existente;
   if (viagem.status !== 'EM_ANDAMENTO') throw new AppError('A viagem precisa estar em andamento.', 409);
   const anterior = await trx('checkpoints_gps').where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId }).first('id');
   if (anterior) throw new AppError('Parada já possui checkpoint.', 409, 'GPS_MARCO_CONFLITO');
   const checkpointId = await gravarMarcoGps(trx, marco, autor, viagem, gps, true, viagem.data_hora_efetiva_saida);
-  await registrarAuditoria(trx, autor.id, 'REGISTROU_CHECKPOINT_PARADA viagem=' + viagemId + ' parada=' + paradaId);
+  await registrarAuditoria(trx, opcoes?.auditorId ?? autor.id, 'REGISTROU_CHECKPOINT_PARADA viagem=' + viagemId + ' parada=' + paradaId);
   return recibo!.confirmar(checkpointId);
 }
 
