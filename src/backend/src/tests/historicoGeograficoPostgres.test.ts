@@ -1029,7 +1029,7 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       .get(`/api/viagens/svo/${oLeg.id}/historico-geografico/exportacao`)
       .set('Authorization', gestorSvo.token);
     expect(expLeg.status).toBe(409);
-    expect(expLeg.body.codigo).toBe('HISTORICO_SEM_DADOS');
+    expect(expLeg.body.codigo).toBe('HISTORICO_SEM_EVIDENCIAS');
 
     // Nenhuma exportação negada gerou auditoria de exportação bem-sucedida!
     expect(await contarAuditoriasExportacao()).toBe(audAntesBloqueios);
