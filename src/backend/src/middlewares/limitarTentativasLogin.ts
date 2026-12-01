@@ -19,6 +19,8 @@ interface OpcoesLimitador {
   janelaMs?: number;
   // true: só as respostas com erro contam (login e refresh, onde importa a tentativa recusada)
   somenteFalhas?: boolean;
+  // Permite classificar explicitamente quais respostas não devem contar como falha (ex.: 429/503 de infraestrutura).
+  considerarSucesso?: (req: Request, res: Response) => boolean;
   pular?: (req: Request) => boolean;
   // Chave própria (ex.: por usuário, depois do autenticar). Sem ela, conta por IP com as validações padrão.
   chave?: (req: Request) => string;
@@ -35,6 +37,7 @@ export function criarLimitador(limiteOuOpcoes: number | OpcoesLimitador, mensage
     // O limite é lido a cada requisição, para refletir a configuração atual
     limit: typeof limite === 'function' ? () => limite() : limite,
     skipSuccessfulRequests: config.somenteFalhas ?? false,
+    ...(config.considerarSucesso ? { requestWasSuccessful: config.considerarSucesso } : {}),
     standardHeaders: 'draft-8',
     legacyHeaders: false,
     validate: { trustProxy: true, xForwardedForHeader: true },

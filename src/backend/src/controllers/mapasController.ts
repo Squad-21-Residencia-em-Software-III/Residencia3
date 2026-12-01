@@ -1,11 +1,42 @@
 import type { Request, Response } from 'express';
 import { env } from '../config/env';
-import { criarMapasService } from '../services/mapasService';
+import { AppError } from '../errors/AppError';
+import { unidadeModel } from '../models/unidadeModel';
+import { criarMapasService, type EnderecoMapa } from '../services/mapasService';
 import {
   buscarCepPublicoSchema, buscarMapaSchema, reversoMapaSchema, reversoPublicoSchema, rotaMapaSchema, validarConsultaMapa,
 } from '../validators/mapasSchemas';
 
-const service = criarMapasService(env.mapas);
+const service = criarMapasService({
+  ...env.mapas,
+  consultarUnidade: async (unidade, sinal): Promise<EnderecoMapa | null> => {
+    sinal.throwIfAborted();
+    try {
+      const registro = await unidadeModel.buscarLocalizacaoPorNome(unidade);
+      if (!registro || registro.latitude === null || registro.longitude === null) {
+        return null;
+      }
+
+      return {
+        fonte: 'unidade',
+        logradouro: registro.endereco,
+        numero: null,
+        bairro: null,
+        municipio: null,
+        estado: 'SE',
+        cep: null,
+        coordenadas: {
+          latitude: registro.latitude,
+          longitude: registro.longitude,
+        },
+        foraDeSergipe: false,
+      };
+    } catch {
+      sinal.throwIfAborted();
+      throw new AppError('Localização da unidade indisponível. Informe o endereço manualmente.', 503, 'MAPAS_UNIDADE_INDISPONIVEL');
+    }
+  },
+});
 
 async function responderMapa<T>(
   res: Response, consultar: (contexto: { sinal: AbortSignal; prazoMs: number }) => Promise<T>,

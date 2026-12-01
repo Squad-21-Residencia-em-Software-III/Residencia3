@@ -63,7 +63,8 @@ describe('solicitacaoSvoModel.listar - paginacao', () => {
 
     expect(consultaDados.select).toHaveBeenCalledWith([
       'id', 'registrante_id', 'canal_origem', 'protocolo', 'dados_solicitante',
-      'local_ocorrencia', 'material_sensivel', 'status', 'observacoes',
+      'local_ocorrencia', 'local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng',
+      'material_sensivel', 'status', 'observacoes',
       'motivo_recusa', 'criado_em', 'confirmado_por', 'confirmado_em',
     ]);
     expect(consultaDados.orderBy).toHaveBeenCalledWith('id', 'desc');

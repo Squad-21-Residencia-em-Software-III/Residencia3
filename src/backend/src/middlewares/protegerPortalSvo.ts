@@ -4,14 +4,15 @@ import { ipKeyGenerator } from 'express-rate-limit';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { AppError } from '../errors/AppError';
+import { logFalha } from './logRequisicao';
 
 const TABELA = 'limites_portal_svo';
 type Operacao = 'geocodificar' | 'cadastrar' | 'acompanhar' | 'recuperar';
-const COTAS: Record<Operacao, { porIp?: number; porOperacao: number; simultaneas: number }> = {
+const COTAS: Record<Operacao, { porIp: number; porOperacao: number; simultaneas: number }> = {
   geocodificar: { porIp: 12, porOperacao: 18, simultaneas: 2 },
   cadastrar: { porIp: 12, porOperacao: 40, simultaneas: 4 },
-  acompanhar: { porOperacao: 40, simultaneas: 4 },
-  recuperar: { porOperacao: 30, simultaneas: 4 },
+  acompanhar: { porIp: 20, porOperacao: 40, simultaneas: 4 },
+  recuperar: { porIp: 15, porOperacao: 30, simultaneas: 4 },
 };
 
 class CotaExcedida extends Error {
@@ -27,22 +28,46 @@ function excedida(res: Response, segundos: number): void {
   });
 }
 
-async function consumirCota(operacao: Operacao, ip: string): Promise<void> {
-  await db.transaction(async (trx) => {
+async function limparCotasExpiradas(agora: number, res: Response): Promise<void> {
+  try {
+    // Limpeza em transação curta separada da transação quente das cotas, pulando linhas bloqueadas.
+    await db.transaction(async (trx) => {
+      const expiradas = trx(TABELA)
+        .select('expira_em', 'escopo')
+        .where('expira_em', '<=', agora - 60)
+        .orderBy('expira_em')
+        .limit(50)
+        .forUpdate()
+        .skipLocked();
+      await trx(TABELA).whereIn(['expira_em', 'escopo'], expiradas).delete();
+    });
+  } catch {
+    logFalha(res, 'ERRO_INTERNO');
+  }
+}
+
+async function consumirCota(operacao: Operacao, ip: string): Promise<number> {
+  return db.transaction(async (trx) => {
     // Hora do PostgreSQL para que réplicas usem a mesma janela.
     const { rows: [{ agora }] } = await trx.raw<{ rows: { agora: number }[] }>(
       'SELECT floor(extract(epoch FROM transaction_timestamp()))::double precision AS agora',
     );
     const cotas = COTAS[operacao];
-    const janelas = [
-      { escopo: 'portal:rajada', duracao: 10, limite: 20 },
-      { escopo: 'portal:minuto', duracao: 60, limite: 50 },
-      { escopo: operacao, duracao: 60, limite: cotas.porOperacao },
-    ];
-    if (cotas.porIp !== undefined) {
-      const chaveIp = createHmac('sha256', env.jwtSecret).update('portal-svo:' + ipKeyGenerator(ip)).digest('hex');
-      janelas.push({ escopo: operacao + ':' + chaveIp, duracao: 60, limite: cotas.porIp });
-    }
+    const chaveIp = createHmac('sha256', env.jwtSecret).update('portal-svo:' + ipKeyGenerator(ip)).digest('hex');
+    // Cadastro possui orçamento reservado (rajada + minuto + operação + IP) isolado das rotas auxiliares,
+    // impedindo que saturação em acompanhamento, recuperação ou mapas bloqueie o registro de óbito.
+    const janelas = operacao === 'cadastrar'
+      ? [
+          { escopo: 'cadastrar:rajada', duracao: 10, limite: 12 },
+          { escopo: 'cadastrar', duracao: 60, limite: cotas.porOperacao },
+          { escopo: 'cadastrar:' + chaveIp, duracao: 60, limite: cotas.porIp },
+        ]
+      : [
+          { escopo: 'portal:auxiliar:rajada', duracao: 10, limite: 16 },
+          { escopo: 'portal:auxiliar:minuto', duracao: 60, limite: 40 },
+          { escopo: operacao, duracao: 60, limite: cotas.porOperacao },
+          { escopo: operacao + ':' + chaveIp, duracao: 60, limite: cotas.porIp },
+        ];
     for (const { escopo, duracao, limite } of janelas) {
       const expira = agora - agora % duracao + duracao;
       const { rowCount } = await trx.raw<{ rowCount: number }>(
@@ -53,10 +78,7 @@ async function consumirCota(operacao: Operacao, ip: string): Promise<void> {
       );
       if (rowCount === 0) throw new CotaExcedida(expira - agora);
     }
-    // Limpeza limitada e sem espera por linhas bloqueadas por outro processo.
-    const expiradas = trx(TABELA).select('expira_em', 'escopo')
-      .where('expira_em', '<=', agora - 60).orderBy('expira_em').limit(50).forUpdate().skipLocked();
-    await trx(TABELA).whereIn(['expira_em', 'escopo'], expiradas).delete();
+    return agora;
   });
 }
 
@@ -77,12 +99,15 @@ async function reservar(operacao: Operacao, req: Request, res: Response): Promis
     emCurso[operacao]--;
   };
   try {
-    await consumirCota(operacao, req.ip ?? req.socket.remoteAddress ?? 'desconhecido');
+    const agora = await consumirCota(operacao, req.ip ?? req.socket.remoteAddress ?? 'desconhecido');
+    await limparCotasExpiradas(agora, res);
     if (!res.headersSent && !res.destroyed) return liberar;
   } catch (erro) {
-    if (!res.headersSent && !res.destroyed) {
-      if (erro instanceof CotaExcedida) excedida(res, erro.segundos);
-      else {
+    if (erro instanceof CotaExcedida) {
+      if (!res.headersSent && !res.destroyed) excedida(res, erro.segundos);
+    } else {
+      logFalha(res, 'ERRO_INTERNO');
+      if (!res.headersSent && !res.destroyed) {
         liberar();
         throw erro;
       }
@@ -108,11 +133,15 @@ export function protegerTrabalhoPortalSvo(
 }
 
 // O campo é removido antes da validação estrita do contrato de criação.
-export const verificarHoneypotPortalSvo: RequestHandler = (req, _res, next) => {
+export function validarHoneypotPortalSvo(req: Request): void {
   const campo = req.body?.website_hp;
   if (campo !== undefined && campo !== '') {
     throw new AppError('Dados inválidos.', 400, 'PORTAL_DADOS_INVALIDOS');
   }
   if (campo === '') delete req.body.website_hp;
+}
+
+export const verificarHoneypotPortalSvo: RequestHandler = (req, _res, next) => {
+  validarHoneypotPortalSvo(req);
   next();
 };

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { carregarEnv } from '../config/env';
 import { CacheMapas } from '../services/mapasCache';
-import { criarMapasService } from '../services/mapasService';
+import { criarMapasService, type EnderecoMapa } from '../services/mapasService';
 import { buscarMapaSchema, reversoMapaSchema, rotaMapaSchema } from '../validators/mapasSchemas';
 
 const agora = () => ({ prazoMs: 11000, sinal: new AbortController().signal });
@@ -82,6 +82,45 @@ describe('Proxy cartográfico com upstream simulado', () => {
     expect(await comUnidade.buscar(buscarMapaSchema.parse({ unidade: 'hemose' }), agora())).toEqual({ resultados: [unidade], degradado: false });
     expect(resolver).toHaveBeenCalledWith('HEMOSE', expect.any(AbortSignal));
     expect(http).not.toHaveBeenCalled();
+  });
+
+  it('consulta a localização vigente mesmo enquanto uma resposta institucional anterior está em curso', async () => {
+    const http = vi.fn<typeof fetch>();
+    const anterior: EnderecoMapa = {
+      fonte: 'unidade', logradouro: 'Endereço sintético anterior', numero: null, bairro: null,
+      municipio: null, estado: null, cep: null, coordenadas: { latitude: 1, longitude: 2 }, foraDeSergipe: false,
+    };
+    const atual = { ...anterior, logradouro: 'Endereço sintético atualizado', coordenadas: { latitude: 3, longitude: 4 } };
+    let concluirLeitura!: (resultado: EnderecoMapa) => void;
+    const leituraAnterior = new Promise<EnderecoMapa>((resolve) => { concluirLeitura = resolve; });
+    const consultarUnidade = vi.fn().mockReturnValueOnce(leituraAnterior).mockResolvedValue(atual);
+    const service = criarMapasService({ entradas: 10, orcamentoMs: 5000, http, consultarUnidade, registrar: vi.fn() });
+    const antiga = service.buscar(buscar('HEMOSE'), agora());
+    await expect(service.buscar(buscar('HEMOSE'), agora())).resolves.toEqual({ resultados: [atual], degradado: false });
+    concluirLeitura(anterior);
+    await expect(antiga).resolves.toEqual({ resultados: [anterior], degradado: false });
+    await expect(service.buscar(buscar('HEMOSE'), agora())).resolves.toEqual({ resultados: [atual], degradado: false });
+    expect(consultarUnidade).toHaveBeenCalledTimes(3);
+    expect(http).not.toHaveBeenCalled();
+  });
+
+  it('submete as leituras institucionais ao mesmo limite de concorrência dos provedores', async () => {
+    let concluirLeitura!: (resultado: null) => void;
+    const leitura = new Promise<null>((resolve) => { concluirLeitura = resolve; });
+    const http = vi.fn<typeof fetch>().mockResolvedValue(json(photon));
+    const consultarUnidade = vi.fn().mockReturnValue(leitura);
+    const service = criarMapasService({ entradas: 10, orcamentoMs: 5000, http, consultarUnidade, registrar: vi.fn() });
+    const pendentes = Array.from({ length: 8 }, () => service.buscar(buscar('HEMOSE'), agora()));
+    try {
+      await expect(service.buscar(buscar('HEMOSE'), agora())).rejects.toMatchObject({ codigo: 'MAPAS_OCUPADOS' });
+      await expect(service.buscar(buscar('Praça da Sé'), agora())).rejects.toMatchObject({ codigo: 'MAPAS_OCUPADOS' });
+      expect(consultarUnidade).toHaveBeenCalledTimes(8);
+      expect(http).not.toHaveBeenCalled();
+    } finally {
+      concluirLeitura(null);
+      await Promise.all(pendentes);
+    }
+    await expect(service.buscar(buscar('Praça da Sé'), agora())).resolves.toMatchObject({ degradado: false });
   });
 
   it('normaliza busca textual e monta reverso apenas com as coordenadas validadas', async () => {

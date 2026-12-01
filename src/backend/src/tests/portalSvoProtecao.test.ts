@@ -8,9 +8,11 @@ import { db } from '../config/database';
 import { env } from '../config/env';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { PERFIS } from '../constants/perfis';
+import { AppError } from '../errors/AppError';
 import type { Usuario } from '../models/usuarioModel';
 import { authService } from '../services/authService';
 import { acompanhamentoExternoSvoService } from '../services/acompanhamentoExternoSvoService';
+import { limitarTentativasAcompanhamentoExterno } from '../routes/acompanhamentoExternoSvoRoutes';
 
 const PUBLICO = '/api/portal-svo/mapas';
 const FORMULARIO = '/api/solicitacoes-svo/externas';
@@ -101,11 +103,30 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
 
     // Reserva as janelas corrente e seguinte para o teste poder cruzar o limite do segundo.
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'portal:minuto', 50
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'portal:auxiliar:minuto', 40
       FROM generate_series(1, 2) j
       ON CONFLICT (expira_em, escopo) DO UPDATE SET total = excluded.total`);
     await cliente('203.0.113.22').expect(429).expect('Cache-Control', 'private, no-store');
     expect(await db(tabela).where('escopo', 'like', '%203.0.113%')).toEqual([]);
+
+    // Acompanhar e recuperar também aplicam cota por IP individual.
+    await db(tabela).delete();
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      ...portalAtivo,
+      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
+    });
+    const chaveAcomp = createHmac('sha256', env.jwtSecret).update('portal-svo:203.0.113.25').digest('hex');
+    await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, ?, 20
+      FROM generate_series(1, 2) j
+      ON CONFLICT (expira_em, escopo) DO UPDATE SET total = excluded.total`, ['acompanhar:' + chaveAcomp]);
+    await request(app).post(FORMULARIO + '/acompanhamento').set('X-Forwarded-For', '203.0.113.25').send({}).expect(429);
+    const chaveRec = createHmac('sha256', env.jwtSecret).update('portal-svo:203.0.113.26').digest('hex');
+    await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, ?, 15
+      FROM generate_series(1, 2) j
+      ON CONFLICT (expira_em, escopo) DO UPDATE SET total = excluded.total`, ['recuperar:' + chaveRec]);
+    await request(app).post(FORMULARIO + '/recuperar-comprovante').set('X-Forwarded-For', '203.0.113.26').send({}).expect(429);
   });
 
   it('usa o prefixo IPv6 do proxy autorizado e ignora o cabeçalho sem autorização', async () => {
@@ -144,13 +165,79 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
     expect(await vencidas()).toEqual([]);
   });
 
-  it('aplica a mesma cota de rajada ao cadastro e à geocodificação', async () => {
+  it('isola o orçamento reservado do cadastro contra rajadas de acompanhamento e mapas', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      ...portalAtivo,
+      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
+    });
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 10) + j) * 10, 'portal:rajada', 20
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 10) + j) * 10, 'portal:auxiliar:rajada', 16
+      FROM generate_series(1, 2) j`);
+    await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'portal:auxiliar:minuto', 40
       FROM generate_series(1, 2) j`);
     await cliente('203.0.113.32').expect(429);
-    await request(app).post(FORMULARIO).send({}).expect(429);
+    await request(app).post(FORMULARIO + '/acompanhamento').set('X-Forwarded-For', '203.0.113.32').send({}).expect(429);
+    // Mesmo com o pool auxiliar completamente saturado, o cadastro passa da camada de cota (chega à validação 400).
+    await request(app).post(FORMULARIO).set('X-Forwarded-For', '203.0.113.33').send({}).expect(400);
     expect(http).not.toHaveBeenCalled();
+
+    // O orçamento reservado do cadastro também possui teto próprio de rajada (12/10s).
+    await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 10) + j) * 10, 'cadastrar:rajada', 12
+      FROM generate_series(1, 2) j
+      ON CONFLICT (expira_em, escopo) DO UPDATE SET total = excluded.total`);
+    await request(app).post(FORMULARIO).set('X-Forwarded-For', '203.0.113.34').send({}).expect(429);
+  });
+
+  it('não conta 429 da cota nem 503 como falha de credencial no NAT, mas bloqueia força bruta real', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      ...portalAtivo,
+      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
+    });
+    const natIp = '203.0.113.55';
+    await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(natIp));
+    const caminho = FORMULARIO + '/acompanhamento';
+    const consultaMock = vi.spyOn(acompanhamentoExternoSvoService, 'consultarAcompanhamentoPublico');
+
+    // 1. Satura cota do portal e gera 18 respostas 429 (> limite 15 de credenciais).
+    await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 40
+      FROM generate_series(1, 2) j`);
+    for (let i = 0; i < 18; i++) {
+      await request(app).post(caminho).set('X-Forwarded-For', natIp).send({}).expect(429)
+        .expect(({ body }) => expect(body.codigo).toBe('PORTAL_LIMITE'));
+    }
+
+    // 2. Gera 5 erros 503 de infraestrutura no mesmo NAT.
+    await db(tabela).delete();
+    consultaMock.mockRejectedValue(new AppError('Serviço temporariamente indisponível', 503));
+    const corpoValido = { protocolo: 'SVO-20261128-ABCDEFGHJKLM', credencial: 'a'.repeat(43) };
+    for (let i = 0; i < 5; i++) {
+      await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(503);
+    }
+
+    // 3. Credencial válida no mesmo NAT continua recebendo 200 (zero falso bloqueio).
+    consultaMock.mockResolvedValueOnce({
+      protocolo: corpoValido.protocolo,
+      status: 'RECEBIDA',
+      status_label: 'Recebida',
+      etapas: [],
+      atualizado_em: new Date().toISOString(),
+      pode_corrigir: false,
+      pode_pedir_cancelamento: false,
+    } as never);
+    await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(200);
+
+    // 4. 15 falhas reais de credencial (401) atingem o bloqueio de força bruta na 16ª tentativa.
+    await db(tabela).delete();
+    consultaMock.mockRejectedValue(new AppError('Credencial inválida', 401));
+    for (let i = 0; i < 15; i++) {
+      await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(401);
+    }
+    await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(429)
+      .expect(({ body }) => expect(body.erro).toContain('credencial inválida'));
+    await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(natIp));
   });
 
   it('cobre ambos os caminhos de acompanhamento com a mesma cota e flag independente', async () => {
@@ -264,10 +351,13 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
     }
   });
 
-  it('aplica honeypot, tamanho e no-store sem depender dos mapas', async () => {
+  it('aplica honeypot consumindo cota por IP, tamanho e no-store sem depender dos mapas', async () => {
     env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'true' });
-    await request(app).post(FORMULARIO).send({ website_hp: 'valor-sintetico' }).expect(400)
+    const botIp = '203.0.113.77';
+    await request(app).post(FORMULARIO).set('X-Forwarded-For', botIp).send({ website_hp: 'valor-sintetico' }).expect(400)
       .expect('Cache-Control', 'private, no-store');
+    const chaveBot = 'cadastrar:' + createHmac('sha256', env.jwtSecret).update('portal-svo:' + botIp).digest('hex');
+    expect(await db(tabela).where({ escopo: chaveBot }).first()).toMatchObject({ total: 1 });
     await request(app).post(FORMULARIO).send({ endereco: 'a'.repeat(103000) }).expect(413);
     expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain('valor-sintetico');
     expect(http).not.toHaveBeenCalled();

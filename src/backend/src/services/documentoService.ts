@@ -1,4 +1,6 @@
+import { hojeCivil } from '../constants/cnh';
 import {
+  DIAS_ALERTA_VENCIMENTO,
   documentoModel,
   type DocumentoComVencimento,
 } from '../models/documentoModel';
@@ -6,15 +8,15 @@ import {
 export type StatusVencimento =
   | 'VENCIDO'
   | 'PROXIMO_VENCIMENTO'
-  | 'VALIDO';
+  | 'VALIDO'
+  | 'REVISAO_CADASTRAL';
 
 export interface DocumentoComAlerta extends DocumentoComVencimento {
   status_vencimento: StatusVencimento;
 }
 
-const DIAS_ALERTA_VENCIMENTO = 30;
-
-function definirStatus(dias: number): StatusVencimento {
+function definirStatus(dias: number | null): StatusVencimento {
+  if (dias === null) return 'REVISAO_CADASTRAL';
   if (dias < 0) {
     return 'VENCIDO';
   }
@@ -27,15 +29,13 @@ function definirStatus(dias: number): StatusVencimento {
 }
 
 export const documentoService = {
-  async listarVencimentos(): Promise<DocumentoComAlerta[]> {
-    const documentos = await documentoModel.listarVencimentos();
+  async listarVencimentos(agora: Date = new Date()): Promise<DocumentoComAlerta[]> {
+    // Dia civil em Brasília, o mesmo da lista de motoristas e das operações
+    const documentos = await documentoModel.listarVencimentos(hojeCivil(agora));
 
     return documentos.map((documento) => ({
       ...documento,
-      dias_para_vencimento: Number(documento.dias_para_vencimento),
-      status_vencimento: definirStatus(
-        Number(documento.dias_para_vencimento)
-      ),
+      status_vencimento: definirStatus(documento.dias_para_vencimento),
     }));
   },
 };

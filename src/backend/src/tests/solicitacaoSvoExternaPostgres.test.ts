@@ -5,6 +5,8 @@ import knex, { type Knex } from 'knex';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
+import { ipKeyGenerator } from 'express-rate-limit';
+import { limitarTentativasAcompanhamentoExterno } from '../routes/acompanhamentoExternoSvoRoutes';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
@@ -118,6 +120,10 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
 
   beforeEach(async () => {
     await db('limites_portal_svo').delete();
+    // Supertest compartilha o IP de loopback. Isola os casos sem desativar o limitador.
+    for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+      await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(ip));
+    }
     env.recursosOperacionais = carregarRecursosOperacionais(rolesDoPortal);
     configNotificacoes.ativas = true;
   });
@@ -355,6 +361,565 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
     const consultar = (protocolo: string, credencial: string) =>
       request(app).post(`${URL_EXTERNA}/acompanhamento`).send({ protocolo, credencial });
 
+    it('SCRUM-268 QA: preserva bloqueio de 15 falhas por IP no acompanhamento real', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      await consultar(protocolo, credencial).expect(200);
+      for (let i = 0; i < 15; i++) {
+        await consultar(protocolo, 'x'.repeat(43)).expect(401);
+      }
+      const bloqueada = await consultar(protocolo, credencial).expect(429);
+      expect(bloqueada.headers['cache-control']).toContain('no-store');
+    });
+
+      it('SCRUM-268: corrige contato e localização com histórico e idempotência reais', async () => {
+    const { rows: [role] } = await db.raw(
+      'SELECT current_user AS role',
+    );
+
+    expect(role.role).toBe(process.env.POSTGRES_APP_USER);
+    // A role é fornecida pelo ambiente de integração, inclusive no CI.
+
+    const criada = await enviar(
+      corpo({
+        latitude_ocorrencia: -10.9472,
+        longitude_ocorrencia: -37.0731,
+      }),
+      tentativa(),
+    ).expect(201);
+
+    const { protocolo, credencial } = criada.body;
+    const { id } = await solicitacaoPorProtocolo(protocolo);
+
+    criadas.push(id);
+
+    const url = `/api/solicitacoes-svo/${id}`;
+
+    const lerDados = () =>
+      db('solicitacoes_svo_dados_externos')
+        .where({ solicitacao_id: id })
+        .first();
+
+    const lerHistorico = () =>
+      db('solicitacoes_svo_alteracoes_externas')
+        .where({ solicitacao_id: id })
+        .orderBy('versao_resultante');
+
+    const corrigir = (
+      versao: number,
+      chave: string,
+      campos: Record<string, unknown>,
+    ) =>
+      request(app)
+        .post(`${URL_EXTERNA}/correcao`)
+        .set('Idempotency-Key', chave)
+        .send({
+          protocolo,
+          credencial,
+          versao,
+          ...campos,
+        });
+
+    // Inicia a análise pela rota interna real.
+    await request(app)
+      .patch(`${url}/iniciar-analise`)
+      .set('Authorization', gestorSvo.token)
+      .expect(200);
+
+    const consulta = await consultar(
+      protocolo,
+      credencial,
+    ).expect(200);
+
+    expect(consulta.body).toMatchObject({
+      status: 'EM_ANALISE',
+      pode_corrigir: true,
+    });
+
+    const versao = consulta.body.versao;
+    const antes = await lerDados();
+    const chave = tentativa().chave;
+
+    const telefone = '(79) 98888-0000';
+
+    // Corrige apenas o contato.
+    const primeira = await corrigir(
+      versao,
+      chave,
+      { telefone_solicitante: telefone },
+    ).expect(200);
+
+    expect(primeira.headers['cache-control'])
+      .toContain('no-store');
+
+    expect(primeira.body.versao).toBe(versao + 1);
+
+    const depois = await lerDados();
+
+    expect(depois).toMatchObject({
+      telefone_solicitante: telefone,
+      email_solicitante: antes.email_solicitante,
+      latitude_ocorrencia: antes.latitude_ocorrencia,
+      longitude_ocorrencia: antes.longitude_ocorrencia,
+      cpf_solicitante: antes.cpf_solicitante,
+      nome_falecido: antes.nome_falecido,
+      versao_dados: versao + 1,
+    });
+
+    // A mesma tentativa não gera outra alteração.
+    await corrigir(
+      versao,
+      chave,
+      { telefone_solicitante: telefone },
+    ).expect(200);
+
+    expect(await lerHistorico()).toHaveLength(1);
+    expect((await lerDados()).versao_dados)
+      .toBe(versao + 1);
+
+    // Mesma chave com outro conteúdo.
+    await corrigir(
+      versao,
+      chave,
+      { telefone_solicitante: '(79) 97777-0000' },
+    ).expect(409);
+
+    // Nova chave com versão antiga.
+    await corrigir(
+      versao,
+      tentativa().chave,
+      { email_solicitante: 'outro@example.com' },
+    ).expect(409);
+
+    // Corrige a localização.
+    const segunda = await corrigir(
+      versao + 1,
+      tentativa().chave,
+      {
+        local_ocorrencia: 'Rua Sintetica Corrigida',
+        numero_imovel: '456',
+      },
+    ).expect(200);
+
+    expect(segunda.body.versao).toBe(versao + 2);
+
+    const solicitacao = await solicitacaoPorProtocolo(
+      protocolo,
+    );
+
+    expect(solicitacao.local_ocorrencia)
+      .toBe('Rua Sintetica Corrigida');
+
+    expect(solicitacao.local_lat).toBeNull();
+    expect(solicitacao.local_lng).toBeNull();
+
+    const finais = await lerDados();
+
+    expect(finais).toMatchObject({
+      numero_imovel: '456',
+      telefone_solicitante: telefone,
+      latitude_ocorrencia: null,
+      longitude_ocorrencia: null,
+      versao_dados: versao + 2,
+    });
+
+    const historico = await lerHistorico();
+
+    expect(historico).toHaveLength(2);
+
+    expect(historico[0]).toMatchObject({
+      tipo: 'CORRECAO',
+      versao_anterior: versao,
+      versao_resultante: versao + 1,
+      campos_alterados: ['telefone_solicitante'],
+    });
+
+    expect(historico[1].campos_alterados)
+      .toEqual(expect.arrayContaining([
+        'local_ocorrencia',
+        'numero_imovel',
+      ]));
+
+    // Histórico e DTO público não expõem valores pessoais.
+    const serializado = JSON.stringify([
+      historico,
+      primeira.body,
+      segunda.body,
+    ]);
+
+    for (const sensivel of [
+      credencial,
+      telefone,
+      'Rua Sintetica Corrigida',
+      antes.email_solicitante,
+      antes.cpf_solicitante,
+      chave,
+    ]) {
+      expect(serializado).not.toContain(sensivel);
+    }
+
+    const auditorias = await db('auditorias')
+      .where(
+        'acao',
+        'like',
+        `CORRIGIU_SOLICITACAO_EXTERNA_SVO id=${id} %`,
+      );
+
+    expect(auditorias).toHaveLength(2);
+  });
+
+
+  it('SCRUM-268: nega correções fora da análise, credencial inválida e campos proibidos', async () => {
+    const criada = await enviar(
+      corpo(),
+      tentativa(),
+    ).expect(201);
+
+    const { protocolo, credencial } = criada.body;
+    const { id } = await solicitacaoPorProtocolo(protocolo);
+
+    criadas.push(id);
+
+    const consulta = await consultar(
+      protocolo,
+      credencial,
+    ).expect(200);
+
+    expect(consulta.body).toMatchObject({
+      status: 'RECEBIDA',
+      pode_corrigir: false,
+    });
+
+    const versao = consulta.body.versao;
+
+    const corrigir = (
+      extra: Record<string, unknown> = {},
+    ) =>
+      request(app)
+        .post(`${URL_EXTERNA}/correcao`)
+        .set('Idempotency-Key', tentativa().chave)
+        .send({
+          protocolo,
+          credencial,
+          versao,
+          telefone_solicitante: '(79) 98888-0000',
+          ...extra,
+        });
+
+    // Ainda não está em análise.
+    await corrigir().expect(409);
+
+    await request(app)
+      .patch(`/api/solicitacoes-svo/${id}/iniciar-analise`)
+      .set('Authorization', gestorSvo.token)
+      .expect(200);
+
+    // Credencial inválida.
+    await corrigir({
+      credencial: 'x'.repeat(43),
+    }).expect(401);
+
+    // Tentativa de alterar campo proibido.
+    await corrigir({
+      nome_falecido: 'Nome indevido',
+    }).expect(400);
+
+    await corrigir({
+      status: 'CANCELADA',
+    }).expect(400);
+
+    // As tentativas inválidas não geram novas versões.
+    const dados = await db('solicitacoes_svo_dados_externos')
+      .where({ solicitacao_id: id })
+      .first();
+
+    expect(dados.versao_dados).toBe(versao);
+
+    expect(dados.telefone_solicitante)
+      .toBe('(79) 99999-0000');
+
+    const historico = await db(
+      'solicitacoes_svo_alteracoes_externas',
+    ).where({ solicitacao_id: id });
+
+    expect(historico).toHaveLength(0);
+  });
+
+
+  it('SCRUM-268: serializa correção externa concorrente com confirmação real', async () => {
+    const criada = await enviar(
+      corpo(),
+      tentativa(),
+    ).expect(201);
+
+    const { protocolo, credencial } = criada.body;
+    const { id } = await solicitacaoPorProtocolo(protocolo);
+
+    criadas.push(id);
+
+    const url = `/api/solicitacoes-svo/${id}`;
+
+    await request(app)
+      .patch(`${url}/iniciar-analise`)
+      .set('Authorization', gestorSvo.token)
+      .expect(200);
+
+    const consulta = await consultar(
+      protocolo,
+      credencial,
+    ).expect(200);
+
+    const versao = consulta.body.versao;
+
+    // Dispara as duas operações simultaneamente.
+    const [correcao, confirmacao] = await Promise.all([
+      request(app)
+        .post(`${URL_EXTERNA}/correcao`)
+        .set('Idempotency-Key', tentativa().chave)
+        .send({
+          protocolo,
+          credencial,
+          versao,
+          local_ocorrencia: 'Endereco Sintetico Novo',
+        }),
+
+      request(app)
+        .patch(`${url}/confirmar`)
+        .set('Authorization', gestorSvo.token),
+    ]);
+
+    expect(confirmacao.status).toBe(201);
+    expect([200, 409]).toContain(correcao.status);
+
+    const solicitacao = await solicitacaoPorProtocolo(
+      protocolo,
+    );
+
+    const dados = await db('solicitacoes_svo_dados_externos')
+      .where({ solicitacao_id: id })
+      .first();
+
+    const historico = await db(
+      'solicitacoes_svo_alteracoes_externas',
+    ).where({ solicitacao_id: id });
+
+    expect(solicitacao.status).toBe('CONFIRMADA');
+
+    if (correcao.status === 200) {
+      // A correção obteve o bloqueio primeiro.
+      expect(solicitacao.local_ocorrencia)
+        .toBe('Endereco Sintetico Novo');
+
+      expect(confirmacao.body.solicitacao.local_ocorrencia)
+        .toBe('Endereco Sintetico Novo');
+
+      expect(dados.versao_dados).toBe(versao + 1);
+      expect(historico).toHaveLength(1);
+    } else {
+      // A confirmação obteve o bloqueio primeiro.
+      expect(solicitacao.local_ocorrencia)
+        .toBe('Rua Ficticia dos Testes');
+
+      expect(dados.versao_dados).toBe(versao);
+      expect(historico).toHaveLength(0);
+    }
+
+    const final = await consultar(
+      protocolo,
+      credencial,
+    ).expect(200);
+
+    expect(final.body).toMatchObject({
+      status: 'CONFIRMADA',
+      pode_corrigir: false,
+    });
+  });
+
+    it('SCRUM-268: pedido pendente não cancela a ordem, repetição é única e gestor decide atomicamente', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      const base = `/api/solicitacoes-svo/${id}`;
+      const confirmado = await request(app).patch(`${base}/confirmar`).set('Authorization', gestorSvo.token).expect(201);
+      const ordemId = confirmado.body.ordem.id;
+      const antes = await consultar(protocolo, credencial).expect(200);
+      const versao = antes.body.versao;
+      const chave = tentativa().chave;
+      const payload = { protocolo, credencial, versao, motivo: 'Motivo interno do cidadão sintético' };
+      const pedir = () => request(app).post(`${URL_EXTERNA}/pedido-cancelamento`).set('Idempotency-Key', chave).send(payload);
+      const [a, b] = await Promise.all([pedir(), pedir()]);
+      for (const r of [a, b]) {
+        expect(r.status).toBe(200);
+        expect(r.body).toMatchObject({ status: 'CONFIRMADA', versao: versao + 1, pode_pedir_cancelamento: false,
+          pedido_cancelamento: { estado: 'PENDENTE' } });
+        expect(JSON.stringify(r.body)).not.toContain(payload.motivo);
+      }
+      expect(await db('solicitacoes_svo_alteracoes_externas').where({ solicitacao_id: id, tipo: 'PEDIDO_CANCELAMENTO' })).toHaveLength(1);
+      expect((await db('ordens_svo').where({ id: ordemId }).first()).status).toBe('AGUARDANDO_ALOCACAO');
+      const fila = await request(app).get('/api/solicitacoes-svo?limite=100').set('Authorization', gestorSvo.token).expect(200);
+      expect(fila.body.dados.find((s: { id: number }) => s.id === id)).toMatchObject({ cancelamento_pendente: true });
+      const decisao = { decisao: 'ACEITO', justificativa_interna: 'Justificativa interna reservada', mensagem_publica: 'Pedido aprovado pela equipe.' };
+      const decidir = (token: string) => request(app).patch(`${base}/pedido-cancelamento/decidir`).set('Authorization', token).send(decisao);
+      await decidir(solicitante.token).expect(403);
+      const decisoes = await Promise.all([decidir(gestorSvo.token), decidir(administrador.token)]);
+      expect(decisoes.map(r => r.status).sort()).toEqual([200, 409]);
+      expect((await db('ordens_svo').where({ id: ordemId }).first()).status).toBe('CANCELADA');
+      expect((await solicitacaoPorProtocolo(protocolo)).status).toBe('CANCELADA');
+      const final = await consultar(protocolo, credencial).expect(200);
+      expect(final.body).toMatchObject({ status: 'CANCELADA', versao: versao + 2, pedido_cancelamento: { estado: 'ACEITO', resposta_publica: decisao.mensagem_publica } });
+      expect(JSON.stringify(final.body)).not.toContain(decisao.justificativa_interna);
+      expect((await db('solicitacoes_svo_dados_externos').where({ solicitacao_id: id }).first()).cancelamento_decidido_por).toBeTruthy();
+    });
+
+    it('SCRUM-268: pedido concorrente com decisão, negativa mantém operação e não publica texto interno', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      const base = `/api/solicitacoes-svo/${id}`;
+      const versao = (await consultar(protocolo, credencial).expect(200)).body.versao;
+      const decisao = { decisao: 'NEGADO', justificativa_interna: 'Análise interna de teste', mensagem_publica: 'O atendimento será mantido.' };
+      const decidir = () => request(app).patch(`${base}/pedido-cancelamento/decidir`).set('Authorization', gestorSvo.token).send(decisao);
+      const [pedido, resposta] = await Promise.all([
+        request(app).post(`${URL_EXTERNA}/pedido-cancelamento`).set('Idempotency-Key', tentativa().chave).send({ protocolo, credencial, versao, motivo: 'Motivo sintético do pedido' }),
+        decidir(),
+      ]);
+      expect(pedido.status).toBe(200);
+      expect([200, 409]).toContain(resposta.status);
+      // Se ainda estiver pendente, a confirmação deve continuar disponível.
+      const confirmado = await request(app).patch(`${base}/confirmar`).set('Authorization', gestorSvo.token).expect(201);
+      if (resposta.status === 409) await decidir().expect(200);
+      const final = await consultar(protocolo, credencial).expect(200);
+      expect(final.body).toMatchObject({ status: 'CONFIRMADA', pedido_cancelamento: { estado: 'NEGADO', resposta_publica: decisao.mensagem_publica }, pode_pedir_cancelamento: false });
+      expect(JSON.stringify(final.body)).not.toContain(decisao.justificativa_interna);
+      expect((await db('ordens_svo').where({ id: confirmado.body.ordem.id }).first()).status).toBe('AGUARDANDO_ALOCACAO');
+    });
+
+    it('SCRUM-268: pedido pendente permite confirmação e nova chave não duplica o pedido', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      const base = `/api/solicitacoes-svo/${id}`;
+      const versao = (await consultar(protocolo, credencial).expect(200)).body.versao;
+      const payload = { protocolo, credencial, versao, motivo: 'Pedido sintético aguardando análise' };
+      const pedir = (dados: typeof payload) => request(app).post(`${URL_EXTERNA}/pedido-cancelamento`).set('Idempotency-Key', tentativa().chave).send(dados);
+      await pedir({ ...payload, credencial: 'x'.repeat(43) }).expect(401);
+      await pedir(payload).expect(200);
+      await pedir({ ...payload, versao: versao + 1 }).expect(409);
+      const confirmado = await request(app).patch(`${base}/confirmar`).set('Authorization', gestorSvo.token).expect(201);
+      const consulta = await consultar(protocolo, credencial).expect(200);
+      expect(consulta.body).toMatchObject({ status: 'CONFIRMADA', pedido_cancelamento: { estado: 'PENDENTE' } });
+      await request(app).patch(`${base}/pedido-cancelamento/decidir`).set('Authorization', gestorSvo.token)
+        .send({ decisao: 'NEGADO', justificativa_interna: 'Manter operação após análise' }).expect(200);
+      expect((await db('ordens_svo').where({ id: confirmado.body.ordem.id }).first()).status).toBe('AGUARDANDO_ALOCACAO');
+    });
+
+    it('SCRUM-268: aceita pedido em triagem sem gerar ordem', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      const versao = (await consultar(protocolo, credencial).expect(200)).body.versao;
+      await request(app).post(`${URL_EXTERNA}/pedido-cancelamento`).set('Idempotency-Key', tentativa().chave)
+        .send({ protocolo, credencial, versao, motivo: 'Atendimento dispensado pelo cidadão' }).expect(200);
+      await request(app).patch(`/api/solicitacoes-svo/${id}/pedido-cancelamento/decidir`).set('Authorization', gestorSvo.token)
+        .send({ decisao: 'ACEITO', justificativa_interna: 'Análise operacional favorável' }).expect(200);
+      const consulta = await consultar(protocolo, credencial).expect(200);
+      expect(consulta.body).toMatchObject({ status: 'CANCELADA', pedido_cancelamento: { estado: 'ACEITO' } });
+      expect(await db('ordens_svo').where({ solicitacao_id: id })).toHaveLength(0);
+    });
+
+    it('SCRUM-268: recusa pública explícita e separada, com validação', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      const recusar = (motivo_recusa_publico?: string | null) => request(app).patch(`/api/solicitacoes-svo/${id}/recusar`)
+        .set('Authorization', gestorSvo.token).send({ motivo_recusa: 'Motivo interno reservado', ...(motivo_recusa_publico === undefined ? {} : { motivo_recusa_publico }) });
+      const lerDados = () => db('solicitacoes_svo_dados_externos').where({ solicitacao_id: id }).first();
+      const lerCredencial = () => admin('solicitacoes_svo_credenciais_externas').where({ solicitacao_id: id }).first();
+      const lerAuditoria = () => db('auditorias').where('acao', 'like', `RECUSOU_SOLICITACAO_SVO id=${id}%`);
+      const antes = await lerDados();
+      const credencialAntes = await lerCredencial();
+      const auditoriaAntes = await lerAuditoria();
+      for (const motivo of [undefined, null, '', '   ', 'abc', 'Motivo interno reservado', 'MOTIVO  INTERNO RESERVADO', 'x'.repeat(501)]) {
+        await recusar(motivo).expect(400);
+      }
+      await request(app).patch(`/api/solicitacoes-svo/${id}/recusar`)
+        .set('Authorization', solicitante.token).send({ motivo_recusa: 'Motivo interno reservado', motivo_recusa_publico: 'Justificativa pública válida' }).expect(403);
+      expect((await solicitacaoPorProtocolo(protocolo)).status).toBe('EM_TRIAGEM');
+      expect(await lerDados()).toEqual(antes);
+      expect(await lerCredencial()).toEqual(credencialAntes);
+      expect(await lerAuditoria()).toEqual(auditoriaAntes);
+      expect(await db('solicitacoes_svo_alteracoes_externas').where({ solicitacao_id: id })).toHaveLength(0);
+      await recusar('Solicitação não acolhida após análise.').expect(200);
+      expect(await lerDados()).toMatchObject({ motivo_recusa_publico: 'Solicitação não acolhida após análise.', versao_dados: antes.versao_dados + 1 });
+      expect((await lerDados()).encerrado_operacional_em).not.toBeNull();
+      expect((await solicitacaoPorProtocolo(protocolo)).motivo_recusa).toBe('Motivo interno reservado');
+      expect(await lerAuditoria()).toHaveLength(auditoriaAntes.length + 1);
+      const final = await consultar(protocolo, credencial).expect(200);
+      expect(final.body.status).toBe('NAO_ACOLHIDA');
+      expect(final.body.mensagem_publica).toContain('Solicitação não acolhida após análise.');
+      expect(JSON.stringify(final.body)).not.toContain('Motivo interno reservado');
+    });
+
+    it('SCRUM-268 QA: remove complemento e referência com null, preserva omissão e invalida coordenadas', async () => {
+      const criada = await enviar(corpo({ complemento_ocorrencia: 'Ala sintética', ponto_referencia: 'Praça sintética', latitude_ocorrencia: -10.9472, longitude_ocorrencia: -37.0731 }), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      await request(app).patch(`/api/solicitacoes-svo/${id}/iniciar-analise`).set('Authorization', gestorSvo.token).expect(200);
+      const versao = (await consultar(protocolo, credencial).expect(200)).body.versao;
+      const chave = tentativa().chave;
+      const corrigir = (v: number, k: string, campos: Record<string, unknown>) => request(app)
+        .post(`${URL_EXTERNA}/correcao`).set('Idempotency-Key', k).send({ protocolo, credencial, versao: v, ...campos });
+      const ler = () => db('solicitacoes_svo_dados_externos').where({ solicitacao_id: id }).first();
+      const historico = () => db('solicitacoes_svo_alteracoes_externas').where({ solicitacao_id: id }).orderBy('versao_resultante');
+      const auditorias = () => db('auditorias').where('acao', 'like', `CORRIGIU_SOLICITACAO_EXTERNA_SVO id=${id} %`);
+      expect(await ler()).toMatchObject({ complemento_ocorrencia: 'Ala sintética', ponto_referencia: 'Praça sintética' });
+      expect((await ler()).latitude_ocorrencia).not.toBeNull();
+      expect((await ler()).longitude_ocorrencia).not.toBeNull();
+      for (const campo of ['telefone_solicitante', 'email_solicitante', 'local_ocorrencia', 'numero_imovel']) {
+        await corrigir(versao, tentativa().chave, { [campo]: null }).expect(400);
+      }
+      expect((await ler()).versao_dados).toBe(versao);
+      const primeiro = await corrigir(versao, chave, { complemento_ocorrencia: null }).expect(200);
+      expect(primeiro.body.versao).toBe(versao + 1);
+      expect(await ler()).toMatchObject({ complemento_ocorrencia: null, ponto_referencia: 'Praça sintética', latitude_ocorrencia: null, longitude_ocorrencia: null });
+      expect(await solicitacaoPorProtocolo(protocolo)).toMatchObject({ local_lat: null, local_lng: null });
+      await corrigir(versao, chave, { complemento_ocorrencia: null }).expect(200);
+      await corrigir(versao, chave, { ponto_referencia: null }).expect(409);
+      await corrigir(versao, tentativa().chave, { ponto_referencia: null }).expect(409);
+      expect(await historico()).toHaveLength(1);
+      expect(await auditorias()).toHaveLength(1);
+      const segundo = await corrigir(versao + 1, tentativa().chave, { ponto_referencia: null }).expect(200);
+      expect(segundo.body.versao).toBe(versao + 2);
+      expect(await ler()).toMatchObject({ complemento_ocorrencia: null, ponto_referencia: null, latitude_ocorrencia: null, longitude_ocorrencia: null, versao_dados: versao + 2 });
+      const registros = await historico();
+      expect(registros.map(r => r.campos_alterados)).toEqual([['complemento_ocorrencia'], ['ponto_referencia']]);
+      expect(await auditorias()).toHaveLength(2);
+      expect(JSON.stringify([registros, primeiro.body, segundo.body])).not.toMatch(/Ala sintética|Praça sintética/);
+    });
+
+    it('SCRUM-268 QA: consulta recusa externa histórica sem justificativa pública', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      // Fixture histórica deliberada: não usa o endpoint novo, que exige os dois motivos.
+      await admin.transaction(async trx => {
+        await trx('solicitacoes_svo').where({ id }).update({ status: 'RECUSADA', motivo_recusa: 'SENTINELA_INTERNA_LEGADA' });
+        await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: id }).update({ encerrado_operacional_em: trx.fn.now() });
+      });
+      const consulta = await consultar(protocolo, credencial).expect(200);
+      expect(consulta.body).toMatchObject({ status: 'NAO_ACOLHIDA', mensagem_publica: 'A solicitação foi analisada e não pôde ser acolhida pelo SVO.' });
+      expect(JSON.stringify(consulta.body)).not.toContain('SENTINELA_INTERNA_LEGADA');
+    });
+
     it('cria, perde a resposta, repete, recupera o mesmo comprovante e consulta pelo acompanhamento real', async () => {
       const t = tentativa();
       const perdida = await enviar(corpo(), t); // 1-2: criou e commitou; o cidadão não recebeu a resposta
@@ -379,6 +944,61 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
       expect(await db('solicitacoes_svo').where({ protocolo: perdida.body.protocolo })).toHaveLength(1);
       expect(await db('solicitacoes_svo_credenciais_externas').where({ solicitacao_id: s.id })).toHaveLength(1);
       expect((await avisosS1(s.id)).map((a) => a.usuario_id)).toEqual(await audienciaEsperada());
+    });
+
+    it('persiste o marco de triagem para outro gestor, sem expor dados externos protegidos', async () => {
+      const externa = await enviar(corpo(), tentativa()).expect(201);
+      const { id } = await solicitacaoPorProtocolo(externa.body.protocolo);
+      criadas.push(id);
+      const base = '/api/solicitacoes-svo';
+      const detalhe = (token: string) => request(app).get(`${base}/${id}`).set('Authorization', token);
+      const iniciar = (token: string) => request(app).patch(`${base}/${id}/iniciar-analise`).set('Authorization', token);
+      const gestorSemUnidade = await conta(admin, 'GESTOR_SVO');
+      await admin('gestores_unidades').where({ usuario_id: gestorSemUnidade.id }).delete();
+      await detalhe(gestorSemUnidade.token).expect(403);
+      await iniciar(gestorSemUnidade.token).expect(403);
+      await iniciar(solicitante.token).expect(403);
+      expect((await detalhe(gestorSvo.token).expect(200)).body.analise_iniciada_em).toBeNull();
+
+      const [primeira, segunda] = await Promise.all([
+        iniciar(administrador.token).expect(200),
+        iniciar(gestorSvo.token).expect(200),
+      ]);
+      const marco = primeira.body.analise_iniciada_em;
+      expect(Date.parse(marco)).toBeGreaterThan(0);
+      expect(segunda.body.analise_iniciada_em).toBe(marco);
+      const persistido = await detalhe(gestorSvo.token).expect(200);
+      expect(persistido.body.analise_iniciada_em).toBe(marco);
+      const fila = await request(app).get(base).set('Authorization', gestorSvo.token).expect(200);
+      const item = fila.body.dados.find((s: { id: number }) => s.id === id);
+      expect(item).toMatchObject({ id, canal_origem: 'EXTERNA' });
+      expect(item).not.toHaveProperty('analise_iniciada_em');
+      expect(JSON.stringify([item, persistido.body])).not.toMatch(/Sentinela|52998224725|example\.com/);
+
+      const confirmar = () => request(app).patch(`${base}/${id}/confirmar`).set('Authorization', gestorSvo.token);
+      const confirmacoes = await Promise.all([confirmar(), confirmar()]);
+      expect(confirmacoes.map(({ status }) => status).sort()).toEqual([200, 201]);
+      expect(confirmacoes[0]!.body.ordem.id).toBe(confirmacoes[1]!.body.ordem.id);
+      expect((await detalhe(administrador.token).expect(200)).body.analise_iniciada_em).toBe(marco);
+      await iniciar(gestorSvo.token).expect(409);
+    });
+
+    it('devolve conflito se o marco externo não for gravado e preserva o legado interno', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const externa = await solicitacaoPorProtocolo(criada.body.protocolo);
+      const [interna] = await admin('solicitacoes_svo').insert({
+        registrante_id: gestorSvo.id, dados_solicitante: 'Interno sintético',
+        local_ocorrencia: 'Rua Teste', status: 'EM_TRIAGEM', material_sensivel: false,
+      }).returning('id');
+      criadas.push(externa.id, interna.id);
+      // Simula uma escrita sem alteração sem remover linhas protegidas por integridade referencial.
+      vi.spyOn(acompanhamentoExternoSvoModel, 'registrarInicioAnalise').mockResolvedValue(false);
+      for (const { id } of [externa, interna]) {
+        const url = `/api/solicitacoes-svo/${id}`;
+        const detalhe = await request(app).get(url).set('Authorization', gestorSvo.token).expect(200);
+        expect(detalhe.body.analise_iniciada_em).toBeNull();
+        await request(app).patch(`${url}/iniciar-analise`).set('Authorization', gestorSvo.token).expect(409);
+      }
     });
 
     it('percorre os sete estados públicos com as transições operacionais reais', async () => {
@@ -445,7 +1065,7 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
       expect(Date.parse(encerrada.consulta_disponivel_ate) - Date.parse(encerrada.encerrada_em)).toBe(30 * 86_400_000);
 
       const recusada = await criar();
-      await fluxo(recusada.id, 'recusar').send({ motivo_recusa: 'Justificativa interna sintética' }).expect(200);
+      await fluxo(recusada.id, 'recusar').send({ motivo_recusa: 'Justificativa interna sintética', motivo_recusa_publico: 'Atendimento não acolhido após análise.' }).expect(200);
       const naoAcolhida = await recusada.estado('NAO_ACOLHIDA');
       expect(JSON.stringify(naoAcolhida)).not.toContain('Justificativa interna sintética');
       const cancelada = await criar();
@@ -616,5 +1236,10 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
     criadas.push(resposta.body.id);
     const s = await db('solicitacoes_svo').where({ id: resposta.body.id }).first();
     expect(s).toMatchObject({ registrante_id: gestorSvo.id, canal_origem: 'INTERNA', protocolo: null, status: 'EM_TRIAGEM' });
+    const recusar = (dados: object) => request(app).patch(`/api/solicitacoes-svo/${s.id}/recusar`).set('Authorization', gestorSvo.token).send(dados);
+    await recusar({ motivo_recusa: 'Justificativa interna legada', motivo_recusa_publico: 'Campo público indevido' }).expect(400);
+    expect((await db('solicitacoes_svo').where({ id: s.id }).first()).status).toBe('EM_TRIAGEM');
+    await recusar({ motivo_recusa: 'Justificativa interna legada' }).expect(200);
+    expect((await db('solicitacoes_svo').where({ id: s.id }).first())).toMatchObject({ status: 'RECUSADA', motivo_recusa: 'Justificativa interna legada' });
   });
 });
