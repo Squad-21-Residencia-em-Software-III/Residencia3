@@ -113,14 +113,12 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     schema = conexao(process.env.POSTGRES_USER!, process.env.POSTGRES_PASSWORD!);
     job = conexao(process.env.POSTGRES_RETENCAO_FASE3_USER!, process.env.POSTGRES_RETENCAO_FASE3_PASSWORD!);
 
-    const [uA] = await schema('unidades').insert({ nome: 'Unidade Adm A ' + sufixo() }).returning('id');
-    const [uB] = await schema('unidades').insert({ nome: 'Unidade Adm B ' + sufixo() }).returning('id');
-    let uSvo = await schema('unidades').where({ nome: 'SVO' }).first('id');
-    if (!uSvo) {
-      [uSvo] = await schema('unidades').insert({ nome: 'SVO' }).returning('id');
-    }
-    unidadeAdmA = uA.id;
-    unidadeAdmB = uB.id;
+    const uHemose = await schema('unidades').where({ nome: 'HEMOSE' }).first('id');
+    const uLacen = await schema('unidades').where({ nome: 'LACEN' }).first('id');
+    const uSvo = await schema('unidades').where({ nome: 'SVO' }).first('id');
+    expect(uHemose?.id && uLacen?.id && uSvo?.id).toBeTruthy();
+    unidadeAdmA = uHemose.id;
+    unidadeAdmB = uLacen.id;
     unidadeSvo = uSvo.id;
 
     [admin, gestorA, gestorB, gestorSvo, gestorSvoSemVinculo, solicitante, integranteSvo] =
@@ -654,9 +652,32 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     ).toBe(409);
 
     // Viagem ADM cancelada ANTES da saída -> negada (409); cancelada APÓS saída -> permitida (200 SEM_DADOS; exportação bloqueada 409)
+    const [solCancAntes, solCancApos] = await schema('solicitacoes_viagem')
+      .insert([
+        {
+          solicitante_id: solicitante.id,
+          unidade_id: unidadeAdmA,
+          origem: 'Sede',
+          destino: 'Unidade',
+          finalidade: 'Teste cancelada antes',
+          data_saida_desejada: antes,
+          status: 'CANCELADA',
+        },
+        {
+          solicitante_id: solicitante.id,
+          unidade_id: unidadeAdmA,
+          origem: 'Sede',
+          destino: 'Unidade',
+          finalidade: 'Teste cancelada após saída',
+          data_saida_desejada: antes,
+          status: 'CANCELADA',
+        },
+      ])
+      .returning('id');
+
     const [viagemCancAntes] = await schema('viagens_frota')
       .insert({
-        solicitacao_id: solAtiva.id,
+        solicitacao_id: solCancAntes.id,
         veiculo_id: veiculoAdmId,
         motorista_id: motFrota1.motoristaId,
         status: 'CANCELADA',
@@ -668,7 +689,7 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
 
     const [viagemCancApos] = await schema('viagens_frota')
       .insert({
-        solicitacao_id: solAtiva.id,
+        solicitacao_id: solCancApos.id,
         veiculo_id: veiculoAdmId,
         motorista_id: motFrota1.motoristaId,
         status: 'CANCELADA',
@@ -763,8 +784,8 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
   });
 
   it('prova que retenção SCRUM-295 (90d e 12m) elimina acesso na consulta, paginação e exportação', async () => {
-    const { rows: [datas] } = await schema.raw<{ rows: [{ antiga: Date; fimAntiga: Date }] }>(
-      "SELECT now() - interval '13 months' AS antiga, now() - interval '13 months' + interval '30 minutes' AS fimAntiga",
+    const { rows: [datas] } = await schema.raw<{ rows: [{ antiga: Date; fim_antiga: Date }] }>(
+      "SELECT now() - interval '13 months' AS antiga, now() - interval '13 months' + interval '30 minutes' AS fim_antiga",
     );
     const [solAnt] = await schema('solicitacoes_viagem')
       .insert({
@@ -784,7 +805,7 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         motorista_id: motFrota1.motoristaId,
         status: 'CONCLUIDA',
         data_hora_efetiva_saida: datas.antiga,
-        data_hora_efetiva_chegada: datas.fimAntiga,
+        data_hora_efetiva_chegada: datas.fim_antiga,
         km_inicial: 3000,
         km_final: 3050,
       })
