@@ -22,6 +22,11 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
   let motorista: number;
   let motoristaSvo: number;
 
+  const vinculoManual = {
+    origem_evidencia: 'MANUAL',
+    motivo: 'Decisão manual do gestor registrada em teste',
+  } as const;
+
   beforeAll(async () => {
     if (process.env.POSTGRES_HOST !== '127.0.0.1' || process.env.POSTGRES_DB !== 'frotas_pr263') {
       throw new Error('A suíte exige PostgreSQL descartável em 127.0.0.1/frotas_pr263');
@@ -76,7 +81,7 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
   it('mantém o dia civil no timestamp, vencimento e pagamento parcial', async () => {
     const gestor = PERFIS.GESTOR_FROTA;
     const criada = await api('post', gestor).send({
-      ...dados(), motorista_id: motorista, data_vencimento: '2026-11-20',
+      ...dados(), data_vencimento: '2026-11-20',
     }).expect(201);
     expect(criada.body.data_infracao).toBe('2026-11-20T03:00:00.000Z');
     expect(criada.body.data_vencimento).toBe('2026-11-20');
@@ -87,7 +92,7 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
       data_infracao: '2026-11-21T02:59:30Z',
     }).expect(200);
     expect(alterada.body.data_infracao).toBe('2026-11-21T02:59:30.000Z');
-    await api('put', gestor, criada.body.id).send({ motorista_id: null, data_vencimento: null }).expect(200);
+    await api('put', gestor, criada.body.id).send({ data_vencimento: null }).expect(200);
   });
 
   it('serializa o mesmo auto no índice definitivo (órgão+auto+placa), preserva placa histórica e sinaliza suspeitas', async () => {
@@ -155,9 +160,11 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
       await expect(multaService.criar(dados(), atores.get(perfil)!.id, admin)).rejects.toMatchObject({ statusCode: 403 });
     }
     await api('post', gestor).send({ ...dados(), veiculo_id: veiculoSvo }).expect(403);
-    await api('post', gestor).send({ ...dados(), motorista_id: motoristaSvo }).expect(403);
-    await api('post', admin).send({ ...dados(), motorista_id: motoristaSvo }).expect(400);
-    const svo = await api('post', admin).send({ ...dados(), veiculo_id: veiculoSvo, motorista_id: motoristaSvo }).expect(201);
+    await api('post', gestor).send({ ...dados(), motorista_id: motoristaSvo, vinculo: vinculoManual }).expect(403);
+    await api('post', admin).send({ ...dados(), motorista_id: motoristaSvo, vinculo: vinculoManual }).expect(400);
+    const svo = await api('post', admin).send({
+      ...dados(), veiculo_id: veiculoSvo, motorista_id: motoristaSvo, vinculo: vinculoManual,
+    }).expect(201);
     await api('put', gestor, svo.body.id).send({ veiculo_id: veiculo }).expect(403);
     const [legado] = await db('multas').insert({ ...dados(), motorista_id: motoristaSvo }).returning('id');
     const lista = await api('get', gestor).expect(200);
@@ -168,9 +175,20 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
     await api('put', gestor, legado.id).send({ motorista_id: null }).expect(403);
     await api('delete', gestor, legado.id).expect(403);
     await api('put', admin, legado.id).send({ status_pagamento: 'PAGO' }).expect(400);
-    await api('put', admin, legado.id).send({ motorista_id: motorista }).expect(200);
+
+    // A troca do motorista legado só é feita pela decisão auditada do vínculo.
+    const { versao_vinculo: versaoLegado } = await db('multas').where({ id: legado.id }).first('versao_vinculo');
+    const corrigida = await multaService.decidirVinculo(legado.id, {
+      origem_evidencia: 'MANUAL',
+      motivo: 'Correção do motorista legado em teste',
+      motorista_id: motorista,
+      versao_vinculo: versaoLegado,
+    }, atores.get(admin)!.id, admin);
+    expect(corrigida.motorista_id).toBe(motorista);
+
     await api('put', gestor, legado.id).send({ veiculo_id: veiculoSvo }).expect(403);
-    await api('delete', gestor, legado.id).expect(204);
+    // Com histórico de vínculo gravado, a multa não pode mais ser excluída.
+    await api('delete', gestor, legado.id).expect(409);
   });
 
   it('reverte criação, edição e exclusão quando o PostgreSQL rejeita a auditoria', async () => {
@@ -216,7 +234,9 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
 
   it('revalida motorista omitido após alteração concorrente do vínculo', async () => {
     const gestor = PERFIS.GESTOR_FROTA;
-    const multa = await api('post', gestor).send({ ...dados(), motorista_id: motorista }).expect(201);
+    const multa = await api('post', gestor).send({
+      ...dados(), motorista_id: motorista, vinculo: vinculoManual,
+    }).expect(201);
     const trx = await db.transaction();
     try {
       await trx('motoristas').where({ id: motorista }).update({ tipo_motorista: 'SVO' });
