@@ -104,35 +104,46 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       status: 'AGENDADA',
     }).returning('*');
 
-    const [p1, p2] = await db('solicitacoes_viagem_paradas').insert([
-      { solicitacao_id: sol.id, ordem: 1, endereco: 'Parada 1', latitude: -10.915, longitude: -37.07 },
-      { solicitacao_id: sol.id, ordem: 2, endereco: 'Parada 2', latitude: -10.92, longitude: -37.065 },
-    ]).returning('*');
+    const { p1, p2 } = await db.transaction(async (trx) => {
+      const [parada1, parada2] = await trx('solicitacoes_viagem_paradas').insert([
+        { solicitacao_id: sol.id, ordem: 1, endereco: 'Parada 1', latitude: -10.915, longitude: -37.07 },
+        { solicitacao_id: sol.id, ordem: 2, endereco: 'Parada 2', latitude: -10.92, longitude: -37.065 },
+      ]).returning('*');
 
-    await db('solicitacoes_viagem_roteiro_versoes').insert({
-      solicitacao_id: sol.id,
-      versao: 1,
-      justificativa: 'Roteiro inicial',
-      autor_id: gestor.id,
-      retornar_origem: false,
-      origem: 'Sede HEMOSE',
-      origem_lat: -10.9095,
-      origem_lng: -37.0748,
-      destino: 'LACEN',
-      destino_lat: -10.93,
-      destino_lng: -37.06,
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: sol.id,
+        versao: 1,
+        justificativa: 'Roteiro inicial',
+        autor_id: gestor.id,
+        retornar_origem: false,
+        origem: 'Sede HEMOSE',
+        origem_lat: -10.9095,
+        origem_lng: -37.0748,
+        destino: 'LACEN',
+        destino_lat: -10.93,
+        destino_lng: -37.06,
+      });
+
+      return { p1: parada1, p2: parada2 };
     });
 
-    const [viagem] = await db('viagens_frota').insert({
+    const [viagemCriada] = await db('viagens_frota').insert({
       solicitacao_id: sol.id,
       veiculo_id: veiculo.id,
       motorista_id: motorista.id,
-      status: 'EM_ANDAMENTO',
-      km_inicial: 1000,
-      data_hora_efetiva_saida: new Date(Date.now() - 8 * 60_000),
+      status: 'AGENDADA',
       versao_roteiro_aprovada: 1,
-      versao_roteiro_inicio: 1,
     }).returning('*');
+
+    const [viagem] = await db('viagens_frota')
+      .where({ id: viagemCriada.id })
+      .update({
+        status: 'EM_ANDAMENTO',
+        km_inicial: 1000,
+        data_hora_efetiva_saida: new Date(Date.now() - 8 * 60_000),
+        versao_roteiro_inicio: 1,
+      })
+      .returning('*');
 
     return { gestor, motoristaUser, outroMotorista, viagem, sol, p1, p2 };
   }
@@ -173,7 +184,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       decisao: 'REALIZADA',
       evidencia: {
         origem: 'GPS',
-        gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 6, capturadoEm: new Date().toISOString() },
+        gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 6, capturadoEm: new Date(Date.now() - 2_000).toISOString() },
       },
     };
     await request(app).post(url(p1.id)).set('Authorization', motoristaUser.token).send(payloadP1).expect(500);
@@ -271,7 +282,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
           decisao: 'REALIZADA',
           evidencia: {
             origem: 'GPS',
-            gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 5, capturadoEm: new Date().toISOString() },
+            gps: { latitude: -10.915, longitude: -37.07, precisaoMetros: 5, capturadoEm: new Date(Date.now() - 2_000).toISOString() },
           },
         }),
       request(app)
