@@ -310,6 +310,7 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
         .send(payloadExterno);
 
       expect(res.status).toBe(403);
+      expect(res.body.codigo).toBe('USUARIO_INATIVO');
       expect(solicitacaoSvoExternaService.registrar).not.toHaveBeenCalled();
     });
   });
@@ -379,6 +380,78 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
       expect(anonimoLista.status).toBe(401);
       expect(motoristaLista.status).toBe(403);
       expect(motoristaDetalhe.status).toBe(403);
+    });
+  });
+
+  describe('GET /api/auth/me — capacidade efetiva pode_registrar_svo_interno (SCRUM-272)', () => {
+    it('retorna true para ADMINISTRADOR e GESTOR_SVO associado à unidade SVO', async () => {
+      const admin = usuarioSintetico(1, PERFIS.ADMINISTRADOR);
+      vi.mocked(usuarioModel.buscarPorIdComSenha).mockResolvedValueOnce(admin);
+      const resAdmin = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${emitirToken(admin)}`);
+
+      expect(resAdmin.status).toBe(200);
+      expect(resAdmin.body.pode_registrar_svo_interno).toBe(true);
+      expect(unidadeModel.estaAssociadoPorNome).not.toHaveBeenCalled();
+
+      const gestor = usuarioSintetico(2, PERFIS.GESTOR_SVO);
+      vi.mocked(usuarioModel.buscarPorIdComSenha).mockResolvedValueOnce(gestor);
+      vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValueOnce(true);
+      const resGestor = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${emitirToken(gestor)}`);
+
+      expect(resGestor.status).toBe(200);
+      expect(resGestor.body.pode_registrar_svo_interno).toBe(true);
+      expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestor.id);
+    });
+
+    it('retorna false para GESTOR_SVO sem associação (e reflete revogação durante a sessão)', async () => {
+      const gestor = usuarioSintetico(3, PERFIS.GESTOR_SVO);
+      const token = emitirToken(gestor);
+      vi.mocked(usuarioModel.buscarPorIdComSenha).mockResolvedValue(gestor);
+
+      vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValueOnce(true);
+      const antes = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
+      expect(antes.status).toBe(200);
+      expect(antes.body.pode_registrar_svo_interno).toBe(true);
+
+      vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValueOnce(false);
+      const depois = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
+      expect(depois.status).toBe(200);
+      expect(depois.body.pode_registrar_svo_interno).toBe(false);
+    });
+
+    it.each([
+      PERFIS.MOTORISTA_FROTA,
+      PERFIS.MOTORISTA_SVO,
+      PERFIS.INTEGRANTE_SVO,
+      PERFIS.SOLICITANTE,
+      PERFIS.GESTOR_FROTA,
+    ])('retorna false para %s sem consultar unidade SVO', async (perfil) => {
+      const usuario = usuarioSintetico(50, perfil);
+      vi.mocked(usuarioModel.buscarPorIdComSenha).mockResolvedValueOnce(usuario);
+
+      const res = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${emitirToken(usuario)}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.pode_registrar_svo_interno).toBe(false);
+      expect(unidadeModel.estaAssociadoPorNome).not.toHaveBeenCalled();
+    });
+
+    it('retorna 403 com codigo USUARIO_INATIVO quando a conta foi desativada', async () => {
+      const inativo = usuarioSintetico(99, PERFIS.MOTORISTA_SVO, { ativo: false });
+      vi.mocked(usuarioModel.buscarPorIdComSenha).mockResolvedValueOnce(inativo);
+
+      const res = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${emitirToken(inativo)}`);
+
+      expect(res.status).toBe(403);
+      expect(res.body.codigo).toBe('USUARIO_INATIVO');
     });
   });
 });
