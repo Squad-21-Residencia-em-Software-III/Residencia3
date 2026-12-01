@@ -715,6 +715,11 @@ export const viagemService = {
       throw new AppError('O término planejado deve ser posterior ao início', 400);
     }
     return db.transaction(async (trx) => {
+      // Ordem canônica alinhada às revisões de roteiro (SCRUM-280/281): solicitacoes_viagem -> viagens_frota.
+      const ref = await trx('viagens_frota').where({ id }).first<{ solicitacao_id: number | null }>('solicitacao_id');
+      if (ref?.solicitacao_id != null) {
+        await trx('solicitacoes_viagem').where({ id: ref.solicitacao_id }).forShare().first('id');
+      }
       const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', id);
       const solicitacao = await trx('solicitacoes_viagem').where({ id: viagem.solicitacao_id }).first();
       if (!solicitacao) throw new AppError('Solicitação da viagem não encontrada', 404);
@@ -864,6 +869,12 @@ export const viagemService = {
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') {
         await travarAgendaSvo(trx);
+      } else {
+        // Ordem canônica alinhada às revisões de roteiro (SCRUM-280/281): solicitacoes_viagem -> viagens_frota.
+        const ref = await trx('viagens_frota').where({ id: viagemId }).first<{ solicitacao_id: number | null }>('solicitacao_id');
+        if (ref?.solicitacao_id != null) {
+          await trx('solicitacoes_viagem').where({ id: ref.solicitacao_id }).forShare().first('id');
+        }
       }
       let viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       await garantirAcessoAoRegistro(trx, autor, tipo, viagem);

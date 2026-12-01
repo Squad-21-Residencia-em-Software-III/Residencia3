@@ -57,7 +57,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
     }
     const { rows: [papel] } = await db.raw('SELECT current_user AS nome, rolsuper FROM pg_roles WHERE rolname = current_user');
     expect(papel).toEqual({ nome: process.env.POSTGRES_APP_USER, rolsuper: false });
-    const unidades = await db('unidades').orderBy('id').select('id');
+    const unidades = await db('unidades').where({ tipo: 'ADMINISTRATIVA' }).orderBy('id').select('id');
     expect(unidades.length).toBeGreaterThanOrEqual(2);
     unidadeA = unidades[0]!.id;
     unidadeB = unidades[1]!.id;
@@ -145,6 +145,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       modelo: 'Sintético 281',
       tipo_frota: 'ADMINISTRATIVA',
       capacidade_maxima: 4,
+      lotacao_cabine: 3,
       km_atual: 1000,
       status: 'DISPONIVEL',
     }).returning('*');

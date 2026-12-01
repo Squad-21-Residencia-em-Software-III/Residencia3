@@ -16,7 +16,6 @@ import { unidadeModel } from '../models/unidadeModel';
 import { avisosSolicitacao } from './avisosSolicitacao';
 import { roteiroAdministrativoSchema } from './roteiroAdministrativo';
 import type {
-  estimarRoteiroAdministrativo as EstimarRoteiroAdm,
   montarPlanejamentoAdministrativo as MontarPlanejamentoAdm,
 } from './roteiroAdministrativoService';
 import type { Usuario } from '../models/usuarioModel';
@@ -147,7 +146,7 @@ export const solicitacaoViagemService = {
     let planejamentoInicial: ReturnType<typeof MontarPlanejamentoAdm> | undefined;
     if (dados.roteiro !== undefined) {
       // Carregamento sob demanda: a rotina de expiração importa este módulo sem exigir env.ts (JWT_SECRET).
-      const { env } = require('../config/env') as typeof import('../config/env');
+      const { env } = await import('../config/env.js');
       if (!env.recursosOperacionais.flags.multiplasParadas) {
         throw new AppError(
           'O planejamento de múltiplas paradas está desativado neste ambiente.',
@@ -158,10 +157,7 @@ export const solicitacaoViagemService = {
       const {
         estimarRoteiroAdministrativo,
         montarPlanejamentoAdministrativo,
-      } = require('./roteiroAdministrativoService') as {
-        estimarRoteiroAdministrativo: typeof EstimarRoteiroAdm;
-        montarPlanejamentoAdministrativo: typeof MontarPlanejamentoAdm;
-      };
+      } = await import('./roteiroAdministrativoService.js');
       const fimRoteiro = dados.data_chegada_desejada ?? new Date(dataSaida.getTime() + 60 * 60 * 1000).toISOString();
       const roteiroValidado = roteiroAdministrativoSchema.parse({
         origem: {
