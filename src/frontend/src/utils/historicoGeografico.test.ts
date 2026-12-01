@@ -1,25 +1,49 @@
 import { describe, expect, it } from 'vitest';
 import type { EvidenciaGeografica, HistoricoGeografico } from '../services/api/historicoGeograficoApi';
-import { camadasDoHistorico, juntarEvidencias, rotaDoHistorico, versoesDoRoteiro } from './historicoGeografico';
+import {
+  camadasDoHistorico,
+  juntarEvidencias,
+  pontosDoPlanejamento,
+  registrosSemPosicao,
+  rotaDoHistorico,
+  versoesDoRoteiro,
+} from './historicoGeografico';
 
+let sequencia = 0;
 const ponto = (
   tipo: EvidenciaGeografica['tipo'],
   hora: string | null,
   coordenadas: EvidenciaGeografica['coordenadas'] = null,
   extra: Partial<EvidenciaGeografica> = {},
-): EvidenciaGeografica => ({ tipo, marco: null, capturadoEm: hora, recebidoEm: null, coordenadas, precisaoMetros: null, ...extra });
+): EvidenciaGeografica => ({
+  id: `e-${(sequencia += 1)}`,
+  tipo,
+  marco: null,
+  origem: tipo === 'CHECKPOINT' ? 'GPS' : null,
+  baixaPrecisao: false,
+  ocorridoEm: null,
+  capturadoEm: hora,
+  recebidoEm: null,
+  lacunaInicioEm: null,
+  lacunaFimEm: null,
+  lacunaMotivo: null,
+  coordenadas,
+  precisaoMetros: null,
+  ...extra,
+});
 
 const c = (latitude: number, longitude: number) => ({ latitude, longitude });
 
 function historico(parcial: Partial<HistoricoGeografico> = {}): HistoricoGeografico {
   return {
-    operacao: 'ADMINISTRATIVA',
-    id: 7,
-    roteiroOriginal: { versao: 1, metodo: 'OSRM', distanciaMetros: 12000, geometriaPlanejada: 'abc' },
-    alteracoes: [{ versao: 2, metodo: 'HAVERSINE_APROXIMADO', distanciaMetros: 15000, geometriaPlanejada: null }],
+    deslocamentoId: null,
+    roteiroOriginal: { versao: 1, metodo: 'OSRM', distanciaMetros: 12000, geometriaPlanejada: 'abc', retornarOrigem: false, pontos: [] },
+    alteracoes: [{ versao: 2, metodo: 'HAVERSINE_APROXIMADO', distanciaMetros: 15000, geometriaPlanejada: null, retornarOrigem: false, pontos: [] }],
     versaoUtilizada: 1,
     estadoEvidencias: 'DISPONIVEL',
+    estadoRetencao: null,
     evidencias: [],
+    segmentos: [],
     proximoCursor: null,
     ...parcial,
   };
@@ -80,9 +104,70 @@ describe('camadas do histórico', () => {
     expect(camadas.lacunas?.[0]).toMatchObject({ inicioEm: '2026-11-28T08:00:00-03:00', fimEm: '2026-11-28T08:20:00-03:00' });
   });
 
-  it('juntar páginas não repete evidência', () => {
+  it('juntar páginas não repete evidência (mesmo id)', () => {
     const a = ponto('PONTO_PERIODICO', '2026-11-28T08:00:00-03:00', c(1, 1));
     const b = ponto('PONTO_PERIODICO', '2026-11-28T08:01:00-03:00', c(1, 2));
-    expect(juntarEvidencias([a], [a, b])).toEqual([a, b]);
+    expect(juntarEvidencias([a], [{ ...a }, b])).toEqual([a, b]);
+  });
+
+  it('lacuna usa início, fim e motivo do servidor; segmentos do servidor entram sem repetir', () => {
+    const camadas = camadasDoHistorico(
+      [
+        ponto('PONTO_PERIODICO', '2026-11-28T08:00:00-03:00', c(1, 1)),
+        ponto('LACUNA', null, null, { lacunaInicioEm: '2026-11-28T08:01:00-03:00', lacunaFimEm: '2026-11-28T08:09:00-03:00', lacunaMotivo: 'SINAL_PERDIDO' }),
+        ponto('PONTO_PERIODICO', '2026-11-28T08:10:00-03:00', c(1, 2)),
+      ],
+      [
+        { classificacao: 'LACUNA', motivo: 'SINAL_PERDIDO', inicioEm: '2026-11-28T08:01:00-03:00', fimEm: '2026-11-28T08:09:00-03:00' },
+        { classificacao: 'LACUNA', motivo: 'INTERVALO_EXCEDIDO', inicioEm: '2026-11-28T08:20:00-03:00', fimEm: '2026-11-28T08:40:00-03:00' },
+        { classificacao: 'ESTIMADO', inicioEm: '2026-11-28T08:20:00-03:00', fimEm: '2026-11-28T08:40:00-03:00', origem: c(1, 2), destino: c(1, 3) },
+        { classificacao: 'LIGACAO_VISUAL', inicioEm: '2026-11-28T08:00:00-03:00', fimEm: '2026-11-28T08:10:00-03:00', origem: c(1, 1), destino: c(1, 2) },
+      ],
+    );
+    expect(camadas.lacunas).toEqual([
+      { id: 'lacuna-1', inicioEm: '2026-11-28T08:01:00-03:00', fimEm: '2026-11-28T08:09:00-03:00', motivo: 'sinal perdido' },
+      { id: 'lacuna-2', inicioEm: '2026-11-28T08:20:00-03:00', fimEm: '2026-11-28T08:40:00-03:00', motivo: 'intervalo longo entre registros' },
+    ]);
+    // O estimado aparece como estimado; a ligação visual não vira trecho percorrido
+    expect(camadas.trechos?.filter((t) => t.tipo === 'ESTIMADO')).toEqual([
+      { id: 'estimado-1', tipo: 'ESTIMADO', pontos: [c(1, 2), c(1, 3)] },
+    ]);
+    expect(camadas.trechos?.filter((t) => t.tipo === 'OBSERVADO')).toHaveLength(0);
+  });
+
+  it('marco sem GPS não vira ponto no mapa e aparece como registro sem localização; baixa precisão é marcada', () => {
+    const evidencias = [
+      ponto('CHECKPOINT', '2026-11-28T08:00:00-03:00', null, { marco: 'SAIDA', origem: 'DISPENSA', ocorridoEm: '2026-11-28T07:58:00-03:00' }),
+      ponto('CHECKPOINT', '2026-11-28T09:00:00-03:00', c(1, 1), { marco: 'FINAL', baixaPrecisao: true, precisaoMetros: 300 }),
+    ];
+    const camadas = camadasDoHistorico(evidencias);
+    expect(camadas.checkpoints).toEqual([expect.objectContaining({ rotulo: 'Finalização (baixa precisão)' })]);
+    expect(registrosSemPosicao(evidencias)).toEqual([
+      { id: evidencias[0]!.id, rotulo: 'Saída por dispensa de GPS', horario: '2026-11-28T07:58:00-03:00' },
+    ]);
+  });
+});
+
+describe('pontos do planejamento', () => {
+  it('usa os pontos da versão utilizada, numera as intermediárias e mostra o estado', () => {
+    const pontos = pontosDoPlanejamento(historico({
+      roteiroOriginal: {
+        versao: 1, metodo: 'INDISPONIVEL', distanciaMetros: null, geometriaPlanejada: null, retornarOrigem: false,
+        pontos: [
+          { tipo: 'ORIGEM', ordem: null, endereco: 'Sede', coordenadas: c(1, 1), estado: null, realizadaEm: null, localDescartado: false },
+          { tipo: 'PARADA', ordem: 1, endereco: 'Parada A', coordenadas: c(1, 2), estado: 'REALIZADA', realizadaEm: null, localDescartado: false },
+          { tipo: 'PARADA', ordem: 2, endereco: 'Parada B', coordenadas: c(1, 3), estado: 'NAO_REALIZADA', realizadaEm: null, localDescartado: true },
+          { tipo: 'DESTINO', ordem: null, endereco: 'HUSE', coordenadas: null, estado: null, realizadaEm: null, localDescartado: false },
+        ],
+      },
+      alteracoes: [],
+    }));
+    expect(pontos.map((p) => [p.tipo, p.ordem, p.rotulo, p.endereco])).toEqual([
+      ['ORIGEM', undefined, 'Origem', 'Sede'],
+      ['PARADA', 1, 'Parada 1 (realizada)', 'Parada A'],
+      ['PARADA', 2, 'Parada 2 (não realizada)', 'Local removido pela retenção'],
+      ['DESTINO', undefined, 'Destino', 'HUSE'],
+    ]);
+    expect(pontos[2]!.coordenadas).toBeNull();
   });
 });

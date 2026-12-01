@@ -9,6 +9,7 @@ import {
   historicoGeograficoApi,
   type EvidenciaGeografica,
   type HistoricoGeografico,
+  type SegmentoHistorico,
 } from '../../services/api/historicoGeograficoApi';
 import type { PontoRotaMapa } from '../../types/mapa';
 import { PERFIS, type Perfil } from '../../types/usuario';
@@ -16,6 +17,8 @@ import type { Viagem } from '../../types/viagem';
 import {
   camadasDoHistorico,
   juntarEvidencias,
+  pontosDoPlanejamento,
+  registrosSemPosicao,
   ROTULO_METODO,
   rotaDoHistorico,
   versoesDoRoteiro,
@@ -56,7 +59,26 @@ type Estado =
   | { fase: 'inicial' }
   | { fase: 'carregando' }
   | { fase: 'erro'; mensagem: string; podeTentar: boolean }
-  | { fase: 'pronto'; historico: HistoricoGeografico; evidencias: EvidenciaGeografica[]; cursor: string | null };
+  | {
+      fase: 'pronto';
+      historico: HistoricoGeografico;
+      evidencias: EvidenciaGeografica[];
+      segmentos: SegmentoHistorico[];
+      cursor: string | null;
+    };
+
+/** Segmentos de várias páginas, sem repetir. */
+function juntarSegmentos(atuais: SegmentoHistorico[], novos: SegmentoHistorico[]): SegmentoHistorico[] {
+  const chave = (s: SegmentoHistorico) => `${s.classificacao}|${s.inicioEm}|${s.fimEm}`;
+  const vistos = new Set(atuais.map(chave));
+  return [...atuais, ...novos.filter((s) => !vistos.has(chave(s)))];
+}
+
+const formatarHorario = (iso: string | null) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(d);
+};
 
 function mensagemDoErro(erro: unknown): { mensagem: string; podeTentar: boolean } {
   if (erro instanceof ApiError && erro.status === 403) {
@@ -102,12 +124,16 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
     try {
       const pagina = await historicoGeograficoApi.consultar(referencia, { cursor, signal: atual.signal });
       if (atual.signal.aborted) return;
-      setEstado((anterior) => ({
-        fase: 'pronto',
-        historico: pagina,
-        evidencias: cursor && anterior.fase === 'pronto' ? juntarEvidencias(anterior.evidencias, pagina.evidencias) : pagina.evidencias,
-        cursor: pagina.proximoCursor,
-      }));
+      setEstado((anterior) => {
+        const continuacao = Boolean(cursor) && anterior.fase === 'pronto';
+        return {
+          fase: 'pronto',
+          historico: pagina,
+          evidencias: continuacao && anterior.fase === 'pronto' ? juntarEvidencias(anterior.evidencias, pagina.evidencias) : pagina.evidencias,
+          segmentos: continuacao && anterior.fase === 'pronto' ? juntarSegmentos(anterior.segmentos, pagina.segmentos) : pagina.segmentos,
+          cursor: pagina.proximoCursor,
+        };
+      });
       setAviso(cursor ? 'Mais pontos carregados.' : 'Histórico geográfico carregado.');
     } catch (erro) {
       if (atual.signal.aborted || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)) return;
@@ -177,6 +203,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
           viagem={viagem}
           historico={estado.historico}
           evidencias={estado.evidencias}
+          segmentos={estado.segmentos}
           temMais={Boolean(estado.cursor)}
           carregandoMais={carregandoMais}
           onCarregarMais={() => void carregarMais()}
@@ -195,6 +222,7 @@ function ConteudoHistorico({
   viagem,
   historico,
   evidencias,
+  segmentos,
   temMais,
   carregandoMais,
   onCarregarMais,
@@ -203,6 +231,7 @@ function ConteudoHistorico({
   viagem: Viagem;
   historico: HistoricoGeografico;
   evidencias: EvidenciaGeografica[];
+  segmentos: SegmentoHistorico[];
   temMais: boolean;
   carregandoMais: boolean;
   onCarregarMais: () => void;
@@ -210,17 +239,25 @@ function ConteudoHistorico({
 }) {
   const versoes = versoesDoRoteiro(historico);
   const disponivel = historico.estadoEvidencias === 'DISPONIVEL';
+  const planejados = pontosDoPlanejamento(historico);
+  const semPosicao = disponivel ? registrosSemPosicao(evidencias) : [];
+  const pontosRemovidos = disponivel && historico.estadoRetencao?.pontosIntermediarios === 'DESCARTADO_RETENCAO';
   return (
     <div className="space-y-3">
       {historico.estadoEvidencias !== 'DISPONIVEL' && (
         <Alert tone="info">{MENSAGEM_ESTADO[historico.estadoEvidencias]}</Alert>
       )}
+      {pontosRemovidos && (
+        <Alert tone="info">
+          Os pontos intermediários foram removidos ao fim do prazo de retenção. Os marcos registrados continuam aparecendo.
+        </Alert>
+      )}
 
       <VisualizadorRotaMapa
         titulo="Planejado e registrado"
-        pontos={pontosDaViagem(viagem)}
+        pontos={planejados.length > 0 ? planejados : pontosDaViagem(viagem)}
         rotaPlanejada={rotaDoHistorico(historico)}
-        historico={disponivel ? camadasDoHistorico(evidencias) : null}
+        historico={disponivel ? camadasDoHistorico(evidencias, segmentos) : null}
         // No SVO, a quilometragem é do deslocamento físico, compartilhado por várias ordens: não vai em cada coleta
         odometro={viagem.tipo_operacao === 'ADMINISTRATIVA' ? { kmInicial: viagem.km_inicial, kmFinal: viagem.km_final ?? null } : null}
         exibicaoMapa="aberto"
@@ -231,6 +268,20 @@ function ConteudoHistorico({
         <Button type="button" variant="outline" size="sm" disabled={carregandoMais} onClick={onCarregarMais}>
           {carregandoMais ? 'Carregando...' : 'Carregar mais pontos'}
         </Button>
+      )}
+
+      {semPosicao.length > 0 && (
+        <div>
+          <h4 className="m-0 mb-1.5 font-display text-xs font-semibold text-text">Registros sem localização</h4>
+          <ul className="m-0 list-none space-y-1 p-0">
+            {semPosicao.map((r) => (
+              <li key={r.id} className="text-xs text-text-secondary">
+                {r.rotulo}
+                {r.horario ? ` · ${formatarHorario(r.horario)}` : ''}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {versoes.length > 0 && (

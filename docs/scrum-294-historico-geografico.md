@@ -29,21 +29,41 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 - **Troca de viagem ou de conta:** a seção recomeça do zero, com a chave por usuário e viagem.
 - **Fechar a gaveta durante a busca:** cancela a requisição.
 
-## Contrato
+## Contrato da SCRUM-293 (#243)
 
-O formato da resposta é o `detalheHistoricoSchema` da SCRUM-293 (#243), já com as transformações do servidor: lacuna sem coordenada, geometria só com OSRM e evidências vazias fora de `DISPONIVEL`.
-
-**Caminhos propostos** (a 293 ainda não publicou as rotas; ajustar aqui e em `historicoGeograficoApi.ts` se mudarem):
+As rotas publicadas no #243 batem com as que o front usa:
 
 | Uso | Caminho |
 |---|---|
-| Consulta paginada | `GET /api/viagens/administrativas/:id/historico-geografico?cursor=&limite=100` e `GET /api/viagens/svo/:id/historico-geografico` |
-| Exportação CSV | `GET /api/viagens/{administrativas\|svo}/:id/historico-geografico/exportacao` |
+| Consulta paginada | `GET /api/viagens/{administrativas|svo}/:id/historico-geografico?cursor=&limite=100` |
+| Exportação | `GET /api/viagens/{administrativas|svo}/:id/historico-geografico/exportacao` (Administrador e gestor da operação) |
 
-Respostas esperadas com `Cache-Control: no-store`. 403 sem dados e 404 quando o registro não existe ou não é visível.
+O cliente (`historicoGeograficoApi.ts`) confere a resposta do `detalheHistoricoSchema`: algo fora do contrato vira erro, em vez de um mapa errado. Do contrato real, o front usa também:
+
+- **Pontos planejados da versão usada:** origem, paradas ou coletas e entregas, e destino, com o estado de cada parada. O mapa marca esses pontos. Um local removido pela retenção aparece como "Local removido pela retenção", sem coordenada.
+- **Lacuna com início, fim e motivo do servidor** (sinal perdido, aplicativo em segundo plano etc.), além dos segmentos de lacuna que o servidor calcula (intervalo longo, continuidade não confirmada), sem repetir.
+- **Trecho ESTIMADO:** aparece como estimado, nunca como percorrido. A ligação visual do servidor não vira trecho observado.
+- **Marco registrado sem GPS** (dispensa, registro administrativo, emergência): não vira ponto no mapa. Aparece em "Registros sem localização", com o horário em que ocorreu.
+- **Baixa precisão:** o checkpoint recebe "(baixa precisão)" no rótulo.
+- **Retenção:** quando só os pontos intermediários foram removidos, a tela explica que os marcos continuam.
+- **Paginação:** evidências juntadas pelo `id` e segmentos sem repetir entre páginas.
+
+## Validação com HTTP real
+
+Rodada contra o back do #243 (`b300e41`, 01/12), com PostgreSQL 18 descartável e as migrations da develop:
+
+1. Solicitação criada, aprovada e agendada.
+2. Viagem ainda aberta: o histórico é recusado (Q59).
+3. Viagem iniciada e finalizada pelo motorista.
+4. Administrador e motorista da viagem: o cliente do front leu a resposta real (`SEM_DADOS`, viagem sem GPS) sem erro de contrato.
+5. Solicitante: 403 (Q55).
+6. Exportação:
+   - motorista: 403 (Q56);
+   - administrador sem evidências: 409 `HISTORICO_SEM_EVIDENCIAS`. A tela já não oferece exportar fora de `DISPONIVEL`.
+
+**Não executado:** viagem com captura real de GPS (estado `DISPONIVEL` com pontos e lacunas). Isso depende da captura obrigatória e periódica (SCRUM-288/289) ligada no ambiente. Também não executados: aparelho físico e leitor de tela real.
 
 ## Limites
 
-- **Pontos de origem e destino em texto:** as coordenadas da viagem dependem da SCRUM-274. O mapa enquadra pelos pontos registrados.
-- **Trecho estimado:** o contrato da 293 não envia, então nenhum aparece.
-- **Não executado:** integração com a API real (as rotas não existem), aparelho físico e leitor de tela real.
+- **Pontos de origem e destino em texto** quando a versão não tem pontos: as coordenadas da viagem dependem da SCRUM-274.
+- **Merge:** depende do #243 (SCRUM-293) entrar na develop.

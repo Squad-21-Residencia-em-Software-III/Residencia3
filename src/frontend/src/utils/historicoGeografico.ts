@@ -3,6 +3,7 @@ import type {
   CoordenadaMapa,
   HistoricoGeograficoMapa,
   LacunaGpsMapa,
+  PontoRotaMapa,
   RotaPlanejadaMapa,
   TrechoHistoricoMapa,
 } from '../types/mapa';
@@ -11,11 +12,14 @@ import type {
   HistoricoGeografico,
   MarcoEvidencia,
   MetodoRoteiro,
+  OrigemCheckpoint,
+  SegmentoHistorico,
+  TipoPontoPlanejado,
 } from '../services/api/historicoGeograficoApi';
 
 // Converte o histórico da SCRUM-293 nas camadas do VisualizadorRotaMapa (SCRUM-292). Regras (Q55–Q60, D08):
 // só pontos reais viram trecho observado; lacuna interrompe o traçado e nunca é ligada; nenhum ponto é
-// inventado; o servidor não manda trecho estimado, então nenhum aparece como se fosse percorrido.
+// inventado; o trecho que o servidor classifica como ESTIMADO aparece como estimado, nunca como percorrido.
 
 export const ROTULO_MARCO: Record<MarcoEvidencia, string> = {
   SAIDA: 'Saída',
@@ -76,13 +80,28 @@ export function rotaDoHistorico(historico: HistoricoGeografico): RotaPlanejadaMa
   };
 }
 
-const horario = (e: EvidenciaGeografica) => e.capturadoEm ?? e.recebidoEm;
+const horario = (e: EvidenciaGeografica) => e.ocorridoEm ?? e.capturadoEm ?? e.recebidoEm;
 
-/** Checkpoints, trechos observados (pontos reais em sequência) e lacunas, na ordem recebida. */
-export function camadasDoHistorico(evidencias: EvidenciaGeografica[]): HistoricoGeograficoMapa {
+export const ROTULO_MOTIVO_LACUNA: Record<string, string> = {
+  GPS_INDISPONIVEL: 'GPS indisponível',
+  PWA_SUSPENSO: 'aplicativo em segundo plano',
+  SEM_PERMISSAO_GPS: 'sem permissão de localização',
+  SINAL_PERDIDO: 'sinal perdido',
+  INTERVALO_EXCEDIDO: 'intervalo longo entre registros',
+  CONTINUIDADE_INDETERMINADA: 'continuidade não confirmada',
+};
+
+/**
+ * Checkpoints, trechos observados (pontos reais em sequência) e lacunas, na ordem recebida.
+ * As lacunas usam o início, o fim e o motivo informados pelo servidor; os segmentos LACUNA calculados
+ * por ele (intervalo longo, continuidade indeterminada) entram também, sem repetir. Trecho ESTIMADO
+ * vem marcado como estimado e nunca como percorrido (Q58).
+ */
+export function camadasDoHistorico(evidencias: EvidenciaGeografica[], segmentos: SegmentoHistorico[] = []): HistoricoGeograficoMapa {
   const checkpoints: CheckpointGpsMapa[] = [];
   const trechos: TrechoHistoricoMapa[] = [];
   const lacunas: LacunaGpsMapa[] = [];
+  const lacunasVistas = new Set<string>();
   let atual: CoordenadaMapa[] = [];
 
   const fecharTrecho = () => {
@@ -90,26 +109,33 @@ export function camadasDoHistorico(evidencias: EvidenciaGeografica[]): Historico
     if (atual.length >= 2) trechos.push({ id: `trecho-${trechos.length + 1}`, tipo: 'OBSERVADO', pontos: atual });
     atual = [];
   };
+  const incluirLacuna = (inicioEm: string, fimEm: string, motivo: string | null) => {
+    const chave = `${inicioEm}|${fimEm}`;
+    if (lacunasVistas.has(chave)) return;
+    lacunasVistas.add(chave);
+    lacunas.push({ id: `lacuna-${lacunas.length + 1}`, inicioEm, fimEm, motivo: motivo ? (ROTULO_MOTIVO_LACUNA[motivo] ?? null) : null });
+  };
 
   evidencias.forEach((evidencia, indice) => {
     if (evidencia.tipo === 'LACUNA') {
       fecharTrecho();
       const anterior = evidencias.slice(0, indice).reverse().find((e) => e.tipo !== 'LACUNA' && horario(e));
       const seguinte = evidencias.slice(indice + 1).find((e) => e.tipo !== 'LACUNA' && horario(e));
-      lacunas.push({
-        id: `lacuna-${lacunas.length + 1}`,
-        inicioEm: (anterior && horario(anterior)) ?? horario(evidencia) ?? '',
-        fimEm: (seguinte && horario(seguinte)) ?? horario(evidencia) ?? '',
-        motivo: null,
-      });
+      incluirLacuna(
+        evidencia.lacunaInicioEm ?? (anterior && horario(anterior)) ?? horario(evidencia) ?? '',
+        evidencia.lacunaFimEm ?? (seguinte && horario(seguinte)) ?? horario(evidencia) ?? '',
+        evidencia.lacunaMotivo,
+      );
       return;
     }
+    // Marco registrado sem GPS (dispensa, registro administrativo, emergência): sem posição, fica na lista
     if (!evidencia.coordenadas) return;
     atual.push(evidencia.coordenadas);
     if (evidencia.tipo === 'CHECKPOINT') {
+      const rotulo = evidencia.marco ? ROTULO_MARCO[evidencia.marco] : 'Registro';
       checkpoints.push({
-        id: `checkpoint-${indice}`,
-        rotulo: evidencia.marco ? ROTULO_MARCO[evidencia.marco] : 'Registro',
+        id: `checkpoint-${evidencia.id}`,
+        rotulo: evidencia.baixaPrecisao ? `${rotulo} (baixa precisão)` : rotulo,
         horario: horario(evidencia) ?? '',
         coordenadas: evidencia.coordenadas,
         precisaoMetros: evidencia.precisaoMetros,
@@ -118,13 +144,73 @@ export function camadasDoHistorico(evidencias: EvidenciaGeografica[]): Historico
     }
   });
   fecharTrecho();
+
+  for (const s of segmentos) {
+    if (s.classificacao === 'LACUNA') incluirLacuna(s.inicioEm, s.fimEm, s.motivo);
+    else if (s.classificacao === 'ESTIMADO') {
+      trechos.push({ id: `estimado-${trechos.length + 1}`, tipo: 'ESTIMADO', pontos: [s.origem, s.destino] });
+    }
+  }
   return { checkpoints, trechos, lacunas };
 }
 
-/** Juntar páginas sem repetir evidência (mesma chave, ex.: ao repetir uma página após falha). */
+export const ROTULO_ORIGEM_SEM_GPS: Record<Exclude<OrigemCheckpoint, 'GPS'>, string> = {
+  DISPENSA: 'dispensa de GPS',
+  REGISTRO_ADMINISTRATIVO: 'registro administrativo',
+  EMERGENCIA: 'emergência',
+};
+
+export interface RegistroSemPosicao {
+  id: string;
+  rotulo: string;
+  horario: string | null;
+}
+
+/** Marcos registrados sem posição: aparecem como texto, nunca como ponto no mapa. */
+export function registrosSemPosicao(evidencias: EvidenciaGeografica[]): RegistroSemPosicao[] {
+  return evidencias
+    .filter((e) => e.tipo === 'CHECKPOINT' && e.origem !== null && e.origem !== 'GPS')
+    .map((e) => ({
+      id: e.id,
+      rotulo: `${e.marco ? ROTULO_MARCO[e.marco] : 'Registro'} por ${ROTULO_ORIGEM_SEM_GPS[e.origem as Exclude<OrigemCheckpoint, 'GPS'>]}`,
+      horario: horario(e),
+    }));
+}
+
+/** Juntar páginas sem repetir evidência (mesmo id, ex.: ao repetir uma página após falha). */
 export function juntarEvidencias(atuais: EvidenciaGeografica[], novas: EvidenciaGeografica[]): EvidenciaGeografica[] {
-  const chave = (e: EvidenciaGeografica) =>
-    [e.tipo, e.marco, e.capturadoEm, e.recebidoEm, e.coordenadas?.latitude, e.coordenadas?.longitude].join('|');
-  const vistas = new Set(atuais.map(chave));
-  return [...atuais, ...novas.filter((e) => !vistas.has(chave(e)))];
+  const vistas = new Set(atuais.map((e) => e.id));
+  return [...atuais, ...novas.filter((e) => !vistas.has(e.id))];
+}
+
+const TIPO_PONTO_MAPA: Record<TipoPontoPlanejado, PontoRotaMapa['tipo']> = {
+  ORIGEM: 'ORIGEM',
+  PARADA: 'PARADA',
+  COLETA: 'PARADA',
+  ENTREGA: 'PARADA',
+  DESTINO: 'DESTINO',
+};
+const ROTULO_ESTADO_PONTO: Record<string, string> = { REALIZADA: 'realizada', NAO_REALIZADA: 'não realizada' };
+
+/** Pontos planejados da versão usada (origem, paradas ou coletas e entregas, destino), com o estado de cada um. */
+export function pontosDoPlanejamento(historico: HistoricoGeografico): PontoRotaMapa[] {
+  const revisoes = [...(historico.roteiroOriginal ? [historico.roteiroOriginal] : []), ...historico.alteracoes];
+  const usada = revisoes.find((r) => r.versao === historico.versaoUtilizada) ?? revisoes[revisoes.length - 1];
+  if (!usada) return [];
+  let sequencia = 0;
+  return usada.pontos.map((p, i) => {
+    const intermediario = TIPO_PONTO_MAPA[p.tipo] === 'PARADA';
+    if (intermediario) sequencia += 1;
+    const base = p.tipo === 'ORIGEM' ? 'Origem' : p.tipo === 'DESTINO' ? 'Destino'
+      : p.tipo === 'COLETA' ? `Coleta ${sequencia}` : p.tipo === 'ENTREGA' ? `Entrega ${sequencia}` : `Parada ${sequencia}`;
+    const estado = p.estado ? ROTULO_ESTADO_PONTO[p.estado] : undefined;
+    return {
+      id: `planejado-${i}`,
+      tipo: TIPO_PONTO_MAPA[p.tipo],
+      ...(intermediario ? { ordem: sequencia } : {}),
+      rotulo: estado ? `${base} (${estado})` : base,
+      endereco: p.localDescartado ? 'Local removido pela retenção' : p.endereco,
+      coordenadas: p.localDescartado ? null : p.coordenadas,
+    };
+  });
 }
