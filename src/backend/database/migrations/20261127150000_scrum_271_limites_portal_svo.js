@@ -17,7 +17,10 @@ exports.up = async (knex) => {
   const appUser = process.env.POSTGRES_APP_USER;
   await knex.raw('REVOKE ALL ON TABLE limites_portal_svo FROM PUBLIC');
   if (appUser) {
-    await knex.raw('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE limites_portal_svo TO ??', [appUser]);
+    const { rows } = await knex.raw('SELECT 1 FROM pg_roles WHERE rolname = ?', [appUser]);
+    if (rows.length > 0) {
+      await knex.raw('GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE limites_portal_svo TO ??', [appUser]);
+    }
   }
 };
 

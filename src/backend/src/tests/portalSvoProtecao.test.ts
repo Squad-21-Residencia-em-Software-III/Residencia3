@@ -18,6 +18,7 @@ import {
   limitarPortalSvoAuxiliarLeitura,
   limitarPortalSvoCadastro,
 } from '../middlewares/limitarTentativasLogin';
+import { executarLimpezaCotasExpiradas } from '../middlewares/protegerPortalSvo';
 import type { Usuario } from '../models/usuarioModel';
 import { authService } from '../services/authService';
 import { acompanhamentoExternoSvoService } from '../services/acompanhamentoExternoSvoService';
@@ -113,7 +114,7 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
 
     // Reserva as janelas corrente e seguinte para o teste poder cruzar o limite do segundo.
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'portal:auxiliar:minuto', 40
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'portal:auxiliar:minuto', 240
       FROM generate_series(1, 2) j
       ON CONFLICT (expira_em, escopo) DO UPDATE SET total = excluded.total`);
     await cliente('203.0.113.22').expect(429).expect('Cache-Control', 'private, no-store');
@@ -168,39 +169,96 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
     const vencidas = () => admin(tabela).where('escopo', 'like', 'teste-vencido:%').orderBy('expira_em');
     await admin.transaction(async (trx) => {
       await trx(tabela).where({ expira_em: 1, escopo: 'teste-vencido:1' }).forUpdate().first();
-      await cliente('203.0.113.43').expect(200);
+      await executarLimpezaCotasExpiradas();
       expect(await vencidas().transacting(trx)).toEqual([{ expira_em: '1', escopo: 'teste-vencido:1', total: 1 }]);
     });
-    await cliente('203.0.113.43').expect(200);
+    await executarLimpezaCotasExpiradas();
     expect(await vencidas()).toEqual([]);
   });
 
-  it('isola o orçamento reservado do cadastro contra rajadas de acompanhamento e mapas', async () => {
+  it('isola o orçamento reservado do cadastro contra rajadas auxiliares e impede um único IP de derrubar outros hospitais', async () => {
     env.recursosOperacionais = carregarRecursosOperacionais({
       ...portalAtivo,
       ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
     });
+    const corpoAcompValido = { protocolo: 'SVO-20261128-ABCDEFGHJKLM', credencial: 'a'.repeat(43) };
+    const corpoCadastroValido = {
+      tipo_solicitante: 'PESSOA_FISICA',
+      nome_solicitante: 'Hospital Legitimo Teste',
+      telefone_solicitante: '(79) 99999-0000',
+      email_solicitante: 'hospital@example.invalid',
+      cpf_solicitante: '529.982.247-25',
+      nome_falecido: 'Falecido Teste Isolamento',
+      local_ocorrencia: 'Rua do Hospital Sintetico',
+      numero_imovel: '10',
+      descricao_ocorrencia: 'Descricao sintetica de isolamento.',
+      data_hora_ocorrencia: '2026-01-10T10:00:00-03:00',
+      ciencia_aviso_privacidade: true,
+      versao_aviso_privacidade: '2026-11-v1',
+    };
+    const cabecalhosValidos = () => ({
+      'Idempotency-Key': `tentativa-iso-${randomBytes(8).toString('hex')}`,
+      'X-Prova-Tentativa': randomBytes(32).toString('hex'),
+    });
+
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 10) + j) * 10, 'portal:auxiliar:rajada', 16
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 10) + j) * 10, 'portal:auxiliar:rajada', 80
       FROM generate_series(1, 2) j`);
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'portal:auxiliar:minuto', 40
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'portal:auxiliar:minuto', 240
       FROM generate_series(1, 2) j`);
     await cliente('203.0.113.32').expect(429);
-    await request(app).post(FORMULARIO + '/acompanhamento').set('X-Forwarded-For', '203.0.113.32').send({}).expect(429);
-    // Mesmo com o pool auxiliar completamente saturado, o cadastro passa da camada de cota (chega à validação 400).
+    await request(app).post(FORMULARIO + '/acompanhamento').set('X-Forwarded-For', '203.0.113.32').send(corpoAcompValido).expect(429);
+    // Mesmo com o pool auxiliar completamente saturado, o cadastro passa da camada de cota.
     await request(app).post(FORMULARIO).set('X-Forwarded-For', '203.0.113.33').send({}).expect(400);
     expect(http).not.toHaveBeenCalled();
 
-    // O orçamento reservado do cadastro também possui teto próprio de rajada (12/10s).
-    await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 10) + j) * 10, 'cadastrar:rajada', 12
-      FROM generate_series(1, 2) j
-      ON CONFLICT (expira_em, escopo) DO UPDATE SET total = excluded.total`);
-    await request(app).post(FORMULARIO).set('X-Forwarded-For', '203.0.113.34').send({}).expect(429);
+    // Um único IP abusivo enviando 8 requisições inválidas ({} / honeypot) esgota sua própria rajada (6/10s),
+    // mas NUNCA consome os contadores globais compartilhados cadastrar:rajada ou cadastrar!
+    await db(tabela).delete();
+    const ipAbusivo = '203.0.113.35';
+    for (let i = 0; i < 6; i++) {
+      await request(app).post(FORMULARIO).set('X-Forwarded-For', ipAbusivo).send({}).expect(400);
+    }
+    await request(app).post(FORMULARIO).set('X-Forwarded-For', ipAbusivo).send({}).expect(429)
+      .expect(({ body }) => expect(body.codigo).toBe('PORTAL_LIMITE'));
+    expect(await db(tabela).whereIn('escopo', ['cadastrar:rajada', 'cadastrar'])).toEqual([]);
+
+    // Outro hospital legítimo cria normalmente (201) mesmo com o IP abusivo bloqueado na rajada por IP!
+    const resHospital = await request(app)
+      .post(FORMULARIO)
+      .set('X-Forwarded-For', '203.0.113.36')
+      .set(cabecalhosValidos())
+      .send(corpoCadastroValido)
+      .expect(201);
+    const criadaHospital = await db('solicitacoes_svo').where({ protocolo: resHospital.body.protocolo }).first('id');
+    try {
+      // O orçamento reservado global do cadastro também respeita teto próprio de rajada (36/10s) para payloads válidos.
+      await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
+        SELECT (floor(extract(epoch FROM clock_timestamp()) / 10) + j) * 10, 'cadastrar:rajada', 36
+        FROM generate_series(1, 2) j
+        ON CONFLICT (expira_em, escopo) DO UPDATE SET total = excluded.total`);
+      await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', '203.0.113.34')
+        .set(cabecalhosValidos())
+        .send(corpoCadastroValido)
+        .expect(429);
+    } finally {
+      if (criadaHospital?.id) {
+        await admin.transaction(async (trx) => {
+          await trx('notificacao_outbox').where({ referencia_tipo: 'SOLICITACAO_SVO', referencia_id: criadaHospital.id }).delete();
+          await trx('notificacoes').where({ referencia_tipo: 'SOLICITACAO_SVO', referencia_id: criadaHospital.id }).delete();
+          await trx('solicitacoes_svo_recuperacoes_tentativa').where({ solicitacao_id: criadaHospital.id }).delete();
+          await trx('solicitacoes_svo_credenciais_externas').where({ solicitacao_id: criadaHospital.id }).delete();
+          await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: criadaHospital.id }).delete();
+          await trx('solicitacoes_svo').where({ id: criadaHospital.id }).delete();
+        });
+      }
+    }
   });
 
-  it('não conta 429 da cota nem 503 como falha de credencial no NAT, mas bloqueia força bruta real', async () => {
+  it('não conta 429 da cota nem 503 como falha de credencial no NAT, bloqueia força bruta real e evita gasto de cota após bloqueio', async () => {
     env.recursosOperacionais = carregarRecursosOperacionais({
       ...portalAtivo,
       ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
@@ -209,20 +267,20 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
     await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(natIp));
     const caminho = FORMULARIO + '/acompanhamento';
     const consultaMock = vi.spyOn(acompanhamentoExternoSvoService, 'consultarAcompanhamentoPublico');
+    const corpoValido = { protocolo: 'SVO-20261128-ABCDEFGHJKLM', credencial: 'a'.repeat(43) };
 
-    // 1. Satura cota do portal e gera 18 respostas 429 (> limite 15 de credenciais).
+    // 1. Satura cota global do portal e gera 18 respostas 429 (> limite 15 de credenciais).
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 40
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 120
       FROM generate_series(1, 2) j`);
     for (let i = 0; i < 18; i++) {
-      await request(app).post(caminho).set('X-Forwarded-For', natIp).send({}).expect(429)
+      await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(429)
         .expect(({ body }) => expect(body.codigo).toBe('PORTAL_LIMITE'));
     }
 
     // 2. Gera 5 erros 503 de infraestrutura no mesmo NAT.
     await db(tabela).delete();
     consultaMock.mockRejectedValue(new AppError('Serviço temporariamente indisponível', 503));
-    const corpoValido = { protocolo: 'SVO-20261128-ABCDEFGHJKLM', credencial: 'a'.repeat(43) };
     for (let i = 0; i < 5; i++) {
       await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(503);
     }
@@ -245,8 +303,14 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
     for (let i = 0; i < 15; i++) {
       await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(401);
     }
-    await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(429)
-      .expect(({ body }) => expect(body.erro).toContain('credencial inválida'));
+    // 5. Após o IP estar bloqueado por credencial, novas tentativas são barradas em memória ANTES do banco
+    //    sem gravar nem consumir nenhuma cota compartilhada (acompanhar / portal:auxiliar:*).
+    await db(tabela).delete();
+    for (let i = 0; i < 10; i++) {
+      await request(app).post(caminho).set('X-Forwarded-For', natIp).send(corpoValido).expect(429)
+        .expect(({ body }) => expect(body.erro).toContain('credencial inválida'));
+    }
+    expect(await db(tabela).select('*')).toEqual([]);
     await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(natIp));
   });
 
@@ -255,10 +319,18 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
     await request(app).post(acompanhamento).send({}).expect(404);
     env.recursosOperacionais = carregarRecursosOperacionais({ ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true' });
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 40
+      SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 120
       FROM generate_series(1, 2) j`);
-    await request(app).post(acompanhamento).send({}).expect(429).expect('Cache-Control', /no-store/);
-    await request(app).get(acompanhamento + '/PROTOCOLO-SINTETICO').expect(429)
+    const credencial = 'a'.repeat(43);
+    await request(app)
+      .post(acompanhamento)
+      .send({ protocolo: 'SVO-20261128-ABCDEFGHJKLM', credencial })
+      .expect(429)
+      .expect('Cache-Control', /no-store/);
+    await request(app)
+      .get(acompanhamento + '/PROTOCOLO-SINTETICO')
+      .set('X-Credencial-Acompanhamento', credencial)
+      .expect(429)
       .expect(({ headers }) => expect(Number(headers['retry-after'])).toBeGreaterThan(0));
   });
 
@@ -714,20 +786,31 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
       const criada = await db('solicitacoes_svo').where({ protocolo }).first('id');
       criadasIds.push(criada.id);
 
-      // 1. Satura a cota do portal e dispara 16 requisições PARALELAS em acompanhamento, correção e cancelamento:
-      //    todas recebem 429 PORTAL_LIMITE e NENHUMA entra no contador de força bruta de credenciais!
+      // 1. Satura a cota global do portal e dispara 16 requisições PARALELAS estruturalmente válidas em acompanhamento,
+      //    correção e cancelamento: todas recebem 429 PORTAL_LIMITE e NENHUMA entra no contador de força bruta!
       await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
-        SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 40
+        SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 120
         FROM generate_series(1, 2) j`);
       const rajadaParalela = await Promise.all(
         Array.from({ length: 16 }, (_, idx) => {
-          const destino =
-            idx % 3 === 0
-              ? FORMULARIO + '/acompanhamento'
-              : idx % 3 === 1
-                ? FORMULARIO + '/correcao'
-                : FORMULARIO + '/pedido-cancelamento';
-          return request(app).post(destino).set('X-Forwarded-For', natIp).send({});
+          if (idx % 3 === 0) {
+            return request(app)
+              .post(FORMULARIO + '/acompanhamento')
+              .set('X-Forwarded-For', natIp)
+              .send({ protocolo, credencial });
+          }
+          if (idx % 3 === 1) {
+            return request(app)
+              .post(FORMULARIO + '/correcao')
+              .set('X-Forwarded-For', natIp)
+              .set('Idempotency-Key', `rajada-corr-${idx}-${randomBytes(6).toString('hex')}`)
+              .send({ protocolo, credencial, versao: 1, telefone_solicitante: '(79) 98888-7777' });
+          }
+          return request(app)
+            .post(FORMULARIO + '/pedido-cancelamento')
+            .set('X-Forwarded-For', natIp)
+            .set('Idempotency-Key', `rajada-canc-${idx}-${randomBytes(6).toString('hex')}`)
+            .send({ protocolo, credencial, versao: 1, motivo: 'Teste de rajada paralela sob cota' });
         }),
       );
       for (const r of rajadaParalela) {
