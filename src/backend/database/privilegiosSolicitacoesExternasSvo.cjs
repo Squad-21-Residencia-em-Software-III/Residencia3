@@ -4,6 +4,24 @@ const DADOS = 'solicitacoes_svo_dados_externos';
 const CREDENCIAIS = 'solicitacoes_svo_credenciais_externas';
 const RECUPERACOES = 'solicitacoes_svo_recuperacoes_tentativa';
 
+const ALTERACOES = 'solicitacoes_svo_alteracoes_externas';
+
+const PERMISSOES_ALTERACOES = {
+  [ALTERACOES]: {
+    insert: [
+      'solicitacao_id',
+      'chave_digest',
+      'payload_digest',
+      'tipo',
+      'versao_anterior',
+      'versao_resultante',
+      'versao_politica',
+      'campos_alterados',
+    ],
+    update: [],
+  },
+};
+
 const CONTATO_LOCAL = [
   'telefone_solicitante', 'email_solicitante', 'numero_imovel', 'sem_numero_imovel',
   'complemento_ocorrencia', 'ponto_referencia', 'latitude_ocorrencia', 'longitude_ocorrencia',
@@ -53,14 +71,21 @@ async function validarRoleAplicacao(knex, appUser, schema) {
   }
 }
 
-async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, corrigida = true, esquemaAtual) {
+async function aplicarPrivilegiosSolicitacoesExternasSvo(
+  knex,
+  schema,
+  appUser,
+  corrigida = true,
+  esquemaAtual,
+  tabelas = PERMISSOES,
+) {
   const catalogo = knex.schema.withSchema(schema);
   const acompanhamento = esquemaAtual ?? await catalogo.hasColumn(DADOS, 'analise_iniciada_em');
   if (appUser) await validarRoleAplicacao(knex, appUser, schema);
   const { rows: [server] } = await knex.raw("SELECT current_setting('server_version_num')::int AS versao");
   const manutencao = server.versao >= 170000 ? ', MAINTAIN' : '';
 
-  for (const [tabela, operacoes] of Object.entries(PERMISSOES)) {
+  for (const [tabela, operacoes] of Object.entries(tabelas)) {
     if (!acompanhamento && tabela === RECUPERACOES) continue;
     const { rows: colunas } = await knex.raw(`
       SELECT a.attname AS nome, c.oid AS tabela_oid, a.attnum AS numero
@@ -107,6 +132,7 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, 
       WITH retencao AS (
         SELECT proowner FROM pg_proc
         WHERE oid = to_regprocedure('retencao_fase3.aplicar(text, integer, text, integer)')
+          AND ?::boolean
           AND proowner = (SELECT oid FROM pg_roles WHERE rolname = ?)
       )
       SELECT EXISTS (
@@ -124,6 +150,7 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, 
              AND a.privilege_type = ? AND col.attname = ANY(?::text[]) AND NOT a.is_grantable)
       ) AS role_inesperada
     `, [
+      tabela !== ALTERACOES,
       DEFINER,
       tabelaOid, appUser || null, tabela === DADOS ? 'SELECT' : 'DELETE',
       tabelaOid, appUser || null, tabela === DADOS ? 'UPDATE' : 'SELECT',
@@ -160,4 +187,26 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(knex, schema, appUser, 
   }
 }
 
-module.exports = { aplicarPrivilegiosSolicitacoesExternasSvo, DADOS, CREDENCIAIS, RECUPERACOES };
+async function aplicarPrivilegiosAlteracoesExternasSvo(
+  knex,
+  schema,
+  appUser,
+) {
+  await aplicarPrivilegiosSolicitacoesExternasSvo(
+    knex,
+    schema,
+    appUser,
+    true,
+    true,
+    PERMISSOES_ALTERACOES,
+  );
+}
+
+module.exports = {
+  aplicarPrivilegiosSolicitacoesExternasSvo,
+  aplicarPrivilegiosAlteracoesExternasSvo,
+  DADOS,
+  CREDENCIAIS,
+  RECUPERACOES,
+  ALTERACOES,
+};

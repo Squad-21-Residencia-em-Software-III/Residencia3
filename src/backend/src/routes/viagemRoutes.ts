@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { registrarRotasGps } from './marcoGpsRoutes';
 import { PERFIS } from '../constants/perfis';
 import { roteiroSvoController } from '../controllers/roteiroSvoController';
 import { viagemController } from '../controllers/viagemController';
@@ -62,6 +63,8 @@ viagemRoutes.post('/deslocamentos-svo/:id/roteiro/correcoes', mapasSvoAtivo, aut
 viagemRoutes.patch('/deslocamentos-svo/:id/roteiro/correcoes/:pedidoId', mapasSvoAtivo, gestoresSvo, roteiroSvoController.decidirCorrecao);
 // Finalização física de deslocamento já iniciado permanece disponível mesmo com a flag desligada
 viagemRoutes.patch('/deslocamentos-svo/:id/finalizar', operadoresSvo, roteiroSvoController.finalizar);
+
+registrarRotasGps(viagemRoutes, gestoresEMotoristas, gestores);
 
 viagemRoutes.post('/', gestores, viagemController.criar);
 

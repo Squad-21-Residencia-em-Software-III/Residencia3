@@ -2,12 +2,13 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import sharp from 'sharp';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
 
 const habilitado = process.env.ROTEIRO_SVO_POSTGRES_TESTS === '1';
+const recursosOriginais = env.recursosOperacionais;
 const chave = () => randomBytes(5).toString('hex');
 const instante = (minutos: number) => new Date(Date.now() + minutos * 60_000);
 
@@ -21,7 +22,7 @@ async function usuario(perfil: string) {
     await db('gestores_unidades').insert({ usuario_id: u.id, unidade_id: sede.id });
   }
   const token = jwt.sign({
-    typ: 'access', perfil, sv: u.versao_sessao, sessao_exp: Math.floor(Date.now() / 1000) + 3600,
+    typ: 'access', sid: randomUUID(), perfil, sv: u.versao_sessao, sessao_exp: Math.floor(Date.now() / 1000) + 3600,
   }, env.jwtSecret, {
     algorithm: 'HS256', issuer: 'fsph-frotas-api', audience: 'fsph-frotas-web',
     subject: String(u.id), expiresIn: 1800,
@@ -47,12 +48,13 @@ const etapas = (ordemId: number, identificador: string) => [
 
 describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () => {
   beforeAll(async () => {
-    if (process.env.POSTGRES_HOST !== '127.0.0.1' || !/^fsph_(?:pr259|comp_256_257_259)$/.test(process.env.POSTGRES_DB ?? '')) {
+    if (process.env.POSTGRES_HOST !== '127.0.0.1' || !/^(?:frotas_teste|fsph_(?:pr259|comp_256_257_259))$/.test(process.env.POSTGRES_DB ?? '')) {
       throw new Error('Banco descartável do roteiro SVO obrigatório');
     }
     const papel = await db.raw('SELECT current_user AS nome');
     expect(papel.rows[0].nome).toBe(process.env.POSTGRES_APP_USER);
   });
+  afterEach(() => { env.recursosOperacionais = recursosOriginais; });
   afterAll(async () => { await db.destroy(); });
 
   it('persiste as localizações internas e as devolve na triagem e no agendamento', async () => {
@@ -81,7 +83,8 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect(manual.body).toMatchObject({ destino: 'Endereço manual', destino_lat: null, destino_lng: null });
   });
 
-  it('publica no agendamento, valida reservas e sequência, preserva histórico, segregação e retorno físico', async () => {
+  it.each([false, true])('publica no agendamento e preserva histórico, sequência e retorno físico (GPS obrigatório: %s)', async gpsObrigatorio => {
+    env.recursosOperacionais = { ...recursosOriginais, flags: { ...recursosOriginais.flags, gpsObrigatorio } };
     const [gestor, condutor, outroCondutor, integrante] = await Promise.all([
       usuario('GESTOR_SVO'), usuario('MOTORISTA_SVO'), usuario('MOTORISTA_SVO'), usuario('INTEGRANTE_SVO'),
     ]);
@@ -170,13 +173,20 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect((await porOrdem(a.ordemId, integrante.token)).status).toBe(404);
     await db('ordens_svo').whereIn('id', [a.ordemId, b.ordemId]).update({ inicio_previsto: instante(-1) });
 
-    const iniciar = (ordemId: number, km = 1000) => request(app).patch('/api/viagens/' + ordemId + '/iniciar')
-      .set('Authorization', condutor.token).send({ tipo_operacao: 'SVO', km_inicial: km });
+    let versao = 4;
+    const gps = () => gpsObrigatorio ? {
+      marco_gps: { chave: randomUUID(), versao, deslocamentoId: id, evidencia: {
+        origem: 'GPS', gps: { latitude: -10, longitude: -37, precisaoMetros: 160, capturadoEm: new Date().toISOString() },
+      } },
+    } : {};
+    const iniciar = (ordemId: number, km = 1000, primeira = false) => request(app).patch('/api/viagens/' + ordemId + '/iniciar')
+      .set('Authorization', condutor.token).send({ tipo_operacao: 'SVO', km_inicial: km, ...(primeira && gps()) });
     const chegar = (ordemId: number) => request(app).patch('/api/viagens/ordens-svo/' + ordemId + '/chegar-local')
-      .set('Authorization', condutor.token);
+      .set('Authorization', condutor.token).send(gps());
     const entregar = (ordemId: number, km: number) => request(app).patch('/api/viagens/' + ordemId + '/finalizar')
-      .set('Authorization', condutor.token).send({ tipo_operacao: 'SVO', km_final: km });
-    const inicioB = await iniciar(b.ordemId);
+      .set('Authorization', condutor.token).send({ tipo_operacao: 'SVO', km_final: km, ...gps() });
+    if (gpsObrigatorio) expect((await iniciar(b.ordemId)).body.codigo).toBe('GPS_OBRIGATORIO');
+    const inicioB = await iniciar(b.ordemId, 1000, true);
     expect(inicioB.status, JSON.stringify(inicioB.body)).toBe(200);
     expect((await chegar(b.ordemId)).status).toBe(200);
     const trocaRealizada = { ...revisado, etapas: revisado.etapas.map((p: object, i: number) =>
@@ -185,6 +195,7 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     const executado = await alterar(4, { ...revisado, destinoFinal: local('Pátio revisto') });
     expect(executado.status, JSON.stringify(executado.body)).toBe(200);
     expect(executado.body.versaoSaida).toBe(4);
+    versao = 5;
     expect((await entregar(b.ordemId, 1005)).status).toBe(200);
     expect((await porOrdem(b.ordemId, condutor.token)).body.encerramento).toBeNull();
     expect((await request(app).patch(url + '/finalizar').set('Authorization', condutor.token).send({ km_final: 1010 })).status).toBe(409);
@@ -208,7 +219,7 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
       ordemReferenciaId: a.ordemId, kmInicial: 1000, kmMinimo: 1015,
     });
     const finalizar = (km: number) => request(app).patch(url + '/finalizar')
-      .set('Authorization', condutor.token).send({ km_final: km });
+      .set('Authorization', condutor.token).send({ km_final: km, ...gps() });
     expect((await finalizar(1012)).status).toBe(409);
     expect((await db('deslocamentos_svo').where({ id }).first()).status).toBe('EM_CURSO');
     const recursos = env.recursosOperacionais;
@@ -221,6 +232,15 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
       }
     })();
     expect(final.status, JSON.stringify(final.body)).toBe(200);
+    if (gpsObrigatorio) {
+      const marcos = await db('checkpoints_gps').where({ deslocamento_svo_id: id }).orderBy('id')
+        .select('etapa', 'ordem_svo_id', 'versao_roteiro_svo', 'baixa_precisao');
+      expect(marcos.map(marco => [marco.etapa, marco.ordem_svo_id, marco.versao_roteiro_svo])).toEqual([
+        ['SAIDA', null, 4], ['CHEGADA', b.ordemId, 4], ['ENTREGA', b.ordemId, 5],
+        ['CHEGADA', a.ordemId, 5], ['ENTREGA', a.ordemId, 5], ['FINAL', null, 5],
+      ]);
+      expect(marcos.every(marco => marco.baixa_precisao)).toBe(true);
+    }
     expect((await db('veiculos').where({ id: v.id }).first()).status).toBe('DISPONIVEL');
     expect((await db('motoristas').where({ id: m.id }).first()).status).toBe('DISPONIVEL');
 
@@ -305,6 +325,7 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
       }
       const final = await finalizar(2012, fotoId);
       expect(final.status, JSON.stringify(final.body)).toBe(200);
+
       expect(await db('evidencias_odometro').where({ deslocamento_svo_id: deslocamento.id, fase: 'CHEGADA' }).first())
         .toMatchObject({ modalidade, ordem_svo_id: a.ordemId, status: 'ATIVA', km_registrado: 2012 });
       expect((await db('veiculos').where({ id: veiculo.id }).first()).status).toBe('DISPONIVEL');

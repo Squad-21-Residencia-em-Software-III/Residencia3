@@ -326,6 +326,18 @@ async function executarValidacaoCheckpointsGps() {
             has_column_privilege('public.excecoes_gps_autorizacoes', 'consumida_em', 'UPDATE') AS consumir
         `);
         assert.deepEqual(permissoes, { revisar: true, revogar: true, consumir: false });
+        if (await app.schema.hasTable('pedidos_dispensa_gps')) {
+          for (const tabela of ['politica_emergencia_gps', 'recibos_marcos_gps', 'pedidos_dispensa_gps']) {
+            await assert.rejects(app(tabela).whereRaw('FALSE').delete(), { code: '42501' });
+          }
+          await assert.rejects(app('politica_emergencia_gps').whereRaw('FALSE').update({ autorizada: true }), { code: '42501' });
+          if (await app.schema.hasColumn('checkpoints_gps', 'ocorrido_em')) {
+            await assert.rejects(app('checkpoints_gps').whereRaw('FALSE').update({ ocorrido_em: app.fn.now() }), { code: '42501' });
+          }
+          for (const coluna of ['motivo', 'solicitada_em', 'viagem_frota_id', 'solicitada_por']) {
+            await assert.rejects(app('pedidos_dispensa_gps').whereRaw('FALSE').update({ [coluna]: app.ref(coluna) }), { code: '42501' });
+          }
+        }
         relatorio.push('5. Privilégios efetivos com login da aplicação restrita: OK');
       } finally {
         await app.destroy();

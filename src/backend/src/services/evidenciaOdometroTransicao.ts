@@ -56,6 +56,12 @@ export interface DeslocamentoSvo {
   km_inicial: number;
   status: string;
   tem_roteiro?: boolean;
+  gps_obrigatorio_na_saida?: boolean | null;
+  data_hora_saida?: Date | null;
+}
+
+export function exigeEncerramentoFisicoSvo(deslocamento: DeslocamentoSvo) {
+  return deslocamento.tem_roteiro === true || deslocamento.gps_obrigatorio_na_saida === true;
 }
 
 export function expiraEm(criadoEm: Date | string): Date {
@@ -71,7 +77,7 @@ export async function deslocamentoDaOrdem(
   const consulta = conexao('deslocamentos_svo as d')
     .join('deslocamentos_svo_ordens as dor', 'dor.deslocamento_svo_id', 'd.id')
     .where('dor.ordem_svo_id', ordemId)
-    .first('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.km_inicial', 'd.status',
+    .first('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.km_inicial', 'd.status', 'd.gps_obrigatorio_na_saida', 'd.data_hora_saida',
       conexao.raw('EXISTS (SELECT 1 FROM deslocamentos_svo_roteiros r WHERE r.deslocamento_id = d.id) AS tem_roteiro'));
   return travar ? consulta.forUpdate('d') : consulta;
 }
@@ -84,7 +90,7 @@ export async function deslocamentoEmCursoDoVeiculo(
 ): Promise<DeslocamentoSvo | undefined> {
   const consulta = conexao('deslocamentos_svo as d')
     .where({ 'd.veiculo_id': veiculoId, 'd.status': 'EM_CURSO' })
-    .first('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.km_inicial', 'd.status',
+    .first('d.id', 'd.veiculo_id', 'd.motorista_id', 'd.km_inicial', 'd.status', 'd.gps_obrigatorio_na_saida', 'd.data_hora_saida',
       conexao.raw('EXISTS (SELECT 1 FROM deslocamentos_svo_roteiros r WHERE r.deslocamento_id = d.id) AS tem_roteiro'));
   return travar ? consulta.forUpdate() : consulta;
 }
@@ -359,7 +365,7 @@ export async function concluirOperacao(trx: Knex.Transaction, t: Transicao, conc
 
   const deslocamento = await deslocamentoDaOrdem(trx, t.viagemId, true);
   if (!deslocamento) return { deslocamentoId: null, ordens: [t.viagemId] };
-  if (deslocamento.status !== 'EM_CURSO' || (deslocamento.tem_roteiro && !conclusaoFisica)) return null;
+  if (deslocamento.status !== 'EM_CURSO' || (exigeEncerramentoFisicoSvo(deslocamento) && !conclusaoFisica)) return null;
   const pendentes = await trx('deslocamentos_svo_ordens as dor')
     .join('ordens_svo as o', 'o.id', 'dor.ordem_svo_id')
     .where('dor.deslocamento_svo_id', deslocamento.id)

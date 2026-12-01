@@ -1,5 +1,6 @@
 import type { Request, Response } from 'express';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { marcoGpsSchema } from '../services/checkpointGps';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { viagemService } from '../services/viagemService';
 import { listarMinhasColetasSvo } from '../services/minhasColetasSvoService';
 import { consultarDesignacoesSvo } from '../services/designacoesSvoService';
@@ -71,25 +72,26 @@ export const viagemController = {
     const { id } = idParamSchema.parse(req.params);
     const autor = usuarioAutenticado(req);
 
-    res.json(await viagemService.registrarChegadaLocalSvo(id, autor));
+    const { marco_gps } = z.object({ marco_gps: marcoGpsSchema.optional() }).parse(req.body ?? {});
+    res.json(await viagemService.registrarChegadaLocalSvo(id, { ...autor, tokenOperacional: tokenDaRequisicao(req) }, marco_gps));
   },
 
   async iniciar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
-    const { tipo_operacao, km_inicial, evidencia_id } = iniciarViagemSchema.parse(req.body);
+    const { tipo_operacao, km_inicial, evidencia_id, marco_gps } = iniciarViagemSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
     garantirPerfilOperacional(tipo_operacao, autor);
 
-    res.json(await viagemService.iniciarViagem(tipo_operacao, id, km_inicial, autor, evidencia_id));
+    res.json(await viagemService.iniciarViagem(tipo_operacao, id, km_inicial, { ...autor, tokenOperacional: tokenDaRequisicao(req) }, evidencia_id, marco_gps));
   },
 
   async finalizar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
-    const { tipo_operacao, km_final, evidencia_id } = finalizarViagemSchema.parse(req.body);
+    const { tipo_operacao, km_final, evidencia_id, marco_gps } = finalizarViagemSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
     garantirPerfilOperacional(tipo_operacao, autor);
 
-    res.json(await viagemService.finalizarViagem(tipo_operacao, id, km_final, autor, evidencia_id));
+    res.json(await viagemService.finalizarViagem(tipo_operacao, id, km_final, { ...autor, tokenOperacional: tokenDaRequisicao(req) }, evidencia_id, marco_gps));
   },
 
   async cancelar(req: Request, res: Response): Promise<void> {
