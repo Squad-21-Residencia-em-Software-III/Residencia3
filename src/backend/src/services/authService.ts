@@ -48,6 +48,7 @@ export interface SessaoEmitida {
 
 const CREDENCIAIS_INVALIDAS = 'E-mail ou senha inválidos';
 const TOKEN_INVALIDO = 'Token inválido ou expirado';
+export const CODIGO_USUARIO_INATIVO = 'USUARIO_INATIVO';
 
 // Tentativas recusadas também são eventos de segurança (RN18). O e-mail digitado não é
 // gravado: pode conter erro de digitação com dados sensíveis (ex.: a própria senha).
@@ -147,7 +148,7 @@ async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction): P
     throw new AppError(TOKEN_INVALIDO, 401);
   }
   if (!usuario.ativo) {
-    throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403);
+    throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403, CODIGO_USUARIO_INATIVO);
   }
   return usuario;
 }

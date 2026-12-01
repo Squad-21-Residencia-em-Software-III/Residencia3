@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { COOKIE_REFRESH, opcoesBaseCookieRefresh, opcoesCookieRefresh } from '../config/cookieSessao';
 import { AppError } from '../errors/AppError';
 import { usuarioAutenticado } from '../middlewares/autenticar';
+import { possuiPermissaoInternaSvo } from '../middlewares/verificarAcessoPortalSvo';
 import { authService, type SessaoEmitida } from '../services/authService';
 import { alterarSenhaSchema, loginSchema } from '../validators/authSchemas';
 
@@ -32,8 +33,13 @@ export const authController = {
     res.status(204).end();
   },
 
-  me(req: Request, res: Response): void {
-    res.json(usuarioAutenticado(req));
+  async me(req: Request, res: Response): Promise<void> {
+    const usuario = usuarioAutenticado(req);
+    const podeRegistrarSvoInterno = await possuiPermissaoInternaSvo(usuario);
+    res.json({
+      ...usuario,
+      pode_registrar_svo_interno: podeRegistrarSvoInterno,
+    });
   },
 
   async alterarSenha(req: Request, res: Response): Promise<void> {
