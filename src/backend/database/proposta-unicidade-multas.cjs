@@ -1,36 +1,27 @@
-const ESPACOS = "E' \\t\\n\\r\\f\\013'";
-const ORGAO = `btrim(orgao_autuador, ${ESPACOS}) COLLATE "C"`;
-const AUTO = `btrim(id_infracao, ${ESPACOS}) COLLATE "C"`;
-const IDENTIFICACAO_COMPLETA = `(${ORGAO}) <> '' AND (${AUTO}) <> ''`;
+const migrationDefinitiva = require('./migrations/20261130150000_scrum_311_unicidade_multas_placa.js');
 
-exports.consultaInventario = `
-  SELECT ${ORGAO} AS orgao, ${AUTO} AS auto, array_agg(id ORDER BY id) AS multa_ids
-    FROM multas
-   WHERE ${IDENTIFICACAO_COMPLETA}
-   GROUP BY 1, 2
+const ESPACOS = "E' \\t\\n\\r\\f\\013'";
+const ORGAO = `btrim(m.orgao_autuador, ${ESPACOS}) COLLATE "C"`;
+const AUTO = `btrim(m.id_infracao, ${ESPACOS}) COLLATE "C"`;
+const PLACA_LEGADO = `btrim(v.placa, ${ESPACOS}) COLLATE "C"`;
+
+/**
+ * Consulta de inventário compatível com bancos antes da migration definitiva
+ * (quando multas.placa_veiculo ainda não existe).
+ */
+exports.consultaInventarioPreMigration = `
+  SELECT ${ORGAO} AS orgao,
+         ${AUTO} AS auto,
+         ${PLACA_LEGADO} AS placa,
+         array_agg(m.id ORDER BY m.id) AS multa_ids
+    FROM multas m
+    LEFT JOIN veiculos v ON v.id = m.veiculo_id
+   WHERE (${ORGAO}) <> '' AND (${AUTO}) <> '' AND (${PLACA_LEGADO}) <> ''
+   GROUP BY 1, 2, 3
   HAVING count(*) > 1
-   ORDER BY 1, 2
+   ORDER BY 1, 2, 3
 `;
 
-exports.up = async (knex) => {
-  await knex.raw("SET LOCAL lock_timeout = '5s'");
-  await knex.raw('LOCK TABLE multas IN SHARE MODE');
-
-  const { rows } = await knex.raw(`${exports.consultaInventario} LIMIT 1`);
-  if (rows.length) {
-    throw new Error(
-      'SCRUM-311: colisões de órgão e auto. Execute db:inventariar-multas e reconcilie o legado antes de repetir a migration.'
-    );
-  }
-
-  await knex.raw(`
-    CREATE UNIQUE INDEX uq_multas_orgao_id_infracao
-      ON multas ((${ORGAO}), (${AUTO}))
-      WHERE ${IDENTIFICACAO_COMPLETA}
-  `);
-};
-
-exports.down = async (knex) => {
-  await knex.raw("SET LOCAL lock_timeout = '5s'");
-  await knex.raw('DROP INDEX IF EXISTS uq_multas_orgao_id_infracao');
-};
+exports.consultaInventario = migrationDefinitiva.consultaInventario;
+exports.up = migrationDefinitiva.up;
+exports.down = migrationDefinitiva.down;

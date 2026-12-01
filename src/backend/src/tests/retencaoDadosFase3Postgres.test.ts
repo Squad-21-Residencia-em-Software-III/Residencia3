@@ -100,6 +100,11 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     const recenteId = await deslocamento(recente);
     const encerradoId = await deslocamento(antiga);
     const adm = await checkpoint({ viagem_frota_id: v.id }, 'FINAL');
+    const chaveRecibo = randomUUID();
+    await app('recibos_marcos_gps').insert({
+      autor_id: executorId, chave: chaveRecibo, sessao: randomUUID(), motorista_id: motoristaSvo,
+      escopo: 'ADMINISTRATIVA:FINALIZAR:' + v.id, hash_conteudo: Buffer.alloc(32, 0xc), checkpoint_id: adm,
+    });
     const ativo = await checkpoint({ deslocamento_svo_id: retornoPendente }, 'FINAL');
     const novo = await checkpoint({ deslocamento_svo_id: recenteId }, 'FINAL');
     const antigo = await checkpoint({ deslocamento_svo_id: encerradoId }, 'FINAL');
@@ -139,6 +144,8 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     try {
       await expect(executarRetencaoDadosFase3(job, aplicar, flags)).rejects.toMatchObject({ code: '23514' });
       expect(await app('checkpoints_gps').whereIn('id', [adm, antigo]).select('id')).toHaveLength(2);
+      expect(await app('recibos_marcos_gps').where({ chave: chaveRecibo }).first('checkpoint_id'))
+        .toEqual({ checkpoint_id: adm });
       expect(await schema('retencao_fase3.descartes').where({ politica: 'gps_checkpoints' })).toHaveLength(0);
     } finally {
       await schema.raw('ALTER TABLE auditorias DROP CONSTRAINT teste_retencao_rollback');
@@ -149,6 +156,8 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     const executando = executarRetencaoDadosFase3(job, aplicar, flags);
     await concorrente.commit();
     expect((await executando).lotes[0]?.tratados).toBe(1);
+    expect(await app('recibos_marcos_gps').where({ chave: chaveRecibo }).first('checkpoint_id'))
+      .toEqual({ checkpoint_id: null });
     expect(await app('checkpoints_gps').orderBy('id').pluck('id')).toEqual([ativo, novo, antigo, hold, holdRecente, revisao]);
     expect((await executarRetencaoDadosFase3(job, aplicar, flags)).lotes[0]?.tratados).toBe(0);
     expect(await app('viagens_frota').where({ id: v.id }).first('status')).toEqual({ status: 'CONCLUIDA' });

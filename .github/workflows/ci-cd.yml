@@ -142,6 +142,17 @@ jobs:
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
 
+      - name: Validar checkpoints operacionais com a role restrita
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+          ROTEIRO_SVO_POSTGRES_TESTS: '1'
+          MAPAS_SVO_ATIVOS: 'true'
+        run: |
+          npx vitest run src/tests/evidenciaOdometroPostgres.test.ts -t SCRUM-288 --no-file-parallelism
+          npx vitest run src/tests/roteiroSvoPostgres.test.ts --no-file-parallelism
+
       - name: Validar CNH em PostgreSQL com a role restrita
         run: npx vitest run src/tests/motoristaCnhPostgres.test.ts --no-file-parallelism
         env:
@@ -207,6 +218,22 @@ jobs:
           npm run migrate
           npm run db:provisionar-app-user
           npx vitest run src/tests/localizacaoUnidadePostgres.test.ts --no-file-parallelism
+
+      - name: Validar multas (integridade, placa histórica e unicidade) em PostgreSQL com a role restrita
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_DB: frotas_pr263
+          POSTGRES_APP_USER: frotas_app_qa_multas
+          POSTGRES_APP_PASSWORD: ci-multas-test-only
+          MULTAS_POSTGRES_TESTS: '1'
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres "$POSTGRES_DB"
+          npm run db:provisionar-app-user
+          npm run migrate
+          npm run db:provisionar-app-user
+          npm run db:validar-multas-integridade
+          npx vitest run src/tests/multaPostgres.test.ts --no-file-parallelism
 
       - name: Verificar tipos TypeScript
         run: npm run typecheck

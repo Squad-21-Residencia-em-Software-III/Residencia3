@@ -9,6 +9,7 @@ const { DADOS, CREDENCIAIS } = require('../database/privilegiosSolicitacoesExter
 const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
 // A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
+const ALTERACOES_268 = '20261130160000_scrum_268_alteracoes_externas_svo.js';
 const SANEAMENTO_295 = '20261129100000_scrum_295_saneamento_diario.js';
 const CONFERENCIAS_310 = '20261130120000_scrum_310_conferencias_cnh.js';
 const COMPLEMENTO_295 = '20261129090000_scrum_295_complemento_retencao.js';
@@ -104,6 +105,14 @@ async function snapshot(db, migrado) {
   const dados = {};
   for (const tabela of BASE) {
     dados[tabela] = await db(tabela).orderBy('id');
+    if (tabela === 'ordens_svo') {
+      for (const linha of dados[tabela]) {
+        if ('gps_marco_disponivel_em' in linha) {
+          assert.equal(linha.gps_marco_disponivel_em, null);
+          delete linha.gps_marco_disponivel_em;
+        }
+      }
+    }
     if (migrado && tabela === SVO) {
       for (const linha of dados[tabela]) {
         assert.equal(linha.canal_origem, 'INTERNA');
@@ -284,6 +293,7 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: ALTERACOES_268 });
       await db.migrate.down({ name: CONFERENCIAS_310 });
       await db.migrate.down({ name: SANEAMENTO_295 });
       await db.migrate.down({ name: COMPLEMENTO_295 });
@@ -304,6 +314,15 @@ async function validarSchemaSolicitacoesExternasSvo() {
       const app = knex(criarConfigKnex({ ...contexto, DB_ROLE: 'app' }));
       try {
         await validarOperacao(db, app);
+        // O cenário de rollback limpo acima já reverteu e reaplicou a SCRUM-268.
+        // Agora comprova que a nova migration recusa rollback com histórico persistido.
+        const { id } = await app(SVO).where({ protocolo: 'SVO-TESTE-VALIDO-01' }).first('id');
+        const historico = 'solicitacoes_svo_alteracoes_externas';
+        await app(historico).insert({ solicitacao_id: id, chave_digest: 'c'.repeat(64), payload_digest: 'd'.repeat(64), tipo: 'CORRECAO', versao_anterior: 1, versao_resultante: 2, versao_politica: 1, campos_alterados: ['telefone_solicitante'] });
+        await assert.rejects(() => db.migrate.down({ name: ALTERACOES_268 }), /SCRUM-268: rollback bloqueado/);
+        assert.equal((await app(historico).where({ solicitacao_id: id }).count('* as n').first()).n, '1');
+        assert.ok(await db('knex_migrations').where({ name: ALTERACOES_268 }).first());
+        console.log('SCRUM-268: rollback com histórico protegido bloqueado; registro e migration preservados.');
       } finally {
         await app.destroy();
       }
