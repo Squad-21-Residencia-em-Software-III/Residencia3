@@ -9,12 +9,13 @@ import { PERFIS, type Perfil } from '../constants/perfis';
 import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import { conferenciaCnhModel } from '../models/conferenciaCnhModel';
-import { resumirConferencia, resumoSemConferencia, type ResumoConferenciaCnh } from './conferenciaCnhResumo';
+import { resumirConferencia, type ResumoConferenciaCnh } from './conferenciaCnhResumo';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { unidadeModel } from '../models/unidadeModel';
 import {
   motoristaModel,
   type AlteracoesCnh,
+  type Motorista,
   type MotoristaComNome,
   type MotoristaIdentificacao,
   type MotoristaResumo,
@@ -43,7 +44,10 @@ export interface MotoristaDetalhe extends MotoristaComNome {
 export interface MotoristaResumoComSituacao extends MotoristaResumo {
   situacao_cnh: IndicacaoCnh;
   impedimento_cnh_no_periodo?: string | null;
-  /** Só com CONFERENCIA_CNH_ATIVA (SCRUM-310). */
+  /**
+   * Só com CONFERENCIA_CNH_ATIVA e só nas linhas que o autor pode consultar pela política do detalhe
+   * (SCRUM-310). Ausente fora do escopo ou se o resumo estiver indisponível; nunca NAO_VERIFICADA no lugar.
+   */
   conferencia_cnh?: ResumoConferenciaCnh;
 }
 
@@ -87,10 +91,42 @@ export async function conferirAutor(autor: AutorMotorista, trx: Knex.Transaction
   return tipos;
 }
 
-async function resumirConferencias(linhas: { id: number; revisao_cnh: number }[]): Promise<Map<number, ResumoConferenciaCnh>> {
-  const revisoes = new Map(linhas.map((l) => [l.id, l.revisao_cnh]));
-  const ultimas = await conferenciaCnhModel.ultimasPorMotoristas([...revisoes.keys()]);
-  return new Map(ultimas.map((c) => [c.motorista_id, resumirConferencia(c, revisoes.get(c.motorista_id) ?? 0)]));
+/** Tipos que o autor pode consultar, sem 403: a lista operacional não depende da conferência. */
+async function tiposConsultaveis(autor: AutorMotorista, trx: Knex.Transaction): Promise<TipoMotorista[]> {
+  try {
+    return await conferirAutor(autor, trx);
+  } catch (erro) {
+    if (erro instanceof AppError && erro.statusCode === 403) return [];
+    throw erro;
+  }
+}
+
+/**
+ * Resumo da conferência só para as linhas no escopo do autor (mesma política de GET /:id/conferencias:
+ * autor ativo, tipo gerenciável, Gestor SVO associado e vínculo cadastral compatível). O filtro de tipo
+ * pedido pelo cliente não amplia nada: a autorização é feita linha a linha no servidor.
+ */
+async function resumirConferencias(
+  linhas: { id: number; tipo_motorista: TipoMotorista }[],
+  autor: AutorMotorista,
+): Promise<Map<number, ResumoConferenciaCnh>> {
+  if (!linhas.length) return new Map();
+  try {
+    return await db.transaction(async (trx) => {
+      const tipos = await tiposConsultaveis(autor, trx);
+      const candidatos = linhas.filter((l) => tipos.includes(l.tipo_motorista)).map((l) => l.id);
+      const autorizados = await motoristaModel.idsNoEscopo(candidatos, tipos, trx);
+      const prevalecentes = new Map(
+        (await conferenciaCnhModel.ultimasPorMotoristas(autorizados, trx)).map((c) => [Number(c.motorista_id), c]),
+      );
+      return new Map(autorizados.map((id) => [id, resumirConferencia(prevalecentes.get(id))]));
+    });
+  } catch {
+    // A lista também serve à disponibilidade e ao agendamento: sem o resumo, ela sai sem conferencia_cnh
+    // (a tela mostra "indisponível"), em vez de falhar por inteiro.
+    console.error(JSON.stringify({ timestamp: new Date().toISOString(), level: 'ERROR', codigo: 'RESUMO_CONFERENCIA_CNH_FALHOU' }));
+    return new Map();
+  }
 }
 
 function traduzirConflito(erro: unknown): never {
@@ -102,9 +138,15 @@ function traduzirConflito(erro: unknown): never {
   throw erro;
 }
 
-export function versaoCnh(motorista: MotoristaComNome): string {
+/**
+ * Versão opaca da CNH (43 caracteres base64url, mesmo formato da 308). Inclui o contador monotônico
+ * revisao_cnh (SCRUM-310): voltar aos mesmos valores (A→B→A) gera outra versão, e a versão antiga dá 409.
+ */
+export function versaoCnh(motorista: Pick<Motorista, 'id' | 'numero_cnh' | 'categoria_cnh' | 'validade_cnh' | 'revisao_cnh'>): string {
   return createHmac('sha256', env.jwtSecret)
-    .update(JSON.stringify(['motoristas.cnh.v1', motorista.id, motorista.numero_cnh, motorista.categoria_cnh, motorista.validade_cnh]))
+    .update(JSON.stringify([
+      'motoristas.cnh.v2', motorista.id, motorista.revisao_cnh, motorista.numero_cnh, motorista.categoria_cnh, motorista.validade_cnh,
+    ]))
     .digest('base64url');
 }
 
@@ -124,11 +166,11 @@ function respostaGravacao(motorista: MotoristaComNome): MotoristaGravado {
 }
 
 export const motoristaService = {
-  async listar(filtros: ListarMotoristasFiltros): Promise<MotoristaResumoComSituacao[]> {
+  async listar(filtros: ListarMotoristasFiltros, autor: AutorMotorista): Promise<MotoristaResumoComSituacao[]> {
     const hoje = hojeCivil();
     const ultimoDia = filtros.fim_previsto && hojeCivil(new Date(filtros.fim_previsto));
     const linhas = ultimoDia ? await motoristaModel.listar(filtros, ultimoDia) : await motoristaModel.listar(filtros);
-    const conferencias = configConferenciaCnh.ativa ? await resumirConferencias(linhas) : undefined;
+    const conferencias = configConferenciaCnh.ativa ? await resumirConferencias(linhas, autor) : undefined;
     return linhas.map(({ numero_estrutural, cnh_cobre_periodo, ...motorista }) => ({
       ...motorista,
       ...(ultimoDia && {
@@ -140,7 +182,7 @@ export const motoristaService = {
         categoria_cnh: motorista.categoria_cnh,
         validade_cnh: motorista.validade_cnh,
       }, hoje),
-      ...(conferencias && { conferencia_cnh: conferencias.get(motorista.id) ?? resumoSemConferencia() }),
+      ...(conferencias?.has(motorista.id) && { conferencia_cnh: conferencias.get(motorista.id) }),
     }));
   },
 
@@ -229,7 +271,9 @@ export const motoristaService = {
             trx,
           );
         }
-        return respostaGravacao({ ...atual, ...alteracoes, revisao_cnh: atual.revisao_cnh + (campos.length ? 1 : 0) });
+        return respostaGravacao(campos.length
+          ? { ...atual, ...alteracoes, revisao_cnh: atual.revisao_cnh + 1, cnh_revisada_em: hojeCivil() }
+          : atual);
       });
     } catch (erro) {
       traduzirConflito(erro);

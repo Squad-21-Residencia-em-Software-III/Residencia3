@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { IndicadorCnh } from '../../components/IndicadorCnh';
-import { Alert, Badge, Button, Input, Modal, Select, Textarea } from '../../components/ui';
+import { Alert, Badge, Button, Checkbox, Input, Modal, Select, Textarea } from '../../components/ui';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { motoristasApi } from '../../services/api/motoristasApi';
 import type {
@@ -11,6 +11,7 @@ import type {
   HistoricoConferenciasCnh,
   ResultadoConferenciaCnh,
 } from '../../types/conferenciaCnh';
+import type { MotoristaDetalhe } from '../../types/motorista';
 import { cn } from '../../utils/cn';
 import { dataCivilValida, hojeCivil } from '../../utils/cnh';
 import {
@@ -27,12 +28,20 @@ import {
 } from '../../utils/conferenciaCnh';
 
 const TAMANHO_JUSTIFICATIVA = 280;
-type Campo = 'fonte' | 'resultado' | 'data_conferencia' | 'justificativa';
+const DATA_MINIMA = '2000-01-01';
+type Campo = 'fonte' | 'resultado' | 'data_conferencia' | 'justificativa' | 'comparado';
 type Erros = Partial<Record<Campo | 'geral', string>>;
 const CAMPOS: Campo[] = ['fonte', 'resultado', 'data_conferencia', 'justificativa'];
+// Erros de regra do servidor que pertencem a um campo do formulário
+const CAMPO_DO_CODIGO: Record<string, Campo> = {
+  CONFERENCIA_ANTERIOR_A_REVISAO: 'data_conferencia',
+  CONFERENCIA_SEM_DADOS_CADASTRAIS: 'resultado',
+};
 
 function errosDaApi(erro: unknown): Erros {
   if (!(erro instanceof ApiError)) return { geral: mensagemDeErro(erro) };
+  const campoDoCodigo = erro.codigo ? CAMPO_DO_CODIGO[erro.codigo] : undefined;
+  if (campoDoCodigo) return { [campoDoCodigo]: erro.message };
   const erros: Erros = {};
   for (const detalhe of erro.detalhes) {
     const campo = CAMPOS.find((c) => c === detalhe.campo);
@@ -44,26 +53,38 @@ function errosDaApi(erro: unknown): Erros {
 /** Erro sem resposta do servidor: o envio pode ter sido gravado, então o retry usa a mesma chave. */
 const falhaSemResposta = (erro: unknown) => !(erro instanceof ApiError) || erro.status >= 500;
 
+interface Carga {
+  historico: HistoricoConferenciasCnh;
+  /** Leitura protegida da 308 com os dados a comparar; null quando indisponível. */
+  cadastro: MotoristaDetalhe | null;
+}
+
 interface Props {
   motoristaId: number;
   /** Só quem tem competência sobre o motorista vê o formulário; o servidor confere de novo. */
   podeRegistrar: boolean;
+  /**
+   * O detalhe da 308 (`GET /motoristas/:id`) está ativo. Sem ele não há como comparar número, categoria e
+   * validade, e "Confere com o cadastro" não é oferecido (o servidor também recusa).
+   */
+  leituraCadastral: boolean;
   onClose: () => void;
   onRegistrada: () => void;
 }
 
-export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRegistrada }: Props) {
+export function ModalConferenciasCnh({ motoristaId, podeRegistrar, leituraCadastral, onClose, onRegistrada }: Props) {
   const idResultado = useId();
   const montado = useRef(false);
   const envio = useRef(false);
   const chave = useRef<string>(crypto.randomUUID());
   const [carga, setCarga] = useState<'carregando' | 'pronta' | 'falhou'>('carregando');
   const [tentativa, setTentativa] = useState(0);
-  const [dados, setDados] = useState<HistoricoConferenciasCnh | null>(null);
+  const [dados, setDados] = useState<Carga | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const [fonte, setFonte] = useState<FonteConferenciaCnh | ''>('');
   const [resultado, setResultado] = useState<ResultadoConferenciaCnh | ''>('');
+  const [comparado, setComparado] = useState(false);
   const [data, setData] = useState(hojeCivil());
   const [justificativa, setJustificativa] = useState('');
   const [erros, setErros] = useState<Erros>({});
@@ -75,13 +96,21 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
 
   useEffect(() => {
     const consulta = new AbortController();
-    motoristasApi.listarConferencias(motoristaId, consulta.signal)
-      .then((resposta) => {
+    const cadastro = leituraCadastral && podeRegistrar
+      // Indisponível (404, 403, rede) não impede o histórico: só retira a opção positiva.
+      ? motoristasApi.buscar(motoristaId, consulta.signal).catch(() => null)
+      : Promise.resolve(null);
+    Promise.all([motoristasApi.listarConferencias(motoristaId, consulta.signal), cadastro])
+      .then(([historico, detalhe]) => {
         if (consulta.signal.aborted) return;
-        if (resposta?.motorista?.id !== motoristaId || !Array.isArray(resposta.historico)) {
+        if (historico?.motorista?.id !== motoristaId || !Array.isArray(historico.historico)) {
           throw new Error('Não foi possível confirmar o motorista selecionado.');
         }
-        setDados(resposta);
+        const valido = detalhe?.id === motoristaId ? detalhe : null;
+        if (valido && valido.versao_cnh !== historico.motorista.versao_cnh) {
+          throw new Error('A CNH foi alterada durante a consulta. Tente novamente para comparar os dados atuais.');
+        }
+        setDados({ historico, cadastro: valido });
         setCarga('pronta');
       })
       .catch((erro) => {
@@ -90,7 +119,7 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
         setCarga('falhou');
       });
     return () => consulta.abort();
-  }, [motoristaId, tentativa]);
+  }, [motoristaId, tentativa, leituraCadastral, podeRegistrar]);
 
   const recarregar = () => {
     setErros({});
@@ -98,14 +127,19 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
     setTentativa((t) => t + 1);
   };
 
+  /** Descarta toda a declaração: nada do que foi escolhido para uma revisão vale para outra. */
   const limparFormulario = () => {
     setFonte('');
     setResultado('');
+    setComparado(false);
     setData(hojeCivil());
     setJustificativa('');
     chave.current = crypto.randomUUID();
   };
 
+  const cadastro = dados?.cadastro ?? null;
+  const inicioRevisao = dados?.historico.motorista.cnh_revisada_em ?? null;
+  const dataMinima = inicioRevisao && inicioRevisao > DATA_MINIMA ? inicioRevisao : DATA_MINIMA;
   const exigeJustificativa = resultado !== '' && resultado !== 'CONFERE';
   const bloqueado = carga !== 'pronta' || salvando;
 
@@ -118,9 +152,14 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
     const novos: Erros = {};
     if (!fonte) novos.fonte = 'Selecione a fonte consultada.';
     if (!resultado) novos.resultado = 'Selecione o resultado.';
+    else if (resultado === 'CONFERE' && !cadastro) novos.resultado = 'Sem os dados do cadastro não é possível confirmar que conferem.';
+    else if (resultado === 'CONFERE' && !comparado) novos.comparado = 'Confirme que comparou os dados do cadastro mostrados acima.';
     if (!dataCivilValida(data)) novos.data_conferencia = 'Informe a data da conferência.';
     else if (data > hojeCivil()) novos.data_conferencia = 'A data da conferência não pode estar no futuro.';
-    else if (data < '2000-01-01') novos.data_conferencia = 'A data deve ser a partir de 01/01/2000.';
+    else if (data < DATA_MINIMA) novos.data_conferencia = 'A data deve ser a partir de 01/01/2000.';
+    else if (inicioRevisao && data < inicioRevisao) {
+      novos.data_conferencia = `A CNH foi alterada em ${dataCivilBr(inicioRevisao)}. Uma observação anterior não vale para os dados atuais.`;
+    }
     if (exigeJustificativa && !texto) novos.justificativa = 'Descreva brevemente o motivo quando o resultado não for "confere".';
     else if (texto.length > TAMANHO_JUSTIFICATIVA) novos.justificativa = `Use no máximo ${TAMANHO_JUSTIFICATIVA} caracteres.`;
     else if (contemSequenciaDeDigitos(texto)) novos.justificativa = AVISO_DADOS_CONFERENCIA;
@@ -133,15 +172,17 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
       await motoristasApi.registrarConferencia(
         motoristaId,
         { fonte, resultado, data_conferencia: data, ...(texto && { justificativa: texto }) },
-        dados.motorista.versao_cnh,
+        // A versão é a da leitura que o gestor comparou (a mesma do histórico, conferida na carga)
+        cadastro?.versao_cnh ?? dados.historico.motorista.versao_cnh,
         chave.current,
       );
     } catch (erro) {
       if (!montado.current) return;
       if (erro instanceof ApiError && erro.codigo === 'CNH_DESATUALIZADA') {
-        setAviso('A CNH foi alterada enquanto você conferia. Revise os dados atualizados e registre de novo.');
-        chave.current = crypto.randomUUID();
+        // A declaração era sobre a revisão anterior: não é reenviada com a nova versão.
+        limparFormulario();
         recarregar();
+        setAviso('A CNH foi alterada enquanto você conferia. Compare os dados atualizados e escolha o resultado de novo.');
         return;
       }
       if (erro instanceof ApiError && erro.codigo === 'IDEMPOTENCIA_CONFLITO') chave.current = crypto.randomUUID();
@@ -164,7 +205,9 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
     if (!envio.current) onClose();
   };
 
-  const estado = apresentarConferencia(dados?.estado);
+  const historico = dados?.historico;
+  const estado = apresentarConferencia(historico?.estado);
+  const recortado = historico && historico.total_registros > historico.historico.length;
 
   return createPortal(
     <Modal title="Conferências da CNH" onClose={fechar} maxWidth="680px" bloquearFechamento={salvando}>
@@ -175,16 +218,16 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
         <Button type="button" variant="outline" onClick={recarregar} className="mb-3">Tentar novamente</Button>
       )}
 
-      {dados && (
+      {historico && (
         <div className="grid gap-4">
           <section aria-label="Situação atual" className="flex flex-wrap items-start gap-4">
             <div>
-              <p className="m-0 font-display text-sm font-semibold">{dados.motorista.nome}</p>
-              <p className="m-0 text-xs text-text-muted">{dados.motorista.tipo_motorista === 'SVO' ? 'SVO' : 'Frota Administrativa'}</p>
+              <p className="m-0 font-display text-sm font-semibold">{historico.motorista.nome}</p>
+              <p className="m-0 text-xs text-text-muted">{historico.motorista.tipo_motorista === 'SVO' ? 'SVO' : 'Frota Administrativa'}</p>
             </div>
             <div className="flex flex-col gap-0.5">
               <span className="text-xs text-text-muted">Cadastro</span>
-              <IndicadorCnh indicacao={dados.motorista.situacao_cnh} />
+              <IndicadorCnh indicacao={historico.motorista.situacao_cnh} />
             </div>
             <div className="flex flex-col gap-0.5">
               <span className="text-xs text-text-muted">Conferência</span>
@@ -196,11 +239,21 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
 
           <section aria-labelledby={`${idResultado}-hist`}>
             <h3 id={`${idResultado}-hist`} className="mb-2 font-display text-sm font-semibold">Histórico</h3>
-            {dados.historico.length === 0 ? (
+            <p className="m-0 mb-2 text-xs text-text-muted">
+              Ordenado pelo registro. A situação atual vem da observação mais recente feita sobre os dados atuais da CNH;
+              no mesmo dia, vale o último registro.
+            </p>
+            {recortado && (
+              <p className="m-0 mb-2 text-xs text-text-muted">
+                Exibindo os {historico.historico.length} registros mais recentes de {historico.total_registros}. Os anteriores
+                continuam preservados.
+              </p>
+            )}
+            {historico.historico.length === 0 ? (
               <p className="m-0 text-sm text-text-muted">Nenhuma conferência registrada.</p>
             ) : (
               <ol className="m-0 grid list-none gap-2 p-0">
-                {dados.historico.map((c) => <ItemHistorico key={c.id} conferencia={c} />)}
+                {historico.historico.map((c) => <ItemHistorico key={c.id} conferencia={c} />)}
               </ol>
             )}
           </section>
@@ -208,6 +261,28 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
           {podeRegistrar && (
             <form onSubmit={handleSubmit} noValidate aria-busy={salvando} className="grid gap-3 border-t border-divider pt-3">
               <h3 className="m-0 font-display text-sm font-semibold">Registrar conferência</h3>
+
+              <section aria-label="Dados do cadastro para comparar" className="rounded-md border border-border p-2.5 text-[0.8125rem]">
+                {cadastro ? (
+                  <>
+                    <p className="m-0 mb-1.5 text-xs text-text-muted">
+                      Compare com a fonte exatamente estes dados (revisão {historico.motorista.revisao_cnh}
+                      {inicioRevisao ? `, alterada em ${dataCivilBr(inicioRevisao)}` : ''}).
+                    </p>
+                    <dl className="m-0 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-3">
+                      <div><dt className="inline text-text-muted">Número: </dt><dd className="inline m-0 font-mono">{cadastro.numero_cnh}</dd></div>
+                      <div><dt className="inline text-text-muted">Categoria: </dt><dd className="inline m-0">{cadastro.categoria_cnh}</dd></div>
+                      <div><dt className="inline text-text-muted">Validade: </dt><dd className="inline m-0">{dataCivilBr(cadastro.validade_cnh)}</dd></div>
+                    </dl>
+                  </>
+                ) : (
+                  <p className="m-0 text-text-muted">
+                    Os dados do cadastro da CNH não estão disponíveis para comparação. Só é possível registrar um resultado
+                    não positivo (divergente, inconclusiva ou fonte indisponível).
+                  </p>
+                )}
+              </section>
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <Select
                   label="Fonte consultada *"
@@ -224,12 +299,14 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
                 <Input
                   label="Data da conferência *"
                   type="date"
-                  min="2000-01-01"
+                  min={dataMinima}
                   max={hojeCivil()}
                   value={data}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => setData(e.target.value)}
                   erro={erros.data_conferencia}
-                  descricao="Dia em que a fonte foi consultada."
+                  descricao={inicioRevisao
+                    ? `Dia em que a fonte foi consultada, a partir de ${dataCivilBr(inicioRevisao)} (última alteração da CNH).`
+                    : 'Dia em que a fonte foi consultada.'}
                   disabled={bloqueado}
                   required
                 />
@@ -245,6 +322,7 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
                         name={`${idResultado}-resultado`}
                         value={r.valor}
                         checked={resultado === r.valor}
+                        disabled={r.valor === 'CONFERE' && !cadastro}
                         onChange={() => setResultado(r.valor)}
                       />
                       {r.rotulo}
@@ -253,6 +331,15 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, onClose, onRe
                 </div>
                 {erros.resultado && <p id={`${idResultado}-erro`} className="m-0 mt-1 text-xs font-semibold text-danger-strong">{erros.resultado}</p>}
               </fieldset>
+
+              {resultado === 'CONFERE' && cadastro && (
+                <div>
+                  <Checkbox checked={comparado} disabled={bloqueado} onChange={(e) => setComparado(e.target.checked)}>
+                    Comparei número, categoria e validade mostrados acima com a fonte consultada, e eles coincidem.
+                  </Checkbox>
+                  {erros.comparado && <p className="m-0 mt-1 text-xs font-semibold text-danger-strong">{erros.comparado}</p>}
+                </div>
+              )}
 
               <Textarea
                 label={exigeJustificativa ? 'Justificativa *' : 'Justificativa (opcional)'}
@@ -287,6 +374,7 @@ function ItemHistorico({ conferencia: c }: { conferencia: ConferenciaCnh }) {
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={c.aplicavel ? tom : 'neutral'}>{rotuloResultado(c.resultado)}</Badge>
         {!c.aplicavel && <Badge tone="neutral">Não aplicável: CNH alterada depois</Badge>}
+        {c.prevalente && c.aplicavel && <Badge tone="info">Define a situação atual</Badge>}
         <span className="text-text-muted">Manual</span>
       </div>
       <dl className="m-0 mt-1.5 grid grid-cols-1 gap-x-4 gap-y-0.5 sm:grid-cols-2">

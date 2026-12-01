@@ -36,7 +36,11 @@ export interface NovaConferenciaCnh {
   chave_idempotencia: string;
 }
 
-export type UltimaConferencia = Pick<ConferenciaCnhGravada, 'motorista_id' | 'revisao_cnh' | 'fonte' | 'resultado' | 'data_conferencia'>;
+/** Conferência que vale como informação atual do motorista, com a revisão atual lida na mesma consulta. */
+export interface UltimaConferencia
+  extends Pick<ConferenciaCnhGravada, 'id' | 'motorista_id' | 'revisao_cnh' | 'fonte' | 'resultado' | 'data_conferencia'> {
+  revisao_atual: number;
+}
 
 function colunas(conexao: Knex) {
   return [
@@ -80,19 +84,35 @@ export const conferenciaCnhModel = {
     return Number(linha.id);
   },
 
-  /** Última conferência de cada motorista, para a lista. */
+  /** Total do histórico, para informar o recorte de LIMITE_HISTORICO_CONFERENCIAS. */
+  async contarPorMotorista(motoristaId: number, conexao: Knex = db): Promise<number> {
+    const linha = await conexao('conferencias_cnh').where({ motorista_id: motoristaId }).count<{ n: string }[]>('* as n').first();
+    return Number(linha?.n ?? 0);
+  },
+
+  /**
+   * Conferência que prevalece para cada motorista (SCRUM-310). A ordem de registro não decide sozinha:
+   * 1. só conferências da revisão atual da CNH valem para os dados atuais;
+   * 2. entre elas, prevalece a observação mais recente (data_conferencia), para que uma observação antiga
+   *    registrada depois não oculte uma divergência observada mais tarde;
+   * 3. no mesmo dia observado, prevalece o registro mais recente (correção do próprio dia).
+   * Sem conferência da revisão atual, devolve a mais recente das anteriores (estado "não aplicável").
+   */
   ultimasPorMotoristas(ids: number[], conexao: Knex = db): Promise<UltimaConferencia[]> {
     if (!ids.length) return Promise.resolve([]);
     return conexao('conferencias_cnh as c')
+      .join('motoristas as m', 'm.id', 'c.motorista_id')
       .distinctOn('c.motorista_id')
       .select(
+        'c.id',
         'c.motorista_id',
         'c.revisao_cnh',
         'c.fonte',
         'c.resultado',
         conexao.raw("to_char(c.data_conferencia, 'YYYY-MM-DD') as data_conferencia"),
+        'm.revisao_cnh as revisao_atual',
       )
       .whereIn('c.motorista_id', ids)
-      .orderBy([{ column: 'c.motorista_id' }, { column: 'c.id', order: 'desc' }]);
+      .orderByRaw('c.motorista_id, (c.revisao_cnh = m.revisao_cnh) DESC, c.data_conferencia DESC, c.id DESC');
   },
 };

@@ -5,13 +5,22 @@
 //   homologação, e entra por migration própria (docs/scrum-310-conferencia-cnh.md).
 // - UPDATE é bloqueado por trigger; UPDATE e DELETE também são revogados da role da aplicação em
 //   scripts/provisionar-usuario-app.cjs. Não há expurgo: a retenção depende de definição da FSPH.
-// Não altera linhas existentes. O down apaga o histórico: em produção o rollback é desligar
-// CONFERENCIA_CNH_ATIVA; o down é só para QA.
+// - motoristas.cnh_revisada_em guarda quando a revisão atual começou (só para edições feitas depois desta
+//   migration; não há data inventada para o passado). Impede registrar para a revisão atual uma
+//   observação sabidamente anterior a ela.
+// Não altera linhas existentes. O down recusa rodar se houver qualquer conferência gravada: com histórico,
+// o rollback é desligar CONFERENCIA_CNH_ATIVA e reverter o código, preservando tabela e trilha.
+
+const TABELA = 'conferencias_cnh';
 
 exports.up = async (knex) => {
   await knex.raw(`
     ALTER TABLE motoristas ADD COLUMN revisao_cnh integer NOT NULL DEFAULT 1;
     ALTER TABLE motoristas ADD CONSTRAINT chk_motoristas_revisao_cnh CHECK (revisao_cnh >= 1);
+    ALTER TABLE motoristas ADD COLUMN cnh_revisada_em timestamptz;
+    -- Toda revisão posterior à primeira nasce de uma edição feita por esta versão do sistema, que grava a data.
+    ALTER TABLE motoristas ADD CONSTRAINT chk_motoristas_cnh_revisada_em
+      CHECK (revisao_cnh = 1 OR cnh_revisada_em IS NOT NULL);
 
     CREATE TABLE conferencias_cnh (
       id bigserial PRIMARY KEY,
@@ -45,9 +54,19 @@ exports.up = async (knex) => {
 };
 
 exports.down = async (knex) => {
+  // Mesma transação do DDL (knex envolve a migration): o lock impede gravações entre a checagem e o DROP.
+  await knex.raw('LOCK TABLE ?? IN ACCESS EXCLUSIVE MODE', [TABELA]);
+  if (await knex(TABELA).first('id')) {
+    throw new Error(
+      'SCRUM-310: rollback bloqueado para preservar o histórico das conferências da CNH. ' +
+        'Desligue CONFERENCIA_CNH_ATIVA e reverta o código; a tabela e a trilha ficam preservadas.',
+    );
+  }
   await knex.raw(`
-    DROP TABLE IF EXISTS conferencias_cnh;
+    DROP TABLE conferencias_cnh;
     DROP FUNCTION IF EXISTS conferencias_cnh_imutavel();
+    ALTER TABLE motoristas DROP CONSTRAINT IF EXISTS chk_motoristas_cnh_revisada_em;
+    ALTER TABLE motoristas DROP COLUMN IF EXISTS cnh_revisada_em;
     ALTER TABLE motoristas DROP CONSTRAINT IF EXISTS chk_motoristas_revisao_cnh;
     ALTER TABLE motoristas DROP COLUMN IF EXISTS revisao_cnh;
   `);

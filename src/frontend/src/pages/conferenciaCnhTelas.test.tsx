@@ -66,6 +66,22 @@ describe('MotoristasPage: conferência da CNH (SCRUM-310)', () => {
     expect(screen.getByRole('button', { name: 'Conferências da CNH de Beto SVO' })).toBeTruthy();
   });
 
+  it('linha fora da operação não mostra resumo nem ação, mesmo que algum chegue', async () => {
+    await renderizar('GESTOR_FROTA');
+    const linhaSvo = screen.getByText('Beto SVO').closest('tr')!;
+    expect(linhaSvo.textContent).not.toContain('Inconclusiva');
+    expect(linhaSvo.textContent).toContain('—');
+  });
+
+  it('resumo ausente na própria operação aparece como indisponível, não como "não verificada", e sem ação', async () => {
+    vi.mocked(motoristasApi.listar).mockResolvedValue([{ ...lista[0]!, conferencia_cnh: undefined }, lista[1]!]);
+    await renderizar('GESTOR_FROTA');
+    const linhaFrota = screen.getByText('Ana Frota').closest('tr')!;
+    expect(linhaFrota.textContent).toContain('Conferência indisponível');
+    expect(linhaFrota.textContent).not.toContain('Não verificada');
+    expect(screen.queryByRole('button', { name: 'Conferências da CNH de Ana Frota' })).toBeNull();
+  });
+
   it('sem a flag, nem coluna nem ação aparecem', async () => {
     await renderizar('ADMINISTRADOR', false);
     expect(screen.queryByRole('columnheader', { name: 'Conferência' })).toBeNull();

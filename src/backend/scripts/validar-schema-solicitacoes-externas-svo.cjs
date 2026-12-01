@@ -134,6 +134,11 @@ async function snapshot(db, migrado) {
           assert.equal(linha.revisao_cnh, 1);
           delete linha.revisao_cnh;
         }
+        // Sem data inventada para o passado: a revisão 1 dos registros legados fica sem início conhecido.
+        if ('cnh_revisada_em' in linha) {
+          assert.equal(linha.cnh_revisada_em, null);
+          delete linha.cnh_revisada_em;
+        }
       }
     }
   }
@@ -323,6 +328,17 @@ async function validarSchemaSolicitacoesExternasSvo() {
         assert.equal((await app(historico).where({ solicitacao_id: id }).count('* as n').first()).n, '1');
         assert.ok(await db('knex_migrations').where({ name: ALTERACOES_268 }).first());
         console.log('SCRUM-268: rollback com histórico protegido bloqueado; registro e migration preservados.');
+
+        // SCRUM-310: o rollback limpo acima (sem conferências) reverteu e reaplicou a migration.
+        // Com uma conferência gravada pela role da aplicação, o down recusa e preserva tabela, coluna e trilha.
+        const motoristaId = antes.motoristas[0].id;
+        await app('conferencias_cnh').insert({ motorista_id: motoristaId, revisao_cnh: 1, modo: 'MANUAL', fonte: 'DOCUMENTO_FISICO_APRESENTADO',
+          resultado: 'CONFERE', data_conferencia: '2026-11-30', autor_id: reg, chave_idempotencia: '0b9f5a3e-6c1d-4e2f-8a7b-9c0d1e2f3a4b' });
+        await assert.rejects(() => db.migrate.down({ name: CONFERENCIAS_310 }), /SCRUM-310: rollback bloqueado/);
+        assert.equal((await db('conferencias_cnh').where({ motorista_id: motoristaId }).count('* as n').first()).n, '1');
+        assert.ok(await db('knex_migrations').where({ name: CONFERENCIAS_310 }).first());
+        assert.ok(await db.schema.hasColumn('motoristas', 'revisao_cnh'));
+        console.log('SCRUM-310: rollback com conferências bloqueado; histórico, coluna e migration preservados.');
       } finally {
         await app.destroy();
       }

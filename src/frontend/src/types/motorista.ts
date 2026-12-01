@@ -44,7 +44,10 @@ export interface MotoristaBase {
 export interface Motorista extends MotoristaBase {
   impedimento_cnh_no_periodo?: string | null;
   cnh_final: string;
-  /** Última conferência (SCRUM-310); ausente com a conferência desativada no servidor. */
+  /**
+   * Conferência que prevalece (SCRUM-310). Ausente com a conferência desativada, fora do escopo do usuário
+   * ou com o resumo indisponível no servidor.
+   */
   conferencia_cnh?: ResumoConferenciaCnh;
 }
 

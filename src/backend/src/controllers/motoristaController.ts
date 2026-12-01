@@ -19,7 +19,7 @@ function idDaRota(req: Request): number {
 export const motoristaController = {
   async listar(req: Request, res: Response): Promise<void> {
     const filtros = listarMotoristasSchema.parse(req.query);
-    res.json(await motoristaService.listar(filtros));
+    res.json(await motoristaService.listar(filtros, usuarioAutenticado(req)));
   },
 
   async me(req: Request, res: Response): Promise<void> {

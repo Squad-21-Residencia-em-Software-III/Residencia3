@@ -11,7 +11,10 @@ export type EstadoConferenciaCnh =
   | 'FONTE_INDISPONIVEL'
   | 'NAO_APLICAVEL_APOS_ALTERACAO';
 
-/** Resumo da última conferência na lista de motoristas (só com a conferência ativada no servidor). */
+/**
+ * Resumo da conferência que prevalece, na lista de motoristas. Só vem com a conferência ativada no servidor
+ * e só nas linhas que o usuário pode consultar; ausente significa sem acesso ou indisponível, nunca "não verificada".
+ */
 export interface ResumoConferenciaCnh {
   estado: EstadoConferenciaCnh;
   data_conferencia: string | null;
@@ -36,6 +39,8 @@ export interface ConferenciaCnh {
   justificativa: string | null;
   /** false quando a CNH foi editada depois desta conferência. */
   aplicavel: boolean;
+  /** true na conferência que define a situação atual (observação mais recente sobre a revisão atual). */
+  prevalente: boolean;
 }
 
 export interface HistoricoConferenciasCnh {
@@ -45,9 +50,15 @@ export interface HistoricoConferenciasCnh {
     tipo_motorista: TipoMotorista;
     situacao_cnh: IndicacaoCnh;
     versao_cnh: string;
+    revisao_cnh: number;
+    /** Dia civil em que a revisão atual da CNH começou; null na revisão 1. */
+    cnh_revisada_em: string | null;
   };
   estado: EstadoConferenciaCnh;
+  /** Mais recente primeiro, até `limite_historico` registros. */
   historico: ConferenciaCnh[];
+  total_registros: number;
+  limite_historico: number;
 }
 
 export interface RegistrarConferenciaInput {

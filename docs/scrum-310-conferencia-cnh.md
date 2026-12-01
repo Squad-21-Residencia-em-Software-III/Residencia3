@@ -41,20 +41,24 @@ O responsável é quem tem competência sobre o motorista:
 
 1. Abra **Equipe › Motoristas** e escolha **Conferências** na linha do motorista. O diálogo mostra:
    - a situação cadastral (SCRUM-309);
-   - o estado da última conferência;
-   - o histórico.
+   - o estado da conferência que prevalece (ver [Estados](#estados));
+   - o histórico;
+   - os **dados do cadastro a comparar** (número, categoria, validade e revisão), lidos do detalhe protegido da SCRUM-308 (`GET /motoristas/:id`), com a mesma versão (`versao_cnh`) que vai no registro. Se as duas leituras vierem de revisões diferentes, o diálogo pede nova carga em vez de misturá-las.
 2. Consulte a fonte por um canal autorizado.
    - **Portal SENATRAN:** só pela conta e pelo canal definidos pela FSPH. Pode ser uma conta institucional ou uma confirmação apresentada pelo titular. **Nunca** peça ao motorista senha, código de segurança ou código de verificação, e não os digite no sistema.
    - **CNH Digital ou documento físico:** confira na presença do titular, sem fotografar nem copiar.
-3. Compare o número, a categoria e a validade com o cadastro mostrado no sistema.
+3. Compare o número, a categoria e a validade com o cadastro mostrado no diálogo.
+   - O número integral só aparece para quem já pode lê-lo no detalhe da 308, pela mesma competência; não há nova rota com o número, cópia, hash nem registro dele em log.
+   - Sem o detalhe da 308 disponível (`MOTORISTAS_ESCRITA_ATIVA=false`, 404 ou falha), **não há confirmação positiva às cegas**: a opção "Confere" fica indisponível no diálogo e o servidor recusa `CONFERE` com `422 CONFERENCIA_SEM_DADOS_CADASTRAIS`. Resultados não positivos continuam possíveis. As flags continuam independentes; só o resultado positivo depende da leitura cadastral.
 4. Registre o resultado:
-   - **Confere com o cadastro:** número, categoria e validade coincidem e a fonte não indica impedimento.
+   - **Confere com o cadastro:** número, categoria e validade coincidem e a fonte não indica impedimento. O diálogo exige marcar "Comparei número, categoria e validade mostrados acima".
    - **Divergente do cadastro:** algum dado difere, ou a fonte indica impedimento. Descreva o tipo da divergência, por exemplo "categoria impressa diferente", sem copiar números.
    - **Inconclusiva:** não foi possível concluir, por exemplo por foto ilegível ou dados não exibidos.
    - **Fonte indisponível:** a fonte não respondeu ou estava fora do ar.
-5. Informe a data em que a fonte foi consultada. Ela pode ser anterior à data do registro.
-6. A justificativa é obrigatória quando o resultado não é "Confere". Ela é curta (até 280 caracteres) e **sem** CPF, número da CNH, códigos ou senhas: o sistema recusa textos com 6 ou mais dígitos seguidos.
+5. Informe a data em que a fonte foi consultada (data observada). Ela pode ser anterior à data do registro (registro posterior legítimo), mas **não anterior ao início da revisão atual da CNH** (`cnh_revisada_em`): uma observação feita antes da última alteração é de outra revisão e o servidor responde `422 CONFERENCIA_ANTERIOR_A_REVISAO`. Faça uma nova conferência sobre os dados atuais. Na revisão 1 o início não é conhecido para cadastros anteriores à SCRUM-310 e não é inventado; por isso não há esse limite.
+6. A justificativa é obrigatória quando o resultado não é "Confere". Ela é curta (até 280 caracteres) e **sem** CPF, número da CNH, códigos ou senhas. O sistema recusa textos com 6 ou mais dígitos seguidos, mas essa regra é só uma **mitigação**: não garante a ausência de dados pessoais ou senhas escritos por extenso. Prefira descrever o tipo da divergência ("categoria impressa diferente").
 7. Se a CNH for corrigida depois, a conferência anterior passa a aparecer como "não aplicável" e a situação volta a pedir nova conferência.
+8. Se a CNH mudar enquanto o diálogo está aberto, o registro recebe `409 CNH_DESATUALIZADA`. O diálogo **descarta a declaração inteira** (fonte, data, resultado, confirmação de comparação e justificativa), recarrega os dados e exige nova comparação e nova escolha. O resultado antigo nunca é reenviado com a versão nova.
 
 **Nunca registrar:**
 - credenciais pessoais;
@@ -63,20 +67,27 @@ O responsável é quem tem competência sobre o motorista:
 - cópia integral do documento;
 - resposta bruta do portal ou de API.
 
-Nada disso é armazenado, registrado em log ou enviado por Push.
+O sistema não tem campo para nada disso e não envia a justificativa para log, auditoria ou Push. A recusa de sequências de dígitos na justificativa reduz o risco, mas não garante que texto livre não contenha dados pessoais: a responsabilidade de não escrevê-los continua com quem registra.
 
 ## Estados
 
-O estado é calculado pela última conferência e pela revisão atual da CNH (`estadoConferencia`):
+O estado é calculado pela **conferência que prevalece** e pela revisão atual da CNH (`estadoConferencia`). A ordem de registro não decide sozinha. A regra (`conferenciaCnhModel.ultimasPorMotoristas`) é:
+
+1. só conferências da **revisão atual** valem para os dados atuais;
+2. entre elas, prevalece a **observação mais recente** (`data_conferencia`). Assim, uma observação antiga registrada depois não oculta uma divergência observada mais tarde;
+3. no **mesmo dia observado**, prevalece o registro mais recente (correção do próprio dia);
+4. sem conferência da revisão atual, mas com conferências de revisões anteriores, o estado é `NAO_APLICAVEL_APOS_ALTERACAO`.
+
+O histórico continua ordenado pelo registro (mais recente primeiro) e é preservado por inteiro. Cada item traz `prevalente: true|false`, e o diálogo marca o que "define a situação atual". O registro mais recente e a informação atual de conferência são, portanto, coisas distintas.
 
 | Estado | Quando | Positivo? |
 |---|---|---|
 | `NAO_VERIFICADA` | nenhuma conferência | não |
-| `CONFERIDA_MANUALMENTE` | última conferência com `CONFERE`, na revisão atual | **sim, como resultado declarado**; não é condição oficial |
-| `DIVERGENTE` | última com `DIVERGENTE` | não |
-| `INCONCLUSIVA` | última com `INCONCLUSIVA` | não |
-| `FONTE_INDISPONIVEL` | última com `FONTE_INDISPONIVEL` | não |
-| `NAO_APLICAVEL_APOS_ALTERACAO` | a CNH foi editada depois da última conferência | não |
+| `CONFERIDA_MANUALMENTE` | a que prevalece tem `CONFERE` | **sim, como resultado declarado**; não é condição oficial |
+| `DIVERGENTE` | a que prevalece tem `DIVERGENTE` | não |
+| `INCONCLUSIVA` | a que prevalece tem `INCONCLUSIVA` | não |
+| `FONTE_INDISPONIVEL` | a que prevalece tem `FONTE_INDISPONIVEL` | não |
+| `NAO_APLICAVEL_APOS_ALTERACAO` | a CNH foi editada depois de todas as conferências | não |
 
 A conferência **não bloqueia** escala, agendamento nem liberação. Bloquear por conferência divergente ou ausente seria uma política nova e fica pendente de aprovação (SCRUM-298).
 
@@ -90,6 +101,11 @@ A migration é `20261130120000_scrum_310_conferencias_cnh.js`.
   - É `integer NOT NULL DEFAULT 1`.
   - Sobe a cada edição que muda número, categoria ou validade (`motoristaModel.atualizarCnh`).
   - Por ela a conferência sabe a qual versão se refere sem guardar o número nem um hash dele, que seria fácil de reverter.
+  - Entra na versão opaca `versao_cnh` (HMAC, `motoristas.cnh.v2`), que mantém o formato de 43 caracteres base64url. Como o contador só cresce, voltar aos mesmos valores (A→B→A) gera outra versão, e a versão lida em A recebe `409`. O `PATCH` da 308 e o `POST` de conferências usam a mesma função; o frontend só repassa o valor recebido.
+- **`motoristas.cnh_revisada_em`**
+  - É `timestamptz`, nula nos registros existentes: **não há data inventada** para alterações passadas.
+  - É gravada com `now()` a cada edição que sobe `revisao_cnh`. O `CHECK chk_motoristas_cnh_revisada_em` exige que toda revisão acima de 1 tenha a data.
+  - A API a expõe como dia civil de Brasília (`AAAA-MM-DD`) e a usa para recusar observações anteriores à revisão atual.
 - **`conferencias_cnh`**, só de acréscimo:
 
   | Coluna | Conteúdo |
@@ -119,17 +135,34 @@ As duas rotas passam por `autenticar`, `autorizar(ADM, GF, GS)`, `exigirAssociac
 
 ```ts
 {
-  motorista: { id, nome, tipo_motorista, situacao_cnh, versao_cnh },
-  estado: EstadoConferenciaCnh,
+  motorista: { id, nome, tipo_motorista, situacao_cnh, versao_cnh, revisao_cnh, cnh_revisada_em: 'AAAA-MM-DD' | null },
+  estado: EstadoConferenciaCnh,       // da conferência que prevalece
   historico: Array<{
     id, motorista_id, revisao_cnh, modo: 'MANUAL', fonte, resultado,
     data_conferencia: 'AAAA-MM-DD', registrado_em: 'AAAA-MM-DDTHH:MM:SSZ',
-    autor_id, autor_nome, justificativa: string | null, aplicavel: boolean
-  }>  // mais recente primeiro, até 100
+    autor_id, autor_nome, justificativa: string | null, aplicavel: boolean, prevalente: boolean
+  }>,                                 // ordem de registro, mais recente primeiro, até limite_historico
+  total_registros: number,            // total gravado; o diálogo avisa quando há recorte
+  limite_historico: 100
 }
 ```
 
-A resposta não traz o número da CNH nem a chave de idempotência.
+A resposta não traz o número da CNH nem a chave de idempotência. O número para comparação vem só do detalhe da 308.
+
+O limite de 100 registros é só de exibição: nada é descartado, e o estado é calculado sobre todo o histórico. Paginação fica para quando houver volume que a justifique.
+
+### Resumo na lista geral (`GET /motoristas`)
+
+A lista é operacional (disponibilidade e agendamento) e continua a mesma para quem já a recebia. O campo adicional `conferencia_cnh` é autorizado **linha a linha no servidor**, com a mesma política do histórico:
+- autor ativo com perfil gerenciador (`conferirAutor`);
+- Gestor SVO associado à unidade SVO;
+- tipo do motorista entre os gerenciáveis do perfil (GF: `FROTA`; GS: `SVO`; ADM: ambos);
+- vínculo cadastral compatível (`motoristaModel.idsNoEscopo`, mesmo critério do detalhe).
+
+As conferências são consultadas só para os ids autorizados. Fora do escopo o campo é **omitido**, inclusive quando o cliente pede outro tipo em `tipo_motorista`, e nunca vira `NAO_VERIFICADA`. Se o resumo falhar no servidor, a lista sai sem o campo (com log `RESUMO_CONFERENCIA_CNH_FALHOU`) em vez de falhar inteira. A tela distingue:
+- linha fora da operação do usuário: "—", sem ação;
+- linha da operação sem `conferencia_cnh`: "Conferência indisponível", sem ação;
+- `NAO_VERIFICADA`: nenhuma conferência registrada, com ação.
 
 ### `POST /motoristas/:id/conferencias`
 
@@ -147,16 +180,18 @@ A resposta não traz o número da CNH nem a chave de idempotência.
 | `400` | validação (`detalhes[]`), `IDEMPOTENCIA_INVALIDA` ou `VERSAO_CNH_INVALIDA` |
 | `403` | perfil sem competência, autor inativo, ou Gestor SVO sem associação |
 | `404` | motorista inexistente **ou fora da operação do autor** (mesma resposta, sem dados), ou flag desligada |
-| `409 CNH_DESATUALIZADA` | a CNH mudou depois do GET; recarregue e confira de novo |
+| `409 CNH_DESATUALIZADA` | a CNH mudou depois do GET (inclusive A→B→A); recarregue e confira de novo |
+| `422 CONFERENCIA_SEM_DADOS_CADASTRAIS` | `CONFERE` sem a leitura cadastral da 308 disponível |
+| `422 CONFERENCIA_ANTERIOR_A_REVISAO` | `data_conferencia` anterior ao início da revisão atual da CNH |
 | `409 IDEMPOTENCIA_CONFLITO` | a chave já foi usada com outro conteúdo |
 
 ### Idempotência e falhas
 
 - O motorista fica travado (`FOR UPDATE`) durante a gravação, o que serializa conferências e edições da CNH.
 - Inserção e auditoria estão na mesma transação. Se qualquer passo falhar, nada fica gravado.
-- A busca pela chave vem antes da checagem de versão, para que um retry depois de uma edição devolva o registro original.
+- A busca pela chave vem antes das checagens de versão, de leitura cadastral e de data, para que um retry genuíno (mesma chave e mesmo conteúdo) depois de uma edição devolva o registro original, com sua revisão e `aplicavel=false`, sem nova auditoria.
 - Na corrida entre envios simultâneos com a mesma chave, o índice único decide e quem perde relê o registro vencedor.
-- O frontend gera a chave ao abrir o formulário e **reaproveita a chave** depois de falha de rede ou erro 5xx. Ela é renovada depois de um sucesso, de `CNH_DESATUALIZADA` e de `IDEMPOTENCIA_CONFLITO`.
+- O frontend gera a chave ao abrir o formulário e **reaproveita a chave** depois de falha de rede ou erro 5xx. Ela é renovada depois de um sucesso, de `CNH_DESATUALIZADA` e de `IDEMPOTENCIA_CONFLITO`. Em `CNH_DESATUALIZADA` a declaração também é descartada (passo 8 do procedimento).
 
 ## Retenção
 
@@ -173,10 +208,19 @@ Até a definição:
    - As rotas passam a responder 404.
    - A lista deixa de consultar e expor conferências.
    - O histórico fica preservado.
-2. **Código:** reverter o commit não exige mudança no banco.
-   - A coluna `revisao_cnh` tem default e não afeta as consultas antigas.
-   - A tabela fica sem uso.
-3. **Migration:** o `down` **apaga o histórico** (tabela, trigger e coluna). Use só em QA ou com o aceite explícito de quem responde pela retenção.
+2. **Código:** reverter o commit (ou um roll-forward compatível) não exige mudança no banco.
+   - As colunas `revisao_cnh` (com default) e `cnh_revisada_em` (nula) não afetam as consultas antigas.
+   - A tabela fica sem uso, preservada com a trilha de auditoria.
+3. **Migration:** o `down` é só **rollback técnico de banco sem conferências** (QA, ambiente descartável, banco sintético).
+   - Ele trava `conferencias_cnh` com `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` na mesma transação do DDL e, se houver **qualquer** registro, falha com `SCRUM-310: rollback bloqueado para preservar o histórico das conferências da CNH` sem alterar nada.
+   - Não há caminho de rollback destrutivo: com histórico, use os passos 1 e 2. **Não** execute `down` no Neon nem em produção.
+   - A validação de migrations da CI (`scripts/validar-schema-solicitacoes-externas-svo.cjs`) prova o rollback limpo e a recusa com uma conferência gravada pela role da aplicação.
+
+### Instruções ao DBA
+
+- Aplicar com `npm run migrate` e reprovisionar a role da aplicação (`npm run db:provisionar-app-user`), que revoga `UPDATE`, `DELETE` e `TRUNCATE` de `conferencias_cnh` e falha se o privilégio voltar. Os privilégios de `motoristas` são por tabela; a nova coluna não exige grant próprio.
+- A migration não altera linhas: `revisao_cnh` nasce 1 e `cnh_revisada_em` nasce nula.
+- A coordenação da execução segue o procedimento existente com o responsável pelas migrations (Gabriel Arruda).
 
 ## Pendências institucionais
 

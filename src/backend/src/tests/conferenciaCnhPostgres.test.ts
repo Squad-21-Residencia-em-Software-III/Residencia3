@@ -6,6 +6,7 @@ import { app } from '../app';
 import { configConferenciaCnh } from '../config/conferenciaCnh';
 import { db } from '../config/database';
 import { env } from '../config/env';
+import { hojeCivil } from '../constants/cnh';
 import { configMotoristas } from '../config/motoristas';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel';
@@ -27,7 +28,7 @@ async function conta(perfil: Perfil): Promise<Conta> {
 }
 
 const cnhSintetica = () => `0${String(randomInt(1_000_000_000, 9_999_999_999))}`;
-const ontem = () => new Date(Date.now() - 36 * 3600 * 1000).toISOString().slice(0, 10);
+const ontem = () => hojeCivil(new Date(Date.now() - 24 * 3600 * 1000));
 
 describe.skipIf(!habilitado)('SCRUM-310 conferências da CNH em PostgreSQL descartável', { timeout: 60000 }, () => {
   usarBancoComExclusividade();
@@ -136,8 +137,14 @@ describe.skipIf(!habilitado)('SCRUM-310 conferências da CNH em PostgreSQL desca
     expect(velha.status).toBe(409);
     expect(velha.body.codigo).toBe('CNH_DESATUALIZADA');
 
+    // Observação de ontem é anterior à revisão criada hoje: não vale para os dados atuais
     v = depois.body.motorista.versao_cnh;
-    expect((await registrar(admin, id, confere(), v)).status).toBe(201);
+    expect(depois.body.motorista).toMatchObject({ revisao_cnh: 2, cnh_revisada_em: hojeCivil() });
+    const anterior = await registrar(admin, id, confere(), v);
+    expect(anterior.status).toBe(422);
+    expect(anterior.body.codigo).toBe('CONFERENCIA_ANTERIOR_A_REVISAO');
+
+    expect((await registrar(admin, id, { ...confere(), data_conferencia: hojeCivil() }, v)).status).toBe(201);
     expect((await historico(admin, id)).body.estado).toBe('CONFERIDA_MANUALMENTE');
 
     const lista = await request(app).get('/api/motoristas').set('Authorization', admin.token);
@@ -179,6 +186,89 @@ describe.skipIf(!habilitado)('SCRUM-310 conferências da CNH em PostgreSQL desca
 
     expect(respostas.map((r) => r.status).sort()).toEqual([200, 200, 201]);
     expect(new Set(respostas.map((r) => r.body.id)).size).toBe(1);
+    expect(await db('conferencias_cnh').where({ motorista_id: id })).toHaveLength(1);
+  });
+
+  it('lista geral: resumo só no escopo do autor, inclusive pedindo outro tipo; GS sem unidade recebe 403', async () => {
+    const frota = await motorista('MOTORISTA_FROTA');
+    const svo = await motorista('MOTORISTA_SVO');
+    const divergente = { fonte: 'PORTAL_SENATRAN', resultado: 'DIVERGENTE', data_conferencia: hojeCivil(), justificativa: 'Categoria impressa diferente' };
+    expect((await registrar(admin, svo, divergente, await versao(admin, svo))).status).toBe(201);
+
+    const lista = (autor: Conta, query = '') => request(app).get(`/api/motoristas${query}`).set('Authorization', autor.token);
+    const item = (res: request.Response, id: number) => res.body.find((m: { id: number }) => m.id === id);
+
+    const gf = await lista(gestorFrota);
+    expect(gf.status).toBe(200);
+    expect(item(gf, svo)).toMatchObject({ id: svo, situacao_cnh: expect.any(Object) });
+    expect(item(gf, svo)).not.toHaveProperty('conferencia_cnh');
+    expect(item(gf, frota).conferencia_cnh).toMatchObject({ estado: 'NAO_VERIFICADA' });
+    const gfAdverso = await lista(gestorFrota, '?tipo_motorista=SVO');
+    expect(gfAdverso.status).toBe(200);
+    expect(item(gfAdverso, svo)).not.toHaveProperty('conferencia_cnh');
+
+    const gs = await lista(gestorSvo);
+    expect(item(gs, svo).conferencia_cnh).toMatchObject({ estado: 'DIVERGENTE', fonte: 'PORTAL_SENATRAN' });
+    expect(item(gs, frota)).not.toHaveProperty('conferencia_cnh');
+    expect(item(await lista(gestorSvo, '?tipo_motorista=FROTA'), frota)).not.toHaveProperty('conferencia_cnh');
+
+    const adm = await lista(admin);
+    expect(item(adm, svo).conferencia_cnh).toMatchObject({ estado: 'DIVERGENTE' });
+    expect(item(adm, frota).conferencia_cnh).toMatchObject({ estado: 'NAO_VERIFICADA' });
+
+    expect((await lista(gestorSvoSemUnidade)).status).toBe(403);
+  });
+
+  it('A→B→A: a versão lida em A não registra conferência depois de voltar aos mesmos dados', async () => {
+    const id = await motorista();
+    const detalhe = () => request(app).get(`/api/motoristas/${id}`).set('Authorization', admin.token);
+    const editar = (v: string, corpo: object) =>
+      request(app).patch(`/api/motoristas/${id}`).set('Authorization', admin.token).set('X-Versao-CNH', v).send(corpo);
+
+    const vA = (await detalhe()).body.versao_cnh;
+    expect((await editar(vA, { validade_cnh: '2031-06-30' })).status).toBe(200);
+    expect((await editar((await detalhe()).body.versao_cnh, { validade_cnh: '2030-12-31' })).status).toBe(200);
+    const voltaA = (await detalhe()).body;
+    expect(voltaA).toMatchObject({ validade_cnh: '2030-12-31', revisao_cnh: 3 });
+    expect(voltaA.versao_cnh).not.toBe(vA);
+
+    const r = await registrar(admin, id, { ...confere(), data_conferencia: hojeCivil() }, vA);
+    expect(r.status).toBe(409);
+    expect(r.body.codigo).toBe('CNH_DESATUALIZADA');
+    expect(await db('conferencias_cnh').where({ motorista_id: id })).toHaveLength(0);
+  });
+
+  it('observação antiga registrada depois não oculta a divergência observada mais tarde', async () => {
+    const id = await motorista();
+    const v = await versao(admin, id);
+    const divergente = { fonte: 'PORTAL_SENATRAN', resultado: 'DIVERGENTE', data_conferencia: hojeCivil(), justificativa: 'Validade impressa diferente' };
+    expect((await registrar(admin, id, divergente, v)).status).toBe(201);
+    // Registro posterior legítimo de uma observação de ontem (revisão 1, sem alteração desde então)
+    expect((await registrar(gestorFrota, id, confere(), v)).status).toBe(201);
+
+    const r = await historico(admin, id);
+    expect(r.body.estado).toBe('DIVERGENTE');
+    expect(r.body.historico.map((c: { resultado: string; prevalente: boolean }) => [c.resultado, c.prevalente]))
+      .toEqual([['CONFERE', false], ['DIVERGENTE', true]]);
+    expect(r.body).toMatchObject({ total_registros: 2, limite_historico: 100 });
+    const lista = await request(app).get('/api/motoristas').set('Authorization', admin.token);
+    expect(lista.body.find((m: { id: number }) => m.id === id).conferencia_cnh).toMatchObject({ estado: 'DIVERGENTE' });
+
+    // No mesmo dia observado, o registro mais recente prevalece (correção do próprio dia)
+    expect((await registrar(admin, id, { ...confere(), data_conferencia: hojeCivil() }, v)).status).toBe(201);
+    expect((await historico(admin, id)).body.estado).toBe('CONFERIDA_MANUALMENTE');
+  });
+
+  it('sem a leitura cadastral da 308 não aceita CONFERE, mas aceita resultado não positivo', async () => {
+    const id = await motorista();
+    const v = await versao(admin, id);
+    configMotoristas.escritaAtiva = false;
+
+    const positivo = await registrar(admin, id, confere(), v);
+    expect(positivo.status).toBe(422);
+    expect(positivo.body.codigo).toBe('CONFERENCIA_SEM_DADOS_CADASTRAIS');
+    const inconclusiva = { fonte: 'PORTAL_SENATRAN', resultado: 'INCONCLUSIVA', data_conferencia: ontem(), justificativa: 'Dados não exibidos' };
+    expect((await registrar(admin, id, inconclusiva, v)).status).toBe(201);
     expect(await db('conferencias_cnh').where({ motorista_id: id })).toHaveLength(1);
   });
 

@@ -336,7 +336,12 @@ function ListagemMotoristas() {
                     </td>
                     {conferenciaAtiva && (
                       <td>
-                        <IndicadorConferenciaCnh resumo={m.conferencia_cnh} />
+                        {/* SCRUM-310: o servidor só envia o resumo das linhas que o usuário pode consultar */}
+                        {podeGerenciarMotorista(m.tipo_motorista) ? (
+                          <IndicadorConferenciaCnh resumo={m.conferencia_cnh} />
+                        ) : (
+                          <span className="text-text-muted" title="Fora da sua operação">—</span>
+                        )}
                       </td>
                     )}
                     <td>
@@ -358,7 +363,7 @@ function ListagemMotoristas() {
                               Editar
                             </Button>
                           )}
-                          {conferenciaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && (
+                          {conferenciaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && m.conferencia_cnh && (
                             <Button
                               variant="ghost"
                               size="sm"
@@ -393,6 +398,7 @@ function ListagemMotoristas() {
         <ModalConferenciasCnh
           motoristaId={conferindo}
           podeRegistrar
+          leituraCadastral={RECURSOS_BACKEND.escritaMotoristas}
           onClose={() => setConferindo(null)}
           onRegistrada={() => void carregar()}
         />

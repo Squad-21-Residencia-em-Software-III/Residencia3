@@ -1,5 +1,7 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { configMotoristas } from '../config/motoristas';
+import { LIMITE_HISTORICO_CONFERENCIAS } from '../constants/conferenciaCnh';
 import { normalizarCnh, validarEstruturaCnh } from '../constants/cnh';
 import { estadoConferencia, type EstadoConferenciaCnh } from '../constants/conferenciaCnh';
 import { indicarCnh, type IndicacaoCnh } from '../constants/situacaoCnh';
@@ -13,6 +15,8 @@ import { conferirAutor, exigirVersaoCnh, versaoCnh, type AutorMotorista } from '
 export interface ConferenciaCnhItem extends ConferenciaCnhGravada {
   /** false quando a CNH foi editada depois desta conferência. */
   aplicavel: boolean;
+  /** true na conferência que define o estado atual (regra em conferenciaCnhModel.ultimasPorMotoristas). */
+  prevalente: boolean;
 }
 
 export interface HistoricoConferenciasCnh {
@@ -22,9 +26,15 @@ export interface HistoricoConferenciasCnh {
     tipo_motorista: TipoMotorista;
     situacao_cnh: IndicacaoCnh;
     versao_cnh: string;
+    revisao_cnh: number;
+    /** Dia civil em que a revisão atual começou; null na revisão 1. Observações anteriores são recusadas. */
+    cnh_revisada_em: string | null;
   };
   estado: EstadoConferenciaCnh;
+  /** Até LIMITE_HISTORICO_CONFERENCIAS registros, mais recente primeiro; total_registros informa o recorte. */
   historico: ConferenciaCnhItem[];
+  total_registros: number;
+  limite_historico: number;
 }
 
 export interface ResultadoRegistroConferencia {
@@ -38,8 +48,34 @@ const motoristaNaoEncontrado = () => new AppError('Motorista não encontrado', 4
 const conflitoIdempotencia = () =>
   new AppError('Esta chave de envio já foi usada para outra conferência. Recarregue e envie novamente.', 409, 'IDEMPOTENCIA_CONFLITO');
 
-function item(c: ConferenciaCnhGravada, revisaoAtual: number): ConferenciaCnhItem {
-  return { ...c, aplicavel: c.revisao_cnh === revisaoAtual };
+function item(c: ConferenciaCnhGravada, revisaoAtual: number, prevalenteId?: number): ConferenciaCnhItem {
+  return { ...c, aplicavel: c.revisao_cnh === revisaoAtual, prevalente: c.id === prevalenteId };
+}
+
+/**
+ * CONFERE afirma que número, categoria e validade foram comparados com o cadastro. Essa comparação só é
+ * possível pela leitura protegida da 308 (GET /motoristas/:id); sem ela, não há confirmação positiva às cegas.
+ */
+function exigirLeituraCadastral(dados: RegistrarConferenciaInput): void {
+  if (dados.resultado === 'CONFERE' && !configMotoristas.escritaAtiva) {
+    throw new AppError(
+      'Os dados cadastrais da CNH não estão disponíveis para comparação. Registre um resultado não positivo ou aguarde a liberação da consulta do cadastro.',
+      422,
+      'CONFERENCIA_SEM_DADOS_CADASTRAIS',
+    );
+  }
+}
+
+/** A conferência fica ligada à revisão atual; uma observação anterior ao início dela é de outra revisão. */
+function exigirObservacaoDaRevisaoAtual(motorista: MotoristaComNome, dados: RegistrarConferenciaInput): void {
+  if (motorista.cnh_revisada_em && dados.data_conferencia < motorista.cnh_revisada_em) {
+    const [ano, mes, dia] = motorista.cnh_revisada_em.split('-');
+    throw new AppError(
+      `A CNH foi alterada no cadastro em ${dia}/${mes}/${ano}. Uma observação anterior não vale para os dados atuais: faça uma nova conferência.`,
+      422,
+      'CONFERENCIA_ANTERIOR_A_REVISAO',
+    );
+  }
 }
 
 function mesmoEnvio(existente: ConferenciaPorChave, motoristaId: number, autorId: number, dados: RegistrarConferenciaInput): boolean {
@@ -87,6 +123,8 @@ export const conferenciaCnhService = {
     return db.transaction(async (trx) => {
       const motorista = await motoristaNoEscopo(motoristaId, autor, trx, false);
       const historico = (await conferenciaCnhModel.listarPorMotorista(motorista.id, trx)).map((c) => ({ ...c, id: Number(c.id) }));
+      const [prevalente] = await conferenciaCnhModel.ultimasPorMotoristas([motorista.id], trx);
+      const total = await conferenciaCnhModel.contarPorMotorista(motorista.id, trx);
       return {
         motorista: {
           id: motorista.id,
@@ -98,9 +136,13 @@ export const conferenciaCnhService = {
             validade_cnh: motorista.validade_cnh,
           }),
           versao_cnh: versaoCnh(motorista),
+          revisao_cnh: motorista.revisao_cnh,
+          cnh_revisada_em: motorista.cnh_revisada_em,
         },
-        estado: estadoConferencia(historico[0], motorista.revisao_cnh),
-        historico: historico.map((c) => item(c, motorista.revisao_cnh)),
+        estado: estadoConferencia(prevalente, motorista.revisao_cnh),
+        historico: historico.map((c) => item(c, motorista.revisao_cnh, prevalente && Number(prevalente.id))),
+        total_registros: total,
+        limite_historico: LIMITE_HISTORICO_CONFERENCIAS,
       };
     });
   },
@@ -126,6 +168,8 @@ export const conferenciaCnhService = {
         if (existente) return repeticao(existente, motorista, autor, dados);
 
         exigirVersaoCnh(motorista, versaoEsperada, 'registrar a conferência');
+        exigirLeituraCadastral(dados);
+        exigirObservacaoDaRevisaoAtual(motorista, dados);
 
         const id = await conferenciaCnhModel.inserir(
           {

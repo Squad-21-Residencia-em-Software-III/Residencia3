@@ -1,7 +1,7 @@
 import { estadoConferencia, type EstadoConferenciaCnh } from '../constants/conferenciaCnh';
 import type { UltimaConferencia } from '../models/conferenciaCnhModel';
 
-/** Resumo da última conferência mostrado na lista de motoristas (SCRUM-310). */
+/** Resumo da conferência que prevalece, mostrado na lista de motoristas (SCRUM-310). */
 export interface ResumoConferenciaCnh {
   estado: EstadoConferenciaCnh;
   data_conferencia: string | null;
@@ -14,10 +14,10 @@ export function resumoSemConferencia(): ResumoConferenciaCnh {
   return { estado: 'NAO_VERIFICADA', data_conferencia: null, fonte: null, resultado: null, modo: null };
 }
 
-export function resumirConferencia(ultima: UltimaConferencia | undefined, revisaoAtual: number): ResumoConferenciaCnh {
+export function resumirConferencia(ultima: UltimaConferencia | undefined): ResumoConferenciaCnh {
   if (!ultima) return resumoSemConferencia();
   return {
-    estado: estadoConferencia(ultima, revisaoAtual),
+    estado: estadoConferencia(ultima, ultima.revisao_atual),
     data_conferencia: ultima.data_conferencia,
     fonte: ultima.fonte,
     resultado: ultima.resultado,
