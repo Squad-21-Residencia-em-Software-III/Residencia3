@@ -26,46 +26,101 @@ const CANAL_AUTENTICACAO = 'fsph_auth';
 const CHAVE_LOGOUT = 'fsph.auth.logout-pendente';
 /**
  * Indicador não sensível de sessão previamente iniciada neste navegador (SCRUM-272).
- * Nunca armazena token, PII ou permissão: serve apenas para decidir se uma verificação
- * controlada via cookie HttpOnly é necessária em cold start / F5 em `/solicitar-svo`.
+ * Armazena apenas um identificador opaco de geração (nunca token, ID de usuário, e-mail,
+ * perfil ou dados pessoais): serve exclusivamente para decidir se uma verificação controlada
+ * via cookie HttpOnly é necessária em `/solicitar-svo` e proteger a propriedade entre abas.
  */
 export const CHAVE_SESSAO_CONHECIDA = 'fsph.auth.sessao-ativa';
-let logoutEmMemoria = false;
-let sessaoConhecidaEmMemoria = false;
 
-function logoutPendente(): boolean {
+const FORMATO_GERACAO = /^[\w-]{1,80}$/;
+
+let logoutEmMemoria: string | null = null;
+let geracaoSessaoEmMemoria: string | null = null;
+
+function gerarGeracaoOpaca(): string {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return `g_${crypto.randomUUID()}`;
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return `g_${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+    }
+  }
+  return `g_${Math.random().toString(36).slice(2)}_${Date.now().toString(36)}`;
+}
+
+function lerLogoutPendente(): string | null {
   try {
-    return localStorage.getItem(CHAVE_LOGOUT) === '1';
+    const valor = localStorage.getItem(CHAVE_LOGOUT);
+    logoutEmMemoria = valor && valor.trim() !== '' ? valor : null;
+    return logoutEmMemoria;
   } catch {
     return logoutEmMemoria;
   }
 }
 
-function marcarLogout(pendente: boolean): void {
-  logoutEmMemoria = pendente;
+function logoutPendente(): boolean {
+  return lerLogoutPendente() !== null;
+}
+
+function marcarLogout(marcador: string | null): void {
+  logoutEmMemoria = marcador;
   try {
-    if (pendente) localStorage.setItem(CHAVE_LOGOUT, '1');
+    if (marcador) localStorage.setItem(CHAVE_LOGOUT, marcador);
     else localStorage.removeItem(CHAVE_LOGOUT);
   } catch {
-    // A aba ainda mantém o logout em memória.
+    // A aba mantém o marcador de logout em memória quando o armazenamento não está disponível.
+  }
+}
+
+function lerGeracaoSessaoConhecida(): string | null {
+  try {
+    const bruto = localStorage.getItem(CHAVE_SESSAO_CONHECIDA);
+    if (!bruto) {
+      geracaoSessaoEmMemoria = null;
+      return null;
+    }
+    const limpo = bruto.trim();
+    const valido = FORMATO_GERACAO.test(limpo) ? limpo : null;
+    geracaoSessaoEmMemoria = valido;
+    return valido;
+  } catch {
+    return geracaoSessaoEmMemoria;
   }
 }
 
 function sessaoConhecida(): boolean {
+  return lerGeracaoSessaoConhecida() !== null;
+}
+
+function gravarGeracaoSessaoConhecida(geracao: string): void {
+  geracaoSessaoEmMemoria = geracao;
   try {
-    return localStorage.getItem(CHAVE_SESSAO_CONHECIDA) === '1';
+    localStorage.setItem(CHAVE_SESSAO_CONHECIDA, geracao);
   } catch {
-    return sessaoConhecidaEmMemoria;
+    // Fallback apenas na memória desta aba quando Web Storage está bloqueado.
   }
 }
 
-function marcarSessaoConhecida(ativa: boolean): void {
-  sessaoConhecidaEmMemoria = ativa;
+/**
+ * Invalidação condicional do indicador compartilhado: só remove `CHAVE_SESSAO_CONHECIDA`
+ * quando ela ainda pertence à geração alvo, impedindo que uma aba/operação antiga apague
+ * o indicador de uma sessão mais recente iniciada em outra aba.
+ */
+function invalidarIndicadorCompartilhado(geracaoAlvo: string | null): void {
+  if (!geracaoAlvo) return;
   try {
-    if (ativa) localStorage.setItem(CHAVE_SESSAO_CONHECIDA, '1');
-    else localStorage.removeItem(CHAVE_SESSAO_CONHECIDA);
+    const atual = localStorage.getItem(CHAVE_SESSAO_CONHECIDA)?.trim() ?? null;
+    if (atual === geracaoAlvo) {
+      localStorage.removeItem(CHAVE_SESSAO_CONHECIDA);
+      geracaoSessaoEmMemoria = null;
+    }
   } catch {
-    // A aba mantém o indicador em memória.
+    if (geracaoSessaoEmMemoria === geracaoAlvo) {
+      geracaoSessaoEmMemoria = null;
+    }
   }
 }
 
@@ -74,14 +129,26 @@ export interface FalhaVerificacaoSessao {
   mensagem: string;
 }
 
+type MensagemCanalAuth =
+  { tipo: 'LOGOUT'; geracao?: string } | { tipo: 'SESSAO_SUBSTITUIDA'; geracao: string };
+
 function comTravaDeCookie<T>(acao: () => Promise<T>): Promise<T> {
   return navigator.locks?.request('fsph-auth-cookie', acao) ?? acao();
 }
 
-async function concluirLogout() {
-  if (!logoutPendente()) return;
+async function concluirLogout(marcadorEsperado?: string) {
+  const atual = lerLogoutPendente();
+  if (!atual) return;
+  if (marcadorEsperado !== undefined && atual !== marcadorEsperado) return;
+  // Se uma nova sessão já foi estabelecida e gravou novo indicador, um logout offline antigo não deve derrubá-la.
+  if (lerGeracaoSessaoConhecida() !== null) {
+    if (lerLogoutPendente() === atual) marcarLogout(null);
+    return;
+  }
   await comLimite(null, authApi.logout);
-  marcarLogout(false);
+  if (lerLogoutPendente() === atual) {
+    marcarLogout(null);
+  }
 }
 
 interface AuthContextValue {
@@ -121,17 +188,24 @@ export function AuthProvider({
   const [falhaVerificacaoSessao, setFalhaVerificacaoSessao] =
     useState<FalhaVerificacaoSessao | null>(null);
   const [restauracaoPendente, setRestauracaoPendente] = useState(true);
+  const [ignorarSessaoNestaAba, setIgnorarSessaoNestaAba] = useState(false);
+
   const ehRotaAnonima = ehRotaPublicaAnonima(pathname);
   const deveVerificarSessaoConhecida =
-    ehRotaPublicaComSessaoConhecida(pathname) && sessaoConhecida() && !logoutPendente();
+    ehRotaPublicaComSessaoConhecida(pathname) &&
+    !ignorarSessaoNestaAba &&
+    sessaoConhecida() &&
+    !logoutPendente();
   const carregando =
     restauracaoPendente && !usuario && (!ehRotaAnonima || deveVerificarSessaoConhecida);
+
   const canalRef = useRef<BroadcastChannel | null>(null);
   const geracaoAuth = useRef(0);
+  const geracaoObservadaRef = useRef<string | null>(lerGeracaoSessaoConhecida());
 
   useEffect(() => {
     const aoConectar = () => {
-      void comTravaDeCookie(concluirLogout).catch(() => undefined);
+      void comTravaDeCookie(() => concluirLogout()).catch(() => undefined);
     };
     window.addEventListener('online', aoConectar);
     if (logoutPendente()) aoConectar();
@@ -146,20 +220,29 @@ export function AuthProvider({
     let cancelado = false;
     const geracao = geracaoAuth.current;
     const verificacaoPublica = deveVerificarSessaoConhecida;
+    const geracaoTentada = lerGeracaoSessaoConhecida();
     const atual = () => !cancelado && geracaoAuth.current === geracao;
+
     void comTravaDeCookie(async () => {
       if (!atual()) return null;
       if (logoutPendente()) {
         await concluirLogout();
         return null;
       }
-      return comLimite(null, authApi.refresh);
+      const sessao = await comLimite(null, authApi.refresh);
+      if (!atual() || !sessao || logoutPendente()) return null;
+      // Registra ou preserva a geração opaca após confirmação efetiva do servidor (inclusive em rotas internas).
+      const geracaoConfirmada = lerGeracaoSessaoConhecida() ?? gerarGeracaoOpaca();
+      gravarGeracaoSessaoConhecida(geracaoConfirmada);
+      return { sessao, geracaoConfirmada };
     })
-      .then((sessao) => {
-        if (!atual() || !sessao || logoutPendente()) return;
+      .then((resultado) => {
+        if (!atual() || !resultado || logoutPendente()) return;
+        geracaoObservadaRef.current = resultado.geracaoConfirmada;
+        setIgnorarSessaoNestaAba(false);
         setFalhaVerificacaoSessao(null);
-        tokenStorage.set(sessao.token);
-        setUsuario(sessao.usuario);
+        tokenStorage.set(resultado.sessao.token);
+        setUsuario(resultado.sessao.usuario);
       })
       .catch((erro: unknown) => {
         if (!atual()) return;
@@ -168,7 +251,10 @@ export function AuthProvider({
         const sessaoInvalida =
           erro instanceof ApiError && (erro.status === 401 || erro.status === 403);
         if (sessaoInvalida) {
-          marcarSessaoConhecida(false);
+          invalidarIndicadorCompartilhado(geracaoTentada);
+          if (geracaoObservadaRef.current === geracaoTentada) {
+            geracaoObservadaRef.current = null;
+          }
         }
         if (verificacaoPublica) {
           if (
@@ -205,36 +291,82 @@ export function AuthProvider({
 
   useVinculoPush(usuario?.id);
 
-  const limparEstadoLocal = useCallback(() => {
+  /**
+   * Limpeza estritamente local desta aba: invalida operações em andamento na aba, limpa o
+   * access token em memória e remove o usuário local, sem apagar o indicador compartilhado
+   * que outra aba possa ter estabelecido.
+   */
+  const limparSessaoLocalAba = useCallback(() => {
     geracaoAuth.current += 1;
+    geracaoObservadaRef.current = null;
     avancarSessao((versao) => versao + 1);
     invalidarOperacoesPush();
-    marcarSessaoConhecida(false);
     tokenStorage.clear();
     setRestauracaoPendente(false);
     setFalhaVerificacaoSessao(null);
     setUsuario(null);
   }, []);
 
-  // Token expirado/invalidado em qualquer chamada: limpa memória e volta para o login.
+  // Token expirado/conta desativada em chamada autenticada desta aba: remove o indicador
+  // compartilhado somente se ainda pertencer à geração observada por esta aba.
   useEffect(() => {
-    window.addEventListener(EVENTO_SESSAO_EXPIRADA, limparEstadoLocal);
-    return () => window.removeEventListener(EVENTO_SESSAO_EXPIRADA, limparEstadoLocal);
-  }, [limparEstadoLocal]);
+    const aoExpirarSessao = () => {
+      const geracaoDestaAba = geracaoObservadaRef.current;
+      invalidarIndicadorCompartilhado(geracaoDestaAba);
+      limparSessaoLocalAba();
+    };
+    window.addEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirarSessao);
+    return () => window.removeEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirarSessao);
+  }, [limparSessaoLocalAba]);
 
-  // Sincronização multi-aba: ao deslogar em uma aba, todas as demais encerram a sessão local.
+  // Sincronização multi-aba: distingue substituição de sessão no login vs. logout explícito,
+  // nunca apagando o indicador compartilhado de uma geração mais recente.
   useEffect(() => {
     const canal = criarCanalAutenticacao();
     canalRef.current = canal;
-    const aoReceberMensagem = (evento: MessageEvent<{ tipo?: string }>) => {
-      if (evento.data?.tipo === 'LOGOUT') {
-        limparEstadoLocal();
+    const aoReceberMensagem = (evento: MessageEvent<MensagemCanalAuth>) => {
+      const dados = evento.data;
+      if (!dados || typeof dados !== 'object') return;
+
+      if (dados.tipo === 'SESSAO_SUBSTITUIDA') {
+        if (geracaoObservadaRef.current !== dados.geracao) {
+          limparSessaoLocalAba();
+        }
+        return;
+      }
+
+      if (dados.tipo === 'LOGOUT') {
+        if (
+          dados.geracao !== undefined &&
+          geracaoObservadaRef.current !== null &&
+          geracaoObservadaRef.current !== dados.geracao
+        ) {
+          // Mensagem atrasada de uma sessão anterior: esta aba já está em geração mais nova.
+          return;
+        }
+        limparSessaoLocalAba();
       }
     };
 
     const aoMudarStorage = (evento: StorageEvent) => {
-      if (evento.key === CHAVE_LOGOUT && evento.newValue === '1') limparEstadoLocal();
+      if (evento.key === CHAVE_LOGOUT && evento.newValue) {
+        const observada = geracaoObservadaRef.current;
+        if (observada === null || evento.newValue === '1' || evento.newValue === observada) {
+          limparSessaoLocalAba();
+        }
+        return;
+      }
+      if (evento.key === CHAVE_SESSAO_CONHECIDA) {
+        const observada = geracaoObservadaRef.current;
+        if (!observada) return;
+        if (evento.newValue && evento.newValue !== observada) {
+          limparSessaoLocalAba();
+        } else if (evento.newValue === null && evento.oldValue === observada) {
+          limparSessaoLocalAba();
+        }
+      }
     };
+
     canal?.addEventListener('message', aoReceberMensagem);
     window.addEventListener('storage', aoMudarStorage);
     return () => {
@@ -243,26 +375,33 @@ export function AuthProvider({
       window.removeEventListener('storage', aoMudarStorage);
       if (canalRef.current === canal) canalRef.current = null;
     };
-  }, [limparEstadoLocal]);
+  }, [limparSessaoLocalAba]);
 
   const login = useCallback(async (email: string, senha: string) => {
     const geracao = ++geracaoAuth.current;
     const garantirAtual = () => {
       if (geracaoAuth.current !== geracao) throw new Error('A sessão foi encerrada.');
     };
-    const resultado = await comTravaDeCookie(async () => {
+    const { resultado, novaGeracao } = await comTravaDeCookie(async () => {
       garantirAtual();
-      const resultado = await comLimite(null, (signal) => authApi.login(email, senha, signal));
+      const respostaLogin = await comLimite(null, (signal) => authApi.login(email, senha, signal));
       garantirAtual();
-      marcarLogout(false);
-      return resultado;
+      const geracaoCriada = gerarGeracaoOpaca();
+      marcarLogout(null);
+      gravarGeracaoSessaoConhecida(geracaoCriada);
+      return { resultado: respostaLogin, novaGeracao: geracaoCriada };
     });
+    garantirAtual();
+    geracaoObservadaRef.current = novaGeracao;
+    setIgnorarSessaoNestaAba(false);
     avancarSessao((versao) => versao + 1);
     invalidarOperacoesPush();
-    canalRef.current?.postMessage({ tipo: 'LOGOUT' });
+    canalRef.current?.postMessage({
+      tipo: 'SESSAO_SUBSTITUIDA',
+      geracao: novaGeracao,
+    } satisfies MensagemCanalAuth);
     await comLimite(null, () => suspenderApresentacao(false)).catch(() => undefined);
     garantirAtual();
-    marcarSessaoConhecida(true);
     setFalhaVerificacaoSessao(null);
     tokenStorage.set(resultado.token);
     setRestauracaoPendente(false);
@@ -270,30 +409,40 @@ export function AuthProvider({
   }, []);
 
   const logout = useCallback(() => {
-    // Antes de limpar: o cancelamento no servidor usa o token desta sessão
-    marcarLogout(true);
-    marcarSessaoConhecida(false);
-    void encerrarPushAoSair(tokenStorage.get());
-    limparEstadoLocal();
+    // Antes de limpar: o cancelamento no servidor usa o token e a geração desta sessão
+    const geracaoSaindo = geracaoObservadaRef.current ?? lerGeracaoSessaoConhecida();
+    const marcadorLogout = geracaoSaindo ?? '1';
+    const tokenSaindo = tokenStorage.get();
+
+    marcarLogout(marcadorLogout);
+    invalidarIndicadorCompartilhado(geracaoSaindo);
+    void encerrarPushAoSair(tokenSaindo);
+    limparSessaoLocalAba();
     try {
       sessionStorage.removeItem(CHAVE_CLIQUE_PUSH);
     } catch {
       /* Armazenamento indisponível. */
     }
-    canalRef.current?.postMessage({ tipo: 'LOGOUT' });
-    void comTravaDeCookie(concluirLogout).catch(() => undefined);
-  }, [limparEstadoLocal]);
+    canalRef.current?.postMessage(
+      geracaoSaindo
+        ? ({ tipo: 'LOGOUT', geracao: geracaoSaindo } satisfies MensagemCanalAuth)
+        : ({ tipo: 'LOGOUT' } satisfies MensagemCanalAuth),
+    );
+    void comTravaDeCookie(() => concluirLogout(marcadorLogout)).catch(() => undefined);
+  }, [limparSessaoLocalAba]);
 
   const retentarVerificacaoSessao = useCallback(() => {
+    setIgnorarSessaoNestaAba(false);
     setFalhaVerificacaoSessao(null);
     setRestauracaoPendente(true);
   }, []);
 
   const continuarComoAnonimo = useCallback(() => {
-    marcarSessaoConhecida(false);
-    setFalhaVerificacaoSessao(null);
-    setRestauracaoPendente(false);
-  }, []);
+    // Escolha deliberada apenas nesta aba: não apaga indicador de sessão ativa em outra aba
+    // e garante limpeza de qualquer credencial em memória local.
+    setIgnorarSessaoNestaAba(true);
+    limparSessaoLocalAba();
+  }, [limparSessaoLocalAba]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

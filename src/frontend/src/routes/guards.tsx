@@ -1,4 +1,12 @@
-import { useEffect, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ArrowRight, RefreshCw } from 'lucide-react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { OrientacaoFluxoInternoSvo } from '../components/layout/OrientacaoFluxoInternoSvo';
@@ -51,21 +59,58 @@ export function RotaComRecurso({ recurso }: { recurso: RecursoBackend }) {
   return recursoAtivo(recurso) ? <Outlet /> : <Navigate to="/404" replace />;
 }
 
-type EstadoCapacidadeSvo =
-  | { chave: string; status: 'carregando' }
-  | { chave: string; status: 'pronto'; podeRegistrarSvoInterno: boolean }
-  | { chave: string; status: 'erro'; mensagem: string };
+const INTERVALO_MINIMO_REVALIDACAO_FOCO_MS = 15_000;
+
+export interface PortalSvoContextValue {
+  /** true enquanto permissões estão sendo revalidadas ou quando a última revalidação falhou. */
+  bloqueadoParaEnvio: boolean;
+  revalidandoPermissoes: boolean;
+  /** Dispara revalidação imediata da capacidade efetiva junto a `GET /api/auth/me`. */
+  revalidarPermissoes: () => void;
+}
+
+const PortalSvoContext = createContext<PortalSvoContextValue>({
+  bloqueadoParaEnvio: false,
+  revalidandoPermissoes: false,
+  revalidarPermissoes: () => undefined,
+});
+
+// eslint-disable-next-line react-refresh/only-export-components
+export function usePortalSvo(): PortalSvoContextValue {
+  return useContext(PortalSvoContext);
+}
+
+/**
+ * Valida defensivamente em runtime o contrato de capacidade de `GET /api/auth/me` (SCRUM-272):
+ * exige objeto não nulo, correspondência estrita do `id` da sessão atual e booleano explícito
+ * em `pode_registrar_svo_interno` (nunca interpreta ausente, null ou string como `false`).
+ */
+function extrairCapacidadeEfetivaSvo(dados: unknown, usuarioIdEsperado: number): boolean | null {
+  if (typeof dados !== 'object' || dados === null || Array.isArray(dados)) return null;
+  const registro = dados as Record<string, unknown>;
+  if (typeof registro.id !== 'number' || registro.id !== usuarioIdEsperado) return null;
+  if (typeof registro.pode_registrar_svo_interno !== 'boolean') return null;
+  return registro.pode_registrar_svo_interno;
+}
+
+interface CapacidadeConfirmada {
+  identidade: string;
+  podeRegistrarSvoInterno: boolean;
+}
+
+interface ErroCapacidade {
+  identidade: string;
+  mensagem: string;
+}
 
 /**
  * Política explícita do portal público `/solicitar-svo` (SCRUM-272 / Q46 / C05):
- * - Visitante genuinamente anônimo: entra direto sem disparar `/auth/refresh`.
+ * - Visitante genuinamente anônimo: entra direto sem disparar `/auth/refresh` nem `/auth/me`.
  * - Sessão conhecida em verificação (F5 / nova aba): aguarda resolução antes de liberar o formulário.
  * - Falha na verificação da sessão conhecida: comunica claramente e exige decisão explícita do usuário.
- * - Usuário autenticado: valida a capacidade efetiva no servidor (`GET /api/auth/me` ->
- *   `pode_registrar_svo_interno`, contemplando perfil vigente e associação ativa à unidade SVO para
- *   GESTOR_SVO). Nunca usa apenas a matriz estática de perfis do cliente para decidir.
- * - Demais perfis (e GESTOR_SVO sem associação SVO): usam o portal como cidadãos (`EXTERNA`),
- *   com faixa discreta de retorno ao sistema interno.
+ * - Usuário autenticado: valida em runtime `pode_registrar_svo_interno` booleano em `GET /api/auth/me`
+ *   e oferece revalidação explícita ("Atualizar permissões") e ao retomar foco/visibilidade com limite
+ *   de frequência, bloqueando submissão enquanto revalida sem descartar formulário já montado.
  */
 export function RotaPortalSvo() {
   const {
@@ -76,50 +121,120 @@ export function RotaPortalSvo() {
     retentarVerificacaoSessao,
     continuarComoAnonimo,
   } = useAuth();
-  const [tentativaCapacidade, setTentativaCapacidade] = useState(0);
-  const [estadoCapacidade, setEstadoCapacidade] = useState<EstadoCapacidadeSvo | null>(null);
 
-  const chaveSessao = usuario ? `${usuario.id}:${versaoSessao}:${tentativaCapacidade}` : null;
+  const [tentativaCapacidade, setTentativaCapacidade] = useState(0);
+  const [capacidadeConfirmada, setCapacidadeConfirmada] = useState<CapacidadeConfirmada | null>(
+    null,
+  );
+  const [erroCapacidade, setErroCapacidade] = useState<ErroCapacidade | null>(null);
+  const [emVerificacaoChave, setEmVerificacaoChave] = useState<string | null>(null);
+
+  const sequenciaReqRef = useRef(0);
+  const ultimaConsultaEmRef = useRef(0);
+
+  const usuarioId = usuario?.id ?? null;
+  const identidadeSessao = usuarioId !== null ? `${usuarioId}:${versaoSessao}` : null;
+  const chaveExecucao =
+    identidadeSessao !== null ? `${identidadeSessao}:${tentativaCapacidade}` : null;
+
+  const revalidarPermissoes = useCallback(() => {
+    setTentativaCapacidade((n) => n + 1);
+  }, []);
 
   useEffect(() => {
-    if (!usuario || !chaveSessao) return;
+    if (usuarioId === null || !identidadeSessao || !chaveExecucao) return;
 
     const controller = new AbortController();
     let cancelado = false;
+    const reqId = ++sequenciaReqRef.current;
+    ultimaConsultaEmRef.current = Date.now();
+    setEmVerificacaoChave(chaveExecucao);
+    setErroCapacidade((anterior) => (anterior?.identidade === identidadeSessao ? null : anterior));
 
     void authApi
       .me(controller.signal)
       .then((dados) => {
-        if (cancelado) return;
-        setEstadoCapacidade({
-          chave: chaveSessao,
-          status: 'pronto',
-          podeRegistrarSvoInterno: dados.pode_registrar_svo_interno === true,
+        if (cancelado || sequenciaReqRef.current !== reqId) return;
+        const capacidade = extrairCapacidadeEfetivaSvo(dados, usuarioId);
+        if (capacidade === null) {
+          setErroCapacidade({
+            identidade: identidadeSessao,
+            mensagem:
+              'Resposta incompatível ao verificar suas permissões no servidor. Tente novamente em instantes.',
+          });
+          setEmVerificacaoChave(null);
+          return;
+        }
+        setCapacidadeConfirmada({
+          identidade: identidadeSessao,
+          podeRegistrarSvoInterno: capacidade,
         });
+        setErroCapacidade(null);
+        setEmVerificacaoChave(null);
       })
       .catch((erro: unknown) => {
-        if (cancelado) return;
+        if (cancelado || sequenciaReqRef.current !== reqId) return;
         if (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO) return;
         if (
           erro instanceof ApiError &&
           (erro.status === 401 || (erro.status === 403 && erro.codigo === CODIGO_USUARIO_INATIVO))
         ) {
           // A camada HTTP já encerrou a sessão local e disparou EVENTO_SESSAO_EXPIRADA.
+          setEmVerificacaoChave(null);
           return;
         }
-        setEstadoCapacidade({
-          chave: chaveSessao,
-          status: 'erro',
+        setErroCapacidade({
+          identidade: identidadeSessao,
           mensagem:
             'Não foi possível confirmar suas permissões no servidor. Tente novamente em instantes.',
         });
+        setEmVerificacaoChave(null);
       });
 
     return () => {
       cancelado = true;
       controller.abort();
     };
-  }, [usuario, chaveSessao]);
+  }, [usuarioId, identidadeSessao, chaveExecucao]);
+
+  // Revalidação controlada ao retomar foco/visibilidade na aba (somente para sessão autenticada,
+  // nunca para visitante anônimo e com intervalo mínimo para evitar requisições excessivas).
+  useEffect(() => {
+    if (!identidadeSessao) return;
+
+    const aoRetomarAba = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - ultimaConsultaEmRef.current < INTERVALO_MINIMO_REVALIDACAO_FOCO_MS) return;
+      setTentativaCapacidade((n) => n + 1);
+    };
+
+    document.addEventListener('visibilitychange', aoRetomarAba);
+    window.addEventListener('focus', aoRetomarAba);
+    return () => {
+      document.removeEventListener('visibilitychange', aoRetomarAba);
+      window.removeEventListener('focus', aoRetomarAba);
+    };
+  }, [identidadeSessao]);
+
+  const confirmadaDaSessao =
+    identidadeSessao && capacidadeConfirmada?.identidade === identidadeSessao
+      ? capacidadeConfirmada
+      : null;
+  const erroDaSessao =
+    identidadeSessao && erroCapacidade?.identidade === identidadeSessao ? erroCapacidade : null;
+  const revalidando =
+    Boolean(chaveExecucao && emVerificacaoChave === chaveExecucao) ||
+    Boolean(identidadeSessao && !confirmadaDaSessao && !erroDaSessao);
+  const bloqueadoParaEnvio = Boolean(identidadeSessao && (revalidando || erroDaSessao !== null));
+
+  const contextoPortal = useMemo<PortalSvoContextValue>(
+    () => ({
+      bloqueadoParaEnvio,
+      revalidandoPermissoes: revalidando,
+      revalidarPermissoes,
+    }),
+    [bloqueadoParaEnvio, revalidando, revalidarPermissoes],
+  );
 
   if (carregando) {
     return (
@@ -162,11 +277,41 @@ export function RotaPortalSvo() {
     );
   }
 
-  if (!usuario) return <Outlet />;
+  if (!usuario) {
+    return (
+      <PortalSvoContext.Provider value={contextoPortal}>
+        <Outlet />
+      </PortalSvoContext.Provider>
+    );
+  }
 
-  const capacidadeAtual = estadoCapacidade?.chave === chaveSessao ? estadoCapacidade : null;
+  // Primeira verificação desta sessão ainda sem resultado prévio
+  if (!confirmadaDaSessao) {
+    if (erroDaSessao) {
+      return (
+        <Card>
+          <div className="flex flex-col gap-4">
+            <Alert tone="warning" title="Não foi possível verificar seu acesso">
+              {erroDaSessao.mensagem}
+            </Alert>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Button variant="primary" onClick={revalidarPermissoes}>
+                <RefreshCw size={15} aria-hidden="true" />
+                Tentar novamente
+              </Button>
+              <Link
+                to="/inicio"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border-strong px-4 text-sm font-semibold text-text no-underline hover:bg-surface-alt"
+              >
+                Voltar ao sistema
+                <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+        </Card>
+      );
+    }
 
-  if (!capacidadeAtual || capacidadeAtual.status === 'carregando') {
     return (
       <Card>
         <div role="status" aria-live="polite" className="py-8 text-center text-sm text-text-muted">
@@ -176,52 +321,78 @@ export function RotaPortalSvo() {
     );
   }
 
-  if (capacidadeAtual.status === 'erro') {
+  if (confirmadaDaSessao.podeRegistrarSvoInterno) {
     return (
-      <Card>
-        <div className="flex flex-col gap-4">
-          <Alert tone="warning" title="Não foi possível verificar seu acesso">
-            {capacidadeAtual.mensagem}
+      <div className="flex flex-col gap-3">
+        {erroDaSessao && (
+          <Alert tone="warning" title="Não foi possível atualizar suas permissões">
+            {erroDaSessao.mensagem}
           </Alert>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button variant="primary" onClick={() => setTentativaCapacidade((n) => n + 1)}>
-              <RefreshCw size={15} aria-hidden="true" />
-              Tentar novamente
-            </Button>
-            <Link
-              to="/inicio"
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border-strong px-4 text-sm font-semibold text-text no-underline hover:bg-surface-alt"
-            >
-              Voltar ao sistema
-              <ArrowRight size={14} aria-hidden="true" />
-            </Link>
-          </div>
-        </div>
-      </Card>
+        )}
+        <OrientacaoFluxoInternoSvo
+          onRevalidarPermissoes={revalidarPermissoes}
+          revalidando={revalidando}
+        />
+      </div>
     );
   }
 
-  if (capacidadeAtual.podeRegistrarSvoInterno) return <OrientacaoFluxoInternoSvo />;
-
   return (
-    <div className="flex flex-col gap-4">
-      <div
-        role="status"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs text-text-muted shadow-xs"
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge tone="neutral">Modo cidadão</Badge>
-          <span>Envio externo sem vínculo ao perfil interno</span>
-        </div>
-        <Link
-          to="/inicio"
-          className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+    <PortalSvoContext.Provider value={contextoPortal}>
+      <div className="flex flex-col gap-4">
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3.5 py-2.5 text-xs text-text-muted shadow-xs"
         >
-          Voltar ao sistema
-          <ArrowRight size={13} aria-hidden="true" />
-        </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone="neutral">Modo cidadão</Badge>
+            <span>
+              {revalidando
+                ? 'Revalidando permissões no servidor…'
+                : 'Envio externo sem vínculo ao perfil interno'}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={revalidando}
+              onClick={revalidarPermissoes}
+            >
+              <RefreshCw size={13} aria-hidden="true" />
+              {revalidando ? 'Verificando…' : 'Atualizar permissões'}
+            </Button>
+            <Link
+              to="/inicio"
+              className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+            >
+              Voltar ao sistema
+              <ArrowRight size={13} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+
+        {erroDaSessao && (
+          <Alert tone="warning" title="Permissões pendentes de confirmação">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{erroDaSessao.mensagem}</span>
+              <Button type="button" variant="outline" size="sm" onClick={revalidarPermissoes}>
+                <RefreshCw size={14} aria-hidden="true" />
+                Tentar novamente
+              </Button>
+            </div>
+          </Alert>
+        )}
+
+        <div
+          inert={bloqueadoParaEnvio || undefined}
+          aria-busy={revalidando || undefined}
+          className={bloqueadoParaEnvio ? 'pointer-events-none opacity-60 select-none' : undefined}
+        >
+          <Outlet />
+        </div>
       </div>
-      <Outlet />
-    </div>
+    </PortalSvoContext.Provider>
   );
 }

@@ -1,13 +1,16 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AuthProvider, useAuth } from './AuthContext'
-import { authApi } from '../services/api/authApi'
-import { tokenStorage } from '../services/api/http'
-import { PERFIS } from '../types/usuario'
-import { encerrarPushAoSair, useVinculoPush } from '../hooks/useVinculoPush'
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthProvider, CHAVE_SESSAO_CONHECIDA, useAuth } from './AuthContext';
+import { authApi } from '../services/api/authApi';
+import { tokenStorage } from '../services/api/http';
+import { PERFIS } from '../types/usuario';
+import { encerrarPushAoSair, useVinculoPush } from '../hooks/useVinculoPush';
 
-vi.mock('../hooks/useVinculoPush', () => ({ encerrarPushAoSair: vi.fn(), useVinculoPush: vi.fn() }))
+vi.mock('../hooks/useVinculoPush', () => ({
+  encerrarPushAoSair: vi.fn(),
+  useVinculoPush: vi.fn(),
+}));
 
 vi.mock('../services/api/authApi', () => ({
   authApi: {
@@ -17,7 +20,7 @@ vi.mock('../services/api/authApi', () => ({
     me: vi.fn(),
     alterarSenha: vi.fn(),
   },
-}))
+}));
 
 const mockUsuario = {
   id: 1,
@@ -26,11 +29,11 @@ const mockUsuario = {
   perfil: PERFIS.GESTOR_FROTA,
   tipo_usuario: 'GESTOR_FROTA' as const,
   ativo: true,
-}
+};
 
 function ConsumidorTeste() {
-  const { usuario, carregando, logout } = useAuth()
-  if (carregando) return <span>Carregando...</span>
+  const { usuario, carregando, logout } = useAuth();
+  if (carregando) return <span>Carregando...</span>;
   return (
     <div>
       <span>{usuario ? usuario.nome : 'Deslogado'}</span>
@@ -38,16 +41,16 @@ function ConsumidorTeste() {
         Sair
       </button>
     </div>
-  )
+  );
 }
 
 describe('AuthContext: cold start via silent refresh e logout', () => {
   beforeEach(() => {
-    vi.clearAllMocks()
-    tokenStorage.clear()
-    localStorage.clear()
-    vi.mocked(authApi.logout).mockResolvedValue(undefined)
-  })
+    vi.clearAllMocks();
+    tokenStorage.clear();
+    localStorage.clear();
+    vi.mocked(authApi.logout).mockResolvedValue(undefined);
+  });
 
   it('restaura a sessão em memória via authApi.refresh no cold start', async () => {
     vi.mocked(authApi.refresh).mockResolvedValueOnce({
@@ -55,155 +58,175 @@ describe('AuthContext: cold start via silent refresh e logout', () => {
       tipo: 'Bearer',
       expiraEm: '2h',
       usuario: mockUsuario,
-    })
+    });
 
     render(
       <AuthProvider>
         <ConsumidorTeste />
       </AuthProvider>,
-    )
+    );
 
-    expect(screen.getByText('Carregando...')).toBeInTheDocument()
+    expect(screen.getByText('Carregando...')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText('Gestor Teste')).toBeInTheDocument()
-    })
+      expect(screen.getByText('Gestor Teste')).toBeInTheDocument();
+    });
 
-    expect(tokenStorage.get()).toBe('novo-token-ram')
-    expect(localStorage.length).toBe(0)
-  })
+    expect(tokenStorage.get()).toBe('novo-token-ram');
+    expect(Object.keys(localStorage)).toEqual([CHAVE_SESSAO_CONHECIDA]);
+    expect(localStorage.getItem(CHAVE_SESSAO_CONHECIDA)).toMatch(/^g_/);
+    expect(JSON.stringify(localStorage)).not.toContain('novo-token-ram');
+    expect(JSON.stringify(localStorage)).not.toContain(mockUsuario.email);
+  });
 
   it('mantém deslogado e limpa RAM se authApi.refresh falhar no cold start', async () => {
-    tokenStorage.set('lixo-previo')
-    vi.mocked(authApi.refresh).mockRejectedValueOnce(new Error('401'))
+    tokenStorage.set('lixo-previo');
+    vi.mocked(authApi.refresh).mockRejectedValueOnce(new Error('401'));
 
     render(
       <AuthProvider>
         <ConsumidorTeste />
       </AuthProvider>,
-    )
+    );
 
     await waitFor(() => {
-      expect(screen.getByText('Deslogado')).toBeInTheDocument()
-    })
+      expect(screen.getByText('Deslogado')).toBeInTheDocument();
+    });
 
-    expect(tokenStorage.get()).toBeNull()
-  })
+    expect(tokenStorage.get()).toBeNull();
+  });
 
   it('limpa a sessão mesmo quando a suspensão do Push permanece bloqueada', async () => {
     vi.mocked(authApi.refresh).mockResolvedValueOnce({
-      token: 'token-local', tipo: 'Bearer', expiraEm: '2h', usuario: mockUsuario,
-    })
-    vi.mocked(encerrarPushAoSair).mockReturnValueOnce(new Promise(() => {}))
-    render(<AuthProvider><ConsumidorTeste /></AuthProvider>)
-    await screen.findByText(mockUsuario.nome)
-    await userEvent.click(screen.getByRole('button', { name: 'Sair' }))
-    expect(screen.getByText('Deslogado')).toBeInTheDocument()
-    expect(tokenStorage.get()).toBeNull()
-  })
+      token: 'token-local',
+      tipo: 'Bearer',
+      expiraEm: '2h',
+      usuario: mockUsuario,
+    });
+    vi.mocked(encerrarPushAoSair).mockReturnValueOnce(new Promise(() => {}));
+    render(
+      <AuthProvider>
+        <ConsumidorTeste />
+      </AuthProvider>,
+    );
+    await screen.findByText(mockUsuario.nome);
+    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
+    expect(screen.getByText('Deslogado')).toBeInTheDocument();
+    expect(tokenStorage.get()).toBeNull();
+  });
 
   it('limpa a RAM, chama authApi.logout e notifica outras abas ao deslogar', async () => {
-    const postMessageSpy = vi.fn()
-    const closeSpy = vi.fn()
+    const postMessageSpy = vi.fn();
+    const closeSpy = vi.fn();
 
     class MockBroadcastChannel {
-      postMessage = postMessageSpy
-      addEventListener = vi.fn()
-      removeEventListener = vi.fn()
-      close = closeSpy
+      postMessage = postMessageSpy;
+      addEventListener = vi.fn();
+      removeEventListener = vi.fn();
+      close = closeSpy;
     }
 
-    vi.stubGlobal('BroadcastChannel', MockBroadcastChannel)
+    vi.stubGlobal('BroadcastChannel', MockBroadcastChannel);
 
     vi.mocked(authApi.refresh).mockResolvedValueOnce({
       token: 'token-ativo',
       tipo: 'Bearer',
       expiraEm: '2h',
       usuario: mockUsuario,
-    })
+    });
 
     render(
       <AuthProvider>
         <ConsumidorTeste />
       </AuthProvider>,
-    )
+    );
 
     await waitFor(() => {
-      expect(screen.getByText('Gestor Teste')).toBeInTheDocument()
-    })
+      expect(screen.getByText('Gestor Teste')).toBeInTheDocument();
+    });
 
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Sair' }))
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Sair' }));
 
-    expect(screen.getByText('Deslogado')).toBeInTheDocument()
-    expect(tokenStorage.get()).toBeNull()
-    expect(authApi.logout).toHaveBeenCalledTimes(1)
-    expect(useVinculoPush).toHaveBeenCalledWith(mockUsuario.id)
-    expect(encerrarPushAoSair).toHaveBeenCalledExactlyOnceWith('token-ativo')
-    expect(postMessageSpy).toHaveBeenCalledWith({ tipo: 'LOGOUT' })
+    expect(screen.getByText('Deslogado')).toBeInTheDocument();
+    expect(tokenStorage.get()).toBeNull();
+    expect(authApi.logout).toHaveBeenCalledTimes(1);
+    expect(useVinculoPush).toHaveBeenCalledWith(mockUsuario.id);
+    expect(encerrarPushAoSair).toHaveBeenCalledExactlyOnceWith('token-ativo');
+    expect(postMessageSpy).toHaveBeenCalledWith({
+      tipo: 'LOGOUT',
+      geracao: expect.stringMatching(/^g_/),
+    });
 
-    vi.unstubAllGlobals()
-  })
+    vi.unstubAllGlobals();
+  });
 
   it('não restaura a conta depois de sair offline e fechar o aplicativo', async () => {
     vi.mocked(authApi.refresh).mockResolvedValue({
-      token: 'token-anterior', tipo: 'Bearer', expiraEm: '2h', usuario: mockUsuario,
-    })
-    vi.mocked(authApi.logout).mockRejectedValue(new Error('Sem rede'))
-    const app = () => <AuthProvider><ConsumidorTeste /></AuthProvider>
-    const primeira = render(app())
-    await screen.findByText('Gestor Teste')
-    await userEvent.click(screen.getByRole('button', { name: 'Sair' }))
-    await screen.findByText('Deslogado')
-    primeira.unmount()
+      token: 'token-anterior',
+      tipo: 'Bearer',
+      expiraEm: '2h',
+      usuario: mockUsuario,
+    });
+    vi.mocked(authApi.logout).mockRejectedValue(new Error('Sem rede'));
+    const app = () => (
+      <AuthProvider>
+        <ConsumidorTeste />
+      </AuthProvider>
+    );
+    const primeira = render(app());
+    await screen.findByText('Gestor Teste');
+    await userEvent.click(screen.getByRole('button', { name: 'Sair' }));
+    await screen.findByText('Deslogado');
+    primeira.unmount();
 
-    render(app())
-    await screen.findByText('Deslogado')
-    expect(authApi.refresh).toHaveBeenCalledTimes(1)
-    vi.mocked(authApi.logout).mockResolvedValue(undefined)
-    act(() => window.dispatchEvent(new Event('online')))
-    await waitFor(() => expect(localStorage.length).toBe(0))
-    expect(tokenStorage.get()).toBeNull()
-  })
+    render(app());
+    await screen.findByText('Deslogado');
+    expect(authApi.refresh).toHaveBeenCalledTimes(1);
+    vi.mocked(authApi.logout).mockResolvedValue(undefined);
+    act(() => window.dispatchEvent(new Event('online')));
+    await waitFor(() => expect(localStorage.length).toBe(0));
+    expect(tokenStorage.get()).toBeNull();
+  });
 
   it('encerra a sessão local ao receber mensagem LOGOUT de outra aba', async () => {
-    let listenerRegistrado: ((evento: MessageEvent<{ tipo?: string }>) => void) | null = null
+    let listenerRegistrado: ((evento: MessageEvent<{ tipo?: string }>) => void) | null = null;
 
     class MockBroadcastChannel {
-      postMessage = vi.fn()
+      postMessage = vi.fn();
       addEventListener = (_tipo: string, cb: (evento: MessageEvent<{ tipo?: string }>) => void) => {
-        listenerRegistrado = cb
-      }
-      removeEventListener = vi.fn()
-      close = vi.fn()
+        listenerRegistrado = cb;
+      };
+      removeEventListener = vi.fn();
+      close = vi.fn();
     }
 
-    vi.stubGlobal('BroadcastChannel', MockBroadcastChannel)
+    vi.stubGlobal('BroadcastChannel', MockBroadcastChannel);
 
     vi.mocked(authApi.refresh).mockResolvedValueOnce({
       token: 'token-ativo',
       tipo: 'Bearer',
       expiraEm: '2h',
       usuario: mockUsuario,
-    })
+    });
 
     render(
       <AuthProvider>
         <ConsumidorTeste />
       </AuthProvider>,
-    )
+    );
 
     await waitFor(() => {
-      expect(screen.getByText('Gestor Teste')).toBeInTheDocument()
-    })
+      expect(screen.getByText('Gestor Teste')).toBeInTheDocument();
+    });
 
     act(() => {
-      listenerRegistrado?.({ data: { tipo: 'LOGOUT' } } as MessageEvent<{ tipo?: string }>)
-    })
+      listenerRegistrado?.({ data: { tipo: 'LOGOUT' } } as MessageEvent<{ tipo?: string }>);
+    });
 
-    expect(screen.getByText('Deslogado')).toBeInTheDocument()
-    expect(tokenStorage.get()).toBeNull()
+    expect(screen.getByText('Deslogado')).toBeInTheDocument();
+    expect(tokenStorage.get()).toBeNull();
 
-    vi.unstubAllGlobals()
-  })
-})
+    vi.unstubAllGlobals();
+  });
+});

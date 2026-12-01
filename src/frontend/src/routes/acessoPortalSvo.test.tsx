@@ -1,12 +1,13 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuth, type FalhaVerificacaoSessao } from '../contexts/AuthContext';
 import { authApi, type UsuarioComCapacidades } from '../services/api/authApi';
 import { ApiError } from '../services/api/http';
 import { PERFIS, type Perfil, type Usuario } from '../types/usuario';
-import { RotaPortalSvo } from './guards';
+import { RotaPortalSvo, usePortalSvo } from './guards';
 
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: vi.fn(),
@@ -56,12 +57,30 @@ function configurarSessao(
   });
 }
 
+function FormularioSimulado() {
+  const { bloqueadoParaEnvio } = usePortalSvo();
+  const [rascunho, setRascunho] = useState('');
+  return (
+    <div>
+      <span>FORMULARIO_PUBLICO_SVO</span>
+      <input
+        aria-label="Rascunho do chamado"
+        value={rascunho}
+        onChange={(e) => setRascunho(e.target.value)}
+      />
+      <button type="button" disabled={bloqueadoParaEnvio}>
+        Enviar chamado simulado
+      </button>
+    </div>
+  );
+}
+
 function renderizarPortal(rotaInicial = '/solicitar-svo') {
   return render(
     <MemoryRouter initialEntries={[rotaInicial]}>
       <Routes>
         <Route element={<RotaPortalSvo />}>
-          <Route path="/solicitar-svo" element={<div>FORMULARIO_PUBLICO_SVO</div>} />
+          <Route path="/solicitar-svo" element={<FormularioSimulado />} />
         </Route>
         <Route path="/acompanhar" element={<div>TELA_ACOMPANHAR_PUBLICO</div>} />
         <Route path="/solicitacoes" element={<div>SOLICITACOES_INTERNAS</div>} />
@@ -72,7 +91,7 @@ function renderizarPortal(rotaInicial = '/solicitar-svo') {
   );
 }
 
-describe('SCRUM-272: RotaPortalSvo — capacidade efetiva do servidor, sessão conhecida e 7 perfis', () => {
+describe('SCRUM-272: RotaPortalSvo — capacidade efetiva, revalidação real e contrato defensivo', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
@@ -151,32 +170,142 @@ describe('SCRUM-272: RotaPortalSvo — capacidade efetiva do servidor, sessão c
     expect(screen.queryByText(/utilize o fluxo interno/i)).not.toBeInTheDocument();
   });
 
-  it('reflete revogação de associação do GESTOR_SVO durante a sessão mediante revalidação', async () => {
+  it('Item 4: com mesmo usuário e mesma versaoSessao, ação real "Atualizar permissões" transita de orientação interna (true) para modo cidadão (false)', async () => {
+    const user = userEvent.setup();
     const gestor = usuarioDe(PERFIS.GESTOR_SVO, { id: 23 });
     configurarSessao(gestor, { versaoSessao: 1 });
-    vi.mocked(authApi.me).mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: true });
+    vi.mocked(authApi.me)
+      .mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: true })
+      .mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: false });
 
-    const { rerender } = renderizarPortal('/solicitar-svo');
+    renderizarPortal('/solicitar-svo');
     expect(
       await screen.findByRole('heading', { name: /utilize o fluxo interno do svo/i }),
     ).toBeInTheDocument();
 
-    configurarSessao(gestor, { versaoSessao: 2 });
-    vi.mocked(authApi.me).mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: false });
-
-    rerender(
-      <MemoryRouter initialEntries={['/solicitar-svo']}>
-        <Routes>
-          <Route element={<RotaPortalSvo />}>
-            <Route path="/solicitar-svo" element={<div>FORMULARIO_PUBLICO_SVO</div>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
+    await user.click(screen.getByRole('button', { name: /atualizar permissões/i }));
 
     expect(await screen.findByText('FORMULARIO_PUBLICO_SVO')).toBeInTheDocument();
     expect(screen.getByText('Modo cidadão')).toBeInTheDocument();
+    expect(authApi.me).toHaveBeenCalledTimes(2);
   });
+
+  it('Item 4: transição inversa (false -> true) via "Atualizar permissões" e bloqueio de envio preservando dados em falha transitória', async () => {
+    const user = userEvent.setup();
+    const gestor = usuarioDe(PERFIS.GESTOR_SVO, { id: 24 });
+    configurarSessao(gestor, { versaoSessao: 1 });
+
+    let resolverFalha!: (erro: unknown) => void;
+    vi.mocked(authApi.me)
+      .mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: false })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            resolverFalha = reject;
+          }),
+      )
+      .mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: true });
+
+    renderizarPortal('/solicitar-svo');
+    expect(await screen.findByText('FORMULARIO_PUBLICO_SVO')).toBeInTheDocument();
+
+    // Usuário preenche rascunho no formulário montado
+    const input = screen.getByLabelText('Rascunho do chamado');
+    await user.type(input, 'Dados preenchidos pelo cidadao');
+    expect(input).toHaveValue('Dados preenchidos pelo cidadao');
+
+    // Dispara revalidação: envio fica bloqueado enquanto revalida, sem desmontar o formulário
+    await user.click(screen.getByRole('button', { name: /atualizar permissões/i }));
+    expect(screen.getByRole('button', { name: 'Enviar chamado simulado' })).toBeDisabled();
+    expect(input).toHaveValue('Dados preenchidos pelo cidadao');
+
+    // Falha transitória na revalidação: preserva rascunho, mantém envio bloqueado e exibe alerta
+    await act(async () => {
+      resolverFalha(new ApiError('Indisponível', 503));
+    });
+    expect(await screen.findByText(/permissões pendentes de confirmação/i)).toBeInTheDocument();
+    expect(input).toHaveValue('Dados preenchidos pelo cidadao');
+    expect(screen.getByRole('button', { name: 'Enviar chamado simulado' })).toBeDisabled();
+
+    // Nova tentativa retorna true -> transita para orientação do fluxo interno
+    await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
+    expect(
+      await screen.findByRole('heading', { name: /utilize o fluxo interno do svo/i }),
+    ).toBeInTheDocument();
+  });
+
+  it('Item 4: respostas fora de ordem durante revalidação não sobrescrevem o resultado mais recente', async () => {
+    const user = userEvent.setup();
+    const gestor = usuarioDe(PERFIS.GESTOR_SVO, { id: 25 });
+    configurarSessao(gestor, { versaoSessao: 1 });
+
+    let resolverPrimeiraRevalidacao!: (v: UsuarioComCapacidades) => void;
+    vi.mocked(authApi.me)
+      .mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: false })
+      .mockReturnValueOnce(
+        new Promise<UsuarioComCapacidades>((resolve) => {
+          resolverPrimeiraRevalidacao = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: true });
+
+    renderizarPortal('/solicitar-svo');
+    expect(await screen.findByText('FORMULARIO_PUBLICO_SVO')).toBeInTheDocument();
+
+    // Primeira revalidação fica pendente
+    await user.click(screen.getByRole('button', { name: /atualizar permissões/i }));
+
+    // Avança o relógio além do intervalo mínimo e dispara evento focus (segunda revalidação mais recente)
+    const agoraOriginal = Date.now;
+    Date.now = () => agoraOriginal() + 20_000;
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    Date.now = agoraOriginal;
+
+    expect(
+      await screen.findByRole('heading', { name: /utilize o fluxo interno do svo/i }),
+    ).toBeInTheDocument();
+
+    // Resposta obsoleta da primeira revalidação chega atrasada dizendo false: deve ser descartada!
+    await act(async () => {
+      resolverPrimeiraRevalidacao({ ...gestor, pode_registrar_svo_interno: false });
+    });
+
+    expect(
+      screen.getByRole('heading', { name: /utilize o fluxo interno do svo/i }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('FORMULARIO_PUBLICO_SVO')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['campo ausente (undefined)', { id: 10, nome: 'X' }],
+    ['valor null', { id: 10, pode_registrar_svo_interno: null }],
+    ['string "false"', { id: 10, pode_registrar_svo_interno: 'false' }],
+    ['string "true"', { id: 10, pode_registrar_svo_interno: 'true' }],
+    ['id divergente da sessão', { id: 999, pode_registrar_svo_interno: false }],
+    ['payload nulo', null],
+  ])(
+    'Item 5: rejeita resposta incompatível (%s) sem liberar modo cidadão e resolve após nova tentativa válida',
+    async (_descricao, payloadInvalido) => {
+      const user = userEvent.setup();
+      const motorista = usuarioDe(PERFIS.MOTORISTA_SVO, { id: 10 });
+      configurarSessao(motorista);
+      vi.mocked(authApi.me)
+        .mockResolvedValueOnce(payloadInvalido as unknown as UsuarioComCapacidades)
+        .mockResolvedValueOnce({ ...motorista, pode_registrar_svo_interno: false });
+
+      renderizarPortal('/solicitar-svo');
+
+      expect(await screen.findByText(/não foi possível verificar seu acesso/i)).toBeInTheDocument();
+      expect(screen.queryByText('FORMULARIO_PUBLICO_SVO')).not.toBeInTheDocument();
+      expect(screen.queryByText('Modo cidadão')).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
+      expect(await screen.findByText('FORMULARIO_PUBLICO_SVO')).toBeInTheDocument();
+      expect(screen.getByText('Modo cidadão')).toBeInTheDocument();
+    },
+  );
 
   it('ADMINISTRADOR/GESTOR_SVO pode clicar em "Sair da conta" e acessar o formulário como anônimo', async () => {
     const user = userEvent.setup();
@@ -194,7 +323,7 @@ describe('SCRUM-272: RotaPortalSvo — capacidade efetiva do servidor, sessão c
         <MemoryRouter initialEntries={['/solicitar-svo']}>
           <Routes>
             <Route element={<RotaPortalSvo />}>
-              <Route path="/solicitar-svo" element={<div>FORMULARIO_PUBLICO_SVO</div>} />
+              <Route path="/solicitar-svo" element={<FormularioSimulado />} />
             </Route>
           </Routes>
         </MemoryRouter>,
@@ -231,25 +360,6 @@ describe('SCRUM-272: RotaPortalSvo — capacidade efetiva do servidor, sessão c
     },
   );
 
-  it('exibe erro recuperável quando falha a consulta de capacidade no servidor e permite retentar', async () => {
-    const user = userEvent.setup();
-    const gestor = usuarioDe(PERFIS.GESTOR_SVO);
-    configurarSessao(gestor);
-    vi.mocked(authApi.me)
-      .mockRejectedValueOnce(new ApiError('Servidor indisponível', 503))
-      .mockResolvedValueOnce({ ...gestor, pode_registrar_svo_interno: true });
-
-    renderizarPortal('/solicitar-svo');
-
-    expect(await screen.findByText(/não foi possível verificar seu acesso/i)).toBeInTheDocument();
-    expect(screen.queryByText('FORMULARIO_PUBLICO_SVO')).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: /tentar novamente/i }));
-    expect(
-      await screen.findByRole('heading', { name: /utilize o fluxo interno do svo/i }),
-    ).toBeInTheDocument();
-  });
-
   it('resposta atrasada de conta anterior não sobrescreve orientação da nova conta após troca', async () => {
     let resolverAntiga!: (v: UsuarioComCapacidades) => void;
     const promessaAntiga = new Promise<UsuarioComCapacidades>((resolve) => {
@@ -265,7 +375,6 @@ describe('SCRUM-272: RotaPortalSvo — capacidade efetiva do servidor, sessão c
     const { rerender } = renderizarPortal('/solicitar-svo');
     expect(screen.getByText(/verificando acesso/i)).toBeInTheDocument();
 
-    // Troca de conta antes da resposta anterior voltar
     configurarSessao(admin, { versaoSessao: 2 });
     vi.mocked(authApi.me).mockResolvedValueOnce({ ...admin, pode_registrar_svo_interno: true });
 
@@ -273,7 +382,7 @@ describe('SCRUM-272: RotaPortalSvo — capacidade efetiva do servidor, sessão c
       <MemoryRouter initialEntries={['/solicitar-svo']}>
         <Routes>
           <Route element={<RotaPortalSvo />}>
-            <Route path="/solicitar-svo" element={<div>FORMULARIO_PUBLICO_SVO</div>} />
+            <Route path="/solicitar-svo" element={<FormularioSimulado />} />
           </Route>
         </Routes>
       </MemoryRouter>,
@@ -283,7 +392,6 @@ describe('SCRUM-272: RotaPortalSvo — capacidade efetiva do servidor, sessão c
       await screen.findByRole('heading', { name: /utilize o fluxo interno do svo/i }),
     ).toBeInTheDocument();
 
-    // Resposta antiga atrasada resolve como "false", mas deve ser ignorada
     await act(async () => {
       resolverAntiga({ ...motorista, pode_registrar_svo_interno: false });
       await promessaAntiga;

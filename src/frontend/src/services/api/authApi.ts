@@ -10,8 +10,12 @@ export interface ResultadoLogin {
 }
 
 export interface UsuarioComCapacidades extends Usuario {
-  /** Capacidade efetiva calculada no servidor (perfil vigente + associação SVO para GESTOR_SVO). */
-  pode_registrar_svo_interno?: boolean;
+  /**
+   * Capacidade efetiva calculada no servidor (`GET /api/auth/me`):
+   * `true` para ADMINISTRADOR e GESTOR_SVO com associação ativa à unidade SVO; `false` para os demais.
+   * Validada defensivamente em runtime na guarda `RotaPortalSvo`.
+   */
+  pode_registrar_svo_interno: boolean;
 }
 
 export const authApi = {

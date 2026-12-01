@@ -1,17 +1,26 @@
 import { useId } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, LogOut } from 'lucide-react';
+import { ArrowRight, LogOut, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { LABELS_PERFIS } from '../../types/usuario';
 import { Badge, Button, Card } from '../ui';
 
 const DESTINO_INTERNO_SVO = '/solicitacoes?aba=svo';
 
+export interface OrientacaoFluxoInternoSvoProps {
+  onRevalidarPermissoes?: () => void;
+  revalidando?: boolean;
+}
+
 /**
- * Orientação exibida na rota `/solicitar-svo` quando um usuário autenticado já possui permissão
- * para registrar chamados SVO no fluxo interno (ADMINISTRADOR ou GESTOR_SVO — SCRUM-272 / C05).
+ * Orientação exibida na rota `/solicitar-svo` quando um usuário autenticado possui capacidade
+ * efetiva confirmada pelo servidor para registrar chamados SVO no fluxo interno
+ * (ADMINISTRADOR ou GESTOR_SVO associado à unidade SVO — SCRUM-272 / C05).
  */
-export function OrientacaoFluxoInternoSvo() {
+export function OrientacaoFluxoInternoSvo({
+  onRevalidarPermissoes,
+  revalidando = false,
+}: OrientacaoFluxoInternoSvoProps = {}) {
   const idTitulo = useId();
   const navigate = useNavigate();
   const { usuario, logout } = useAuth();
@@ -38,7 +47,7 @@ export function OrientacaoFluxoInternoSvo() {
           Utilize o fluxo interno do SVO
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-          Sua conta já possui acesso ao registro e à triagem interna de chamados do SVO. Use o
+          Sua conta possui acesso ativo ao registro e à triagem interna de chamados do SVO. Use o
           módulo interno para manter a autoria e o acompanhamento corretos.
         </p>
 
@@ -47,6 +56,7 @@ export function OrientacaoFluxoInternoSvo() {
             type="button"
             variant="primary"
             className="w-full"
+            disabled={revalidando}
             onClick={() => navigate(DESTINO_INTERNO_SVO)}
           >
             Ir para Solicitações SVO
@@ -57,11 +67,27 @@ export function OrientacaoFluxoInternoSvo() {
         <div className="my-4 h-px bg-divider" aria-hidden="true" />
 
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <p className="text-xs text-text-muted">Precisa enviar um chamado pessoal como cidadão?</p>
-          <Button type="button" variant="ghost" size="sm" onClick={logout}>
-            <LogOut size={14} aria-hidden="true" />
-            Sair da conta
-          </Button>
+          <p className="text-xs text-text-muted">
+            Sua associação mudou ou precisa registrar como cidadão?
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {onRevalidarPermissoes && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={revalidando}
+                onClick={onRevalidarPermissoes}
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                {revalidando ? 'Verificando…' : 'Atualizar permissões'}
+              </Button>
+            )}
+            <Button type="button" variant="ghost" size="sm" disabled={revalidando} onClick={logout}>
+              <LogOut size={14} aria-hidden="true" />
+              Sair da conta
+            </Button>
+          </div>
         </div>
       </Card>
     </section>
