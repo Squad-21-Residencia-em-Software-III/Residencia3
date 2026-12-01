@@ -179,29 +179,26 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       await trx.raw('ALTER TABLE solicitacoes_viagem_roteiro_versoes DISABLE TRIGGER USER');
       await trx.raw('ALTER TABLE viagens_frota DISABLE TRIGGER USER');
       await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm DISABLE TRIGGER USER');
-      try {
-        await trx('solicitacoes_viagem_roteiro_versoes')
-          .where({ solicitacao_id: solicitacaoId, versao })
-          .update({ criado_em: trx.raw(`clock_timestamp() - interval '${minutosPedido + 4} minutes'`) });
-        await trx('viagens_frota')
-          .where({ id: viagemId })
-          .update({
-            gps_marco_disponivel_em: trx.raw(`clock_timestamp() - interval '${minutosPedido + 4} minutes'`),
-            data_hora_efetiva_saida: trx.raw(`clock_timestamp() - interval '${minutosPedido + 2} minutes'`),
-          });
-        await trx('pedidos_confirmacao_parada_adm')
-          .where({ id: pedidoId })
-          .update({
-            registrado_em: trx.raw(`clock_timestamp() - interval '${minutosPedido} minutes'`),
-            apresentado_em: trx.raw(
-              `CASE WHEN apresentado_em IS NOT NULL THEN clock_timestamp() - interval '${minutosPedido} minutes' ELSE NULL END`,
-            ),
-          });
-      } finally {
-        await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm ENABLE TRIGGER USER');
-        await trx.raw('ALTER TABLE viagens_frota ENABLE TRIGGER USER');
-        await trx.raw('ALTER TABLE solicitacoes_viagem_roteiro_versoes ENABLE TRIGGER USER');
-      }
+      await trx('solicitacoes_viagem_roteiro_versoes')
+        .where({ solicitacao_id: solicitacaoId, versao })
+        .update({ criado_em: trx.raw(`clock_timestamp() - interval '${minutosPedido + 4} minutes'`) });
+      await trx('viagens_frota')
+        .where({ id: viagemId })
+        .update({
+          gps_marco_disponivel_em: trx.raw(`clock_timestamp() - interval '${minutosPedido + 4} minutes'`),
+          data_hora_efetiva_saida: trx.raw(`clock_timestamp() - interval '${minutosPedido + 2} minutes'`),
+        });
+      await trx('pedidos_confirmacao_parada_adm')
+        .where({ id: pedidoId })
+        .update({
+          registrado_em: trx.raw(`now() - interval '${minutosPedido} minutes'`),
+          apresentado_em: trx.raw(
+            `CASE WHEN apresentado_em IS NOT NULL THEN now() - interval '${minutosPedido} minutes' ELSE NULL END`,
+          ),
+        });
+      await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm ENABLE TRIGGER USER');
+      await trx.raw('ALTER TABLE viagens_frota ENABLE TRIGGER USER');
+      await trx.raw('ALTER TABLE solicitacoes_viagem_roteiro_versoes ENABLE TRIGGER USER');
     });
   }
 
@@ -333,7 +330,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       .expect(200);
     expect(naoReal.body).toMatchObject({ paradaId: p2.id, estado: 'NAO_REALIZADA', checkpointId: null, sinalOperacionalGestor: true });
     expect((await db('solicitacoes_viagem_paradas').where({ id: p2.id }).first()).justificativa_decisao).toBe('Portão trancado');
-    const trilhaGestor = await db('auditoria')
+    const trilhaGestor = await db('auditorias')
       .where('acao', 'like', `%DECIDIU_PARADA_ADM viagem=${viagem.id} parada=${p2.id}%alerta_gestor=true%`)
       .first('id');
     expect(trilhaGestor).toBeDefined();
@@ -547,31 +544,25 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       .expect(201);
     await owner.transaction(async (trx) => {
       await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm DISABLE TRIGGER USER');
-      try {
-        await trx('pedidos_confirmacao_parada_adm')
-          .where({ id: pedidoP2.body.id })
-          .update({
-            registrado_em: trx.raw("clock_timestamp() - interval '6 minutes'"),
-            apresentado_em: trx.raw("clock_timestamp() - interval '6 minutes'"),
-          });
-      } finally {
-        await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm ENABLE TRIGGER USER');
-      }
+      await trx('pedidos_confirmacao_parada_adm')
+        .where({ id: pedidoP2.body.id })
+        .update({
+          registrado_em: trx.raw("now() - interval '6 minutes'"),
+          apresentado_em: trx.raw("now() - interval '6 minutes'"),
+        });
+      await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm ENABLE TRIGGER USER');
     });
     // Remove amostras antigas de p1 e recua o timestamp do checkpoint de p1 (apenas na fixture) para testar p2 após p1.
     await owner('pontos_percurso_gps').where({ viagem_frota_id: viagem.id }).del();
     await owner.transaction(async (trx) => {
       await trx.raw('ALTER TABLE checkpoints_gps DISABLE TRIGGER USER');
-      try {
-        await trx('checkpoints_gps')
-          .where({ id: autoP1.body.checkpointId })
-          .update({
-            capturado_em: trx.raw("clock_timestamp() - interval '3 minutes'"),
-            ocorrido_em: trx.raw("clock_timestamp() - interval '3 minutes'"),
-          });
-      } finally {
-        await trx.raw('ALTER TABLE checkpoints_gps ENABLE TRIGGER USER');
-      }
+      await trx('checkpoints_gps')
+        .where({ id: autoP1.body.checkpointId })
+        .update({
+          capturado_em: trx.raw("now() - interval '3 minutes'"),
+          ocorrido_em: trx.raw("now() - interval '3 minutes'"),
+        });
+      await trx.raw('ALTER TABLE checkpoints_gps ENABLE TRIGGER USER');
     });
     await inserirAmostrasContinuas(viagem.id, motoristaUser.id, -10.92, -37.065, [64_000, 49_000, 34_000, 19_000, 4_000]);
     const { rows: [{ agora: agoraManualP2 }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
