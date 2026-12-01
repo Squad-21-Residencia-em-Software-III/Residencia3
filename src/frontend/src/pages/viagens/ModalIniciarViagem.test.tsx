@@ -6,6 +6,7 @@ import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi'
 import { ApiError } from '../../services/api/http';
 import type { EvidenciaOdometro, EvidenciasDaViagem } from '../../types/evidenciaOdometro';
 import type { Viagem } from '../../types/viagem';
+import { CampoFotoOdometro } from './CampoFotoOdometro';
 import { ModalFinalizarViagem } from './ModalFinalizarViagem';
 import { ModalIniciarViagem } from './ModalIniciarViagem';
 
@@ -14,6 +15,7 @@ vi.mock('../../services/api/evidenciasOdometroApi', () => ({
 }));
 
 const api = vi.mocked(evidenciasOdometroApi);
+let indicePrevia = 0;
 
 const viagem = {
   id: 7,
@@ -58,7 +60,8 @@ const tentarNovamente = () => fireEvent.click(screen.getByRole('button', { name:
 
 beforeEach(() => {
   vi.clearAllMocks();
-  URL.createObjectURL = vi.fn(() => 'blob:previa');
+  indicePrevia = 0;
+  URL.createObjectURL = vi.fn(() => `blob:previa-${++indicePrevia}`);
   URL.revokeObjectURL = vi.fn();
   api.consultar.mockResolvedValue(situacao());
   api.enviar.mockResolvedValue({ id: 'ev-1', fase: 'SAIDA', expira_em: '2026-11-18T12:00:00Z' });
@@ -166,7 +169,11 @@ describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
     expect(api.enviar).not.toHaveBeenCalled();
 
     await screen.findByText('Foto selecionada: substituta.jpg');
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa');
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa-1'));
+    expect(screen.getByAltText(/Prévia da foto do odômetro/)).toHaveAttribute(
+      'src',
+      'blob:previa-2',
+    );
     confirmar();
     await waitFor(() => expect(onSalvar).toHaveBeenCalled());
     expect(api.enviar).toHaveBeenCalledWith(viagem, 'SAIDA', substituta, expect.anything());
@@ -182,11 +189,32 @@ describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
     expect(screen.getByRole('button', { name: 'Carregar foto' })).toHaveFocus();
     expect(screen.getByText('Foto removida.')).toHaveAttribute('role', 'status');
     expect(screen.queryByAltText(/Prévia/)).not.toBeInTheDocument();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa');
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa-1'));
     expect(screen.getByLabelText(/Odômetro de Saída/)).toHaveValue(35000);
     confirmar();
     expect(screen.getByText(/Tire ou carregue a foto/)).toBeInTheDocument();
     expect(onSalvar).not.toHaveBeenCalled();
+  });
+
+  it('revoga a URL temporária da prévia ao desmontar o campo', () => {
+    const { unmount } = render(
+      <CampoFotoOdometro
+        fase="SAIDA"
+        arquivo={fotoJpeg()}
+        erro={null}
+        validando={false}
+        onChange={vi.fn().mockResolvedValue(undefined)}
+        obrigatoria
+      />,
+    );
+
+    expect(screen.getByAltText(/Prévia da foto do odômetro/)).toHaveAttribute(
+      'src',
+      'blob:previa-1',
+    );
+    unmount();
+
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa-1');
   });
 
   it('ajusta o diálogo quando o teclado reduz a área visual', () => {

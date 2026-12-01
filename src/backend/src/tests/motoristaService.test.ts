@@ -30,7 +30,7 @@ const ADM = { id: 1, perfil: PERFIS.ADMINISTRADOR };
 const GF = { id: 2, perfil: PERFIS.GESTOR_FROTA };
 const GS = { id: 3, perfil: PERFIS.GESTOR_SVO };
 const novo = { usuario_id: 5, numero_cnh: '01234567890', categoria_cnh: 'B', validade_cnh: '2030-12-31' } as const;
-const detalhe = { id: 9, usuario_id: 5, nome: 'Sintético', numero_cnh: '01234567890', categoria_cnh: 'B', validade_cnh: '2030-12-31', tipo_motorista: 'FROTA' as const, status: 'DISPONIVEL' as const };
+const detalhe = { id: 9, usuario_id: 5, nome: 'Sintético', numero_cnh: '01234567890', categoria_cnh: 'B', validade_cnh: '2030-12-31', tipo_motorista: 'FROTA' as const, status: 'DISPONIVEL' as const, revisao_cnh: 1, cnh_revisada_em: null };
 
 const erroUnique = (constraint: string) => Object.assign(new Error('duplicate key'), { code: '23505', constraint });
 
