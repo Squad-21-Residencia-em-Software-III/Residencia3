@@ -155,9 +155,9 @@ describe('Transição de viagem com a foto (SCRUM-208)', () => {
 
   it('repassa o evidencia_id (texto ou número) ao iniciar e ao finalizar', async () => {
     await request(app).patch('/api/viagens/5/iniciar').set('Authorization', token).send({ tipo_operacao: 'SVO', km_inicial: 100, evidencia_id: '7' });
-    expect(viagemService.iniciarViagem).toHaveBeenCalledWith('SVO', 5, 100, expect.anything(), 7);
+    expect(viagemService.iniciarViagem).toHaveBeenCalledWith('SVO', 5, 100, expect.anything(), 7, undefined);
     await request(app).patch('/api/viagens/5/finalizar').set('Authorization', token).send({ tipo_operacao: 'SVO', km_final: 150, evidencia_id: 8 });
-    expect(viagemService.finalizarViagem).toHaveBeenCalledWith('SVO', 5, 150, expect.anything(), 8);
+    expect(viagemService.finalizarViagem).toHaveBeenCalledWith('SVO', 5, 150, expect.anything(), 8, undefined);
   });
 
   it.each(['abc', '0', '-1', '1.5', ''])('recusa evidencia_id inválido: %s', async (valor) => {

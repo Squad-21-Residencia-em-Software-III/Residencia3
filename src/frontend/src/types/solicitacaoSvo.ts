@@ -10,13 +10,21 @@ export type StatusOrdemSvo =
 
 export type CanalOrigemSolicitacaoSvo = 'INTERNA' | 'EXTERNA';
 
-export interface SolicitacaoSvo {
+export interface LocalizacoesSolicitacaoSvo {
+  local_ocorrencia: string;
+  local_lat?: number | null;
+  local_lng?: number | null;
+  destino?: string | null;
+  destino_lat?: number | null;
+  destino_lng?: number | null;
+}
+
+export interface SolicitacaoSvo extends LocalizacoesSolicitacaoSvo {
   id: number;
   registrante_id: number | null;
   canal_origem?: CanalOrigemSolicitacaoSvo;
   protocolo?: string | null;
   dados_solicitante: string;
-  local_ocorrencia: string;
   material_sensivel: boolean;
   status: StatusSolicitacaoSvo;
   observacoes?: string | null;
@@ -40,6 +48,7 @@ export interface OrdemSvo {
 
 /** GET /solicitacoes-svo/:id: a solicitação com a ordem ativa, quando houver. */
 export interface SolicitacaoSvoDetalhada extends SolicitacaoSvo {
+  analise_iniciada_em?: string | null;
   ordem: OrdemSvo | null;
 }
 
@@ -59,6 +68,21 @@ export interface ConfirmacaoSvo {
   solicitacao: SolicitacaoSvo;
   ordem: OrdemSvo;
 }
+
+/** PATCH /solicitacoes-svo/:id/iniciar-analise (SCRUM-266): só solicitações externas em triagem. */
+export interface InicioAnaliseSvo {
+  solicitacao: SolicitacaoSvo;
+  analise_iniciada_em: string | null;
+}
+
+/** Registros antigos não trazem `canal_origem`: foram feitos pela equipe, ou seja, INTERNA. */
+export const canalDaSolicitacaoSvo = (s: Pick<SolicitacaoSvo, 'canal_origem'>): CanalOrigemSolicitacaoSvo =>
+  s.canal_origem === 'EXTERNA' ? 'EXTERNA' : 'INTERNA';
+
+export const LABELS_CANAL_ORIGEM_SVO: Record<CanalOrigemSolicitacaoSvo, string> = {
+  INTERNA: 'Interna',
+  EXTERNA: 'Externa',
+};
 
 export const LABELS_STATUS_SOLICITACAO_SVO: Record<StatusSolicitacaoSvo, string> = {
   EM_TRIAGEM: 'Aguardando análise',

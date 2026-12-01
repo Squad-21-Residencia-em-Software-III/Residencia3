@@ -5,15 +5,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { ApiError } from '../../services/api/http';
 import { equipesSvoApi } from '../../services/api/equipesSvoApi';
+import { motoristasApi } from '../../services/api/motoristasApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
+import { roteiroSvoApi } from '../../services/api/roteiroSvoApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista } from '../../types/motorista';
 import type { Veiculo } from '../../types/veiculo';
-import { CODIGO_CONFIRMAR_INTERVALO, type ConflitoIntervaloSvo } from '../../types/viagem';
+import { CODIGO_CONFIRMAR_INTERVALO, type ConflitoIntervaloSvo, type OrdemPendenteSvo, type Viagem } from '../../types/viagem';
 import { ModalAgendarColetaSvo } from './ModalAgendarColetaSvo';
 
 vi.mock('../../services/api/equipesSvoApi', () => ({ equipesSvoApi: { listarDisponiveis: vi.fn(), integrantesEquipe: vi.fn(), disponibilidadeIntegrantes: vi.fn(), designacoes: vi.fn() } }));
+vi.mock('../../services/api/roteiroSvoApi', () => ({ roteiroSvoApi: { sede: vi.fn(), porOrdem: vi.fn() } }));
 vi.mock('../../services/api/viagensApi', () => ({ viagensApi: { agendarColetaSvo: vi.fn(), reprogramarColetaSvo: vi.fn() } }));
+vi.mock('../../services/api/motoristasApi', () => ({ motoristasApi: { consultarCnhNoPeriodo: vi.fn() } }));
 vi.mock('../../services/api/veiculosApi', () => ({
   veiculosApi: { listarOcupacaoSvo: vi.fn() },
 }));
@@ -23,8 +27,8 @@ const veiculos: Veiculo[] = [
   { id: 2, placa: 'SVO2B22', modelo: 'Rabecão', tipo_frota: 'SVO', capacidade_maxima: 4, lotacao_cabine: 3, km_atual: 0, status: 'DISPONIVEL' },
 ];
 const motoristas: Motorista[] = [
-  { id: 5, usuario_id: 5, nome: 'Ana SVO', numero_cnh: '1', categoria_cnh: 'D', validade_cnh: '2030-01-01', tipo_motorista: 'SVO', status: 'DISPONIVEL' },
-  { id: 6, usuario_id: 6, nome: 'Beto Frota', numero_cnh: '2', categoria_cnh: 'B', validade_cnh: '2030-01-01', tipo_motorista: 'FROTA', status: 'DISPONIVEL' },
+  { id: 5, usuario_id: 5, nome: 'Ana SVO', cnh_final: '0001', categoria_cnh: 'D', validade_cnh: '2030-01-01', tipo_motorista: 'SVO', status: 'DISPONIVEL' },
+  { id: 6, usuario_id: 6, nome: 'Beto Frota', cnh_final: '0002', categoria_cnh: 'B', validade_cnh: '2030-01-01', tipo_motorista: 'FROTA', status: 'DISPONIVEL' },
 ];
 const ordem = {
   ordem_id: 40,
@@ -36,12 +40,13 @@ const ordem = {
 
 const api = vi.mocked(viagensApi);
 
-function abrir(onAtualizarRecursos = vi.fn().mockResolvedValue(undefined)) {
+function abrir(onAtualizarRecursos = vi.fn().mockResolvedValue(undefined), viagensSvo: Viagem[] = [], ordemSelecionada: OrdemPendenteSvo = ordem) {
   const onAgendada = vi.fn();
   const onClose = vi.fn();
   render(
     <ModalAgendarColetaSvo
-      ordem={ordem}
+      ordem={ordemSelecionada}
+      viagensSvo={viagensSvo}
       veiculos={veiculos}
       motoristas={motoristas}
       onClose={onClose}
@@ -62,6 +67,9 @@ function daquiA(horas: number) {
 describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(motoristasApi.consultarCnhNoPeriodo).mockResolvedValue([
+      { ...motoristas[0], impedimento_cnh_no_periodo: null },
+    ]);
     vi.mocked(veiculosApi.listarOcupacaoSvo).mockResolvedValue([]);
     vi.mocked(equipesSvoApi.listarDisponiveis).mockResolvedValue({ periodo: { inicio: '', fim: '' }, equipes: [{ id: 12, nome_equipe: 'Equipe 12' }] });
     vi.mocked(equipesSvoApi.integrantesEquipe).mockResolvedValue([{ id: 22, nome: 'Maria', email: 'maria@exemplo.com' }]);
@@ -71,6 +79,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
 
   afterEach(() => {
     RECURSOS_BACKEND.agendamentoTemporalSvo = false;
+    RECURSOS_BACKEND.mapasSvo = false;
   });
 
   it('só oferece veículo e motorista SVO', () => {
@@ -176,7 +185,9 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
       vi.mocked(veiculosApi.listarOcupacaoSvo).mockRejectedValueOnce(new Error('Falha na consulta'));
       abrir();
       expect(await screen.findByText(/Não foi possível carregar a ocupação dos veículos/)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Agendar coleta' })).toBeEnabled();
+      fireEvent.change(screen.getByLabelText(/Início previsto/), { target: { value: daquiA(24) } });
+      fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(25) } });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Agendar coleta' })).toBeEnabled());
     });
 
     const viagem = {
@@ -204,6 +215,39 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
       vi.mocked(equipesSvoApi.integrantesEquipe).mockResolvedValue([maria, joao]);
       vi.mocked(equipesSvoApi.disponibilidadeIntegrantes).mockResolvedValue([maria, joao].map((i) => ({ ...i, disponivel: true })));
     }
+
+    it('repete a consulta SVO sem perder a composição nem permitir envio durante a falha', async () => {
+      carregarComposicao();
+      const consultar = vi.mocked(motoristasApi.consultarCnhNoPeriodo);
+      consultar.mockRejectedValueOnce(new Error('Falha temporária'));
+      abrirReagendamento();
+      const retry = await screen.findByRole('button', { name: 'Tentar novamente' });
+      expect(screen.getByRole('button', { name: 'Reagendar coleta' })).toBeDisabled();
+      await waitFor(() => expect(retry).toBeEnabled());
+      fireEvent.click(retry);
+      await waitFor(() => expect(screen.getByLabelText('Motorista SVO *')).toHaveValue('5'));
+      expect(api.reprogramarColetaSvo).not.toHaveBeenCalled();
+    });
+
+    it('retira a seleção do motorista anterior quando a CNH não cobre o novo período', async () => {
+      carregarComposicao();
+      const consultar = vi.mocked(motoristasApi.consultarCnhNoPeriodo);
+      const motivo = 'A CNH do motorista vence antes do fim previsto.';
+      consultar
+        .mockResolvedValueOnce([{ ...motoristas[0], impedimento_cnh_no_periodo: null }])
+        .mockResolvedValueOnce([{ ...motoristas[0], impedimento_cnh_no_periodo: motivo }]);
+      abrirReagendamento();
+      const motorista = screen.getByLabelText('Motorista SVO *');
+      await waitFor(() => expect(motorista).toHaveValue('5'));
+
+      fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(30) } });
+
+      expect(await screen.findByRole('option', { name: /designado anteriormente.*vence antes/ })).toBeDisabled();
+      expect(motorista).toHaveValue('');
+      expect(screen.getByText(/Motorista designado anteriormente: Ana\./)).toHaveTextContent(motivo);
+      expect(screen.getByRole('button', { name: 'Reagendar coleta' })).toBeDisabled();
+      expect(api.reprogramarColetaSvo).not.toHaveBeenCalled();
+    });
 
     it('altera apenas o horário e preserva a composição persistida', async () => {
       carregarComposicao();
@@ -360,4 +404,42 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
       expect(onAgendada).not.toHaveBeenCalled();
     });
   });
+  it('agenda uma ordem adicional no roteiro existente, preservando versão, sequência e destinos', async () => {
+    RECURSOS_BACKEND.agendamentoTemporalSvo = true;
+    RECURSOS_BACKEND.mapasSvo = true;
+    vi.mocked(roteiroSvoApi.sede).mockResolvedValue({ endereco: 'Sede', coordenadas: null });
+    vi.mocked(roteiroSvoApi.porOrdem).mockResolvedValue({
+      deslocamentoId: 7, status: 'PLANEJADO', versao: 2, versaoSaida: null, encerramento: null, distanciaMetros: null,
+      metodo: 'INDISPONIVEL', geometria: null,
+      roteiro: {
+        origem: { endereco: 'Sede', coordenadas: null }, destinoFinal: { endereco: 'Pátio', coordenadas: null },
+        etapas: [
+          { id: 4, chave: 'coleta-22', ordemId: 22, tipo: 'COLETA', endereco: 'Ocorrência A', coordenadas: null, realizadaEm: null },
+          { id: 5, chave: 'entrega-22', ordemId: 22, tipo: 'ENTREGA', endereco: 'Destino A', coordenadas: null, realizadaEm: null },
+        ],
+      },
+    });
+    api.agendarColetaSvo.mockResolvedValue({} as never);
+    abrir(undefined, [{ id: 22, tipo_operacao: 'SVO', status: 'AGENDADA', veiculo_id: 2, motorista_id: 5 } as Viagem], {
+      ...ordem, local_lat: 0, local_lng: -37, destino: 'Destino B', destino_lat: -10, destino_lng: 0,
+    });
+    fireEvent.change(screen.getByLabelText(/Início previsto/), { target: { value: daquiA(2) } });
+    fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(3) } });
+    // A lista de deslocamentos depende da elegibilidade assíncrona da CNH.
+    await userEvent.selectOptions(await screen.findByLabelText('Ordem de um deslocamento existente'), '22');
+    const carregarRoteiro = await screen.findByRole('button', { name: 'Carregar roteiro v2' });
+    await waitFor(() => expect(carregarRoteiro).toBeEnabled());
+    await userEvent.click(carregarRoteiro);
+    await userEvent.click(screen.getByRole('button', { name: 'Subir coleta da ordem #40' }));
+    fireEvent.change(screen.getByLabelText('Justificativa do roteiro'), { target: { value: 'Inclusão da ordem 40' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
+    await waitFor(() => expect(api.agendarColetaSvo).toHaveBeenCalledOnce());
+    const agendamento = api.agendarColetaSvo.mock.calls[0]![0].roteiro_svo!;
+    expect(agendamento).toMatchObject({ deslocamentoId: 7, versao: 2, justificativa: 'Inclusão da ordem 40' });
+    expect(agendamento.roteiro.etapas.map(({ endereco }) => endereco)).toEqual(['Ocorrência A', ordem.local_ocorrencia, 'Destino A', 'Destino B']);
+    expect(agendamento.roteiro.etapas[1]?.coordenadas).toEqual({ latitude: 0, longitude: -37 });
+    expect(agendamento.roteiro.etapas[3]?.coordenadas).toEqual({ latitude: -10, longitude: 0 });
+    expect(agendamento.roteiro.etapas[2]?.id).toBe(5);
+  });
+
 });

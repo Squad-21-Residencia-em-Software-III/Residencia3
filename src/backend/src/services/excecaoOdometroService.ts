@@ -19,7 +19,7 @@ import {
 import { notificacaoSvoService } from './notificacaoSvoService';
 import { publicarNotificacao } from './publicacaoNotificacoes';
 import {
-  deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, evidenciaDaFase, type FaseOdometro,
+  deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, evidenciaDaFase, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, type FaseOdometro,
 } from './evidenciaOdometroTransicao';
 import { buscarParaAtualizar, garantirAcesso, garantirAcessoAoRegistro, OPERACOES } from './viagemService';
 
@@ -36,18 +36,19 @@ function exigirRecurso() {
 async function garantirFaseAberta(trx: Knex.Transaction, ref: Referencia, viagem: Registro) {
   const { tipo_operacao: tipo, fase, viagem_id: id } = ref;
   const operacao = OPERACOES[tipo];
-  const valida = fase === 'SAIDA'
+  const deslocamento = tipo !== 'SVO' ? undefined : fase === 'SAIDA'
+    ? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id)
+    : await deslocamentoDaOrdem(trx, id);
+  let valida = fase === 'SAIDA'
     ? viagem.status === operacao.agendada
     : tipo === 'SVO' ? ordemSvoEmCurso(viagem.status) : viagem.status === operacao.emAndamento;
+  if (fase === 'CHEGADA' && deslocamento && exigeEncerramentoFisicoSvo(deslocamento)) {
+    valida = deslocamento.status === 'EM_CURSO' && deslocamento.motorista_id === viagem.motorista_id &&
+      (await ordemReferenciaFinalizacaoSvo(trx, deslocamento.id)).referenciaId === id;
+  }
   if (!valida) throw new AppError('A fase informada já foi encerrada ou ainda não está disponível.', 409);
 
-  let alvo: number | undefined = id;
-  if (tipo === 'SVO') {
-    const deslocamento = fase === 'SAIDA'
-      ? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id)
-      : await deslocamentoDaOrdem(trx, id);
-    alvo = deslocamento?.motorista_id === viagem.motorista_id ? deslocamento?.id : undefined;
-  }
+  const alvo = tipo !== 'SVO' ? id : deslocamento?.motorista_id === viagem.motorista_id ? deslocamento?.id : undefined;
   if (alvo !== undefined && await evidenciaDaFase(trx, tipo, alvo, fase)) {
     throw new AppError('Esta fase já tem comprovação de odômetro.', 409);
   }

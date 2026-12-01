@@ -73,6 +73,16 @@ describe('fila de coletas SVO', () => {
     await reavaliarFilaSvo(trx, 7);
     expect(tabelas.ordens_svo[2].liberada_em).toEqual(momento('16:40'));
   });
+  it.each(['infinity', '-infinity', Infinity, -Infinity])('não libera coleta com validade não finita (%s)', async (validade) => {
+    const tabelas = {
+      ordens_svo: [ordem(2, '16:20', '17:00')],
+      veiculos: [{ id: 1, status: 'DISPONIVEL', tipo_frota: 'SVO', capacidade_maxima: 4 }],
+      motoristas: [{ id: 2, status: 'DISPONIVEL', tipo_motorista: 'SVO', validade_cnh: validade }],
+      equipes_svo: [{ id: 3 }], escalas_svo: [], alertas_atraso_svo: [],
+    };
+    await reavaliarFilaSvo(banco(tabelas, momento('16:40')), 7);
+    expect(tabelas.ordens_svo[0].liberada_em).toBeNull();
+  });
   it('libera equipe existente sem escala cadastrada', async () => {
     const tabelas = {
       ordens_svo: [ordem(2, '16:20', '17:00')],
