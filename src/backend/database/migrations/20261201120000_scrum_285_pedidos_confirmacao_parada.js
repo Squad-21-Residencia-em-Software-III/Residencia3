@@ -9,24 +9,52 @@ exports.up = async (knex) => {
       versao_roteiro integer NOT NULL CHECK (versao_roteiro >= 1),
       motorista_id integer NOT NULL REFERENCES motoristas(id) ON DELETE RESTRICT,
       solicitado_por integer NOT NULL REFERENCES usuarios(id) ON DELETE RESTRICT,
+      sessao_apresentacao varchar(128) NULL,
+      apresentado_em timestamptz NULL,
       registrado_em timestamptz NOT NULL DEFAULT clock_timestamp(),
       respondido_em timestamptz NULL,
       origem_decisao varchar(20) NULL,
       chave_idempotencia uuid NULL,
+      hash_decisao bytea NULL CHECK (hash_decisao IS NULL OR octet_length(hash_decisao) = 32),
+      invalidado_em timestamptz NULL,
+      motivo_invalidacao varchar(100) NULL,
       CONSTRAINT fk_pedido_conf_parada_viagem FOREIGN KEY (viagem_frota_id, solicitacao_id)
         REFERENCES viagens_frota (id, solicitacao_id) ON DELETE RESTRICT,
       CONSTRAINT fk_pedido_conf_parada_item FOREIGN KEY (solicitacao_id, parada_id)
         REFERENCES solicitacoes_viagem_paradas (solicitacao_id, id) ON DELETE RESTRICT,
       CONSTRAINT fk_pedido_conf_parada_versao FOREIGN KEY (solicitacao_id, versao_roteiro, parada_id)
         REFERENCES solicitacoes_viagem_roteiro_paradas (solicitacao_id, versao, parada_id) ON DELETE RESTRICT,
-      CONSTRAINT uq_pedido_conf_parada_viagem UNIQUE (viagem_frota_id, parada_id),
+      CONSTRAINT uq_pedido_conf_parada_viagem_versao UNIQUE (viagem_frota_id, parada_id, versao_roteiro),
       CONSTRAINT chk_pedido_conf_parada_origem CHECK (
         origem_decisao IS NULL OR origem_decisao IN ('MANUAL', 'AUTOMATICA')
+      ),
+      CONSTRAINT chk_pedido_conf_parada_estado CHECK (
+        NOT (respondido_em IS NOT NULL AND invalidado_em IS NOT NULL)
+      ),
+      CONSTRAINT chk_pedido_conf_parada_apresentacao CHECK (
+        (apresentado_em IS NULL AND sessao_apresentacao IS NULL)
+        OR (
+          apresentado_em IS NOT NULL
+          AND sessao_apresentacao IS NOT NULL
+          AND length(btrim(sessao_apresentacao)) > 0
+          AND isfinite(apresentado_em)
+          AND apresentado_em >= registrado_em
+        )
+      ),
+      CONSTRAINT chk_pedido_conf_parada_invalidacao CHECK (
+        (invalidado_em IS NULL AND motivo_invalidacao IS NULL)
+        OR (
+          invalidado_em IS NOT NULL
+          AND motivo_invalidacao IS NOT NULL
+          AND length(btrim(motivo_invalidacao)) > 0
+          AND isfinite(invalidado_em)
+          AND invalidado_em >= registrado_em
+        )
       ),
       CONSTRAINT chk_pedido_conf_parada_datas CHECK (
         isfinite(registrado_em)
         AND (
-          (respondido_em IS NULL AND origem_decisao IS NULL)
+          (respondido_em IS NULL AND origem_decisao IS NULL AND hash_decisao IS NULL)
           OR (
             respondido_em IS NOT NULL
             AND origem_decisao IS NOT NULL
@@ -37,6 +65,14 @@ exports.up = async (knex) => {
       )
     );
 
+    CREATE UNIQUE INDEX uq_pedido_conf_parada_aberto
+      ON pedidos_confirmacao_parada_adm (viagem_frota_id, parada_id)
+      WHERE respondido_em IS NULL AND invalidado_em IS NULL;
+
+    CREATE UNIQUE INDEX uq_pedido_conf_parada_decidido
+      ON pedidos_confirmacao_parada_adm (viagem_frota_id, parada_id)
+      WHERE respondido_em IS NOT NULL;
+
     CREATE UNIQUE INDEX uq_pedido_conf_parada_chave
       ON pedidos_confirmacao_parada_adm (viagem_frota_id, chave_idempotencia)
       WHERE chave_idempotencia IS NOT NULL;
@@ -46,8 +82,14 @@ exports.up = async (knex) => {
     BEGIN
       IF TG_OP = 'INSERT' THEN
         NEW.registrado_em := clock_timestamp();
+        IF NEW.apresentado_em IS NOT NULL THEN
+          NEW.apresentado_em := GREATEST(NEW.registrado_em, clock_timestamp());
+        END IF;
         IF NEW.respondido_em IS NOT NULL THEN
-          NEW.respondido_em := GREATEST(NEW.registrado_em, clock_timestamp());
+          NEW.respondido_em := GREATEST(COALESCE(NEW.apresentado_em, NEW.registrado_em), clock_timestamp());
+        END IF;
+        IF NEW.invalidado_em IS NOT NULL THEN
+          NEW.invalidado_em := GREATEST(NEW.registrado_em, clock_timestamp());
         END IF;
         RETURN NEW;
       END IF;
@@ -60,12 +102,23 @@ exports.up = async (knex) => {
         RAISE EXCEPTION 'Identidade do pedido de confirmação de parada é imutável.' USING ERRCODE = '23514';
       END IF;
 
-      IF OLD.respondido_em IS NOT NULL THEN
-        RAISE EXCEPTION 'Decisão do pedido de confirmação de parada é imutável.' USING ERRCODE = '23514';
+      IF OLD.apresentado_em IS NOT NULL AND ROW(OLD.apresentado_em, OLD.sessao_apresentacao)
+         IS DISTINCT FROM ROW(NEW.apresentado_em, NEW.sessao_apresentacao) THEN
+        RAISE EXCEPTION 'Apresentação do pedido de confirmação de parada é imutável.' USING ERRCODE = '23514';
       END IF;
 
+      IF OLD.respondido_em IS NOT NULL OR OLD.invalidado_em IS NOT NULL THEN
+        RAISE EXCEPTION 'Estado terminal do pedido de confirmação de parada é imutável.' USING ERRCODE = '23514';
+      END IF;
+
+      IF OLD.apresentado_em IS NULL AND NEW.apresentado_em IS NOT NULL THEN
+        NEW.apresentado_em := GREATEST(OLD.registrado_em, clock_timestamp());
+      END IF;
       IF NEW.respondido_em IS NOT NULL THEN
-        NEW.respondido_em := GREATEST(OLD.registrado_em, clock_timestamp());
+        NEW.respondido_em := GREATEST(COALESCE(NEW.apresentado_em, OLD.registrado_em), clock_timestamp());
+      END IF;
+      IF NEW.invalidado_em IS NOT NULL THEN
+        NEW.invalidado_em := GREATEST(OLD.registrado_em, clock_timestamp());
       END IF;
       RETURN NEW;
     END $$;
@@ -83,7 +136,7 @@ exports.up = async (knex) => {
     await knex.raw('REVOKE ALL ON TABLE pedidos_confirmacao_parada_adm FROM PUBLIC, ??', [appUser]);
     await knex.raw('GRANT SELECT, INSERT ON TABLE pedidos_confirmacao_parada_adm TO ??', [appUser]);
     await knex.raw(
-      'GRANT UPDATE (respondido_em, origem_decisao, chave_idempotencia) ON TABLE pedidos_confirmacao_parada_adm TO ??',
+      'GRANT UPDATE (apresentado_em, sessao_apresentacao, respondido_em, origem_decisao, chave_idempotencia, hash_decisao, invalidado_em, motivo_invalidacao) ON TABLE pedidos_confirmacao_parada_adm TO ??',
       [appUser],
     );
     await knex.raw('GRANT USAGE ON SEQUENCE pedidos_confirmacao_parada_adm_id_seq TO ??', [appUser]);

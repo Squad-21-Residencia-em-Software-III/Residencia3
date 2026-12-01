@@ -71,7 +71,17 @@ export async function validarParadaDoMarco(trx: Knex.Transaction, marco: Extract
 
 async function carregarAlvo(trx: Knex.Transaction, alvo: Alvo, exigirAberto: boolean) {
   const adm = alvo.operacao === 'ADMINISTRATIVA';
-  if (!adm) await travarAgendaSvo(trx);
+  if (!adm) {
+    await travarAgendaSvo(trx);
+  } else {
+    // Ordem canônica alinhada à SCRUM-280/285: solicitacoes_viagem (SHARE) -> viagens_frota (UPDATE).
+    const ref = await trx('viagens_frota')
+      .where({ id: alvo.viagemId })
+      .first<{ solicitacao_id: number | null }>('solicitacao_id');
+    if (ref?.solicitacao_id != null) {
+      await trx('solicitacoes_viagem').where({ id: ref.solicitacao_id }).forShare().first('id');
+    }
+  }
   const semRoteiro = 'ordemSaidaId' in alvo;
   const registro = await trx(adm ? 'viagens_frota' : semRoteiro ? 'ordens_svo' : 'deslocamentos_svo')
     .where({ id: adm ? alvo.viagemId : semRoteiro ? alvo.ordemSaidaId : alvo.deslocamentoId }).forUpdate().first();

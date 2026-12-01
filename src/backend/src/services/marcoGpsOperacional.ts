@@ -60,10 +60,10 @@ function apresentarRecibo(recibo: Pick<Recibo, 'checkpoint_id' | 'confirmado_em'
 
 export async function prepararReenvioMarco(
   trx: Knex.Transaction, autor: AutorMarcoGps, registro: Registro, escopo: string,
-  entrada: EntradaMarcoGps | undefined, km?: number, foto?: number,
+  entrada: EntradaMarcoGps | undefined, km?: number, foto?: number, sessaoValidada?: string,
 ) {
   if (!entrada) return;
-  const sessao = await revalidarAutorGps(trx, autor);
+  const sessao = (await revalidarAutorGps(trx, autor)) ?? sessaoValidada;
   if (autor.perfil === PERFIS.GESTOR_FROTA) {
     const viagemId = Number(escopo.split(':')[2]);
     if (!await gestorCompetenteGps(trx, autor.id, { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'SAIDA' })) {

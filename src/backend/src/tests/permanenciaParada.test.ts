@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { carregarParametrosConfirmacaoParadas } from '../config/env';
 import { avaliarPermanenciaParada } from '../services/permanenciaParada';
 
 const ids = { viagemId: 1, paradaId: 2, motoristaId: 3, versaoRoteiro: 4 };
@@ -92,5 +93,29 @@ describe('permanência automática para parada administrativa (SCRUM-285 / C03)'
     expect(avaliarPermanenciaParada({ ...contexto, pedido: { ...contexto.pedido, respondido: true } })).toBeNull();
     expect(avaliarPermanenciaParada({ ...contexto, parametros: undefined })).toBeNull();
     expect(avaliarPermanenciaParada({ ...contexto, parada: { ...contexto.parada, versaoRoteiro: 5 } })).toBeNull();
+  });
+
+  it('falha fechado na leitura de parâmetros do servidor quando ausentes ou fora de faixa', () => {
+    expect(carregarParametrosConfirmacaoParadas({})).toBeNull();
+    expect(carregarParametrosConfirmacaoParadas({ CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '15000' })).toBeNull();
+    expect(carregarParametrosConfirmacaoParadas({
+      CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '60000',
+      CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '15',
+    })).toBeNull();
+    expect(carregarParametrosConfirmacaoParadas({
+      CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '15000',
+      CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '150',
+    })).toBeNull();
+    expect(carregarParametrosConfirmacaoParadas({
+      CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '15000',
+      CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '15',
+      CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS: '30000',
+      CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS: '5000',
+    })).toEqual({
+      intervaloMaximoMs: 15_000,
+      precisaoMaximaMetros: 15,
+      frescorMaximoMs: 30_000,
+      toleranciaRelogioMs: 5_000,
+    });
   });
 });

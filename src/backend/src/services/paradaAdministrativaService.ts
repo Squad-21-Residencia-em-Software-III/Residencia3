@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
 import { z } from 'zod';
 import { db } from '../config/database';
@@ -5,9 +6,12 @@ import { env } from '../config/env';
 import { PERFIS } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
-import { checkpointGpsModel } from '../models/checkpointGpsModel';
 import type { ParadaRoteiroAdministrativo } from '../models/roteiroAdministrativoModel';
-import { validarDecisaoManualParada } from './decisaoManualParada';
+import {
+  decisaoManualParadaSchema,
+  validarDecisaoManualParada,
+  type DecisaoManualParadaInput,
+} from './decisaoManualParada';
 import {
   gestorCompetenteGps,
   revalidarAutorGps,
@@ -16,11 +20,12 @@ import {
 import {
   avaliarPermanenciaParada,
   type AmostraPermanencia,
-  type ParametrosPermanenciaParada,
 } from './permanenciaParada';
 import { registrarCheckpointParadaAdministrativa } from './viagemService';
 
 const PEDIDOS = 'pedidos_confirmacao_parada_adm';
+const LIMITE_AMOSTRAS_PERMANENCIA = 1_000;
+const JANELA_MINIMA_LEITURA_MS = 5 * 60_000;
 
 interface ViagemAdmRow {
   id: number;
@@ -38,21 +43,63 @@ interface PedidoConfirmacaoRow {
   versao_roteiro: number;
   motorista_id: number;
   solicitado_por: number;
+  sessao_apresentacao: string | null;
+  apresentado_em: Date | null;
   registrado_em: Date;
   respondido_em: Date | null;
   origem_decisao: 'MANUAL' | 'AUTOMATICA' | null;
   chave_idempotencia: string | null;
+  hash_decisao: Buffer | null;
+  invalidado_em: Date | null;
+  motivo_invalidacao: string | null;
 }
 
-export const avaliarPermanenciaParadaBodySchema = z.strictObject({
-  intervaloMaximoMs: z.number().int().positive().max(59_999),
-  precisaoMaximaMetros: z.number().positive().max(100),
-  frescorMaximoMs: z.number().int().positive().max(300_000).optional(),
-  toleranciaRelogioMs: z.number().int().nonnegative().max(30_000).optional(),
-});
+/**
+ * O corpo de avaliar-permanencia não aceita nenhum limiar operacional do cliente (C03).
+ * Todos os parâmetros vêm exclusivamente da configuração validada no servidor.
+ */
+export const avaliarPermanenciaParadaBodySchema = z.strictObject({});
+
+function normalizarEvidenciaParaHash(evidencia: Extract<DecisaoManualParadaInput, { decisao: 'REALIZADA' }>['evidencia']) {
+  if (evidencia.origem === 'GPS') {
+    return {
+      origem: 'GPS',
+      gps: {
+        latitude: evidencia.gps.latitude,
+        longitude: evidencia.gps.longitude,
+        precisaoMetros: evidencia.gps.precisaoMetros,
+        capturadoEm: new Date(evidencia.gps.capturadoEm).toISOString(),
+      },
+    };
+  }
+  return evidencia;
+}
+
+function hashDecisaoParada(decisao: DecisaoManualParadaInput): Buffer {
+  const canonico = decisao.decisao === 'REALIZADA'
+    ? [decisao.paradaId, decisao.versaoRoteiro, decisao.decisao, normalizarEvidenciaParaHash(decisao.evidencia)]
+    : [decisao.paradaId, decisao.versaoRoteiro, decisao.decisao, decisao.motivo];
+  return createHash('sha256').update(JSON.stringify(canonico)).digest();
+}
+
+function chaveIdempotenciaAutomatica(
+  viagemId: number,
+  paradaId: number,
+  versaoRoteiro: number,
+  pedidoId: number,
+): string {
+  const bytes = createHash('sha256')
+    .update(`scrum-285:auto:${viagemId}:${paradaId}:${versaoRoteiro}:${pedidoId}`)
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 async function carregarContextoParada(trx: Knex.Transaction, viagemId: number, paradaId: number) {
-  // Ordem canônica alinhada à SCRUM-280: solicitacoes_viagem -> viagens_frota -> solicitacoes_viagem_paradas.
+  // Ordem canônica alinhada à SCRUM-280/281/288: solicitacoes_viagem -> viagens_frota -> solicitacoes_viagem_paradas.
   const viagemBasica = await trx('viagens_frota')
     .where({ id: viagemId })
     .first<{ solicitacao_id: number }>('solicitacao_id');
@@ -101,7 +148,7 @@ export const paradaAdministrativaService = {
     }
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
-      await revalidarAutorGps(trx, autor);
+      const sessao = await revalidarAutorGps(trx, autor);
 
       const ehMotorista = autor.perfil === PERFIS.MOTORISTA_FROTA && ctx.motoristaUsuarioId === autor.id;
       const ehGestor =
@@ -110,18 +157,65 @@ export const paradaAdministrativaService = {
       if (!ehMotorista && !ehGestor) {
         throw new AppError('Usuário sem permissão para solicitar confirmação desta parada.', 403);
       }
+      if (!sessao) {
+        throw new AppError('Sessão operacional necessária para solicitar confirmação da parada.', 401);
+      }
       if (ctx.viagem.status !== 'EM_ANDAMENTO' || !ctx.solicitacao.versao_roteiro) {
         throw new AppError('A viagem precisa estar em andamento com roteiro publicado.', 409);
       }
-
-      const existente = await trx<PedidoConfirmacaoRow>(PEDIDOS)
-        .where({ viagem_frota_id: viagemId, parada_id: paradaId })
-        .forUpdate()
-        .first();
-      if (existente) return existente;
-
       if (ctx.parada.estado !== 'PENDENTE' || ctx.proximaPendente?.id !== paradaId) {
         throw new AppError('Apenas a próxima parada pendente pode receber pedido de confirmação.', 409, 'PARADA_ESTADO_DESATUALIZADO');
+      }
+
+      const versaoAtual = ctx.solicitacao.versao_roteiro;
+      const aberto = await trx<PedidoConfirmacaoRow>(PEDIDOS)
+        .where({ viagem_frota_id: viagemId, parada_id: paradaId })
+        .whereNull('respondido_em')
+        .whereNull('invalidado_em')
+        .forUpdate()
+        .first();
+
+      if (aberto) {
+        if (aberto.versao_roteiro === versaoAtual && aberto.motorista_id === ctx.viagem.motorista_id) {
+          // Se o pedido foi aberto por gestor sem apresentação verificável, a chamada da sessão ativa
+          // do motorista designado registra o marco imutável de apresentação que inicia o relógio C03.
+          if (ehMotorista && aberto.apresentado_em === null) {
+            const [apresentado] = await trx<PedidoConfirmacaoRow>(PEDIDOS)
+              .where({ id: aberto.id })
+              .update({
+                apresentado_em: trx.raw('clock_timestamp()'),
+                sessao_apresentacao: sessao,
+              })
+              .returning('*');
+            await auditoriaModel.registrar(
+              {
+                usuario_id: autor.id,
+                modulo: MODULOS_AUDITORIA.VIAGENS,
+                acao: `APRESENTOU_CONFIRMACAO_PARADA viagem=${viagemId} parada=${paradaId} pedido=${aberto.id} versao=${versaoAtual}`,
+              },
+              trx,
+            );
+            return apresentado!;
+          }
+          return aberto;
+        }
+
+        // Roteiro foi revisado (ex.: v1 -> v2) ou atribuição mudou: invalida explicitamente o pedido
+        // anterior preservando o histórico imutável e sem reutilizar seu relógio ou recibo.
+        await trx(PEDIDOS)
+          .where({ id: aberto.id })
+          .update({
+            invalidado_em: trx.raw('clock_timestamp()'),
+            motivo_invalidacao: 'VERSAO_ROTEIRO_SUPERADA',
+          });
+        await auditoriaModel.registrar(
+          {
+            usuario_id: autor.id,
+            modulo: MODULOS_AUDITORIA.VIAGENS,
+            acao: `INVALIDOU_CONFIRMACAO_PARADA viagem=${viagemId} parada=${paradaId} pedido=${aberto.id} versao_anterior=${aberto.versao_roteiro} versao_nova=${versaoAtual}`,
+          },
+          trx,
+        );
       }
 
       const [criado] = await trx<PedidoConfirmacaoRow>(PEDIDOS)
@@ -129,9 +223,13 @@ export const paradaAdministrativaService = {
           viagem_frota_id: viagemId,
           solicitacao_id: ctx.solicitacao.id,
           parada_id: paradaId,
-          versao_roteiro: ctx.solicitacao.versao_roteiro,
+          versao_roteiro: versaoAtual,
           motorista_id: ctx.viagem.motorista_id,
           solicitado_por: autor.id,
+          // Somente a sessão autenticada do motorista designado comprova apresentação do aviso na interface (C03/SCRUM-286).
+          ...(ehMotorista
+            ? { apresentado_em: trx.raw('clock_timestamp()'), sessao_apresentacao: sessao }
+            : {}),
         })
         .returning('*');
 
@@ -139,7 +237,7 @@ export const paradaAdministrativaService = {
         {
           usuario_id: autor.id,
           modulo: MODULOS_AUDITORIA.VIAGENS,
-          acao: `SOLICITOU_CONFIRMACAO_PARADA viagem=${viagemId} parada=${paradaId} versao=${ctx.solicitacao.versao_roteiro}`,
+          acao: `SOLICITOU_CONFIRMACAO_PARADA viagem=${viagemId} parada=${paradaId} versao=${versaoAtual} apresentado=${ehMotorista}`,
         },
         trx,
       );
@@ -156,38 +254,43 @@ export const paradaAdministrativaService = {
       throw new AppError('Apenas o motorista administrativo designado pode decidir a parada.', 403, 'PARADA_MOTORISTA_INDEVIDO');
     }
 
+    const entradaComParada = typeof entrada === 'object' && entrada !== null
+      ? { ...(entrada as object), paradaId }
+      : entrada;
+    const decisaoParseada = decisaoManualParadaSchema.parse(entradaComParada);
+    const hashAtual = hashDecisaoParada(decisaoParseada);
+
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
       const sessao = await revalidarAutorGps(trx, autor);
-      if (!sessao && autor.tokenOperacional !== undefined) {
-        throw new AppError('Sessão operacional inválida.', 401);
+      if (!sessao) {
+        throw new AppError('Sessão operacional necessária para decidir a parada.', 401);
       }
       if (ctx.motoristaUsuarioId !== autor.id) {
         throw new AppError('Motorista sem vínculo com a viagem.', 403, 'PARADA_MOTORISTA_INDEVIDO');
       }
 
-      // Verifica retry idempotente antes de rejeitar parada já decidida pela mesma chave.
-      const chaveBruta = typeof entrada === 'object' && entrada !== null && 'chaveIdempotencia' in entrada
-        ? String((entrada as { chaveIdempotencia?: unknown }).chaveIdempotencia ?? '').toLowerCase()
-        : '';
-      const pedidoExistente = await trx<PedidoConfirmacaoRow>(PEDIDOS)
-        .where({ viagem_frota_id: viagemId, parada_id: paradaId })
+      // Verifica retry idempotente pela chave na viagem, validando parada, versão, decisão, motivo e evidência integral.
+      const pedidoPorChave = await trx<PedidoConfirmacaoRow>(PEDIDOS)
+        .where({ viagem_frota_id: viagemId, chave_idempotencia: decisaoParseada.chaveIdempotencia })
         .forUpdate()
         .first();
-      if (
-        pedidoExistente?.respondido_em &&
-        chaveBruta &&
-        pedidoExistente.chave_idempotencia === chaveBruta
-      ) {
-        const entradaDecisao = (entrada as { decisao?: unknown; motivo?: unknown }).decisao;
-        const entradaMotivo = typeof (entrada as { motivo?: unknown }).motivo === 'string'
-          ? (entrada as { motivo: string }).motivo.trim()
-          : null;
+      if (pedidoPorChave) {
+        const hashIgual =
+          pedidoPorChave.hash_decisao !== null &&
+          Buffer.from(pedidoPorChave.hash_decisao).equals(hashAtual);
         if (
-          entradaDecisao !== ctx.parada.estado ||
-          (entradaDecisao === 'NAO_REALIZADA' && entradaMotivo !== ctx.parada.justificativa_decisao)
+          !pedidoPorChave.respondido_em ||
+          pedidoPorChave.parada_id !== paradaId ||
+          pedidoPorChave.versao_roteiro !== decisaoParseada.versaoRoteiro ||
+          decisaoParseada.decisao !== ctx.parada.estado ||
+          !hashIgual
         ) {
-          throw new AppError('Chave de idempotência já usada com decisão divergente.', 409, 'PARADA_REENVIO_CONFLITO');
+          throw new AppError(
+            'Chave de idempotência já usada com decisão, versão ou evidência divergente.',
+            409,
+            'PARADA_REENVIO_CONFLITO',
+          );
         }
         const checkpoint = await trx('checkpoints_gps')
           .where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId })
@@ -195,22 +298,20 @@ export const paradaAdministrativaService = {
         return {
           paradaId,
           estado: ctx.parada.estado,
-          origemDecisao: pedidoExistente.origem_decisao,
+          origemDecisao: pedidoPorChave.origem_decisao,
           decididoEm: ctx.parada.decidido_em,
           checkpointId: checkpoint?.id ?? null,
+          ...(ctx.parada.estado === 'NAO_REALIZADA' ? { sinalOperacionalGestor: true } : {}),
         };
       }
 
-      const decisao = validarDecisaoManualParada(
-        typeof entrada === 'object' && entrada !== null ? { ...(entrada as object), paradaId } : entrada,
-        {
-          viagemAtiva: ctx.viagem.status === 'EM_ANDAMENTO',
-          motoristaId: ctx.viagem.motorista_id,
-          atorId: ctx.motoristaUsuarioId === autor.id ? ctx.viagem.motorista_id : -1,
-          proximaParadaId: ctx.proximaPendente?.id ?? null,
-          versaoRoteiro: ctx.solicitacao.versao_roteiro ?? 0,
-        },
-      );
+      const decisao = validarDecisaoManualParada(entradaComParada, {
+        viagemAtiva: ctx.viagem.status === 'EM_ANDAMENTO',
+        motoristaId: ctx.viagem.motorista_id,
+        atorId: ctx.motoristaUsuarioId === autor.id ? ctx.viagem.motorista_id : -1,
+        proximaParadaId: ctx.proximaPendente?.id ?? null,
+        versaoRoteiro: ctx.solicitacao.versao_roteiro ?? 0,
+      });
 
       let checkpointId: number | null = null;
       if (decisao.decisao === 'REALIZADA') {
@@ -239,15 +340,36 @@ export const paradaAdministrativaService = {
           });
       }
 
-      if (pedidoExistente) {
+      // Revalida o vínculo de versão do pedido aberto antes de marcá-lo respondido:
+      // pedido de versão anterior é explicitamente invalidado e a decisão é gravada na versão vigente.
+      const pedidoAberto = await trx<PedidoConfirmacaoRow>(PEDIDOS)
+        .where({ viagem_frota_id: viagemId, parada_id: paradaId })
+        .whereNull('respondido_em')
+        .whereNull('invalidado_em')
+        .forUpdate()
+        .first();
+
+      if (pedidoAberto && pedidoAberto.versao_roteiro === decisao.versaoRoteiro && pedidoAberto.motorista_id === ctx.viagem.motorista_id) {
         await trx(PEDIDOS)
-          .where({ id: pedidoExistente.id })
+          .where({ id: pedidoAberto.id })
           .update({
+            ...(pedidoAberto.apresentado_em === null
+              ? { apresentado_em: trx.raw('clock_timestamp()'), sessao_apresentacao: sessao }
+              : {}),
             respondido_em: trx.raw('clock_timestamp()'),
             origem_decisao: 'MANUAL',
             chave_idempotencia: decisao.chaveIdempotencia,
+            hash_decisao: hashAtual,
           });
       } else {
+        if (pedidoAberto) {
+          await trx(PEDIDOS)
+            .where({ id: pedidoAberto.id })
+            .update({
+              invalidado_em: trx.raw('clock_timestamp()'),
+              motivo_invalidacao: 'VERSAO_ROTEIRO_SUPERADA',
+            });
+        }
         await trx(PEDIDOS).insert({
           viagem_frota_id: viagemId,
           solicitacao_id: ctx.solicitacao.id,
@@ -255,9 +377,12 @@ export const paradaAdministrativaService = {
           versao_roteiro: decisao.versaoRoteiro,
           motorista_id: ctx.viagem.motorista_id,
           solicitado_por: autor.id,
+          apresentado_em: trx.raw('clock_timestamp()'),
+          sessao_apresentacao: sessao,
           respondido_em: trx.raw('clock_timestamp()'),
           origem_decisao: 'MANUAL',
           chave_idempotencia: decisao.chaveIdempotencia,
+          hash_decisao: hashAtual,
         });
       }
 
@@ -265,7 +390,9 @@ export const paradaAdministrativaService = {
         {
           usuario_id: autor.id,
           modulo: MODULOS_AUDITORIA.VIAGENS,
-          acao: `DECIDIU_PARADA_ADM viagem=${viagemId} parada=${paradaId} decisao=${decisao.decisao} origem=MANUAL`,
+          acao: `DECIDIU_PARADA_ADM viagem=${viagemId} parada=${paradaId} versao=${decisao.versaoRoteiro} decisao=${decisao.decisao} origem=MANUAL${
+            decisao.decisao === 'NAO_REALIZADA' ? ' alerta_gestor=true' : ''
+          }`,
         },
         trx,
       );
@@ -280,6 +407,7 @@ export const paradaAdministrativaService = {
         origemDecisao: 'MANUAL' as const,
         decididoEm: atualizada!.decidido_em,
         checkpointId,
+        ...(decisao.decisao === 'NAO_REALIZADA' ? { sinalOperacionalGestor: true } : {}),
       };
     });
   },
@@ -287,10 +415,9 @@ export const paradaAdministrativaService = {
   async avaliarEConfirmarPermanencia(
     viagemId: number,
     paradaId: number,
-    parametros: ParametrosPermanenciaParada,
     autor: AutorMarcoGps,
   ) {
-    // Regra C03: desativada por padrão; exige flag + parâmetros homologados + múltiplas paradas + captura periódica.
+    // Regra C03: desativada por padrão; exige flag + pré-requisitos + parâmetros homologados no servidor.
     if (!env.recursosOperacionais.flags.confirmacaoAutomatica) {
       throw new AppError(
         'A confirmação automática por permanência está desativada neste ambiente.',
@@ -298,10 +425,18 @@ export const paradaAdministrativaService = {
         'RECURSO_DESATIVADO',
       );
     }
+    const parametros = env.confirmacaoAutomaticaParadas;
+    if (!parametros) {
+      throw new AppError(
+        'Os parâmetros homologados de confirmação automática não estão configurados no servidor.',
+        503,
+        'CONFIRMACAO_AUTOMATICA_NAO_CONFIGURADA',
+      );
+    }
 
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
-      await revalidarAutorGps(trx, autor);
+      const sessao = await revalidarAutorGps(trx, autor);
 
       const ehMotorista = autor.perfil === PERFIS.MOTORISTA_FROTA && ctx.motoristaUsuarioId === autor.id;
       const ehGestor =
@@ -309,6 +444,9 @@ export const paradaAdministrativaService = {
         (await gestorCompetenteGps(trx, autor.id, { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'SAIDA' }));
       if (!ehMotorista && !ehGestor) {
         throw new AppError('Usuário sem permissão para avaliar permanência desta parada.', 403);
+      }
+      if (!sessao) {
+        throw new AppError('Sessão operacional necessária para avaliar permanência.', 401);
       }
 
       if (ctx.viagem.status !== 'EM_ANDAMENTO' || !ctx.solicitacao.versao_roteiro || !ctx.motoristaUsuarioId) {
@@ -321,24 +459,57 @@ export const paradaAdministrativaService = {
         return { confirmada: false as const, motivo: 'PARADA_SEM_COORDENADAS' as const };
       }
 
+      const versaoAtual = ctx.solicitacao.versao_roteiro;
       const pedido = await trx<PedidoConfirmacaoRow>(PEDIDOS)
         .where({ viagem_frota_id: viagemId, parada_id: paradaId })
+        .whereNull('respondido_em')
+        .whereNull('invalidado_em')
         .forUpdate()
         .first();
-      if (!pedido || pedido.respondido_em !== null) {
+      if (!pedido) {
         return { confirmada: false as const, motivo: 'PEDIDO_AUSENTE_OU_RESPONDIDO' as const };
       }
-      if (pedido.versao_roteiro !== ctx.solicitacao.versao_roteiro || pedido.motorista_id !== ctx.viagem.motorista_id) {
+      if (pedido.versao_roteiro !== versaoAtual || pedido.motorista_id !== ctx.viagem.motorista_id) {
+        return { confirmada: false as const, motivo: 'PEDIDO_DESATUALIZADO' as const };
+      }
+      if (!pedido.apresentado_em || !pedido.sessao_apresentacao) {
+        return { confirmada: false as const, motivo: 'PEDIDO_NAO_APRESENTADO' as const };
+      }
+
+      const versaoRow = await trx('solicitacoes_viagem_roteiro_versoes')
+        .where({ solicitacao_id: ctx.solicitacao.id, versao: versaoAtual })
+        .first<{ criado_em: Date }>('criado_em');
+      if (!versaoRow?.criado_em) {
         return { confirmada: false as const, motivo: 'PEDIDO_DESATUALIZADO' as const };
       }
 
       const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
-      const linhas = await trx('pontos_percurso_gps')
-        .where({ operacao: 'ADMINISTRATIVA', viagem_frota_id: viagemId })
-        .orderBy('capturado_em', 'asc')
-        .orderBy('id', 'asc')
+      const agoraMs = new Date(agora).getTime();
+      const apresentadoEmMs = new Date(pedido.apresentado_em).getTime();
+      const versaoCriadaEmMs = new Date(versaoRow.criado_em).getTime();
+      const inicioVigenciaMs = Math.max(apresentadoEmMs, versaoCriadaEmMs);
+      const janelaLookbackMs = Math.max(
+        JANELA_MINIMA_LEITURA_MS,
+        60_000 + parametros.frescorMaximoMs + parametros.intervaloMaximoMs + parametros.toleranciaRelogioMs,
+      );
+      const inicioLeitura = new Date(Math.max(inicioVigenciaMs - parametros.toleranciaRelogioMs, agoraMs - janelaLookbackMs));
+
+      // Lê amostras na janela relevante sob limite estrito, cruzando com lotes_percurso_gps para
+      // obter a autoria persistida real (l.motorista_id) e preservando todas as LACUNAs da janela.
+      const linhasDesc = await trx('pontos_percurso_gps as p')
+        .leftJoin('lotes_percurso_gps as l', function joinLote() {
+          this.on('l.id', '=', 'p.lote_id').andOn('l.viagem_frota_id', '=', 'p.viagem_frota_id');
+        })
+        .where('p.operacao', 'ADMINISTRATIVA')
+        .andWhere('p.viagem_frota_id', viagemId)
+        .andWhere('p.capturado_em', '>=', inicioLeitura)
+        .orderBy('p.capturado_em', 'desc')
+        .orderBy('p.id', 'desc')
+        .limit(LIMITE_AMOSTRAS_PERMANENCIA + 1)
         .select<Array<{
           id: number;
+          lote_id: number | null;
+          lote_motorista_id: number | null;
           geracao: string | null;
           sequencia: number | null;
           tipo: 'PONTO' | 'LACUNA';
@@ -347,45 +518,93 @@ export const paradaAdministrativaService = {
           precisao_metros: number | null;
           capturado_em: Date;
           recebido_em: Date;
-        }>>('id', 'geracao', 'sequencia', 'tipo', 'latitude', 'longitude', 'precisao_metros', 'capturado_em', 'recebido_em');
+        }>>(
+          'p.id',
+          'p.lote_id',
+          'l.motorista_id as lote_motorista_id',
+          'p.geracao',
+          'p.sequencia',
+          'p.tipo',
+          'p.latitude',
+          'p.longitude',
+          'p.precisao_metros',
+          'p.capturado_em',
+          'p.recebido_em',
+        );
 
-      const amostras: AmostraPermanencia[] = linhas.map((l) => ({
-        id: Number(l.id),
-        geracao: l.geracao,
-        sequencia: l.sequencia,
-        viagemId,
-        motoristaId: ctx.viagem.motorista_id,
-        paradaId,
-        versaoRoteiro: ctx.solicitacao.versao_roteiro!,
-        tipo: l.tipo === 'PONTO' ? 'GPS_REAL' : 'LACUNA',
-        coordenadas: l.latitude !== null && l.longitude !== null
-          ? { latitude: l.latitude, longitude: l.longitude }
-          : null,
-        precisaoMetros: l.precisao_metros,
-        capturadoEm: new Date(l.capturado_em).getTime(),
-        recebidoEm: new Date(l.recebido_em).getTime(),
-      }));
+      if (linhasDesc.length > LIMITE_AMOSTRAS_PERMANENCIA) {
+        return { confirmada: false as const, motivo: 'VOLUME_AMOSTRAS_EXCEDIDO' as const };
+      }
+
+      const linhas = linhasDesc.reverse();
+      const amostras: AmostraPermanencia[] = linhas.map((l) => {
+        const capturadoEm = new Date(l.capturado_em).getTime();
+        const recebidoEm = new Date(l.recebido_em).getTime();
+        const identidadePersistidaValida =
+          l.lote_id !== null &&
+          l.lote_motorista_id !== null &&
+          l.geracao !== null &&
+          l.sequencia !== null;
+        const dentroDaVersaoVigente = capturadoEm >= versaoCriadaEmMs - parametros.toleranciaRelogioMs;
+
+        if (l.tipo === 'LACUNA') {
+          // Lacunas nunca são descartadas por autoria/versão para impedir falso positivo após suspensão/perda de sinal.
+          return {
+            id: Number(l.id),
+            geracao: l.geracao,
+            sequencia: l.sequencia,
+            viagemId,
+            motoristaId: ctx.motoristaUsuarioId!,
+            paradaId,
+            versaoRoteiro: versaoAtual,
+            tipo: 'LACUNA',
+            coordenadas: null,
+            precisaoMetros: null,
+            capturadoEm,
+            recebidoEm,
+          };
+        }
+
+        return {
+          id: Number(l.id),
+          geracao: l.geracao,
+          sequencia: l.sequencia,
+          viagemId,
+          // Usa estritamente a autoria persistida do lote (lotes_percurso_gps.motorista_id), nunca presunção de contexto.
+          motoristaId: identidadePersistidaValida ? Number(l.lote_motorista_id) : -1,
+          paradaId,
+          versaoRoteiro: dentroDaVersaoVigente ? versaoAtual : versaoAtual - 1,
+          tipo: 'GPS_REAL',
+          coordenadas: l.latitude !== null && l.longitude !== null
+            ? { latitude: l.latitude, longitude: l.longitude }
+            : null,
+          precisaoMetros: l.precisao_metros,
+          capturadoEm,
+          recebidoEm,
+        };
+      });
 
       const confirmacao = avaliarPermanenciaParada({
         habilitada: env.recursosOperacionais.flags.confirmacaoAutomatica,
         operacao: 'ADMINISTRATIVA',
         parada: {
           viagemId,
-          motoristaId: ctx.viagem.motorista_id,
+          motoristaId: ctx.motoristaUsuarioId,
           paradaId,
-          versaoRoteiro: ctx.solicitacao.versao_roteiro,
+          versaoRoteiro: versaoAtual,
           coordenadas: { latitude: ctx.parada.latitude, longitude: ctx.parada.longitude },
           pendente: true,
         },
         pedido: {
           viagemId,
-          motoristaId: pedido.motorista_id,
+          motoristaId: ctx.motoristaUsuarioId,
           paradaId: pedido.parada_id,
           versaoRoteiro: pedido.versao_roteiro,
-          registradoEm: new Date(pedido.registrado_em).getTime(),
+          // Relógio C03 conta exclusivamente a partir da apresentação verificável na sessão do motorista.
+          registradoEm: apresentadoEmMs,
           respondido: false,
         },
-        agora: new Date(agora).getTime(),
+        agora: agoraMs,
         amostras,
         parametros,
       });
@@ -394,59 +613,67 @@ export const paradaAdministrativaService = {
         return { confirmada: false as const, motivo: 'CRITERIOS_NAO_ATENDIDOS' as const };
       }
 
-      // Garante checkpoint único para a parada e grava estado + checkpoint + pedido + auditoria atomicamente.
-      const jaTemCheckpoint = await trx('checkpoints_gps')
-        .where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId })
-        .first('id');
-      if (jaTemCheckpoint) {
-        return { confirmada: false as const, motivo: 'CHECKPOINT_JA_EXISTENTE' as const };
-      }
-
+      // Garante parada decidida e roteia o checkpoint obrigatoriamente pelo fluxo SCRUM-288
+      // (validarParadaDoMarco, GPS_CAPTURA_REUTILIZADA, cronologia vs checkpoint anterior e gps_marco_disponivel_em, recibo).
       await trx('solicitacoes_viagem_paradas')
         .where({ id: paradaId, solicitacao_id: ctx.solicitacao.id })
         .update({
           estado: 'REALIZADA',
           decidido_em: trx.raw('clock_timestamp()'),
-          decidido_por: ctx.motoristaUsuarioId,
+          decidido_por: autor.id,
           justificativa_decisao: 'CONFIRMACAO_AUTOMATICA_PERMANENCIA',
         });
 
-      const checkpointId = await checkpointGpsModel.inserir(
-        {
-          operacao: 'ADMINISTRATIVA',
-          viagem_frota_id: viagemId,
-          deslocamento_svo_id: null,
-          ordem_svo_id: null,
-          parada_id: paradaId,
-          versao_roteiro: ctx.solicitacao.versao_roteiro,
-          versao_roteiro_svo: null,
-          etapa: 'PARADA',
-          origem: 'GPS',
+      const capturadoIso = new Date(confirmacao.capturadoEm).toISOString();
+      const chaveAutomatica = chaveIdempotenciaAutomatica(viagemId, paradaId, versaoAtual, pedido.id);
+      const evidenciaGps = {
+        origem: 'GPS' as const,
+        gps: {
           latitude: confirmacao.coordenadas.latitude,
           longitude: confirmacao.coordenadas.longitude,
-          precisao_metros: confirmacao.precisaoMetros,
-          motivo: null,
-          autorizacao_excecao_id: null,
-          revisao_pendente: false,
-          autor_id: ctx.motoristaUsuarioId,
-          capturado_em: new Date(confirmacao.capturadoEm),
-          ocorrido_em: new Date(confirmacao.capturadoEm),
+          precisaoMetros: confirmacao.precisaoMetros,
+          capturadoEm: capturadoIso,
         },
+      };
+      const autorEvidenciaGps: AutorMarcoGps = ehMotorista
+        ? autor
+        : { id: ctx.motoristaUsuarioId, perfil: PERFIS.MOTORISTA_FROTA };
+      const recibo = await registrarCheckpointParadaAdministrativa(
         trx,
+        viagemId,
+        paradaId,
+        autorEvidenciaGps,
+        {
+          chave: chaveAutomatica,
+          versao: versaoAtual,
+          ocorridoEm: capturadoIso,
+          evidencia: evidenciaGps,
+        },
+        ehMotorista ? undefined : { sessaoValidada: pedido.sessao_apresentacao, auditorId: autor.id },
       );
+
+      const hashAuto = hashDecisaoParada({
+        paradaId,
+        versaoRoteiro: versaoAtual,
+        chaveIdempotencia: chaveAutomatica,
+        decisao: 'REALIZADA',
+        evidencia: evidenciaGps,
+      });
 
       await trx(PEDIDOS)
         .where({ id: pedido.id })
         .update({
           respondido_em: trx.raw('clock_timestamp()'),
           origem_decisao: 'AUTOMATICA',
+          chave_idempotencia: chaveAutomatica,
+          hash_decisao: hashAuto,
         });
 
       await auditoriaModel.registrar(
         {
           usuario_id: autor.id,
           modulo: MODULOS_AUDITORIA.VIAGENS,
-          acao: `CONFIRMOU_PARADA_ADM_AUTOMATICA viagem=${viagemId} parada=${paradaId} checkpoint=${checkpointId}`,
+          acao: `CONFIRMOU_PARADA_ADM_AUTOMATICA viagem=${viagemId} parada=${paradaId} versao=${versaoAtual} checkpoint=${recibo.checkpointId} disparado_por=${autor.id} autor_evidencia_gps=${ctx.motoristaUsuarioId}`,
         },
         trx,
       );
@@ -456,7 +683,7 @@ export const paradaAdministrativaService = {
         paradaId,
         estado: 'REALIZADA' as const,
         origemDecisao: 'AUTOMATICA' as const,
-        checkpointId,
+        checkpointId: recibo.checkpointId,
       };
     });
   },

@@ -61,7 +61,8 @@ export function registrarRotasGps(router: Router, operadores: RequestHandler,
   });
   router.post('/administrativas/:id/paradas/:paradaId/avaliar-permanencia', operadores, async (req, res) => {
     const { id, paradaId } = paradaParams.parse(req.params);
-    const parametros = avaliarPermanenciaParadaBodySchema.parse(req.body);
-    res.json(await paradaAdministrativaService.avaliarEConfirmarPermanencia(id, paradaId, parametros, autor(req)));
+    // Rejeita qualquer parâmetro operacional enviado pelo cliente; limites vêm apenas da configuração do servidor (C03).
+    avaliarPermanenciaParadaBodySchema.parse(req.body ?? {});
+    res.json(await paradaAdministrativaService.avaliarEConfirmarPermanencia(id, paradaId, autor(req)));
   });
 }
