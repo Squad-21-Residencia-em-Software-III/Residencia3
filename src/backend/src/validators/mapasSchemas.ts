@@ -8,7 +8,8 @@ export const coordenadasSchema = z.object({
   longitude: z.number().min(-180).max(180),
 });
 export type CoordenadasMapa = z.infer<typeof coordenadasSchema>;
-const arredondar = (valor: number) => Number(valor.toFixed(6));
+export const arredondarCoordenada = (valor: number) => Number(valor.toFixed(6));
+const arredondar = arredondarCoordenada;
 const decimal = /^-?\d{1,3}(?:\.\d{1,12})?$/;
 
 const coordenada = (minimo: number, maximo: number) => z.string().regex(decimal)
