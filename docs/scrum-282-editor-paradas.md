@@ -24,11 +24,38 @@
     - aviso em região viva a cada mudança;
     - o foco fica no botão da parada movida (ou no que ainda funciona, quando ela chega na ponta) e vai para a vizinha ao remover.
 
-## O que falta (depende de outras tarefas)
+## Integração com a API da SCRUM-281 (#240)
 
-1. **Salvar:** depende da tabela de paradas da **SCRUM-280** (banco) e das rotas HTTP da **281**. O #240 tem só as regras.
-   - Quando existirem, o formulário de viagem administrativa passa a usar o `EditorRoteiro` com a chave `multiplasParadas` ligada (`editorParadasDisponivel()`).
-   - O envio usa `validarRoteiro` e `roteiroParaEnvio`.
-   - Com a chave desligada, o formulário continua como está.
-2. **Revisão de roteiro** (versão e justificativa): mesmo editor, com `paradasDecididas` e uma `chaveRegistro` por registro/versão, quando a rota de revisão existir.
-3. **Desenho da rota no mapa:** usa o `VisualizadorRotaMapa` do #249 (SCRUM-292) quando ele entrar. O ponto de composição `renderizarMapa` recebe os pontos e o resultado já calculado. O consumidor converte origem, paradas, destino e retorno opcional em `PontoRotaMapa[]` e encaminha a geometria e o método existentes. Enquanto a consulta estiver pendente ou não houver resultado para a edição atual, o segundo argumento é nulo.
+- `services/api/roteiroAdministrativoApi.ts`: cliente das rotas da 281, com leitura estrita da resposta.
+  - `GET /solicitacoes-viagem/:id/roteiro`: roteiro vigente, com o estado de cada parada.
+  - `GET /solicitacoes-viagem/:id/roteiro/versoes`: histórico (Administrador e Gestor de Frota).
+  - `PUT /solicitacoes-viagem/:id/roteiro`: nova versão, com `versaoRoteiro` esperada, justificativa e roteiro.
+  - Na criação, `camposRoteiroNovaSolicitacao` acrescenta as coordenadas de origem e destino e as paradas ao `POST /solicitacoes-viagem`.
+- **Nova solicitação** (`ModalNovaSolicitacao`): com a chave `multiplasParadas`, origem e destino viram o `EditorRoteiro`. Com a chave desligada, o formulário e o envio ficam iguais aos de antes.
+- **Análise da solicitação** (`SecaoRoteiroAdministrativo`, dentro do `ModalAnaliseSolicitacao`):
+  - mostra a versão vigente, o estado de cada parada, o retorno e o método da distância;
+  - quem analisa pode **revisar**: o editor abre com as paradas decididas travadas (Q17), e o motivo é obrigatório;
+  - a versão esperada vai no envio. Em conflito (`ROTEIRO_DESATUALIZADO`), a edição continua na tela e aparece "Recarregar versão atual". Nada é reenviado sozinho;
+  - os outros 409 da 281 (parada decidida, origem ou início consolidados) aparecem com a regra em português;
+  - "Ver histórico de versões" lista versão, data, número de paradas e justificativa;
+  - se o servidor responder `RECURSO_DESATIVADO`, a seção some.
+- O horário do roteiro é o da viagem inteira (Q18): `inicioPrevisto` é a saída desejada, e `fimPrevisto` é o retorno ou, sem ele, saída + 1 h (a mesma regra do back na criação).
+
+## Validação com HTTP real
+
+Fluxo rodado contra o back do #240 (SHA `8d0ddc6`, 01/12), com PostgreSQL 18 descartável e as migrations da develop:
+
+1. Criar com duas paradas: 201.
+2. Consultar: 2 paradas PENDENTE, coordenadas de origem preservadas, retorno ligado. O método fica `INDISPONIVEL`, porque uma parada não tem coordenada.
+3. Revisar (reordenar, incluir uma parada, tirar o retorno): versão nova, com a nova ordem.
+4. Histórico com a justificativa.
+5. Repetir a revisão com a versão antiga: 409 `ROTEIRO_DESATUALIZADO`.
+6. Nove paradas: 400.
+
+Não executado: navegador real, WebGL e celular.
+
+## O que falta
+
+1. **Merge do #240 (SCRUM-281)**: este front depende das rotas dele. As datas previstas enviadas na revisão hoje são aceitas pelo #240 e não são gravadas (ponto aberto na revisão do PR).
+2. **Agendamento e reprogramação** (`ModalNovaViagem`, `DrawerDetalhesViagem`): o #240 aceita `roteiro_administrativo` na criação da viagem, mas o contrato de agendamento com roteiro ainda está em revisão. Fica para depois do merge.
+3. **Desenho da rota no mapa** na análise: usar o `VisualizadorRotaMapa` com a `geometriaRoteiro` salva.

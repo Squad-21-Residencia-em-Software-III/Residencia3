@@ -23,6 +23,8 @@ import type {
 } from '../../types/solicitacao';
 import { LABELS_STATUS_SOLICITACAO } from '../../types/solicitacao';
 import { cn } from '../../utils/cn';
+import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
+import { SecaoRoteiroAdministrativo } from './SecaoRoteiroAdministrativo';
 
 interface ModalAnaliseSolicitacaoProps {
   solicitacao: SolicitacaoViagem | null;
@@ -214,6 +216,11 @@ export function ModalAnaliseSolicitacao({
             )}
           </div>
         </div>
+
+        {/* Roteiro versionado com paradas (SCRUM-282 / API da SCRUM-281) */}
+        {editorParadasDisponivel() && (
+          <SecaoRoteiroAdministrativo solicitacao={solicitacao} podeRevisar={podeDecidir} />
+        )}
 
         {/* 3. Finalidade e Justificativa */}
         <div className="rounded-md border border-slate-200 bg-white px-4 py-3">
