@@ -15,7 +15,7 @@ export interface OrientacaoFluxoInternoSvoProps {
 /**
  * Orientação exibida na rota `/solicitar-svo` quando um usuário autenticado possui capacidade
  * efetiva confirmada pelo servidor para registrar chamados SVO no fluxo interno
- * (ADMINISTRADOR ou GESTOR_SVO associado à unidade SVO — SCRUM-272 / C05).
+ * (ADMINISTRADOR ou GESTOR_SVO associado à unidade SVO).
  */
 export function OrientacaoFluxoInternoSvo({
   onRevalidarPermissoes,
@@ -31,7 +31,7 @@ export function OrientacaoFluxoInternoSvo({
 
   return (
     <section aria-labelledby={idTitulo}>
-      <Card className="p-5">
+      <Card className="p-5 sm:p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-divider pb-3.5">
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-text">{usuario.nome}</p>
@@ -40,18 +40,15 @@ export function OrientacaoFluxoInternoSvo({
           <Badge tone="info">{rotuloPerfil}</Badge>
         </div>
 
-        <h1
-          id={idTitulo}
-          className="font-display text-xl font-extrabold tracking-tight text-slate-900"
-        >
+        <h1 id={idTitulo} className="font-display text-xl font-extrabold tracking-tight text-text">
           Utilize o fluxo interno do SVO
         </h1>
-        <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+        <p className="mt-1.5 text-sm leading-relaxed text-text-muted">
           Sua conta possui acesso ativo ao registro e à triagem interna de chamados do SVO. Use o
           módulo interno para manter a autoria e o acompanhamento corretos.
         </p>
 
-        <div className="mt-4">
+        <div className="mt-5">
           <Button
             type="button"
             variant="primary"
@@ -64,14 +61,12 @@ export function OrientacaoFluxoInternoSvo({
           </Button>
         </div>
 
-        <div className="my-4 h-px bg-divider" aria-hidden="true" />
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="mt-5 rounded-xl bg-surface-alt px-4 py-3">
           <p className="text-xs text-text-muted">
-            Sua associação mudou ou precisa registrar como cidadão?
+            Deseja sincronizar seu perfil ou acessar com outra conta?
           </p>
-          <div className="flex flex-wrap items-center gap-2">
-            {onRevalidarPermissoes && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            {onRevalidarPermissoes ? (
               <Button
                 type="button"
                 variant="outline"
@@ -82,8 +77,16 @@ export function OrientacaoFluxoInternoSvo({
                 <RefreshCw size={14} aria-hidden="true" />
                 {revalidando ? 'Verificando…' : 'Atualizar permissões'}
               </Button>
+            ) : (
+              <span />
             )}
-            <Button type="button" variant="ghost" size="sm" disabled={revalidando} onClick={logout}>
+            <Button
+              type="button"
+              variant="danger-outline"
+              size="sm"
+              disabled={revalidando}
+              onClick={logout}
+            >
               <LogOut size={14} aria-hidden="true" />
               Sair da conta
             </Button>
