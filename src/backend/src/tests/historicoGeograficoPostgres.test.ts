@@ -621,11 +621,18 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     await schema('gestores_unidades').insert({ usuario_id: gestorA.id, unidade_id: unidadeAdmA });
   });
 
-  it('nega operação ativa, permite cancelada após saída, exige encerramento físico SVO e trata legado', async () => {
+  it('exige encerramento físico efetivo em ADM, SVO e legado, bloqueando consulta e exportação sem auditoria', async () => {
     const agora = new Date();
     const antes = new Date(agora.getTime() - 600_000);
+    const contarAuditoriasExportacao = async () => {
+      const row = await schema('auditorias')
+        .whereLike('acao', 'EXPORTOU_HISTORICO_GEOGRAFICO %')
+        .count<{ count: string }[]>('*')
+        .first();
+      return Number(row?.count ?? 0);
+    };
 
-    // Viagem ADM em andamento -> negada (409)
+    // 1. Viagem ADM em andamento com checkpoint preexistente -> bloqueada (409) para consulta e exportação
     const [solAtiva] = await schema('solicitacoes_viagem')
       .insert({
         solicitante_id: solicitante.id,
@@ -647,12 +654,33 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         km_inicial: 1100,
       })
       .returning('id');
-    expect(
-      (await request(app).get(`/api/viagens/administrativas/${viagemAtiva.id}/historico-geografico`).set('Authorization', admin.token)).status,
-    ).toBe(409);
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemAtiva.id,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.901111,
+      longitude: -37.041111,
+      precisao_metros: 10,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: antes,
+    });
+    const audAntesBloqueios = await contarAuditoriasExportacao();
+    const resAtiva = await request(app)
+      .get(`/api/viagens/administrativas/${viagemAtiva.id}/historico-geografico`)
+      .set('Authorization', admin.token);
+    expect(resAtiva.status).toBe(409);
+    expect(resAtiva.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
+    expect(JSON.stringify(resAtiva.body)).not.toContain('-10.901111');
+    const expAtiva = await request(app)
+      .get(`/api/viagens/administrativas/${viagemAtiva.id}/historico-geografico/exportacao`)
+      .set('Authorization', admin.token);
+    expect(expAtiva.status).toBe(409);
+    expect(expAtiva.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
 
-    // Viagem ADM cancelada ANTES da saída -> negada (409); cancelada APÓS saída -> permitida (200 SEM_DADOS; exportação bloqueada 409)
-    const [solCancAntes, solCancApos] = await schema('solicitacoes_viagem')
+    // 2. Viagem ADM cancelada ANTES da saída, cancelada APÓS saída SEM encerramento (com checkpoint)
+    //    e cancelada APÓS saída COM encerramento físico efetivo (saída + chegada + odômetro coerente).
+    const [solCancAntes, solCancSemEnc, solCancComEnc] = await schema('solicitacoes_viagem')
       .insert([
         {
           solicitante_id: solicitante.id,
@@ -668,7 +696,16 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
           unidade_id: unidadeAdmA,
           origem: 'Sede',
           destino: 'Unidade',
-          finalidade: 'Teste cancelada após saída',
+          finalidade: 'Teste cancelada após saída sem encerramento',
+          data_saida_desejada: antes,
+          status: 'CANCELADA',
+        },
+        {
+          solicitante_id: solicitante.id,
+          unidade_id: unidadeAdmA,
+          origem: 'Sede',
+          destino: 'Unidade',
+          finalidade: 'Teste cancelada após saída com encerramento válido',
           data_saida_desejada: antes,
           status: 'CANCELADA',
         },
@@ -683,13 +720,15 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         status: 'CANCELADA',
       })
       .returning('id');
-    expect(
-      (await request(app).get(`/api/viagens/administrativas/${viagemCancAntes.id}/historico-geografico`).set('Authorization', admin.token)).status,
-    ).toBe(409);
+    const resCancAntes = await request(app)
+      .get(`/api/viagens/administrativas/${viagemCancAntes.id}/historico-geografico`)
+      .set('Authorization', admin.token);
+    expect(resCancAntes.status).toBe(409);
+    expect(resCancAntes.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
 
-    const [viagemCancApos] = await schema('viagens_frota')
+    const [viagemCancSemEnc] = await schema('viagens_frota')
       .insert({
-        solicitacao_id: solCancApos.id,
+        solicitacao_id: solCancSemEnc.id,
         veiculo_id: veiculoAdmId,
         motorista_id: motFrota1.motoristaId,
         status: 'CANCELADA',
@@ -697,20 +736,72 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         km_inicial: 1110,
       })
       .returning('id');
-    const resCancApos = await request(app)
-      .get(`/api/viagens/administrativas/${viagemCancApos.id}/historico-geografico`)
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemCancSemEnc.id,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.902222,
+      longitude: -37.042222,
+      precisao_metros: 10,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: antes,
+    });
+    // Autorização continua precedendo revelação do estado operacional
+    expect(
+      (await request(app).get(`/api/viagens/administrativas/${viagemCancSemEnc.id}/historico-geografico`).set('Authorization', gestorB.token)).status,
+    ).toBe(403);
+    const resCancSemEnc = await request(app)
+      .get(`/api/viagens/administrativas/${viagemCancSemEnc.id}/historico-geografico`)
       .set('Authorization', admin.token);
-    expect(resCancApos.status).toBe(200);
-    expect(resCancApos.body).toMatchObject({
-      estadoEvidencias: 'SEM_DADOS',
-      evidencias: [],
-      proximoCursor: null,
+    expect(resCancSemEnc.status).toBe(409);
+    expect(resCancSemEnc.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
+    expect(JSON.stringify(resCancSemEnc.body)).not.toContain('-10.902222');
+    const expCancSemEnc = await request(app)
+      .get(`/api/viagens/administrativas/${viagemCancSemEnc.id}/historico-geografico/exportacao`)
+      .set('Authorization', admin.token);
+    expect(expCancSemEnc.status).toBe(409);
+    expect(expCancSemEnc.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
+
+    // ADM cancelada após saída COM encerramento físico efetivo (chegada >= saída e km_final >= km_inicial) -> permitida!
+    const [viagemCancComEnc] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solCancComEnc.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'CANCELADA',
+        data_hora_efetiva_saida: antes,
+        data_hora_efetiva_chegada: agora,
+        km_inicial: 1120,
+        km_final: 1135,
+      })
+      .returning('id');
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemCancComEnc.id,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.903333,
+      longitude: -37.043333,
+      precisao_metros: 11,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: antes,
     });
     expect(
-      (await request(app).get(`/api/viagens/administrativas/${viagemCancApos.id}/historico-geografico/exportacao`).set('Authorization', admin.token)).status,
-    ).toBe(409);
+      (await request(app).get(`/api/viagens/administrativas/${viagemCancComEnc.id}/historico-geografico`).set('Authorization', gestorB.token)).status,
+    ).toBe(403);
+    const resCancComEnc = await request(app)
+      .get(`/api/viagens/administrativas/${viagemCancComEnc.id}/historico-geografico`)
+      .set('Authorization', gestorA.token);
+    expect(resCancComEnc.status, JSON.stringify(resCancComEnc.body)).toBe(200);
+    expect(resCancComEnc.body.estadoEvidencias).toBe('DISPONIVEL');
+    expect(resCancComEnc.body.evidencias).toHaveLength(1);
+    expect(resCancComEnc.body.evidencias[0].coordenadas).toEqual({
+      latitude: -10.903333,
+      longitude: -37.043333,
+    });
 
-    // SVO: Ordem 1 CONCLUIDA mas deslocamento físico compartilhado ainda EM_CURSO com Ordem 2 -> NEGADO (409)!
+    // 3. SVO: Ordem 1 CONCLUIDA mas deslocamento físico compartilhado ainda EM_CURSO com Ordem 2 -> NEGADO (409)!
     const [s1, s2] = await schema('solicitacoes_svo')
       .insert([
         { registrante_id: gestorSvo.id, dados_solicitante: 'S1', local_ocorrencia: 'L1', status: 'CONCLUIDA' },
@@ -755,32 +846,511 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       { deslocamento_svo_id: dsEmCurso.id, ordem_svo_id: o1.id, vinculado_por: gestorSvo.id },
       { deslocamento_svo_id: dsEmCurso.id, ordem_svo_id: o2.id, vinculado_por: gestorSvo.id },
     ]);
-    expect(
-      (await request(app).get(`/api/viagens/svo/${o1.id}/historico-geografico`).set('Authorization', gestorSvo.token)).status,
-    ).toBe(409);
+    await schema('checkpoints_gps').insert({
+      operacao: 'SVO',
+      deslocamento_svo_id: dsEmCurso.id,
+      ordem_svo_id: o1.id,
+      etapa: 'CHEGADA',
+      origem: 'GPS',
+      latitude: -10.904444,
+      longitude: -37.044444,
+      precisao_metros: 10,
+      autor_id: motSvo1.usuarioId,
+      capturado_em: antes,
+    });
+    const resSvoAtivo = await request(app)
+      .get(`/api/viagens/svo/${o1.id}/historico-geografico`)
+      .set('Authorization', gestorSvo.token);
+    expect(resSvoAtivo.status).toBe(409);
+    expect(resSvoAtivo.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
+    const expSvoAtivo = await request(app)
+      .get(`/api/viagens/svo/${o1.id}/historico-geografico/exportacao`)
+      .set('Authorization', gestorSvo.token);
+    expect(expSvoAtivo.status).toBe(409);
+    expect(expSvoAtivo.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
 
-    // Ordem SVO legada concluída sem deslocamento físico -> 200 SEM_DADOS
-    const [sLeg] = await schema('solicitacoes_svo')
-      .insert({ registrante_id: gestorSvo.id, dados_solicitante: 'Legado', local_ocorrencia: 'Local', status: 'CONCLUIDA' })
+    // 4. SVO: deslocamento CANCELADO após saída sem encerramento físico -> bloqueado (409);
+    //    deslocamento CONCLUIDO fisicamente com ordem CANCELADA -> permitido (200)!
+    const [sCancSemFis, sCancComFis] = await schema('solicitacoes_svo')
+      .insert([
+        { registrante_id: gestorSvo.id, dados_solicitante: 'SC1', local_ocorrencia: 'LC1', status: 'CANCELADA' },
+        { registrante_id: gestorSvo.id, dados_solicitante: 'SC2', local_ocorrencia: 'LC2', status: 'CANCELADA' },
+      ])
       .returning('id');
-    const [oLeg] = await schema('ordens_svo')
+    const [oCancSemFis, oCancComFis] = await schema('ordens_svo')
+      .insert([
+        {
+          solicitacao_id: sCancSemFis.id,
+          status: 'CANCELADA',
+          veiculo_id: veiculoSvoId,
+          motorista_id: motSvo1.motoristaId,
+          data_hora_chamado: antes,
+          data_hora_saida: antes,
+          km_inicial: 2150,
+        },
+        {
+          solicitacao_id: sCancComFis.id,
+          status: 'CANCELADA',
+          veiculo_id: veiculoSvoId,
+          motorista_id: motSvo1.motoristaId,
+          data_hora_chamado: antes,
+          data_hora_saida: antes,
+          data_hora_conclusao: agora,
+          km_inicial: 2160,
+          km_final: 2170,
+        },
+      ])
+      .returning('id');
+    const [dsCancSemFis] = await schema('deslocamentos_svo')
       .insert({
-        solicitacao_id: sLeg.id,
-        status: 'CONCLUIDA',
         veiculo_id: veiculoSvoId,
         motorista_id: motSvo1.motoristaId,
-        data_hora_chamado: antes,
+        status: 'CANCELADO',
         data_hora_saida: antes,
-        data_hora_conclusao: agora,
-        km_inicial: 2200,
-        km_final: 2215,
+        km_inicial: 2150,
+        iniciado_por: motSvo1.usuarioId,
       })
       .returning('id');
+    await schema('deslocamentos_svo_ordens').insert({
+      deslocamento_svo_id: dsCancSemFis.id,
+      ordem_svo_id: oCancSemFis.id,
+      vinculado_por: gestorSvo.id,
+    });
+    await schema('checkpoints_gps').insert({
+      operacao: 'SVO',
+      deslocamento_svo_id: dsCancSemFis.id,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.905555,
+      longitude: -37.045555,
+      precisao_metros: 12,
+      autor_id: motSvo1.usuarioId,
+      capturado_em: antes,
+    });
+    const resDsCanc = await request(app)
+      .get(`/api/viagens/svo/${oCancSemFis.id}/historico-geografico`)
+      .set('Authorization', gestorSvo.token);
+    expect(resDsCanc.status).toBe(409);
+    expect(resDsCanc.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
+    expect(JSON.stringify(resDsCanc.body)).not.toContain('-10.905555');
+    const expDsCanc = await request(app)
+      .get(`/api/viagens/svo/${oCancSemFis.id}/historico-geografico/exportacao`)
+      .set('Authorization', gestorSvo.token);
+    expect(expDsCanc.status).toBe(409);
+    expect(expDsCanc.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
+
+    const [dsConcluidoOrdCanc] = await schema('deslocamentos_svo')
+      .insert({
+        veiculo_id: veiculoSvoId,
+        motorista_id: motSvo1.motoristaId,
+        status: 'CONCLUIDO',
+        data_hora_saida: antes,
+        data_hora_conclusao: agora,
+        km_inicial: 2160,
+        km_final: 2170,
+        iniciado_por: motSvo1.usuarioId,
+        finalizado_por: motSvo1.usuarioId,
+      })
+      .returning('id');
+    await schema('deslocamentos_svo_ordens').insert({
+      deslocamento_svo_id: dsConcluidoOrdCanc.id,
+      ordem_svo_id: oCancComFis.id,
+      vinculado_por: gestorSvo.id,
+    });
+    await schema('checkpoints_gps').insert({
+      operacao: 'SVO',
+      deslocamento_svo_id: dsConcluidoOrdCanc.id,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.906666,
+      longitude: -37.046666,
+      precisao_metros: 10,
+      autor_id: motSvo1.usuarioId,
+      capturado_em: antes,
+    });
+    const resDsConc = await request(app)
+      .get(`/api/viagens/svo/${oCancComFis.id}/historico-geografico`)
+      .set('Authorization', gestorSvo.token);
+    expect(resDsConc.status, JSON.stringify(resDsConc.body)).toBe(200);
+    expect(resDsConc.body.deslocamentoId).toBe(dsConcluidoOrdCanc.id);
+    expect(resDsConc.body.estadoEvidencias).toBe('DISPONIVEL');
+    expect(resDsConc.body.evidencias).toHaveLength(1);
+
+    // 5. Ordem SVO legada sem deslocamento físico:
+    //    cancelada após saída sem encerramento -> 409; concluída com horários coerentes -> 200 SEM_DADOS sem fabricar GPS.
+    const [sLegSemEnc, sLeg] = await schema('solicitacoes_svo')
+      .insert([
+        { registrante_id: gestorSvo.id, dados_solicitante: 'LegadoSemEnc', local_ocorrencia: 'Local', status: 'CANCELADA' },
+        { registrante_id: gestorSvo.id, dados_solicitante: 'Legado', local_ocorrencia: 'Local', status: 'CONCLUIDA' },
+      ])
+      .returning('id');
+    const [oLegSemEnc, oLeg] = await schema('ordens_svo')
+      .insert([
+        {
+          solicitacao_id: sLegSemEnc.id,
+          status: 'CANCELADA',
+          veiculo_id: veiculoSvoId,
+          motorista_id: motSvo1.motoristaId,
+          data_hora_chamado: antes,
+          data_hora_saida: antes,
+          km_inicial: 2190,
+        },
+        {
+          solicitacao_id: sLeg.id,
+          status: 'CONCLUIDA',
+          veiculo_id: veiculoSvoId,
+          motorista_id: motSvo1.motoristaId,
+          data_hora_chamado: antes,
+          data_hora_saida: antes,
+          data_hora_conclusao: agora,
+          km_inicial: 2200,
+          km_final: 2215,
+        },
+      ])
+      .returning('id');
+    const resLegSemEnc = await request(app)
+      .get(`/api/viagens/svo/${oLegSemEnc.id}/historico-geografico`)
+      .set('Authorization', gestorSvo.token);
+    expect(resLegSemEnc.status).toBe(409);
+    expect(resLegSemEnc.body.codigo).toBe('HISTORICO_OPERACAO_NAO_ENCERRADA');
+
     const resLeg = await request(app)
       .get(`/api/viagens/svo/${oLeg.id}/historico-geografico`)
       .set('Authorization', gestorSvo.token);
     expect(resLeg.status).toBe(200);
-    expect(resLeg.body).toMatchObject({ estadoEvidencias: 'SEM_DADOS', deslocamentoId: null, evidencias: [] });
+    expect(resLeg.body).toMatchObject({
+      estadoEvidencias: 'SEM_DADOS',
+      deslocamentoId: null,
+      evidencias: [],
+      segmentos: [],
+      proximoCursor: null,
+    });
+    const expLeg = await request(app)
+      .get(`/api/viagens/svo/${oLeg.id}/historico-geografico/exportacao`)
+      .set('Authorization', gestorSvo.token);
+    expect(expLeg.status).toBe(409);
+    expect(expLeg.body.codigo).toBe('HISTORICO_SEM_DADOS');
+
+    // Nenhuma exportação negada gerou auditoria de exportação bem-sucedida!
+    expect(await contarAuditoriasExportacao()).toBe(audAntesBloqueios);
+
+    // Exportação autorizada na ADM cancelada com encerramento físico válido grava exatamente 1 auditoria.
+    const expCancValida = await request(app)
+      .get(`/api/viagens/administrativas/${viagemCancComEnc.id}/historico-geografico/exportacao`)
+      .set('Authorization', gestorA.token);
+    expect(expCancValida.status).toBe(200);
+    expect(expCancValida.text).toContain('-10,903333;-37,043333');
+    expect(await contarAuditoriasExportacao()).toBe(audAntesBloqueios + 1);
+  });
+
+  it('preserva continuidade da classificação de segmentos entre páginas (limite 1 e 2), empates, lacunas e checkpoints', async () => {
+    const baseMs = Date.now() - 3_600_000;
+    const t = (segundos: number) => new Date(baseMs + segundos * 1000);
+
+    const [solPag] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede FSPH',
+        destino: 'Posto Coleta',
+        finalidade: 'Teste continuidade paginação',
+        data_saida_desejada: t(0),
+        status: 'CONCLUIDA',
+      })
+      .returning('id');
+    let paradaPagId = 0;
+    await schema.transaction(async (trx) => {
+      const [parada] = await trx('solicitacoes_viagem_paradas')
+        .insert({
+          solicitacao_id: solPag.id,
+          ordem: 1,
+          endereco: 'Parada Intermediária Paginação',
+          latitude: -10.9125,
+          longitude: -37.0525,
+        })
+        .returning('id');
+      paradaPagId = parada.id;
+      await trx('solicitacoes_viagem_roteiro_versoes').insert({
+        solicitacao_id: solPag.id,
+        versao: 1,
+        justificativa: 'Roteiro inicial paginação',
+        autor_id: gestorA.id,
+        retornar_origem: false,
+        origem: 'Sede FSPH',
+        origem_lat: -10.91,
+        origem_lng: -37.05,
+        destino: 'Posto Coleta',
+        destino_lat: -10.92,
+        destino_lng: -37.06,
+        distancia_estimada_metros: 4000,
+        metodo_calculo_distancia: 'OSRM',
+        geometria_roteiro: 'abc',
+        snapshot_paradas: '[]',
+      });
+    });
+    const [viagemPag] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solPag.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'EM_ANDAMENTO',
+        data_hora_efetiva_saida: t(0),
+        km_inicial: 4000,
+        versao_roteiro_aprovada: 1,
+      })
+      .returning('id');
+    await schema('viagens_frota').where({ id: viagemPag.id }).update({ versao_roteiro_inicio: 1 });
+    await schema('solicitacoes_viagem_paradas').where({ id: paradaPagId }).update({
+      estado: 'REALIZADA',
+      decidido_em: t(45),
+      decidido_por: motFrota1.usuarioId,
+    });
+    await schema('viagens_frota').where({ id: viagemPag.id }).update({
+      status: 'CONCLUIDA',
+      data_hora_efetiva_chegada: t(600),
+      km_final: 4020,
+    });
+
+    await schema('checkpoints_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        versao_roteiro: 1,
+        etapa: 'SAIDA',
+        origem: 'GPS',
+        latitude: -10.910000,
+        longitude: -37.050000,
+        precisao_metros: 8,
+        autor_id: motFrota1.usuarioId,
+        capturado_em: t(0),
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        parada_id: paradaPagId,
+        versao_roteiro: 1,
+        etapa: 'PARADA',
+        origem: 'GPS',
+        latitude: -10.912500,
+        longitude: -37.052500,
+        precisao_metros: 9,
+        autor_id: motFrota1.usuarioId,
+        capturado_em: t(45),
+      },
+    ]);
+
+    const [lotePag] = await schema('lotes_percurso_gps')
+      .insert({
+        viagem_frota_id: viagemPag.id,
+        chave: randomUUID(),
+        motorista_id: motFrota1.usuarioId,
+        hash_conteudo: Buffer.alloc(32, 0xc),
+      })
+      .returning('id');
+    const geracaoPag = randomUUID();
+    await schema('pontos_percurso_gps').insert([
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'PONTO',
+        latitude: -10.911000,
+        longitude: -37.051000,
+        precisao_metros: 10,
+        capturado_em: t(10),
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 1,
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'PONTO',
+        latitude: -10.912000,
+        longitude: -37.052000,
+        precisao_metros: 10,
+        capturado_em: t(40),
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 2,
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'PONTO',
+        latitude: -10.913000,
+        longitude: -37.053000,
+        precisao_metros: 11,
+        capturado_em: t(70),
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 3,
+      },
+      {
+        // Empate exato de timestamp com o ponto anterior (t(70))
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'PONTO',
+        latitude: -10.913100,
+        longitude: -37.053100,
+        precisao_metros: 11,
+        capturado_em: t(70),
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 4,
+      },
+      {
+        // Intervalo excedido (180s > 60s) na fronteira entre páginas
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'PONTO',
+        latitude: -10.915000,
+        longitude: -37.055000,
+        precisao_metros: 12,
+        capturado_em: t(250),
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 5,
+      },
+      {
+        // Lacuna explícita registrada interrompendo ligação entre t(250) e t(330)
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'LACUNA',
+        capturado_em: t(320),
+        lacuna_inicio_em: t(260),
+        lacuna_fim_em: t(320),
+        lacuna_motivo: 'SINAL_PERDIDO',
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 6,
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'PONTO',
+        latitude: -10.916000,
+        longitude: -37.056000,
+        precisao_metros: 10,
+        capturado_em: t(330),
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 7,
+      },
+      {
+        operacao: 'ADMINISTRATIVA',
+        viagem_frota_id: viagemPag.id,
+        tipo: 'PONTO',
+        latitude: -10.917000,
+        longitude: -37.057000,
+        precisao_metros: 10,
+        capturado_em: t(360),
+        lote_id: lotePag.id,
+        geracao: geracaoPag,
+        sequencia: 8,
+      },
+    ]);
+
+    const urlPag = `/api/viagens/administrativas/${viagemPag.id}/historico-geografico`;
+    const coletarPaginado = async (limite: number) => {
+      const evidencias: Array<{ id: string; tipo: string }> = [];
+      const segmentos: Array<Record<string, unknown>> = [];
+      let cursor: string | null = null;
+      let primeiroCursor: string | null = null;
+      for (let i = 0; i < 30; i += 1) {
+        const qs: string = cursor
+          ? `?limite=${limite}&cursor=${encodeURIComponent(cursor)}`
+          : `?limite=${limite}`;
+        const res = await request(app).get(`${urlPag}${qs}`).set('Authorization', gestorA.token);
+        expect(res.status, JSON.stringify(res.body)).toBe(200);
+        evidencias.push(...res.body.evidencias);
+        segmentos.push(...res.body.segmentos);
+        cursor = (res.body.proximoCursor as string | null) ?? null;
+        if (!primeiroCursor && cursor) primeiroCursor = cursor;
+        if (!cursor) break;
+      }
+      expect(cursor).toBeNull();
+      return { evidencias, segmentos, primeiroCursor };
+    };
+
+    const continuidadeAnterior = process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+    try {
+      // 1. Continuidade configurada em 60s
+      process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = '60';
+      const completo = await request(app).get(`${urlPag}?limite=100`).set('Authorization', gestorA.token);
+      expect(completo.status).toBe(200);
+      expect(completo.body.evidencias).toHaveLength(10);
+      expect(completo.body.segmentos).toHaveLength(6);
+      expect(completo.body.segmentos.map((s: { classificacao: string; motivo?: string }) => s.motivo ?? s.classificacao)).toEqual([
+        'LIGACAO_VISUAL',
+        'LIGACAO_VISUAL',
+        'LIGACAO_VISUAL',
+        'INTERVALO_EXCEDIDO',
+        'SINAL_PERDIDO',
+        'LIGACAO_VISUAL',
+      ]);
+      for (const seg of completo.body.segmentos) {
+        expect(seg.provaDePresenca).toBe(false);
+      }
+
+      const pag1 = await coletarPaginado(1);
+      expect(pag1.evidencias).toEqual(completo.body.evidencias);
+      expect(pag1.segmentos).toEqual(completo.body.segmentos);
+      expect(new Set(pag1.evidencias.map((e) => e.id)).size).toBe(10);
+
+      const pag2 = await coletarPaginado(2);
+      expect(pag2.evidencias).toEqual(completo.body.evidencias);
+      expect(pag2.segmentos).toEqual(completo.body.segmentos);
+
+      // 2. Continuidade NÃO configurada: nunca inventa LIGACAO_VISUAL (classifica como CONTINUIDADE_INDETERMINADA)
+      delete process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+      const semContCompleto = await request(app).get(`${urlPag}?limite=100`).set('Authorization', gestorA.token);
+      expect(semContCompleto.status).toBe(200);
+      expect(
+        semContCompleto.body.segmentos.every(
+          (s: { classificacao: string; provaDePresenca: boolean }) =>
+            s.classificacao === 'LACUNA' && s.provaDePresenca === false,
+        ),
+      ).toBe(true);
+      expect(
+        semContCompleto.body.segmentos.map((s: { motivo: string }) => s.motivo),
+      ).toEqual([
+        'CONTINUIDADE_INDETERMINADA',
+        'CONTINUIDADE_INDETERMINADA',
+        'CONTINUIDADE_INDETERMINADA',
+        'CONTINUIDADE_INDETERMINADA',
+        'SINAL_PERDIDO',
+        'CONTINUIDADE_INDETERMINADA',
+      ]);
+
+      const semContPag1 = await coletarPaginado(1);
+      expect(semContPag1.evidencias).toEqual(semContCompleto.body.evidencias);
+      expect(semContPag1.segmentos).toEqual(semContCompleto.body.segmentos);
+
+      const semContPag2 = await coletarPaginado(2);
+      expect(semContPag2.evidencias).toEqual(semContCompleto.body.evidencias);
+      expect(semContPag2.segmentos).toEqual(semContCompleto.body.segmentos);
+
+      // 3. Cursor de outro registro da mesma operação é rejeitado (400) e revogação de usuário entre páginas nega leitura (403)
+      expect(pag1.primeiroCursor).toBeTruthy();
+      const outroRegistro = await request(app)
+        .get(`/api/viagens/administrativas/${viagemPag.id + 999}/historico-geografico?cursor=${encodeURIComponent(pag1.primeiroCursor!)}`)
+        .set('Authorization', gestorA.token);
+      expect(outroRegistro.status).toBe(400);
+      expect(outroRegistro.body.codigo).toBe('HISTORICO_CURSOR_INVALIDO');
+
+      await schema('usuarios').where({ id: gestorA.id }).update({ ativo: false });
+      const pagUsuarioInativo = await request(app)
+        .get(`${urlPag}?limite=1&cursor=${encodeURIComponent(pag1.primeiroCursor!)}`)
+        .set('Authorization', gestorA.token);
+      expect(pagUsuarioInativo.status).toBe(403);
+      await schema('usuarios').where({ id: gestorA.id }).update({ ativo: true });
+    } finally {
+      if (continuidadeAnterior === undefined) {
+        delete process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+      } else {
+        process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = continuidadeAnterior;
+      }
+    }
   });
 
   it('prova que retenção SCRUM-295 (90d e 12m) elimina acesso na consulta, paginação e exportação', async () => {
@@ -860,81 +1430,161 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
 
     const url = `/api/viagens/administrativas/${viagemAnt.id}/historico-geografico`;
 
-    // Antes do expurgo: 3 evidências, captura cursor na página 1 (limite=1).
-    const antesExpurgo = await request(app).get(`${url}?limite=1`).set('Authorization', gestorA.token);
-    expect(antesExpurgo.status).toBe(200);
-    expect(antesExpurgo.body.estadoEvidencias).toBe('DISPONIVEL');
-    expect(antesExpurgo.body.proximoCursor).toBeTruthy();
-    const cursorSalvo = antesExpurgo.body.proximoCursor as string;
-
-    // 1) Expurgo de 90 dias (pontos intermediários): checkpoints preservados, pontos eliminados, sem estimativa de lacuna!
-    const exp90 = await executarRetencaoDadosFase3(
-      job,
-      { politica: 'gps_intermediarios', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_293', executorId: admin.id },
-      flagsRetencao,
-      true,
-    );
-    expect(exp90.lotes.reduce((s, l) => s + l.tratados, 0)).toBeGreaterThanOrEqual(2);
-
-    const apos90 = await request(app).get(url).set('Authorization', gestorA.token);
-    expect(apos90.status).toBe(200);
-    expect(apos90.body.estadoEvidencias).toBe('DISPONIVEL');
-    expect(apos90.body.estadoRetencao).toMatchObject({
-      checkpoints: 'DISPONIVEL',
-      pontosIntermediarios: 'DESCARTADO_RETENCAO',
-      permiteEstimativaDeLacuna: false,
-    });
-    expect(apos90.body.evidencias).toHaveLength(1);
-    expect(apos90.body.evidencias[0].tipo).toBe('CHECKPOINT');
-    expect(apos90.body.segmentos).toEqual([]);
-    expect(JSON.stringify(apos90.body)).not.toContain('-10.889999');
-
-    // 2) Expurgo de 12 meses (checkpoints): elimina acesso na página 1, no cursor já emitido E na exportação (410 sem auditoria)!
-    const auditoriasAntes = await schema('auditorias')
-      .whereLike('acao', `EXPORTOU_HISTORICO_GEOGRAFICO operacao=ADMINISTRATIVA registro=${viagemAnt.id} %`)
-      .count<{ count: string }[]>('*')
-      .first();
-
-    const exp12m = await executarRetencaoDadosFase3(
-      job,
-      { politica: 'gps_checkpoints', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_293', executorId: admin.id },
-      flagsRetencao,
-      true,
-    );
-    expect(exp12m.lotes.reduce((s, l) => s + l.tratados, 0)).toBeGreaterThanOrEqual(1);
-
-    const apos12m = await request(app).get(url).set('Authorization', gestorA.token);
-    expect(apos12m.status).toBe(200);
-    expect(apos12m.body).toMatchObject({
-      estadoEvidencias: 'DESCARTADO',
-      evidencias: [],
-      segmentos: [],
-      proximoCursor: null,
-    });
-    expect(JSON.stringify(apos12m.body)).not.toContain('-10.888888');
-
-    // Cursor salvo antes do expurgo também não recupera nenhum ponto!
-    const comCursorAntigo = await request(app)
-      .get(`${url}?cursor=${encodeURIComponent(cursorSalvo)}`)
-      .set('Authorization', gestorA.token);
-    expect(comCursorAntigo.status).toBe(200);
-    expect(comCursorAntigo.body).toMatchObject({
-      estadoEvidencias: 'DESCARTADO',
-      evidencias: [],
-      proximoCursor: null,
+    // Segunda viagem antiga com checkpoint sob preservação legal (deve sobreviver ao expurgo de 12 meses!)
+    const [solPres] = await schema('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        unidade_id: unidadeAdmA,
+        origem: 'Sede',
+        destino: 'Preservação Legal',
+        finalidade: 'Preservação QA',
+        data_saida_desejada: datas.antiga,
+        status: 'CONCLUIDA',
+      })
+      .returning('id');
+    const [viagemPres] = await schema('viagens_frota')
+      .insert({
+        solicitacao_id: solPres.id,
+        veiculo_id: veiculoAdmId,
+        motorista_id: motFrota1.motoristaId,
+        status: 'CONCLUIDA',
+        data_hora_efetiva_saida: datas.antiga,
+        data_hora_efetiva_chegada: datas.fim_antiga,
+        km_inicial: 3100,
+        km_final: 3125,
+      })
+      .returning('id');
+    await schema('checkpoints_gps').insert({
+      operacao: 'ADMINISTRATIVA',
+      viagem_frota_id: viagemPres.id,
+      etapa: 'SAIDA',
+      origem: 'GPS',
+      latitude: -10.877777,
+      longitude: -37.122222,
+      precisao_metros: 9,
+      autor_id: motFrota1.usuarioId,
+      capturado_em: datas.antiga,
+      preservacao_legal: true,
     });
 
-    // Exportação bloqueada com 410 e sem gravar auditoria de exportação!
-    const expBloqueada = await request(app)
-      .get(`${url}/exportacao`)
-      .set('Authorization', gestorA.token);
-    expect(expBloqueada.status).toBe(410);
-    expect(expBloqueada.body.codigo).toBe('HISTORICO_EVIDENCIAS_DESCARTADAS');
+    const continuidadeAnterior = process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+    try {
+      process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = '120';
 
-    const auditoriasDepois = await schema('auditorias')
-      .whereLike('acao', `EXPORTOU_HISTORICO_GEOGRAFICO operacao=ADMINISTRATIVA registro=${viagemAnt.id} %`)
-      .count<{ count: string }[]>('*')
-      .first();
-    expect(Number(auditoriasDepois?.count)).toBe(Number(auditoriasAntes?.count));
+      // Antes do expurgo: 3 evidências, captura cursor na página 1 (limite=1) e na página 2 (apontando para ponto periódico).
+      const antesExpurgoPag1 = await request(app).get(`${url}?limite=1`).set('Authorization', gestorA.token);
+      expect(antesExpurgoPag1.status).toBe(200);
+      expect(antesExpurgoPag1.body.estadoEvidencias).toBe('DISPONIVEL');
+      expect(antesExpurgoPag1.body.proximoCursor).toBeTruthy();
+      const cursorSalvo = antesExpurgoPag1.body.proximoCursor as string;
+
+      const antesExpurgoPag2 = await request(app)
+        .get(`${url}?limite=1&cursor=${encodeURIComponent(cursorSalvo)}`)
+        .set('Authorization', gestorA.token);
+      expect(antesExpurgoPag2.status).toBe(200);
+      expect(antesExpurgoPag2.body.proximoCursor).toBeTruthy();
+      const cursorPonto1 = antesExpurgoPag2.body.proximoCursor as string;
+
+      // 1) Expurgo de 90 dias (pontos intermediários): checkpoints preservados, pontos eliminados,
+      //    e reutilização de cursor anterior NÃO reconstrói pontos nem emite ligação visual!
+      const exp90 = await executarRetencaoDadosFase3(
+        job,
+        { politica: 'gps_intermediarios', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_293', executorId: admin.id },
+        flagsRetencao,
+        true,
+      );
+      expect(exp90.lotes.reduce((s, l) => s + l.tratados, 0)).toBeGreaterThanOrEqual(2);
+
+      const apos90 = await request(app).get(url).set('Authorization', gestorA.token);
+      expect(apos90.status).toBe(200);
+      expect(apos90.body.estadoEvidencias).toBe('DISPONIVEL');
+      expect(apos90.body.estadoRetencao).toMatchObject({
+        checkpoints: 'DISPONIVEL',
+        pontosIntermediarios: 'DESCARTADO_RETENCAO',
+        permiteEstimativaDeLacuna: false,
+      });
+      expect(apos90.body.evidencias).toHaveLength(1);
+      expect(apos90.body.evidencias[0].tipo).toBe('CHECKPOINT');
+      expect(apos90.body.segmentos).toEqual([]);
+      expect(JSON.stringify(apos90.body)).not.toContain('-10.889999');
+
+      // Reuso do cursor anterior após descarte dos intermediários: zero pontos reconstruídos e zero segmentos!
+      const apos90ComCursor = await request(app)
+        .get(`${url}?limite=1&cursor=${encodeURIComponent(cursorPonto1)}`)
+        .set('Authorization', gestorA.token);
+      expect(apos90ComCursor.status).toBe(200);
+      expect(apos90ComCursor.body.estadoRetencao.permiteEstimativaDeLacuna).toBe(false);
+      expect(apos90ComCursor.body.evidencias).toEqual([]);
+      expect(apos90ComCursor.body.segmentos).toEqual([]);
+      expect(apos90ComCursor.body.proximoCursor).toBeNull();
+      expect(JSON.stringify(apos90ComCursor.body)).not.toContain('-10.890111');
+
+      // 2) Expurgo de 12 meses (checkpoints): elimina acesso na página 1, no cursor já emitido E na exportação (410 sem auditoria),
+      //    enquanto o checkpoint com preservacao_legal=true permanece acessível!
+      const auditoriasAntes = await schema('auditorias')
+        .whereLike('acao', `EXPORTOU_HISTORICO_GEOGRAFICO operacao=ADMINISTRATIVA registro=${viagemAnt.id} %`)
+        .count<{ count: string }[]>('*')
+        .first();
+
+      const exp12m = await executarRetencaoDadosFase3(
+        job,
+        { politica: 'gps_checkpoints', aplicar: true, limite: 50, lotes: 5, motivo: 'RETENCAO_QA_293', executorId: admin.id },
+        flagsRetencao,
+        true,
+      );
+      expect(exp12m.lotes.reduce((s, l) => s + l.tratados, 0)).toBeGreaterThanOrEqual(1);
+
+      const apos12m = await request(app).get(url).set('Authorization', gestorA.token);
+      expect(apos12m.status).toBe(200);
+      expect(apos12m.body).toMatchObject({
+        estadoEvidencias: 'DESCARTADO',
+        evidencias: [],
+        segmentos: [],
+        proximoCursor: null,
+      });
+      expect(JSON.stringify(apos12m.body)).not.toContain('-10.888888');
+
+      const preservadaApos12m = await request(app)
+        .get(`/api/viagens/administrativas/${viagemPres.id}/historico-geografico`)
+        .set('Authorization', gestorA.token);
+      expect(preservadaApos12m.status).toBe(200);
+      expect(preservadaApos12m.body.estadoEvidencias).toBe('DISPONIVEL');
+      expect(preservadaApos12m.body.evidencias).toHaveLength(1);
+      expect(preservadaApos12m.body.evidencias[0].coordenadas).toEqual({
+        latitude: -10.877777,
+        longitude: -37.122222,
+      });
+
+      // Cursor salvo antes do expurgo também não recupera nenhum ponto!
+      const comCursorAntigo = await request(app)
+        .get(`${url}?cursor=${encodeURIComponent(cursorSalvo)}`)
+        .set('Authorization', gestorA.token);
+      expect(comCursorAntigo.status).toBe(200);
+      expect(comCursorAntigo.body).toMatchObject({
+        estadoEvidencias: 'DESCARTADO',
+        evidencias: [],
+        segmentos: [],
+        proximoCursor: null,
+      });
+
+      // Exportação bloqueada com 410 e sem gravar auditoria de exportação!
+      const expBloqueada = await request(app)
+        .get(`${url}/exportacao`)
+        .set('Authorization', gestorA.token);
+      expect(expBloqueada.status).toBe(410);
+      expect(expBloqueada.body.codigo).toBe('HISTORICO_EVIDENCIAS_DESCARTADAS');
+
+      const auditoriasDepois = await schema('auditorias')
+        .whereLike('acao', `EXPORTOU_HISTORICO_GEOGRAFICO operacao=ADMINISTRATIVA registro=${viagemAnt.id} %`)
+        .count<{ count: string }[]>('*')
+        .first();
+      expect(Number(auditoriasDepois?.count)).toBe(Number(auditoriasAntes?.count));
+    } finally {
+      if (continuidadeAnterior === undefined) {
+        delete process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+      } else {
+        process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = continuidadeAnterior;
+      }
+    }
   });
 });

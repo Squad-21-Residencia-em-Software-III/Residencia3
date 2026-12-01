@@ -53,6 +53,12 @@ interface LinhaEvidenciaSql {
   origem_id: string | number;
 }
 
+interface PontoAnteriorPagina {
+  capturadoEm: string;
+  coordenadas: { latitude: number; longitude: number };
+  precisaoMetros: number;
+}
+
 interface ContextoOperacaoResolvido {
   operacao: TipoOperacao;
   registroId: number;
@@ -140,19 +146,25 @@ async function resolverContextoAdministrativo(
       solicitacao_id: number | null;
       motorista_id: number;
       status: string;
-      data_hora_efetiva_saida: Date | null;
-      data_hora_efetiva_chegada: Date | null;
       versao_roteiro_aprovada: number | null;
       versao_roteiro_inicio: number | null;
+      encerramento_fisico_valido: boolean;
     }>(
       'id',
       'solicitacao_id',
       'motorista_id',
       'status',
-      'data_hora_efetiva_saida',
-      'data_hora_efetiva_chegada',
       'versao_roteiro_aprovada',
       'versao_roteiro_inicio',
+      trx.raw(
+        `COALESCE(
+          (status = 'CONCLUIDA' OR (status = 'CANCELADA' AND km_final >= km_inicial))
+          AND isfinite(data_hora_efetiva_saida)
+          AND isfinite(data_hora_efetiva_chegada)
+          AND data_hora_efetiva_chegada >= data_hora_efetiva_saida,
+          false
+        ) AS encerramento_fisico_valido`,
+      ),
     );
   if (!viagem) return undefined;
 
@@ -223,12 +235,9 @@ async function resolverContextoAdministrativo(
     throw new AppError('Perfil sem permissão para esta operação.', 403, 'HISTORICO_ACESSO_NEGADO');
   }
 
-  const encerrada =
-    viagem.status === 'CONCLUIDA' ||
-    (viagem.status === 'CANCELADA' && viagem.data_hora_efetiva_saida !== null);
-  if (!encerrada) {
+  if (!viagem.encerramento_fisico_valido) {
     throw new AppError(
-      'O histórico geográfico só fica disponível após o encerramento efetivo da viagem.',
+      'O histórico geográfico só fica disponível após o encerramento físico efetivo da viagem.',
       409,
       'HISTORICO_OPERACAO_NAO_ENCERRADA',
     );
@@ -261,9 +270,21 @@ async function resolverContextoSvo(
       id: number;
       motorista_id: number | null;
       status: string;
-      data_hora_saida: Date | null;
-      data_hora_conclusao: Date | null;
-    }>('id', 'motorista_id', 'status', 'data_hora_saida', 'data_hora_conclusao');
+      encerramento_legado_valido: boolean;
+    }>(
+      'id',
+      'motorista_id',
+      'status',
+      trx.raw(
+        `COALESCE(
+          (status = 'CONCLUIDA' OR (status = 'CANCELADA' AND km_final >= km_inicial))
+          AND isfinite(data_hora_saida)
+          AND isfinite(data_hora_conclusao)
+          AND data_hora_conclusao >= data_hora_saida,
+          false
+        ) AS encerramento_legado_valido`,
+      ),
+    );
   if (!ordem) return undefined;
 
   const vinculoDeslocamento = await trx('deslocamentos_svo_ordens')
@@ -279,16 +300,24 @@ async function resolverContextoSvo(
           id: number;
           motorista_id: number;
           status: string;
-          data_hora_saida: Date | null;
-          data_hora_conclusao: Date | null;
           versao_roteiro_saida: number | null;
+          encerramento_fisico_valido: boolean;
         }>(
           'id',
           'motorista_id',
           'status',
-          'data_hora_saida',
-          'data_hora_conclusao',
           'versao_roteiro_saida',
+          trx.raw(
+            `COALESCE(
+              status = 'CONCLUIDO'
+              AND finalizado_por IS NOT NULL
+              AND km_final >= km_inicial
+              AND isfinite(data_hora_saida)
+              AND isfinite(data_hora_conclusao)
+              AND data_hora_conclusao >= data_hora_saida,
+              false
+            ) AS encerramento_fisico_valido`,
+          ),
         )
     : undefined;
 
@@ -339,12 +368,7 @@ async function resolverContextoSvo(
     const todasOrdensEncerradas =
       ordensVinculadas.length > 0 &&
       ordensVinculadas.every((item) => item.status === 'CONCLUIDA' || item.status === 'CANCELADA');
-    const deslocamentoEncerrado =
-      (deslocamento.status === 'CONCLUIDO' &&
-        deslocamento.data_hora_saida !== null &&
-        deslocamento.data_hora_conclusao !== null) ||
-      (deslocamento.status === 'CANCELADO' && deslocamento.data_hora_saida !== null);
-    if (!deslocamentoEncerrado || !todasOrdensEncerradas) {
+    if (!deslocamento.encerramento_fisico_valido || !todasOrdensEncerradas) {
       throw new AppError(
         'O histórico geográfico SVO só fica disponível após o encerramento físico do deslocamento.',
         409,
@@ -352,12 +376,9 @@ async function resolverContextoSvo(
       );
     }
   } else {
-    const ordemLegadaEncerrada =
-      ordem.status === 'CONCLUIDA' ||
-      (ordem.status === 'CANCELADA' && ordem.data_hora_saida !== null);
-    if (!ordemLegadaEncerrada) {
+    if (!ordem.encerramento_legado_valido) {
       throw new AppError(
-        'O histórico geográfico SVO só fica disponível após o encerramento da operação.',
+        'O histórico geográfico SVO só fica disponível após o encerramento físico da operação.',
         409,
         'HISTORICO_OPERACAO_NAO_ENCERRADA',
       );
@@ -707,6 +728,7 @@ async function avaliarRetencaoEBuscarEvidencias(
   ctx: ContextoOperacaoResolvido,
   limiteBusca: number,
   cursor?: CursorHistoricoPayload,
+  buscarContextoAnterior = false,
 ): Promise<{
   estadoEvidencias: EstadoEvidenciasHistorico;
   estadoRetencao: {
@@ -716,6 +738,7 @@ async function avaliarRetencaoEBuscarEvidencias(
     descartadoEm: string | null;
   };
   linhas: LinhaEvidenciaSql[];
+  pontoAnterior: PontoAnteriorPagina | null;
 }> {
   if (ctx.operacaoFisicaId === null) {
     return {
@@ -727,6 +750,7 @@ async function avaliarRetencaoEBuscarEvidencias(
         descartadoEm: null,
       },
       linhas: [],
+      pontoAnterior: null,
     };
   }
 
@@ -768,6 +792,7 @@ async function avaliarRetencaoEBuscarEvidencias(
       estadoEvidencias: checkpointsDescartados || pontosDescartados ? 'DESCARTADO' : 'SEM_DADOS',
       estadoRetencao,
       linhas: [],
+      pontoAnterior: null,
     };
   }
 
@@ -858,18 +883,87 @@ async function avaliarRetencaoEBuscarEvidencias(
     ],
   );
 
+  // Recupera sob a mesma transação/autorização/retenção a última amostra de percurso <= cursor
+  // para classificar exatamente uma vez o segmento de fronteira entre páginas consecutivas.
+  let pontoAnterior: PontoAnteriorPagina | null = null;
+  if (
+    buscarContextoAnterior &&
+    cursor &&
+    rows.length > 0 &&
+    incluirPontos &&
+    estadoRetencao.permiteEstimativaDeLacuna
+  ) {
+    const { rows: [anterior] } = await trx.raw<{
+      rows: Array<{
+        tipo: 'PONTO' | 'LACUNA';
+        capturado_em: Date | string | null;
+        latitude: number | null;
+        longitude: number | null;
+        precisao_metros: number | null;
+      }>;
+    }>(
+      `
+      SELECT p.tipo, p.capturado_em, p.latitude, p.longitude, p.precisao_metros
+      FROM public.pontos_percurso_gps p
+      WHERE p.operacao = ?
+        AND p.?? = ?
+        AND ((p.tipo = 'PONTO' AND ?::boolean) OR (p.tipo = 'LACUNA' AND ?::boolean))
+        AND (COALESCE(p.lacuna_inicio_em, p.capturado_em), 1::integer, p.id::bigint)
+            <= (?::timestamptz, ?::integer, ?::bigint)
+      ORDER BY COALESCE(p.lacuna_inicio_em, p.capturado_em) DESC, p.id DESC
+      LIMIT 1
+      `,
+      [
+        ctx.operacao,
+        colunaEscopo,
+        ctx.operacaoFisicaId,
+        incluirPontos,
+        incluirLacunas,
+        cursor.t,
+        cursor.k,
+        cursor.i,
+      ],
+    );
+
+    if (anterior?.tipo === 'PONTO') {
+      const capturadoEm = paraIso(anterior.capturado_em);
+      const coordenadas = paraCoordenadas(anterior.latitude, anterior.longitude);
+      if (capturadoEm && coordenadas) {
+        pontoAnterior = {
+          capturadoEm,
+          coordenadas,
+          precisaoMetros:
+            anterior.precisao_metros === null || anterior.precisao_metros === undefined
+              ? 0
+              : Number(anterior.precisao_metros),
+        };
+      }
+    }
+  }
+
   return {
     estadoEvidencias: 'DISPONIVEL',
     estadoRetencao,
     linhas: rows,
+    pontoAnterior,
   };
 }
 
 function classificarSegmentosDaPagina(
   evidencias: EvidenciaInput[],
   permiteEstimativaDeLacuna: boolean,
+  pontoAnterior: PontoAnteriorPagina | null = null,
 ) {
   const amostras: AmostraPercursoGps[] = [];
+  if (pontoAnterior && permiteEstimativaDeLacuna) {
+    amostras.push({
+      tipo: 'PONTO',
+      sequencia: 0,
+      coordenadas: pontoAnterior.coordenadas,
+      precisaoMetros: pontoAnterior.precisaoMetros,
+      capturadoEm: pontoAnterior.capturadoEm,
+    });
+  }
   let sequencia = 0;
   for (const item of evidencias) {
     if (item.tipo === 'PONTO_PERIODICO' && item.coordenadas && item.capturadoEm) {
@@ -896,6 +990,9 @@ function classificarSegmentosDaPagina(
         fimEm: item.lacunaFimEm,
       });
     }
+  }
+  if (sequencia === 0) {
+    return [];
   }
   return classificarSegmentosPercurso(amostras, {
     intervaloMaximoSegundos: continuidadeConfigurada(),
@@ -924,12 +1021,14 @@ export async function lerDetalheHistoricoAutorizadoSql(
       ? await carregarRoteiroAdministrativo(trx, ctx)
       : await carregarRoteiroSvo(trx, ctx);
 
-  const { estadoEvidencias, estadoRetencao, linhas } = await avaliarRetencaoEBuscarEvidencias(
-    trx,
-    ctx,
-    consulta.limite + 1,
-    cursorDecodificado,
-  );
+  const { estadoEvidencias, estadoRetencao, linhas, pontoAnterior } =
+    await avaliarRetencaoEBuscarEvidencias(
+      trx,
+      ctx,
+      consulta.limite + 1,
+      cursorDecodificado,
+      true,
+    );
 
   if (estadoEvidencias !== 'DISPONIVEL') {
     return {
@@ -964,7 +1063,11 @@ export async function lerDetalheHistoricoAutorizadoSql(
     estadoEvidencias,
     estadoRetencao,
     evidencias,
-    segmentos: classificarSegmentosDaPagina(evidencias, estadoRetencao.permiteEstimativaDeLacuna),
+    segmentos: classificarSegmentosDaPagina(
+      evidencias,
+      estadoRetencao.permiteEstimativaDeLacuna,
+      pontoAnterior,
+    ),
     proximoCursor,
   };
 }
