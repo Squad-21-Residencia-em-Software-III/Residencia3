@@ -7,6 +7,7 @@ import type {
   MotoristaIdentificacao,
   UsuarioElegivel,
 } from '../../types/motorista';
+import type { ConferenciaCnh, HistoricoConferenciasCnh, RegistrarConferenciaInput } from '../../types/conferenciaCnh';
 import { request } from './http';
 
 export const motoristasApi = {
@@ -26,6 +27,15 @@ export const motoristasApi = {
     request<MotoristaGravado>('PATCH', '/motoristas/' + id, {
       body: dados,
       headers: { 'X-Versao-CNH': versao },
+      cache: 'no-store',
+    }),
+  listarConferencias: (id: number, signal?: AbortSignal) =>
+    request<HistoricoConferenciasCnh>('GET', `/motoristas/${id}/conferencias`, { signal, cache: 'no-store' }),
+  /** A mesma chave em um novo envio devolve a conferência já gravada, sem duplicar (SCRUM-310). */
+  registrarConferencia: (id: number, dados: RegistrarConferenciaInput, versao: string, chave: string) =>
+    request<ConferenciaCnh>('POST', `/motoristas/${id}/conferencias`, {
+      body: dados,
+      headers: { 'X-Versao-CNH': versao, 'Idempotency-Key': chave },
       cache: 'no-store',
     }),
 };

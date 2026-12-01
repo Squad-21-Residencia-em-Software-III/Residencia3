@@ -34,7 +34,7 @@ O bloqueio das operações não muda: continua comparando a data gravada. Uma va
 | Conceito | Onde fica | Observação |
 |---|---|---|
 | Indicação cadastral | `situacao_cnh` | Compara a data cadastrada com hoje. Não é condição oficial. |
-| Conferência | `conferencia: 'NAO_REALIZADA'` | Não há fonte legítima integrada (órgão de trânsito ou RENACH). Suspensão e cassação **não** são conhecidas. |
+| Conferência | `conferencia: 'NAO_REALIZADA'` | Não há fonte legítima integrada (órgão de trânsito ou RENACH). Suspensão e cassação **não** são conhecidas. A conferência **manual** da SCRUM-310 fica em `conferencia_cnh` e não altera este campo, que continua indicando a ausência de conferência oficial. |
 | Tipo de motorista | `tipo_motorista` | FROTA ou SVO. Sem mudança. |
 | Disponibilidade | `status` + conflitos de agenda | Sem mudança. |
 | Elegibilidade para veículo ou viagem | serviço da transação | Hoje depende só da validade cobrir o período. Categoria por veículo continua pendente. |

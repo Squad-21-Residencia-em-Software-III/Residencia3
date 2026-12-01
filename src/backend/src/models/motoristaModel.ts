@@ -14,14 +14,22 @@ export interface Motorista {
   validade_cnh: string;
   tipo_motorista: TipoMotorista;
   status: StatusMotorista;
+  /** Sobe a cada edição de número, categoria ou validade (SCRUM-310). */
+  revisao_cnh: number;
 }
 
+/** Detalhe lido sob a competência do autor (SCRUM-308/310). */
 export interface MotoristaComNome extends Motorista {
   nome: string;
+  /**
+   * Dia civil (Brasília) em que a revisão atual da CNH começou. null na revisão 1, cuja data de
+   * cadastro não é conhecida para registros anteriores à SCRUM-310 (não é inventada).
+   */
+  cnh_revisada_em: string | null;
 }
 
 /** Item da lista: o número da CNH sai só com os 4 dígitos finais (SCRUM-308). */
-export interface MotoristaResumo extends Omit<MotoristaComNome, 'numero_cnh'> {
+export interface MotoristaResumo extends Omit<MotoristaComNome, 'numero_cnh' | 'cnh_revisada_em'> {
   cnh_final: string;
 }
 
@@ -67,7 +75,16 @@ function colunasDetalhe(conexao: Knex | Knex.Transaction) {
     conexao.raw("coalesce(to_char(m.validade_cnh, 'YYYY-MM-DD'), m.validade_cnh::text) as validade_cnh"),
     'm.tipo_motorista',
     'm.status',
+    'm.revisao_cnh',
+    conexao.raw("to_char(m.cnh_revisada_em AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD') as cnh_revisada_em"),
   ];
+}
+
+/** Vínculo cadastral compatível com o tipo: o mesmo critério do detalhe (SCRUM-308). */
+function noEscopo(q: Knex.QueryBuilder, tipos: TipoMotorista[]): void {
+  q.where((w) => {
+    for (const tipo of tipos) w.orWhere({ 'm.tipo_motorista': tipo, 'u.perfil': PERFIL_DO_TIPO[tipo] });
+  }).whereIn('m.tipo_motorista', tipos);
 }
 
 export const motoristaModel = {
@@ -83,7 +100,8 @@ export const motoristaModel = {
         'm.categoria_cnh',
         db.raw("coalesce(to_char(m.validade_cnh, 'YYYY-MM-DD'), m.validade_cnh::text) as validade_cnh"),
         'm.tipo_motorista',
-        'm.status'
+        'm.status',
+        'm.revisao_cnh'
       )
       .orderBy('u.nome', 'asc');
 
@@ -110,13 +128,21 @@ export const motoristaModel = {
       .join('usuarios as u', 'u.id', 'm.usuario_id')
       .select(colunasDetalhe(trx))
       .where('m.id', id)
-      .where((q) => {
-        for (const tipo of tipos) q.orWhere({ 'm.tipo_motorista': tipo, 'u.perfil': PERFIL_DO_TIPO[tipo] });
-      })
-      .whereIn('m.tipo_motorista', tipos)
+      .modify(noEscopo, tipos)
       .first();
 
     return travar ? linha.forUpdate('u', 'm') : linha;
+  },
+
+  /** Dos ids informados, só os que o autor pode consultar pela política do detalhe (SCRUM-310). */
+  async idsNoEscopo(ids: number[], tipos: TipoMotorista[], trx: Knex.Transaction): Promise<number[]> {
+    if (!ids.length || !tipos.length) return [];
+    const linhas: { id: number }[] = await trx('motoristas as m')
+      .join('usuarios as u', 'u.id', 'm.usuario_id')
+      .select('m.id')
+      .whereIn('m.id', ids)
+      .modify(noEscopo, tipos);
+    return linhas.map((l) => Number(l.id));
   },
 
   buscarPorUsuarioId(usuarioId: number): Promise<MotoristaIdentificacao | undefined> {
@@ -159,7 +185,13 @@ export const motoristaModel = {
   },
 
   async atualizarCnh(id: number, alteracoes: AlteracoesCnh, trx: Knex.Transaction): Promise<void> {
-    await trx('motoristas').where({ id }).update(alteracoes);
+    // A revisão torna não aplicável a conferência feita sobre os dados anteriores; a data marca o início
+    // da nova revisão para recusar observações anteriores a ela (SCRUM-310)
+    await trx('motoristas').where({ id }).update({
+      ...alteracoes,
+      revisao_cnh: trx.raw('revisao_cnh + 1'),
+      cnh_revisada_em: trx.fn.now(),
+    });
   },
 
   /** Usuários ativos com perfil de motorista do tipo permitido e ainda sem registro em motoristas. */
