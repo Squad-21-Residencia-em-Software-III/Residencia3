@@ -27,7 +27,7 @@ app.use(logRequisicao);
 app.use(cabecalhosDeSeguranca());
 app.use(corsPorAmbiente());
 // Rotas públicas do portal SVO: nunca em cache, inclusive nos erros antecipados (JSON inválido, 413, 429, 503, 404)
-app.use('/api/solicitacoes-svo/externas', (_req, res, next) => {
+app.use(['/api/solicitacoes-svo/externas', '/api/portal-svo/mapas'], (_req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
 });
@@ -35,12 +35,11 @@ app.use('/api/solicitacoes-svo/externas', (_req, res, next) => {
 app.use(limitarConcorrencia);
 // O envio da foto do odômetro tem tempo próprio, maior (ver evidenciaOdometroRoutes)
 app.use((req, res, next) => (ehEnvioDeFotoOdometro(req) ? next() : limitarTempoRequisicao(req, res, next)));
-app.use(cookieParser());
-app.use(express.json({ limit: '100kb' }));
-
-// Limites por tipo de operação: leitura e escrita por minuto, e consultas pesadas com limite menor
+// Limites por tipo de operação antes do parser JSON/cookies: limita excesso inclusive de corpos malformados ou flags desligadas
 app.use('/api', limitarPorTipoDeOperacao);
 app.use(['/api/dashboard', '/api/auditorias'], limitarConsultasPesadas);
+app.use(cookieParser());
+app.use(express.json({ limit: '100kb' }));
 app.use('/api', (_req, _res, next) => {
   acordarFilaPushDeCarona();
   next();
