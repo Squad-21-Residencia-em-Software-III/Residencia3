@@ -74,7 +74,7 @@ async function carregarAlvo(trx: Knex.Transaction, alvo: Alvo, exigirAberto: boo
   if (!adm) {
     await travarAgendaSvo(trx);
   } else {
-    // Ordem canônica alinhada à SCRUM-280/285: solicitacoes_viagem (SHARE) -> viagens_frota (UPDATE).
+    // Ordem canônica alinhada às SCRUM-280/281/285: solicitacoes_viagem (SHARE) -> viagens_frota (UPDATE).
     const ref = await trx('viagens_frota')
       .where({ id: alvo.viagemId })
       .first<{ solicitacao_id: number | null }>('solicitacao_id');
