@@ -29,6 +29,7 @@ import {
   aplicarMascaraCepSeAplicavel,
   arredondarCoordenada,
   consultaTextoValidaParaBusca,
+  coordenadasIguais,
   coordenadaForaDeSergipe,
   determinarForaDeSergipe,
   extrairCepValido,
@@ -37,6 +38,14 @@ import {
 import { MapaBase } from './MapaBase';
 
 export type ExibicaoMapa = 'expansivel' | 'aberto';
+
+/** Estado do seletor que o formulário pai precisa conhecer antes de salvar (SCRUM-279). */
+export interface PendenciaSeletorLocal {
+  /** Consulta de ponto no mapa, GPS ou geocodificação reversa ainda em andamento. */
+  processando: boolean;
+  /** Latitude/longitude digitadas que ainda não foram confirmadas (ou apagadas sem confirmar). */
+  coordenadasPendentes: boolean;
+}
 
 export interface SeletorLocalMapaProps {
   id?: string;
@@ -64,6 +73,13 @@ export interface SeletorLocalMapaProps {
   exibirAtalhosUnidades?: boolean;
   /** Default: `true`. */
   exibirBotaoGps?: boolean;
+  /**
+   * Edição institucional: se a consulta reversa falhar ou vier vazia, mantém o texto atual em vez de
+   * preencher o endereço com "latitude, longitude". Default `false` (comportamento dos demais formulários).
+   */
+  preservarTextoSemEndereco?: boolean;
+  /** Avisa o pai quando há consulta em andamento ou coordenadas digitadas ainda não confirmadas. */
+  onPendenciaChange?: (pendencia: PendenciaSeletorLocal) => void;
   alturaMapa?: string;
   desabilitado?: boolean;
   obrigatorio?: boolean;
@@ -149,6 +165,8 @@ export function SeletorLocalMapa({
   exibicaoMapa = 'expansivel',
   exibirAtalhosUnidades,
   exibirBotaoGps = true,
+  preservarTextoSemEndereco = false,
+  onPendenciaChange,
   alturaMapa = '260px',
   desabilitado = false,
   obrigatorio = false,
@@ -209,6 +227,31 @@ export function SeletorLocalMapa({
     longitude: longitude?.toString() ?? '',
   };
   const idErroCoordenadas = `${inputId}-erro-coordenadas`;
+  const valorRef = useRef(valor);
+  valorRef.current = valor;
+  const preservarTextoRef = useRef(preservarTextoSemEndereco);
+  preservarTextoRef.current = preservarTextoSemEndereco;
+  const onPendenciaRef = useRef(onPendenciaChange);
+  onPendenciaRef.current = onPendenciaChange;
+
+  const processando = buscandoReverso || buscandoGps;
+  const coordenadasPendentes = (() => {
+    if (!coordenadasDigitadas) return false;
+    const lat = coordenadasDigitadas.latitude.trim();
+    const lon = coordenadasDigitadas.longitude.trim();
+    if (!lat && !lon) return coordenadas !== null;
+    const latNum = lerCoordenada(lat, 90);
+    const lonNum = lerCoordenada(lon, 180);
+    if (latNum === null || lonNum === null) return true;
+    return !coordenadasIguais(
+      { latitude: arredondarCoordenada(latNum), longitude: arredondarCoordenada(lonNum) },
+      coordenadas,
+    );
+  })();
+
+  useEffect(() => {
+    onPendenciaRef.current?.({ processando, coordenadasPendentes });
+  }, [processando, coordenadasPendentes]);
 
   const invalidarIntencao = useCallback(() => {
     intencaoRef.current += 1;
@@ -456,8 +499,10 @@ export function SeletorLocalMapa({
         }
 
         const fora = coordenadaForaDeSergipe(ponto);
-        const textoMantido =
-          [ponto.latitude, ponto.longitude].join(', ');
+        // Edição institucional: nunca transformar coordenadas em "endereço" oficial
+        const textoMantido = preservarTextoRef.current
+          ? valorRef.current
+          : [ponto.latitude, ponto.longitude].join(', ');
         setForaDeSergipe(fora);
         setConfirmouForaDeSergipe(false);
         publicarMudanca(textoMantido, ponto);
@@ -477,8 +522,10 @@ export function SeletorLocalMapa({
         if (!avisoErro) return;
 
         const fora = coordenadaForaDeSergipe(ponto);
-        const textoMantido =
-          [ponto.latitude, ponto.longitude].join(', ');
+        // Edição institucional: nunca transformar coordenadas em "endereço" oficial
+        const textoMantido = preservarTextoRef.current
+          ? valorRef.current
+          : [ponto.latitude, ponto.longitude].join(', ');
         setForaDeSergipe(fora);
         setConfirmouForaDeSergipe(false);
         publicarMudanca(textoMantido, ponto);

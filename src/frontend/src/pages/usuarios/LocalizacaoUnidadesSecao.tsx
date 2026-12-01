@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, MapPinOff } from 'lucide-react';
-import { SeletorLocalMapa } from '../../components/mapas/SeletorLocalMapa';
+import {
+  SeletorLocalMapa,
+  type PendenciaSeletorLocal,
+} from '../../components/mapas/SeletorLocalMapa';
 import { Alert, Badge, Button, Card, ConfirmDialog } from '../../components/ui';
 import { ApiError } from '../../services/api/http';
 import { unidadesApi } from '../../services/api/unidadesApi';
@@ -11,7 +14,7 @@ import {
   type AtualizarLocalizacaoUnidade,
   type LocalizacaoUnidade,
 } from '../../types/unidade';
-import { coordenadasIguais } from '../../utils/localizacaoMapa';
+import { arredondarCoordenada, coordenadasIguais } from '../../utils/localizacaoMapa';
 import { usePermissao } from '../../utils/permissoes';
 
 interface Props {
@@ -20,6 +23,7 @@ interface Props {
 }
 
 const TAMANHO_MINIMO_ENDERECO = 3;
+const TAMANHO_MAXIMO_ENDERECO = 255;
 
 function mensagemDeErro(erro: unknown, padrao: string): string {
   if (erro instanceof ApiError) {
@@ -37,23 +41,134 @@ function coordenadasDe(loc: LocalizacaoUnidade): CoordenadaMapa | null {
     : null;
 }
 
+function coordenadaValida(c: CoordenadaMapa): boolean {
+  return (
+    Number.isFinite(c.latitude) &&
+    Number.isFinite(c.longitude) &&
+    Math.abs(c.latitude) <= 90 &&
+    Math.abs(c.longitude) <= 180
+  );
+}
+
 function formatarCoordenadas(c: CoordenadaMapa): string {
   return `${c.latitude.toFixed(6)}, ${c.longitude.toFixed(6)}`;
 }
 
-/** Monta só o que mudou. Latitude e longitude sempre viajam juntas (regra do backend). */
-function montarAlteracoes(
+interface EstadoLocalizacao {
+  endereco: string | null;
+  coordenadas: CoordenadaMapa | null;
+}
+
+/** Proposta imutável: é exatamente o que o diálogo mostra e o que o PATCH envia. */
+interface PropostaLocalizacao {
+  unidadeId: number;
+  unidadeNome: string;
+  versaoEsperada: number;
+  anterior: EstadoLocalizacao;
+  proposta: EstadoLocalizacao;
+  payload: Omit<AtualizarLocalizacaoUnidade, 'versao_esperada'>;
+}
+
+interface Avaliacao {
+  houveMudanca: boolean;
+  erro: string | null;
+  proposta: PropostaLocalizacao | null;
+}
+
+/**
+ * Compara o rascunho com o registro salvo. Endereço vazio significa "sem endereço" (`null`, remoção
+ * explícita); coordenadas sempre em par (ambas ou nenhuma). Só envia o que mudou.
+ */
+function avaliarRascunho(
   atual: LocalizacaoUnidade,
-  endereco: string,
+  enderecoDigitado: string,
   coordenadas: CoordenadaMapa | null,
-): Omit<AtualizarLocalizacaoUnidade, 'versao_esperada'> {
-  const dados: Omit<AtualizarLocalizacaoUnidade, 'versao_esperada'> = {};
-  if (endereco.trim() !== (atual.endereco ?? '')) dados.endereco = endereco.trim();
-  if (!coordenadasIguais(coordenadas, coordenadasDe(atual))) {
-    dados.latitude = coordenadas ? coordenadas.latitude : null;
-    dados.longitude = coordenadas ? coordenadas.longitude : null;
+): Avaliacao {
+  const texto = enderecoDigitado.trim();
+  const novoEndereco = texto === '' ? null : texto;
+  const textoAtual = atual.endereco === null ? '' : atual.endereco.trim();
+  const enderecoAtual = textoAtual === '' ? null : textoAtual;
+  const coordenadasAtuais = coordenadasDe(atual);
+
+  const mudouEndereco = novoEndereco !== enderecoAtual;
+  const mudouCoordenadas = !coordenadasIguais(coordenadas, coordenadasAtuais);
+  if (!mudouEndereco && !mudouCoordenadas) return { houveMudanca: false, erro: null, proposta: null };
+
+  let erro: string | null = null;
+  if (
+    mudouEndereco &&
+    novoEndereco !== null &&
+    (novoEndereco.length < TAMANHO_MINIMO_ENDERECO || novoEndereco.length > TAMANHO_MAXIMO_ENDERECO)
+  ) {
+    erro = `O endereço deve ter de ${TAMANHO_MINIMO_ENDERECO} a ${TAMANHO_MAXIMO_ENDERECO} caracteres. Para remover o endereço, deixe o campo vazio.`;
   }
-  return dados;
+  if (!erro && mudouCoordenadas && coordenadas && !coordenadaValida(coordenadas)) {
+    erro = 'Coordenadas inválidas: use latitude entre −90 e 90 e longitude entre −180 e 180.';
+  }
+
+  const payload: Omit<AtualizarLocalizacaoUnidade, 'versao_esperada'> = {};
+  if (mudouEndereco) payload.endereco = novoEndereco;
+  if (mudouCoordenadas) {
+    payload.latitude = coordenadas ? arredondarCoordenada(coordenadas.latitude) : null;
+    payload.longitude = coordenadas ? arredondarCoordenada(coordenadas.longitude) : null;
+  }
+
+  return {
+    houveMudanca: true,
+    erro,
+    proposta: {
+      unidadeId: atual.id,
+      unidadeNome: atual.nome,
+      versaoEsperada: atual.versao_localizacao,
+      anterior: { endereco: enderecoAtual, coordenadas: coordenadasAtuais },
+      proposta: {
+        endereco: novoEndereco,
+        coordenadas: coordenadas
+          ? {
+              latitude: arredondarCoordenada(coordenadas.latitude),
+              longitude: arredondarCoordenada(coordenadas.longitude),
+            }
+          : null,
+      },
+      payload,
+    },
+  };
+}
+
+const textoEndereco = (e: string | null) => (e === null ? '(sem endereço)' : e);
+const textoCoordenadas = (c: CoordenadaMapa | null) => (c === null ? '(sem coordenadas)' : formatarCoordenadas(c));
+
+function ResumoProposta({ proposta }: { proposta: PropostaLocalizacao }) {
+  const { payload, anterior, proposta: nova } = proposta;
+  const removeEndereco = payload.endereco === null;
+  const removeCoordenadas = payload.latitude === null;
+  return (
+    <div className="grid gap-2">
+      <p>
+        {`Alterar a localização oficial da unidade "${proposta.unidadeNome}"? `}
+        Ela é usada nos atalhos de unidade das solicitações e viagens.
+      </p>
+      <ul className="grid gap-1 text-[0.8125rem]">
+        {payload.endereco !== undefined && (
+          <li>
+            <strong>Endereço:</strong> {textoEndereco(anterior.endereco)} → {textoEndereco(nova.endereco)}
+          </li>
+        )}
+        {payload.latitude !== undefined && (
+          <li>
+            <strong>Coordenadas:</strong> {textoCoordenadas(anterior.coordenadas)} →{' '}
+            {textoCoordenadas(nova.coordenadas)}
+          </li>
+        )}
+      </ul>
+      {removeEndereco && <p className="font-semibold text-rose-700">O endereço atual será removido.</p>}
+      {removeCoordenadas && (
+        <p className="font-semibold text-rose-700">
+          As coordenadas atuais serão removidas, porque nenhum ponto está definido.
+        </p>
+      )}
+    </div>
+  );
 }
 
 interface CartaoProps {
@@ -65,51 +180,137 @@ interface CartaoProps {
 function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProps) {
   const [endereco, setEndereco] = useState(localizacao.endereco ?? '');
   const [coordenadas, setCoordenadas] = useState<CoordenadaMapa | null>(coordenadasDe(localizacao));
+  // Muda a cada sincronização com o servidor ou descarte: reinicia o seletor e invalida respostas tardias
+  const [revisao, setRevisao] = useState(0);
+  const [pendencia, setPendencia] = useState<PendenciaSeletorLocal>({
+    processando: false,
+    coordenadasPendentes: false,
+  });
+  const [snapshot, setSnapshot] = useState<PropostaLocalizacao | null>(null);
   const [salvando, setSalvando] = useState(false);
-  const [confirmando, setConfirmando] = useState(false);
+  const [recarregando, setRecarregando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [conflito, setConflito] = useState(false);
 
-  const alteracoes = useMemo(
-    () => montarAlteracoes(localizacao, endereco, coordenadas),
+  const salvandoRef = useRef(false);
+  const recargaEmCursoRef = useRef(false);
+  const sequenciaRecargaRef = useRef(0);
+  const versaoConhecidaRef = useRef(localizacao.versao_localizacao);
+
+  useEffect(
+    () => () => {
+      // Desmontagem: qualquer recarga pendente passa a ser obsoleta
+      sequenciaRecargaRef.current += 1;
+    },
+    [],
+  );
+
+  const aoMudarPendencia = useCallback((p: PendenciaSeletorLocal) => {
+    setPendencia((atual) =>
+      atual.processando === p.processando && atual.coordenadasPendentes === p.coordenadasPendentes ? atual : p,
+    );
+  }, []);
+
+  /** Alinha rascunho e seletor ao registro canônico do servidor (GET ou resposta do PATCH). */
+  const aplicarBase = (loc: LocalizacaoUnidade) => {
+    versaoConhecidaRef.current = loc.versao_localizacao;
+    setEndereco(loc.endereco ?? '');
+    setCoordenadas(coordenadasDe(loc));
+    setPendencia({ processando: false, coordenadasPendentes: false });
+    setRevisao((r) => r + 1);
+  };
+
+  const avaliacao = useMemo(
+    () => avaliarRascunho(localizacao, endereco, coordenadas),
     [localizacao, endereco, coordenadas],
   );
-  const houveMudanca = Object.keys(alteracoes).length > 0;
-  const enderecoCurto = endereco.trim().length < TAMANHO_MINIMO_ENDERECO;
+
+  // A confirmação aberta perde a validade se a versão salva mudou
+  useEffect(() => {
+    if (snapshot && snapshot.versaoEsperada !== localizacao.versao_localizacao) setSnapshot(null);
+  }, [snapshot, localizacao.versao_localizacao]);
+
+  const ocupado = salvando || recarregando;
+  const bloqueadoPeloSeletor = pendencia.processando || pendencia.coordenadasPendentes;
+  const seletorDesabilitado = ocupado || conflito || snapshot !== null;
+  const podeSalvar =
+    avaliacao.houveMudanca &&
+    !avaliacao.erro &&
+    !bloqueadoPeloSeletor &&
+    !ocupado &&
+    !conflito &&
+    snapshot === null;
+  const podeDescartar = (avaliacao.houveMudanca || bloqueadoPeloSeletor) && !ocupado && snapshot === null;
   const semLocalizacao = localizacao.latitude === null || localizacao.longitude === null;
-  const removeCoordenadas = alteracoes.latitude === null;
+
+  const orientacao = pendencia.processando
+    ? 'Consultando o ponto no mapa. Aguarde para salvar.'
+    : pendencia.coordenadasPendentes
+      ? 'Há coordenadas digitadas que ainda não foram aplicadas. Use "Confirmar coordenadas" ou "Descartar alterações".'
+      : '';
 
   const descartar = () => {
-    setEndereco(localizacao.endereco ?? '');
-    setCoordenadas(coordenadasDe(localizacao));
+    if (!podeDescartar) return;
     setErro(null);
+    aplicarBase(localizacao);
+  };
+
+  const removerCoordenadas = () => {
+    if (seletorDesabilitado) return;
+    setCoordenadas(null);
+  };
+
+  const abrirConfirmacao = () => {
+    if (!podeSalvar || !avaliacao.proposta) return;
+    setErro(null);
+    setSnapshot(avaliacao.proposta);
+  };
+
+  const fecharConfirmacao = () => {
+    if (!salvandoRef.current) setSnapshot(null);
   };
 
   const recarregarAtual = async () => {
+    if (recargaEmCursoRef.current) return;
+    recargaEmCursoRef.current = true;
+    const sequencia = ++sequenciaRecargaRef.current;
+    setRecarregando(true);
     try {
       const atual = await unidadesApi.buscarLocalizacao(localizacao.id);
-      // Descarta a edição local: o formulário volta a refletir o que está salvo agora
-      setEndereco(atual.endereco ?? '');
-      setCoordenadas(coordenadasDe(atual));
+      if (sequencia !== sequenciaRecargaRef.current) return;
+      // Resposta mais antiga que a versão já conhecida nunca sobrescreve a nova
+      if (atual.versao_localizacao < versaoConhecidaRef.current) return;
+      aplicarBase(atual);
       setConflito(false);
       setErro(null);
       onAtualizada(atual);
     } catch (e) {
-      setErro(mensagemDeErro(e, 'Não foi possível recarregar a localização atual.'));
+      // Mantém o aviso de conflito e o rascunho para nova tentativa
+      if (sequencia === sequenciaRecargaRef.current) {
+        setErro(mensagemDeErro(e, 'Não foi possível recarregar a localização atual.'));
+      }
+    } finally {
+      if (sequencia === sequenciaRecargaRef.current) setRecarregando(false);
+      recargaEmCursoRef.current = false;
     }
   };
 
   const salvar = async () => {
+    const proposta = snapshot;
+    if (!proposta || salvandoRef.current) return;
+    salvandoRef.current = true;
     setSalvando(true);
     setErro(null);
     try {
-      const atualizada = await unidadesApi.atualizarLocalizacao(localizacao.id, {
-        ...alteracoes,
-        versao_esperada: localizacao.versao_localizacao,
+      // Envia exatamente a proposta mostrada no diálogo, não o rascunho vigente
+      const atualizada = await unidadesApi.atualizarLocalizacao(proposta.unidadeId, {
+        ...proposta.payload,
+        versao_esperada: proposta.versaoEsperada,
       });
       setConflito(false);
+      aplicarBase(atualizada);
       onAtualizada(atualizada);
-      onFeedback(`Localização da unidade "${localizacao.nome}" atualizada com sucesso.`);
+      onFeedback(`Localização da unidade "${proposta.unidadeNome}" atualizada com sucesso.`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.codigo === CODIGO_CONFLITO_VERSAO_LOCALIZACAO) {
         setConflito(true);
@@ -120,15 +321,22 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
         onFeedback(mensagem, true);
       }
     } finally {
+      salvandoRef.current = false;
       setSalvando(false);
-      setConfirmando(false);
+      setSnapshot(null);
     }
   };
 
   const idSeletor = `localizacao-unidade-${localizacao.id}`;
+  const idOrientacao = `${idSeletor}-orientacao`;
+  const removeAlgo =
+    snapshot !== null && (snapshot.payload.endereco === null || snapshot.payload.latitude === null);
 
   return (
-    <div className="grid gap-3 rounded-md border border-slate-200 px-4 py-3.5">
+    <div
+      className="grid gap-3 rounded-md border border-slate-200 px-4 py-3.5"
+      aria-busy={ocupado || undefined}
+    >
       <div className="flex items-center gap-2">
         <span className="font-bold text-slate-900">{localizacao.nome}</span>
         <Badge tone="neutral">{LABELS_TIPO_UNIDADE[localizacao.tipo] ?? localizacao.tipo}</Badge>
@@ -150,8 +358,8 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
               descartadas.
             </span>
             <div>
-              <Button size="sm" variant="ghost" onClick={recarregarAtual}>
-                Recarregar localização atual
+              <Button size="sm" variant="ghost" disabled={recarregando} onClick={recarregarAtual}>
+                {recarregando ? 'Recarregando...' : 'Recarregar localização atual'}
               </Button>
             </div>
           </div>
@@ -160,9 +368,9 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
 
       {erro && <Alert tone="danger">{erro}</Alert>}
 
-      {/* `key` com a versão: após salvar ou recarregar, o seletor reinicia com os dados novos */}
+      {/* `key` com a revisão local: salvar, recarregar ou descartar reinicia o seletor e invalida respostas tardias */}
       <SeletorLocalMapa
-        key={`${localizacao.id}-${localizacao.versao_localizacao}`}
+        key={`${localizacao.id}-${revisao}`}
         id={idSeletor}
         label={`Endereço da unidade ${localizacao.nome}`}
         valor={endereco}
@@ -171,11 +379,13 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
           setEndereco(valor);
           setCoordenadas(coords);
         }}
+        onPendenciaChange={aoMudarPendencia}
+        preservarTextoSemEndereco
         exibicaoMapa="aberto"
         exibirAtalhosUnidades={false}
-        maxLength={255}
-        desabilitado={salvando || conflito}
-        erro={houveMudanca && enderecoCurto ? `Informe ao menos ${TAMANHO_MINIMO_ENDERECO} caracteres.` : undefined}
+        maxLength={TAMANHO_MAXIMO_ENDERECO}
+        desabilitado={seletorDesabilitado}
+        erro={avaliacao.houveMudanca && avaliacao.erro ? avaliacao.erro : undefined}
         dica={
           coordenadas
             ? `Coordenadas: ${formatarCoordenadas(coordenadas)}`
@@ -183,33 +393,57 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
         }
       />
 
+      <p
+        id={idOrientacao}
+        role="status"
+        aria-live="polite"
+        className={orientacao ? 'text-xs font-semibold text-amber-700' : 'sr-only'}
+      >
+        {orientacao}
+      </p>
+
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
-          disabled={!houveMudanca || enderecoCurto || salvando || conflito}
-          onClick={() => setConfirmando(true)}
+          aria-label={`Salvar localização da unidade ${localizacao.nome}`}
+          aria-describedby={orientacao ? idOrientacao : undefined}
+          disabled={!podeSalvar}
+          onClick={abrirConfirmacao}
         >
           Salvar localização
         </Button>
-        <Button size="sm" variant="ghost" disabled={!houveMudanca || salvando} onClick={descartar}>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label={`Descartar alterações da unidade ${localizacao.nome}`}
+          disabled={!podeDescartar}
+          onClick={descartar}
+        >
           Descartar alterações
         </Button>
+        {coordenadas && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={`Remover coordenadas da unidade ${localizacao.nome}`}
+            disabled={seletorDesabilitado}
+            onClick={removerCoordenadas}
+          >
+            Remover coordenadas
+          </Button>
+        )}
       </div>
 
       <ConfirmDialog
-        isOpen={confirmando}
+        isOpen={snapshot !== null}
         title="Confirmar nova localização"
-        description={
-          `Alterar a localização oficial da unidade "${localizacao.nome}"? ` +
-          'Ela é usada nos atalhos de unidade das solicitações e viagens.' +
-          (removeCoordenadas ? ' As coordenadas atuais serão removidas, porque nenhum ponto foi marcado.' : '')
-        }
+        description={snapshot ? <ResumoProposta proposta={snapshot} /> : ''}
         confirmLabel="Sim, salvar"
         cancelLabel="Cancelar"
-        variant={removeCoordenadas ? 'danger' : 'primary'}
+        variant={removeAlgo ? 'danger' : 'primary'}
         isLoading={salvando}
         onConfirm={salvar}
-        onClose={() => setConfirmando(false)}
+        onClose={fecharConfirmacao}
       />
     </div>
   );
@@ -246,8 +480,11 @@ export function LocalizacaoUnidadesSecao({ onFeedback }: Props) {
 
   if (!permitido) return null;
 
+  // Só aceita a resposta se não for mais antiga que a versão já exibida
   const substituir = (nova: LocalizacaoUnidade) =>
-    setLocalizacoes((lista) => lista.map((l) => (l.id === nova.id ? nova : l)));
+    setLocalizacoes((lista) =>
+      lista.map((l) => (l.id === nova.id && nova.versao_localizacao >= l.versao_localizacao ? nova : l)),
+    );
 
   return (
     <Card>

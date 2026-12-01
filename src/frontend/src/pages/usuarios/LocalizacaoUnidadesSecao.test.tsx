@@ -108,7 +108,7 @@ describe('LocalizacaoUnidadesSecao (SCRUM-279)', () => {
 
     expect(await screen.findByText(/Localização oficial ainda não cadastrada/)).toBeInTheDocument();
     expect(screen.getByTestId('localizacao-unidade-3-coords')).toHaveTextContent('sem-ponto');
-    expect(screen.getByRole('button', { name: 'Salvar localização' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Salvar localização/ })).toBeDisabled();
   });
 
   it('salva o endereço digitado (fallback manual) com a versão esperada, após confirmação', async () => {
@@ -127,7 +127,7 @@ describe('LocalizacaoUnidadesSecao (SCRUM-279)', () => {
     const campo = await screen.findByLabelText('Endereço da unidade HEMOSE');
     await user.clear(campo);
     await user.type(campo, 'Rua Nova, 10, Aracaju');
-    await user.click(screen.getByRole('button', { name: 'Salvar localização' }));
+    await user.click(screen.getByRole('button', { name: /^Salvar localização/ }));
 
     // Editar o texto à mão zera as coordenadas: a confirmação avisa antes de remover
     expect(await screen.findByText(/As coordenadas atuais serão removidas/)).toBeInTheDocument();
@@ -161,7 +161,7 @@ describe('LocalizacaoUnidadesSecao (SCRUM-279)', () => {
     const campo = await screen.findByLabelText('Endereço da unidade LACEN');
     await user.type(campo, 'Av. Tancredo Neves, 100');
     await user.click(screen.getByRole('button', { name: /Marcar ponto/ }));
-    await user.click(screen.getByRole('button', { name: 'Salvar localização' }));
+    await user.click(screen.getByRole('button', { name: /^Salvar localização/ }));
     await user.click(await screen.findByRole('button', { name: 'Sim, salvar' }));
 
     await waitFor(() =>
@@ -183,8 +183,8 @@ describe('LocalizacaoUnidadesSecao (SCRUM-279)', () => {
     await user.clear(campo);
     await user.type(campo, 'ab');
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Informe ao menos 3 caracteres.');
-    expect(screen.getByRole('button', { name: 'Salvar localização' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('O endereço deve ter de 3 a 255 caracteres.');
+    expect(screen.getByRole('button', { name: /^Salvar localização/ })).toBeDisabled();
     expect(unidadesApi.atualizarLocalizacao).not.toHaveBeenCalled();
   });
 
@@ -198,11 +198,11 @@ describe('LocalizacaoUnidadesSecao (SCRUM-279)', () => {
 
     const campo = await screen.findByLabelText('Endereço da unidade HEMOSE');
     await user.type(campo, ' bloco B');
-    await user.click(screen.getByRole('button', { name: 'Salvar localização' }));
+    await user.click(screen.getByRole('button', { name: /^Salvar localização/ }));
     await user.click(await screen.findByRole('button', { name: 'Sim, salvar' }));
 
     expect(await screen.findByText('Esta localização foi alterada por outra pessoa')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Salvar localização' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Salvar localização/ })).toBeDisabled();
 
     vi.mocked(unidadesApi.buscarLocalizacao).mockResolvedValue({
       ...HEMOSE,
@@ -224,7 +224,7 @@ describe('LocalizacaoUnidadesSecao (SCRUM-279)', () => {
 
     const campo = await screen.findByLabelText('Endereço da unidade HEMOSE');
     await user.type(campo, ' x');
-    await user.click(screen.getByRole('button', { name: 'Salvar localização' }));
+    await user.click(screen.getByRole('button', { name: /^Salvar localização/ }));
     await user.click(await screen.findByRole('button', { name: 'Sim, salvar' }));
 
     await waitFor(() =>
