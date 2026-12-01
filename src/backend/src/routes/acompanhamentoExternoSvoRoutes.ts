@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type RequestHandler, type Response } from 'express';
 import { cancelamentoExternoSvoController } from '../controllers/cancelamentoExternoSvoController';
 import {
   acompanhamentoExternoSvoController,
@@ -12,8 +12,9 @@ import { protegerTrabalhoPortalSvo } from '../middlewares/protegerPortalSvo';
 const QUINZE_MINUTOS_MS = 15 * 60 * 1000;
 
 // Rate-limit especifico contra enumeracao de protocolos e forca bruta de credenciais (SCRUM-266):
-// Conta apenas falhas reais de entrada/credencial (400/401/404). Respostas 429 (cota do portal),
-// 5xx (infraestrutura/timeout) e 409 (conflito com credencial valida) nao penalizam NAT hospitalar.
+// Roda dentro de protegerTrabalhoPortalSvo para que rejeicoes de cota/concorrencia (429 PORTAL_LIMITE),
+// inclusive em rajadas paralelas, nunca entrem no contador de credenciais; adicionalmente conta apenas
+// falhas reais de entrada/credencial (400/401/404), ignorando 429, 5xx e 409 (conflito com credencial valida).
 export const limitarTentativasAcompanhamentoExterno = criarLimitador({
   janelaMs: QUINZE_MINUTOS_MS,
   limite: 15,
@@ -23,14 +24,51 @@ export const limitarTentativasAcompanhamentoExterno = criarLimitador({
     'Muitas tentativas de consulta com credencial inválida. Aguarde alguns minutos antes de tentar novamente.',
 });
 
+// Executa o limitador de credenciais dentro da vaga de concorrência do portal sem liberar a vaga
+// antecipadamente após timeout/close quando o controlador já está em execução.
+function executarComLimitador(
+  limitador: RequestHandler,
+  executar: (req: Request, res: Response) => Promise<void>,
+): (req: Request, res: Response) => Promise<void> {
+  return (req, res) =>
+    new Promise<void>((resolve, reject) => {
+      let finalizado = false;
+      const concluir = (acao: () => void) => {
+        if (finalizado) return;
+        finalizado = true;
+        res.off('finish', aoEncerrarResposta);
+        res.off('close', aoEncerrarResposta);
+        acao();
+      };
+      const aoEncerrarResposta = () => concluir(resolve);
+      res.once('finish', aoEncerrarResposta);
+      res.once('close', aoEncerrarResposta);
+
+      limitador(req, res, (erro?: unknown) => {
+        if (erro) {
+          concluir(() => reject(erro));
+          return;
+        }
+        res.off('finish', aoEncerrarResposta);
+        res.off('close', aoEncerrarResposta);
+        executar(req, res).then(
+          () => concluir(resolve),
+          (err) => concluir(() => reject(err)),
+        );
+      });
+    });
+}
+
 export const acompanhamentoExternoSvoRoutes = Router();
 
 acompanhamentoExternoSvoRoutes.post(
   '/pedido-cancelamento',
   aplicarCabecalhosSemCachePublicoMiddleware,
   exigirRecursoAtivo('acompanhamentoExterno'),
-  limitarTentativasAcompanhamentoExterno,
-  protegerTrabalhoPortalSvo('acompanhar', cancelamentoExternoSvoController.pedir),
+  protegerTrabalhoPortalSvo(
+    'acompanhar',
+    executarComLimitador(limitarTentativasAcompanhamentoExterno, cancelamentoExternoSvoController.pedir),
+  ),
 );
 
 // Middlewares aplicados por endpoint (sem .use global) para manter independencia entre flags
@@ -41,8 +79,10 @@ acompanhamentoExternoSvoRoutes.post(
   '/acompanhamento',
   aplicarCabecalhosSemCachePublicoMiddleware,
   exigirRecursoAtivo('acompanhamentoExterno'),
-  limitarTentativasAcompanhamentoExterno,
-  protegerTrabalhoPortalSvo('acompanhar', acompanhamentoExternoSvoController.consultarPorPost),
+  protegerTrabalhoPortalSvo(
+    'acompanhar',
+    executarComLimitador(limitarTentativasAcompanhamentoExterno, acompanhamentoExternoSvoController.consultarPorPost),
+  ),
 );
 
 // 2. Consulta por GET com protocolo no path e credencial exclusivamente no header X-Credencial-Acompanhamento
@@ -50,8 +90,13 @@ acompanhamentoExternoSvoRoutes.get(
   '/acompanhamento/:protocolo',
   aplicarCabecalhosSemCachePublicoMiddleware,
   exigirRecursoAtivo('acompanhamentoExterno'),
-  limitarTentativasAcompanhamentoExterno,
-  protegerTrabalhoPortalSvo('acompanhar', acompanhamentoExternoSvoController.consultarPorProtocoloNoPath),
+  protegerTrabalhoPortalSvo(
+    'acompanhar',
+    executarComLimitador(
+      limitarTentativasAcompanhamentoExterno,
+      acompanhamentoExternoSvoController.consultarPorProtocoloNoPath,
+    ),
+  ),
 );
 
 // 3. Recuperacao autenticada de comprovante (protocolo + credencial) apos perda da resposta no POST de criacao
@@ -59,8 +104,13 @@ acompanhamentoExternoSvoRoutes.post(
   '/recuperar-comprovante',
   aplicarCabecalhosSemCachePublicoMiddleware,
   exigirRecursoAtivo('portalSvo'),
-  limitarTentativasAcompanhamentoExterno,
-  protegerTrabalhoPortalSvo('recuperar', acompanhamentoExternoSvoController.recuperarComprovanteTentativa),
+  protegerTrabalhoPortalSvo(
+    'recuperar',
+    executarComLimitador(
+      limitarTentativasAcompanhamentoExterno,
+      acompanhamentoExternoSvoController.recuperarComprovanteTentativa,
+    ),
+  ),
 );
 
 // 4. Correção pública de contato e localização.
@@ -68,6 +118,8 @@ acompanhamentoExternoSvoRoutes.post(
   '/correcao',
   aplicarCabecalhosSemCachePublicoMiddleware,
   exigirRecursoAtivo('acompanhamentoExterno'),
-  limitarTentativasAcompanhamentoExterno,
-  protegerTrabalhoPortalSvo('acompanhar', correcaoExternaSvoController.corrigir),
+  protegerTrabalhoPortalSvo(
+    'acompanhar',
+    executarComLimitador(limitarTentativasAcompanhamentoExterno, correcaoExternaSvoController.corrigir),
+  ),
 );

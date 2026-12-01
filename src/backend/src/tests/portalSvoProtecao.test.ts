@@ -1,17 +1,27 @@
 import knex from 'knex';
 import { createHmac, randomBytes } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import { ipKeyGenerator } from 'express-rate-limit';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
+import { configNotificacoes } from '../config/notificacoes';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { PERFIS } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
+import {
+  limitarEscrita,
+  limitarLeitura,
+  limitarPortalSvoAuxiliarEscrita,
+  limitarPortalSvoAuxiliarLeitura,
+  limitarPortalSvoCadastro,
+} from '../middlewares/limitarTentativasLogin';
 import type { Usuario } from '../models/usuarioModel';
 import { authService } from '../services/authService';
 import { acompanhamentoExternoSvoService } from '../services/acompanhamentoExternoSvoService';
+import { EVENTO_SVO_S1 } from '../services/notificacaoSvoService';
 import { limitarTentativasAcompanhamentoExterno } from '../routes/acompanhamentoExternoSvoRoutes';
 
 const PUBLICO = '/api/portal-svo/mapas';
@@ -361,5 +371,437 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
     await request(app).post(FORMULARIO).send({ endereco: 'a'.repeat(103000) }).expect(413);
     expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain('valor-sintetico');
     expect(http).not.toHaveBeenCalled();
+  });
+
+  it('mantém cadastro real sintético disponível sob NAT com rate-limit geral E cotas PostgreSQL ativos simultaneamente', async () => {
+    const ambienteAnterior = {
+      limitarRequisicoes: env.limitarRequisicoes,
+      rateLimitEscritaPorMin: env.rateLimitEscritaPorMin,
+      rateLimitLeituraPorMin: env.rateLimitLeituraPorMin,
+      proxySecret: env.proxySecret,
+    };
+    const notificacoesAnteriores = configNotificacoes.ativas;
+    const natIp = '203.0.113.88';
+    const ipv6A = '2001:db8:abcd::1';
+    const ipv6B = '2001:db8:abcd::2';
+    const proxyIp = '203.0.113.89';
+    const segredoProxy = randomBytes(24).toString('hex');
+    const chavesReset = [natIp, proxyIp, ipv6A, ipv6B];
+    const resetarLimitadores = async () => {
+      for (const ip of chavesReset) {
+        const chave = ipKeyGenerator(ip);
+        for (const lim of [
+          limitarLeitura,
+          limitarEscrita,
+          limitarPortalSvoCadastro,
+          limitarPortalSvoAuxiliarEscrita,
+          limitarPortalSvoAuxiliarLeitura,
+          limitarTentativasAcompanhamentoExterno,
+        ]) {
+          await lim.resetKey(chave);
+        }
+      }
+    };
+
+    const criadasIds: number[] = [];
+    let adminSinteticoId: number | null = null;
+
+    const payloadValido = (sufixo: string) => ({
+      tipo_solicitante: 'PESSOA_FISICA',
+      nome_solicitante: `Cidadao Sintetico ${sufixo}`,
+      telefone_solicitante: '(79) 99999-0000',
+      email_solicitante: `sintetico.${sufixo}@example.invalid`,
+      cpf_solicitante: '529.982.247-25',
+      nome_falecido: `Falecido Sintetico ${sufixo}`,
+      local_ocorrencia: 'Rua Sintetica dos Testes Integrados',
+      numero_imovel: '100',
+      descricao_ocorrencia: 'Ocorrencia sintetica para validacao integrada de isolamento.',
+      data_hora_ocorrencia: '2026-01-10T10:00:00-03:00',
+      ciencia_aviso_privacidade: true,
+      versao_aviso_privacidade: '2026-11-v1',
+    });
+
+    const novaTentativa = () => ({
+      chave: `tentativa-271-${randomBytes(8).toString('hex')}`,
+      prova: randomBytes(32).toString('hex'),
+    });
+
+    try {
+      await resetarLimitadores();
+      // Habilita explicitamente o rate-limit geral com teto controlado para provar isolamento de ponta a ponta.
+      Object.assign(env, {
+        limitarRequisicoes: true,
+        rateLimitEscritaPorMin: 5,
+        rateLimitLeituraPorMin: 5,
+        proxySecret: segredoProxy,
+      });
+      env.recursosOperacionais = carregarRecursosOperacionais({
+        PORTAL_SVO_ATIVO: 'true',
+        ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
+        MAPAS_SVO_ATIVOS: 'true',
+      });
+      configNotificacoes.ativas = true;
+
+      // Garante ao menos um destinatário ativo para comprovar emissão única do aviso S1.
+      const nonceAdmin = randomBytes(4).toString('hex');
+      const [uAdmin] = await admin('usuarios')
+        .insert({
+          nome: `Admin QA 271 ${nonceAdmin}`,
+          email: `admin-qa-271-${nonceAdmin}@testes.invalid`,
+          senha: 'hash-nao-utilizado',
+          perfil: PERFIS.ADMINISTRADOR,
+          tipo_usuario: PERFIS.ADMINISTRADOR,
+          ativo: true,
+        })
+        .returning(['id', 'versao_sessao']);
+      adminSinteticoId = uAdmin.id;
+      const agoraSeg = Math.floor(Date.now() / 1000);
+      const tokenAdmin = jwt.sign(
+        { typ: 'access', perfil: PERFIS.ADMINISTRADOR, sv: uAdmin.versao_sessao, sessao_exp: agoraSeg + 3600 },
+        env.jwtSecret,
+        { algorithm: 'HS256', issuer: 'fsph-frotas-api', audience: 'fsph-frotas-web', subject: String(uAdmin.id), expiresIn: 1800 },
+      );
+
+      // 1. Tráfego auxiliar pesado (escrita + leitura) do mesmo NAT esgota os limitadores gerais auxiliares (429 + Retry-After)
+      //    e satura também a cota auxiliar no PostgreSQL.
+      for (const rotaAux of [
+        FORMULARIO + '/acompanhamento',
+        FORMULARIO + '/correcao',
+        FORMULARIO + '/pedido-cancelamento',
+        FORMULARIO + '/recuperar-comprovante',
+        FORMULARIO + '/acompanhamento',
+      ]) {
+        await request(app).post(rotaAux).set('X-Forwarded-For', natIp).send({});
+      }
+      await request(app)
+        .post(FORMULARIO + '/acompanhamento')
+        .set('X-Forwarded-For', natIp)
+        .send({})
+        .expect(429)
+        .expect('Cache-Control', 'private, no-store')
+        .expect(({ headers }) => expect(Number(headers['retry-after'])).toBeGreaterThan(0));
+
+      for (let i = 0; i < 5; i++) {
+        await request(app).get(PUBLICO + '/reverso?lat=0&lon=0').set('X-Forwarded-For', natIp).expect(200);
+      }
+      await request(app)
+        .head(PUBLICO + '/reverso?lat=0&lon=0')
+        .set('X-Forwarded-For', natIp)
+        .expect(429)
+        .expect('Cache-Control', 'private, no-store')
+        .expect(({ headers }) => expect(Number(headers['retry-after'])).toBeGreaterThan(0));
+
+      // 2. Mesmo com ambos os limitadores auxiliares esgotados no MESMO NAT, um cadastro real sintético
+      //    sem depender de mapa persiste no PostgreSQL com protocolo, credencial e S1 únicos!
+      const t1 = novaTentativa();
+      const corpo1 = payloadValido('nat1');
+      const resCriacao = await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', natIp)
+        .set({ 'Idempotency-Key': t1.chave, 'X-Prova-Tentativa': t1.prova })
+        .send(corpo1)
+        .expect(201)
+        .expect('Cache-Control', /no-store/);
+      expect(resCriacao.body.protocolo).toMatch(/^SVO-/);
+      expect(typeof resCriacao.body.credencial).toBe('string');
+      expect(resCriacao.body.credencial.length).toBeGreaterThanOrEqual(32);
+
+      const criada1 = await db('solicitacoes_svo').where({ protocolo: resCriacao.body.protocolo }).first('id');
+      expect(criada1).toBeDefined();
+      criadasIds.push(criada1.id);
+
+      const s1Antes = await db('notificacoes')
+        .where({ referencia_tipo: 'SOLICITACAO_SVO', referencia_id: criada1.id, tipo: EVENTO_SVO_S1 })
+        .count<{ total: string }[]>({ total: '*' })
+        .first();
+      expect(Number(s1Antes?.total)).toBeGreaterThanOrEqual(1);
+
+      // 3. Replay idempotente (com variante de barra final/caixa reconhecida) e múltiplos usuários paralelos no mesmo NAT
+      const resReplay = await request(app)
+        .post('/api/SOLICITACOES-SVO/EXTERNAS/')
+        .set('X-Forwarded-For', natIp)
+        .set({ 'Idempotency-Key': t1.chave, 'X-Prova-Tentativa': t1.prova })
+        .send(corpo1)
+        .expect(200);
+      expect(resReplay.body.protocolo).toBe(resCriacao.body.protocolo);
+      expect(resReplay.body.credencial).toBe(resCriacao.body.credencial);
+
+      const [t2, t3] = [novaTentativa(), novaTentativa()];
+      const paralelas = await Promise.all([
+        request(app)
+          .post(FORMULARIO)
+          .set('X-Forwarded-For', natIp)
+          .set({ 'Idempotency-Key': t2.chave, 'X-Prova-Tentativa': t2.prova })
+          .send(payloadValido('nat2')),
+        request(app)
+          .post(FORMULARIO)
+          .set('X-Forwarded-For', natIp)
+          .set({ 'Idempotency-Key': t3.chave, 'X-Prova-Tentativa': t3.prova })
+          .send(payloadValido('nat3')),
+      ]);
+      for (const r of paralelas) {
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        const row = await db('solicitacoes_svo').where({ protocolo: r.body.protocolo }).first('id');
+        expect(row).toBeDefined();
+        criadasIds.push(row.id);
+      }
+      expect(new Set([resCriacao.body.protocolo, paralelas[0]!.body.protocolo, paralelas[1]!.body.protocolo]).size).toBe(3);
+
+      // 4. S1 não foi duplicado pelo replay, e a 5ª criação (mais a 6ª excedente) comprova que o cadastro continua limitado em sua própria cota!
+      const s1DepoisReplay = await db('notificacoes')
+        .where({ referencia_tipo: 'SOLICITACAO_SVO', referencia_id: criada1.id, tipo: EVENTO_SVO_S1 })
+        .count<{ total: string }[]>({ total: '*' })
+        .first();
+      expect(Number(s1DepoisReplay?.total)).toBe(Number(s1Antes?.total));
+
+      // 5ª requisição do contador de cadastro: JSON malformado (400), e a 6ª já recebe 429 + Retry-After + no-store!
+      await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', natIp)
+        .set('Content-Type', 'application/json')
+        .send('{"malformado"')
+        .expect(400)
+        .expect('Cache-Control', 'private, no-store');
+      await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', natIp)
+        .send(payloadValido('nat-excedente'))
+        .expect(429)
+        .expect('Cache-Control', 'private, no-store')
+        .expect(({ headers }) => expect(Number(headers['retry-after'])).toBeGreaterThan(0));
+
+      // 5. Recuperação autenticada (em outro IP limpo) devolve o mesmo comprovante sem duplicar chamado nem S1.
+      const resRec = await request(app)
+        .post(FORMULARIO + '/recuperar-comprovante')
+        .set('X-Forwarded-For', '203.0.113.90')
+        .send({ chave_idempotencia: t1.chave, prova_tentativa: t1.prova, payload: corpo1 })
+        .expect(200);
+      expect(resRec.body.protocolo).toBe(resCriacao.body.protocolo);
+      expect(resRec.body.credencial).toBe(resCriacao.body.credencial);
+      await limitarPortalSvoAuxiliarEscrita.resetKey(ipKeyGenerator('203.0.113.90'));
+
+      const totalPorProtocolo = await db('solicitacoes_svo')
+        .where({ protocolo: resCriacao.body.protocolo })
+        .count<{ total: string }[]>({ total: '*' })
+        .first();
+      expect(Number(totalPorProtocolo?.total)).toBe(1);
+
+      // 6. Rotas internas no mesmo NAT mantêm seu próprio contador (não contaminado pelas auxiliares nem pelo cadastro)
+      //    e caminhos não reconhecidos no prefixo público caem na proteção geral!
+      for (let i = 0; i < 5; i++) {
+        await request(app)
+          .get('/api/solicitacoes-svo/' + criada1.id)
+          .set('X-Forwarded-For', natIp)
+          .set('Authorization', `Bearer ${tokenAdmin}`)
+          .expect(200);
+      }
+      await request(app)
+        .get('/api/solicitacoes-svo/' + criada1.id)
+        .set('X-Forwarded-For', natIp)
+        .set('Authorization', `Bearer ${tokenAdmin}`)
+        .expect(429);
+
+      for (let i = 0; i < 5; i++) {
+        await request(app)
+          .post('/api/solicitacoes-svo/externas/caminho-invalido')
+          .set('X-Forwarded-For', natIp)
+          .send({})
+          .expect(404);
+      }
+      await request(app)
+        .post('/api/solicitacoes-svo/externas//')
+        .set('X-Forwarded-For', natIp)
+        .send({})
+        .expect(429);
+
+      // 7. IPv6 (/56) via proxy simulado autenticado (X-Proxy-Secret + X-Vercel-Forwarded-For):
+      //    dois endereços no mesmo /56 dividem o limite do cadastro e ignoram proxy sem segredo válido;
+      //    além disso, administrador interno (SCRUM-272) recebe 403 USAR_FLUXO_INTERNO_SVO sem consumir cota PG do cadastro.
+      await db(tabela).delete();
+      await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', proxyIp)
+        .set('X-Proxy-Secret', segredoProxy)
+        .set('X-Vercel-Forwarded-For', ipv6A)
+        .set('Authorization', `Bearer ${tokenAdmin}`)
+        .send(payloadValido('admin-interno'))
+        .expect(403)
+        .expect(({ body }) => expect(body.codigo).toBe('USAR_FLUXO_INTERNO_SVO'));
+      expect(await db(tabela).where('escopo', 'like', 'cadastrar:%')).toEqual([]);
+
+      // Proxy com segredo inválido ignora X-Vercel-Forwarded-For e contabiliza no IP direto (proxyIp).
+      await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', proxyIp)
+        .set('X-Proxy-Secret', 'segredo-invalido')
+        .set('X-Vercel-Forwarded-For', ipv6A)
+        .send({})
+        .expect(400);
+      const chaveProxyDireto = 'cadastrar:' + createHmac('sha256', env.jwtSecret).update('portal-svo:' + proxyIp).digest('hex');
+      expect(await db(tabela).where({ escopo: chaveProxyDireto }).first()).toMatchObject({ total: 1 });
+
+      const tIpv6 = novaTentativa();
+      const resIpv6 = await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', proxyIp)
+        .set('X-Proxy-Secret', segredoProxy)
+        .set('X-Vercel-Forwarded-For', ipv6B)
+        .set({ 'Idempotency-Key': tIpv6.chave, 'X-Prova-Tentativa': tIpv6.prova })
+        .send(payloadValido('ipv6'))
+        .expect(201);
+      const criadaIpv6 = await db('solicitacoes_svo').where({ protocolo: resIpv6.body.protocolo }).first('id');
+      criadasIds.push(criadaIpv6.id);
+
+      const chaveIpv6 = 'cadastrar:' + createHmac('sha256', env.jwtSecret).update('portal-svo:' + ipKeyGenerator(ipv6A)).digest('hex');
+      expect(await db(tabela).where({ escopo: chaveIpv6 }).first()).toMatchObject({ total: 1 });
+    } finally {
+      Object.assign(env, ambienteAnterior);
+      configNotificacoes.ativas = notificacoesAnteriores;
+      await resetarLimitadores();
+      await admin.transaction(async (trx) => {
+        if (criadasIds.length > 0) {
+          await trx('notificacao_outbox').where({ referencia_tipo: 'SOLICITACAO_SVO' }).whereIn('referencia_id', criadasIds).delete();
+          await trx('notificacoes').where({ referencia_tipo: 'SOLICITACAO_SVO' }).whereIn('referencia_id', criadasIds).delete();
+          await trx('solicitacoes_svo_recuperacoes_tentativa').whereIn('solicitacao_id', criadasIds).delete();
+          await trx('solicitacoes_svo_credenciais_externas').whereIn('solicitacao_id', criadasIds).delete();
+          await trx('solicitacoes_svo_dados_externos').whereIn('solicitacao_id', criadasIds).delete();
+          await trx('solicitacoes_svo').whereIn('id', criadasIds).delete();
+        }
+        if (adminSinteticoId !== null) {
+          await trx('notificacao_outbox').where({ usuario_id: adminSinteticoId }).delete();
+          await trx('notificacoes').where({ usuario_id: adminSinteticoId }).delete();
+          await trx('auditorias').where({ usuario_id: adminSinteticoId }).delete();
+          await trx('usuarios').where({ id: adminSinteticoId }).delete();
+        }
+      });
+    }
+  });
+
+  it('protege o contador de credenciais sob rajadas paralelas e distingue conflito 409 de falha real 401 em correção e cancelamento', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      PORTAL_SVO_ATIVO: 'true',
+      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
+    });
+    const natIp = '203.0.113.95';
+    await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(natIp));
+    const criadasIds: number[] = [];
+
+    try {
+      // Cria uma solicitação externa real para testar credencial válida (200/409) vs inválida (401) em Postgres.
+      const resCriacao = await request(app)
+        .post(FORMULARIO)
+        .set('X-Forwarded-For', natIp)
+        .set({
+          'Idempotency-Key': `tentativa-cred-${randomBytes(8).toString('hex')}`,
+          'X-Prova-Tentativa': randomBytes(32).toString('hex'),
+        })
+        .send({
+          tipo_solicitante: 'PESSOA_FISICA',
+          nome_solicitante: 'Cidadao Credencial Teste',
+          telefone_solicitante: '(79) 99999-1234',
+          email_solicitante: 'credencial.teste@example.invalid',
+          cpf_solicitante: '529.982.247-25',
+          nome_falecido: 'Falecido Credencial Teste',
+          local_ocorrencia: 'Rua Credencial Sintetica',
+          numero_imovel: '55',
+          descricao_ocorrencia: 'Teste de rajada paralela e classificacao de erros.',
+          data_hora_ocorrencia: '2026-01-10T10:00:00-03:00',
+          ciencia_aviso_privacidade: true,
+          versao_aviso_privacidade: '2026-11-v1',
+        })
+        .expect(201);
+      const { protocolo, credencial } = resCriacao.body as { protocolo: string; credencial: string };
+      const criada = await db('solicitacoes_svo').where({ protocolo }).first('id');
+      criadasIds.push(criada.id);
+
+      // 1. Satura a cota do portal e dispara 16 requisições PARALELAS em acompanhamento, correção e cancelamento:
+      //    todas recebem 429 PORTAL_LIMITE e NENHUMA entra no contador de força bruta de credenciais!
+      await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
+        SELECT (floor(extract(epoch FROM clock_timestamp()) / 60) + j) * 60, 'acompanhar', 40
+        FROM generate_series(1, 2) j`);
+      const rajadaParalela = await Promise.all(
+        Array.from({ length: 16 }, (_, idx) => {
+          const destino =
+            idx % 3 === 0
+              ? FORMULARIO + '/acompanhamento'
+              : idx % 3 === 1
+                ? FORMULARIO + '/correcao'
+                : FORMULARIO + '/pedido-cancelamento';
+          return request(app).post(destino).set('X-Forwarded-For', natIp).send({});
+        }),
+      );
+      for (const r of rajadaParalela) {
+        expect(r.status).toBe(429);
+        expect(r.body.codigo).toBe('PORTAL_LIMITE');
+        expect(Number(r.headers['retry-after'])).toBeGreaterThan(0);
+      }
+
+      // 2. Libera cotas PG e envia conflitos de negócio (409 por versão obsoleta com credencial VÁLIDA)
+      //    em /correcao e /pedido-cancelamento: 409 NÃO penaliza o contador de credenciais!
+      for (let i = 0; i < 8; i++) {
+        if (i % 4 === 0) await db(tabela).delete();
+        await request(app)
+          .post(FORMULARIO + '/correcao')
+          .set('X-Forwarded-For', natIp)
+          .set('Idempotency-Key', `corr-409-${i}-${randomBytes(6).toString('hex')}`)
+          .send({ protocolo, credencial, versao: 999, telefone_solicitante: '(79) 98888-7777' })
+          .expect(409);
+        await request(app)
+          .post(FORMULARIO + '/pedido-cancelamento')
+          .set('X-Forwarded-For', natIp)
+          .set('Idempotency-Key', `canc-409-${i}-${randomBytes(6).toString('hex')}`)
+          .send({ protocolo, credencial, versao: 999, motivo: 'Teste de conflito de versao valido' })
+          .expect(409);
+      }
+
+      // Acompanhamento com credencial válida continua respondendo 200 após 16x 429 paralelos + 16x 409!
+      await db(tabela).delete();
+      await request(app)
+        .post(FORMULARIO + '/acompanhamento')
+        .set('X-Forwarded-For', natIp)
+        .send({ protocolo, credencial })
+        .expect(200);
+
+      // 3. 15 falhas reais de credencial (401) em /correcao e /pedido-cancelamento atingem o bloqueio na 16ª tentativa
+      //    com resposta neutra (sem vazar protocolo/credencial).
+      const credencialInvalida = 'X'.repeat(43);
+      for (let i = 0; i < 15; i++) {
+        await db(tabela).delete();
+        const usarCancelamento = i % 2 === 1;
+        await request(app)
+          .post(FORMULARIO + (usarCancelamento ? '/pedido-cancelamento' : '/correcao'))
+          .set('X-Forwarded-For', natIp)
+          .set('Idempotency-Key', `falha-401-${i}-${randomBytes(6).toString('hex')}`)
+          .send(
+            usarCancelamento
+              ? { protocolo, credencial: credencialInvalida, versao: 1, motivo: 'Tentativa com credencial invalida' }
+              : { protocolo, credencial: credencialInvalida, versao: 1, telefone_solicitante: '(79) 98888-1111' },
+          )
+          .expect(401);
+      }
+      await db(tabela).delete();
+      const bloqueada = await request(app)
+        .post(FORMULARIO + '/correcao')
+        .set('X-Forwarded-For', natIp)
+        .set('Idempotency-Key', `bloqueio-429-${randomBytes(6).toString('hex')}`)
+        .send({ protocolo, credencial: credencialInvalida, versao: 1, telefone_solicitante: '(79) 98888-1111' })
+        .expect(429)
+        .expect('Cache-Control', /no-store/);
+      expect(bloqueada.body.erro).toContain('credencial inválida');
+      expect(JSON.stringify(bloqueada.body)).not.toContain(protocolo);
+      expect(JSON.stringify(bloqueada.body)).not.toContain(credencial);
+    } finally {
+      await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(natIp));
+      if (criadasIds.length > 0) {
+        await admin.transaction(async (trx) => {
+          await trx('notificacao_outbox').where({ referencia_tipo: 'SOLICITACAO_SVO' }).whereIn('referencia_id', criadasIds).delete();
+          await trx('notificacoes').where({ referencia_tipo: 'SOLICITACAO_SVO' }).whereIn('referencia_id', criadasIds).delete();
+          await trx('solicitacoes_svo_recuperacoes_tentativa').whereIn('solicitacao_id', criadasIds).delete();
+          await trx('solicitacoes_svo_credenciais_externas').whereIn('solicitacao_id', criadasIds).delete();
+          await trx('solicitacoes_svo_dados_externos').whereIn('solicitacao_id', criadasIds).delete();
+          await trx('solicitacoes_svo').whereIn('id', criadasIds).delete();
+        });
+      }
+    }
   });
 });

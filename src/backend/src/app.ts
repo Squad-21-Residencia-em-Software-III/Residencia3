@@ -35,12 +35,11 @@ app.use(['/api/solicitacoes-svo/externas', '/api/portal-svo/mapas'], (_req, res,
 app.use(limitarConcorrencia);
 // O envio da foto do odômetro tem tempo próprio, maior (ver evidenciaOdometroRoutes)
 app.use((req, res, next) => (ehEnvioDeFotoOdometro(req) ? next() : limitarTempoRequisicao(req, res, next)));
-app.use(cookieParser());
-app.use(express.json({ limit: '100kb' }));
-
-// Limites por tipo de operação: leitura e escrita por minuto, e consultas pesadas com limite menor
+// Limites por tipo de operação antes do parser JSON/cookies: limita excesso inclusive de corpos malformados ou flags desligadas
 app.use('/api', limitarPorTipoDeOperacao);
 app.use(['/api/dashboard', '/api/auditorias'], limitarConsultasPesadas);
+app.use(cookieParser());
+app.use(express.json({ limit: '100kb' }));
 app.use('/api', (_req, _res, next) => {
   acordarFilaPushDeCarona();
   next();
