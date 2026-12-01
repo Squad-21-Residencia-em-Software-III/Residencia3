@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { registrarRotasGps } from './marcoGpsRoutes';
 import { PERFIS } from '../constants/perfis';
+import { historicoGeograficoController } from '../controllers/historicoGeograficoController';
 import { roteiroSvoController } from '../controllers/roteiroSvoController';
 import { viagemController } from '../controllers/viagemController';
 import { autenticar } from '../middlewares/autenticar';
@@ -48,6 +49,16 @@ viagemRoutes.patch(
 
 viagemRoutes.patch('/administrativas/:id/reprogramar',
   autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA), viagemController.reprogramarAdministrativa);
+
+// Histórico geográfico auditado (SCRUM-293): somente após encerramento efetivo, nunca em listas gerais.
+const leitoresHistoricoAdm = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.MOTORISTA_FROTA);
+const exportadoresHistoricoAdm = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA);
+const leitoresHistoricoSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO);
+const exportadoresHistoricoSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO);
+viagemRoutes.get('/administrativas/:id/historico-geografico', leitoresHistoricoAdm, historicoGeograficoController.administrativa.consultar);
+viagemRoutes.get('/administrativas/:id/historico-geografico/exportacao', exportadoresHistoricoAdm, historicoGeograficoController.administrativa.exportar);
+viagemRoutes.get('/svo/:id/historico-geografico', leitoresHistoricoSvo, historicoGeograficoController.svo.consultar);
+viagemRoutes.get('/svo/:id/historico-geografico/exportacao', exportadoresHistoricoSvo, historicoGeograficoController.svo.exportar);
 
 const gestoresSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO);
 const leitoresRoteiroSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO, PERFIS.INTEGRANTE_SVO);
