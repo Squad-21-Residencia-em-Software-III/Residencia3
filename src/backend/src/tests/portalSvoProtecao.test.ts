@@ -606,7 +606,7 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
           .post('/api/solicitacoes-svo/externas/caminho-invalido')
           .set('X-Forwarded-For', natIp)
           .send({})
-          .expect(404);
+          .expect(401);
       }
       await request(app)
         .post('/api/solicitacoes-svo/externas//')
