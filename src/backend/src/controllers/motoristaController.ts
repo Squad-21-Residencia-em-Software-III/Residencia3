@@ -1,7 +1,9 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../errors/AppError';
 import { usuarioAutenticado } from '../middlewares/autenticar';
+import { conferenciaCnhService } from '../services/conferenciaCnhService';
 import { motoristaService } from '../services/motoristaService';
+import { chaveIdempotenciaSchema, registrarConferenciaSchema } from '../validators/conferenciaCnhSchemas';
 import { atualizarMotoristaSchema, criarMotoristaSchema, listarMotoristasSchema } from '../validators/motoristaSchemas';
 
 const MAIOR_ID = 2_147_483_647;
@@ -17,7 +19,7 @@ function idDaRota(req: Request): number {
 export const motoristaController = {
   async listar(req: Request, res: Response): Promise<void> {
     const filtros = listarMotoristasSchema.parse(req.query);
-    res.json(await motoristaService.listar(filtros));
+    res.json(await motoristaService.listar(filtros, usuarioAutenticado(req)));
   },
 
   async me(req: Request, res: Response): Promise<void> {
@@ -48,5 +50,27 @@ export const motoristaController = {
     const id = idDaRota(req);
     const dados = atualizarMotoristaSchema.parse(req.body);
     res.json(await motoristaService.atualizar(id, dados, usuarioAutenticado(req), req.get('X-Versao-CNH')));
+  },
+
+  async listarConferencias(req: Request, res: Response): Promise<void> {
+    const id = idDaRota(req);
+    res.json(await conferenciaCnhService.listar(id, usuarioAutenticado(req)));
+  },
+
+  async registrarConferencia(req: Request, res: Response): Promise<void> {
+    const id = idDaRota(req);
+    const chave = chaveIdempotenciaSchema.safeParse(req.get('Idempotency-Key'));
+    if (!chave.success) {
+      throw new AppError('Informe o header Idempotency-Key com um UUID', 400, 'IDEMPOTENCIA_INVALIDA');
+    }
+    const dados = registrarConferenciaSchema.parse(req.body);
+    const { conferencia, repetida } = await conferenciaCnhService.registrar(
+      id,
+      dados,
+      usuarioAutenticado(req),
+      req.get('X-Versao-CNH'),
+      chave.data.toLowerCase(),
+    );
+    res.status(repetida ? 200 : 201).json(conferencia);
   },
 };

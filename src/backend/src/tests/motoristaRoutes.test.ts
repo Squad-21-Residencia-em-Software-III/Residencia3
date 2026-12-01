@@ -57,7 +57,7 @@ describe('GET /api/motoristas', () => {
     expect(resposta.status).toBe(200);
     expect(resposta.body[0]).toMatchObject({ nome: 'Max Verstappen', status: 'DISPONIVEL', cnh_final: '3333' });
     expect(resposta.body[0]).not.toHaveProperty('numero_cnh');
-    expect(motoristaService.listar).toHaveBeenCalledWith({});
+    expect(motoristaService.listar).toHaveBeenCalledWith({}, { id: 3, perfil: PERFIS.GESTOR_FROTA });
   });
 
   it('deve repassar os filtros de status e tipo', async () => {
@@ -65,7 +65,7 @@ describe('GET /api/motoristas', () => {
       .get('/api/motoristas?status=DISPONIVEL&tipo_motorista=FROTA')
       .set('Authorization', token);
 
-    expect(motoristaService.listar).toHaveBeenCalledWith({ status: 'DISPONIVEL', tipo_motorista: 'FROTA' });
+    expect(motoristaService.listar).toHaveBeenCalledWith({ status: 'DISPONIVEL', tipo_motorista: 'FROTA' }, { id: 3, perfil: PERFIS.GESTOR_FROTA });
   });
 
   it('deve retornar 400 para status inválido', async () => {
