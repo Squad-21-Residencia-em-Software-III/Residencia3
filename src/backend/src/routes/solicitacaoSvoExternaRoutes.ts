@@ -3,6 +3,7 @@ import { solicitacaoSvoExternaController } from '../controllers/solicitacaoSvoEx
 import { AppError } from '../errors/AppError';
 import { exigirRecursoAtivo } from '../middlewares/exigirRecursoAtivo';
 import { protegerTrabalhoPortalSvo, validarHoneypotPortalSvo } from '../middlewares/protegerPortalSvo';
+import { verificarAcessoPortalSvo } from '../middlewares/verificarAcessoPortalSvo';
 
 // Nada trafega na URL: dado pessoal ou credencial em query string vai parar em log, proxy e histórico
 const rejeitarQueryString: RequestHandler = (req, _res, next) => {
@@ -23,6 +24,7 @@ solicitacaoSvoExternaRoutes.post(
   '/',
   exigirRecursoAtivo('portalSvo'),
   rejeitarQueryString,
+  verificarAcessoPortalSvo,
   protegerTrabalhoPortalSvo('cadastrar', async (req, res) => {
     validarHoneypotPortalSvo(req);
     await solicitacaoSvoExternaController.criar(req, res);
