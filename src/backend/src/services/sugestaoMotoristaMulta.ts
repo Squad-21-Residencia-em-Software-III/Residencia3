@@ -42,6 +42,10 @@ export type ConfiancaCandidato = 'JANELA_COMPLETA' | 'JANELA_INCOMPLETA';
 export interface EvidenciaCandidato {
   origem: OrigemJanela;
   registro_id: number;
+  confianca: ConfiancaCandidato;
+  no_limite_da_janela: boolean;
+  janela: { inicio: string; fim: string | null };
+  justificativa: string;
 }
 
 export interface CandidatoMotorista {
@@ -58,6 +62,7 @@ export interface CandidatoMotorista {
 }
 
 export type CodigoAviso =
+  | 'HORARIO_INSUFICIENTE'
   | 'NENHUM_CANDIDATO'
   | 'CANDIDATO_UNICO'
   | 'MULTIPLOS_CANDIDATOS'
@@ -171,7 +176,17 @@ export function montarSugestao(
         inicio: principal.inicio.toISOString(),
         fim: principal.fim ? principal.fim.toISOString() : null,
       },
-      evidencias: ordenadas.map((j) => ({ origem: j.origem, registro_id: j.registro_id })),
+      evidencias: ordenadas.map((j) => {
+        const limiteEvidencia = j.no_limite_registrado ?? noLimite(j, instante);
+        return {
+          origem: j.origem,
+          registro_id: j.registro_id,
+          confianca: j.fim === null ? 'JANELA_INCOMPLETA' : 'JANELA_COMPLETA',
+          no_limite_da_janela: limiteEvidencia,
+          janela: { inicio: j.inicio_exato ?? j.inicio.toISOString(), fim: j.fim_exato ?? (j.fim?.toISOString() ?? null) },
+          justificativa: justificar(j, instante, limiteEvidencia),
+        };
+      }),
       justificativa: justificar(principal, instante, limite),
     });
   }

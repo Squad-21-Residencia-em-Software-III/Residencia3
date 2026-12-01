@@ -12,7 +12,17 @@ import { AppError } from '../errors/AppError';
 
 export const multaController = {
   async listar(req: Request, res: Response): Promise<void> {
-    res.json(await multaService.listar(usuarioAutenticado(req).perfil));
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.listar(autor.id, autor.perfil));
+  },
+
+  async buscarPorId(req: Request, res: Response): Promise<void> {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
+      throw new AppError('ID da multa inválido', 400);
+    }
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.buscarPorId(id, autor.id, autor.perfil));
   },
 
   async criar(req: Request, res: Response): Promise<void> {

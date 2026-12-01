@@ -80,6 +80,9 @@ export function resolverDecisao(
   let motivoPorEvidencia = false;
 
   if (escolha.modo === 'candidato') {
+    if (sugestao?.avisos.some((aviso) => aviso.codigo === 'RESULTADO_LIMITADO')) {
+      return { decisao: null, erro: 'A consulta foi limitada e pode haver outros candidatos. Não confirme um resultado parcial.' };
+    }
     const candidato = encontrarCandidato(sugestao, escolha.candidatoMotoristaId);
     if (!candidato) {
       return { decisao: null, erro: 'A sugestão mudou. Selecione o motorista novamente.' };
@@ -87,7 +90,7 @@ export function resolverDecisao(
     motoristaId = candidato.motorista_id;
     origem = candidato.evidencias[0].origem;
     evidenciaId = candidato.evidencias[0].registro_id;
-    motivoPorEvidencia = candidato.confianca === 'JANELA_INCOMPLETA';
+    motivoPorEvidencia = candidato.evidencias[0].confianca === 'JANELA_INCOMPLETA';
   } else if (escolha.modo === 'manual') {
     if (!escolha.motoristaManualId) {
       return { decisao: null, erro: 'Selecione o motorista.' };

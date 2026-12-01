@@ -21,6 +21,7 @@ import { encontrarCandidato, ESCOLHA_INICIAL, resolverDecisao } from './decisaoC
 import type { EscolhaCondutor } from './decisaoCondutor';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../../utils/veiculoPermitido';
 import { dataHoraLocalMulta } from '../../utils/dataMulta';
+import { tokenStorage } from '../../services/api/http';
 
 interface ModalMultaProps {
   /** Quando informado, o modal edita a multa (ex.: para vincular o motorista depois). */
@@ -66,8 +67,17 @@ export function ModalMulta({
   const [decidindo, setDecidindo] = useState(false);
   const [avisoVinculo, setAvisoVinculo] = useState('');
   const [versaoHistorico, setVersaoHistorico] = useState(0);
-  const dataOriginal = multa ? dataHoraLocalMulta(multa.data_infracao) : undefined;
+  const precisaoOriginal = multa?.precisao_data_infracao ?? (multa ? 'LEGADO_DESCONHECIDO' : 'INSTANTE');
+  const dataOriginal = multa
+    ? (precisaoOriginal === 'INSTANTE' ? dataHoraLocalMulta(multa.data_infracao) : multa.data_infracao.slice(0, 10))
+    : undefined;
+  const [precisaoData, setPrecisaoData] = useState<'DATA' | 'INSTANTE' | 'LEGADO_DESCONHECIDO'>(precisaoOriginal);
   const [dataInfracao, setDataInfracao] = useState(dataOriginal ?? agora);
+  const [contextoPersistido, setContextoPersistido] = useState({
+    veiculoId: multa?.veiculo_id ?? null,
+    data: dataOriginal ?? '',
+    instante: multa?.data_infracao ?? '',
+  });
   const operacaoEmAndamento = useRef(false);
   const [recarregarObrigatorio, setRecarregarObrigatorio] = useState(false);
   const [dataVencimento, setDataVencimento] = useState(multa?.data_vencimento ?? '');
@@ -79,6 +89,37 @@ export function ModalMulta({
   const [descricao, setDescricao] = useState(multa?.descricao ?? '');
   const [erro, setErro] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const multaIdAtual = useRef(multa?.id);
+  multaIdAtual.current = multa?.id;
+
+  const relerEstadoPersistido = async (id: number) => {
+    const revisaoSessao = tokenStorage.revisao();
+    try {
+      const atual = await multasApi.buscarPorId(id);
+      if (multaIdAtual.current !== id || tokenStorage.revisao() !== revisaoSessao) return;
+      if (atual.id !== id || !Number.isInteger(atual.versao_vinculo) || (atual.versao_vinculo ?? 0) < 1) {
+        throw new Error('A resposta não corresponde à multa ou não contém uma versão válida.');
+      }
+      setVeiculoId(String(atual.veiculo_id));
+      const precisao = atual.precisao_data_infracao ?? 'LEGADO_DESCONHECIDO';
+      setPrecisaoData(precisao);
+      const dataExibida = precisao === 'INSTANTE' ? dataHoraLocalMulta(atual.data_infracao) : atual.data_infracao.slice(0, 10);
+      setDataInfracao(dataExibida);
+      setContextoPersistido({ veiculoId: atual.veiculo_id, data: dataExibida, instante: atual.data_infracao });
+      setVinculoAtual({ motoristaId: atual.motorista_id ?? null, versao: atual.versao_vinculo });
+      setEscolha(ESCOLHA_INICIAL);
+      setSugestao(null);
+      setChaveSugestao('');
+      setRecarregarObrigatorio(false);
+      setVersaoHistorico((v) => v + 1);
+      setErro('');
+      setAvisoVinculo('Estado persistido atualizado. Revise e confirme novamente antes de decidir.');
+    } catch (erroLeitura) {
+      if (multaIdAtual.current !== id || tokenStorage.revisao() !== revisaoSessao) return;
+      setRecarregarObrigatorio(true);
+      setErro(`Não foi possível confirmar o estado salvo. Nenhuma nova decisão está liberada. ${mensagemDeErro(erroLeitura)}`);
+    }
+  };
 
   useEffect(() => {
     let ativo = true;
@@ -116,15 +157,15 @@ export function ModalMulta({
     setVeiculoId,
   );
 
-  const contextoEditado = Boolean(multa && (String(multa.veiculo_id) !== veiculoId || dataOriginal !== dataInfracao));
-  const instanteConsulta = multa && !contextoEditado ? multa.data_infracao : dataInfracao;
-  const buscaDisponivel = !contextoEditado && Boolean(veiculoId) && selecaoValida && Boolean(dataInfracao);
+  const contextoEditado = Boolean(multa && (String(contextoPersistido.veiculoId) !== veiculoId || contextoPersistido.data !== dataInfracao));
+  const instanteConsulta = multa && !contextoEditado ? contextoPersistido.instante : dataInfracao;
+  const buscaDisponivel = !contextoEditado && precisaoData === 'INSTANTE' && Boolean(veiculoId) && selecaoValida && Boolean(dataInfracao);
   const chaveContexto = JSON.stringify([multa?.id, veiculoId, instanteConsulta, vinculoAtual.versao]);
   const [chaveSugestao, setChaveSugestao] = useState('');
   const sugestaoAtual = chaveSugestao === chaveContexto ? sugestao : null;
   const veiculoSelecionado = veiculosPermitidos.find((v) => String(v.id) === veiculoId);
   const frota = veiculoSelecionado?.tipo_frota;
-  const trocouVeiculo = Boolean(multa && veiculoId && Number(veiculoId) !== multa.veiculo_id);
+  const trocouVeiculo = Boolean(multa && veiculoId && Number(veiculoId) !== contextoPersistido.veiculoId);
   const motoristasPermitidos = frota ? motoristas.filter((m) => m.tipo_motorista === (frota === 'SVO' ? 'SVO' : 'FROTA')) : [];
 
   const alterarContexto = (atualizar: (valor: string) => void, valor: string) => {
@@ -213,10 +254,11 @@ export function ModalMulta({
       setVersaoHistorico((v) => v + 1);
       setAvisoVinculo('Decisão de vínculo registrada.');
     } catch (err) {
-      if (err instanceof ApiError && err.codigo === 'VINCULO_DESATUALIZADO') {
+      if (err instanceof ApiError && (err.codigo === 'VINCULO_DESATUALIZADO' || err.status === 0 || err.status >= 500)) {
         setEscolha(ESCOLHA_INICIAL);
         setRecarregarObrigatorio(true);
-        setErro('A multa mudou. Recarregue os dados e revise o vínculo antes de decidir novamente.');
+        setErro('O resultado da gravação é incerto. Consultando o estado salvo antes de liberar outra decisão.');
+        await relerEstadoPersistido(multa.id);
       } else {
         setErro(mensagemDeErro(err));
       }
@@ -274,7 +316,7 @@ export function ModalMulta({
           : {}),
         id_infracao: idInfracao,
         orgao_autuador: orgao,
-        data_infracao: multa && dataInfracao === dataOriginal ? multa.data_infracao : dataInfracao,
+        data_infracao: multa && dataInfracao === contextoPersistido.data ? contextoPersistido.instante : dataInfracao,
         data_vencimento: dataVencimento || null,
         status_pagamento: status,
         valor: v,
@@ -303,6 +345,11 @@ export function ModalMulta({
           <Alert tone="danger" className="mb-4">
             {erro}
           </Alert>
+        )}
+        {recarregarObrigatorio && multa && (
+          <Button type="button" variant="outline" className="mb-4" onClick={() => void relerEstadoPersistido(multa.id)}>
+            Tentar consultar estado salvo novamente
+          </Button>
         )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -342,14 +389,47 @@ export function ModalMulta({
             )}
           </div>
 
-          <Input
-            label="Data e hora da infração *"
-            type="datetime-local"
-            value={dataInfracao}
-            max={agora}
-            onChange={(e: ChangeEvent<HTMLInputElement>) => alterarContexto(setDataInfracao, e.target.value)}
-          />
+          {precisaoData === 'INSTANTE' ? (
+            <Input
+              label="Data e hora da infração *"
+              type="datetime-local"
+              value={dataInfracao}
+              max={agora}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                setPrecisaoData('INSTANTE');
+                alterarContexto(setDataInfracao, e.target.value);
+              }}
+            />
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <Input
+                label="Data da infração *"
+                type="date"
+                value={dataInfracao.slice(0, 10)}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  setPrecisaoData('DATA');
+                  alterarContexto(setDataInfracao, e.target.value);
+                }}
+              />
+              <Input
+                label="Horário (se conhecido)"
+                type="time"
+                step="1"
+                value=""
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  if (!e.target.value) return;
+                  setPrecisaoData('INSTANTE');
+                  alterarContexto(setDataInfracao, `${dataInfracao.slice(0, 10)}T${e.target.value}`);
+                }}
+              />
+            </div>
+          )}
         </div>
+        {precisaoData !== 'INSTANTE' && (
+          <p role="status" className="mt-2 text-sm text-amber-800">
+            Horário não informado ou não determinável neste registro. Não serão sugeridos motoristas por viagens. Informe um horário conhecido ou escolha uma decisão manual justificada.
+          </p>
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input

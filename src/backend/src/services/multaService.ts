@@ -31,7 +31,7 @@ export interface SugestaoMotoristasMulta extends SugestaoMotoristas {
   veiculo_id: number;
   modo: ModoFrota;
   /** Instante absoluto (ISO/UTC) usado na busca, já normalizado a partir do horário civil. */
-  instante_consultado: string;
+  instante_consultado: string | null;
   fuso: string;
   /** O sistema apenas sugere: nenhum vínculo é gravado sem confirmação explícita. */
   decisao_humana_obrigatoria: true;
@@ -165,6 +165,9 @@ async function registrarDecisao(
   const tipo = tipoDaDecisao(anterior, novo);
   const motivo = motivoNormalizado(dados.motivo);
   const instante = new Date(multa.data_infracao);
+  if (dados.origem_evidencia !== 'MANUAL' && multa.precisao_data_infracao !== 'INSTANTE') {
+    throw new AppError('O horário da infração não é conhecido; use uma decisão manual justificada.', 422, 'HORARIO_INSUFICIENTE');
+  }
   let evidencia: JanelaRealizada | undefined;
   if (dados.origem_evidencia !== 'MANUAL') {
     const janelas = await viagemModel.buscarJanelasRealizadas(multa.veiculo_id, instante.toISOString(), frota, trx, {
@@ -193,6 +196,7 @@ async function registrarDecisao(
     motivo,
     veiculo_id: multa.veiculo_id,
     instante_infracao: instante,
+    precisao_data_infracao: multa.precisao_data_infracao ?? 'LEGADO_DESCONHECIDO',
     evidencia_inicio: evidencia?.inicio_exato ?? evidencia?.inicio ?? null,
     evidencia_fim: evidencia?.fim_exato ?? evidencia?.fim ?? null,
     versao_anterior: versao,
@@ -206,14 +210,36 @@ function vinculoDesatualizado(): AppError {
   return new AppError('A multa foi alterada. Recarregue e revise a decisão.', 409, 'VINCULO_DESATUALIZADO');
 }
 
+async function transacaoSnapshot<T>(operacao: (trx: Knex.Transaction) => Promise<T>): Promise<T> {
+  for (let tentativa = 0; ; tentativa += 1) {
+    try {
+      return await db.transaction(operacao, { isolationLevel: 'repeatable read' });
+    } catch (erro) {
+      const codigo = (erro as { code?: string } | null)?.code;
+      if (codigo !== '40001' || tentativa >= 2) throw erro;
+    }
+  }
+}
+
 export const multaService = {
   async sugerirMotoristas(
     consulta: ConsultaCandidatosInput, autorId: number, perfil: Perfil
   ): Promise<SugestaoMotoristasMulta> {
     consulta = consultaCandidatosSchema.parse(consulta);
-    return db.transaction(async (trx) => {
+    return transacaoSnapshot(async (trx) => {
       const competencia = await validarAutor(trx, autorId, perfil);
       const modo = (await validarVeiculoNoEscopo(trx, consulta.veiculo_id, competencia)).tipo_frota;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(consulta.data_infracao)) {
+        return {
+          veiculo_id: consulta.veiculo_id,
+          modo,
+          instante_consultado: null,
+          fuso: FUSO_MULTAS,
+          candidatos: [],
+          avisos: [{ codigo: 'HORARIO_INSUFICIENTE', mensagem: 'Informe o horário da infração para consultar viagens. A data, sem horário, não permite sugerir um motorista.' }],
+          decisao_humana_obrigatoria: true,
+        };
+      }
       const instante = await viagemModel.normalizarInstante(
         consulta.data_infracao, temOffset(consulta.data_infracao) ? 'ABSOLUTO' : 'CIVIL', trx
       );
@@ -256,7 +282,7 @@ export const multaService = {
       const competencia = await validarAutor(trx, autorId, perfil);
       const multa = await multaModel.buscarParaAtualizar(id, trx);
       if (!multa) throw new AppError('Multa não encontrada', 404);
-      await bloquearVinculos(trx, competencia, multa, multa.veiculo_id, multa.motorista_id, false);
+      await validarVeiculoNoEscopo(trx, multa.veiculo_id, competencia);
       return multaModel.listarHistoricoVinculo(id, trx, competencia === PERFIS.GESTOR_FROTA);
     });
   },
@@ -334,7 +360,10 @@ export const multaService = {
         throw new AppError('Altere o motorista pela decisão auditada do vínculo.', 409, 'VINCULO_EXIGE_DECISAO');
       }
       const mudouContexto = veiculoId !== multaExistente.veiculo_id ||
-        (dados.data_infracao !== undefined && !await multaModel.mesmoInstante(id, dados.data_infracao, trx));
+        (dados.data_infracao !== undefined && (
+          !await multaModel.mesmoInstante(id, dados.data_infracao, trx) ||
+          (multaExistente.precisao_data_infracao !== (/^\d{4}-\d{2}-\d{2}$/.test(dados.data_infracao) ? 'DATA' : 'INSTANTE'))
+        ));
       if (mudouContexto && (multaExistente.motorista_id != null || await multaModel.possuiHistoricoVinculo(id, trx))) {
         throw new AppError('A multa possui um vínculo ou decisão para este veículo e horário.', 409, 'CONTEXTO_VINCULO_PROTEGIDO');
       }
@@ -423,10 +452,30 @@ export const multaService = {
     });
   },
 
-  async listar(perfil: Perfil): Promise<Multa[]> {
-    if (perfil !== PERFIS.ADMINISTRADOR && perfil !== PERFIS.GESTOR_FROTA) {
-      throw new AppError('Sem permissão para consultar multas', 403);
-    }
-    return perfil === PERFIS.GESTOR_FROTA ? multaModel.listar(undefined, true) : multaModel.listar();
+  async buscarPorId(id: number, autorId: number, perfil: Perfil): Promise<Multa> {
+    return db.transaction(async (trx) => {
+      const competencia = await validarAutor(trx, autorId, perfil);
+      const multa = await multaModel.buscarParaAtualizar(id, trx);
+      if (!multa) throw new AppError('Multa não encontrada', 404);
+      const veiculo = await validarVeiculoNoEscopo(trx, multa.veiculo_id, competencia);
+      if (competencia === PERFIS.GESTOR_FROTA && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
+        throw new AppError('Multa não encontrada', 404);
+      }
+      if (competencia === PERFIS.GESTOR_FROTA && multa.motorista_id != null) {
+        const motorista = await trx('motoristas').where({ id: multa.motorista_id }).forShare().first<{ tipo_motorista: string }>('tipo_motorista');
+        if (motorista?.tipo_motorista !== 'FROTA') {
+          multa.motorista_id = null;
+          multa.somente_leitura = true;
+        }
+      }
+      return multa;
+    });
+  },
+
+  async listar(autorId: number, perfil: Perfil): Promise<Multa[]> {
+    return transacaoSnapshot(async (trx) => {
+      const competencia = await validarAutor(trx, autorId, perfil);
+      return multaModel.listar(undefined, competencia === PERFIS.GESTOR_FROTA, trx);
+    });
   },
 };

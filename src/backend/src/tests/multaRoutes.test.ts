@@ -16,6 +16,7 @@ vi.mock('../services/authService', () => ({
 vi.mock('../services/multaService', () => ({
   multaService: {
     listar: vi.fn(),
+    buscarPorId: vi.fn(),
     criar: vi.fn(),
     atualizar: vi.fn(),
     excluir: vi.fn(),
@@ -66,7 +67,7 @@ describe('Rotas de Multas (/api/multas)', () => {
       expect(resposta.status).toBe(200);
       expect(resposta.body).toHaveLength(1);
       expect(resposta.body[0].valor).toBe(195.23);
-      expect(multaService.listar).toHaveBeenCalled();
+      expect(multaService.listar).toHaveBeenCalledWith(1, PERFIS.GESTOR_FROTA);
     });
 
     it('deve bloquear acesso de perfil não autorizado', async () => {
@@ -77,6 +78,22 @@ describe('Rotas de Multas (/api/multas)', () => {
         .set('Authorization', token);
 
       expect(resposta.status).toBe(403);
+    });
+  });
+
+  describe('GET /api/multas/:id', () => {
+    it('reconsulta a multa canônica usando a identidade autenticada', async () => {
+      vi.mocked(multaService.buscarPorId).mockResolvedValueOnce({
+        id: 12, veiculo_id: 1, motorista_id: null, data_infracao: '2026-11-05T10:00:00Z',
+        precisao_data_infracao: 'INSTANTE', valor: 100, pontos: 0,
+        versao_vinculo: 3, status_pagamento: 'PENDENTE',
+      } as any);
+
+      const resposta = await request(app).get('/api/multas/12').set('Authorization', token);
+
+      expect(resposta.status).toBe(200);
+      expect(resposta.body).toMatchObject({ id: 12, versao_vinculo: 3, precisao_data_infracao: 'INSTANTE' });
+      expect(multaService.buscarPorId).toHaveBeenCalledWith(12, 1, PERFIS.GESTOR_FROTA);
     });
   });
 
@@ -407,6 +424,7 @@ describe('Rotas de Multas (/api/multas)', () => {
           versao_nova: 3,
           decidido_em: new Date('2026-11-16T12:00:00Z'),
           veiculo_id: 5, instante_infracao: new Date(), evidencia_inicio: null, evidencia_fim: null,
+          precisao_data_infracao: 'INSTANTE',
           motorista_anterior_id: 10,
           motorista_anterior_nome: 'Ana Souza',
           motorista_novo_id: 20,

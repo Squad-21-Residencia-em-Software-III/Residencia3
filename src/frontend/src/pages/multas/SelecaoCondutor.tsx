@@ -167,6 +167,15 @@ export function SelecaoCondutor({
                 <span id={idJustificativa} className="text-text-muted">
                   {c.justificativa}
                 </span>
+                {c.evidencias.length > 1 && (
+                  <span className="grid gap-1 text-xs text-text-muted">
+                    {c.evidencias.map((e) => (
+                      <span key={`${e.origem}-${e.registro_id}`}>
+                        {LABELS_ORIGEM_EVIDENCIA[e.origem]} #{e.registro_id} — {LABELS_CONFIANCA_CANDIDATO[e.confianca]} — {fmt(e.janela.inicio)} até {e.janela.fim ? fmt(e.janela.fim) : 'sem encerramento'}{e.no_limite_da_janela ? ' (limite exato)' : ''}. {e.justificativa}
+                      </span>
+                    ))}
+                  </span>
+                )}
               </span>
             </label>
           );
