@@ -113,6 +113,17 @@ describe('AcoesSolicitacaoExterna', () => {
     expect(correcaoExternaApi.corrigir).toHaveBeenCalledTimes(1)
   })
 
+  it('CORRECAO_SEM_ALTERACOES exibe aviso específico e mantém o formulário editável', async () => {
+    vi.mocked(correcaoExternaApi.corrigir).mockRejectedValueOnce(new ApiError('Sem alterações', 409, [], 'CORRECAO_SEM_ALTERACOES'))
+    const { onRecarregar } = montar()
+    await userEvent.click(screen.getByRole('button', { name: 'Corrigir dados' }))
+    await userEvent.type(screen.getByLabelText('Telefone novo'), '7999990000')
+    await userEvent.click(screen.getByRole('button', { name: 'Enviar correção' }))
+    expect(await screen.findByText('Nenhum dado foi alterado em relação ao cadastro atual.')).toBeInTheDocument()
+    expect(onRecarregar).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Telefone novo')).toBeEnabled()
+  })
+
   it('credencial recusada limpa a tela', async () => {
     vi.mocked(correcaoExternaApi.corrigir).mockRejectedValue(new ApiError('Não autorizado', 401))
     const { onCredencialRecusada } = montar()

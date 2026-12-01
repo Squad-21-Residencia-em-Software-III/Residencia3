@@ -2,10 +2,8 @@ import { ApiError, request } from './http'
 import { normalizarConsulta, solicitacaoExternaApi } from './solicitacaoExternaApi'
 
 /**
- * Correção de contato e local e pedido de cancelamento no portal público (SCRUM-269).
- *
- * CONTRATO PROPOSTO para a SCRUM-268 (back ainda não existe). Detalhes em docs/scrum-269-correcao-cancelamento.md.
- * - A consulta de acompanhamento passa a trazer `versao`, `pode_corrigir`, `pode_pedir_cancelamento` e
+ * Correção de contato e local e pedido de cancelamento no portal público (SCRUM-269 / contrato SCRUM-268).
+ * - A consulta de acompanhamento traz `versao`, `pode_corrigir`, `pode_pedir_cancelamento` e
  *   `pedido_cancelamento`. Sem esses campos, a tela não oferece nenhuma ação.
  * - `POST /solicitacoes-svo/externas/correcao` e `POST /solicitacoes-svo/externas/pedido-cancelamento`:
  *   protocolo e credencial no corpo (nunca na URL), `Idempotency-Key` no cabeçalho, `versao` para detectar
@@ -52,7 +50,7 @@ export function limparCorrecao(campos: CorrecaoExterna): CorrecaoExterna {
     const bruto = campos[campo]
     if (bruto === undefined) continue
     if (typeof bruto !== 'string') throw new CampoCorrecaoInvalido(campo, 'Confira o valor informado.')
-    const valor = bruto.trim()
+    const valor = bruto.normalize('NFC').replace(/\s+/g, ' ').trim()
     if (!valor) continue
     const { min, max } = CAMPOS_TEXTO[campo]
     if (valor.length < min || valor.length > max || /[\u0000-\u001f\u007f]/.test(valor)) {
@@ -76,9 +74,9 @@ export function limparCorrecao(campos: CorrecaoExterna): CorrecaoExterna {
 }
 
 export function normalizarMotivo(motivo: string): string {
-  const valor = typeof motivo === 'string' ? motivo.trim() : ''
-  if (valor.length < 3 || valor.length > 500) {
-    throw new CampoCorrecaoInvalido('motivo', 'Informe um motivo de 3 a 500 caracteres.')
+  const valor = typeof motivo === 'string' ? motivo.normalize('NFC').replace(/\s+/g, ' ').trim() : ''
+  if (valor.length < 5 || valor.length > 500 || /[\u0000-\u001f\u007f]/.test(valor)) {
+    throw new CampoCorrecaoInvalido('motivo', 'Informe um motivo de 5 a 500 caracteres.')
   }
   return valor
 }

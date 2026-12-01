@@ -236,6 +236,12 @@ export function AcoesSolicitacaoExterna({
         limparTentativa()
         fechar(tipo)
         onCredencialRecusada()
+      } else if (api?.codigo === 'CORRECAO_SEM_ALTERACOES') {
+        limparTentativa()
+        setErro('Nenhum dado foi alterado em relação ao cadastro atual.')
+      } else if (api?.codigo === 'LIMITE_VERSAO_DADOS') {
+        limparTentativa()
+        setErro('Não é possível registrar novas alterações nesta solicitação.')
       } else if (api?.status === 409 || api?.status === 403) {
         limparTentativa()
         const detalhe = api.codigo === 'CORRECAO_NAO_PERMITIDA' ? ' A correção não está autorizada.'

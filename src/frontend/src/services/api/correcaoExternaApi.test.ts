@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { correcaoExternaApi, limparCorrecao } from './correcaoExternaApi'
+import { correcaoExternaApi, limparCorrecao, normalizarMotivo } from './correcaoExternaApi'
 import { normalizarConsulta } from './solicitacaoExternaApi'
 
 const BASE = { protocolo: 'SVO-20261127-ABCDEF123456', status: 'EM_ANALISE', mensagem_publica: null, atualizada_em: null }
@@ -82,5 +82,11 @@ describe('correcaoExternaApi', () => {
     expect(JSON.parse(opcoes.body)).toMatchObject({ motivo: 'Família providenciou', versao: 3 })
     expect(r.acoes?.pedidoCancelamento?.estado).toBe('PENDENTE')
     expect(r.estado).toBe('EM_ANALISE')
+  })
+
+  it('normalizarMotivo exige pelo menos 5 caracteres úteis conforme SCRUM-268', () => {
+    expect(() => normalizarMotivo('abcd')).toThrow('5 a 500 caracteres')
+    expect(() => normalizarMotivo('a   b')).toThrow('5 a 500 caracteres')
+    expect(normalizarMotivo('  Motivo   válido  ')).toBe('Motivo válido')
   })
 })
