@@ -1,4 +1,4 @@
-import { ApiError, request } from './http'
+import { ApiError, request } from './http';
 
 /**
  * Consulta pública de solicitação externa (SCRUM-250 / SCRUM-267), contrato da SCRUM-266:
@@ -21,43 +21,85 @@ export const ESTADOS_PUBLICOS = [
   'CONCLUIDA',
   'NAO_ACOLHIDA',
   'CANCELADA',
-] as const
+] as const;
 
-export type EstadoPublico = (typeof ESTADOS_PUBLICOS)[number]
+export type EstadoPublico = (typeof ESTADOS_PUBLICOS)[number];
 
 export interface ConsultaPublica {
-  protocolo: string
-  estado: EstadoPublico
+  protocolo: string;
+  estado: EstadoPublico;
   /** Mensagem pública escrita para o solicitante; vazia quando não há. */
-  mensagemPublica: string
-  atualizadoEm: string | null
+  mensagemPublica: string;
+  atualizadoEm: string | null;
   /** Até quando a consulta por esta credencial vale, quando a API informar. */
-  expiraEm: string | null
+  expiraEm: string | null;
 }
 
-const CAMINHO_CONSULTA = '/solicitacoes-svo/externas/acompanhamento'
+export type TipoSolicitanteExterno = 'PESSOA_FISICA' | 'INSTITUICAO';
 
-const respostaInesperada = () => new ApiError('Resposta inesperada do servidor.', 502)
+export interface PayloadSolicitacaoExterna {
+  tipo_solicitante: TipoSolicitanteExterno;
+  nome_instituicao?: string;
+  nome_solicitante: string;
+  telefone_solicitante: string;
+  email_solicitante: string;
+  cpf_solicitante: string;
+  nome_falecido: string;
+  documento_falecido?: string;
+  local_ocorrencia: string;
+  numero_imovel?: string;
+  sem_numero_imovel: boolean;
+  complemento_ocorrencia?: string;
+  ponto_referencia?: string;
+  latitude_ocorrencia?: number;
+  longitude_ocorrencia?: number;
+  fora_area_cobertura: boolean;
+  descricao_ocorrencia: string;
+  data_hora_ocorrencia: string;
+  informacoes_medicas?: string;
+  ciencia_aviso_privacidade: true;
+  versao_aviso_privacidade: string;
+  website_hp?: string;
+}
+
+export interface ComprovanteSolicitacaoExterna {
+  protocolo: string;
+  credencial: string;
+  status: EstadoPublico;
+  statusLabel: string;
+  registradaEm: string;
+}
+
+export interface OpcoesCriacaoExterna {
+  chaveIdempotencia: string;
+  provaTentativa: string;
+  signal?: AbortSignal;
+}
+
+const CAMINHO_CRIACAO = '/solicitacoes-svo/externas';
+const CAMINHO_CONSULTA = '/solicitacoes-svo/externas/acompanhamento';
+
+const respostaInesperada = () => new ApiError('Resposta inesperada do servidor.', 502);
 
 /** Texto obrigatório: ausente, vazio ou de outro tipo é resposta inesperada. */
 function textoObrigatorio(valor: unknown): string {
-  if (typeof valor !== 'string' || valor.trim() === '') throw respostaInesperada()
-  return valor
+  if (typeof valor !== 'string' || valor.trim() === '') throw respostaInesperada();
+  return valor;
 }
 
 /** Texto opcional: ausente ou nulo vira `null`; de outro tipo é resposta inesperada. */
 function textoOpcional(valor: unknown): string | null {
-  if (valor === undefined || valor === null) return null
-  if (typeof valor !== 'string') throw respostaInesperada()
-  return valor.trim() === '' ? null : valor
+  if (valor === undefined || valor === null) return null;
+  if (typeof valor !== 'string') throw respostaInesperada();
+  return valor.trim() === '' ? null : valor;
 }
 
 /** Data opcional em texto: ausente ou nula vira `null`; texto que não é data válida é resposta inesperada. */
 function dataOpcional(valor: unknown): string | null {
-  const texto = textoOpcional(valor)
-  if (texto === null) return null
-  if (Number.isNaN(new Date(texto).getTime())) throw respostaInesperada()
-  return texto
+  const texto = textoOpcional(valor);
+  if (texto === null) return null;
+  if (Number.isNaN(new Date(texto).getTime())) throw respostaInesperada();
+  return texto;
 }
 
 /**
@@ -65,32 +107,70 @@ function dataOpcional(valor: unknown): string | null {
  * devolvendo só os campos públicos. Resposta fora do contrato vira erro de servidor (502).
  */
 export function normalizarConsulta(dados: unknown): ConsultaPublica {
-  if (typeof dados !== 'object' || dados === null || Array.isArray(dados)) throw respostaInesperada()
-  const bruto = dados as Record<string, unknown>
-  const estado = ESTADOS_PUBLICOS.find((candidato) => candidato === bruto.status)
-  if (!estado) throw respostaInesperada()
+  if (typeof dados !== 'object' || dados === null || Array.isArray(dados))
+    throw respostaInesperada();
+  const bruto = dados as Record<string, unknown>;
+  const estado = ESTADOS_PUBLICOS.find((candidato) => candidato === bruto.status);
+  if (!estado) throw respostaInesperada();
   return {
     protocolo: textoObrigatorio(bruto.protocolo),
     estado,
     mensagemPublica: textoOpcional(bruto.mensagem_publica) ?? '',
     atualizadoEm: dataOpcional(bruto.atualizada_em),
     expiraEm: dataOpcional(bruto.consulta_disponivel_ate),
-  }
+  };
+}
+
+export function normalizarComprovanteCriacao(dados: unknown): ComprovanteSolicitacaoExterna {
+  if (typeof dados !== 'object' || dados === null || Array.isArray(dados))
+    throw respostaInesperada();
+  const bruto = dados as Record<string, unknown>;
+  const status = ESTADOS_PUBLICOS.find((candidato) => candidato === bruto.status);
+  if (!status) throw respostaInesperada();
+  const registradaEm = dataOpcional(bruto.registrada_em);
+  if (!registradaEm) throw respostaInesperada();
+  return {
+    protocolo: textoObrigatorio(bruto.protocolo),
+    credencial: textoObrigatorio(bruto.credencial),
+    status,
+    statusLabel: textoOpcional(bruto.status_label) ?? 'Recebida',
+    registradaEm,
+  };
 }
 
 export const solicitacaoExternaApi = {
-  consultar: async (protocolo: string, credencial: string, signal?: AbortSignal): Promise<ConsultaPublica> => {
+  criar: async (
+    payload: PayloadSolicitacaoExterna,
+    opcoes: OpcoesCriacaoExterna,
+  ): Promise<ComprovanteSolicitacaoExterna> => {
+    const dados = await request<unknown>('POST', CAMINHO_CRIACAO, {
+      body: payload,
+      publicoComSessaoOpcional: true,
+      signal: opcoes.signal,
+      headers: {
+        'Idempotency-Key': opcoes.chaveIdempotencia,
+        'X-Prova-Tentativa': opcoes.provaTentativa,
+      },
+    });
+    return normalizarComprovanteCriacao(dados);
+  },
+
+  consultar: async (
+    protocolo: string,
+    credencial: string,
+    signal?: AbortSignal,
+  ): Promise<ConsultaPublica> => {
     // Mock só em desenvolvimento e só com `VITE_SOLICITACAO_EXTERNA_MOCK=true`. A condição fica escrita aqui,
     // sem função no meio, para o build de produção descartar este trecho e não incluir o mock no pacote.
     if (import.meta.env.DEV && import.meta.env.VITE_SOLICITACAO_EXTERNA_MOCK === 'true') {
-      const { consultarMock } = await import('./solicitacaoExternaMock')
-      return consultarMock(protocolo, credencial, signal)
+      const { consultarMock } = await import('./solicitacaoExternaMock');
+      return consultarMock(protocolo, credencial, signal);
     }
     const dados = await request<unknown>('POST', CAMINHO_CONSULTA, {
       body: { protocolo, credencial },
       publico: true,
       signal,
-    })
-    return normalizarConsulta(dados)
+    });
+    return normalizarConsulta(dados);
   },
-}
+};
