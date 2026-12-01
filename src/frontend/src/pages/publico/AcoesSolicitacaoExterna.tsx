@@ -293,7 +293,10 @@ export function AcoesSolicitacaoExterna({
       {pedido && (
         <Alert tone={pedido.estado === 'NEGADO' ? 'warning' : 'info'} title="Pedido de cancelamento">
           {pedido.estado === 'PENDENTE' && (
-            <>Pedido enviado{formatar(pedido.solicitadoEm) ? ` em ${formatar(pedido.solicitadoEm)}` : ''}. O chamado continua ativo até a equipe decidir.</>
+            <>Pedido enviado{formatar(pedido.solicitadoEm) ? ` em ${formatar(pedido.solicitadoEm)}` : ''}.{' '}
+              {['CANCELADA', 'CONCLUIDA', 'NAO_ACOLHIDA'].includes(consulta.estado)
+                ? 'O chamado já foi encerrado. A situação atual aparece acima.'
+                : 'O chamado continua ativo até a equipe decidir.'}</>
           )}
           {pedido.estado === 'ACEITO' && <>A equipe aceitou o pedido de cancelamento.</>}
           {pedido.estado === 'NEGADO' && <>A equipe não aceitou o pedido de cancelamento. O chamado continua.</>}

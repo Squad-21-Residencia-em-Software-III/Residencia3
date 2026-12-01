@@ -23,9 +23,9 @@ Comportamento comum aos dois:
 
 Chave: `VITE_CORRECAO_EXTERNA_SVO_ATIVA` (`correcaoExternaSvo`), que só vale com o acompanhamento externo ligado. Desligada, a tela continua só consultando, igual a antes.
 
-## Contrato proposto para a SCRUM-268 (back)
+## Contrato da SCRUM-268 (back, PR #271)
 
-A 268 ainda não começou. Este é o contrato que o front usa; se mudar, o ajuste fica em `services/api/correcaoExternaApi.ts`.
+O back da 268 entrou na develop pelo PR #271 e segue este contrato. Se mudar, o ajuste fica em `services/api/correcaoExternaApi.ts` e `services/api/solicitacaoExternaApi.ts`.
 
 ### Consulta (`POST /api/solicitacoes-svo/externas/acompanhamento`): campos novos na resposta
 
@@ -45,7 +45,8 @@ A 268 ainda não começou. Este é o contrato que o front usa; se mudar, o ajust
 ```
 
 - **`estado`:** `PENDENTE`, `ACEITO` ou `NEGADO`.
-- **Os três primeiros campos vêm juntos ou não vêm:** se faltar só um, é resposta inválida. Sem nenhum deles, é o back antigo, e a tela não oferece ações.
+- **Os quatro campos vêm juntos ou não vêm:** se faltar só um, é resposta inválida. Sem nenhum deles, é o back antigo, e a tela não oferece ações.
+- **Pedido pendente com chamado encerrado:** é válido. A equipe pode cancelar, concluir ou recusar o chamado por outro caminho antes de decidir o pedido; a tela mostra o pedido sem dizer que o chamado continua ativo.
 
 ### `POST /api/solicitacoes-svo/externas/correcao`
 
@@ -56,7 +57,7 @@ A 268 ainda não começou. Este é o contrato que o front usa; se mudar, o ajust
 ### `POST /api/solicitacoes-svo/externas/pedido-cancelamento`
 
 - **Cabeçalho:** `Idempotency-Key`.
-- **Corpo:** `{ protocolo, credencial, versao, motivo }`, com o motivo entre 3 e 500 caracteres.
+- **Corpo:** `{ protocolo, credencial, versao, motivo }`, com o motivo entre 5 e 500 caracteres.
 - **Resposta 200:** a consulta atualizada, com `pedido_cancelamento.estado = "PENDENTE"`. O estado do chamado não muda.
 
 ### Erros
@@ -69,7 +70,7 @@ A 268 ainda não começou. Este é o contrato que o front usa; se mudar, o ajust
 
 ## O que falta
 
-1. **Rotas da SCRUM-268**, que já devem chegar com a autorização real no servidor. Esconder botão não basta.
+1. ~~Rotas da SCRUM-268~~: entregues no PR #271, com autorização, versão e idempotência no servidor.
 2. **Endereço pelo mapa** (SCRUM-277, opcional): hoje o endereço é digitado.
 3. **Homologação com HTTP real:** conflito, queda de rede depois de gravar e credencial expirada.
 
@@ -78,3 +79,11 @@ A 268 ainda não começou. Este é o contrato que o front usa; se mudar, o ajust
 A tela bloqueia consulta concorrente durante a escrita e aguarda a revalidação após conflito. Em caso de resultado incerto, a repetição manual usa o payload, a versão e a chave originais em memória. A atualização manual pode recuperar a leitura quando a revalidação falha. Trocar o protocolo ou a credencial descarta a tentativa e invalida respostas tardias.
 
 Campos em branco são omitidos. A semântica de remoção explícita e a transição persistida entre imóvel numerado e sem número precisam ser confirmadas pela SCRUM-268. A resposta de escrita precisa identificar o mesmo protocolo e trazer ações completas, versão avançada e, para cancelamento, o pedido registrado. A flag permanece desligada até validar as rotas, a política de replay e a projeção pública por HTTP real.
+
+## Conferência com o back da 268 (PR #271)
+
+- Rotas, corpo, `Idempotency-Key` (o UUID do front passa no formato `^[A-Za-z0-9._:-]{8,120}$`) e campos permitidos batem.
+- Os limites de cada campo batem com `LIMITES_SOLICITACAO_EXTERNA`; o motivo passou a ter mínimo de 5 caracteres.
+- Repetir a mesma chave devolve a consulta atual, com versão maior que a enviada, então a tela reconhece como repetição.
+- Códigos novos tratados: `CORRECAO_SEM_ALTERACOES`, `LIMITE_VERSAO_DADOS` e `CONFLITO_IDEMPOTENCIA` (este último cai no 409 genérico, com revalidação).
+- O back aceita `null` em complemento e ponto de referência para apagar o valor. A tela ainda não oferece essa remoção.

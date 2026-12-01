@@ -123,7 +123,8 @@ export function normalizarConsulta(dados: unknown, incluirAcoes = true): Consult
           acoes.pedidoCancelamento?.estado === 'PENDENTE' || acoes.pedidoCancelamento?.estado === 'ACEITO'
         ))) throw respostaAcoesInesperada()
     if (acoes.pedidoCancelamento?.estado === 'ACEITO' && estado !== 'CANCELADA') throw respostaAcoesInesperada()
-    if (acoes.pedidoCancelamento?.estado === 'PENDENTE' && estado === 'CANCELADA') throw respostaAcoesInesperada()
+    // Um pedido PENDENTE pode conviver com chamado encerrado: a equipe pode cancelar, concluir ou recusar
+    // a solicitação por outro caminho antes de decidir o pedido (SCRUM-268).
   }
   return {
     ...(acoes && { acoes }),

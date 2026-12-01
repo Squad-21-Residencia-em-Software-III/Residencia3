@@ -160,4 +160,27 @@ describe('AcoesSolicitacaoExterna', () => {
     expect(screen.getByText(texto)).toBeInTheDocument()
     expect(screen.getByText('Resposta da equipe.')).toBeInTheDocument()
   })
+
+  it('pedido pendente com chamado já encerrado não diz que o chamado continua ativo', () => {
+    render(
+      <AcoesSolicitacaoExterna
+        consulta={{
+          ...consulta({ podeCorrigir: false, podePedirCancelamento: false, pedidoCancelamento: { estado: 'PENDENTE', solicitadoEm: null, respostaPublica: null } }),
+          estado: 'CANCELADA',
+        }}
+        protocolo="SVO-1"
+        credencial="segredo"
+        onAtualizada={vi.fn()}
+        onCredencialRecusada={vi.fn()}
+        onRecarregar={vi.fn(async () => true)}
+        onOcupar={() => true}
+        onLiberar={vi.fn()}
+        onRestaurarFoco={vi.fn()}
+        online
+        bloqueada={false}
+      />,
+    )
+    expect(screen.getByText(/O chamado já foi encerrado/)).toBeInTheDocument()
+    expect(screen.queryByText(/continua ativo/)).not.toBeInTheDocument()
+  })
 })
