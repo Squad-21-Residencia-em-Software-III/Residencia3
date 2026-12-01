@@ -264,7 +264,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
 
     const p1 = consultaInicial.body.paradas[0];
     const p2 = consultaInicial.body.paradas[1];
-    const auditoriaAntesAgendamentoDivergente = await db('auditoria')
+    const auditoriaAntesAgendamentoDivergente = await db('auditorias')
       .where('acao', 'like', `%solicitacao=${solId}%`)
       .count<{ total: string }[]>({ total: 'id' })
       .first();
@@ -287,7 +287,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       .expect(409)
       .expect(({ body }) => expect(body.codigo).toBe('ROTEIRO_PERIODO_REQUER_REPROGRAMACAO'));
     expect((await db('solicitacoes_viagem').where({ id: solId }).first()).versao_roteiro).toBe(1);
-    const auditoriaDepoisAgendamentoDivergente = await db('auditoria')
+    const auditoriaDepoisAgendamentoDivergente = await db('auditorias')
       .where('acao', 'like', `%solicitacao=${solId}%`)
       .count<{ total: string }[]>({ total: 'id' })
       .first();
@@ -343,7 +343,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       })
       .expect(201);
 
-    const auditoriaAntesTemporal = await db('auditoria')
+    const auditoriaAntesTemporal = await db('auditorias')
       .where('acao', 'like', `%solicitacao=${solId}%`)
       .count<{ total: string }[]>({ total: 'id' })
       .first();
@@ -362,7 +362,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
       .expect(({ body }) => expect(body.codigo).toBe('ROTEIRO_PERIODO_REQUER_REPROGRAMACAO'));
     expect((await db('solicitacoes_viagem').where({ id: solId }).first()).versao_roteiro).toBe(2);
     expect((await db('solicitacoes_viagem_paradas').where({ id: p2.id }).first()).endereco).toBe(p2.endereco);
-    const auditoriaDepoisTemporal = await db('auditoria')
+    const auditoriaDepoisTemporal = await db('auditorias')
       .where('acao', 'like', `%solicitacao=${solId}%`)
       .count<{ total: string }[]>({ total: 'id' })
       .first();
