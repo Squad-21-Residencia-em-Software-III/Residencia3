@@ -148,10 +148,11 @@ jobs:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
           ROTEIRO_SVO_POSTGRES_TESTS: '1'
+          PARADAS_ADM_POSTGRES_TESTS: '1'
           MAPAS_SVO_ATIVOS: 'true'
         run: |
           npx vitest run src/tests/evidenciaOdometroPostgres.test.ts -t SCRUM-288 --no-file-parallelism
-          npx vitest run src/tests/roteiroSvoPostgres.test.ts --no-file-parallelism
+          npx vitest run src/tests/roteiroSvoPostgres.test.ts src/tests/paradasAdministrativasPostgres.test.ts --no-file-parallelism
 
       - name: Validar CNH em PostgreSQL com a role restrita
         run: npx vitest run src/tests/motoristaCnhPostgres.test.ts --no-file-parallelism

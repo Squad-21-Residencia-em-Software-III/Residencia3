@@ -438,6 +438,11 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.viagens_frota_roteiro_usos') IS NOT NULL THEN
             EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.viagens_frota_roteiro_usos FROM %I', '${appUser}');
           END IF;
+          IF to_regclass('public.pedidos_confirmacao_parada_adm') IS NOT NULL THEN
+            EXECUTE format('REVOKE ALL ON TABLE public.pedidos_confirmacao_parada_adm FROM PUBLIC, %I', '${appUser}');
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
+            EXECUTE format('GRANT UPDATE (respondido_em, origem_decisao, chave_idempotencia) ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
+          END IF;
           IF to_regclass('public.checkpoints_gps') IS NOT NULL THEN
             EXECUTE format('REVOKE DELETE ON TABLE public.checkpoints_gps FROM %I', '${appUser}');
           END IF;
