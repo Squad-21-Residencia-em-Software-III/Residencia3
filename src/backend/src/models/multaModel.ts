@@ -260,9 +260,10 @@ function consultaAcompanhamento(conexao: Knex, apenasAdministrativa: boolean, ho
       SELECT c.id, c.fonte, c.canal, c.resultado, c.situacao_fonte, c.consultado_em, c.versao_identificacao
         FROM multas_conferencias c
        WHERE c.multa_id = multas.id
+         AND (NOT ?::boolean OR c.tipo_frota_conferido = 'ADMINISTRATIVA')
        ORDER BY c.consultado_em DESC, c.id DESC
        LIMIT 1
-    ) uc ON true`)
+    ) uc ON true`, [apenasAdministrativa])
     .select(
       'multas.*',
       conexao.raw("to_char(multas.data_vencimento, 'YYYY-MM-DD') AS vencimento_civil"),
@@ -375,11 +376,12 @@ function normalizarAcompanhamento({
   };
 }
 
-function consultaConferencias(conexao: Knex, multaId: number) {
+function consultaConferencias(conexao: Knex, multaId: number, apenasAdministrativa = false) {
   return conexao('multas_conferencias as c')
     .innerJoin('multas as m', 'm.id', 'c.multa_id')
     .innerJoin('usuarios as autor', 'autor.id', 'c.autor_id')
     .where('c.multa_id', multaId)
+    .modify((q) => { if (apenasAdministrativa) q.where('c.tipo_frota_conferido', 'ADMINISTRATIVA'); })
     .select(
       'c.id',
       'c.multa_id',
@@ -538,9 +540,9 @@ export const multaModel = {
   },
 
   /** Situação consolidada da verificação de uma multa (mesma regra da listagem). */
-  async buscarVerificacao(id: number, conexao: Knex = db): Promise<VerificacaoMulta | undefined> {
+  async buscarVerificacao(id: number, conexao: Knex = db, apenasAdministrativa = false): Promise<VerificacaoMulta | undefined> {
     const linha: LinhaAcompanhamento | undefined = await conexao
-      .from(consultaAcompanhamento(conexao, false).as('m'))
+      .from(consultaAcompanhamento(conexao, apenasAdministrativa).as('m'))
       .select('m.*')
       .where('m.id', id)
       .first();
@@ -569,9 +571,9 @@ export const multaModel = {
       .first<{ id: number; multa_id: number; hash_requisicao: string }>('id', 'multa_id', 'hash_requisicao');
   },
 
-  async buscarConferencia(id: number, multaId: number, trx: Knex.Transaction): Promise<ConferenciaMulta> {
-    const [conferencia] = await consultaConferencias(trx, multaId).where('c.id', id);
-    return normalizarConferencia(conferencia);
+  async buscarConferencia(id: number, multaId: number, trx: Knex.Transaction, apenasAdministrativa = false): Promise<ConferenciaMulta | undefined> {
+    const [conferencia] = await consultaConferencias(trx, multaId, apenasAdministrativa).where('c.id', id);
+    return conferencia ? normalizarConferencia(conferencia) : undefined;
   },
 
   async registrarConferencia(dados: NovaConferencia, trx: Knex.Transaction): Promise<ConferenciaMulta> {
@@ -582,8 +584,8 @@ export const multaModel = {
     return normalizarConferencia(conferencia);
   },
 
-  async listarConferencias(multaId: number, conexao: Knex = db, cursor?: { antes_em: string; antes_id: number }): Promise<ConferenciaMulta[]> {
-    const linhas = await consultaConferencias(conexao, multaId)
+  async listarConferencias(multaId: number, conexao: Knex = db, cursor?: { antes_em: string; antes_id: number }, apenasAdministrativa = false): Promise<ConferenciaMulta[]> {
+    const linhas = await consultaConferencias(conexao, multaId, apenasAdministrativa)
       .modify((q) => { if (cursor) q.whereRaw('(c.consultado_em, c.id) < (?::timestamptz, ?)', [cursor.antes_em, cursor.antes_id]); })
       .orderBy('c.consultado_em', 'desc')
       .orderBy('c.id', 'desc')

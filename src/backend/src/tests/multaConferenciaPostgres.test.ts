@@ -347,6 +347,53 @@ describe.skipIf(process.env.MULTAS_CONFERENCIAS_POSTGRES_TESTS !== '1')('Confer�
     expect(resumoAdmin.total).toBeGreaterThan(resumoGestor.total);
   });
 
+  it('preserva competência histórica em trocas de frota, listagem e replay', async () => {
+    try {
+      const antigaSvo = await novaMulta({ veiculo_id: veiculoSvo }, PERFIS.ADMINISTRADOR);
+      const dadosAntigos = conferencia(1, { referencia: 'PROTOCOLO-SVO-PRIVADO', observacao: 'OBS-SVO-PRIVADA' });
+      await api('post', `/${antigaSvo.id}/conferencias`, PERFIS.ADMINISTRADOR).send(dadosAntigos).expect(201);
+      await proprietario('veiculos').where({ id: veiculoSvo }).update({ tipo_frota: 'ADMINISTRATIVA' });
+      await api('put', `/${antigaSvo.id}`, PERFIS.ADMINISTRADOR).send({ veiculo_id: veiculo }).expect(200);
+
+      expect((await api('get', `/${antigaSvo.id}`).expect(200)).body.veiculo_id).toBe(veiculo);
+      expect((await api('get', `/${antigaSvo.id}/conferencias`).expect(200)).body).toEqual([]);
+      const versaoAtual = (await db('multas').where({ id: antigaSvo.id }).first('versao_identificacao')).versao_identificacao;
+      await proprietario.raw('ALTER TABLE multas_conferencias DISABLE TRIGGER multas_conferencias_snapshot');
+      try {
+        await proprietario('multas_conferencias').insert({
+          multa_id: antigaSvo.id, fonte: 'ORGAO_AUTUADOR', canal: 'MANUAL', resultado: 'CORRESPONDENTE',
+          situacao_fonte: 'EM_ABERTO', consultado_em: '2026-11-21T12:30:00Z', referencia: 'PROTOCOLO-LEGADO-PRIVADO',
+          orgao_autuador_conferido: 'SMTT Sintética', versao_identificacao: versaoAtual, autor_id: atores.get(PERFIS.ADMINISTRADOR)!.id,
+          tipo_frota_conferido: null,
+        });
+      } finally {
+        await proprietario.raw('ALTER TABLE multas_conferencias ENABLE TRIGGER multas_conferencias_snapshot');
+      }
+      expect((await api('get', `/${antigaSvo.id}/conferencias`).expect(200)).body).toEqual([]);
+      const gestorLista = (await api('get', '').expect(200)).body as Multa[];
+      expect(gestorLista.find(({ id }) => id === antigaSvo.id)?.verificacao).toMatchObject({ situacao: 'NAO_VERIFICADA', ultima_conferencia: null });
+      expect((await api('get', '/resumo').expect(200)).body.por_situacao_verificacao.NAO_VERIFICADA).toBeGreaterThan(0);
+      const adminHistorico = (await api('get', `/${antigaSvo.id}/conferencias`, PERFIS.ADMINISTRADOR).expect(200)).body;
+      expect(adminHistorico).toHaveLength(2);
+      expect(adminHistorico.find((c: { referencia: string }) => c.referencia === 'PROTOCOLO-SVO-PRIVADO')).toMatchObject({ observacao: 'OBS-SVO-PRIVADA' });
+      expect(adminHistorico.find((c: { referencia: string }) => c.referencia === 'PROTOCOLO-LEGADO-PRIVADO')).toBeTruthy();
+      expect(adminHistorico.every((c: object) => !('tipo_frota_conferido' in c))).toBe(true);
+      expect(await db('multas_conferencias').where({ multa_id: antigaSvo.id })).toHaveLength(2);
+
+      const antigaAdministrativa = await novaMulta({ veiculo_id: veiculo2 }, PERFIS.ADMINISTRADOR);
+      const dadosReaproveitados = conferencia(1, { referencia: 'PROTOCOLO-ADMIN', observacao: null });
+      const criada = await api('post', `/${antigaAdministrativa.id}/conferencias`).send(dadosReaproveitados).expect(201);
+      await proprietario('veiculos').where({ id: veiculo2 }).update({ tipo_frota: 'SVO' });
+      await api('put', `/${antigaAdministrativa.id}`, PERFIS.ADMINISTRADOR).send({ veiculo_id: veiculo }).expect(200);
+      expect((await api('get', `/${antigaAdministrativa.id}/conferencias`).expect(200)).body[0].id).toBe(criada.body.conferencia.id);
+      const replayAdministrativo = await api('post', `/${antigaAdministrativa.id}/conferencias`).send(dadosReaproveitados).expect(201);
+      expect(replayAdministrativo.body.conferencia.id).toBe(criada.body.conferencia.id);
+    } finally {
+      await proprietario('veiculos').where({ id: veiculoSvo }).update({ tipo_frota: 'SVO' });
+      await proprietario('veiculos').where({ id: veiculo2 }).update({ tipo_frota: 'ADMINISTRATIVA' });
+    }
+  });
+
   it('calcula vencimentos no limite do dia civil, com legado sem data e pagamento encerrado', async () => {
     const hoje = '2026-11-25';
     const casos: [string | null, string, string][] = [

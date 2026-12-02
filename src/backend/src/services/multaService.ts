@@ -545,7 +545,7 @@ export const multaService = {
   async listarConferencias(id: number, autorId: number, perfil: Perfil, cursor?: { antes_em: string; antes_id: number }): Promise<ConferenciaMulta[]> {
     return db.transaction(async (trx) => {
       await multaNoEscopo(trx, id, autorId, perfil);
-      return multaModel.listarConferencias(id, trx, cursor);
+      return multaModel.listarConferencias(id, trx, cursor, perfil === PERFIS.GESTOR_FROTA);
     });
   },
 
@@ -574,8 +574,10 @@ export const multaService = {
         if (anterior.multa_id !== id || anterior.hash_requisicao !== hash) {
           throw new AppError('A chave já foi usada para outra intenção.', 409, 'IDEMPOTENCIA_CONFLITANTE');
         }
-        const conferencia = await multaModel.buscarConferencia(anterior.id, id, trx);
-        const verificacao = await multaModel.buscarVerificacao(id, trx);
+        const restrito = perfil === PERFIS.GESTOR_FROTA;
+        const conferencia = await multaModel.buscarConferencia(anterior.id, id, trx, restrito);
+        if (!conferencia) throw new AppError('Multa não encontrada', 404);
+        const verificacao = await multaModel.buscarVerificacao(id, trx, restrito);
         if (!verificacao) throw new AppError('Multa não encontrada', 404);
         return { conferencia, verificacao };
       }
@@ -627,7 +629,7 @@ export const multaService = {
         modulo: MODULOS_AUDITORIA.MULTAS,
       }, trx);
 
-      const verificacao = await multaModel.buscarVerificacao(id, trx);
+      const verificacao = await multaModel.buscarVerificacao(id, trx, perfil === PERFIS.GESTOR_FROTA);
       if (!verificacao) throw new AppError('Multa não encontrada', 404);
       return { conferencia, verificacao };
 

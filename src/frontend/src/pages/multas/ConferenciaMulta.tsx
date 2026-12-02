@@ -56,6 +56,8 @@ const VERIFICACAO_INICIAL: VerificacaoMulta = {
   ultima_conferencia: null,
 };
 
+const tentativasIncertas = new Map<string, NovaConferenciaInput>();
+
 /**
  * Conferência manual da multa em fonte oficial autorizada, por órgão. Dimensão separada do pagamento:
  * registrar uma conferência nunca altera o status de pagamento interno, e vice-versa.
@@ -82,7 +84,8 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
   const [enviando, setEnviando] = useState(false);
-  const [tentativa, setTentativa] = useState<NovaConferenciaInput | null>(null);
+  const contexto = `${multa.id}:${versaoIdentificacao}:${tokenStorage.revisao()}`;
+  const [tentativa, setTentativa] = useState<NovaConferenciaInput | null>(() => tentativasIncertas.get(contexto) ?? null);
   const enviandoRef = useRef(false);
   const envioAbort = useRef<AbortController | null>(null);
   const [recarregarObrigatorio, setRecarregarObrigatorio] = useState(false);
@@ -94,24 +97,27 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
   const [maisHistorico, setMaisHistorico] = useState(false);
   const [carregandoMais, setCarregandoMais] = useState(false);
 
-  const contexto = `${multa.id}:${versaoIdentificacao}:${tokenStorage.revisao()}`;
   const contextoRef = useRef(contexto);
   contextoRef.current = contexto;
   const ativa = useRef(true);
   const [acessoRevogado, setAcessoRevogado] = useState(false);
   const acessoRevogadoRef = useRef(false);
+  const requisicaoHistorico = useRef(0);
+  const cursorAbort = useRef<AbortController | null>(null);
   const valido = (capturado: string, revisao: number) => !acessoRevogadoRef.current && ativa.current && contextoRef.current === capturado && tokenStorage.revisao() === revisao;
   const revogar = () => {
+    tentativasIncertas.delete(contexto);
     acessoRevogadoRef.current = true; setAcessoRevogado(true); setHistorico(null); setFontes([]); setTentativa(null);
     setReferencia(''); setObservacao(''); setAviso('');
     setVerificacao({ ...VERIFICACAO_INICIAL, versao_identificacao: versaoIdentificacao });
   };
   useEffect(() => {
     ativa.current = true; acessoRevogadoRef.current = false;
-    setAcessoRevogado(false); setHistorico(null); setFontes([]); setTentativa(null);
+    setAcessoRevogado(false); setHistorico(null); setFontes([]); setTentativa(tentativasIncertas.get(contexto) ?? null);
+    setVerificacao(multa.verificacao ?? { ...VERIFICACAO_INICIAL, versao_identificacao: multa.versao_identificacao ?? 1 });
     setReferencia(''); setObservacao(''); setAviso(''); setErro('');
     enviandoRef.current = false; setEnviando(false);
-    return () => { ativa.current = false; envioAbort.current?.abort(); };
+    return () => { ativa.current = false; envioAbort.current?.abort(); cursorAbort.current?.abort(); };
   }, [contexto]);
 
   useEffect(() => {
@@ -131,33 +137,41 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
     if (!historicoAberto || acessoRevogado) return;
     const controller = new AbortController();
     const revisao = tokenStorage.revisao();
+    const requisicao = ++requisicaoHistorico.current;
+    setCarregandoMais(false);
     multasApi.conferencias(multa.id, controller.signal)
       .then((lista) => {
-        if (valido(contexto, revisao)) { setHistorico(lista); setMaisHistorico(lista.length === 200); setErroHistorico(''); }
+        if (valido(contexto, revisao) && requisicaoHistorico.current === requisicao) { setHistorico(lista); setMaisHistorico(lista.length === 200); setErroHistorico(''); }
       })
       .catch((e) => {
-        if (!valido(contexto, revisao) || controller.signal.aborted) return;
+        if (!valido(contexto, revisao) || controller.signal.aborted || requisicaoHistorico.current !== requisicao) return;
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) revogar();
         else { setHistorico(null); setErroHistorico(mensagemDeErro(e)); }
       });
-    return () => controller.abort();
+    return () => { requisicaoHistorico.current += 1; controller.abort(); cursorAbort.current?.abort(); };
   }, [historicoAberto, multa.id, versaoHistorico, contexto, acessoRevogado]);
 
   const carregarAnteriores = async () => {
     const ultimo = historico?.at(-1);
     if (!ultimo || carregandoMais || acessoRevogado) return;
     const revisao = tokenStorage.revisao();
+    const requisicao = requisicaoHistorico.current;
+    const controller = new AbortController();
+    cursorAbort.current = controller;
     setCarregandoMais(true); setErroHistorico('');
     try {
-      const lista = await multasApi.conferencias(multa.id, undefined, { antes_em: ultimo.consultado_em, antes_id: String(ultimo.id) });
-      if (!valido(contexto, revisao)) return;
-      setHistorico((atual) => [...(atual ?? []), ...lista]);
+      const lista = await multasApi.conferencias(multa.id, controller.signal, { antes_em: ultimo.consultado_em, antes_id: String(ultimo.id) });
+      if (!valido(contexto, revisao) || requisicaoHistorico.current !== requisicao) return;
+      setHistorico((atual) => {
+        const ids = new Set((atual ?? []).map((c) => c.id));
+        return [...(atual ?? []), ...lista.filter((c) => !ids.has(c.id))];
+      });
       setMaisHistorico(lista.length === 200);
     } catch (e) {
-      if (!valido(contexto, revisao)) return;
+      if (!valido(contexto, revisao) || requisicaoHistorico.current !== requisicao || controller.signal.aborted) return;
       if (e instanceof ApiError && (e.status === 401 || e.status === 403)) revogar();
       else setErroHistorico(mensagemDeErro(e));
-    } finally { if (valido(contexto, revisao)) setCarregandoMais(false); }
+    } finally { if (valido(contexto, revisao) && requisicaoHistorico.current === requisicao) setCarregandoMais(false); }
   };
 
   const habilitadas = fontes.filter((f) => f.habilitada && f.canal === 'MANUAL');
@@ -169,11 +183,11 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
 
   const registrar = async () => {
     if (enviandoRef.current || bloqueada) return;
-    if (!fonte) return setErro('Selecione a fonte consultada.');
-    if (!resultado) return setErro('Informe o resultado da consulta.');
-    const dados = {
-      fonte,
-      resultado,
+    if (!tentativa && !fonte) return setErro('Selecione a fonte consultada.');
+    if (!tentativa && !resultado) return setErro('Informe o resultado da consulta.');
+    const dados = tentativa ?? {
+      fonte: fonte as FonteConferencia,
+      resultado: resultado as ResultadoConferencia,
       situacao_fonte: localizado ? (situacaoFonte || null) : null,
       consultado_em: consultadoEm,
       referencia,
@@ -187,6 +201,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
     const envio: NovaConferenciaInput = tentativa ?? {
       ...dados, versao_identificacao: versaoIdentificacao, chave_idempotencia: crypto.randomUUID(),
     };
+    tentativasIncertas.set(contexto, envio);
     setTentativa(envio);
     const controller = new AbortController();
     envioAbort.current = controller;
@@ -204,6 +219,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
           !resposta.verificacao || !(resposta.verificacao.situacao in LABELS_SITUACAO_VERIFICACAO)) {
         throw new Error('Resposta incoerente');
       }
+      tentativasIncertas.delete(contextoEnvio);
       setTentativa(null);
       setVerificacao(resposta.verificacao);
       setFonte('');
@@ -220,6 +236,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
         revogar(); setErro('Acesso revogado. Revalide sua sessão para continuar.'); return;
       }
       if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+        tentativasIncertas.delete(contextoEnvio);
         setTentativa(null);
       }
       if (e instanceof ApiError && e.codigo === 'IDENTIFICACAO_DESATUALIZADA') {

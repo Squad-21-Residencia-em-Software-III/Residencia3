@@ -51,6 +51,7 @@ async function preencher(resultado: string, extra: () => void = () => {}) {
 
 describe('ConferenciaMulta', () => {
   beforeEach(() => {
+    tokenStorage.clear();
     mocks.registrar.mockReset();
     mocks.conferencias.mockReset().mockResolvedValue([]);
   });
@@ -131,6 +132,73 @@ describe('ConferenciaMulta', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reenviar tentativa' }));
     await screen.findByText('Conferência registrada.');
     expect(mocks.registrar.mock.calls[0].slice(0, 2)).toEqual(mocks.registrar.mock.calls[1].slice(0, 2));
+  });
+
+  it('preserva uma tentativa incerta ao fechar e reabrir o modal na mesma sessão', async () => {
+    mocks.registrar.mockRejectedValueOnce(new Error('conexão perdida')).mockResolvedValueOnce({
+      conferencia: { id: 17, multa_id: 9, fonte: 'DER_MG', resultado: 'SEM_CORRESPONDENCIA', versao_identificacao: 3 },
+      verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null },
+    });
+    const primeiraAbertura = render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    await preencher('SEM_CORRESPONDENCIA');
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
+    expect(await screen.findByText(/Resultado incerto/)).toBeVisible();
+    const tentativa = mocks.registrar.mock.calls[0].slice(0, 2);
+    primeiraAbertura.unmount();
+
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Reenviar tentativa' }));
+    await screen.findByText('Conferência registrada.');
+    expect(mocks.registrar.mock.calls[1].slice(0, 2)).toEqual(tentativa);
+  });
+
+  it('ignora uma página de histórico que chega depois de uma recarga por nova identificação', async () => {
+    let resolverCursor!: (valor: Conferencia[]) => void;
+    mocks.conferencias.mockResolvedValueOnce(Array.from({ length: 200 }, (_, id) => ({
+      id: 200 - id, multa_id: 9, fonte: 'DER_MG', canal: 'MANUAL', resultado: 'SEM_CORRESPONDENCIA',
+      situacao_fonte: null, consultado_em: `2026-11-${String(20 - Math.floor(id / 20)).padStart(2, '0')}T13:00:00.000Z`,
+      registrado_em: '2026-11-20T13:05:00.000Z', referencia: `ANTIGA-${id}`, observacao: null,
+      orgao_autuador_conferido: 'DER/MG', versao_identificacao: 3, identificacao_vigente: false,
+      autor_id: 1, autor_nome: 'Gestora sintética',
+    }))).mockImplementationOnce(() => new Promise((resolve) => { resolverCursor = resolve; }))
+      .mockResolvedValueOnce([{
+        id: 999, multa_id: 9, fonte: 'DER_MG', canal: 'MANUAL', resultado: 'CORRESPONDENTE', situacao_fonte: null,
+        consultado_em: '2026-11-25T13:00:00.000Z', registrado_em: '2026-11-25T13:05:00.000Z', referencia: 'RECENTE',
+        observacao: null, orgao_autuador_conferido: 'DER/MG', versao_identificacao: 4, identificacao_vigente: true,
+        autor_id: 1, autor_nome: 'Gestora sintética',
+      }]);
+    const tela = render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    const detalhes = screen.getByText('Histórico de conferências').closest('details')!;
+    detalhes.open = true;
+    fireEvent(detalhes, new Event('toggle'));
+    await screen.findByText('Referência: ANTIGA-0');
+    fireEvent.click(screen.getByRole('button', { name: 'Carregar conferências anteriores' }));
+    tela.rerender(<ConferenciaMulta multa={{ ...multa, versao_identificacao: 4, verificacao: {
+      situacao: 'CONFERIDA_MANUALMENTE', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 4, ultima_conferencia: null,
+    } }} identificacaoEditada={false} />);
+    await screen.findByText('Referência: RECENTE');
+    resolverCursor([{
+      id: 1, multa_id: 9, fonte: 'DER_MG', canal: 'MANUAL', resultado: 'DIVERGENTE', situacao_fonte: null,
+      consultado_em: '2026-11-01T13:00:00.000Z', registrado_em: '2026-11-01T13:05:00.000Z', referencia: 'OBSOLETA',
+      observacao: null, orgao_autuador_conferido: 'DER/MG', versao_identificacao: 3, identificacao_vigente: false,
+      autor_id: 1, autor_nome: 'Gestora sintética',
+    }]);
+    await waitFor(() => expect(screen.queryByText('Referência: OBSOLETA')).toBeNull());
+    expect(screen.getByText('Conferida manualmente')).toBeVisible();
+  });
+
+  it('atualiza a verificação mostrada quando chega uma nova identificação', async () => {
+    const conferida: Multa = { ...multa, verificacao: {
+      situacao: 'CONFERIDA_MANUALMENTE', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3,
+      ultima_conferencia: { id: 3, fonte: 'DER_MG', canal: 'MANUAL', resultado: 'CORRESPONDENTE', situacao_fonte: 'EM_ABERTO', consultado_em: '2026-11-20T13:00:00.000Z', versao_identificacao: 3 },
+    } };
+    const tela = render(<ConferenciaMulta multa={conferida} identificacaoEditada={false} />);
+    expect(await screen.findByText('Conferida manualmente')).toBeVisible();
+    tela.rerender(<ConferenciaMulta multa={{ ...conferida, versao_identificacao: 4, verificacao: {
+      situacao: 'IDENTIFICACAO_ALTERADA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 4, ultima_conferencia: null,
+    } }} identificacaoEditada={false} />);
+    expect(await screen.findByText('Identificação alterada após conferência')).toBeVisible();
+    expect(screen.queryByText(/Última consulta em/)).toBeNull();
   });
 
   it('trata resposta incoerente como resultado incerto', async () => {
