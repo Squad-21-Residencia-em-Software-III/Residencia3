@@ -135,6 +135,17 @@ describe('normalizarConsulta', () => {
     expect(normalizarConsulta({ ...valida, status }).estado).toBe(status);
   });
 
+  it('aceita pedido de cancelamento pendente em chamado já encerrado (SCRUM-268)', () => {
+    const pendente = { estado: 'PENDENTE', solicitado_em: null, resposta_publica: null }
+    for (const status of ['CANCELADA', 'CONCLUIDA', 'NAO_ACOLHIDA'] as const) {
+      const consulta = normalizarConsulta({
+        ...valida, status, versao: 5, pode_corrigir: false, pode_pedir_cancelamento: false, pedido_cancelamento: pendente,
+      })
+      expect(consulta.estado).toBe(status)
+      expect(consulta.acoes?.pedidoCancelamento?.estado).toBe('PENDENTE')
+    }
+  })
+
   it('rejeita os nomes antigos do contrato provisório', () => {
     expect(() => normalizarConsulta({ ...valida, status: 'ACEITA' })).toThrow(ApiError);
     expect(() => normalizarConsulta({ ...valida, status: 'RECUSADA' })).toThrow(ApiError);
