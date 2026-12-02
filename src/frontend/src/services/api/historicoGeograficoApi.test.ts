@@ -51,11 +51,56 @@ describe('historicoGeograficoApi (contrato da SCRUM-293)', () => {
       ['DESTINO', null, true],
     ]);
     expect(h.alteracoes[0]!.geometriaPlanejada).toBeNull();
-    expect(h.estadoRetencao).toEqual({ checkpoints: 'DISPONIVEL', pontosIntermediarios: 'DESCARTADO_RETENCAO', descartadoEm: '2026-11-30T00:00:00.000Z' });
-    expect(h.evidencias[0]).toMatchObject({ id: 'checkpoint-10', origem: 'DISPENSA', coordenadas: null, ocorridoEm: '2026-11-28T08:00:00.000Z' });
+    expect(h.estadoRetencao).toEqual({
+      checkpoints: 'DISPONIVEL', pontosIntermediarios: 'DESCARTADO_RETENCAO', permiteEstimativaDeLacuna: false, descartadoEm: '2026-11-30T00:00:00.000Z',
+    });
+    expect(h.roteiroOriginal?.pontos[1]).toMatchObject({ paradaId: 4, ordemSvoId: null });
+    expect(h.evidencias[0]).toMatchObject({ id: 'checkpoint-10', origem: 'DISPENSA', versaoRoteiro: 2, coordenadas: null, ocorridoEm: '2026-11-28T08:00:00.000Z' });
+    expect(h.execucaoEtapas).toEqual([]);
     expect(h.evidencias[1]).toMatchObject({ tipo: 'LACUNA', lacunaMotivo: 'PWA_SUSPENSO', lacunaFimEm: '2026-11-28T08:25:00.000Z' });
     expect(h.segmentos).toHaveLength(1);
     expect(h.proximoCursor).toBe('eyJ2IjoxfQ');
+  });
+
+  it('execução das etapas: versão só com vínculo comprovado; identificadores e estados validados', () => {
+    const etapa = { tipo: 'PARADA', paradaId: 4, estadoOperacional: 'REALIZADA', realizadaEm: '2026-11-28T09:00:00.000Z', versaoExecucao: 1, vinculoExecucao: 'CHECKPOINT' };
+    const h = normalizarHistorico({
+      ...RESPOSTA,
+      execucaoEtapas: [
+        etapa,
+        { ...etapa, paradaId: 5, versaoExecucao: 2, vinculoExecucao: 'INDETERMINADO' },
+        { tipo: 'COLETA', ordemSvoId: 8, estadoOperacional: 'PENDENTE', realizadaEm: null, versaoExecucao: null, vinculoExecucao: 'NAO_APLICAVEL', estadoLocal: 'DESCARTADO_RETENCAO' },
+      ],
+    });
+    expect(h.execucaoEtapas).toEqual([
+      { tipo: 'PARADA', paradaId: 4, ordemSvoId: null, estadoOperacional: 'REALIZADA', realizadaEm: '2026-11-28T09:00:00.000Z', versaoExecucao: 1, vinculoExecucao: 'CHECKPOINT', localDescartado: false },
+      // INDETERMINADO: a versão que veio não é tratada como comprovada
+      { tipo: 'PARADA', paradaId: 5, ordemSvoId: null, estadoOperacional: 'REALIZADA', realizadaEm: '2026-11-28T09:00:00.000Z', versaoExecucao: null, vinculoExecucao: 'INDETERMINADO', localDescartado: false },
+      { tipo: 'COLETA', paradaId: null, ordemSvoId: 8, estadoOperacional: 'PENDENTE', realizadaEm: null, versaoExecucao: null, vinculoExecucao: 'NAO_APLICAVEL', localDescartado: true },
+    ]);
+    expect(() => normalizarHistorico({ ...RESPOSTA, execucaoEtapas: [{ ...etapa, vinculoExecucao: 'TALVEZ' }] })).toThrow();
+    expect(() => normalizarHistorico({ ...RESPOSTA, execucaoEtapas: [{ ...etapa, paradaId: 0 }] })).toThrow();
+    expect(() => normalizarHistorico({ ...RESPOSTA, execucaoEtapas: [{ ...etapa, estadoOperacional: 'FEITA' }] })).toThrow();
+  });
+
+  it('exportação só baixa (quem chama decide salvar) e repassa o sinal de cancelamento', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('a;b', {
+      status: 200, headers: { 'Content-Disposition': 'attachment; filename="historico-svo-11.csv"' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const controle = new AbortController();
+    const arquivo = await historicoGeograficoApi.exportar({ operacao: 'SVO', id: 11 }, { signal: controle.signal });
+    expect(arquivo.nome).toBe('historico-svo-11.csv');
+    expect(await arquivo.blob.text()).toBe('a;b');
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/viagens\/svo\/11\/historico-geografico\/exportacao$/);
+    expect(fetchMock.mock.calls[0]![1].signal).toBe(controle.signal);
+  });
+
+  it('exportação cancelada vira erro de cancelamento, sem arquivo', async () => {
+    const controle = new AbortController();
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => { controle.abort(); return Promise.reject(new DOMException('abort', 'AbortError')); }));
+    await expect(historicoGeograficoApi.exportar({ operacao: 'ADMINISTRATIVA', id: 3 }, { signal: controle.signal }))
+      .rejects.toMatchObject({ codigo: 'REQUISICAO_CANCELADA' });
   });
 
   it('fora de DISPONIVEL, descarta evidências, segmentos e cursor', () => {

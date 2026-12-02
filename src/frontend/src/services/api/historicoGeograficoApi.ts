@@ -20,6 +20,9 @@ export interface PontoPlanejado {
   coordenadas: CoordenadaMapa | null;
   estado: EstadoPontoPlanejado | null;
   realizadaEm: string | null;
+  /** Identidade estável da parada (ADM) ou da ordem (SVO), quando o servidor informa. */
+  paradaId: number | null;
+  ordemSvoId: number | null;
   /** `DESCARTADO_RETENCAO`: o local foi removido pela retenção; o endereço fica genérico. */
   localDescartado: boolean;
 }
@@ -45,6 +48,10 @@ export interface EvidenciaGeografica {
   tipo: TipoEvidencia;
   marco: MarcoEvidencia | null;
   origem: OrigemCheckpoint | null;
+  /** Versão do roteiro em que o marco foi registrado, e a parada ou ordem a que ele pertence. */
+  versaoRoteiro: number | null;
+  paradaId: number | null;
+  ordemSvoId: number | null;
   baixaPrecisao: boolean;
   ocorridoEm: string | null;
   capturadoEm: string | null;
@@ -67,17 +74,39 @@ export type EstadoRetencaoItem = 'DISPONIVEL' | 'NAO_REGISTRADO' | 'DESCARTADO_R
 export interface EstadoRetencao {
   checkpoints: EstadoRetencaoItem;
   pontosIntermediarios: EstadoRetencaoItem;
+  permiteEstimativaDeLacuna: boolean;
   descartadoEm: string | null;
 }
 
 /** `DESCARTADO`: removido pela retenção. `INDISPONIVEL`: existe, mas não pôde ser lido agora. */
 export type EstadoEvidencias = 'DISPONIVEL' | 'SEM_DADOS' | 'INDISPONIVEL' | 'DESCARTADO';
 
+export type TipoEtapa = 'PARADA' | 'COLETA' | 'ENTREGA';
+/**
+ * Como o servidor sabe em qual versão do roteiro a etapa foi executada: pelo marco (CHECKPOINT), pelo
+ * retrato da versão (SNAPSHOT), sem como saber (INDETERMINADO) ou sem execução (NAO_APLICAVEL).
+ */
+export type VinculoExecucao = 'CHECKPOINT' | 'SNAPSHOT' | 'INDETERMINADO' | 'NAO_APLICAVEL';
+
+export interface ExecucaoEtapa {
+  tipo: TipoEtapa;
+  paradaId: number | null;
+  ordemSvoId: number | null;
+  estadoOperacional: EstadoPontoPlanejado;
+  realizadaEm: string | null;
+  /** Só com vínculo comprovado (CHECKPOINT ou SNAPSHOT); nunca deduzida no cliente. */
+  versaoExecucao: number | null;
+  vinculoExecucao: VinculoExecucao;
+  localDescartado: boolean;
+}
+
 export interface HistoricoGeografico {
   deslocamentoId: number | null;
   roteiroOriginal: RevisaoRoteiro | null;
   alteracoes: RevisaoRoteiro[];
   versaoUtilizada: number | null;
+  /** Estado de cada parada (ADM) ou coleta/entrega (SVO), como o servidor registrou. */
+  execucaoEtapas: ExecucaoEtapa[];
   estadoEvidencias: EstadoEvidencias;
   estadoRetencao: EstadoRetencao | null;
   /** Uma página (até `limite`), na ordem do servidor. Fora de `DISPONIVEL`, vem vazia. */
@@ -138,6 +167,11 @@ function coordenadasOuNulo(v: unknown): CoordenadaMapa | null {
       Math.abs(c.latitude) > 90 || Math.abs(c.longitude) > 180) throw inesperada();
   return { latitude: c.latitude, longitude: c.longitude };
 }
+const idOuNulo = (v: unknown): number | null => {
+  const n = inteiroOuNulo(v);
+  if (n !== null && n <= 0) throw inesperada();
+  return n;
+};
 const coordenadas = (v: unknown): CoordenadaMapa => {
   const c = coordenadasOuNulo(v);
   if (!c) throw inesperada();
@@ -173,6 +207,8 @@ function revisao(v: unknown): RevisaoRoteiro {
         coordenadas: coordenadasOuNulo(p.coordenadas),
         estado: umDeOuNulo(p.estado, ESTADOS_PONTO),
         realizadaEm: isoOuNulo(p.realizadaEm),
+        paradaId: idOuNulo(p.paradaId),
+        ordemSvoId: idOuNulo(p.ordemSvoId),
         localDescartado: p.estadoLocal === 'DESCARTADO_RETENCAO',
       };
     }),
@@ -189,6 +225,9 @@ function evidencia(v: unknown): EvidenciaGeografica {
     tipo,
     marco: lacuna ? null : umDeOuNulo(e.marco, MARCOS),
     origem: lacuna ? null : umDeOuNulo(e.origem, ORIGENS),
+    versaoRoteiro: lacuna ? null : idOuNulo(e.versaoRoteiro),
+    paradaId: lacuna ? null : idOuNulo(e.paradaId),
+    ordemSvoId: lacuna ? null : idOuNulo(e.ordemSvoId),
     baixaPrecisao: !lacuna && e.baixaPrecisao === true,
     ocorridoEm: lacuna ? null : isoOuNulo(e.ocorridoEm),
     capturadoEm: isoOuNulo(e.capturadoEm),
@@ -212,6 +251,27 @@ function segmento(v: unknown): SegmentoHistorico {
   return { classificacao, inicioEm: iso(s.inicioEm), fimEm: iso(s.fimEm), origem: coordenadas(s.origem), destino: coordenadas(s.destino) };
 }
 
+const TIPOS_ETAPA = ['PARADA', 'COLETA', 'ENTREGA'] as const;
+const VINCULOS = ['CHECKPOINT', 'SNAPSHOT', 'INDETERMINADO', 'NAO_APLICAVEL'] as const;
+
+function execucaoEtapa(v: unknown): ExecucaoEtapa {
+  const e = obj(v);
+  const vinculoExecucao = umDe(e.vinculoExecucao, VINCULOS);
+  const versaoExecucao = idOuNulo(e.versaoExecucao);
+  // Versão sem vínculo comprovado não é usada: a tela diria em que versão a etapa foi feita sem prova
+  const comprovada = vinculoExecucao === 'CHECKPOINT' || vinculoExecucao === 'SNAPSHOT';
+  return {
+    tipo: umDe(e.tipo, TIPOS_ETAPA),
+    paradaId: idOuNulo(e.paradaId),
+    ordemSvoId: idOuNulo(e.ordemSvoId),
+    estadoOperacional: umDe(e.estadoOperacional, ESTADOS_PONTO),
+    realizadaEm: isoOuNulo(e.realizadaEm),
+    versaoExecucao: comprovada ? versaoExecucao : null,
+    vinculoExecucao,
+    localDescartado: e.estadoLocal === 'DESCARTADO_RETENCAO',
+  };
+}
+
 export function normalizarHistorico(dados: unknown): HistoricoGeografico {
   const d = obj(dados);
   const estadoEvidencias = umDe(d.estadoEvidencias, ESTADOS_EVIDENCIAS);
@@ -224,10 +284,12 @@ export function normalizarHistorico(dados: unknown): HistoricoGeografico {
     roteiroOriginal: d.roteiroOriginal === null || d.roteiroOriginal === undefined ? null : revisao(d.roteiroOriginal),
     alteracoes: lista(d.alteracoes).map(revisao),
     versaoUtilizada: inteiroOuNulo(d.versaoUtilizada),
+    execucaoEtapas: lista(d.execucaoEtapas).map(execucaoEtapa),
     estadoEvidencias,
     estadoRetencao: retencao && {
       checkpoints: umDe(retencao.checkpoints, ESTADOS_RETENCAO),
       pontosIntermediarios: umDe(retencao.pontosIntermediarios, ESTADOS_RETENCAO),
+      permiteEstimativaDeLacuna: retencao.permiteEstimativaDeLacuna === true,
       descartadoEm: isoOuNulo(retencao.descartadoEm),
     },
     evidencias: disponivel ? lista(d.evidencias).map(evidencia) : [],
@@ -250,11 +312,21 @@ export const historicoGeograficoApi = {
     );
   },
 
-  /** CSV auditado; só Administrador e gestor da operação (o servidor decide). Não fica em cache. */
-  async exportar(referencia: ReferenciaHistorico): Promise<string> {
-    const { blob, filename } = await downloadBlob(`${caminho(referencia)}/exportacao`);
-    const nome = filename ?? `historico-${referencia.operacao.toLowerCase()}-${referencia.id}.csv`;
-    salvarBlobNoNavegador(blob, nome);
-    return nome;
+  /**
+   * CSV auditado; só Administrador e gestor da operação (o servidor decide). Não fica em cache.
+   * Só baixa: quem chama confere se o contexto (tela, conta, sessão) ainda vale antes de salvar.
+   */
+  async exportar(referencia: ReferenciaHistorico, opcoes: { signal?: AbortSignal } = {}): Promise<ExportacaoHistorico> {
+    const { blob, filename } = await downloadBlob(`${caminho(referencia)}/exportacao`, undefined, { signal: opcoes.signal });
+    return { blob, nome: filename ?? `historico-${referencia.operacao.toLowerCase()}-${referencia.id}.csv` };
   },
 };
+
+export interface ExportacaoHistorico {
+  blob: Blob;
+  nome: string;
+}
+
+export function salvarExportacaoHistorico({ blob, nome }: ExportacaoHistorico) {
+  salvarBlobNoNavegador(blob, nome);
+}

@@ -4,9 +4,10 @@ import { VisualizadorRotaMapa } from '../../components/mapas/VisualizadorRotaMap
 import { Alert, Badge, Button } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { useAuth } from '../../contexts/AuthContext';
-import { ApiError, CODIGO_CANCELADO } from '../../services/api/http';
+import { ApiError, CODIGO_CANCELADO, tokenStorage } from '../../services/api/http';
 import {
   historicoGeograficoApi,
+  salvarExportacaoHistorico,
   type EvidenciaGeografica,
   type HistoricoGeografico,
   type SegmentoHistorico,
@@ -17,8 +18,12 @@ import type { Viagem } from '../../types/viagem';
 import {
   camadasDoHistorico,
   juntarEvidencias,
+  juntarSegmentos,
+  linhasDeExecucao,
+  planejamentoExibido,
   pontosDoPlanejamento,
   registrosSemPosicao,
+  retencaoMudou,
   ROTULO_METODO,
   rotaDoHistorico,
   versoesDoRoteiro,
@@ -55,23 +60,41 @@ const MENSAGEM_ESTADO: Record<Exclude<HistoricoGeografico['estadoEvidencias'], '
   DESCARTADO: 'As evidências de localização foram removidas ao fim do prazo de retenção. O planejamento e a quilometragem continuam registrados.',
 };
 
+type Pronto = {
+  fase: 'pronto';
+  historico: HistoricoGeografico;
+  evidencias: EvidenciaGeografica[];
+  segmentos: SegmentoHistorico[];
+  cursor: string | null;
+};
+
 type Estado =
   | { fase: 'inicial' }
   | { fase: 'carregando' }
   | { fase: 'erro'; mensagem: string; podeTentar: boolean }
-  | {
-      fase: 'pronto';
-      historico: HistoricoGeografico;
-      evidencias: EvidenciaGeografica[];
-      segmentos: SegmentoHistorico[];
-      cursor: string | null;
-    };
+  | Pronto;
 
-/** Segmentos de várias páginas, sem repetir. */
-function juntarSegmentos(atuais: SegmentoHistorico[], novos: SegmentoHistorico[]): SegmentoHistorico[] {
-  const chave = (s: SegmentoHistorico) => `${s.classificacao}|${s.inicioEm}|${s.fimEm}`;
-  const vistos = new Set(atuais.map(chave));
-  return [...atuais, ...novos.filter((s) => !vistos.has(chave(s)))];
+/**
+ * Junta uma página nova ao que já está na tela. Página fora de DISPONIVEL substitui tudo (nada antigo
+ * fica guardado). Retenção diferente da página anterior devolve null: o acumulado não vale mais e a
+ * consulta recomeça do início.
+ */
+export function aplicarPagina(anterior: Pronto | null, pagina: HistoricoGeografico, continuacao: boolean): Pronto | null {
+  const nova: Pronto = {
+    fase: 'pronto',
+    historico: pagina,
+    evidencias: juntarEvidencias([], pagina.evidencias),
+    segmentos: juntarSegmentos([], pagina.segmentos),
+    cursor: pagina.proximoCursor,
+  };
+  if (!continuacao || !anterior) return nova;
+  if (retencaoMudou(anterior.historico, pagina)) return null;
+  if (pagina.estadoEvidencias !== 'DISPONIVEL') return nova;
+  return {
+    ...nova,
+    evidencias: juntarEvidencias(anterior.evidencias, pagina.evidencias),
+    segmentos: juntarSegmentos(anterior.segmentos, pagina.segmentos),
+  };
 }
 
 const formatarHorario = (iso: string | null) => {
@@ -84,8 +107,17 @@ function mensagemDoErro(erro: unknown): { mensagem: string; podeTentar: boolean 
   if (erro instanceof ApiError && erro.status === 403) {
     return { mensagem: 'Você não tem acesso ao histórico geográfico desta viagem.', podeTentar: false };
   }
+  if (erro instanceof ApiError && erro.status === 401) {
+    return { mensagem: 'Sua sessão terminou. Entre de novo para ver o histórico.', podeTentar: false };
+  }
   if (erro instanceof ApiError && erro.status === 404) {
     return { mensagem: 'Histórico geográfico não encontrado para esta viagem.', podeTentar: false };
+  }
+  if (erro instanceof ApiError && erro.codigo === 'HISTORICO_OPERACAO_NAO_ENCERRADA') {
+    return {
+      mensagem: 'O histórico só fica disponível depois que o deslocamento termina. Ele ainda não foi encerrado.',
+      podeTentar: true,
+    };
   }
   return { mensagem: erro instanceof Error ? erro.message : 'Não foi possível carregar o histórico.', podeTentar: true };
 }
@@ -108,60 +140,149 @@ function pontosDaViagem(viagem: Viagem): PontoRotaMapa[] {
 export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
   const { usuario } = useAuth();
   const [estado, setEstado] = useState<Estado>({ fase: 'inicial' });
-  const [carregandoMais, setCarregandoMais] = useState(false);
+  const [ocupado, setOcupado] = useState<'pagina' | 'exportacao' | null>(null);
   const [aviso, setAviso] = useState('');
-  const controle = useRef<AbortController | null>(null);
   const referencia = { operacao: viagem.tipo_operacao, id: viagem.id };
   const podeExportar = usuario !== null && PERFIS_QUE_EXPORTAM[viagem.tipo_operacao].includes(usuario.perfil);
 
-  // Fechar o painel, trocar de viagem ou de conta: descarta o que estava em andamento
-  useEffect(() => () => controle.current?.abort(), []);
+  // Cada consulta, página ou exportação pertence a uma geração. Fechar o painel, recomeçar a consulta,
+  // perder o acesso ou trocar de conta abre outra geração: resposta da geração antiga é descartada.
+  const geracao = useRef(0);
+  const controles = useRef(new Set<AbortController>());
+  const trava = useRef(false);
+  const estadoAtual = useRef<Estado>(estado);
+  estadoAtual.current = estado;
+  const usuarioAtual = useRef(usuario?.id);
+  usuarioAtual.current = usuario?.id;
 
-  const buscar = async (cursor?: string) => {
-    controle.current?.abort();
-    const atual = new AbortController();
-    controle.current = atual;
+  const invalidar = () => {
+    geracao.current += 1;
+    for (const c of controles.current) c.abort();
+    controles.current.clear();
+    trava.current = false;
+  };
+  useEffect(() => {
+    // Fechar o painel ou trocar de viagem: nada em andamento sobrevive
+    return () => invalidar();
+  }, []);
+  useEffect(() => {
+    // Troca de conta com o painel aberto: o histórico da conta anterior sai da tela
+    if (estadoAtual.current.fase === 'inicial') return;
+    invalidar();
+    setOcupado(null);
+    setEstado({ fase: 'inicial' });
+    setAviso('');
+  }, [usuario?.id]);
+
+  const novoControle = () => {
+    const c = new AbortController();
+    controles.current.add(c);
+    return c;
+  };
+  const cancelado = (erro: unknown, c: AbortController) =>
+    c.signal.aborted || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO);
+
+  /** Sem acesso ou sessão encerrada: nada do que estava na tela permanece. */
+  const perderAcesso = (erro: unknown) => {
+    invalidar();
+    setOcupado(null);
+    setEstado({ fase: 'erro', ...mensagemDoErro(erro) });
+  };
+
+  const carregar = async (motivo?: string) => {
+    invalidar();
+    const minha = geracao.current;
+    const c = novoControle();
+    trava.current = true;
+    setOcupado('pagina');
+    setEstado({ fase: 'carregando' });
+    setAviso('');
     try {
-      const pagina = await historicoGeograficoApi.consultar(referencia, { cursor, signal: atual.signal });
-      if (atual.signal.aborted) return;
-      setEstado((anterior) => {
-        const continuacao = Boolean(cursor) && anterior.fase === 'pronto';
-        return {
-          fase: 'pronto',
-          historico: pagina,
-          evidencias: continuacao && anterior.fase === 'pronto' ? juntarEvidencias(anterior.evidencias, pagina.evidencias) : pagina.evidencias,
-          segmentos: continuacao && anterior.fase === 'pronto' ? juntarSegmentos(anterior.segmentos, pagina.segmentos) : pagina.segmentos,
-          cursor: pagina.proximoCursor,
-        };
-      });
-      setAviso(cursor ? 'Mais pontos carregados.' : 'Histórico geográfico carregado.');
+      const pagina = await historicoGeograficoApi.consultar(referencia, { cursor: undefined, signal: c.signal });
+      if (minha !== geracao.current) return;
+      setEstado(aplicarPagina(null, pagina, false)!);
+      setAviso(motivo ?? 'Histórico geográfico carregado.');
     } catch (erro) {
-      if (atual.signal.aborted || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)) return;
-      // Sem acesso (ex.: vínculo revogado): nada do que estava na tela permanece
-      setEstado({ fase: 'erro', ...mensagemDoErro(erro) });
+      if (cancelado(erro, c) || minha !== geracao.current) return;
+      perderAcesso(erro);
+    } finally {
+      controles.current.delete(c);
+      if (minha === geracao.current) {
+        trava.current = false;
+        setOcupado(null);
+      }
     }
   };
 
-  const carregar = async () => {
-    setEstado({ fase: 'carregando' });
-    setAviso('');
-    await buscar();
-  };
-
   const carregarMais = async () => {
-    if (estado.fase !== 'pronto' || !estado.cursor) return;
-    setCarregandoMais(true);
-    await buscar(estado.cursor);
-    setCarregandoMais(false);
+    const atual = estadoAtual.current;
+    if (trava.current || atual.fase !== 'pronto' || !atual.cursor) return;
+    trava.current = true;
+    const minha = geracao.current;
+    const c = novoControle();
+    setOcupado('pagina');
+    try {
+      const pagina = await historicoGeograficoApi.consultar(referencia, { cursor: atual.cursor, signal: c.signal });
+      if (minha !== geracao.current) return;
+      const proximo = aplicarPagina(atual, pagina, true);
+      if (!proximo) {
+        // A retenção mudou entre as páginas: o que estava acumulado pode ter sido removido
+        controles.current.delete(c);
+        await carregar('A retenção das evidências mudou durante a consulta. O histórico foi recarregado do início.');
+        return;
+      }
+      setEstado(proximo);
+      setAviso(pagina.estadoEvidencias === 'DISPONIVEL' ? 'Mais pontos carregados.' : MENSAGEM_ESTADO[pagina.estadoEvidencias]);
+    } catch (erro) {
+      if (cancelado(erro, c) || minha !== geracao.current) return;
+      if (erro instanceof ApiError && [401, 403, 404].includes(erro.status)) perderAcesso(erro);
+      else setAviso(`Não foi possível carregar mais pontos: ${mensagemDoErro(erro).mensagem}`);
+    } finally {
+      controles.current.delete(c);
+      if (minha === geracao.current) {
+        trava.current = false;
+        setOcupado(null);
+      }
+    }
   };
 
   const exportar = async () => {
+    if (trava.current || estadoAtual.current.fase !== 'pronto') return;
+    trava.current = true;
+    const minha = geracao.current;
+    const sessao = tokenStorage.revisao();
+    const conta = usuarioAtual.current;
+    const c = novoControle();
+    setOcupado('exportacao');
     setAviso('Gerando a exportação...');
     try {
-      const nome = await historicoGeograficoApi.exportar(referencia);
-      setAviso(`Exportação ${nome} gerada.`);
+      const arquivo = await historicoGeograficoApi.exportar(referencia, { signal: c.signal });
+      // Só salva se a tela, a conta e a sessão ainda forem as do pedido
+      if (minha !== geracao.current || c.signal.aborted || conta !== usuarioAtual.current) return;
+      if (sessao !== tokenStorage.revisao()) {
+        setAviso('A sessão mudou durante a exportação, e o arquivo foi descartado. Exporte de novo.');
+        return;
+      }
+      salvarExportacaoHistorico(arquivo);
+      setAviso(`Exportação ${arquivo.nome} gerada.`);
     } catch (erro) {
-      setAviso(mensagemDoErro(erro).mensagem);
+      if (cancelado(erro, c) || minha !== geracao.current) return;
+      if (erro instanceof ApiError && [401, 403, 404].includes(erro.status)) {
+        perderAcesso(erro);
+      } else if (erro instanceof ApiError && erro.codigo === 'HISTORICO_SEM_EVIDENCIAS') {
+        controles.current.delete(c);
+        trava.current = false;
+        await carregar('Não há mais evidências para exportar: elas podem ter sido removidas pela retenção. O histórico foi recarregado.');
+        return;
+      } else {
+        setAviso(`Não foi possível exportar: ${mensagemDoErro(erro).mensagem}`);
+      }
+    } finally {
+      controles.current.delete(c);
+      if (minha === geracao.current) {
+        trava.current = false;
+        setOcupado(null);
+      }
     }
   };
 
@@ -205,7 +326,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
           evidencias={estado.evidencias}
           segmentos={estado.segmentos}
           temMais={Boolean(estado.cursor)}
-          carregandoMais={carregandoMais}
+          ocupado={ocupado}
           onCarregarMais={() => void carregarMais()}
           onExportar={podeExportar ? () => void exportar() : undefined}
         />
@@ -224,7 +345,7 @@ function ConteudoHistorico({
   evidencias,
   segmentos,
   temMais,
-  carregandoMais,
+  ocupado,
   onCarregarMais,
   onExportar,
 }: {
@@ -233,15 +354,19 @@ function ConteudoHistorico({
   evidencias: EvidenciaGeografica[];
   segmentos: SegmentoHistorico[];
   temMais: boolean;
-  carregandoMais: boolean;
+  ocupado: 'pagina' | 'exportacao' | null;
   onCarregarMais: () => void;
   onExportar?: () => void;
 }) {
   const versoes = versoesDoRoteiro(historico);
   const disponivel = historico.estadoEvidencias === 'DISPONIVEL';
   const planejados = pontosDoPlanejamento(historico);
+  const exibido = planejamentoExibido(historico);
+  const execucao = linhasDeExecucao(historico);
   const semPosicao = disponivel ? registrosSemPosicao(evidencias) : [];
-  const pontosRemovidos = disponivel && historico.estadoRetencao?.pontosIntermediarios === 'DESCARTADO_RETENCAO';
+  const retencao = historico.estadoRetencao;
+  const pontosRemovidos = disponivel && retencao?.pontosIntermediarios === 'DESCARTADO_RETENCAO';
+  const checkpointsRemovidos = disponivel && retencao?.checkpoints === 'DESCARTADO_RETENCAO';
   return (
     <div className="space-y-3">
       {historico.estadoEvidencias !== 'DISPONIVEL' && (
@@ -249,12 +374,23 @@ function ConteudoHistorico({
       )}
       {pontosRemovidos && (
         <Alert tone="info">
-          Os pontos intermediários foram removidos ao fim do prazo de retenção. Os marcos registrados continuam aparecendo.
+          Os pontos intermediários foram removidos ao fim do prazo de retenção. Aparece só o que o servidor ainda guarda.
         </Alert>
+      )}
+      {checkpointsRemovidos && (
+        <Alert tone="info">
+          Os marcos (saída, paradas, chegada) foram removidos ao fim do prazo de retenção. Aparece só o que o servidor ainda guarda.
+        </Alert>
+      )}
+      {exibido && !exibido.executada && (
+        <p className="m-0 text-xs text-text-secondary">
+          A versão do roteiro usada na execução não foi identificada. O mapa mostra o último planejamento disponível,
+          não o que foi executado.
+        </p>
       )}
 
       <VisualizadorRotaMapa
-        titulo="Planejado e registrado"
+        titulo={exibido && !exibido.executada ? 'Planejamento disponível e registrado' : 'Planejado e registrado'}
         pontos={planejados.length > 0 ? planejados : pontosDaViagem(viagem)}
         rotaPlanejada={rotaDoHistorico(historico)}
         historico={disponivel ? camadasDoHistorico(evidencias, segmentos) : null}
@@ -265,9 +401,25 @@ function ConteudoHistorico({
       />
 
       {temMais && (
-        <Button type="button" variant="outline" size="sm" disabled={carregandoMais} onClick={onCarregarMais}>
-          {carregandoMais ? 'Carregando...' : 'Carregar mais pontos'}
+        <Button type="button" variant="outline" size="sm" disabled={ocupado !== null} onClick={onCarregarMais}>
+          {ocupado === 'pagina' ? 'Carregando...' : 'Carregar mais pontos'}
         </Button>
+      )}
+
+      {execucao.length > 0 && (
+        <div>
+          <h4 className="m-0 mb-1.5 font-display text-xs font-semibold text-text">Execução das etapas</h4>
+          <ul className="m-0 list-none space-y-1 p-0">
+            {execucao.map((l) => (
+              <li key={l.chave} className="text-xs text-text-secondary">
+                <span className="font-semibold text-text">{l.titulo}</span>
+                {` · ${l.estado}`}
+                {l.realizadaEm ? ` em ${formatarHorario(l.realizadaEm)}` : ''}
+                {` · ${l.versao}`}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
 
       {semPosicao.length > 0 && (
@@ -301,8 +453,8 @@ function ConteudoHistorico({
       )}
 
       {onExportar && disponivel && (
-        <Button type="button" variant="outline" size="sm" onClick={onExportar}>
-          <Download size={14} aria-hidden="true" /> Exportar evidências (CSV)
+        <Button type="button" variant="outline" size="sm" disabled={ocupado !== null} aria-busy={ocupado === 'exportacao'} onClick={onExportar}>
+          <Download size={14} aria-hidden="true" /> {ocupado === 'exportacao' ? 'Exportando...' : 'Exportar evidências (CSV)'}
         </Button>
       )}
     </div>
