@@ -246,6 +246,16 @@ jobs:
           npm run db:validar-multas-integridade
           npx vitest run src/tests/multaPostgres.test.ts --no-file-parallelism
 
+      - name: Validar vínculo de multas em PostgreSQL descartável com a role restrita
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_DB: frotas_pr263
+          POSTGRES_APP_USER: frotas_app_qa_multas
+          POSTGRES_APP_PASSWORD: ci-multas-test-only
+          DB_ROLE: app
+          MULTAS_VINCULOS_POSTGRES_TESTS: '1'
+        run: npx vitest run src/tests/multaVinculoPostgres.test.ts --no-file-parallelism
       - name: Validar histórico geográfico e retenção em PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production

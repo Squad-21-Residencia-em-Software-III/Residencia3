@@ -52,6 +52,87 @@ describe('multasApi e documentosApi', () => {
         }),
       );
     });
+
+    it('deve enviar o vínculo (origem da evidência) junto com o motorista ao registrar', async () => {
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ id: 5 }) });
+
+      await multasApi.criar({
+        veiculo_id: 2,
+        motorista_id: 10,
+        data_infracao: '2026-11-09T14:00',
+        valor: 100,
+        pontos: 3,
+        status_pagamento: 'PENDENTE',
+        vinculo: { origem_evidencia: 'VIAGEM_ADMINISTRATIVA', evidencia_id: 50, motivo: '  ' },
+      });
+
+      const corpo = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(corpo.motorista_id).toBe(10);
+      expect(corpo.vinculo).toEqual({ origem_evidencia: 'VIAGEM_ADMINISTRATIVA', evidencia_id: 50, motivo: null });
+    });
+
+    it('envia a decisão explícita de manter sem motorista', async () => {
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 201, json: async () => ({ id: 6 }) });
+
+      await multasApi.criar({
+        veiculo_id: 2,
+        data_infracao: '2026-11-09T14:00',
+        valor: 100,
+        pontos: 3,
+        status_pagamento: 'PENDENTE',
+        vinculo: { origem_evidencia: 'MANUAL', motivo: 'x' },
+      });
+
+      const corpo = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(corpo.motorista_id).toBeNull();
+      expect(corpo.vinculo).toEqual({ origem_evidencia: 'MANUAL', evidencia_id: null, motivo: 'x' });
+    });
+
+    it('deve consultar candidatos via GET /api/multas/candidatos-motorista', async () => {
+      fetchMock.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ candidatos: [], avisos: [], decisao_humana_obrigatoria: true }),
+      });
+
+      const resposta = await multasApi.candidatosMotorista(2, '2026-11-09T14:00');
+
+      expect(resposta.decisao_humana_obrigatoria).toBe(true);
+      const url = fetchMock.mock.calls[0][0].href as string;
+      expect(url).toContain('/api/multas/candidatos-motorista');
+      expect(url).toContain('veiculo_id=2');
+      expect(url).toContain('data_infracao=2026-11-09T14%3A00');
+      expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+    });
+
+    it('deve decidir o vínculo via PUT com a versão vista e o motivo normalizado', async () => {
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ id: 5, versao_vinculo: 3 }) });
+
+      await multasApi.decidirVinculo(5, {
+        motorista_id: null,
+        versao_vinculo: 2,
+        origem_evidencia: 'MANUAL',
+        motivo: '  Vínculo indevido  ',
+      });
+
+      expect(fetchMock.mock.calls[0][0].href).toContain('/api/multas/5/vinculo-motorista');
+      expect(fetchMock.mock.calls[0][1].method).toBe('PUT');
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+        motorista_id: null,
+        versao_vinculo: 2,
+        origem_evidencia: 'MANUAL',
+        evidencia_id: null,
+        motivo: 'Vínculo indevido',
+      });
+    });
+
+    it('deve buscar o histórico via GET /api/multas/:id/historico-vinculo', async () => {
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => [] });
+
+      await multasApi.historicoVinculo(5);
+
+      expect(fetchMock.mock.calls[0][0].href).toContain('/api/multas/5/historico-vinculo');
+    });
   });
 
   describe('documentosApi', () => {

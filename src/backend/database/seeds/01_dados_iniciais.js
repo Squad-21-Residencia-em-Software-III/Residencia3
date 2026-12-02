@@ -7,8 +7,6 @@ exports.seed = async function (knex) {
     await trx.raw('CREATE EXTENSION IF NOT EXISTS pgcrypto');
     const hash = () => trx.raw("crypt(?, gen_salt('bf', 10))", [SENHA_TESTE]);
 
-    await trx.raw('TRUNCATE TABLE motoristas, veiculos, usuarios RESTART IDENTITY CASCADE');
-
     const usuarios = await trx('usuarios').insert([
       { nome: 'Carlos Silva', email: 'admin@exemplo.com', senha: hash(), tipo_usuario: 'ADMINISTRADOR', perfil: 'ADMINISTRADOR', ativo: true },
       { nome: 'Mariana Souza', email: 'solicitante@exemplo.com', senha: hash(), tipo_usuario: 'SOLICITANTE', perfil: 'SOLICITANTE', ativo: true },
@@ -30,15 +28,13 @@ exports.seed = async function (knex) {
 
     const idVeic = Object.fromEntries(veiculos.map(v => [v.placa, v.id]));
 
-    const motoristas = await trx('motoristas').insert([
+    await trx('motoristas').insert([
       { usuario_id: idUser['motorista.frota@exemplo.com'], numero_cnh: '10000000001', categoria_cnh: 'B', validade_cnh: '2030-12-31', tipo_motorista: 'FROTA' },
       { usuario_id: idUser['motorista.svo@exemplo.com'], numero_cnh: '10000000002', categoria_cnh: 'D', validade_cnh: '2030-06-30', tipo_motorista: 'SVO' }
-    ]).returning(['id', 'numero_cnh']);
-
-    const idMot = Object.fromEntries(motoristas.map(m => [m.numero_cnh, m.id]));
+    ]);
 
     await trx('multas').insert([
-      { veiculo_id: idVeic['ABC1D23'], motorista_id: idMot['10000000001'], data_infracao: new Date('2026-10-15T14:30:00Z'), valor: 130.16, descricao: 'Excesso de velocidade', pontos: 4, status_pagamento: 'PENDENTE', data_vencimento: '2026-11-20', id_infracao: 'A123456789', orgao_autuador: 'SMTT' }
+      { veiculo_id: idVeic['ABC1D23'], data_infracao: new Date('2026-10-15T14:30:00Z'), valor: 130.16, descricao: 'Excesso de velocidade', pontos: 4, status_pagamento: 'PENDENTE', data_vencimento: '2026-11-20', id_infracao: 'A123456789', orgao_autuador: 'SMTT' }
     ]);
   });
 };

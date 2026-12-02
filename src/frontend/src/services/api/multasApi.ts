@@ -1,8 +1,16 @@
 import { request } from './http';
-import type { Multa, NovaMultaInput } from '../../types/multa';
+import type {
+  DecisaoVinculoInput,
+  HistoricoVinculo,
+  Multa,
+  NovaMultaInput,
+  SugestaoMotoristas,
+} from '../../types/multa';
 
 export const multasApi = {
   listar: () => request<Multa[]>('GET', '/multas'),
+
+  buscarPorId: (id: number) => request<Multa>('GET', `/multas/${id}`),
 
   criar: (dados: NovaMultaInput) => {
     const payload = {
@@ -16,6 +24,15 @@ export const multasApi = {
       id_infracao: dados.id_infracao ?? null,
       orgao_autuador: dados.orgao_autuador ?? null,
       descricao: dados.descricao?.trim() || null,
+      ...(dados.vinculo
+        ? {
+            vinculo: {
+              origem_evidencia: dados.vinculo.origem_evidencia,
+              evidencia_id: dados.vinculo.evidencia_id ?? null,
+              motivo: dados.vinculo.motivo?.trim() || null,
+            },
+          }
+        : {}),
     };
     return request<Multa>('POST', '/multas', { body: payload });
   },
@@ -25,4 +42,26 @@ export const multasApi = {
 
   excluir: (id: number) =>
     request<void>('DELETE', `/multas/${id}`),
+
+  /** Sugestão somente leitura de motoristas pelo veículo e horário da infração (BL25/RN17). */
+  candidatosMotorista: (veiculoId: number, dataInfracao: string, signal?: AbortSignal) =>
+    request<SugestaoMotoristas>('GET', '/multas/candidatos-motorista', {
+      query: { veiculo_id: veiculoId, data_infracao: dataInfracao },
+      signal,
+    }),
+
+  /** Grava, corrige ou remove o vínculo após confirmação explícita (com versão e motivo). */
+  decidirVinculo: (id: number, dados: DecisaoVinculoInput) =>
+    request<Multa>('PUT', `/multas/${id}/vinculo-motorista`, {
+      body: {
+        motorista_id: dados.motorista_id,
+        versao_vinculo: dados.versao_vinculo,
+        origem_evidencia: dados.origem_evidencia,
+        evidencia_id: dados.evidencia_id ?? null,
+        motivo: dados.motivo?.trim() || null,
+      },
+    }),
+
+  historicoVinculo: (id: number) =>
+    request<HistoricoVinculo[]>('GET', `/multas/${id}/historico-vinculo`),
 };

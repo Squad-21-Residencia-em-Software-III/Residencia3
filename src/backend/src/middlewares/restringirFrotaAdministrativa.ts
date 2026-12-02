@@ -4,7 +4,7 @@ import { PERFIS } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { usuarioAutenticado } from './autenticar';
 
-type Origem = 'veiculo-param' | 'veiculo-body' | 'multa' | 'manutencao';
+type Origem = 'veiculo-param' | 'veiculo-body' | 'veiculo-query' | 'multa' | 'manutencao';
 
 /** Impede o gestor de frota de consultar ou manipular dados vinculados a veículo SVO. */
 export function restringirFrotaAdministrativa(origem: Origem) {
@@ -13,6 +13,7 @@ export function restringirFrotaAdministrativa(origem: Origem) {
     const ids: number[] = [];
     if (origem === 'veiculo-param') ids.push(Number(req.params.veiculoId));
     if (origem === 'veiculo-body' && req.body?.veiculo_id != null) ids.push(Number(req.body.veiculo_id));
+    if (origem === 'veiculo-query' && req.query?.veiculo_id != null) ids.push(Number(req.query.veiculo_id));
     if (origem === 'multa' || origem === 'manutencao') {
       const id = Number(req.params.id);
       if (Number.isInteger(id) && id > 0 && (origem !== 'multa' || id <= 2147483647)) {

@@ -12,3 +12,8 @@ export function dataCivilInfracao(valor: string | Date): string {
   const instante = typeof valor === 'string' ? new Date(valor) : valor;
   return Number.isFinite(instante.getTime()) ? formatoCivil.format(instante) : '';
 }
+
+/** O JSON conserva os microssegundos do PostgreSQL quando ultrapassam a precisão de Date. */
+export function sqlInstanteIso(expressao: string): string {
+  return `regexp_replace(to_char((${expressao}) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '([.][0-9]{3})000Z$', '\\1Z')`;
+}
