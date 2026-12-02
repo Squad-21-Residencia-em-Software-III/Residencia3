@@ -327,8 +327,10 @@ export function SeletorLocalMapa({
             latitude: arredondarCoordenada(endereco.coordenadas.latitude),
             longitude: arredondarCoordenada(endereco.coordenadas.longitude),
           }
-        : null;
-      const fora = determinarForaDeSergipe({ ...endereco, coordenadas: coords });
+        : preservarLocalizacaoInstitucional ? coordenadas ?? null : null;
+      const fora = preservarLocalizacaoInstitucional && !endereco.coordenadas && coords
+        ? coordenadaForaDeSergipe(coords)
+        : determinarForaDeSergipe({ ...endereco, coordenadas: coords });
 
       setDropdownAberto(false);
       setSugestoes([]);
@@ -357,7 +359,7 @@ export function SeletorLocalMapa({
         origem,
       });
     },
-    [publicarMudanca, onSelecaoConfirmada],
+    [publicarMudanca, onSelecaoConfirmada, preservarLocalizacaoInstitucional, coordenadas],
   );
 
   const executarBusca = useCallback(

@@ -128,6 +128,26 @@ afterEach(() => {
 });
 
 describe('LocalizacaoUnidadesSecao com o SeletorLocalMapa real', () => {
+  it('seleciona endereço sem coordenadas preservando o par e envia apenas o endereço', async () => {
+    const user = userEvent.setup();
+    const unidade = { ...HEMOSE, latitude: 0, longitude: 0 };
+    vi.mocked(mapasApi.buscar).mockResolvedValue({
+      resultados: [{ ...ENDERECO_ARACAJU, fonte: 'viaCEP', logradouro: 'Rua Sintética', numero: null, bairro: null, municipio: null, estado: null, cep: null, coordenadas: null, foraDeSergipe: false }],
+      degradado: false,
+    });
+    await abrirSecao(unidade);
+    await user.click(campoEndereco('HEMOSE'));
+    fireEvent.change(campoEndereco('HEMOSE'), { target: { value: 'Rua Sintética' } });
+    await user.click(await screen.findByRole('option', { name: /Rua Sintética/ }));
+    expect(screen.getByText('fora de Sergipe')).toBeInTheDocument();
+    expect(screen.getByText(/Coordenadas: 0\.000000, 0\.000000/)).toBeInTheDocument();
+    vi.mocked(unidadesApi.atualizarLocalizacao).mockResolvedValue({ ...unidade, endereco: 'Rua Sintética', versao_localizacao: 4, versao: 4 });
+    await user.click(botaoSalvar());
+    await user.click(await screen.findByRole('button', { name: 'Sim, salvar' }));
+    await waitFor(() => expect(unidadesApi.atualizarLocalizacao).toHaveBeenCalledWith(2, {
+      endereco: 'Rua Sintética', versao_esperada: 3,
+    }));
+  });
   it('editar somente o endereço preserva as coordenadas oficiais', async () => {
     const user = userEvent.setup();
     await abrirSecao(HEMOSE);
