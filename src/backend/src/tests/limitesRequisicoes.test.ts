@@ -14,6 +14,14 @@ import { configurarServidor, TEMPO_CABECALHOS_MS, TEMPO_KEEP_ALIVE_MS } from '..
 import { AppError } from '../errors/AppError';
 import { errorHandler } from '../middlewares/errorHandler';
 import { criarLimitadorConcorrencia } from '../middlewares/limitarConcorrencia';
+import {
+  classificarOperacaoRateLimit,
+  limitarEscrita,
+  limitarLeitura,
+  limitarPortalSvoAuxiliarEscrita,
+  limitarPortalSvoAuxiliarLeitura,
+  limitarPortalSvoCadastro,
+} from '../middlewares/limitarTentativasLogin';
 import { criarLimitadorTempo, MENSAGEM_TEMPO_ESGOTADO } from '../middlewares/limitarTempoRequisicao';
 import { authService } from '../services/authService';
 
@@ -103,6 +111,98 @@ describe('Limites por tipo de operação (app real)', () => {
 
     expect(res.status).toBe(200);
     expect(res.headers['ratelimit-policy']).toContain('5');
+  });
+
+  it('classifica explicitamente rotas públicas do Portal SVO (incluindo barra final, caixa e HEAD/GET) sem liberar caminhos desconhecidos', () => {
+    expect(classificarOperacaoRateLimit('POST', '/solicitacoes-svo/externas')).toBe('portal_cadastro');
+    expect(classificarOperacaoRateLimit('POST', '/solicitacoes-svo/externas/')).toBe('portal_cadastro');
+    expect(classificarOperacaoRateLimit('post', '/SOLICITACOES-SVO/EXTERNAS/')).toBe('portal_cadastro');
+
+    for (const rota of [
+      '/solicitacoes-svo/externas/acompanhamento',
+      '/solicitacoes-svo/externas/acompanhamento/',
+      '/SOLICITACOES-SVO/EXTERNAS/RECUPERAR-COMPROVANTE',
+      '/solicitacoes-svo/externas/correcao',
+      '/solicitacoes-svo/externas/pedido-cancelamento/',
+    ]) {
+      expect(classificarOperacaoRateLimit('POST', rota)).toBe('portal_auxiliar_escrita');
+    }
+
+    for (const metodo of ['GET', 'HEAD']) {
+      for (const rota of [
+        '/solicitacoes-svo/externas/acompanhamento/SVO-2026-ABC',
+        '/solicitacoes-svo/externas/acompanhamento/SVO-2026-ABC/',
+        '/portal-svo/mapas/buscar',
+        '/PORTAL-SVO/MAPAS/BUSCAR/',
+        '/portal-svo/mapas/reverso',
+      ]) {
+        expect(classificarOperacaoRateLimit(metodo, rota)).toBe('portal_auxiliar_leitura');
+      }
+    }
+
+    // Caminhos ou métodos não reconhecidos caem na proteção geral (sem exclusão por prefixo).
+    expect(classificarOperacaoRateLimit('GET', '/solicitacoes-svo/externas')).toBe('leitura');
+    expect(classificarOperacaoRateLimit('GET', '/solicitacoes-svo/externas/acompanhamento')).toBe('leitura');
+    expect(classificarOperacaoRateLimit('GET', '/solicitacoes-svo/externas/acompanhamento/a/b')).toBe('leitura');
+    expect(classificarOperacaoRateLimit('GET', '/portal-svo/mapas/rota')).toBe('leitura');
+    expect(classificarOperacaoRateLimit('POST', '/solicitacoes-svo/externas//')).toBe('escrita');
+    expect(classificarOperacaoRateLimit('POST', '/solicitacoes-svo/externas/desconhecido')).toBe('escrita');
+    expect(classificarOperacaoRateLimit('DELETE', '/solicitacoes-svo/externas')).toBe('escrita');
+    expect(classificarOperacaoRateLimit('POST', '/solicitacoes-svo')).toBe('escrita');
+    expect(classificarOperacaoRateLimit('POST', '/portal-svo/mapas/buscar')).toBe('escrita');
+  });
+
+  it('segrega o rate-limit geral do cadastro contra rajadas auxiliares, mantendo limite para corpo malformado, flags desligadas e rotas internas', async () => {
+    // 1. Satura auxiliar de escrita (limite=3) com requisições em /acompanhamento
+    const aux = await repetir(4, () =>
+      request(app).post('/api/solicitacoes-svo/externas/acompanhamento').set('X-Forwarded-For', ip).send({}),
+    );
+    expect(aux.slice(0, 3).every((r) => r.status === 404)).toBe(true);
+    expect(aux[3]!.status).toBe(429);
+    expect(aux[3]!.headers['retry-after']).toBeDefined();
+    expect(aux[3]!.headers['cache-control']).toBe('private, no-store');
+
+    // 2. Rotas internas no mesmo IP NÃO foram contaminadas pela rajada pública auxiliar
+    const internas = await repetir(4, () => comIp(request(app).post('/api/veiculos')).send({}));
+    expect(internas.slice(0, 3).every((r) => r.status !== 429)).toBe(true);
+    expect(internas[3]!.status).toBe(429);
+
+    // 3. Mesmo com auxiliar de escrita E escrita interna esgotadas, o cadastro público continua no seu próprio contador
+    //    e limita inclusive corpo JSON malformado e variantes reconhecidas (barra final / caixa) antes do parser!
+    const malformado = await request(app)
+      .post('/api/solicitacoes-svo/externas')
+      .set('X-Forwarded-For', ip)
+      .set('Content-Type', 'application/json')
+      .send('{"invalido"');
+    expect(malformado.status).toBe(400);
+    expect(malformado.headers['cache-control']).toBe('private, no-store');
+
+    const restante = await repetir(3, () =>
+      request(app).post('/api/SOLICITACOES-SVO/EXTERNAS/').set('X-Forwarded-For', ip).send({}),
+    );
+    expect(restante[0]!.status).toBe(404);
+    expect(restante[1]!.status).toBe(404);
+    expect(restante[2]!.status).toBe(429);
+    expect(restante[2]!.headers['retry-after']).toBeDefined();
+    expect(restante[2]!.headers['cache-control']).toBe('private, no-store');
+
+    // 4. Caminho desconhecido no mesmo prefixo cai no limitador geral (já esgotado pelas escritas internas -> 429 imediato)
+    const desconhecido = await request(app)
+      .post('/api/solicitacoes-svo/externas/inexistente')
+      .set('X-Forwarded-For', ip)
+      .send({});
+    expect(desconhecido.status).toBe(429);
+
+    // Limpeza dos contadores do IP deste teste
+    for (const lim of [
+      limitarLeitura,
+      limitarEscrita,
+      limitarPortalSvoCadastro,
+      limitarPortalSvoAuxiliarEscrita,
+      limitarPortalSvoAuxiliarLeitura,
+    ]) {
+      await lim.resetKey(ip);
+    }
   });
 });
 

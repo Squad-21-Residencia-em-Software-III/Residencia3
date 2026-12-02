@@ -42,6 +42,13 @@ vi.mock('../services/acompanhamentoExternoSvoService', () => ({
   },
 }));
 
+vi.mock('../middlewares/protegerPortalSvo', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../middlewares/protegerPortalSvo')>();
+  // Estes casos exercitam a política de acesso público/interno (SCRUM-272); cotas têm suíte própria com PostgreSQL real.
+  const executarSemCotas: typeof original.protegerTrabalhoPortalSvo = (_operacao, executar) => executar;
+  return { ...original, protegerTrabalhoPortalSvo: executarSemCotas };
+});
+
 const URL_EXTERNA = '/api/solicitacoes-svo/externas';
 const URL_ACOMPANHAMENTO = '/api/solicitacoes-svo/externas/acompanhamento';
 const CABECALHOS_TENTATIVA = {

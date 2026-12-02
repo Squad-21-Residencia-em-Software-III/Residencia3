@@ -35,6 +35,8 @@ interface ModalAnaliseSolicitacaoProps {
   onAgendar?: (solicitacao: SolicitacaoViagem) => void;
   /** Mostra Aprovar/Recusar. Sem isso, o modal é só de consulta. */
   podeDecidir?: boolean;
+  /** Nova versão do roteiro publicada: a lista atrás do modal recarrega origem, destino e distância. */
+  onRoteiroRevisado?: () => void;
 }
 
 function obterToneStatus(status: StatusSolicitacao): BadgeTone {
@@ -79,7 +81,10 @@ export function ModalAnaliseSolicitacao({
   onRecusar,
   onAgendar,
   podeDecidir = true,
+  onRoteiroRevisado,
 }: ModalAnaliseSolicitacaoProps) {
+  // Depois de uma revisão do roteiro aqui, o trajeto do topo mostra a versão nova
+  const [trajetoRevisado, setTrajetoRevisado] = useState<{ id: number; origem: string; destino: string } | null>(null);
   const [modoRecusa, setModoRecusa] = useState(false);
   const [motivoRecusa, setMotivoRecusa] = useState('');
   const [erroMotivo, setErroMotivo] = useState<string | null>(null);
@@ -121,6 +126,7 @@ export function ModalAnaliseSolicitacao({
   }, [solicitacaoId, podeConsultarDisponibilidade, tentativaDisponibilidade]);
 
   if (!solicitacao) return null;
+  const trajeto = trajetoRevisado?.id === solicitacao.id ? trajetoRevisado : solicitacao;
 
   const handleConfirmarAprovacao = async () => {
     setErro(null);
@@ -192,9 +198,9 @@ export function ModalAnaliseSolicitacao({
               <MapPin size={13} className="text-primary" /> Trajeto Solicitado
             </div>
             {solicitacao.material_sensivel && <p className="text-sm font-semibold text-amber-700">Material sensível</p>}
-            <div className="text-[0.8125rem] font-semibold text-slate-900">{solicitacao.origem}</div>
+            <div className="text-[0.8125rem] font-semibold text-slate-900">{trajeto.origem}</div>
             <div className="my-0.5 text-[0.6875rem] font-semibold text-primary">↓ destino</div>
-            <div className="text-[0.8125rem] font-semibold text-slate-900">{solicitacao.destino}</div>
+            <div className="text-[0.8125rem] font-semibold text-slate-900">{trajeto.destino}</div>
           </div>
 
           {/* Card Horários */}
@@ -219,7 +225,16 @@ export function ModalAnaliseSolicitacao({
 
         {/* Roteiro versionado com paradas (SCRUM-282 / API da SCRUM-281) */}
         {editorParadasDisponivel() && (
-          <SecaoRoteiroAdministrativo solicitacao={solicitacao} podeRevisar={podeDecidir} />
+          <SecaoRoteiroAdministrativo
+            key={solicitacao.id}
+            solicitacaoId={solicitacao.id}
+            statusSolicitacao={solicitacao.status}
+            podeRevisar={podeDecidir}
+            onRevisado={(roteiro) => {
+              setTrajetoRevisado({ id: roteiro.solicitacaoId, origem: roteiro.origem.endereco, destino: roteiro.destino.endereco });
+              onRoteiroRevisado?.();
+            }}
+          />
         )}
 
         {/* 3. Finalidade e Justificativa */}

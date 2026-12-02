@@ -3,24 +3,33 @@ import { History, Route } from 'lucide-react';
 import { Alert, Badge, Button, Textarea } from '../../components/ui';
 import type { BadgeTone } from '../../components/ui';
 import { EditorRoteiro } from '../../components/roteiro/EditorRoteiro';
+import { VisualizadorRotaMapa } from '../../components/mapas/VisualizadorRotaMapa';
+import { recursoAtivo } from '../../config/recursosBackend';
+import type { PontoRotaMapa } from '../../types/mapa';
 import { formatarDistancia } from '../../hooks/usePreviaRota';
-import { ApiError, mensagemDeErro } from '../../services/api/http';
+import { ApiError, CODIGO_CANCELADO, mensagemDeErro } from '../../services/api/http';
 import {
+  CONFLITOS_QUE_EXIGEM_RECARGA,
   MENSAGENS_CONFLITO_ROTEIRO,
+  diferencasRoteiro,
   editavelDoRoteiro,
-  fimPrevistoDaSolicitacao,
+  origemConsolidada,
   paradasDecididasDe,
+  periodoParaRevisao,
   roteiroAdministrativoApi,
   type EstadoParadaAdm,
   type RoteiroAdministrativo,
   type VersaoRoteiroAdm,
 } from '../../services/api/roteiroAdministrativoApi';
-import type { SolicitacaoViagem } from '../../types/solicitacao';
 import { validarRoteiro, type ProblemaRoteiro, type RoteiroEditavel } from '../../utils/roteiroAdministrativo';
 
 // SCRUM-282: roteiro versionado da solicitação administrativa (API da SCRUM-281). Mostra a versão vigente,
 // o estado de cada parada e, para quem analisa, permite publicar uma nova versão com justificativa.
 // Paradas realizadas ou não realizadas não mudam de lugar nem de local (Q17); o servidor confere de novo.
+//
+// Concorrência: a edição fica presa à versão em que começou (`base`). Se o servidor recusar porque o roteiro
+// ou o período mudou, nada é reenviado: a tela recarrega a versão atual, mostra o que mudou e o que a pessoa
+// tinha alterado, e só permite salvar de novo depois que ela recomeça a edição sobre a versão atual.
 
 const ROTULO_ESTADO: Record<EstadoParadaAdm, { texto: string; tom: BadgeTone }> = {
   PENDENTE: { texto: 'Pendente', tom: 'neutral' },
@@ -35,6 +44,17 @@ const ROTULO_METODO = {
 } as const;
 
 const ENCERRADAS = new Set(['RECUSADA', 'CANCELADA', 'CONCLUIDA', 'EXPIRADA']);
+
+/** Pontos da versão salva, na ordem do percurso, para o visualizador. */
+function pontosDoRoteiroSalvo(r: RoteiroAdministrativo): PontoRotaMapa[] {
+  return [
+    { id: 'origem', tipo: 'ORIGEM', rotulo: 'Origem', endereco: r.origem.endereco, coordenadas: r.origem.coordenadas },
+    ...r.paradas.map((p, i): PontoRotaMapa => ({
+      id: `parada-${p.id}`, tipo: 'PARADA', ordem: i + 1, rotulo: `Parada ${i + 1}`, endereco: p.endereco, coordenadas: p.coordenadas,
+    })),
+    { id: 'destino', tipo: 'DESTINO', rotulo: 'Destino', endereco: r.destino.endereco, coordenadas: r.destino.coordenadas },
+  ];
+}
 const LIMITE_JUSTIFICATIVA = 500;
 
 function formatarData(iso: string | null): string {
@@ -45,82 +65,146 @@ function formatarData(iso: string | null): string {
     : new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' }).format(d);
 }
 
-interface Props {
-  solicitacao: SolicitacaoViagem;
-  /** Administrador ou Gestor de Frota. O servidor confere de novo. */
-  podeRevisar: boolean;
+interface Edicao {
+  /** Versão do servidor em que a edição começou. Não muda durante a edição. */
+  base: RoteiroAdministrativo;
+  rascunho: RoteiroEditavel;
 }
 
-export function SecaoRoteiroAdministrativo({ solicitacao, podeRevisar }: Props) {
+interface Conflito {
+  mensagem: string;
+  recarga: 'carregando' | 'pronto' | 'falhou';
+  atual: RoteiroAdministrativo | null;
+  erroRecarga?: string;
+}
+
+interface Props {
+  solicitacaoId: number;
+  /** Status da solicitação, quando conhecido: encerrada não oferece revisão. */
+  statusSolicitacao?: string;
+  /** Administrador ou Gestor de Frota. O servidor confere de novo. */
+  podeRevisar: boolean;
+  /** Avisa quem mostra origem, destino ou distância da solicitação de que há uma versão nova. */
+  onRevisado?: (roteiro: RoteiroAdministrativo) => void;
+}
+
+const cancelado = (erro: unknown, sinal: AbortSignal) =>
+  sinal.aborted || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO);
+
+export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, podeRevisar, onRevisado }: Props) {
   const [vigente, setVigente] = useState<RoteiroAdministrativo | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [indisponivel, setIndisponivel] = useState(false);
-  const [rascunho, setRascunho] = useState<RoteiroEditavel | null>(null);
+  const [edicao, setEdicao] = useState<Edicao | null>(null);
   const [justificativa, setJustificativa] = useState('');
   const [problemas, setProblemas] = useState<ProblemaRoteiro[]>([]);
   const [erroSalvar, setErroSalvar] = useState<string | null>(null);
-  const [conflitoVersao, setConflitoVersao] = useState(false);
+  const [conflito, setConflito] = useState<Conflito | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [aviso, setAviso] = useState('');
   const [versoes, setVersoes] = useState<VersaoRoteiroAdm[] | null>(null);
   const [erroVersoes, setErroVersoes] = useState<string | null>(null);
   const travaSalvar = useRef(false);
-  const controleCarga = useRef<AbortController | null>(null);
+  const controles = useRef(new Set<AbortController>());
+  const geracao = useRef(0);
   const tituloRef = useRef<HTMLHeadingElement>(null);
+  const aoRevisar = useRef(onRevisado);
+  aoRevisar.current = onRevisado;
 
-  const carregar = useCallback(async (manterRascunho: boolean) => {
-    controleCarga.current?.abort();
+  /** Pedido ligado a esta solicitação e a esta montagem; resposta de outra geração é ignorada. */
+  const iniciarPedido = () => {
     const controle = new AbortController();
-    controleCarga.current = controle;
+    controles.current.add(controle);
+    const minha = geracao.current;
+    return {
+      controle,
+      vale: () => minha === geracao.current && !controle.signal.aborted,
+      fim: () => controles.current.delete(controle),
+    };
+  };
+
+  const carregar = useCallback(async () => {
+    const pedido = iniciarPedido();
     setCarregando(true);
     setErroCarga(null);
     try {
-      const roteiro = await roteiroAdministrativoApi.consultar(solicitacao.id, controle.signal);
-      if (controle.signal.aborted) return;
+      const roteiro = await roteiroAdministrativoApi.consultar(solicitacaoId, pedido.controle.signal);
+      if (!pedido.vale() || roteiro.solicitacaoId !== solicitacaoId) return;
       setVigente(roteiro);
       setVersoes(null);
-      if (!manterRascunho) setRascunho(null);
     } catch (erro) {
-      if (controle.signal.aborted) return;
+      if (cancelado(erro, pedido.controle.signal) || !pedido.vale()) return;
       if (erro instanceof ApiError && erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') setIndisponivel(true);
       else setErroCarga(mensagemDeErro(erro));
     } finally {
-      if (!controle.signal.aborted) setCarregando(false);
+      pedido.fim();
+      if (pedido.vale()) setCarregando(false);
     }
-  }, [solicitacao.id]);
+  }, [solicitacaoId]);
 
   useEffect(() => {
-    void carregar(false);
-    return () => controleCarga.current?.abort();
+    // Nova solicitação (ou nova montagem): tudo da anterior é descartado
+    geracao.current += 1;
+    setVigente(null);
+    setEdicao(null);
+    setConflito(null);
+    setVersoes(null);
+    setAviso('');
+    setErroSalvar(null);
+    travaSalvar.current = false;
+    void carregar();
+    const emAndamento = controles.current;
+    return () => {
+      geracao.current += 1;
+      for (const c of emAndamento) c.abort();
+      emAndamento.clear();
+    };
   }, [carregar]);
 
   if (indisponivel) return null;
 
-  const encerrada = ENCERRADAS.has(solicitacao.status) ||
+  const encerrada = (statusSolicitacao !== undefined && ENCERRADAS.has(statusSolicitacao)) ||
     (vigente?.viagemStatus !== null && vigente?.viagemStatus !== undefined && ['CONCLUIDA', 'CANCELADA'].includes(vigente.viagemStatus));
-  const decididas = vigente ? paradasDecididasDe(vigente) : new Set<number>();
+  const periodo = vigente ? periodoParaRevisao(vigente) : null;
 
-  function abrirEdicao() {
-    if (!vigente) return;
-    setRascunho(editavelDoRoteiro(vigente));
-    setJustificativa('');
+  function abrirEdicao(base: RoteiroAdministrativo, manterJustificativa = false) {
+    setEdicao({ base, rascunho: editavelDoRoteiro(base) });
+    if (!manterJustificativa) setJustificativa('');
     setProblemas([]);
     setErroSalvar(null);
-    setConflitoVersao(false);
+    setConflito(null);
     setAviso('');
   }
 
   function cancelarEdicao() {
-    setRascunho(null);
+    setEdicao(null);
     setErroSalvar(null);
-    setConflitoVersao(false);
+    setConflito(null);
     tituloRef.current?.focus();
   }
 
+  async function recarregarNoConflito() {
+    const pedido = iniciarPedido();
+    setConflito((c) => c && { ...c, recarga: 'carregando', erroRecarga: undefined });
+    try {
+      const atual = await roteiroAdministrativoApi.consultar(solicitacaoId, pedido.controle.signal);
+      if (!pedido.vale() || atual.solicitacaoId !== solicitacaoId) return;
+      setVigente(atual);
+      setVersoes(null);
+      setConflito((c) => c && { ...c, recarga: 'pronto', atual });
+    } catch (erro) {
+      if (cancelado(erro, pedido.controle.signal) || !pedido.vale()) return;
+      // Sem a versão atual, o rascunho antigo continua bloqueado
+      setConflito((c) => c && { ...c, recarga: 'falhou', erroRecarga: mensagemDeErro(erro) });
+    } finally {
+      pedido.fim();
+    }
+  }
+
   async function salvar() {
-    if (!vigente || !rascunho || travaSalvar.current) return;
-    const encontrados = validarRoteiro(rascunho);
+    if (!edicao || conflito || travaSalvar.current) return;
+    const encontrados = validarRoteiro(edicao.rascunho);
     setProblemas(encontrados);
     const motivo = justificativa.trim();
     if (encontrados.length) {
@@ -131,73 +215,99 @@ export function SecaoRoteiroAdministrativo({ solicitacao, podeRevisar }: Props) 
       setErroSalvar('Explique o motivo da alteração do roteiro.');
       return;
     }
+    const periodoBase = periodoParaRevisao(edicao.base);
+    if (!periodoBase) {
+      setErroSalvar('O servidor não informou o período da viagem; não é possível revisar o roteiro agora.');
+      return;
+    }
     travaSalvar.current = true;
+    const pedido = iniciarPedido();
     setSalvando(true);
     setErroSalvar(null);
-    setConflitoVersao(false);
     try {
-      const publicado = await roteiroAdministrativoApi.revisar(solicitacao.id, {
-        versaoRoteiro: vigente.versaoRoteiro,
+      const publicado = await roteiroAdministrativoApi.revisar(solicitacaoId, {
+        versaoRoteiro: edicao.base.versaoRoteiro,
         justificativa: motivo,
-        roteiro: rascunho,
-        inicioPrevisto: solicitacao.data_saida_desejada,
-        fimPrevisto: fimPrevistoDaSolicitacao(solicitacao.data_saida_desejada, solicitacao.data_chegada_desejada),
+        roteiro: edicao.rascunho,
+        ...periodoBase,
       });
+      if (!pedido.vale()) return;
       setVigente(publicado);
       setVersoes(null);
-      setRascunho(null);
+      setEdicao(null);
       setAviso(`Roteiro salvo na versão ${publicado.versaoRoteiro}.`);
+      aoRevisar.current?.(publicado);
       tituloRef.current?.focus();
     } catch (erro) {
-      const conflito = erro instanceof ApiError && erro.codigo ? MENSAGENS_CONFLITO_ROTEIRO[erro.codigo] : undefined;
-      setConflitoVersao(erro instanceof ApiError && (erro.codigo === 'ROTEIRO_DESATUALIZADO' || erro.codigo === 'ROTEIRO_PARADA_INDEVIDA'));
-      setErroSalvar(conflito ?? mensagemDeErro(erro));
+      if (!pedido.vale()) return;
+      const codigo = erro instanceof ApiError ? erro.codigo : undefined;
+      if (codigo && CONFLITOS_QUE_EXIGEM_RECARGA.has(codigo)) {
+        setConflito({ mensagem: MENSAGENS_CONFLITO_ROTEIRO[codigo] ?? mensagemDeErro(erro), recarga: 'carregando', atual: null });
+        void recarregarNoConflito();
+      } else if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403)) {
+        setEdicao(null);
+        setAviso('');
+        setErroCarga(mensagemDeErro(erro));
+      } else {
+        setErroSalvar(mensagemDeErro(erro));
+      }
     } finally {
-      travaSalvar.current = false;
-      setSalvando(false);
+      pedido.fim();
+      if (pedido.vale()) {
+        travaSalvar.current = false;
+        setSalvando(false);
+      }
     }
   }
 
   async function verHistorico() {
+    const pedido = iniciarPedido();
     setErroVersoes(null);
     try {
-      setVersoes(await roteiroAdministrativoApi.versoes(solicitacao.id));
+      const lista = await roteiroAdministrativoApi.versoes(solicitacaoId, pedido.controle.signal);
+      if (pedido.vale()) setVersoes(lista);
     } catch (erro) {
+      if (cancelado(erro, pedido.controle.signal) || !pedido.vale()) return;
       setErroVersoes(mensagemDeErro(erro));
+    } finally {
+      pedido.fim();
     }
   }
 
+  const titulo = `roteiro-adm-${solicitacaoId}`;
+  const bloqueado = salvando || conflito !== null;
+
   return (
-    <section aria-labelledby={`roteiro-adm-${solicitacao.id}`} className="rounded-md border border-slate-200 bg-white px-4 py-3">
+    <section aria-labelledby={titulo} className="rounded-md border border-slate-200 bg-white px-4 py-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3
-          id={`roteiro-adm-${solicitacao.id}`}
+          id={titulo}
           ref={tituloRef}
           tabIndex={-1}
           className="flex items-center gap-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase"
         >
           <Route size={13} className="text-primary" /> Roteiro{vigente ? ` · versão ${vigente.versaoRoteiro}` : ''}
         </h3>
-        {vigente && !rascunho && podeRevisar && !encerrada && (
-          <Button size="sm" variant="outline" onClick={abrirEdicao}>
+        {vigente && !edicao && podeRevisar && !encerrada && periodo && (
+          <Button size="sm" variant="outline" onClick={() => abrirEdicao(vigente)} disabled={carregando}>
             Revisar roteiro
           </Button>
         )}
       </div>
 
-      {aviso && !rascunho && <Alert tone="success">{aviso}</Alert>}
+      {aviso && !edicao && <Alert tone="success">{aviso}</Alert>}
 
       {carregando && !vigente && <p className="text-sm text-slate-500">Carregando o roteiro…</p>}
       {erroCarga && (
         <Alert tone="warning">
           <div>Não foi possível carregar o roteiro: {erroCarga}</div>
-          <Button size="sm" variant="outline" className="mt-2" onClick={() => void carregar(Boolean(rascunho))}>
+          <Button size="sm" variant="outline" className="mt-2" onClick={() => void carregar()} disabled={carregando}>
             Tentar novamente
           </Button>
         </Alert>
       )}
 
-      {vigente && !rascunho && (
+      {vigente && !edicao && (
         <>
           <ol className="grid gap-1.5 text-[0.8125rem] text-slate-900">
             <li><span className="text-xs text-slate-500">Origem:</span> <strong className="break-words">{vigente.origem.endereco}</strong></li>
@@ -211,6 +321,25 @@ export function SecaoRoteiroAdministrativo({ solicitacao, podeRevisar }: Props) 
             ))}
             <li><span className="text-xs text-slate-500">Destino:</span> <strong className="break-words">{vigente.destino.endereco}</strong></li>
           </ol>
+          {recursoAtivo('mapasInternos') && (
+            <div className="mt-2">
+              {/* Rota salva da versão vigente (SCRUM-292): nunca consulta o provedor de novo */}
+              <VisualizadorRotaMapa
+                key={vigente.versaoRoteiro}
+                titulo={`Roteiro da versão ${vigente.versaoRoteiro}`}
+                pontos={pontosDoRoteiroSalvo(vigente)}
+                rotaPlanejada={{
+                  geometria: vigente.geometriaRoteiro,
+                  formatoGeometria: vigente.geometriaRoteiro ? 'polyline5' : null,
+                  distanciaMetros: vigente.distanciaEstimadaMetros,
+                  metodo: vigente.metodoCalculoDistancia ?? 'INDISPONIVEL',
+                  aproximada: vigente.metodoCalculoDistancia !== 'OSRM',
+                }}
+                exibicaoMapa="expansivel"
+                alturaMapa="220px"
+              />
+            </div>
+          )}
           <p className="mt-2 text-xs text-slate-500">
             {vigente.retornarOrigem ? 'Retorna à origem no fim.' : 'Não retorna à origem.'}
             {vigente.distanciaEstimadaMetros !== null && vigente.metodoCalculoDistancia && vigente.metodoCalculoDistancia !== 'INDISPONIVEL'
@@ -240,28 +369,32 @@ export function SecaoRoteiroAdministrativo({ solicitacao, podeRevisar }: Props) 
         </>
       )}
 
-      {vigente && rascunho && (
+      {edicao && (
         <div className="grid gap-3">
-          {erroSalvar && (
-            <Alert tone="danger">
-              <div>{erroSalvar}</div>
-              {conflitoVersao && (
-                <Button size="sm" variant="outline" className="mt-2" onClick={() => void carregar(true)} disabled={carregando}>
-                  Recarregar versão atual
-                </Button>
-              )}
-            </Alert>
+          <p className="m-0 text-xs text-slate-500">
+            Editando a partir da versão {edicao.base.versaoRoteiro}. A revisão muda só os locais; horários seguem pela reprogramação da viagem.
+          </p>
+          {erroSalvar && <Alert tone="danger">{erroSalvar}</Alert>}
+          {conflito && (
+            <PainelConflito
+              conflito={conflito}
+              edicao={edicao}
+              onRecarregar={() => void recarregarNoConflito()}
+              onRecomecar={(atual) => abrirEdicao(atual, true)}
+              onDescartar={cancelarEdicao}
+            />
           )}
           <EditorRoteiro
-            roteiro={rascunho}
+            roteiro={edicao.rascunho}
             onChange={(novo) => {
-              setRascunho(novo);
+              setEdicao((atual) => (atual ? { ...atual, rascunho: novo } : atual));
               if (problemas.length) setProblemas(validarRoteiro(novo));
             }}
-            chaveRegistro={`${solicitacao.id}-${vigente.versaoRoteiro}`}
-            paradasDecididas={decididas}
+            chaveRegistro={`${solicitacaoId}-${edicao.base.versaoRoteiro}`}
+            paradasDecididas={paradasDecididasDe(edicao.base)}
+            origemTravada={origemConsolidada(edicao.base)}
             problemas={problemas}
-            desabilitado={salvando}
+            desabilitado={bloqueado}
           />
           <Textarea
             label="Motivo da alteração *"
@@ -269,19 +402,82 @@ export function SecaoRoteiroAdministrativo({ solicitacao, podeRevisar }: Props) 
             onChange={(e) => setJustificativa(e.target.value)}
             maxLength={LIMITE_JUSTIFICATIVA}
             rows={2}
-            disabled={salvando}
+            disabled={bloqueado}
             descricao="Fica registrado no histórico de versões."
           />
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="ghost" onClick={cancelarEdicao} disabled={salvando}>
               Cancelar
             </Button>
-            <Button onClick={() => void salvar()} disabled={salvando}>
+            <Button onClick={() => void salvar()} disabled={bloqueado}>
               {salvando ? 'Salvando…' : 'Salvar nova versão'}
             </Button>
           </div>
         </div>
       )}
     </section>
+  );
+}
+
+function ListaMudancas({ titulo, linhas }: { titulo: string; linhas: string[] }) {
+  return (
+    <div className="mt-2">
+      <p className="m-0 text-xs font-semibold">{titulo}</p>
+      {linhas.length === 0 ? (
+        <p className="m-0 text-xs">Nenhuma mudança de locais, ordem ou retorno.</p>
+      ) : (
+        <ul className="m-0 list-disc pl-4 text-xs">
+          {linhas.map((l) => <li key={l}>{l}</li>)}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function PainelConflito({
+  conflito,
+  edicao,
+  onRecarregar,
+  onRecomecar,
+  onDescartar,
+}: {
+  conflito: Conflito;
+  edicao: Edicao;
+  onRecarregar: () => void;
+  onRecomecar: (atual: RoteiroAdministrativo) => void;
+  onDescartar: () => void;
+}) {
+  const atual = conflito.atual;
+  return (
+    <Alert tone="warning">
+      <div className="font-semibold">{conflito.mensagem}</div>
+      <div className="text-xs">Nada foi salvo. Sua edição continua aqui, mas só pode ser enviada depois de recomeçar sobre a versão atual.</div>
+      {conflito.recarga === 'carregando' && <p className="m-0 mt-2 text-xs" role="status">Carregando a versão atual…</p>}
+      {conflito.recarga === 'falhou' && (
+        <div className="mt-2">
+          <p className="m-0 text-xs">Não foi possível carregar a versão atual: {conflito.erroRecarga}</p>
+          <Button size="sm" variant="outline" className="mt-2" onClick={onRecarregar}>
+            Tentar carregar de novo
+          </Button>
+        </div>
+      )}
+      {conflito.recarga === 'pronto' && atual && (
+        <>
+          <ListaMudancas
+            titulo={`O que mudou da versão ${edicao.base.versaoRoteiro} para a versão ${atual.versaoRoteiro}:`}
+            linhas={diferencasRoteiro(edicao.base, atual)}
+          />
+          <ListaMudancas titulo="Suas alterações, que não foram salvas:" linhas={diferencasRoteiro(edicao.base, edicao.rascunho)} />
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => onRecomecar(atual)}>
+              Recomeçar a edição sobre a versão {atual.versaoRoteiro}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onDescartar}>
+              Descartar minha edição
+            </Button>
+          </div>
+        </>
+      )}
+    </Alert>
   );
 }
