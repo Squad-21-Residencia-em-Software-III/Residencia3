@@ -654,20 +654,18 @@ export default function SolicitarSvoPage() {
         }
 
         if (erro.status === 400) {
-          // Validação rejeitada antes da gravação: permite corrigir e iniciar nova tentativa legitimamente.
-          definirTentativaPendente(null);
+          // A rejeição 400 no replay não comprova ausência da gravação da requisição anterior:
+          // mantém a tentativa congelada, permite verificar novamente e exige ciência explícita para abandono.
+          definirTentativaPendente({ ...pendente, estado: 'incerta' });
           if (erro.detalhes.length > 0) {
-            const { erros: errosMapeados, primeiraEtapaComErro: etapaErro } =
-              mapearErrosApiParaFormulario(erro.detalhes);
+            const { erros: errosMapeados } = mapearErrosApiParaFormulario(erro.detalhes);
             if (Object.keys(errosMapeados).length > 0) {
               setErros(errosMapeados);
-              if (etapaErro) setEtapa(etapaErro);
-              focarPrimeiroErro(errosMapeados);
             }
           }
           setFalhaEnvio({
-            tipo: 'validacao',
-            mensagem: erro.mensagemCompleta,
+            tipo: 'ambigua',
+            mensagem: `O servidor rejeitou o reenvio (${erro.mensagemCompleta}), mas o envio anterior continua sem confirmação. Você pode verificar novamente esta mesma tentativa ou usar a opção de descarte informado abaixo.`,
           });
           return;
         }
