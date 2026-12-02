@@ -71,7 +71,7 @@ describe('ConferenciaMulta', () => {
   it('exige a situação exibida quando o registro foi localizado e envia a versão da identificação', async () => {
     const onRegistrada = vi.fn();
     mocks.registrar.mockResolvedValue({
-      conferencia: { id: 1 },
+      conferencia: { id: 1, multa_id: 9, fonte: 'DER_MG', resultado: 'CORRESPONDENTE', versao_identificacao: 3 },
       verificacao: {
         situacao: 'CONFERIDA_MANUALMENTE', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3,
         ultima_conferencia: {
@@ -107,7 +107,7 @@ describe('ConferenciaMulta', () => {
   });
 
   it('não envia situação da fonte quando ela está indisponível', async () => {
-    mocks.registrar.mockResolvedValue({ conferencia: { id: 2 }, verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null } });
+    mocks.registrar.mockResolvedValue({ conferencia: { id: 2, multa_id: 9, fonte: 'DER_MG', resultado: 'FONTE_INDISPONIVEL', versao_identificacao: 3 }, verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null } });
     render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
     await preencher('FONTE_INDISPONIVEL');
 
@@ -121,7 +121,7 @@ describe('ConferenciaMulta', () => {
 
   it('reenvia a tentativa incerta com a mesma chave e o mesmo conteúdo', async () => {
     mocks.registrar.mockRejectedValueOnce(new Error('conexão perdida')).mockResolvedValueOnce({
-      conferencia: { id: 7 }, verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null },
+      conferencia: { id: 7, multa_id: 9, fonte: 'DER_MG', resultado: 'SEM_CORRESPONDENCIA', versao_identificacao: 3 }, verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null },
     });
     render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
     await preencher('SEM_CORRESPONDENCIA');
@@ -131,6 +131,16 @@ describe('ConferenciaMulta', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reenviar tentativa' }));
     await screen.findByText('Conferência registrada.');
     expect(mocks.registrar.mock.calls[0].slice(0, 2)).toEqual(mocks.registrar.mock.calls[1].slice(0, 2));
+  });
+
+  it('trata resposta incoerente como resultado incerto', async () => {
+    mocks.registrar.mockResolvedValueOnce({ conferencia: { id: 7, multa_id: 10 }, verificacao: {} });
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    await preencher('SEM_CORRESPONDENCIA');
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
+    expect(await screen.findByText(/Resultado incerto/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Reenviar tentativa' })).toBeEnabled();
+    expect(screen.queryByText('Conferência registrada.')).toBeNull();
   });
 
   it('descarta resposta tardia ao trocar de multa', async () => {

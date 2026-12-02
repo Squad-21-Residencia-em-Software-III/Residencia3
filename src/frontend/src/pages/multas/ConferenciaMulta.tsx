@@ -197,7 +197,13 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
     try {
       const resposta = await multasApi.registrarConferencia(multa.id, envio, controller.signal);
       if (!valido(contextoEnvio, revisao)) return;
-      if (!resposta?.conferencia?.id || !resposta?.verificacao) throw new Error('Resposta incompleta');
+      const recibo = resposta?.conferencia;
+      if (!Number.isInteger(recibo?.id) || recibo.id <= 0 || recibo.multa_id !== multa.id ||
+          recibo.fonte !== envio.fonte || recibo.resultado !== envio.resultado ||
+          recibo.versao_identificacao !== envio.versao_identificacao ||
+          !resposta.verificacao || !(resposta.verificacao.situacao in LABELS_SITUACAO_VERIFICACAO)) {
+        throw new Error('Resposta incoerente');
+      }
       setTentativa(null);
       setVerificacao(resposta.verificacao);
       setFonte('');
