@@ -259,6 +259,23 @@ const ROTULO_ESTADO_ETAPA: Record<ExecucaoEtapa['estadoOperacional'], string> = 
   NAO_REALIZADA: 'não realizada',
 };
 
+/**
+ * Parada (ADM) que nunca foi decidida e saiu do roteiro numa revisão: aparece numa versão e não está na
+ * última. Não ganha número de parada (o número é a posição no roteiro executado) e mostra em que versão
+ * saiu. Parada pendente sem registro em nenhuma versão continua numerada: não há como afirmar a remoção.
+ */
+function removidaDoRoteiro(e: ExecucaoEtapa, revisoes: RevisaoRoteiro[]): { ponto: RevisaoRoteiro['pontos'][number]; versao: number } | null {
+  if (e.tipo !== 'PARADA' || e.paradaId === null || e.estadoOperacional !== 'PENDENTE' || e.vinculoExecucao !== 'NAO_APLICAVEL') return null;
+  const temParada = (r: RevisaoRoteiro) => r.pontos.some((p) => p.tipo === 'PARADA' && p.paradaId === e.paradaId);
+  const ultima = revisoes.at(-1);
+  if (!ultima || temParada(ultima)) return null;
+  let ultimaComParada = -1;
+  revisoes.forEach((r, i) => { if (temParada(r)) ultimaComParada = i; });
+  if (ultimaComParada < 0) return null;
+  const ponto = revisoes[ultimaComParada]!.pontos.find((p) => p.tipo === 'PARADA' && p.paradaId === e.paradaId)!;
+  return { ponto, versao: revisoes[ultimaComParada + 1]!.versao };
+}
+
 export interface LinhaExecucao {
   chave: string;
   titulo: string;
@@ -272,9 +289,21 @@ export interface LinhaExecucao {
  * servidor comprova essa versão; sem comprovação, nenhum endereço é projetado sobre a etapa.
  */
 export function linhasDeExecucao(historico: HistoricoGeografico): LinhaExecucao[] {
-  const revisoes = [...(historico.roteiroOriginal ? [historico.roteiroOriginal] : []), ...historico.alteracoes];
+  const revisoes = [...(historico.roteiroOriginal ? [historico.roteiroOriginal] : []), ...historico.alteracoes]
+    .sort((a, b) => a.versao - b.versao);
   const contagem: Record<string, number> = {};
   return historico.execucaoEtapas.map((e, i) => {
+    const remocao = removidaDoRoteiro(e, revisoes);
+    if (remocao) {
+      const endereco = e.localDescartado || remocao.ponto.localDescartado ? 'local removido pela retenção' : remocao.ponto.endereco;
+      return {
+        chave: `${e.tipo}-${e.paradaId ?? i}`,
+        titulo: `${ROTULO_TIPO_ETAPA[e.tipo]} removida do roteiro: ${endereco}`,
+        estado: 'não executada',
+        realizadaEm: null,
+        versao: `removida na versão ${remocao.versao}`,
+      };
+    }
     contagem[e.tipo] = (contagem[e.tipo] ?? 0) + 1;
     const revisao = e.versaoExecucao === null ? undefined : revisoes.find((r) => r.versao === e.versaoExecucao);
     const ponto = revisao?.pontos.find((p) =>

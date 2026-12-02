@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EvidenciaGeografica, HistoricoGeografico, PontoPlanejado, SegmentoHistorico } from '../services/api/historicoGeograficoApi';
+import type { EvidenciaGeografica, ExecucaoEtapa, HistoricoGeografico, PontoPlanejado, SegmentoHistorico } from '../services/api/historicoGeograficoApi';
 import {
   camadasDoHistorico,
   juntarEvidencias,
@@ -241,6 +241,30 @@ describe('pontos do planejamento e execução das etapas', () => {
       ['Parada 2', 'não realizada', 'versão da execução não identificada'],
       ['Parada 3', 'pendente', 'sem execução'],
     ]);
+  });
+
+  it('parada removida numa revisão não ganha número; pendente que ficou no roteiro continua numerada', () => {
+    const base = { metodo: 'INDISPONIVEL' as const, distanciaMetros: null, geometriaPlanejada: null, retornarOrigem: false };
+    const etapa = (paradaId: number, estadoOperacional: ExecucaoEtapa['estadoOperacional'], vinculoExecucao: ExecucaoEtapa['vinculoExecucao'], versaoExecucao: number | null) =>
+      ({ tipo: 'PARADA' as const, paradaId, ordemSvoId: null, estadoOperacional, realizadaEm: estadoOperacional === 'REALIZADA' ? h(10) : null, versaoExecucao, vinculoExecucao, localDescartado: false });
+    const linhas = linhasDeExecucao(historico({
+      roteiroOriginal: { ...base, versao: 1, pontos: [pp({ tipo: 'PARADA', ordem: 1, endereco: 'LACEN', paradaId: 1 }), pp({ tipo: 'PARADA', ordem: 2, endereco: 'HEMOSE antigo', paradaId: 2 })] },
+      alteracoes: [{ ...base, versao: 2, pontos: [
+        pp({ tipo: 'PARADA', ordem: 1, endereco: 'LACEN', paradaId: 1 }),
+        pp({ tipo: 'PARADA', ordem: 2, endereco: 'HEMOSE', paradaId: 3 }),
+        pp({ tipo: 'PARADA', ordem: 3, endereco: 'HUSE', paradaId: 4 }),
+      ] }],
+      versaoUtilizada: 2,
+      // Ordem do servidor: a removida vem por último
+      execucaoEtapas: [etapa(1, 'REALIZADA', 'CHECKPOINT', 2), etapa(3, 'REALIZADA', 'CHECKPOINT', 2), etapa(4, 'PENDENTE', 'NAO_APLICAVEL', null), etapa(2, 'PENDENTE', 'NAO_APLICAVEL', null)],
+    }));
+    expect(linhas.map(({ titulo, estado, versao }) => [titulo, estado, versao])).toEqual([
+      ['Parada 1: LACEN', 'realizada', 'executada na versão 2'],
+      ['Parada 2: HEMOSE', 'realizada', 'executada na versão 2'],
+      ['Parada 3', 'pendente', 'sem execução'],
+      ['Parada removida do roteiro: HEMOSE antigo', 'não executada', 'removida na versão 2'],
+    ]);
+    expect(new Set(linhas.map((l) => l.chave)).size).toBe(4);
   });
 
   it('SVO: coletas e entregas numeradas por tipo, pela ordem; local removido pela retenção', () => {
