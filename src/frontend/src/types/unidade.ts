@@ -39,6 +39,33 @@ export interface Unidade {
   tipo: TipoUnidade;
 }
 
+/**
+ * Localização institucional da unidade (SCRUM-278/279, somente ADMIN).
+ * `endereco`, `latitude` e `longitude` podem ser nulos enquanto a localização oficial não foi cadastrada.
+ * `versao` (= `versao_localizacao`) é a versão otimista: deve voltar como `versao_esperada` no PATCH.
+ */
+export interface LocalizacaoUnidade {
+  id: number;
+  nome: NomeUnidade;
+  tipo: TipoUnidade;
+  endereco: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  versao_localizacao: number;
+  versao: number;
+}
+
+/** Corpo do PATCH /unidades/:id/localizacao. Latitude e longitude andam juntas; envie ao menos um campo. */
+export interface AtualizarLocalizacaoUnidade {
+  endereco?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  versao_esperada: number;
+}
+
+/** Código de negócio do 409 quando outra pessoa alterou a localização antes. */
+export const CODIGO_CONFLITO_VERSAO_LOCALIZACAO = 'CONFLITO_VERSAO_LOCALIZACAO';
+
 /** Retorno de GET /unidades/gestores e do POST de associação. Lista vazia = unidade sem gestor. */
 export interface UnidadeComGestores extends Unidade {
   gestores: GestorAssociado[];

@@ -89,6 +89,15 @@ describe('utilitários de localização de mapa', () => {
       'Av. Augusto Franco, 1200, Siqueira Campos, Aracaju - SE, CEP 49075-100',
     );
   });
+
+  it('mantém o endereço institucional como cadastrado, sem sufixo de UF nem texto numérico', () => {
+    const base: EnderecoMapa = {
+      fonte: 'unidade', logradouro: 'Avenida Exemplo, 150', numero: null, bairro: null,
+      municipio: null, estado: 'SE', cep: null, coordenadas: null, foraDeSergipe: false,
+    };
+    expect(formatarEnderecoMapa(base)).toBe('Avenida Exemplo, 150');
+    expect(formatarEnderecoMapa({ ...base, logradouro: null, coordenadas: { latitude: 0, longitude: 0 } })).toBe('');
+  });
 });
 
 describe('mapasApi', () => {

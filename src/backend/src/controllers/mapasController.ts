@@ -1,10 +1,11 @@
 import type { Request, Response } from 'express';
 import { env } from '../config/env';
+import { pontoForaDoRetanguloDeSergipe } from '../config/areaCoberturaSvo';
 import { AppError } from '../errors/AppError';
 import { unidadeModel } from '../models/unidadeModel';
 import { criarMapasService, type EnderecoMapa } from '../services/mapasService';
 import {
-  buscarCepPublicoSchema, buscarMapaSchema, reversoMapaSchema, reversoPublicoSchema, rotaMapaSchema, validarConsultaMapa,
+  buscarCepPublicoSchema, buscarMapaSchema, coordenadasSchema, reversoMapaSchema, reversoPublicoSchema, rotaMapaSchema, validarConsultaMapa,
 } from '../validators/mapasSchemas';
 
 const service = criarMapasService({
@@ -13,9 +14,11 @@ const service = criarMapasService({
     sinal.throwIfAborted();
     try {
       const registro = await unidadeModel.buscarLocalizacaoPorNome(unidade);
-      if (!registro || registro.latitude === null || registro.longitude === null) {
-        return null;
-      }
+      if (!registro) return null;
+      const par = coordenadasSchema.safeParse({ latitude: registro.latitude, longitude: registro.longitude });
+      const coordenadas = par.success ? par.data : null;
+      // Endereço salvo sem coordenadas continua útil: o cliente preenche o texto e deixa o ponto para ajuste manual.
+      if (!coordenadas && !registro.endereco) return null;
 
       return {
         fonte: 'unidade',
@@ -23,13 +26,10 @@ const service = criarMapasService({
         numero: null,
         bairro: null,
         municipio: null,
-        estado: 'SE',
+        estado: null,
         cep: null,
-        coordenadas: {
-          latitude: registro.latitude,
-          longitude: registro.longitude,
-        },
-        foraDeSergipe: false,
+        coordenadas,
+        foraDeSergipe: coordenadas && pontoForaDoRetanguloDeSergipe(coordenadas.latitude, coordenadas.longitude) ? true : null,
       };
     } catch {
       sinal.throwIfAborted();
