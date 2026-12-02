@@ -612,7 +612,7 @@ export function VisualizadorRotaMapa({
                         className="inline-block h-1 w-5"
                         style={{ background: `repeating-linear-gradient(90deg, ${cores.observada} 0 7px, transparent 7px 11px, ${cores.observada} 11px 13px, transparent 13px 17px)` }}
                       />
-                      Trecho observado (GPS real)
+                      Ligação entre pontos registrados (não comprova o trajeto)
                     </span>
                   )}
 
