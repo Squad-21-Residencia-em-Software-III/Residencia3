@@ -57,6 +57,8 @@ const VERIFICACAO_INICIAL: VerificacaoMulta = {
 };
 
 const tentativasIncertas = new Map<string, NovaConferenciaInput>();
+const removerOuvinteSessao = tokenStorage.aoMudar(() => tentativasIncertas.clear());
+if (import.meta.hot) import.meta.hot.dispose(() => { tentativasIncertas.clear(); removerOuvinteSessao(); });
 
 /**
  * Conferência manual da multa em fonte oficial autorizada, por órgão. Dimensão separada do pagamento:

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConferenciaMulta as Conferencia, FonteConferenciaInfo, Multa } from '../../types/multa';
 import { ApiError, tokenStorage } from '../../services/api/http';
@@ -150,6 +150,45 @@ describe('ConferenciaMulta', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Reenviar tentativa' }));
     await screen.findByText('Conferência registrada.');
     expect(mocks.registrar.mock.calls[1].slice(0, 2)).toEqual(tentativa);
+  });
+
+  it('limpa tentativas com o modal desmontado ao sair e iniciar outra sessão', async () => {
+    mocks.registrar.mockRejectedValueOnce(new Error('conexão perdida'));
+    const modal = render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    await preencher('SEM_CORRESPONDENCIA');
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
+    expect(await screen.findByText(/Resultado incerto/)).toBeVisible();
+    modal.unmount();
+
+    tokenStorage.clear();
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    expect(await screen.findByRole('button', { name: 'Registrar conferência' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Reenviar tentativa' })).toBeNull();
+
+    cleanup();
+    tokenStorage.set('nova-sessao-mesma-conta');
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    expect(await screen.findByRole('button', { name: 'Registrar conferência' })).toBeEnabled();
+    cleanup();
+    tokenStorage.set('sessao-da-outra-conta');
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    expect(await screen.findByRole('button', { name: 'Registrar conferência' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Reenviar tentativa' })).toBeNull();
+  });
+
+  it('não restaura tentativa após resposta tardia de sessão encerrada', async () => {
+    let resolver!: (valor: unknown) => void;
+    mocks.registrar.mockImplementationOnce(() => new Promise((resolve) => { resolver = resolve; }));
+    const modal = render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    await preencher('SEM_CORRESPONDENCIA');
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
+    await waitFor(() => expect(mocks.registrar).toHaveBeenCalledOnce());
+    modal.unmount();
+    tokenStorage.clear();
+    resolver({ conferencia: { id: 22 }, verificacao: { situacao: 'INCONCLUSIVA' } });
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    expect(await screen.findByRole('button', { name: 'Registrar conferência' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Reenviar tentativa' })).toBeNull();
   });
 
   it('ignora uma página de histórico que chega depois de uma recarga por nova identificação', async () => {
