@@ -17,6 +17,8 @@ import { operacoesAgendaveis } from '../../utils/permissoes';
 import { periodoConsultaEquipes } from '../../utils/periodoEquipesSvo';
 import type { NovaViagemInput, TipoOperacaoViagem } from '../../types/viagem';
 import { motivoBloqueioSvo, OcupacaoVeiculoSvoPainel, rotuloOcupacao } from './OcupacaoVeiculoSvo';
+import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
+import { SecaoRoteiroAdministrativo } from '../solicitacoes/SecaoRoteiroAdministrativo';
 import { SeletorEquipeSvo } from './SeletorEquipeSvo';
 
 interface ModalNovaViagemProps {
@@ -102,6 +104,9 @@ export function ModalNovaViagem({
   const [equipeId, setEquipeId] = useState('');
   const [erroEquipes, setErroEquipes] = useState<string | null>(null);
   const [carregandoEquipes, setCarregandoEquipes] = useState(tipoInicial === 'SVO');
+
+  // Origem e destino depois de uma revisão do roteiro feita aqui mesmo, para a lista não ficar desatualizada
+  const [trajetoRevisado, setTrajetoRevisado] = useState<Record<number, { origem: string; destino: string }>>({});
 
   const veiculosFiltrados = veiculosDoTipo(tipoOperacao);
   const motoristasFiltrados = motoristasDoTipo(tipoOperacao);
@@ -368,10 +373,29 @@ export function ModalNovaViagem({
               <option value="" disabled>Selecione uma solicitação</option>
               {solicitacoesAprovadas.map((s) => (
                 <option key={s.id} value={s.id}>
-                  #{s.id} — {s.solicitante_nome} ({s.origem} → {s.destino})
+                  #{s.id} — {s.solicitante_nome} ({trajetoRevisado[s.id]?.origem ?? s.origem} → {trajetoRevisado[s.id]?.destino ?? s.destino})
                 </option>
               ))}
             </Select>
+            {/* SCRUM-282: o roteiro vigente aparece antes de agendar; a viagem usa a versão atual (o servidor grava qual) */}
+            {solicitacaoSelecionada && editorParadasDisponivel() && (
+              <div className="mt-3">
+                <SecaoRoteiroAdministrativo
+                  key={solicitacaoSelecionada.id}
+                  solicitacaoId={solicitacaoSelecionada.id}
+                  statusSolicitacao={solicitacaoSelecionada.status}
+                  podeRevisar
+                  onRevisado={(roteiro) => {
+                    setTrajetoRevisado((atual) => ({
+                      ...atual,
+                      [roteiro.solicitacaoId]: { origem: roteiro.origem.endereco, destino: roteiro.destino.endereco },
+                    }));
+                    // A disponibilidade é consultada de novo com o roteiro novo
+                    setRevisaoDisponibilidadeAdm((v) => v + 1);
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
 
