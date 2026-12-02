@@ -44,7 +44,7 @@ export interface SugestaoMotoristasMulta extends SugestaoMotoristas {
   veiculo_id: number;
   modo: ModoFrota;
   /** Instante absoluto (ISO/UTC) usado na busca, já normalizado a partir do horário civil. */
-  instante_consultado: string;
+  instante_consultado: string | null;
   fuso: string;
   /** O sistema apenas sugere: nenhum vínculo é gravado sem confirmação explícita. */
   decisao_humana_obrigatoria: true;
@@ -178,6 +178,9 @@ async function registrarDecisao(
   const tipo = tipoDaDecisao(anterior, novo);
   const motivo = motivoNormalizado(dados.motivo);
   const instante = new Date(multa.data_infracao);
+  if (dados.origem_evidencia !== 'MANUAL' && multa.precisao_data_infracao !== 'INSTANTE') {
+    throw new AppError('O horário da infração não é conhecido; use uma decisão manual justificada.', 422, 'HORARIO_INSUFICIENTE');
+  }
   let evidencia: JanelaRealizada | undefined;
   if (dados.origem_evidencia !== 'MANUAL') {
     const janelas = await viagemModel.buscarJanelasRealizadas(multa.veiculo_id, instante.toISOString(), frota, trx, {
@@ -206,6 +209,7 @@ async function registrarDecisao(
     motivo,
     veiculo_id: multa.veiculo_id,
     instante_infracao: instante,
+    precisao_data_infracao: multa.precisao_data_infracao ?? 'LEGADO_DESCONHECIDO',
     evidencia_inicio: evidencia?.inicio_exato ?? evidencia?.inicio ?? null,
     evidencia_fim: evidencia?.fim_exato ?? evidencia?.fim ?? null,
     versao_anterior: versao,
@@ -239,14 +243,36 @@ function vinculoDesatualizado(): AppError {
   return new AppError('A multa foi alterada. Recarregue e revise a decisão.', 409, 'VINCULO_DESATUALIZADO');
 }
 
+async function transacaoSnapshot<T>(operacao: (trx: Knex.Transaction) => Promise<T>): Promise<T> {
+  for (let tentativa = 0; ; tentativa += 1) {
+    try {
+      return await db.transaction(operacao, { isolationLevel: 'repeatable read' });
+    } catch (erro) {
+      const codigo = (erro as { code?: string } | null)?.code;
+      if (codigo !== '40001' || tentativa >= 2) throw erro;
+    }
+  }
+}
+
 export const multaService = {
   async sugerirMotoristas(
     consulta: ConsultaCandidatosInput, autorId: number, perfil: Perfil
   ): Promise<SugestaoMotoristasMulta> {
     consulta = consultaCandidatosSchema.parse(consulta);
-    return db.transaction(async (trx) => {
+    return transacaoSnapshot(async (trx) => {
       const competencia = await validarAutor(trx, autorId, perfil);
       const modo = (await validarVeiculoNoEscopo(trx, consulta.veiculo_id, competencia)).tipo_frota;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(consulta.data_infracao)) {
+        return {
+          veiculo_id: consulta.veiculo_id,
+          modo,
+          instante_consultado: null,
+          fuso: FUSO_MULTAS,
+          candidatos: [],
+          avisos: [{ codigo: 'HORARIO_INSUFICIENTE', mensagem: 'Informe o horário da infração para consultar viagens. A data, sem horário, não permite sugerir um motorista.' }],
+          decisao_humana_obrigatoria: true,
+        };
+      }
       const instante = await viagemModel.normalizarInstante(
         consulta.data_infracao, temOffset(consulta.data_infracao) ? 'ABSOLUTO' : 'CIVIL', trx
       );
@@ -289,7 +315,7 @@ export const multaService = {
       const competencia = await validarAutor(trx, autorId, perfil);
       const multa = await multaModel.buscarParaAtualizar(id, trx);
       if (!multa) throw new AppError('Multa não encontrada', 404);
-      await bloquearVinculos(trx, competencia, multa, multa.veiculo_id, multa.motorista_id, false);
+      await validarVeiculoNoEscopo(trx, multa.veiculo_id, competencia);
       return multaModel.listarHistoricoVinculo(id, trx, competencia === PERFIS.GESTOR_FROTA);
     });
   },
@@ -366,12 +392,24 @@ export const multaService = {
       if (dados.motorista_id !== undefined && motoristaId !== (multaExistente.motorista_id ?? null)) {
         throw new AppError('Altere o motorista pela decisão auditada do vínculo.', 409, 'VINCULO_EXIGE_DECISAO');
       }
+      const mesmoInstante = dados.data_infracao === undefined
+        ? false
+        : await multaModel.mesmoInstante(id, dados.data_infracao, trx);
+      // A tela envia o instante canônico (com offset) ao editar campos comuns. Esse eco não
+      // altera a precisão original; uma data civil ou um horário local digitado é uma mudança
+      // explícita de precisão, mesmo quando representa o mesmo relógio.
+      const ecoInstantePersistido = mesmoInstante && temOffset(dados.data_infracao!);
+      const precisaoSolicitada = dados.data_infracao === undefined ? multaExistente.precisao_data_infracao
+        : /^\d{4}-\d{2}-\d{2}$/.test(dados.data_infracao) ? 'DATA' : 'INSTANTE';
       const mudouContexto = veiculoId !== multaExistente.veiculo_id ||
-        (dados.data_infracao !== undefined && !await multaModel.mesmoInstante(id, dados.data_infracao, trx));
+        (dados.data_infracao !== undefined && (!mesmoInstante ||
+          (!ecoInstantePersistido && multaExistente.precisao_data_infracao !== precisaoSolicitada)));
       if (mudouContexto && (multaExistente.motorista_id != null || await multaModel.possuiHistoricoVinculo(id, trx))) {
         throw new AppError('A multa possui um vínculo ou decisão para este veículo e horário.', 409, 'CONTEXTO_VINCULO_PROTEGIDO');
       }
-      const { motorista_id: _motorista, ...dadosMulta } = dados;
+      const { motorista_id: _motorista, ...dadosMultaOriginal } = dados;
+      const dadosMulta = { ...dadosMultaOriginal };
+      if (ecoInstantePersistido) delete dadosMulta.data_infracao;
       if (Object.keys(dadosMulta).length === 0) return multaExistente;
 
       const dataCivil = dataCivilInfracao(dados.data_infracao ?? multaExistente.data_infracao);
@@ -459,17 +497,42 @@ export const multaService = {
     });
   },
 
-  async listar(perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<Multa[]> {
-    exigirPerfilDeConsulta(perfil);
-    filtros = filtrosMultasSchema.parse(filtros);
-    return multaModel.listar(undefined, perfil === PERFIS.GESTOR_FROTA, filtros);
+
+  async buscarPorId(id: number, autorId: number, perfil: Perfil): Promise<Multa> {
+    return db.transaction(async (trx) => {
+      const competencia = await validarAutor(trx, autorId, perfil);
+      const multa = await multaModel.buscarParaAtualizar(id, trx);
+      if (!multa) throw new AppError('Multa não encontrada', 404);
+      const veiculo = await validarVeiculoNoEscopo(trx, multa.veiculo_id, competencia);
+      if (competencia === PERFIS.GESTOR_FROTA && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
+        throw new AppError('Multa não encontrada', 404);
+      }
+      if (competencia === PERFIS.GESTOR_FROTA && multa.motorista_id != null) {
+        const motorista = await trx('motoristas').where({ id: multa.motorista_id }).forShare().first<{ tipo_motorista: string }>('tipo_motorista');
+        if (motorista?.tipo_motorista !== 'FROTA') {
+          multa.motorista_id = null;
+          multa.somente_leitura = true;
+        }
+      }
+      return multa;
+    });
   },
 
-  /** Contagens consistentes com a listagem, inclusive além do limite de 200 registros. */
-  async resumo(perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<ResumoMultas> {
-    exigirPerfilDeConsulta(perfil);
+
+  async listar(autorId: number, perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<Multa[]> {
     filtros = filtrosMultasSchema.parse(filtros);
-    return multaModel.resumo(perfil === PERFIS.GESTOR_FROTA, filtros);
+    return transacaoSnapshot(async (trx) => {
+      const competencia = await validarAutor(trx, autorId, perfil);
+      return multaModel.listar(undefined, competencia === PERFIS.GESTOR_FROTA, filtros, undefined, trx);
+    });
+  },
+
+  async resumo(autorId: number, perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<ResumoMultas> {
+    filtros = filtrosMultasSchema.parse(filtros);
+    return transacaoSnapshot(async (trx) => {
+      const competencia = await validarAutor(trx, autorId, perfil);
+      return multaModel.resumo(competencia === PERFIS.GESTOR_FROTA, filtros, undefined, trx);
+    });
   },
 
   /** Inventário das fontes oficiais, com escopo, acesso e encaminhamento ao órgão autuador. */
@@ -540,6 +603,7 @@ export const multaService = {
       const verificacao = await multaModel.buscarVerificacao(id, trx);
       if (!verificacao) throw new AppError('Multa não encontrada', 404);
       return { conferencia, verificacao };
+
     });
   },
 };

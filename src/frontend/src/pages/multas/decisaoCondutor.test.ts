@@ -9,7 +9,9 @@ const candidato = (extra: Partial<CandidatoMotorista> = {}): CandidatoMotorista 
   no_limite_da_janela: false,
   origem: 'VIAGEM_ADMINISTRATIVA',
   janela: { inicio: '2026-11-15T10:00:00.000Z', fim: '2026-11-15T12:00:00.000Z' },
-  evidencias: [{ origem: 'VIAGEM_ADMINISTRATIVA', registro_id: 50 }],
+  evidencias: [{ origem: 'VIAGEM_ADMINISTRATIVA', registro_id: 50, confianca: 'JANELA_COMPLETA',
+    no_limite_da_janela: false, janela: { inicio: '2026-11-15T10:00:00.000Z', fim: '2026-11-15T12:00:00.000Z' },
+    justificativa: 'Viagem administrativa #50' }],
   justificativa: 'Viagem administrativa #50',
   ...extra,
 });
@@ -52,7 +54,10 @@ describe('resolverDecisao (BL25/RN17)', () => {
 
   it('exige motivo quando a janela é incompleta', () => {
     const e = escolha({ modo: 'candidato', candidatoMotoristaId: 10, confirmado: true });
-    const incompleto = sugestao([candidato({ confianca: 'JANELA_INCOMPLETA' })]);
+    const incompleto = sugestao([candidato({ confianca: 'JANELA_INCOMPLETA', evidencias: [{
+      origem: 'VIAGEM_ADMINISTRATIVA', registro_id: 50, confianca: 'JANELA_INCOMPLETA', no_limite_da_janela: false,
+      janela: { inicio: '2026-11-15T10:00:00.000Z', fim: null }, justificativa: 'Sem encerramento registrado',
+    }] })]);
 
     expect(resolverDecisao(e, incompleto, null).erro).toContain('motivo');
     expect(resolverDecisao({ ...e, motivo: '  Confirmado por telefone ' }, incompleto, null)).toMatchObject({

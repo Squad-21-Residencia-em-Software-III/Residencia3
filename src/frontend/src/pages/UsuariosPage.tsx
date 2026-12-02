@@ -21,6 +21,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { ModalUsuario } from './usuarios/ModalUsuario';
 import { ModalRedefinirSenha } from './usuarios/ModalRedefinirSenha';
 import { GestoresUnidadesSecao } from './usuarios/GestoresUnidadesSecao';
+import { LocalizacaoUnidadesSecao } from './usuarios/LocalizacaoUnidadesSecao';
 
 type FiltroCategoria =
   | 'TODOS'
@@ -435,6 +436,9 @@ export default function UsuariosPage() {
 
       {/* Associação de gestores às unidades (BL15) — dados vêm da API */}
       <GestoresUnidadesSecao onFeedback={exibirFeedback} />
+
+      {/* Endereço e coordenadas das unidades (SCRUM-279) — só Administrador */}
+      <LocalizacaoUnidadesSecao onFeedback={exibirFeedback} />
 
       {/* Modal de Cadastro / Edição */}
       {modalUsuarioAberto && (

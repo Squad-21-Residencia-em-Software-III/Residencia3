@@ -22,14 +22,17 @@ function idDaMulta(req: Request): number {
 
 export const multaController = {
   async listar(req: Request, res: Response): Promise<void> {
+
     const filtros = filtrosMultasSchema.parse(req.query);
-    res.json(await multaService.listar(usuarioAutenticado(req).perfil, filtros));
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.listar(autor.id, autor.perfil, filtros));
   },
 
   /** Contagens do escopo e dos filtros, para a tela não depender do limite da listagem. */
   async resumo(req: Request, res: Response): Promise<void> {
     const filtros = filtrosMultasSchema.parse(req.query);
-    res.json(await multaService.resumo(usuarioAutenticado(req).perfil, filtros));
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.resumo(autor.id, autor.perfil, filtros));
   },
 
   fontesConferencia(req: Request, res: Response): void {
@@ -47,6 +50,16 @@ export const multaController = {
     const dados = registrarConferenciaSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
     res.status(201).json(await multaService.registrarConferencia(id, dados, autor.id, autor.perfil));
+  },
+
+  async buscarPorId(req: Request, res: Response): Promise<void> {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
+      throw new AppError('ID da multa inválido', 400);
+    }
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.buscarPorId(id, autor.id, autor.perfil));
+
   },
 
   async criar(req: Request, res: Response): Promise<void> {

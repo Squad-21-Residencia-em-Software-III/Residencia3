@@ -35,6 +35,7 @@ export interface NovaMulta {
   veiculo_id: number;
   motorista_id?: number | null;
   data_infracao: string;
+  precisao_data_infracao?: 'DATA' | 'INSTANTE' | 'LEGADO_DESCONHECIDO';
   valor: number;
   descricao?: string | null;
   pontos: number;
@@ -158,6 +159,7 @@ export interface NovoHistoricoVinculo {
   motivo: string | null;
   veiculo_id: number;
   instante_infracao: Date;
+  precisao_data_infracao: 'DATA' | 'INSTANTE' | 'LEGADO_DESCONHECIDO';
   evidencia_inicio: Date | string | null;
   evidencia_fim: Date | string | null;
   versao_anterior: number;
@@ -173,7 +175,8 @@ export interface HistoricoVinculo {
   evidencia_id: number | null;
   motivo: string | null;
   veiculo_id: number;
-  instante_infracao: Date;
+  instante_infracao: Date | string;
+  precisao_data_infracao: 'DATA' | 'INSTANTE' | 'LEGADO_DESCONHECIDO';
   evidencia_inicio: Date | string | null;
   evidencia_fim: Date | string | null;
   versao_anterior: number;
@@ -189,7 +192,11 @@ export interface HistoricoVinculo {
 
 function dadosParaPersistir(dados: Partial<NovaMulta>, conexao: Knex) {
   const data = dados.data_infracao;
-  return data ? { ...dados, data_infracao: expressaoInstante(data, conexao) } : dados;
+  return data ? {
+    ...dados,
+    precisao_data_infracao: dados.precisao_data_infracao ?? (/^\d{4}-\d{2}-\d{2}$/.test(data) ? 'DATA' : 'INSTANTE'),
+    data_infracao: expressaoInstante(data, conexao),
+  } : dados;
 }
 
 function expressaoInstante(data: string, conexao: Knex) {
@@ -445,17 +452,20 @@ export const multaModel = {
     return rows > 0;
   },
 
+
   async listar(
     limite = LIMITE_MAXIMO_MULTAS,
     apenasAdministrativa = false,
     filtros: FiltrosListagemMultas = {},
-    hoje?: string
+    hoje?: string,
+    conexao: Knex = db
   ): Promise<Multa[]> {
-    const multas: LinhaAcompanhamento[] = await db
-      .from(consultaAcompanhamento(db, apenasAdministrativa, hoje).as('m'))
+    const multas: LinhaAcompanhamento[] = await conexao
+      .from(consultaAcompanhamento(conexao, apenasAdministrativa, hoje).as('m'))
       .select('m.*')
       .modify((q) => aplicarFiltros(q, filtros))
       .modify((q) => aplicarOrdenacao(q, filtros.ordenar))
+
       .limit(normalizarLimite(limite));
 
     return multas.map((multa) =>
@@ -464,8 +474,8 @@ export const multaModel = {
   },
 
   /** Contagens no escopo do perfil; `total_filtrado` usa os mesmos filtros da listagem. */
-  async resumo(apenasAdministrativa = false, filtros: FiltrosListagemMultas = {}, hoje?: string): Promise<ResumoMultas> {
-    return db.transaction(async (trx) => {
+  async resumo(apenasAdministrativa = false, filtros: FiltrosListagemMultas = {}, hoje?: string, conexao: Knex = db): Promise<ResumoMultas> {
+    return conexao.transaction(async (trx) => {
       const base = () => trx.from(consultaAcompanhamento(trx, apenasAdministrativa, hoje).as('m'));
       const [totais] = await base().select(
         trx.raw('count(*)::int AS total'),
@@ -585,28 +595,32 @@ export const multaModel = {
       .leftJoin('motoristas as mn', 'mn.id', 'h.motorista_novo_id')
       .leftJoin('usuarios as un', 'un.id', 'mn.usuario_id')
       .where('h.multa_id', multaId)
-      .modify((q) => {
-        if (!apenasAdministrativa) return;
-        q.where((qb) => qb.whereNull('h.motorista_anterior_id').orWhere('ma.tipo_motorista', 'FROTA'));
-        q.where((qb) => qb.whereNull('h.motorista_novo_id').orWhere('mn.tipo_motorista', 'FROTA'));
-      })
       .select(
         'h.id',
         'h.tipo_decisao',
         'h.origem_evidencia',
         'h.evidencia_id',
         'h.veiculo_id',
-        'h.instante_infracao',
-        'h.evidencia_inicio',
-        'h.evidencia_fim',
+        conexao.raw(`${sqlInstanteIso('h.instante_infracao')} AS instante_infracao`),
+        'h.precisao_data_infracao',
+        conexao.raw(`CASE WHEN h.evidencia_inicio IS NULL THEN NULL ELSE ${sqlInstanteIso('h.evidencia_inicio')} END AS evidencia_inicio`),
+        conexao.raw(`CASE WHEN h.evidencia_fim IS NULL THEN NULL ELSE ${sqlInstanteIso('h.evidencia_fim')} END AS evidencia_fim`),
         'h.motivo',
         'h.versao_anterior',
         'h.versao_nova',
         'h.decidido_em',
-        'h.motorista_anterior_id',
-        'ua.nome as motorista_anterior_nome',
-        'h.motorista_novo_id',
-        'un.nome as motorista_novo_nome',
+        apenasAdministrativa
+          ? conexao.raw("CASE WHEN ma.tipo_motorista = 'FROTA' THEN h.motorista_anterior_id ELSE NULL END AS motorista_anterior_id")
+          : 'h.motorista_anterior_id',
+        apenasAdministrativa
+          ? conexao.raw("CASE WHEN ma.tipo_motorista = 'FROTA' THEN ua.nome ELSE NULL END AS motorista_anterior_nome")
+          : 'ua.nome as motorista_anterior_nome',
+        apenasAdministrativa
+          ? conexao.raw("CASE WHEN mn.tipo_motorista = 'FROTA' THEN h.motorista_novo_id ELSE NULL END AS motorista_novo_id")
+          : 'h.motorista_novo_id',
+        apenasAdministrativa
+          ? conexao.raw("CASE WHEN mn.tipo_motorista = 'FROTA' THEN un.nome ELSE NULL END AS motorista_novo_nome")
+          : 'un.nome as motorista_novo_nome',
         'h.autor_id',
         'autor.nome as autor_nome'
       )

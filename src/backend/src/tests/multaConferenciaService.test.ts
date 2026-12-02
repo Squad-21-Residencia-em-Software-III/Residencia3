@@ -193,14 +193,14 @@ describe('multaService - acompanhamento e conferência por órgão', () => {
 
   it('lista e resume no escopo do perfil com os filtros validados', async () => {
     vi.mocked(multaModel.listar).mockResolvedValue([]);
-    await multaService.listar(PERFIS.GESTOR_FROTA, { situacao_vencimento: 'VENCIDA', de: '2026-11-01' });
-    expect(multaModel.listar).toHaveBeenCalledWith(undefined, true, { situacao_vencimento: 'VENCIDA', de: '2026-11-01' });
+    await multaService.listar(99, PERFIS.GESTOR_FROTA, { situacao_vencimento: 'VENCIDA', de: '2026-11-01' });
+    expect(multaModel.listar).toHaveBeenCalledWith(undefined, true, { situacao_vencimento: 'VENCIDA', de: '2026-11-01' }, undefined, expect.any(Function));
 
-    await multaService.resumo(PERFIS.ADMINISTRADOR, {});
-    expect(multaModel.resumo).toHaveBeenCalledWith(false, {});
+    await multaService.resumo(98, PERFIS.ADMINISTRADOR, {});
+    expect(multaModel.resumo).toHaveBeenCalledWith(false, {}, undefined, expect.any(Function));
 
-    expect((await erroDe(multaService.listar(PERFIS.GESTOR_SVO))).statusCode).toBe(403);
-    expect((await erroDe(multaService.resumo(PERFIS.SOLICITANTE))).statusCode).toBe(403);
+    expect((await erroDe(multaService.listar(99, PERFIS.GESTOR_SVO))).statusCode).toBe(403);
+    expect((await erroDe(multaService.resumo(99, PERFIS.SOLICITANTE))).statusCode).toBe(403);
   });
 
   it('expõe o catálogo de fontes com a integração nacional desabilitada', () => {

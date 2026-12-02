@@ -95,6 +95,8 @@ export const PERMISSOES = {
   'motoristas.gerenciar': GESTORES,
   'equipeSvo.gerenciar': [ADMINISTRADOR, GESTOR_SVO],
   'usuarios.gerenciar': [ADMINISTRADOR],
+  /** Corrigir endereço e coordenadas institucionais das unidades (SCRUM-279; o backend também exige Administrador). */
+  'unidades.editarLocalizacao': [ADMINISTRADOR],
 
   // Auditoria
   'auditoria.acessar': [ADMINISTRADOR],

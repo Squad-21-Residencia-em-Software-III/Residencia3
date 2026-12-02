@@ -192,11 +192,11 @@ describe('serviços com relógio fixo', () => {
     vi.mocked(motoristaModel.listar).mockResolvedValueOnce([
       {
         id: 1, usuario_id: 5, nome: 'Sintético', cnh_final: '7890', categoria_cnh: 'B',
-        validade_cnh: '2026-11-28', tipo_motorista: 'FROTA', status: 'DISPONIVEL', numero_estrutural: true,
+        validade_cnh: '2026-11-28', tipo_motorista: 'FROTA', status: 'DISPONIVEL', numero_estrutural: true, revisao_cnh: 1,
       },
     ]);
 
-    const [item] = await motoristaService.listar({});
+    const [item] = await motoristaService.listar({}, { id: 2, perfil: 'GESTOR_FROTA' });
 
     expect(item.situacao_cnh).toMatchObject({ situacao: 'VENCIDA', referencia: '2026-11-29', dias_para_vencimento: -1 });
     expect(item).not.toHaveProperty('numero_estrutural');

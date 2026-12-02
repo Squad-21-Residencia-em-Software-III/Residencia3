@@ -166,7 +166,15 @@ describe.skipIf(!executar)('Multas por HTTP com PostgreSQL e role restrita', () 
       ...dados(), veiculo_id: veiculoSvo, motorista_id: motoristaSvo, vinculo: vinculoManual,
     }).expect(201);
     await api('put', gestor, svo.body.id).send({ veiculo_id: veiculo }).expect(403);
-    const [legado] = await db('multas').insert({ ...dados(), motorista_id: motoristaSvo }).returning('id');
+    // O vínculo era válido quando registrado; uma alteração posterior reproduz a incompatibilidade histórica.
+    const [condutorHistorico] = await db('motoristas').insert({
+      numero_cnh: String(randomInt(10 ** 10, 10 ** 11)), categoria_cnh: 'B',
+      validade_cnh: '2030-12-31', tipo_motorista: 'FROTA',
+    }).returning('id');
+    const legado = await multaService.criar({
+      ...dados(), motorista_id: condutorHistorico.id, vinculo: vinculoManual,
+    }, atores.get(admin)!.id, admin);
+    await db('motoristas').where({ id: condutorHistorico.id }).update({ tipo_motorista: 'SVO' });
     const lista = await api('get', gestor).expect(200);
     expect(lista.body.find((item: { id: number }) => item.id === legado.id))
       .toMatchObject({ somente_leitura: true, motorista_id: null });

@@ -60,7 +60,7 @@ describe('Acompanhamento e conferência de multas (/api/multas)', () => {
         .set('Authorization', token);
 
       expect(resposta.status).toBe(200);
-      expect(multaService.listar).toHaveBeenCalledWith(PERFIS.GESTOR_FROTA, {
+      expect(multaService.listar).toHaveBeenCalledWith(1, PERFIS.GESTOR_FROTA, {
         situacao_vencimento: 'VENCE_HOJE',
         de: '2026-11-01',
         ate: '2026-11-30',
@@ -91,7 +91,7 @@ describe('Acompanhamento e conferência de multas (/api/multas)', () => {
         .query({ situacao_verificacao: 'INCONCLUSIVA' })
         .set('Authorization', token);
       expect(resposta.status).toBe(200);
-      expect(multaService.resumo).toHaveBeenCalledWith(PERFIS.GESTOR_FROTA, { situacao_verificacao: 'INCONCLUSIVA' });
+      expect(multaService.resumo).toHaveBeenCalledWith(1, PERFIS.GESTOR_FROTA, { situacao_verificacao: 'INCONCLUSIVA' });
 
       autenticarComo(PERFIS.GESTOR_SVO);
       expect((await request(app).get('/api/multas/resumo').set('Authorization', token)).status).toBe(403);

@@ -81,6 +81,7 @@ const multaLida = (extra: Record<string, unknown> = {}) => ({
   motorista_id: null as number | null,
   versao_vinculo: 1,
   data_infracao: INFRACAO,
+  precisao_data_infracao: 'INSTANTE' as const,
   ...extra,
 });
 
@@ -114,6 +115,18 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
   });
 
   describe('sugerirMotoristas', () => {
+    it('não transforma uma data sem horário em candidato à meia-noite', async () => {
+      const resposta = await multaService.sugerirMotoristas(
+        { veiculo_id: 1, data_infracao: '2026-11-15' }, 99, PERFIS.GESTOR_FROTA
+      );
+
+      expect(resposta.instante_consultado).toBeNull();
+      expect(resposta.candidatos).toEqual([]);
+      expect(resposta.avisos[0]?.codigo).toBe('HORARIO_INSUFICIENTE');
+      expect(viagemModel.normalizarInstante).not.toHaveBeenCalled();
+      expect(viagemModel.buscarJanelasRealizadas).not.toHaveBeenCalled();
+    });
+
     const consulta = { veiculo_id: 1, data_infracao: '2026-11-15T08:00' };
 
     it('devolve candidato único como sugestão e não grava nada', async () => {
@@ -187,6 +200,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
           motorista_anterior_id: null,
           motorista_novo_id: 10,
           tipo_decisao: 'VINCULO',
+          precisao_data_infracao: 'INSTANTE',
           veiculo_id: 1, instante_infracao: INFRACAO, evidencia_inicio: janelaDe().inicio, evidencia_fim: janelaDe().fim,
           origem_evidencia: 'VIAGEM_ADMINISTRATIVA',
           evidencia_id: 50,
@@ -361,7 +375,7 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     };
 
     beforeEach(() => {
-      vi.mocked(multaModel.cadastrar).mockResolvedValue({ id: 7, ...base, data_infracao: INFRACAO, versao_vinculo: 1 } as any);
+      vi.mocked(multaModel.cadastrar).mockResolvedValue({ id: 7, ...base, data_infracao: INFRACAO, precisao_data_infracao: 'INSTANTE', versao_vinculo: 1 } as any);
     });
 
     it('sem motorista, registra a multa sem decisão de vínculo', async () => {

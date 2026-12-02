@@ -44,6 +44,8 @@ export const multasApi = {
       },
     }),
 
+  buscarPorId: (id: number) => request<Multa>('GET', `/multas/${id}`),
+
   criar: (dados: NovaMultaInput) => {
     const payload = {
       veiculo_id: Number(dados.veiculo_id),

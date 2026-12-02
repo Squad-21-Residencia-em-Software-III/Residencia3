@@ -21,6 +21,7 @@ multaRoutes.get(
   restringirFrotaAdministrativa('veiculo-query'),
   multaController.candidatosMotorista
 );
+multaRoutes.get('/:id', restringirFrotaAdministrativa('multa'), multaController.buscarPorId);
 multaRoutes.get(
   '/:id/historico-vinculo',
   restringirFrotaAdministrativa('multa'),

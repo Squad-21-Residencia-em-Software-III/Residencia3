@@ -6,6 +6,9 @@ import type { Unidade } from '../../types/unidade';
 import { useAuth } from '../../contexts/AuthContext';
 import { mensagemDeErro } from '../../services/api/http';
 import { unidadesApi } from '../../services/api/unidadesApi';
+import { EditorRoteiro, editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
+import { camposRoteiroNovaSolicitacao } from '../../services/api/roteiroAdministrativoApi';
+import { roteiroVazio, validarRoteiro, type ProblemaRoteiro, type RoteiroEditavel } from '../../utils/roteiroAdministrativo';
 
 interface ModalNovaSolicitacaoProps {
   onClose: () => void;
@@ -28,6 +31,10 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
   const [dataChegada, setDataChegada] = useState(padraoChegada);
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
+  // SCRUM-282: com a chave `multiplasParadas`, origem e destino viram o editor de roteiro (até 8 paradas).
+  const [comParadas] = useState(editorParadasDisponivel);
+  const [roteiro, setRoteiro] = useState<RoteiroEditavel>(roteiroVazio);
+  const [problemasRoteiro, setProblemasRoteiro] = useState<ProblemaRoteiro[]>([]);
   const envioAtivo = useRef(false);
   const fechar = () => { if (!envioAtivo.current) onClose(); };
 
@@ -51,13 +58,21 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
     if (envioAtivo.current) return;
     setErro(null);
 
-    const orig = origem.trim();
-    const dest = destino.trim();
+    const orig = comParadas ? roteiro.origem.endereco.trim() : origem.trim();
+    const dest = comParadas ? roteiro.destino.endereco.trim() : destino.trim();
     const fin = finalidade.trim();
 
     if (!unidadeId) {
       setErro('Selecione a unidade da solicitação.');
       return;
+    }
+    if (comParadas) {
+      const problemas = validarRoteiro(roteiro);
+      setProblemasRoteiro(problemas);
+      if (problemas.length) {
+        setErro('Confira o roteiro: há locais sem endereço ou acima do limite.');
+        return;
+      }
     }
     if (!orig) {
       setErro('Informe o local de origem.');
@@ -88,6 +103,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
       ...(materialSensivel ? { material_sensivel: true } : {}),
       data_saida_desejada: new Date(dataSaida).toISOString(),
       data_chegada_desejada: dataChegada ? new Date(dataChegada).toISOString() : undefined,
+      ...(comParadas ? camposRoteiroNovaSolicitacao(roteiro) : {}),
     };
 
     envioAtivo.current = true;
@@ -103,7 +119,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
   };
 
   return (
-    <Modal onClose={fechar} bloquearFechamento={salvando} title="Nova Solicitação de Viagem" maxWidth="560px">
+    <Modal onClose={fechar} bloquearFechamento={salvando} title="Nova Solicitação de Viagem" maxWidth={comParadas ? '720px' : '560px'}>
       <form onSubmit={handleSubmit} className="grid gap-4">
         {erro && <Alert tone="danger">{erro}</Alert>}
 
@@ -126,6 +142,17 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
         </div>
 
         {/* Trajeto */}
+        {comParadas ? (
+          <EditorRoteiro
+            roteiro={roteiro}
+            onChange={(novo) => {
+              setRoteiro(novo);
+              if (problemasRoteiro.length) setProblemasRoteiro(validarRoteiro(novo));
+            }}
+            problemas={problemasRoteiro}
+            desabilitado={salvando}
+          />
+        ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Input
             label="Local de Origem"
@@ -144,6 +171,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
             required
           />
         </div>
+        )}
 
         {/* Horários */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

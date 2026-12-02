@@ -27,6 +27,7 @@ export interface Multa {
   /** Origem do registro da placa histórica (CADASTRO, TROCA_VEICULO ou BACKFILL_LEGADO). */
   readonly placa_veiculo_origem?: OrigemPlacaMulta | null;
   data_infracao: string; // timestamp (ISO, ex: 2026-10-15T14:30)
+  precisao_data_infracao?: 'DATA' | 'INSTANTE' | 'LEGADO_DESCONHECIDO';
   data_vencimento?: string | null; // date (AAAA-MM-DD)
   status_pagamento: StatusPagamentoMulta; // padrão: PENDENTE
   valor: number; // decimal(10,2), > 0
@@ -92,6 +93,10 @@ export const LABELS_CONFIANCA_CANDIDATO: Record<ConfiancaCandidato, string> = {
 export interface EvidenciaCandidato {
   origem: OrigemJanela;
   registro_id: number;
+  confianca: ConfiancaCandidato;
+  no_limite_da_janela: boolean;
+  janela: { inicio: string; fim: string | null };
+  justificativa: string;
 }
 
 export interface CandidatoMotorista {
@@ -106,6 +111,7 @@ export interface CandidatoMotorista {
 }
 
 export type CodigoAvisoSugestao =
+  | 'HORARIO_INSUFICIENTE'
   | 'NENHUM_CANDIDATO'
   | 'CANDIDATO_UNICO'
   | 'MULTIPLOS_CANDIDATOS'
@@ -122,7 +128,7 @@ export interface AvisoSugestao {
 export interface SugestaoMotoristas {
   veiculo_id: number;
   modo: 'ADMINISTRATIVA' | 'SVO';
-  instante_consultado: string;
+  instante_consultado: string | null;
   fuso: string;
   candidatos: CandidatoMotorista[];
   avisos: AvisoSugestao[];

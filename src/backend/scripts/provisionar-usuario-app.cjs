@@ -100,6 +100,12 @@ function validarEstadoMinimoPrivilegio(estado, opcoes = {}) {
     );
   }
 
+  if (estado.podeAlterarConferenciasCnh) {
+    violacoes.push(
+      'role nao pode ter privilegio UPDATE ou DELETE sobre conferencias_cnh (historico de conferencias da CNH e so de acrescimo)'
+    );
+  }
+
   if (
     Array.isArray(estado.privilegiosExcessivosTabelas) &&
     estado.privilegiosExcessivosTabelas.length > 0
@@ -227,8 +233,16 @@ async function inspecionarEstadoRole(conexao, appUser) {
          WHEN to_regclass('public.solicitacoes_svo_recuperacoes_tentativa') IS NOT NULL THEN
            has_table_privilege(?, 'public.solicitacoes_svo_recuperacoes_tentativa', 'DELETE')
          ELSE false
-       END AS pode_deletar_dados_externos_svo`,
+       END AS pode_deletar_dados_externos_svo,
+       CASE
+         WHEN to_regclass('public.conferencias_cnh') IS NOT NULL THEN
+           has_table_privilege(?, 'public.conferencias_cnh', 'UPDATE')
+           OR has_table_privilege(?, 'public.conferencias_cnh', 'DELETE')
+         ELSE false
+       END AS pode_alterar_conferencias_cnh`,
     [
+      appUser,
+      appUser,
       appUser,
       appUser,
       appUser,
@@ -269,6 +283,7 @@ async function inspecionarEstadoRole(conexao, appUser) {
     podeDeletarNotificacaoOutbox: Boolean(privRows[0]?.pode_deletar_notificacao_outbox),
     podeDeletarPreferenciasNotificacao: Boolean(privRows[0]?.pode_deletar_preferencias_notificacao),
     podeDeletarDadosExternosSvo: Boolean(privRows[0]?.pode_deletar_dados_externos_svo),
+    podeAlterarConferenciasCnh: Boolean(privRows[0]?.pode_alterar_conferencias_cnh),
     privilegiosExcessivosTabelas: excessivosRows.map(
       (r) => `${r.table_name}:${r.privilege_type}`
     ),
@@ -406,7 +421,10 @@ async function provisionarUsuarioAplicacao() {
             EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.multas_vinculos_historico FROM %I', '${appUser}');
           END IF;
           IF to_regclass('public.multas_conferencias') IS NOT NULL THEN
-            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.multas_conferencias FROM %I', '${appUser}');
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.multas_conferencias FROM PUBLIC, %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.conferencias_cnh') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.conferencias_cnh FROM PUBLIC, %I', '${appUser}');
           END IF;
           IF to_regclass('public.reprogramacoes_viagem_frota') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.reprogramacoes_viagem_frota FROM %I', '${appUser}');
@@ -425,6 +443,11 @@ async function provisionarUsuarioAplicacao() {
           END IF;
           IF to_regclass('public.viagens_frota_roteiro_usos') IS NOT NULL THEN
             EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.viagens_frota_roteiro_usos FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.pedidos_confirmacao_parada_adm') IS NOT NULL THEN
+            EXECUTE format('REVOKE ALL ON TABLE public.pedidos_confirmacao_parada_adm FROM PUBLIC, %I', '${appUser}');
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
+            EXECUTE format('GRANT UPDATE (apresentado_em, apresentado_por, sessao_apresentacao, sessao_apresentacao_versao, sessao_apresentacao_expira_em, respondido_em, origem_decisao, chave_idempotencia, hash_decisao, invalidado_em, motivo_invalidacao) ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
           END IF;
           IF to_regclass('public.checkpoints_gps') IS NOT NULL THEN
             EXECUTE format('REVOKE DELETE ON TABLE public.checkpoints_gps FROM %I', '${appUser}');
