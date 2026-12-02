@@ -25,7 +25,9 @@ export const OBSERVACAO_MAXIMA = 500;
 
 /** Mesma regra da API: referência e observação não carregam CPF, CNH ou Renavam. */
 export function contemDocumentoPessoal(texto: string): boolean {
-  return /\d{3}\.\d{3}\.\d{3}-\d{2}/.test(texto) || /(?<!\d)\d{11}(?!\d)/.test(texto);
+  return /(?<!\d)\d{3}[. -]\d{3}[. -]\d{3}[- .]\d{2}(?!\d)/.test(texto) ||
+    /\b(?:CPF|CNH|RENAVAM)\s*[:#-]?\s*(?:\d[. -]?){10}\d(?!\d)/i.test(texto) ||
+    /(?<!\d)\d{11}(?!\d)/.test(texto);
 }
 
 /**

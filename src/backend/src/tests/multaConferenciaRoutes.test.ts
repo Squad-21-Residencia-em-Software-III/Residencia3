@@ -98,6 +98,13 @@ describe('Acompanhamento e conferência de multas (/api/multas)', () => {
     });
   });
 
+  it('rejeita documentos com separadores sem confundi-los com protocolo longo', async () => {
+    const { contemDocumentoPessoal } = await import('../constants/conferenciaMulta');
+    expect(contemDocumentoPessoal('123 456 789 01')).toBe(true);
+    expect(contemDocumentoPessoal('CNH: 01 234 567 890')).toBe(true);
+    expect(contemDocumentoPessoal('Protocolo 2026/000123456789')).toBe(false);
+  });
+
   describe('GET /api/multas/conferencias/fontes', () => {
     it('lista o inventário de fontes para os perfis autorizados', async () => {
       vi.mocked(multaService.fontesConferencia).mockReturnValueOnce([]);

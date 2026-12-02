@@ -178,6 +178,8 @@ describe('validarConferencia', () => {
     const infracao = '2026-11-01T00:00';
     expect(validarConferencia({ ...base, referencia: '123.456.789-01' }, agora, infracao)).toMatch(/CPF, CNH ou Renavam/);
     expect(validarConferencia({ ...base, observacao: 'renavam 01234567890' }, agora, infracao)).toMatch(/CPF, CNH ou Renavam/);
+    expect(validarConferencia({ ...base, referencia: '123 456 789 01' }, agora, infracao)).toMatch(/CPF, CNH ou Renavam/);
+    expect(validarConferencia({ ...base, observacao: 'CNH: 01 234 567 890' }, agora, infracao)).toMatch(/CPF, CNH ou Renavam/);
     expect(validarConferencia({ ...base, referencia: 'Protocolo 2026/000123456789' }, agora, infracao)).toBeNull();
   });
 });

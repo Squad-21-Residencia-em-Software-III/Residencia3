@@ -154,7 +154,8 @@ export const CATALOGO_FONTES_CONFERENCIA: readonly FonteConferenciaInfo[] = [
 ];
 
 const PADROES_DOCUMENTO_PESSOAL = [
-  /\d{3}\.\d{3}\.\d{3}-\d{2}/, // CPF formatado
+  /(?<!\d)\d{3}[. -]\d{3}[. -]\d{3}[- .]\d{2}(?!\d)/, // CPF com separadores
+  /\b(?:CPF|CNH|RENAVAM)\s*[:#-]?\s*(?:\d[. -]?){10}\d(?!\d)/i,
   /(?<!\d)\d{11}(?!\d)/, // CPF, CNH ou Renavam sem formatação
 ];
 
