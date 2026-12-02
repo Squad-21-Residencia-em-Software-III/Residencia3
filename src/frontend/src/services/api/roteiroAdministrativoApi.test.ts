@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   camposRoteiroNovaSolicitacao,
   editavelDoRoteiro,
-  fimPrevistoDaSolicitacao,
+  diferencasRoteiro,
+  fimDoDiaEmBrasilia,
+  origemConsolidada,
+  periodoParaRevisao,
   normalizarRoteiroAdministrativo,
   normalizarVersoesRoteiro,
   paradasDecididasDe,
@@ -113,8 +116,37 @@ describe('roteiroAdministrativoApi (contrato da SCRUM-281)', () => {
     })
   })
 
-  it('fim previsto: usa o retorno informado ou uma hora após a saída', () => {
-    expect(fimPrevistoDaSolicitacao('2026-12-02T11:00:00.000Z', '2026-12-02T18:00:00.000Z')).toBe('2026-12-02T18:00:00.000Z')
-    expect(fimPrevistoDaSolicitacao('2026-12-02T11:00:00.000Z', null)).toBe('2026-12-02T12:00:00.000Z')
+  it('período da revisão: o vigente do servidor; sem fim, o fim do dia em Brasília (regra do servidor)', () => {
+    const base = normalizarRoteiroAdministrativo({ ...DTO, inicioPrevisto: '2026-12-02T11:00:00.000Z', fimPrevisto: '2026-12-02T18:00:00.000Z' })
+    expect(periodoParaRevisao(base)).toEqual({ inicioPrevisto: '2026-12-02T11:00:00.000Z', fimPrevisto: '2026-12-02T18:00:00.000Z' })
+    // Sem fim explícito: a meia-noite seguinte em Brasília (como o servidor), nunca saída + 1h
+    const semFim = normalizarRoteiroAdministrativo({ ...DTO, inicioPrevisto: '2026-12-02T11:00:00.000Z', fimPrevisto: null })
+    expect(periodoParaRevisao(semFim)).toEqual({ inicioPrevisto: '2026-12-02T11:00:00.000Z', fimPrevisto: '2026-12-03T03:00:00.000Z' })
+    // Saída às 22h de Brasília (01h UTC do dia seguinte) continua no mesmo dia de Brasília
+    expect(fimDoDiaEmBrasilia('2026-12-03T01:00:00.000Z')).toBe('2026-12-03T03:00:00.000Z')
+    expect(periodoParaRevisao(normalizarRoteiroAdministrativo({ ...DTO, inicioPrevisto: null }))).toBeNull()
+  })
+
+  it('origem consolidada com a viagem em andamento ou com parada decidida', () => {
+    const r = normalizarRoteiroAdministrativo(DTO)
+    expect(origemConsolidada({ ...r, viagemStatus: 'AGENDADA', paradas: r.paradas.map((p) => ({ ...p, estado: 'PENDENTE' as const })) })).toBe(false)
+    expect(origemConsolidada({ ...r, viagemStatus: 'EM_ANDAMENTO', paradas: [] })).toBe(true)
+    expect(origemConsolidada({ ...r, viagemStatus: null, paradas: [{ ...r.paradas[0]!, estado: 'NAO_REALIZADA' }] })).toBe(true)
+  })
+
+  it('diferenças entre versões: locais, inclusão e remoção de paradas, ordem e retorno', () => {
+    const local = (endereco: string) => ({ endereco, coordenadas: null })
+    const antes = { origem: local('Sede'), destino: local('HUSE'), paradas: [local('A'), local('B')], retornarOrigem: false }
+    expect(diferencasRoteiro(antes, antes)).toEqual([])
+    expect(diferencasRoteiro(antes, { ...antes, paradas: [local('B'), local('A'), local('C')], retornarOrigem: true })).toEqual([
+      'Parada 1: A → B',
+      'Parada 2: B → A',
+      'Parada 3 incluída: C',
+      'Passou a retornar à origem no fim',
+    ])
+    expect(diferencasRoteiro(antes, { ...antes, origem: local('Anexo'), paradas: [local('A')] })).toEqual([
+      'Origem: Sede → Anexo',
+      'Parada 2 removida: B',
+    ])
   })
 })

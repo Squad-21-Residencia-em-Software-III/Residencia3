@@ -428,6 +428,7 @@ function SolicitacoesAdministrativas() {
           onAprovar={handleAprovar}
           onRecusar={handleRecusar}
           onAgendar={podeAgendar ? handleAgendar : undefined}
+          onRoteiroRevisado={() => void recarregar()}
         />
       )}
 

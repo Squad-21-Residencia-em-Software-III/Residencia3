@@ -33,6 +33,12 @@ export interface RoteiroAdministrativo {
   versaoRoteiroInicio: number | null
   viagemId: number | null
   viagemStatus: string | null
+  /**
+   * Período vigente, como o servidor o considera: o da viagem agendada (depois de uma reprogramação A6,
+   * o novo) ou, sem viagem, o pedido na solicitação. A revisão do roteiro devolve exatamente estes valores.
+   */
+  inicioPrevisto: string | null
+  fimPrevisto: string | null
   retornarOrigem: boolean
   origem: LocalRoteiroAdm
   destino: LocalRoteiroAdm
@@ -58,7 +64,19 @@ export const MENSAGENS_CONFLITO_ROTEIRO: Record<string, string> = {
   ROTEIRO_ORIGEM_CONSOLIDADA: 'A origem não pode mudar depois que a viagem começou ou que alguma parada foi decidida.',
   ROTEIRO_INICIO_CONSOLIDADO: 'O início previsto não pode mudar depois que a viagem começou ou que alguma parada foi decidida.',
   ROTEIRO_PARADA_INDEVIDA: 'Uma das paradas não pertence mais a este roteiro. Recarregue a versão atual.',
+  ROTEIRO_PERIODO_REQUER_REPROGRAMACAO:
+    'O período da viagem mudou (reprogramação). Recarregue a versão atual. A revisão do roteiro não muda horários: para isso, use a reprogramação da viagem.',
 }
+
+/** Conflitos em que o roteiro (ou o período) do servidor mudou desde que a edição começou. */
+export const CONFLITOS_QUE_EXIGEM_RECARGA = new Set([
+  'ROTEIRO_DESATUALIZADO',
+  'ROTEIRO_PARADA_INDEVIDA',
+  'ROTEIRO_PARADA_DECIDIDA',
+  'ROTEIRO_ORIGEM_CONSOLIDADA',
+  'ROTEIRO_INICIO_CONSOLIDADO',
+  'ROTEIRO_PERIODO_REQUER_REPROGRAMACAO',
+])
 
 const ESTADOS: EstadoParadaAdm[] = ['PENDENTE', 'REALIZADA', 'NAO_REALIZADA']
 const METODOS: MetodoDistanciaAdm[] = ['OSRM', 'HAVERSINE_APROXIMADO', 'INDISPONIVEL']
@@ -135,6 +153,8 @@ export function normalizarRoteiroAdministrativo(dados: unknown): RoteiroAdminist
     versaoRoteiroInicio: inteiroOuNulo(d.versaoRoteiroInicio),
     viagemId: inteiroOuNulo(d.viagemId),
     viagemStatus: textoOuNulo(d.viagemStatus),
+    inicioPrevisto: isoOuNulo(d.inicioPrevisto),
+    fimPrevisto: isoOuNulo(d.fimPrevisto),
     retornarOrigem: d.retornarOrigem === true,
     origem: local(d.origem),
     destino: local(d.destino),
@@ -162,6 +182,10 @@ export function normalizarVersoesRoteiro(dados: unknown): VersaoRoteiroAdm[] {
     })
     .sort((a, b) => b.versao - a.versao)
 }
+
+/** A viagem começou ou alguma parada foi decidida: a origem e o início ficam registrados. */
+export const origemConsolidada = (roteiro: RoteiroAdministrativo): boolean =>
+  roteiro.viagemStatus === 'EM_ANDAMENTO' || roteiro.paradas.some((p) => p.estado !== 'PENDENTE')
 
 /** Ids das paradas já decididas: não mudam de lugar nem de local (Q17). */
 export const paradasDecididasDe = (roteiro: RoteiroAdministrativo): ReadonlySet<number> =>
@@ -221,8 +245,56 @@ export function camposRoteiroNovaSolicitacao(roteiro: RoteiroEditavel) {
   }
 }
 
-/** Fim previsto do roteiro: o retorno informado ou, sem ele, uma hora após a saída (mesma regra da criação no back). */
-export function fimPrevistoDaSolicitacao(saidaIso: string, chegadaIso?: string | null): string {
-  if (chegadaIso) return chegadaIso
-  return new Date(Date.parse(saidaIso) + 60 * 60 * 1000).toISOString()
+/**
+ * Fim do dia, em Brasília, do instante dado: a mesma regra do servidor (`periodoDaSolicitacao`) para
+ * período sem fim explícito.
+ */
+export function fimDoDiaEmBrasilia(iso: string): string {
+  const partes = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' })
+    .formatToParts(new Date(iso))
+  const valor = (tipo: string) => Number(partes.find((p) => p.type === tipo)?.value)
+  const meiaNoiteUtc = Date.UTC(valor('year'), valor('month') - 1, valor('day') + 1)
+  // Brasília está em UTC-3 desde 2019 (sem horário de verão)
+  return new Date(meiaNoiteUtc + 3 * 60 * 60 * 1000).toISOString()
+}
+
+/**
+ * Período que a revisão do roteiro devolve ao servidor: o vigente, sem mudança. Sem fim explícito, vale o
+ * fim do dia da saída, como no servidor. Sem início conhecido, a revisão não é possível (null).
+ */
+export function periodoParaRevisao(roteiro: RoteiroAdministrativo): { inicioPrevisto: string; fimPrevisto: string } | null {
+  if (!roteiro.inicioPrevisto) return null
+  return { inicioPrevisto: roteiro.inicioPrevisto, fimPrevisto: roteiro.fimPrevisto ?? fimDoDiaEmBrasilia(roteiro.inicioPrevisto) }
+}
+
+const descreverLocal = (l: LocalRoteiroAdm) => l.endereco.trim() || '(sem endereço)'
+const mesmoLocal = (a: LocalRoteiroAdm, b: LocalRoteiroAdm) =>
+  a.endereco.trim().toLowerCase() === b.endereco.trim().toLowerCase() &&
+  a.coordenadas?.latitude === b.coordenadas?.latitude && a.coordenadas?.longitude === b.coordenadas?.longitude
+
+/** Formato comum para comparar roteiros (do servidor ou do editor). */
+export interface RoteiroComparavel {
+  origem: LocalRoteiroAdm
+  destino: LocalRoteiroAdm
+  paradas: (LocalRoteiroAdm & { id?: number })[]
+  retornarOrigem: boolean
+}
+
+/** Diferenças de locais, ordem e retorno entre duas versões, em frases curtas. */
+export function diferencasRoteiro(antes: RoteiroComparavel, depois: RoteiroComparavel): string[] {
+  const linhas: string[] = []
+  if (!mesmoLocal(antes.origem, depois.origem)) linhas.push(`Origem: ${descreverLocal(antes.origem)} → ${descreverLocal(depois.origem)}`)
+  const max = Math.max(antes.paradas.length, depois.paradas.length)
+  for (let i = 0; i < max; i += 1) {
+    const a = antes.paradas[i]
+    const b = depois.paradas[i]
+    if (a && !b) linhas.push(`Parada ${i + 1} removida: ${descreverLocal(a)}`)
+    else if (!a && b) linhas.push(`Parada ${i + 1} incluída: ${descreverLocal(b)}`)
+    else if (a && b && !mesmoLocal(a, b)) linhas.push(`Parada ${i + 1}: ${descreverLocal(a)} → ${descreverLocal(b)}`)
+  }
+  if (!mesmoLocal(antes.destino, depois.destino)) linhas.push(`Destino: ${descreverLocal(antes.destino)} → ${descreverLocal(depois.destino)}`)
+  if (antes.retornarOrigem !== depois.retornarOrigem) {
+    linhas.push(depois.retornarOrigem ? 'Passou a retornar à origem no fim' : 'Deixou de retornar à origem no fim')
+  }
+  return linhas
 }

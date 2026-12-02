@@ -12,7 +12,8 @@
   - **Até 8 paradas** (Q13), em ordem manual com Subir e Descer (Q14).
   - **Retorno à origem** opcional (Q15).
   - **Paradas decididas** (realizadas ou não realizadas) preservam identidade, posição e local. Remover uma parada anterior também fica indisponível se mudar a posição histórica (Q17).
-  - **Horário:** não fica no editor; é o da viagem inteira, nos campos que o formulário já tem (Q18).
+  - **Origem travada** (`origemTravada`) com a viagem em andamento ou com alguma parada decidida.
+  - **Horário:** não fica no editor; é o da viagem inteira (Q18).
   - **Prévia da distância:** recalcula 600 ms depois da última mudança e cancela a consulta anterior.
     - Rota calculada: mostra a distância.
     - Serviço de rotas fora: mostra a estimativa pela soma das distâncias Haversine entre os pontos multiplicada por 1,3.
@@ -24,38 +25,54 @@
     - aviso em região viva a cada mudança;
     - o foco fica no botão da parada movida (ou no que ainda funciona, quando ela chega na ponta) e vai para a vizinha ao remover.
 
-## Integração com a API da SCRUM-281 (#240)
+## Integração com a API da SCRUM-281 (#240, já na develop)
 
 - `services/api/roteiroAdministrativoApi.ts`: cliente das rotas da 281, com leitura estrita da resposta.
-  - `GET /solicitacoes-viagem/:id/roteiro`: roteiro vigente, com o estado de cada parada.
+  - `GET /solicitacoes-viagem/:id/roteiro`: roteiro vigente, com o estado de cada parada e o **período vigente** (`inicioPrevisto`, `fimPrevisto`).
   - `GET /solicitacoes-viagem/:id/roteiro/versoes`: histórico (Administrador e Gestor de Frota).
   - `PUT /solicitacoes-viagem/:id/roteiro`: nova versão, com `versaoRoteiro` esperada, justificativa e roteiro.
   - Na criação, `camposRoteiroNovaSolicitacao` acrescenta as coordenadas de origem e destino e as paradas ao `POST /solicitacoes-viagem`.
-- **Nova solicitação** (`ModalNovaSolicitacao`): com a chave `multiplasParadas`, origem e destino viram o `EditorRoteiro`. Com a chave desligada, o formulário e o envio ficam iguais aos de antes.
-- **Análise da solicitação** (`SecaoRoteiroAdministrativo`, dentro do `ModalAnaliseSolicitacao`):
-  - mostra a versão vigente, o estado de cada parada, o retorno e o método da distância;
-  - quem analisa pode **revisar**: o editor abre com as paradas decididas travadas (Q17), e o motivo é obrigatório;
-  - a versão esperada vai no envio. Em conflito (`ROTEIRO_DESATUALIZADO`), a edição continua na tela e aparece "Recarregar versão atual". Nada é reenviado sozinho;
-  - os outros 409 da 281 (parada decidida, origem ou início consolidados) aparecem com a regra em português;
-  - "Ver histórico de versões" lista versão, data, número de paradas e justificativa;
-  - se o servidor responder `RECURSO_DESATIVADO`, a seção some.
-- O horário do roteiro é o da viagem inteira (Q18): `inicioPrevisto` é a saída desejada, e `fimPrevisto` é o retorno ou, sem ele, saída + 1 h (a mesma regra do back na criação).
+- **Período na revisão** (`periodoParaRevisao`): a revisão só muda locais (a 281 recusa mudança de horário com `ROTEIRO_PERIODO_REQUER_REPROGRAMACAO`). O front devolve o período que o servidor informou: o da viagem agendada (inclusive depois de uma reprogramação A6) ou, sem viagem, o da solicitação. Sem fim explícito, vale a meia-noite seguinte em Brasília, a mesma regra do servidor (`periodoDaSolicitacao`). O horário pedido na solicitação nunca é usado como se fosse o agendado, e a regra antiga de saída + 1 h saiu.
+
+### Onde o roteiro aparece
+
+| Tela | O que faz |
+|---|---|
+| **Nova solicitação** (`ModalNovaSolicitacao`) | Com a chave `multiplasParadas`, origem e destino viram o `EditorRoteiro`. Com a chave desligada, o formulário e o envio ficam iguais aos de antes. |
+| **Análise** (`ModalAnaliseSolicitacao`) | `SecaoRoteiroAdministrativo`: versão vigente, estado das paradas, histórico e revisão. Depois de revisar, o trajeto do topo do modal e a lista de solicitações são atualizados. |
+| **Agendamento** (`ModalNovaViagem`) | A mesma seção aparece para a solicitação escolhida. Uma revisão ali atualiza o trajeto na lista de solicitações do modal e consulta a disponibilidade de novo. O servidor grava a versão vigente no agendamento (`versao_roteiro_aprovada`). |
+| **Detalhes da viagem** (`DrawerDetalhesViagem`) | Para Administrador e Gestor de Frota, em viagem administrativa. Revisão permitida com a viagem agendada ou em andamento (origem travada); concluída ou cancelada, só leitura. A lista de viagens recarrega depois da revisão. Não aparece para motorista, na visão de quem só pediu, nem em viagem SVO. |
+
+Com a chave `mapasInternos`, a seção desenha a rota salva da versão vigente no `VisualizadorRotaMapa` (SCRUM-292), sem nova consulta ao provedor; método diferente de OSRM aparece como aproximado.
+
+### Revisão e concorrência
+
+- A edição fica presa à versão em que começou (`base`, imutável). O envio leva essa versão e o período dela.
+- Conflitos que dependem do estado do servidor (`ROTEIRO_DESATUALIZADO`, `ROTEIRO_PARADA_INDEVIDA`, `ROTEIRO_PARADA_DECIDIDA`, `ROTEIRO_ORIGEM_CONSOLIDADA`, `ROTEIRO_INICIO_CONSOLIDADO`, `ROTEIRO_PERIODO_REQUER_REPROGRAMACAO`):
+  1. nada é reenviado; o editor e o botão de salvar ficam bloqueados;
+  2. a versão atual é recarregada;
+  3. a tela mostra o que mudou da versão-base para a atual (locais, ordem, inclusão e remoção de paradas, retorno) e as alterações da pessoa que não foram salvas;
+  4. para salvar de novo, a pessoa recomeça a edição sobre a versão atual (o motivo digitado é mantido) ou descarta a edição.
+- Se a recarga falhar, o conteúdo antigo continua bloqueado, com "Tentar carregar de novo".
+- Cada consulta, revisão e histórico pertence à solicitação e à montagem da seção. Trocar de solicitação ou fechar descarta respostas atrasadas.
+- 401 e 403 na revisão encerram a edição e mostram o erro.
+- "Ver histórico de versões" lista versão, data, número de paradas e justificativa. Com `RECURSO_DESATIVADO`, a seção some.
 
 ## Validação com HTTP real
 
-Fluxo rodado contra o back do #240 (SHA `8d0ddc6`, 01/12), com PostgreSQL 18 descartável e as migrations da develop:
+Rodada em 02/12 contra a develop (`255f49c`, com #240 e #242), PostgreSQL 18 descartável. O seed da develop ainda falha no `TRUNCATE` (trigger da 280); os dois seeds rodaram sem essa linha, num banco vazio, com todos os triggers ativos.
 
-1. Criar com duas paradas: 201.
-2. Consultar: 2 paradas PENDENTE, coordenadas de origem preservadas, retorno ligado. O método fica `INDISPONIVEL`, porque uma parada não tem coordenada.
-3. Revisar (reordenar, incluir uma parada, tirar o retorno): versão nova, com a nova ordem.
-4. Histórico com a justificativa.
-5. Repetir a revisão com a versão antiga: 409 `ROTEIRO_DESATUALIZADO`.
-6. Nove paradas: 400.
+1. Solicitação sem fim explícito, com 2 paradas. O período devolvido pelo front (saída e meia-noite seguinte em Brasília) foi aceito.
+2. Dois gestores (Administrador e Gestor de Frota da unidade):
+   - B publicou uma mudança na parada 2;
+   - A, a partir da versão antiga, mudou a parada 1 e recebeu 409 `ROTEIRO_DESATUALIZADO`;
+   - a diferença mostrada a A foi "Parada 2: HEMOSE → HEMOSE - doação";
+   - A recomeçou sobre a versão atual, e a versão final ficou com as duas mudanças.
+3. Viagem agendada e reprogramada (A6): a revisão com o período antigo recebeu 409 `ROTEIRO_PERIODO_REQUER_REPROGRAMACAO`; depois de recarregar, o período era o da viagem e a revisão passou.
+4. Viagem em andamento: mudar a origem recebeu 409 `ROTEIRO_ORIGEM_CONSOLIDADA`; mudar uma parada pendente passou.
+5. Histórico com as 6 versões e as justificativas.
+6. Solicitante não revisa.
 
-Não executado: navegador real, WebGL e celular.
+Rodadas antes (01/12, `8d0ddc6`): nove paradas recusadas (400) e criação com duas paradas.
 
-## O que falta
-
-1. **Merge do #240 (SCRUM-281)**: este front depende das rotas dele. As datas previstas enviadas na revisão hoje são aceitas pelo #240 e não são gravadas (ponto aberto na revisão do PR).
-2. **Agendamento e reprogramação** (`ModalNovaViagem`, `DrawerDetalhesViagem`): o #240 aceita `roteiro_administrativo` na criação da viagem, mas o contrato de agendamento com roteiro ainda está em revisão. Fica para depois do merge.
-3. **Desenho da rota no mapa** na análise: usar o `VisualizadorRotaMapa` com a `geometriaRoteiro` salva.
+**Não executado:** navegador real, WebGL e celular.
