@@ -126,6 +126,16 @@ describe('Rotas de mapa no app real com autenticação e provedores simulados', 
     expect(http).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [-10.9, -37.0, null],
+    [-23.5, -46.6, true],
+    [0, 0, true],
+  ])('não inventa estado para coordenadas %s, %s', async (latitude, longitude, fora) => {
+    vi.mocked(unidadeModel.buscarLocalizacaoPorNome).mockResolvedValueOnce({ endereco: null, latitude, longitude });
+    const resposta = await request(app).get('/api/mapas/buscar?unidade=HEMOSE').set('Authorization', token).expect(200);
+    expect(resposta.body.resultados[0]).toMatchObject({ estado: null, foraDeSergipe: fora, coordenadas: { latitude, longitude } });
+  });
+
   it('não devolve resultado quando a unidade não tem endereço nem coordenadas', async () => {
     vi.mocked(unidadeModel.buscarLocalizacaoPorNome).mockResolvedValueOnce({
       endereco: null, latitude: null, longitude: null,

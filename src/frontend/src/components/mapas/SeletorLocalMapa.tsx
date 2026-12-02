@@ -78,6 +78,7 @@ export interface SeletorLocalMapaProps {
    * preencher o endereço com "latitude, longitude". Default `false` (comportamento dos demais formulários).
    */
   preservarTextoSemEndereco?: boolean;
+  preservarLocalizacaoInstitucional?: boolean;
   /** Avisa o pai quando há consulta em andamento ou coordenadas digitadas ainda não confirmadas. */
   onPendenciaChange?: (pendencia: PendenciaSeletorLocal) => void;
   alturaMapa?: string;
@@ -166,6 +167,7 @@ export function SeletorLocalMapa({
   exibirAtalhosUnidades,
   exibirBotaoGps = true,
   preservarTextoSemEndereco = false,
+  preservarLocalizacaoInstitucional = false,
   onPendenciaChange,
   alturaMapa = '260px',
   desabilitado = false,
@@ -315,7 +317,10 @@ export function SeletorLocalMapa({
 
   const confirmarSelecao = useCallback(
     (endereco: EnderecoMapa, origem: OrigemLocalSelecionado, textoAlternativo?: string) => {
-      const textoFormatado = formatarEnderecoMapa(endereco) || textoAlternativo ||
+      const nomeUnidade = endereco.fonte === 'unidade'
+        ? UNIDADES_INSTITUCIONAIS.find((unidade) => unidade.codigo === valorRef.current.trim().toUpperCase())?.nomeCompleto
+        : undefined;
+      const textoFormatado = formatarEnderecoMapa(endereco) || textoAlternativo || nomeUnidade ||
         (endereco.coordenadas && endereco.fonte !== 'unidade' ? [endereco.coordenadas.latitude, endereco.coordenadas.longitude].join(', ') : '');
       const coords = endereco.coordenadas
         ? {
@@ -421,7 +426,7 @@ export function SeletorLocalMapa({
     setCentroControlado(null);
     setForaDeSergipe(false);
     setConfirmouForaDeSergipe(false);
-    publicarMudanca(novoTexto, null);
+    publicarMudanca(novoTexto, preservarLocalizacaoInstitucional ? coordenadas ?? null : null);
 
     if (!mapasAtivos || desabilitado) return;
     const cep = extrairCepValido(novoTexto);
@@ -494,14 +499,14 @@ export function SeletorLocalMapa({
         if (sequencia !== intencaoRef.current) return;
 
         const primeiro = resposta.resultados[0];
-        if (primeiro) {
+        if (primeiro && !preservarLocalizacaoInstitucional) {
           confirmarSelecao({ ...primeiro, coordenadas: ponto }, origem);
           return;
         }
 
         const fora = coordenadaForaDeSergipe(ponto);
         // Edição institucional: nunca transformar coordenadas em "endereço" oficial
-        const textoMantido = preservarTextoRef.current
+        const textoMantido = preservarTextoRef.current || preservarLocalizacaoInstitucional
           ? valorRef.current
           : [ponto.latitude, ponto.longitude].join(', ');
         setForaDeSergipe(fora);
@@ -524,7 +529,7 @@ export function SeletorLocalMapa({
 
         const fora = coordenadaForaDeSergipe(ponto);
         // Edição institucional: nunca transformar coordenadas em "endereço" oficial
-        const textoMantido = preservarTextoRef.current
+        const textoMantido = preservarTextoRef.current || preservarLocalizacaoInstitucional
           ? valorRef.current
           : [ponto.latitude, ponto.longitude].join(', ');
         setForaDeSergipe(fora);
@@ -548,7 +553,7 @@ export function SeletorLocalMapa({
         }
       }
     },
-    [confirmarSelecao, desabilitado, iniciarIntencao, mapasAtivos, modoPublico, onSelecaoConfirmada, operacao, publicarMudanca],
+    [confirmarSelecao, desabilitado, iniciarIntencao, mapasAtivos, modoPublico, onSelecaoConfirmada, operacao, publicarMudanca, preservarLocalizacaoInstitucional],
   );
 
   const handleSelecionarUnidade = async (unidade: UnidadeInstitucional) => {
@@ -756,7 +761,9 @@ export function SeletorLocalMapa({
               className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-lg"
             >
               {sugestoes.map((item, indice) => {
-                const textoOpcao = formatarEnderecoMapa(item);
+                const textoOpcao = formatarEnderecoMapa(item) || (item.fonte === 'unidade'
+                  ? UNIDADES_INSTITUCIONAIS.find((unidade) => unidade.codigo === valor.trim().toUpperCase())?.nomeCompleto ?? ''
+                  : '');
                 const selecionado = indice === indiceAtivo;
                 const fora = determinarForaDeSergipe(item);
                 return (

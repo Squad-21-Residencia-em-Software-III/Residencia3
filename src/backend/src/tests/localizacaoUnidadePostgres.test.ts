@@ -110,8 +110,8 @@ describe.skipIf(!habilitada)('Localização de unidades por HTTP com PostgreSQL 
     }).returning('*');
     const quente = await atalho().expect(200).expect('Cache-Control', /no-store/);
     expect(quente.body.resultados).toEqual([{
-      fonte: 'unidade', logradouro: antes, coordenadas: { latitude: 0, longitude: 0 }, estado: 'SE',
-      bairro: null, numero: null, municipio: null, cep: null, foraDeSergipe: false,
+      fonte: 'unidade', logradouro: antes, coordenadas: { latitude: 0, longitude: 0 }, estado: null,
+      bairro: null, numero: null, municipio: null, cep: null, foraDeSergipe: true,
     }]);
 
     const segundo = await editar({ endereco: depois, latitude: 1, longitude: 2, versao_esperada: primeiro.body.versao }).expect(200);
@@ -141,7 +141,7 @@ describe.skipIf(!habilitada)('Localização de unidades por HTTP com PostgreSQL 
       .set('Authorization', admin.token).expect(404);
     const limpo = await editar({ latitude: null, longitude: null, versao_esperada: segundo.body.versao }).expect(200);
     expect(limpo.body).toMatchObject({ endereco: depois, latitude: null, longitude: null });
-    const institucional = { fonte: 'unidade', numero: null, bairro: null, municipio: null, estado: 'SE', cep: null, foraDeSergipe: false };
+    const institucional = { fonte: 'unidade', numero: null, bairro: null, municipio: null, estado: null, cep: null, foraDeSergipe: null };
     // Endereço oficial sem par: o atalho devolve o texto atual e coordenadas ausentes, não lista vazia.
     await atalho().expect(200, {
       resultados: [{ ...institucional, logradouro: depois, coordenadas: null }], degradado: false,
@@ -149,7 +149,7 @@ describe.skipIf(!habilitada)('Localização de unidades por HTTP com PostgreSQL 
     // Par oficial sem endereço (0/0 é válido): devolve o par e nenhum endereço inventado.
     const soPar = await editar({ endereco: null, latitude: 0, longitude: 0, versao_esperada: limpo.body.versao }).expect(200);
     await atalho().expect(200, {
-      resultados: [{ ...institucional, logradouro: null, coordenadas: { latitude: 0, longitude: 0 } }], degradado: false,
+      resultados: [{ ...institucional, logradouro: null, coordenadas: { latitude: 0, longitude: 0 }, foraDeSergipe: true }], degradado: false,
     });
     const semNada = await editar({ latitude: null, longitude: null, versao_esperada: soPar.body.versao }).expect(200);
     expect(semNada.body).toMatchObject({ endereco: null, latitude: null, longitude: null });

@@ -94,7 +94,7 @@ describe('Proxy cartográfico com upstream simulado', () => {
       .mockResolvedValueOnce({ ...semPonto, coordenadas: { latitude: 999, longitude: 0 } });
     const service = criarMapasService({ entradas: 10, orcamentoMs: 5000, http, consultarUnidade, registrar: vi.fn() });
     expect(await service.buscar(buscar('HEMOSE'), agora())).toEqual({ resultados: [semPonto], degradado: false });
-    expect(await service.buscar(buscar('HEMOSE'), agora())).toEqual({ resultados: [], degradado: false });
+    expect(await service.buscar(buscar('HEMOSE'), agora())).toEqual({ resultados: [semPonto], degradado: false });
     expect(http).not.toHaveBeenCalled();
   });
 

@@ -128,6 +128,17 @@ afterEach(() => {
 });
 
 describe('LocalizacaoUnidadesSecao com o SeletorLocalMapa real', () => {
+  it('editar somente o endereço preserva as coordenadas oficiais', async () => {
+    const user = userEvent.setup();
+    await abrirSecao(HEMOSE);
+    fireEvent.change(campoEndereco('HEMOSE'), { target: { value: 'Rua Sintética, Aracaju' } });
+    vi.mocked(unidadesApi.atualizarLocalizacao).mockResolvedValue({ ...HEMOSE, endereco: 'Rua Sintética, Aracaju', versao_localizacao: 4, versao: 4 });
+    await user.click(botaoSalvar());
+    await user.click(await screen.findByRole('button', { name: 'Sim, salvar' }));
+    await waitFor(() => expect(unidadesApi.atualizarLocalizacao).toHaveBeenCalledWith(2, {
+      endereco: 'Rua Sintética, Aracaju', versao_esperada: 3,
+    }));
+  });
   it('não permite salvar enquanto a consulta reversa está pendente e envia o ponto concluído', async () => {
     const user = userEvent.setup();
     const reverso = respostaReversoPendente();
@@ -150,7 +161,6 @@ describe('LocalizacaoUnidadesSecao com o SeletorLocalMapa real', () => {
 
     await waitFor(() => expect(unidadesApi.atualizarLocalizacao).toHaveBeenCalledTimes(1));
     expect(unidadesApi.atualizarLocalizacao).toHaveBeenCalledWith(2, {
-      endereco: expect.stringContaining('Augusto Franco'),
       latitude: -10.95,
       longitude: -37.05,
       versao_esperada: 3,
@@ -259,8 +269,6 @@ describe('LocalizacaoUnidadesSecao com o SeletorLocalMapa real', () => {
     await waitFor(() =>
       expect(unidadesApi.atualizarLocalizacao).toHaveBeenCalledWith(2, {
         endereco: null,
-        latitude: null,
-        longitude: null,
         versao_esperada: 3,
       }),
     );
@@ -297,17 +305,8 @@ describe('LocalizacaoUnidadesSecao com o SeletorLocalMapa real', () => {
   });
 
   it('endereço acima de 255 caracteres vindo do seletor bloqueia o salvamento', async () => {
-    const user = userEvent.setup();
-    const reverso = respostaReversoPendente();
     await abrirSecao(HEMOSE);
-
-    await user.click(screen.getByRole('button', { name: 'Clicar no mapa' }));
-    await act(async () => {
-      reverso.resolver({
-        resultados: [{ ...ENDERECO_ARACAJU, logradouro: 'A'.repeat(300) }],
-        degradado: false,
-      });
-    });
+    fireEvent.change(campoEndereco('HEMOSE'), { target: { value: 'A'.repeat(300) } });
 
     expect(await screen.findByText(/de 3 a 255 caracteres/)).toBeInTheDocument();
     expect(botaoSalvar()).toBeDisabled();

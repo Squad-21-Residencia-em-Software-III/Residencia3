@@ -499,6 +499,22 @@ describe('SeletorLocalMapa', () => {
       estado: 'SE', cep: null, coordenadas: null, foraDeSergipe: false, ...parcial,
     });
 
+    it.each(['clique', 'teclado'])('seleciona unidade sem endereço por %s com nome e coordenadas', async (modo) => {
+      vi.mocked(mapasApi.buscar).mockResolvedValue({
+        resultados: [unidade({ coordenadas: { latitude: 0, longitude: 0 } })], degradado: false,
+      });
+      const onSelecaoSpy = vi.fn();
+      const user = userEvent.setup();
+      render(<Harness onSelecaoSpy={onSelecaoSpy} />);
+      await user.type(screen.getByRole('combobox'), 'HEMOSE');
+      const opcao = await screen.findByRole('option', { name: /HEMOSE/ });
+      if (modo === 'clique') await user.click(opcao);
+      else await user.keyboard('{ArrowDown}{Enter}');
+      expect(onSelecaoSpy).toHaveBeenCalledWith(expect.objectContaining({
+        endereco: 'HEMOSE — Centro de Hemoterapia de Sergipe', coordenadas: { latitude: 0, longitude: 0 },
+      }));
+    });
+
     it('endereço oficial sem coordenadas preenche o texto cadastrado, sem pin e sem sufixo', async () => {
       vi.mocked(mapasApi.buscar).mockResolvedValueOnce({
         resultados: [unidade({ logradouro: 'Avenida Exemplo, 150' })], degradado: false,
@@ -530,6 +546,15 @@ describe('SeletorLocalMapa', () => {
         coordenadas: { latitude: 0, longitude: 0 }, origem: 'unidade',
       }));
       expect(screen.getByText(/O endereço oficial ainda não foi cadastrado/)).toBeInTheDocument();
+    });
+
+    it('avisa ao selecionar atalho institucional fora de Sergipe', async () => {
+      vi.mocked(mapasApi.buscar).mockResolvedValueOnce({
+        resultados: [unidade({ coordenadas: { latitude: 0, longitude: 0 }, estado: null, foraDeSergipe: true })], degradado: false,
+      });
+      render(<Harness />);
+      fireEvent.click(screen.getByRole('button', { name: 'HEMOSE' }));
+      expect(await screen.findByText('fora de Sergipe')).toBeInTheDocument();
     });
 
     it('consulta de novo a cada acionamento e usa o estado oficial atual', async () => {

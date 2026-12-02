@@ -175,9 +175,10 @@ interface CartaoProps {
   localizacao: LocalizacaoUnidade;
   onAtualizada: (nova: LocalizacaoUnidade) => void;
   onFeedback: Props['onFeedback'];
+  onAcessoNegado: () => void;
 }
 
-function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProps) {
+function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback, onAcessoNegado }: CartaoProps) {
   const [endereco, setEndereco] = useState(localizacao.endereco ?? '');
   const [coordenadas, setCoordenadas] = useState<CoordenadaMapa | null>(coordenadasDe(localizacao));
   // Muda a cada sincronização com o servidor ou descarte: reinicia o seletor e invalida respostas tardias
@@ -287,12 +288,16 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
       const atual = await unidadesApi.buscarLocalizacao(localizacao.id);
       if (sequencia !== sequenciaRecargaRef.current) return;
       // Resposta mais antiga que a versão já conhecida nunca sobrescreve a nova
-      if (atual.versao_localizacao < versaoConhecidaRef.current) return;
+      if (atual.versao_localizacao < versaoConhecidaRef.current) {
+        setErro('A localização retornada está desatualizada. Tente recarregar novamente.');
+        return;
+      }
       aplicarBase(atual);
       setConflito(false);
       setErro(null);
       onAtualizada(atual);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 403) { onAcessoNegado(); return; }
       // Mantém o aviso de conflito e o rascunho para nova tentativa
       if (sequencia === sequenciaRecargaRef.current) {
         setErro(mensagemDeErro(e, 'Não foi possível recarregar a localização atual.'));
@@ -320,6 +325,7 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
       onAtualizada(atualizada);
       onFeedback(`Localização da unidade "${proposta.unidadeNome}" atualizada com sucesso.`);
     } catch (e) {
+      if (e instanceof ApiError && e.status === 403) { onFeedback(mensagemDeErro(e, ''), true); onAcessoNegado(); return; }
       if (e instanceof ApiError && e.status === 409 && e.codigo === CODIGO_CONFLITO_VERSAO_LOCALIZACAO) {
         setConflito(true);
         setErro(null);
@@ -389,6 +395,7 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback }: CartaoProp
         }}
         onPendenciaChange={aoMudarPendencia}
         preservarTextoSemEndereco
+        preservarLocalizacaoInstitucional
         exibicaoMapa="aberto"
         exibirAtalhosUnidades={false}
         maxLength={TAMANHO_MAXIMO_ENDERECO}
@@ -468,22 +475,62 @@ export function LocalizacaoUnidadesSecao({ onFeedback }: Props) {
   const [localizacoes, setLocalizacoes] = useState<LocalizacaoUnidade[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
+  const [errosUnidades, setErrosUnidades] = useState<{ id: number; nome: string; mensagem: string }[]>([]);
+  const [tentando, setTentando] = useState<number[]>([]);
+  const [acessoNegado, setAcessoNegado] = useState(false);
+  const geracao = useRef(0);
+  const negarAcesso = useCallback(() => {
+    geracao.current += 1;
+    setLocalizacoes([]);
+    setErrosUnidades([]);
+    setAcessoNegado(true);
+    setCarregando(false);
+  }, []);
 
   const carregar = useCallback(async () => {
+    const atual = ++geracao.current;
     setCarregando(true);
     setErroCarga(null);
     try {
       const unidades = await unidadesApi.listarOpcoes();
-      setLocalizacoes(await Promise.all(unidades.map((u) => unidadesApi.buscarLocalizacao(u.id))));
+      const resultados = await Promise.allSettled(unidades.map((u) => unidadesApi.buscarLocalizacao(u.id)));
+      if (atual !== geracao.current) return;
+      if (resultados.some((r) => r.status === 'rejected' && r.reason instanceof ApiError && r.reason.status === 403)) {
+        negarAcesso();
+        return;
+      }
+      setLocalizacoes(resultados.flatMap((r) => r.status === 'fulfilled' ? [r.value] : []));
+      setErrosUnidades(resultados.flatMap((r, i) => r.status === 'rejected' ? [{ id: unidades[i].id, nome: unidades[i].nome, mensagem: mensagemDeErro(r.reason, 'Não foi possível carregar a localização.') }] : []));
     } catch (e) {
+      if (atual !== geracao.current) return;
+      if (e instanceof ApiError && e.status === 403) { negarAcesso(); return; }
       setErroCarga(mensagemDeErro(e, 'Não foi possível carregar a localização das unidades.'));
     } finally {
-      setCarregando(false);
+      if (atual === geracao.current) setCarregando(false);
     }
-  }, []);
+  }, [negarAcesso]);
+
+  const tentarUnidade = async (id: number) => {
+    if (tentando.includes(id)) return;
+    const atual = geracao.current;
+    setTentando((lista) => [...lista, id]);
+    try {
+      const localizacao = await unidadesApi.buscarLocalizacao(id);
+      if (atual !== geracao.current) return;
+      setLocalizacoes((lista) => [...lista, localizacao]);
+      setErrosUnidades((lista) => lista.filter((item) => item.id !== id));
+    } catch (e) {
+      if (atual !== geracao.current) return;
+      if (e instanceof ApiError && e.status === 403) { negarAcesso(); return; }
+      setErrosUnidades((lista) => lista.map((item) => item.id === id ? { ...item, mensagem: mensagemDeErro(e, 'Não foi possível carregar a localização.') } : item));
+    } finally {
+      setTentando((lista) => lista.filter((item) => item !== id));
+    }
+  };
 
   useEffect(() => {
     if (permitido) carregar();
+    return () => { geracao.current += 1; setLocalizacoes([]); };
   }, [permitido, carregar]);
 
   if (!permitido) return null;
@@ -504,6 +551,7 @@ export function LocalizacaoUnidadesSecao({ onFeedback }: Props) {
       </div>
 
       <div className="grid gap-4 px-5 py-4">
+        {acessoNegado && <Alert tone="danger">Você não tem permissão para consultar a localização das unidades.</Alert>}
         {carregando && <div className="text-slate-500">Carregando localização das unidades...</div>}
 
         {!carregando && erroCarga && (
@@ -516,15 +564,21 @@ export function LocalizacaoUnidadesSecao({ onFeedback }: Props) {
           </div>
         )}
 
-        {!carregando && !erroCarga && localizacoes.length === 0 && (
+        {!carregando && !erroCarga && !acessoNegado && errosUnidades.length === 0 && localizacoes.length === 0 && (
           <div className="text-slate-500">Nenhuma unidade cadastrada.</div>
         )}
 
         {!carregando &&
           !erroCarga &&
           localizacoes.map((l) => (
-            <CartaoLocalizacao key={l.id} localizacao={l} onAtualizada={substituir} onFeedback={onFeedback} />
+            <CartaoLocalizacao key={l.id} localizacao={l} onAtualizada={substituir} onFeedback={onFeedback} onAcessoNegado={negarAcesso} />
           ))}
+        {!carregando && errosUnidades.map((erro) => (
+          <Alert key={erro.id} tone="danger">
+            <span>{erro.nome}: {erro.mensagem}</span>{' '}
+            <Button variant="ghost" size="sm" disabled={tentando.includes(erro.id)} onClick={() => void tentarUnidade(erro.id)}>Tentar novamente</Button>
+          </Alert>
+        ))}
       </div>
     </Card>
   );

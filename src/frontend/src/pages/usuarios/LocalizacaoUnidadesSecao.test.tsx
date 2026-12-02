@@ -246,4 +246,23 @@ describe('LocalizacaoUnidadesSecao (SCRUM-279)', () => {
 
     expect(await screen.findByLabelText('Endereço da unidade HEMOSE')).toBeInTheDocument();
   });
+
+  it('mantém as unidades carregadas quando uma consulta falha e permite tentar novamente', async () => {
+    prepararApi([HEMOSE, LACEN_SEM_LOCAL]);
+    vi.mocked(unidadesApi.buscarLocalizacao).mockRejectedValueOnce(new Error('falha'));
+    const user = userEvent.setup();
+    render(<LocalizacaoUnidadesSecao onFeedback={onFeedback} />);
+    expect(await screen.findByText(/HEMOSE: Não foi possível carregar/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Endereço da unidade LACEN')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByLabelText('Endereço da unidade HEMOSE')).toBeInTheDocument();
+  });
+
+  it('remove dados carregados quando uma consulta retorna 403', async () => {
+    prepararApi([HEMOSE, LACEN_SEM_LOCAL]);
+    vi.mocked(unidadesApi.buscarLocalizacao).mockRejectedValueOnce(new ApiError('Proibido', 403));
+    render(<LocalizacaoUnidadesSecao onFeedback={onFeedback} />);
+    expect(await screen.findByText(/não tem permissão para consultar/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Endereço da unidade LACEN')).not.toBeInTheDocument();
+  });
 });
