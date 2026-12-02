@@ -43,6 +43,7 @@ vi.mock('../models/multaModel', () => ({
     registrarHistoricoVinculo: vi.fn(),
     listarHistoricoVinculo: vi.fn(),
     possuiHistoricoVinculo: vi.fn(),
+    possuiConferencia: vi.fn(),
   },
 }));
 
@@ -463,10 +464,22 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
 
     it('exclui multa sem histórico', async () => {
       vi.mocked(multaModel.possuiHistoricoVinculo).mockResolvedValue(false);
+      vi.mocked(multaModel.possuiConferencia).mockResolvedValue(false);
 
       await multaService.excluir(7, 99);
 
       expect(multaModel.excluir).toHaveBeenCalledWith(7, expect.anything());
+    });
+
+    it('preserva multa com conferência registrada', async () => {
+      vi.mocked(multaModel.possuiHistoricoVinculo).mockResolvedValue(false);
+      vi.mocked(multaModel.possuiConferencia).mockResolvedValue(true);
+
+      const erro = await erroDe(multaService.excluir(7, 99));
+
+      expect(erro.statusCode).toBe(409);
+      expect(erro.codigo).toBe('MULTA_COM_CONFERENCIA');
+      expect(multaModel.excluir).not.toHaveBeenCalled();
     });
   });
 });

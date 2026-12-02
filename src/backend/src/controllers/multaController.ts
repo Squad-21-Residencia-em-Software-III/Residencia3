@@ -7,13 +7,51 @@ import {
   atualizarMultaSchema,
   consultaCandidatosSchema,
   decidirVinculoSchema,
+  filtrosMultasSchema,
+  registrarConferenciaSchema,
+  cursorConferenciasSchema,
 } from '../validators/multaSchemas';
 import { AppError } from '../errors/AppError';
 
+function idDaMulta(req: Request): number {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
+    throw new AppError('ID da multa inválido', 400);
+  }
+  return id;
+}
+
 export const multaController = {
   async listar(req: Request, res: Response): Promise<void> {
+
+    const filtros = filtrosMultasSchema.parse(req.query);
     const autor = usuarioAutenticado(req);
-    res.json(await multaService.listar(autor.id, autor.perfil));
+    res.json(await multaService.listar(autor.id, autor.perfil, filtros));
+  },
+
+  /** Contagens do escopo e dos filtros, para a tela não depender do limite da listagem. */
+  async resumo(req: Request, res: Response): Promise<void> {
+    const filtros = filtrosMultasSchema.parse(req.query);
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.resumo(autor.id, autor.perfil, filtros));
+  },
+
+  fontesConferencia(req: Request, res: Response): void {
+    res.json(multaService.fontesConferencia(usuarioAutenticado(req).perfil));
+  },
+
+  async listarConferencias(req: Request, res: Response): Promise<void> {
+    const id = idDaMulta(req);
+    const autor = usuarioAutenticado(req);
+    const cursor = Object.keys(req.query).length ? cursorConferenciasSchema.parse(req.query) : undefined;
+    res.json(cursor ? await multaService.listarConferencias(id, autor.id, autor.perfil, cursor) : await multaService.listarConferencias(id, autor.id, autor.perfil));
+  },
+
+  async registrarConferencia(req: Request, res: Response): Promise<void> {
+    const id = idDaMulta(req);
+    const dados = registrarConferenciaSchema.parse(req.body);
+    const autor = usuarioAutenticado(req);
+    res.status(201).json(await multaService.registrarConferencia(id, dados, autor.id, autor.perfil));
   },
 
   async buscarPorId(req: Request, res: Response): Promise<void> {
@@ -23,6 +61,7 @@ export const multaController = {
     }
     const autor = usuarioAutenticado(req);
     res.json(await multaService.buscarPorId(id, autor.id, autor.perfil));
+
   },
 
   async criar(req: Request, res: Response): Promise<void> {

@@ -26,6 +26,8 @@ O serviço bloqueia a linha do autor com `FOR SHARE` e confere se ele está ativ
 - **Unicidade definitiva:** o índice único parcial `uq_multas_orgao_id_infracao_placa` bloqueia criação e atualização duplicadas para o mesmo trio `(órgão, auto, placa)` independentemente do status (`PENDENTE`, `PAGO` ou `CANCELADO`), retornando HTTP 409 com `codigo: MULTA_DUPLICADA`. O mesmo número de auto em órgãos distintos ou o mesmo órgão + auto em placas distintas continuam permitidos.
 - **Identificação incompleta:** ausência de órgão, auto ou placa histórica admite cadastro e edição; outra multa acessível do mesmo veículo, dia operacional e valor gera `aviso_duplicidade: true` na resposta, com registro na auditoria. A edição recalcula o aviso se enviar um campo que participa da comparação e exclui o próprio ID da busca. A tela exibe o aviso nas respostas de criação e edição.
 
+- **Conferência por órgão:** mudanças em órgão, auto, placa ou veículo incrementam `multas.versao_identificacao`, usada para sinalizar conferências feitas sobre a identificação anterior. Veja [Acompanhamento e conferência por órgão](multas-conferencia-orgao.md).
+
 ## Inventário, aplicação e rollback protegido
 
 1. Execute `npm --prefix src/backend run db:inventariar-multas` com acesso autorizado ao banco a inventariar. A transação é somente leitura, detecta automaticamente se `multas.placa_veiculo` já existe e retorna órgão, auto, placa e IDs das multas em colisão.

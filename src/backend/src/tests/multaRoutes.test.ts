@@ -67,7 +67,7 @@ describe('Rotas de Multas (/api/multas)', () => {
       expect(resposta.status).toBe(200);
       expect(resposta.body).toHaveLength(1);
       expect(resposta.body[0].valor).toBe(195.23);
-      expect(multaService.listar).toHaveBeenCalledWith(1, PERFIS.GESTOR_FROTA);
+      expect(multaService.listar).toHaveBeenCalledWith(1, PERFIS.GESTOR_FROTA, {});
     });
 
     it('deve bloquear acesso de perfil não autorizado', async () => {

@@ -22,7 +22,7 @@ vi.mock('../services/api/motoristasApi', () => ({
   motoristasApi: { listar: vi.fn(), listarUsuariosElegiveis: vi.fn(async () => []), buscar: vi.fn(), criar: vi.fn(), atualizar: vi.fn() },
 }));
 vi.mock('../services/api/solicitacoesApi', () => ({ solicitacoesApi: { consultarDisponibilidade: vi.fn() } }));
-vi.mock('../services/api/multasApi', () => ({ multasApi: { listar: vi.fn(async () => []) } }));
+vi.mock('../services/api/multasApi', () => ({ multasApi: { listar: vi.fn(async () => []), resumo: vi.fn(async () => { throw new Error('Resumo indisponível'); }) } }));
 vi.mock('../services/api/veiculosApi', () => ({ veiculosApi: { listar: vi.fn(async () => []) } }));
 vi.mock('../services/api/documentosApi', () => ({ documentosApi: { listarVencimentos: vi.fn() } }));
 vi.mock('../components/relatorios/BotaoExportarRelatorio', () => ({ BotaoExportarRelatorio: () => null }));

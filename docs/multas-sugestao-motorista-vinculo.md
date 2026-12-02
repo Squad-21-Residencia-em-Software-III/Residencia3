@@ -77,6 +77,8 @@ nova escolha/confirmação. Se a releitura falhar, a tela mantém o bloqueio e o
 sugestão para multa existente usa os campos persistidos. Sem horário conhecido, a UI não exibe meia-noite
 artificial e não consulta candidatos por tempo; a decisão manual exige justificativa.
 
+Para vencimentos e conferência por órgão, veja [Acompanhamento e conferência por órgão](multas-conferencia-orgao.md).
+
 ## Pendências
 
 A janela de 24 horas para deslocamentos efetivos sem encerramento e o procedimento de decisão continuam sujeitos ao aceite institucional.

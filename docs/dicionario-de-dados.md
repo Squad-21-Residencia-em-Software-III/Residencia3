@@ -161,6 +161,7 @@ Armazena o registo de infrações de trânsito vinculadas aos veículos e motori
 | `descricao` | Text | NULLABLE | Detalhes adicionais. |
 | `pontos` | Integer | NOT NULL | CHECK: `>= 0`. |
 | `versao_vinculo` | Integer | NOT NULL, DEFAULT 1, CHECK: `>= 1` | Controle otimista da decisão de vínculo com o motorista; sobe a cada decisão ou mudança de contexto sem histórico (SCRUM-312). |
+| `versao_identificacao` | Integer | NOT NULL, DEFAULT 1, CHECK: `>= 1` | Versão dos identificadores (órgão, auto, placa/veículo). A trigger `trg_multas_versao_identificacao` a define como 1 no cadastro e a incrementa quando algum identificador muda; a aplicação não escolhe o valor. Conferências de versão anterior passam a constar como identificação alterada. |
 
 ### 12.1 Tabela: `multas_vinculos_historico`
 Histórico imutável das decisões de vínculo entre multa e motorista (BL25/RN17). Nunca é alterado: cada decisão gera um novo registo. A multa com histórico não pode ser excluída (FK RESTRICT).
@@ -180,6 +181,28 @@ Histórico imutável das decisões de vínculo entre multa e motorista (BL25/RN1
 | `versao_anterior` / `versao_nova` | Integer | NOT NULL | Versão anterior positiva, avanço unitário e uma linha por multa e versão nova. |
 | `autor_id` | Integer | FOREIGN KEY, NOT NULL | Usuário que decidiu (RESTRICT). |
 | `decidido_em` | Timestamptz | NOT NULL, DEFAULT now | Momento da decisão. |
+
+### 12.2 Tabela: `multas_conferencias`
+Histórico imutável das conferências da multa em fontes oficiais autorizadas (acompanhamento por órgão). É uma dimensão separada de `status_pagamento`: a conferência não altera o pagamento interno e o pagamento interno não gera situação externa. A multa com conferência não pode ser excluída (FK RESTRICT).
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | Integer / Identity | PRIMARY KEY | Identificador da conferência. |
+| `multa_id` | Integer | FOREIGN KEY, NOT NULL | Multa conferida (RESTRICT). |
+| `fonte` | Varchar(40) | NOT NULL | CHECK: `DER_MG`, `PORTAL_MG`, `ORGAO_AUTUADOR`. |
+| `canal` | Varchar(20) | NOT NULL, DEFAULT 'MANUAL' | CHECK: somente `MANUAL` enquanto nenhuma integração oficial for aprovada. |
+| `resultado` | Varchar(30) | NOT NULL | CHECK: `CORRESPONDENTE`, `DIVERGENTE`, `SEM_CORRESPONDENCIA`, `FONTE_INDISPONIVEL`, `FORA_DA_COMPETENCIA`. |
+| `situacao_fonte` | Varchar(30) | NULLABLE | Situação exibida pela fonte (`EM_ABERTO`, `QUITADA`, `SUSPENSA_OU_EM_RECURSO`, `BAIXADA_OU_CANCELADA`, `NAO_EXIBIDA`). Obrigatória só quando o registro foi localizado (`CORRESPONDENTE` ou `DIVERGENTE`). |
+| `consultado_em` | Timestamptz | NOT NULL | Momento da consulta na fonte. Não anterior à infração nem posterior ao registro (tolerância de 5 minutos). |
+| `registrado_em` | Timestamptz | NOT NULL, DEFAULT now | Momento do registro no sistema. |
+| `referencia` | Varchar(120) | NULLABLE | Referência mínima (protocolo ou código da consulta). Sem CPF, CNH ou Renavam. |
+| `observacao` | Text | NULLABLE | 1 a 500 caracteres; obrigatória em `DIVERGENTE`. |
+| `orgao_autuador_conferido` | Varchar(255) | NULLABLE | Órgão autuador da multa no momento da conferência. |
+| `chave_idempotencia` | UUID | UNIQUE com autor, nullable no legado | Identifica a intenção de registro. |
+| `hash_requisicao` | Varchar(64) | Nullable no legado | Resumo SHA-256 do conteúdo normalizado para detectar conflitos. |
+| `auto_conferido`, `placa_conferida`, `veiculo_conferido_id` | Texto, texto, Integer | Nullable no legado | Snapshot canônico gravado na inserção; nulo em registros anteriores sem snapshot. |
+| `versao_identificacao` | Integer | NOT NULL | Versão dos identificadores conferida. Precisa ser a versão vigente no registro (trigger diferida `multas_conferencias_estado`). |
+| `autor_id` | Integer | FOREIGN KEY, NOT NULL | Usuário autenticado que conferiu (RESTRICT). |
 
 ## 13. Tabela: `abastecimentos`
 Controlo de consumo de combustível da frota.
