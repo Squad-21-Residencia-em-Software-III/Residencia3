@@ -18,39 +18,51 @@
 
 ## Passagem pelas paradas (viagem administrativa)
 
-Cartão "Paradas" logo abaixo do cartão da viagem (`ParadasDaViagem`). Aparece só em viagem administrativa em andamento, para quem executa a viagem, com a chave `multiplasParadas`.
+Cartão "Paradas" logo abaixo do cartão da viagem (`ParadasDaViagem`, montado com `key` pela viagem). Aparece só em viagem administrativa em andamento, para quem executa a viagem, com a chave `multiplasParadas`.
 
-- **Lista:** as paradas do roteiro vigente (`GET /solicitacoes-viagem/:id/roteiro`, SCRUM-281), com o estado de cada uma, a contagem "N de M registradas" e a próxima marcada (`aria-current="step"`).
+- **Lista:** as paradas do roteiro vigente (`GET /solicitacoes-viagem/:id/roteiro`, SCRUM-281), com o estado de cada uma, a contagem "N de M registradas" e a próxima marcada (`aria-current="step"`). O `viagemId` devolvido precisa ser o desta viagem.
 - **Próxima parada:**
   - Google Maps e Waze até ela (coordenadas quando houver, senão o endereço);
-  - **"Cheguei na parada N":** lê a localização do aparelho (leitura nova e precisa, sem cache) e envia a decisão REALIZADA com a evidência GPS no contrato da 288 (`POST /viagens/administrativas/:id/paradas/:paradaId/decidir`, SCRUM-285). O servidor valida e grava o checkpoint. Localização imprecisa não é bloqueada na tela: o servidor marca como baixa precisão;
-  - **"Não passei por esta parada":** pede o motivo (obrigatório) e envia NAO_REALIZADA.
-- **Situação do envio:**
-  - nada aparece como registrado antes da resposta do servidor;
-  - falha de rede ou do servidor deixa a decisão **pendente**, com "Enviar de novo a parada N". O reenvio usa a mesma chave de idempotência, então não grava duas vezes nem pede nova leitura de GPS;
-  - 409 (roteiro mudou, parada já decidida, fora de ordem) explica e recarrega a lista;
-  - sem permissão de localização ou sem GPS: explica e não envia nada.
+  - **"Cheguei na parada N":** lê a localização do aparelho em até duas tentativas da SCRUM-288/289 (5 s e, se o tempo esgotar ou a posição não vier, 15 s), sempre leitura nova e precisa. Permissão negada não insiste. Sem horário de captura válido, a leitura não vale (o relógio do aparelho não substitui). Envia REALIZADA com a evidência GPS (`POST /viagens/administrativas/:id/paradas/:paradaId/decidir`, SCRUM-285);
+  - **sem localização:** a tela explica e oferece a **dispensa do gestor** (SCRUM-288): "Pedir dispensa" (`POST /viagens/gps/dispensas`, com motivo) e "Verificar dispensa" (`POST /viagens/gps/dispensas/consultar`). Com uma dispensa aprovada, com autorização, não revogada e dentro da validade, aparece "Registrar chegada com a dispensa aprovada", que envia a evidência `{ origem: 'DISPENSA', autorizacaoId }`. Nenhuma coordenada ou horário é inventado;
+  - **"Não passei por esta parada":** pede o motivo (obrigatório) e envia NAO_REALIZADA. O texto não se perde ao voltar.
+
+### Confirmação do servidor
+
+- **Recibo conferido** (`normalizarResultadoDecisao`): mesma parada do pedido, estado igual à decisão enviada, origem `MANUAL` ou `AUTOMATICA` (sem padrão inventado), horário válido, checkpoint presente em REALIZADA e ausente em NAO_REALIZADA. Fora disso, o resultado é **incerto**.
+- **Resultado incerto** (rede, 5xx ou recibo incoerente):
+  - nada aparece como registrado;
+  - a decisão fica pendente, com "Enviar de novo a parada N", com a mesma chave e o mesmo conteúdo, sem nova leitura de GPS;
+  - o roteiro é consultado de novo.
+- **Origem da decisão:** a mensagem de sucesso usa a do recibo ("confirmação automática" quando o servidor disser).
+- **409:** explica a regra. Só diz "A lista foi atualizada" se a recarga funcionou; se falhou, diz que não foi possível atualizar.
+- **401 e 403:** nada fica pendente para reenvio, nem sob outra conta.
+
+### Estado da tela
+
+- **Ações só com o roteiro confirmado:** se a consulta falhar, a lista antiga pode continuar visível, mas as ações somem até recarregar. Isso vale também depois de um 409 ou de um sucesso seguido de falha na recarga.
+- **Trava:** uma ação por vez, da captura do GPS até a resposta e a recarga. Duplo toque não captura nem envia duas vezes.
+- **Revalidação:** ao voltar para o aplicativo (Waze, Maps), recuperar o foco ou a conexão, o roteiro é consultado de novo. Uma revisão feita no meio do caminho passa a valer na decisão seguinte.
+- **Identidade:** a tentativa pendente fica presa à viagem, à parada, à versão e à conta. Troca de conta descarta a pendência; troca de viagem recomeça o cartão. Respostas atrasadas de uma montagem anterior são ignoradas.
 - **SVO:** nada muda. Coleta e entrega continuam manuais, sem confirmação automática (D07).
 
 ### Validação com HTTP real
 
-Rodada com o código do #240 (`8d0ddc6`) e do #242 (`5acefbe`) juntos, PostgreSQL 18 descartável e as migrations da develop, usando os próprios clientes do front. O fluxo:
+Rodada em 02/12 contra a develop (`255f49c`, com #240 e #242), PostgreSQL 18 descartável. O seed da develop ainda falha no `TRUNCATE` (trigger da 280); os dois seeds rodaram sem essa linha, num banco vazio, com todos os triggers ativos. O teste usou os próprios clientes do front, com a conferência do recibo:
 
 1. Solicitação com 2 paradas, aprovada, agendada e iniciada.
-2. O motorista leu as 2 paradas pendentes.
-3. Decidir a 2ª antes da 1ª: 409 `PARADA_ESTADO_DESATUALIZADO`.
-4. "Cheguei" na 1ª com GPS: REALIZADA, origem MANUAL, com checkpoint.
-5. Reenvio com a mesma chave: o mesmo checkpoint, sem duplicar.
-6. "Não passei" na 2ª com motivo: NAO_REALIZADA, com a justificativa no roteiro.
-7. Administrador tentando decidir: 403.
+2. Decidir a 2ª antes da 1ª: 409 `PARADA_ESTADO_DESATUALIZADO`.
+3. "Cheguei" na 1ª com GPS: recibo REALIZADA, origem MANUAL, checkpoint 1. O recibo passou na conferência do front.
+4. Reenvio com a mesma chave: o mesmo checkpoint. Mesma chave com outro conteúdo: 409 `PARADA_REENVIO_CONFLITO`.
+5. 2ª parada sem GPS: o motorista pediu a dispensa; a consulta mostrou o pedido pendente (sem dispensa válida); o gestor aprovou com validade; a consulta mostrou a autorização; a decisão com `DISPENSA` voltou REALIZADA com checkpoint 2.
+6. Administrador tentando decidir: 403.
 
-O log do back não teve nenhum 500.
+Rodada antes (01/12, `8d0ddc6` + `5acefbe`): "Não passei" com motivo gravou NAO_REALIZADA com a justificativa.
 
-## Pendente
+## Fora desta entrega
 
-- **Confirmação automática** (5 min sem resposta + 1 min em 100 m, C03): depende da captura periódica da 291 e da homologação dos parâmetros. A tela já mostra a decisão do servidor, mas o roteiro ainda não informa a origem (manual ou automática) da decisão. Isso fica para quando a 285 expuser esse campo na leitura.
-- **Fila sem conexão de até 24 h:** é da SCRUM-290 (Yarllei). Hoje a decisão pendente fica só na tela aberta.
-- **Merge:** depende do #240 (281) e do #242 (285). Esta branch parte da 282 (#282), que traz o cliente do roteiro.
+- **Confirmação automática** (5 min sem resposta + 1 min em 100 m, C03; rotas `solicitar-confirmacao` e `avaliar-permanencia` do #242): depende da captura periódica da 291, da prova física e da homologação dos parâmetros. Fica desligada; esta entrega é a parte manual da SCRUM-286. A tela já mostra a origem que o servidor devolver.
+- **Fila sem conexão de até 24 h:** é da SCRUM-290. Hoje a decisão pendente fica só na tela aberta, e nenhuma posição de GPS é guardada fora do contrato.
 
 ## Não executado
 

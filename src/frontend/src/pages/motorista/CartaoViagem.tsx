@@ -172,7 +172,7 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
         </div>
       )}
     </Card>
-    {mostrarParadas && <ParadasDaViagem viagem={v} />}
+    {mostrarParadas && <ParadasDaViagem key={v.id} viagem={v} />}
     </>
   );
 }

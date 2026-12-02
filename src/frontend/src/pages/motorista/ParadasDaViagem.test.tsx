@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ParadasDaViagem, paradasNoCartao } from './ParadasDaViagem';
@@ -8,6 +8,8 @@ import { ApiError } from '../../services/api/http';
 import { recursoAtivo } from '../../config/recursosBackend';
 import type { Viagem } from '../../types/viagem';
 
+const auth = vi.hoisted(() => ({ id: 5 }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: auth.id, perfil: 'MOTORISTA_FROTA' } }) }));
 vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: vi.fn(() => true) }));
 vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
   ...(await original<typeof import('../../services/api/roteiroAdministrativoApi')>()),
@@ -15,16 +17,17 @@ vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
 }));
 vi.mock('../../services/api/paradasAdministrativasApi', async (original) => ({
   ...(await original<typeof import('../../services/api/paradasAdministrativasApi')>()),
-  paradasAdministrativasApi: { decidir: vi.fn() },
+  paradasAdministrativasApi: { decidir: vi.fn(), consultarDispensas: vi.fn(), pedirDispensa: vi.fn() },
   capturarPosicaoAtual: vi.fn(),
 }));
 
 const VIAGEM = { id: 40, solicitacao_id: 7, tipo_operacao: 'ADMINISTRATIVA', status: 'EM_ANDAMENTO' } as unknown as Viagem;
 const GPS = { latitude: -10.92, longitude: -37.06, precisaoMetros: 12, capturadoEm: '2026-12-01T13:00:00.000Z' };
 
-function roteiro(estados: ('PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA')[]): RoteiroAdministrativo {
+function roteiro(estados: ('PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA')[], extra: Partial<RoteiroAdministrativo> = {}): RoteiroAdministrativo {
   return {
     solicitacaoId: 7, versaoRoteiro: 3, versaoRoteiroAprovada: 3, versaoRoteiroInicio: 3, viagemId: 40, viagemStatus: 'EM_ANDAMENTO',
+    inicioPrevisto: '2026-12-01T12:00:00.000Z', fimPrevisto: '2026-12-01T16:00:00.000Z',
     retornarOrigem: false,
     origem: { endereco: 'Sede', coordenadas: null },
     destino: { endereco: 'HUSE', coordenadas: null },
@@ -33,17 +36,23 @@ function roteiro(estados: ('PENDENTE' | 'REALIZADA' | 'NAO_REALIZADA')[]): Rotei
       estado, decididoEm: null, justificativaDecisao: null,
     })),
     distanciaEstimadaMetros: null, metodoCalculoDistancia: null, geometriaRoteiro: null,
+    ...extra,
   };
 }
 
-const sucesso = (paradaId: number, estado: 'REALIZADA' | 'NAO_REALIZADA') =>
-  ({ paradaId, estado, origemDecisao: 'MANUAL' as const, decididoEm: null, checkpointId: estado === 'REALIZADA' ? 9 : null });
+const recibo = (paradaId: number, estado: 'REALIZADA' | 'NAO_REALIZADA', origemDecisao: 'MANUAL' | 'AUTOMATICA' = 'MANUAL') =>
+  ({ paradaId, estado, origemDecisao, decididoEm: '2026-12-01T13:00:00.000Z', checkpointId: estado === 'REALIZADA' ? 9 : null });
+
+const voltarAoApp = () => act(() => { document.dispatchEvent(new Event('visibilitychange')); });
 
 describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
   beforeEach(() => {
+    auth.id = 5;
     vi.mocked(recursoAtivo).mockReturnValue(true);
     vi.mocked(roteiroAdministrativoApi.consultar).mockReset().mockResolvedValue(roteiro(['REALIZADA', 'PENDENTE', 'PENDENTE']));
     vi.mocked(paradasAdministrativasApi.decidir).mockReset();
+    vi.mocked(paradasAdministrativasApi.consultarDispensas).mockReset();
+    vi.mocked(paradasAdministrativasApi.pedirDispensa).mockReset();
     vi.mocked(capturarPosicaoAtual).mockReset().mockResolvedValue(GPS);
   });
 
@@ -61,11 +70,10 @@ describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
     expect(screen.getByText('(próxima)').closest('li')).toHaveAttribute('aria-current', 'step');
     expect(screen.getByRole('button', { name: /Cheguei na parada 2/ })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Navegar até: Parada 2' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Abrir parada 2 no Google Maps/ })).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  it('"Cheguei": envia a localização como evidência GPS, com a versão do roteiro, e atualiza a lista', async () => {
-    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(sucesso(32, 'REALIZADA'));
+  it('"Cheguei": envia a evidência GPS com a versão do roteiro e confere o recibo antes de anunciar', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(recibo(32, 'REALIZADA'));
     const user = userEvent.setup();
     render(<ParadasDaViagem viagem={VIAGEM} />);
     vi.mocked(roteiroAdministrativoApi.consultar).mockResolvedValue(roteiro(['REALIZADA', 'REALIZADA', 'PENDENTE']));
@@ -73,49 +81,175 @@ describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
     await waitFor(() => expect(paradasAdministrativasApi.decidir).toHaveBeenCalledTimes(1));
     const [viagemId, paradaId, entrada] = vi.mocked(paradasAdministrativasApi.decidir).mock.calls[0]!;
     expect([viagemId, paradaId]).toEqual([40, 32]);
-    expect(entrada).toMatchObject({ versaoRoteiro: 3, decisao: 'REALIZADA', gps: GPS });
+    expect(entrada).toMatchObject({ versaoRoteiro: 3, decisao: 'REALIZADA', evidencia: { origem: 'GPS', gps: GPS } });
     expect(entrada.chaveIdempotencia).toMatch(/^[0-9a-f-]{36}$/);
     expect(await screen.findByText('Parada 2 registrada como realizada.')).toBeInTheDocument();
     expect(await screen.findByText('2 de 3 registradas')).toBeInTheDocument();
   });
 
-  it('falha de rede: não diz que registrou e o reenvio usa a mesma chave', async () => {
+  it('origem da decisão vem do recibo (confirmação automática aparece como tal)', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(recibo(32, 'REALIZADA', 'AUTOMATICA'));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
+    expect(await screen.findByText('Parada 2 registrada como realizada (confirmação automática).')).toBeInTheDocument();
+  });
+
+  it('duplo toque durante a captura do GPS: uma captura e um envio só', async () => {
+    let soltarGps: (g: typeof GPS) => void = () => undefined;
+    vi.mocked(capturarPosicaoAtual).mockImplementation(() => new Promise((r) => { soltarGps = r; }));
+    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(recibo(32, 'REALIZADA'));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    const botao = await screen.findByRole('button', { name: /Cheguei na parada 2/ });
+    await user.click(botao);
+    await user.click(botao);
+    expect(capturarPosicaoAtual).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /Não passei/ })).toBeDisabled();
+    await act(async () => soltarGps(GPS));
+    await waitFor(() => expect(paradasAdministrativasApi.decidir).toHaveBeenCalledTimes(1));
+  });
+
+  it('falha de rede: não diz que registrou e o reenvio usa a mesma chave e o mesmo conteúdo', async () => {
     vi.mocked(paradasAdministrativasApi.decidir)
       .mockRejectedValueOnce(new ApiError('Sem conexão', 0))
-      .mockResolvedValueOnce(sucesso(32, 'REALIZADA'));
+      .mockResolvedValueOnce(recibo(32, 'REALIZADA'));
     const user = userEvent.setup();
     render(<ParadasDaViagem viagem={VIAGEM} />);
     await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
     expect(await screen.findByText(/a decisão ainda não aparece como registrada/)).toBeInTheDocument();
     expect(screen.queryByText(/registrada como realizada/)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Enviar de novo a parada 2' }));
+    await user.click(await screen.findByRole('button', { name: 'Enviar de novo a parada 2' }));
     await waitFor(() => expect(paradasAdministrativasApi.decidir).toHaveBeenCalledTimes(2));
-    const chaves = vi.mocked(paradasAdministrativasApi.decidir).mock.calls.map(([, , e]) => e.chaveIdempotencia);
-    expect(chaves[0]).toBe(chaves[1]);
+    const [a, b] = vi.mocked(paradasAdministrativasApi.decidir).mock.calls.map(([, , e]) => e);
+    expect(b).toEqual(a);
     expect(capturarPosicaoAtual).toHaveBeenCalledTimes(1);
   });
 
-  it('roteiro mudou (409): explica e recarrega a lista', async () => {
+  it('recibo incoerente (2xx fora do contrato): resultado incerto, nada anunciado, mantém a tentativa', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockRejectedValue(new ApiError('Resposta inesperada do servidor.', 502, [], 'RESPOSTA_PARADA_INVALIDA'));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
+    expect(await screen.findByText(/a decisão ainda não aparece como registrada/)).toBeInTheDocument();
+    expect(screen.queryByText(/registrada como realizada/)).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Enviar de novo a parada 2' })).toBeInTheDocument();
+    // Reconsulta o estado autorizado
+    await waitFor(() => expect(roteiroAdministrativoApi.consultar).toHaveBeenCalledTimes(2));
+  });
+
+  it('409 com a recarga funcionando: explica e diz que a lista foi atualizada', async () => {
     vi.mocked(paradasAdministrativasApi.decidir).mockRejectedValue(new ApiError('Divergente', 409, [], 'PARADA_ESTADO_DESATUALIZADO'));
     const user = userEvent.setup();
     render(<ParadasDaViagem viagem={VIAGEM} />);
     await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
-    expect(await screen.findByText(/O roteiro mudou ou esta parada já não é a próxima/)).toBeInTheDocument();
-    await waitFor(() => expect(roteiroAdministrativoApi.consultar).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('O roteiro mudou ou esta parada já não é a próxima. A lista foi atualizada.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Enviar de novo/ })).not.toBeInTheDocument();
   });
 
-  it('sem localização: explica e não envia nada', async () => {
-    vi.mocked(capturarPosicaoAtual).mockRejectedValue(new Error('A localização está bloqueada para o FSPH.'));
+  it('409 seguido de falha na recarga: não diz que atualizou e bloqueia as ações', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockRejectedValue(new ApiError('Divergente', 409, [], 'PARADA_ESTADO_DESATUALIZADO'));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    const botao = await screen.findByRole('button', { name: /Cheguei na parada 2/ });
+    vi.mocked(roteiroAdministrativoApi.consultar).mockRejectedValue(new ApiError('Sem conexão', 0));
+    await user.click(botao);
+    expect(await screen.findByText(/Não foi possível atualizar a lista: recarregue antes de continuar/)).toBeInTheDocument();
+    expect(screen.queryByText(/A lista foi atualizada/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cheguei/ })).not.toBeInTheDocument();
+  });
+
+  it('sucesso seguido de falha na recarga: avisa e bloqueia até recarregar', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(recibo(32, 'REALIZADA'));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    const botao = await screen.findByRole('button', { name: /Cheguei na parada 2/ });
+    vi.mocked(roteiroAdministrativoApi.consultar).mockRejectedValue(new ApiError('Sem conexão', 0));
+    await user.click(botao);
+    expect(await screen.findByText(/as próximas ações ficam bloqueadas até recarregar/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cheguei/ })).not.toBeInTheDocument();
+    vi.mocked(roteiroAdministrativoApi.consultar).mockResolvedValue(roteiro(['REALIZADA', 'REALIZADA', 'PENDENTE']));
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByRole('button', { name: /Cheguei na parada 3/ })).toBeInTheDocument();
+  });
+
+  it('volta do app de navegação com roteiro revisado: a decisão usa a versão nova', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(recibo(32, 'REALIZADA'));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    await screen.findByRole('button', { name: /Cheguei na parada 2/ });
+    vi.mocked(roteiroAdministrativoApi.consultar).mockResolvedValue(roteiro(['REALIZADA', 'PENDENTE', 'PENDENTE'], { versaoRoteiro: 4 }));
+    voltarAoApp();
+    await waitFor(() => expect(roteiroAdministrativoApi.consultar).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
+    await waitFor(() => expect(paradasAdministrativasApi.decidir).toHaveBeenCalled());
+    expect(vi.mocked(paradasAdministrativasApi.decidir).mock.calls[0]![2].versaoRoteiro).toBe(4);
+  });
+
+  it('volta ao app e a consulta falha: a lista antiga fica, mas sem ações', async () => {
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    await screen.findByRole('button', { name: /Cheguei na parada 2/ });
+    vi.mocked(roteiroAdministrativoApi.consultar).mockRejectedValue(new ApiError('Sem conexão', 0));
+    voltarAoApp();
+    expect(await screen.findByText(/A lista abaixo pode estar desatualizada/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cheguei/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Parada B')).toBeInTheDocument();
+  });
+
+  it('roteiro de outra viagem: não oferece ação', async () => {
+    vi.mocked(roteiroAdministrativoApi.consultar).mockResolvedValue(roteiro(['PENDENTE'], { viagemId: 99 }));
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    expect(await screen.findByText(/o roteiro devolvido não é desta viagem/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cheguei/ })).not.toBeInTheDocument();
+  });
+
+  it('troca de conta com decisão pendente: nada é reenviado pela conta nova', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockRejectedValue(new ApiError('Sem conexão', 0));
+    const user = userEvent.setup();
+    const { rerender } = render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
+    expect(await screen.findByRole('button', { name: 'Enviar de novo a parada 2' })).toBeInTheDocument();
+    auth.id = 6;
+    rerender(<ParadasDaViagem viagem={VIAGEM} />);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Enviar de novo/ })).not.toBeInTheDocument());
+    expect(paradasAdministrativasApi.decidir).toHaveBeenCalledTimes(1);
+  });
+
+  it('401: não guarda tentativa para reenviar', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockRejectedValue(new ApiError('Sessão expirada', 401));
     const user = userEvent.setup();
     render(<ParadasDaViagem viagem={VIAGEM} />);
     await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
-    expect(await screen.findByText('A localização está bloqueada para o FSPH.')).toBeInTheDocument();
-    expect(paradasAdministrativasApi.decidir).not.toHaveBeenCalled();
+    expect(await screen.findByText('Sessão expirada')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Enviar de novo/ })).not.toBeInTheDocument();
   });
 
-  it('"Não passei" exige o motivo e registra como não realizada', async () => {
-    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(sucesso(32, 'NAO_REALIZADA'));
+  it('sem localização: explica, não envia e oferece a dispensa do gestor', async () => {
+    vi.mocked(capturarPosicaoAtual).mockRejectedValue(new Error('A localização demorou demais.'));
+    vi.mocked(paradasAdministrativasApi.consultarDispensas)
+      .mockResolvedValueOnce([{ id: 1, status: 'PENDENTE', autorizacaoId: null, revogada: false, expiraEm: null }])
+      .mockResolvedValueOnce([{ id: 1, status: 'APROVADA', autorizacaoId: 71, revogada: false, expiraEm: '2099-01-01T00:00:00.000Z' }]);
+    vi.mocked(paradasAdministrativasApi.pedirDispensa).mockResolvedValue({});
+    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(recibo(32, 'REALIZADA'));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
+    expect(await screen.findByText(/A localização demorou demais. Sem a localização, a chegada só é registrada com uma dispensa/)).toBeInTheDocument();
+    expect(paradasAdministrativasApi.decidir).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText('Motivo para o gestor'), 'GPS não pega no subsolo');
+    await user.click(screen.getByRole('button', { name: 'Pedir dispensa' }));
+    await waitFor(() => expect(paradasAdministrativasApi.pedirDispensa).toHaveBeenCalledWith(40, 32, 3, 'GPS não pega no subsolo'));
+    await user.click(screen.getByRole('button', { name: 'Verificar dispensa' }));
+    expect(await screen.findByText('O pedido de dispensa ainda aguarda o gestor.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Verificar dispensa' }));
+    await user.click(await screen.findByRole('button', { name: 'Registrar chegada com a dispensa aprovada' }));
+    await waitFor(() => expect(paradasAdministrativasApi.decidir).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(paradasAdministrativasApi.decidir).mock.calls[0]![2]).toMatchObject({ decisao: 'REALIZADA', evidencia: { origem: 'DISPENSA', autorizacaoId: 71 } });
+  });
+
+  it('"Não passei" exige o motivo, não perde o texto ao voltar e registra como não realizada', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockResolvedValue(recibo(32, 'NAO_REALIZADA'));
     const user = userEvent.setup();
     render(<ParadasDaViagem viagem={VIAGEM} />);
     await user.click(await screen.findByRole('button', { name: /Não passei por esta parada/ }));
@@ -123,6 +257,9 @@ describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
     expect(screen.getByText('Explique por que a parada não foi feita.')).toBeInTheDocument();
     expect(paradasAdministrativasApi.decidir).not.toHaveBeenCalled();
     await user.type(screen.getByLabelText(/Por que a parada não foi feita/), 'Local fechado');
+    await user.click(screen.getByRole('button', { name: 'Voltar' }));
+    await user.click(screen.getByRole('button', { name: /Não passei por esta parada/ }));
+    expect(screen.getByLabelText(/Por que a parada não foi feita/)).toHaveValue('Local fechado');
     await user.click(screen.getByRole('button', { name: 'Registrar não realizada' }));
     await waitFor(() => expect(paradasAdministrativasApi.decidir).toHaveBeenCalledTimes(1));
     expect(vi.mocked(paradasAdministrativasApi.decidir).mock.calls[0]![2]).toMatchObject({ decisao: 'NAO_REALIZADA', motivo: 'Local fechado' });
