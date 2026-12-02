@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { Camera, Download, Flag, MapPin, Play } from 'lucide-react';
 import { Alert, Avatar, Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
 import { chaveViagem, rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } from '../../types/viagem';
-import { useAuth } from '../../contexts/AuthContext';
 import { HistoricoGeograficoViagem, podeVerHistorico, viagemTemHistorico } from './HistoricoGeograficoViagem';
 
 import { PainelRoteiroSvo, type AcessoRoteiroSvo } from './PainelRoteiroSvo';
@@ -91,10 +90,9 @@ export function DrawerDetalhesViagem({
   compacto = false,
   onRoteiroRevisado,
 }: DrawerDetalhesViagemProps) {
-  const { usuario } = useAuth();
+  const { usuario, versaoSessao } = useAuth();
   const gestorDaFrota = usuario?.perfil === PERFIS.ADMINISTRADOR || usuario?.perfil === PERFIS.GESTOR_FROTA;
   const [viagemState, setViagemState] = useState<Viagem | null>(viagemProp);
-  const { usuario } = useAuth();
 
   useEffect(() => {
     if (viagemProp) {
@@ -417,8 +415,11 @@ export function DrawerDetalhesViagem({
         {exibirHistorico && (
           <>
             <div className="h-px w-full bg-slate-100" />
-            {/* A chave zera o histórico ao trocar de viagem ou de conta */}
-            <HistoricoGeograficoViagem key={`${usuario?.id}:${chaveViagem(viagem)}`} viagem={viagem} />
+            {/* A chave zera o histórico ao trocar a autorização ou a viagem */}
+            <HistoricoGeograficoViagem
+              key={`${usuario?.id}:${usuario?.perfil}:${versaoSessao}:${viagem.tipo_operacao}:${chaveViagem(viagem)}`}
+              viagem={viagem}
+            />
           </>
         )}
       </div>

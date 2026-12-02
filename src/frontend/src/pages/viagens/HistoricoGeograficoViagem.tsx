@@ -138,11 +138,13 @@ function pontosDaViagem(viagem: Viagem): PontoRotaMapa[] {
 }
 
 export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
-  const { usuario } = useAuth();
+  const { usuario, versaoSessao } = useAuth();
+  const referencia = { operacao: viagem.tipo_operacao, id: viagem.id };
+  const contexto = JSON.stringify([usuario?.id ?? null, usuario?.perfil ?? null, versaoSessao, referencia.operacao, referencia.id]);
   const [estado, setEstado] = useState<Estado>({ fase: 'inicial' });
+  const [contextoRenderizado, setContextoRenderizado] = useState(contexto);
   const [ocupado, setOcupado] = useState<'pagina' | 'exportacao' | null>(null);
   const [aviso, setAviso] = useState('');
-  const referencia = { operacao: viagem.tipo_operacao, id: viagem.id };
   const podeExportar = usuario !== null && PERFIS_QUE_EXPORTAM[viagem.tipo_operacao].includes(usuario.perfil);
 
   // Cada consulta, página ou exportação pertence a uma geração. Fechar o painel, recomeçar a consulta,
@@ -151,9 +153,10 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
   const controles = useRef(new Set<AbortController>());
   const trava = useRef(false);
   const estadoAtual = useRef<Estado>(estado);
-  estadoAtual.current = estado;
-  const usuarioAtual = useRef(usuario?.id);
-  usuarioAtual.current = usuario?.id;
+  const contextoAtual = useRef(contexto);
+  contextoAtual.current = contexto;
+  const estadoVisivel = contextoRenderizado === contexto ? estado : { fase: 'inicial' as const };
+  estadoAtual.current = estadoVisivel;
 
   const invalidar = () => {
     geracao.current += 1;
@@ -166,13 +169,13 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
     return () => invalidar();
   }, []);
   useEffect(() => {
-    // Troca de conta com o painel aberto: o histórico da conta anterior sai da tela
-    if (estadoAtual.current.fase === 'inicial') return;
+    // Conta, perfil, sessão ou viagem mudou: dados e ações anteriores deixam de valer
     invalidar();
+    setContextoRenderizado(contexto);
     setOcupado(null);
     setEstado({ fase: 'inicial' });
     setAviso('');
-  }, [usuario?.id]);
+  }, [contexto]);
 
   const novoControle = () => {
     const c = new AbortController();
@@ -190,8 +193,10 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
   };
 
   const carregar = async (motivo?: string) => {
+    if (!podeVerHistorico(usuario?.perfil, viagem)) return;
     invalidar();
     const minha = geracao.current;
+    const meuContexto = contexto;
     const c = novoControle();
     trava.current = true;
     setOcupado('pagina');
@@ -199,11 +204,11 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
     setAviso('');
     try {
       const pagina = await historicoGeograficoApi.consultar(referencia, { cursor: undefined, signal: c.signal });
-      if (minha !== geracao.current) return;
+      if (minha !== geracao.current || meuContexto !== contextoAtual.current) return;
       setEstado(aplicarPagina(null, pagina, false)!);
       setAviso(motivo ?? 'Histórico geográfico carregado.');
     } catch (erro) {
-      if (cancelado(erro, c) || minha !== geracao.current) return;
+      if (cancelado(erro, c) || minha !== geracao.current || meuContexto !== contextoAtual.current) return;
       perderAcesso(erro);
     } finally {
       controles.current.delete(c);
@@ -215,15 +220,17 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
   };
 
   const carregarMais = async () => {
+    if (!podeVerHistorico(usuario?.perfil, viagem)) return;
     const atual = estadoAtual.current;
     if (trava.current || atual.fase !== 'pronto' || !atual.cursor) return;
     trava.current = true;
     const minha = geracao.current;
+    const meuContexto = contexto;
     const c = novoControle();
     setOcupado('pagina');
     try {
       const pagina = await historicoGeograficoApi.consultar(referencia, { cursor: atual.cursor, signal: c.signal });
-      if (minha !== geracao.current) return;
+      if (minha !== geracao.current || meuContexto !== contextoAtual.current) return;
       const proximo = aplicarPagina(atual, pagina, true);
       if (!proximo) {
         // A retenção mudou entre as páginas: o que estava acumulado pode ter sido removido
@@ -234,7 +241,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
       setEstado(proximo);
       setAviso(pagina.estadoEvidencias === 'DISPONIVEL' ? 'Mais pontos carregados.' : MENSAGEM_ESTADO[pagina.estadoEvidencias]);
     } catch (erro) {
-      if (cancelado(erro, c) || minha !== geracao.current) return;
+      if (cancelado(erro, c) || minha !== geracao.current || meuContexto !== contextoAtual.current) return;
       if (erro instanceof ApiError && [401, 403, 404].includes(erro.status)) perderAcesso(erro);
       else setAviso(`Não foi possível carregar mais pontos: ${mensagemDoErro(erro).mensagem}`);
     } finally {
@@ -247,18 +254,18 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
   };
 
   const exportar = async () => {
-    if (trava.current || estadoAtual.current.fase !== 'pronto') return;
+    if (!podeExportar || trava.current || estadoAtual.current.fase !== 'pronto') return;
     trava.current = true;
     const minha = geracao.current;
+    const meuContexto = contexto;
     const sessao = tokenStorage.revisao();
-    const conta = usuarioAtual.current;
     const c = novoControle();
     setOcupado('exportacao');
     setAviso('Gerando a exportação...');
     try {
       const arquivo = await historicoGeograficoApi.exportar(referencia, { signal: c.signal });
-      // Só salva se a tela, a conta e a sessão ainda forem as do pedido
-      if (minha !== geracao.current || c.signal.aborted || conta !== usuarioAtual.current) return;
+      // Só salva se a tela e todo o contexto de autorização ainda forem os do pedido
+      if (minha !== geracao.current || c.signal.aborted || meuContexto !== contextoAtual.current) return;
       if (sessao !== tokenStorage.revisao()) {
         setAviso('A sessão mudou durante a exportação, e o arquivo foi descartado. Exporte de novo.');
         return;
@@ -266,7 +273,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
       salvarExportacaoHistorico(arquivo);
       setAviso(`Exportação ${arquivo.nome} gerada.`);
     } catch (erro) {
-      if (cancelado(erro, c) || minha !== geracao.current) return;
+      if (cancelado(erro, c) || minha !== geracao.current || meuContexto !== contextoAtual.current) return;
       if (erro instanceof ApiError && [401, 403, 404].includes(erro.status)) {
         perderAcesso(erro);
       } else if (erro instanceof ApiError && erro.codigo === 'HISTORICO_SEM_EVIDENCIAS') {
@@ -286,6 +293,8 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
     }
   };
 
+  if (!podeVerHistorico(usuario?.perfil, viagem)) return null;
+
   return (
     <section aria-labelledby={`historico-${viagem.tipo_operacao}-${viagem.id}`} className="space-y-3">
       <h3
@@ -295,7 +304,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
         Histórico geográfico
       </h3>
 
-      {estado.fase === 'inicial' && (
+      {estadoVisivel.fase === 'inicial' && (
         <div className="space-y-2">
           <p className="m-0 text-xs text-neutral">
             Rota planejada, pontos registrados e períodos sem sinal, depois da viagem. Não há acompanhamento ao vivo.
@@ -306,12 +315,12 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
         </div>
       )}
 
-      {estado.fase === 'carregando' && <p className="m-0 text-xs text-neutral">Carregando histórico geográfico...</p>}
+      {estadoVisivel.fase === 'carregando' && <p className="m-0 text-xs text-neutral">Carregando histórico geográfico...</p>}
 
-      {estado.fase === 'erro' && (
-        <Alert tone={estado.podeTentar ? 'danger' : 'warning'}>
-          <span>{estado.mensagem}</span>
-          {estado.podeTentar && (
+      {estadoVisivel.fase === 'erro' && (
+        <Alert tone={estadoVisivel.podeTentar ? 'danger' : 'warning'}>
+          <span>{estadoVisivel.mensagem}</span>
+          {estadoVisivel.podeTentar && (
             <Button type="button" variant="outline" size="sm" className="mt-2" onClick={() => void carregar()}>
               Tentar novamente
             </Button>
@@ -319,13 +328,13 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
         </Alert>
       )}
 
-      {estado.fase === 'pronto' && (
+      {estadoVisivel.fase === 'pronto' && (
         <ConteudoHistorico
           viagem={viagem}
-          historico={estado.historico}
-          evidencias={estado.evidencias}
-          segmentos={estado.segmentos}
-          temMais={Boolean(estado.cursor)}
+          historico={estadoVisivel.historico}
+          evidencias={estadoVisivel.evidencias}
+          segmentos={estadoVisivel.segmentos}
+          temMais={Boolean(estadoVisivel.cursor)}
           ocupado={ocupado}
           onCarregarMais={() => void carregarMais()}
           onExportar={podeExportar ? () => void exportar() : undefined}

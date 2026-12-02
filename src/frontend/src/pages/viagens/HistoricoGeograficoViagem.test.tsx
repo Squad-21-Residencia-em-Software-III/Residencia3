@@ -6,11 +6,11 @@ import type { EvidenciaGeografica, HistoricoGeografico } from '../../services/ap
 import { PERFIS, type Perfil } from '../../types/usuario';
 import type { Viagem } from '../../types/viagem';
 
-const estado = vi.hoisted(() => ({ perfil: 'GESTOR_FROTA' as string, usuarioId: 9, flags: { mapasInternos: true, mapasSvo: true } as Record<string, boolean> }));
+const estado = vi.hoisted(() => ({ perfil: 'GESTOR_FROTA' as string, usuarioId: 9, versaoSessao: 1, flags: { mapasInternos: true, mapasSvo: true } as Record<string, boolean> }));
 const api = vi.hoisted(() => ({ consultar: vi.fn(), exportar: vi.fn() }));
 const salvar = vi.hoisted(() => vi.fn());
 
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: estado.usuarioId, perfil: estado.perfil } }) }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: estado.usuarioId, perfil: estado.perfil }, versaoSessao: estado.versaoSessao }) }));
 vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: (chave: string) => estado.flags[chave] ?? false }));
 vi.mock('../../services/api/historicoGeograficoApi', () => ({ historicoGeograficoApi: api, salvarExportacaoHistorico: salvar, LIMITE_PAGINA_HISTORICO: 100 }));
 
@@ -62,6 +62,7 @@ function resposta(parcial: Partial<HistoricoGeografico> = {}): HistoricoGeografi
 beforeEach(() => {
   estado.perfil = PERFIS.GESTOR_FROTA;
   estado.usuarioId = 9;
+  estado.versaoSessao = 1;
   estado.flags = { mapasInternos: true, mapasSvo: true };
   api.consultar.mockResolvedValue(resposta());
   api.exportar.mockResolvedValue(ARQUIVO);
@@ -202,6 +203,62 @@ describe('HistoricoGeograficoViagem', () => {
     expect(sinal?.aborted).toBe(true);
   });
 
+  it('mesmo usuário com nova sessão: cancela a consulta pendente e descarta a resposta', async () => {
+    let resolver: (v: HistoricoGeografico) => void = () => undefined;
+    let sinal: AbortSignal | undefined;
+    api.consultar.mockImplementation((_ref, opcoes) => {
+      sinal = opcoes.signal;
+      return new Promise((r) => { resolver = r; });
+    });
+    const user = userEvent.setup();
+    const props = { viagem: viagem() };
+    const { rerender } = render(<HistoricoGeograficoViagem {...props} />);
+    await user.click(await screen.findByRole('button', { name: 'Ver histórico geográfico' }));
+    estado.versaoSessao += 1;
+    rerender(<HistoricoGeograficoViagem {...props} />);
+    expect(sinal?.aborted).toBe(true);
+    resolver(resposta());
+    expect(await screen.findByRole('button', { name: 'Ver histórico geográfico' })).toBeInTheDocument();
+    expect(screen.queryByText('Versões do roteiro')).not.toBeInTheDocument();
+  });
+
+  it('mudança de perfil no mesmo usuário invalida a consulta pendente', async () => {
+    let resolver: (v: HistoricoGeografico) => void = () => undefined;
+    let sinal: AbortSignal | undefined;
+    api.consultar.mockImplementation((_ref, opcoes) => {
+      sinal = opcoes.signal;
+      return new Promise((r) => { resolver = r; });
+    });
+    const user = userEvent.setup();
+    const props = { viagem: viagem() };
+    const { rerender } = render(<HistoricoGeograficoViagem {...props} />);
+    await user.click(await screen.findByRole('button', { name: 'Ver histórico geográfico' }));
+    estado.perfil = PERFIS.ADMINISTRADOR;
+    rerender(<HistoricoGeograficoViagem {...props} />);
+    expect(sinal?.aborted).toBe(true);
+    resolver(resposta());
+    expect(await screen.findByRole('button', { name: 'Ver histórico geográfico' })).toBeInTheDocument();
+    expect(screen.queryByText('Versões do roteiro')).not.toBeInTheDocument();
+  });
+
+  it('troca de operação e viagem invalida a consulta e exige outra autorização explícita', async () => {
+    let resolver: (v: HistoricoGeografico) => void = () => undefined;
+    let sinal: AbortSignal | undefined;
+    api.consultar.mockImplementation((_ref, opcoes) => {
+      sinal = opcoes.signal;
+      return new Promise((r) => { resolver = r; });
+    });
+    const user = userEvent.setup();
+    estado.perfil = PERFIS.ADMINISTRADOR;
+    const { rerender } = render(<HistoricoGeograficoViagem viagem={viagem()} />);
+    await user.click(await screen.findByRole('button', { name: 'Ver histórico geográfico' }));
+    rerender(<HistoricoGeograficoViagem viagem={viagem({ id: 8, tipo_operacao: 'SVO' })} />);
+    expect(sinal?.aborted).toBe(true);
+    resolver(resposta());
+    expect(await screen.findByRole('button', { name: 'Ver histórico geográfico' })).toBeInTheDocument();
+    expect(api.consultar).toHaveBeenCalledTimes(1);
+  });
+
   async function abrirPronto(primeira = resposta()) {
     api.consultar.mockResolvedValueOnce(primeira);
     const user = userEvent.setup();
@@ -305,6 +362,24 @@ describe('HistoricoGeograficoViagem', () => {
     expect(screen.queryByText('Versões do roteiro')).not.toBeInTheDocument();
   });
 
+  it('mesmo usuário com nova versaoSessao durante exportação cancela e descarta o arquivo', async () => {
+    let resolver: (v: typeof ARQUIVO) => void = () => undefined;
+    let sinal: AbortSignal | undefined;
+    api.exportar.mockImplementation((_ref, opcoes) => {
+      sinal = opcoes.signal;
+      return new Promise((r) => { resolver = r; });
+    });
+    const { user, rerender } = await abrirPronto();
+    await user.click(screen.getByRole('button', { name: 'Exportar evidências (CSV)' }));
+    estado.versaoSessao += 1;
+    rerender(<HistoricoGeograficoViagem viagem={viagem()} />);
+    expect(sinal?.aborted).toBe(true);
+    resolver(ARQUIVO);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(salvar).not.toHaveBeenCalled();
+    expect(screen.queryByText('Versões do roteiro')).not.toBeInTheDocument();
+  });
+
   it('cancelamento do download não vira mensagem de erro', async () => {
     api.exportar.mockRejectedValue(new ApiError('Cancelado', 0, [], CODIGO_CANCELADO));
     const { user } = await abrirPronto();
@@ -333,6 +408,7 @@ describe('HistoricoGeograficoViagem', () => {
 
   it('deslocamento SVO ainda não encerrado (409): explica sem mostrar dados', async () => {
     api.consultar.mockRejectedValue(new ApiError('Não encerrado', 409, [], 'HISTORICO_OPERACAO_NAO_ENCERRADA'));
+    estado.perfil = PERFIS.GESTOR_SVO;
     const user = userEvent.setup();
     render(<HistoricoGeograficoViagem viagem={viagem({ tipo_operacao: 'SVO' })} />);
     await user.click(screen.getByRole('button', { name: 'Ver histórico geográfico' }));
