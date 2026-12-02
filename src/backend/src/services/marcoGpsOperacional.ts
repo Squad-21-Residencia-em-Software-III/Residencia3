@@ -37,15 +37,28 @@ export async function gestorCompetenteGps(trx: Knex.Transaction, autorId: number
   return resultado?.competente === true;
 }
 
-export async function revalidarAutorGps(trx: Knex.Transaction, autor: AutorMarcoGps) {
+export interface SessaoOperacionalValidada {
+  id: string;
+  versao: number;
+  expiraEm: number;
+}
+
+export async function revalidarSessaoOperacionalGps(
+  trx: Knex.Transaction,
+  autor: AutorMarcoGps,
+): Promise<SessaoOperacionalValidada | undefined> {
   const conta = await trx('usuarios').where({ id: autor.id }).forShare().first('ativo', 'perfil', 'versao_sessao');
   if (!conta?.ativo || conta.perfil !== autor.perfil) throw new AppError('Perfil operacional inválido.', 403);
-  if (!autor.tokenOperacional) return;
+  if (!autor.tokenOperacional) return undefined;
   const sessao = await authService.sessaoDeCaptura(autor.tokenOperacional, trx);
   if (sessao.usuario.id !== autor.id || sessao.versao !== conta.versao_sessao) {
     throw new AppError('Sessão operacional inválida.', 401);
   }
-  return sessao.id;
+  return { id: sessao.id, versao: sessao.versao, expiraEm: sessao.expiraEm };
+}
+
+export async function revalidarAutorGps(trx: Knex.Transaction, autor: AutorMarcoGps) {
+  return (await revalidarSessaoOperacionalGps(trx, autor))?.id;
 }
 
 function apresentarRecibo(recibo: Pick<Recibo, 'checkpoint_id' | 'confirmado_em'>, entrada: EntradaMarcoGps) {
@@ -60,10 +73,26 @@ function apresentarRecibo(recibo: Pick<Recibo, 'checkpoint_id' | 'confirmado_em'
 
 export async function prepararReenvioMarco(
   trx: Knex.Transaction, autor: AutorMarcoGps, registro: Registro, escopo: string,
-  entrada: EntradaMarcoGps | undefined, km?: number, foto?: number,
+  entrada: EntradaMarcoGps | undefined, km?: number, foto?: number, sessaoValidada?: SessaoOperacionalValidada,
 ) {
   if (!entrada) return;
-  const sessao = await revalidarAutorGps(trx, autor);
+  let sessao = await revalidarAutorGps(trx, autor);
+  if (!sessao && sessaoValidada) {
+    // Mesmo sem token do motorista (ex.: disparo por gestor), exige versão de sessão ativa e não expirada no servidor.
+    const conta = await trx('usuarios').where({ id: autor.id }).forShare().first('ativo', 'perfil', 'versao_sessao');
+    const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+    const agoraMs = new Date(agora).getTime();
+    if (
+      !conta?.ativo ||
+      conta.perfil !== autor.perfil ||
+      Number(conta.versao_sessao) !== sessaoValidada.versao ||
+      !Number.isFinite(sessaoValidada.expiraEm) ||
+      sessaoValidada.expiraEm <= agoraMs
+    ) {
+      throw new AppError('Sessão operacional inválida ou expirada.', 401);
+    }
+    sessao = sessaoValidada.id;
+  }
   if (autor.perfil === PERFIS.GESTOR_FROTA) {
     const viagemId = Number(escopo.split(':')[2]);
     if (!await gestorCompetenteGps(trx, autor.id, { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'SAIDA' })) {
