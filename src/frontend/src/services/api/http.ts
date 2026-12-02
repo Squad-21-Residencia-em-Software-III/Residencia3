@@ -205,15 +205,19 @@ function extrairNomeArquivo(contentDisposition: string | null): string | null {
 export async function downloadBlob(
   caminho: string,
   query?: Record<string, string | number | boolean | undefined>,
+  /** `signal` cancela o download (ex.: tela fechada); cancelado, vira ApiError com CODIGO_CANCELADO. */
+  opcoes: { signal?: AbortSignal } = {},
 ): Promise<ResultadoDownload> {
-  return executarDownload(caminho, query, true);
+  return executarDownload(caminho, query, true, opcoes.signal);
 }
 
 async function executarDownload(
   caminho: string,
   query: Record<string, string | number | boolean | undefined> | undefined,
   podeRenovar: boolean,
+  signal?: AbortSignal,
 ): Promise<ResultadoDownload> {
+  const cancelado = () => new ApiError('O envio foi cancelado.', 0, [], CODIGO_CANCELADO);
   const url = new URL(`${BASE_URL}${caminho}`, window.location.origin);
   for (const [chave, valor] of Object.entries(query ?? {})) {
     if (valor !== undefined && valor !== '') url.searchParams.set(chave, String(valor));
@@ -230,17 +234,20 @@ async function executarDownload(
       method: 'GET',
       headers,
       credentials: 'include',
+      signal,
     });
   } catch {
+    if (signal?.aborted) throw cancelado();
     throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0);
   }
 
   if (!resposta.ok) {
     const dados = await resposta.json().catch(() => null);
     if (resposta.status === 401 && revisao === revisaoSessao) {
-      const renovou = podeRenovar && (await renovarUmaVez(revisao));
+      const renovou = podeRenovar && !signal?.aborted && (await renovarUmaVez(revisao));
+      if (signal?.aborted) throw cancelado();
       if (renovou && revisao === revisaoSessao) {
-        return executarDownload(caminho, query, false);
+        return executarDownload(caminho, query, false, signal);
       }
       if (revisao === revisaoSessao) {
         tokenStorage.clear();
@@ -260,8 +267,16 @@ async function executarDownload(
     );
   }
 
+  let blob: Blob;
+  try {
+    blob = await resposta.blob();
+  } catch {
+    if (signal?.aborted) throw cancelado();
+    throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0);
+  }
+  if (signal?.aborted) throw cancelado();
   return {
-    blob: await resposta.blob(),
+    blob,
     filename: extrairNomeArquivo(resposta.headers.get('Content-Disposition')),
   };
 }
