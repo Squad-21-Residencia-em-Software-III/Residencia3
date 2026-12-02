@@ -8,8 +8,8 @@ import { ApiError } from '../../services/api/http';
 import { recursoAtivo } from '../../config/recursosBackend';
 import type { Viagem } from '../../types/viagem';
 
-const auth = vi.hoisted(() => ({ id: 5 }));
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: auth.id, perfil: 'MOTORISTA_FROTA' } }) }));
+const auth = vi.hoisted(() => ({ id: 5, perfil: 'MOTORISTA_FROTA', versaoSessao: 1 }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: auth.id, perfil: auth.perfil }, versaoSessao: auth.versaoSessao }) }));
 vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: vi.fn(() => true) }));
 vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
   ...(await original<typeof import('../../services/api/roteiroAdministrativoApi')>()),
@@ -48,6 +48,8 @@ const voltarAoApp = () => act(() => { document.dispatchEvent(new Event('visibili
 describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
   beforeEach(() => {
     auth.id = 5;
+    auth.perfil = 'MOTORISTA_FROTA';
+    auth.versaoSessao = 1;
     vi.mocked(recursoAtivo).mockReturnValue(true);
     vi.mocked(roteiroAdministrativoApi.consultar).mockReset().mockResolvedValue(roteiro(['REALIZADA', 'PENDENTE', 'PENDENTE']));
     vi.mocked(paradasAdministrativasApi.decidir).mockReset();
@@ -220,8 +222,78 @@ describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
     const user = userEvent.setup();
     render(<ParadasDaViagem viagem={VIAGEM} />);
     await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
-    expect(await screen.findByText('Sessão expirada')).toBeInTheDocument();
+    expect(await screen.findByText(/Sessão expirada/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Enviar de novo/ })).not.toBeInTheDocument();
+  });
+
+  it.each(['sessão', 'conta', 'perfil', 'viagem'])('descarta GPS ao mudar %s', async (mudanca) => {
+    let resolver!: (gps: typeof GPS) => void;
+    vi.mocked(capturarPosicaoAtual).mockImplementation(() => new Promise((r) => { resolver = r; }));
+    const user = userEvent.setup();
+    const { rerender } = render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei na parada 2/ }));
+    if (mudanca === 'sessão') auth.versaoSessao++;
+    if (mudanca === 'conta') auth.id++;
+    if (mudanca === 'perfil') auth.perfil = 'GESTOR_FROTA';
+    rerender(<ParadasDaViagem viagem={mudanca === 'viagem' ? { ...VIAGEM, id: 41 } : VIAGEM} />);
+    await act(async () => resolver(GPS));
+    expect(paradasAdministrativasApi.decidir).not.toHaveBeenCalled();
+  });
+
+  it('descarta decisão pendente ao iniciar nova sessão', async () => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockRejectedValue(new ApiError('Sem conexão', 0));
+    const user = userEvent.setup();
+    const { rerender } = render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei/ }));
+    expect(await screen.findByRole('button', { name: /Enviar de novo/ })).toBeInTheDocument();
+    auth.versaoSessao++;
+    rerender(<ParadasDaViagem viagem={VIAGEM} />);
+    expect(screen.queryByRole('button', { name: /Enviar de novo/ })).not.toBeInTheDocument();
+    expect(paradasAdministrativasApi.decidir).toHaveBeenCalledTimes(1);
+  });
+
+  it('não anuncia resposta de decisão após nova sessão', async () => {
+    let resolver!: (valor: ReturnType<typeof recibo>) => void;
+    vi.mocked(paradasAdministrativasApi.decidir).mockImplementation(() => new Promise((r) => { resolver = r; }));
+    const user = userEvent.setup();
+    const { rerender } = render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei/ }));
+    await waitFor(() => expect(paradasAdministrativasApi.decidir).toHaveBeenCalled());
+    const signal = vi.mocked(paradasAdministrativasApi.decidir).mock.calls[0]![3]!;
+    auth.versaoSessao++;
+    rerender(<ParadasDaViagem viagem={VIAGEM} />);
+    expect(signal.aborted).toBe(true);
+    await act(async () => resolver(recibo(32, 'REALIZADA')));
+    expect(screen.queryByText(/registrada como realizada/)).not.toBeInTheDocument();
+  });
+
+  it('descarta resposta tardia de dispensa após troca de conta', async () => {
+    vi.mocked(capturarPosicaoAtual).mockRejectedValue(new Error('GPS indisponível'));
+    let resolver!: (valor: unknown) => void;
+    vi.mocked(paradasAdministrativasApi.pedirDispensa).mockImplementation(() => new Promise((r) => { resolver = r; }));
+    const user = userEvent.setup();
+    const { rerender } = render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei/ }));
+    await user.type(await screen.findByLabelText('Motivo para o gestor'), 'Sem GPS');
+    await user.click(screen.getByRole('button', { name: 'Pedir dispensa' }));
+    const signal = vi.mocked(paradasAdministrativasApi.pedirDispensa).mock.calls[0]![4]!;
+    auth.id++;
+    rerender(<ParadasDaViagem viagem={VIAGEM} />);
+    expect(signal.aborted).toBe(true);
+    await act(async () => resolver({}));
+    expect(screen.queryByText(/Pedido de dispensa enviado/)).not.toBeInTheDocument();
+  });
+
+  it.each([401, 403])('revogação %s remove dados e exige nova consulta', async (status) => {
+    vi.mocked(paradasAdministrativasApi.decidir).mockRejectedValue(new ApiError('Acesso negado', status));
+    const user = userEvent.setup();
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    await user.click(await screen.findByRole('button', { name: /Cheguei/ }));
+    expect(await screen.findByText(/Acesso negado/)).toBeInTheDocument();
+    expect(screen.queryByText('Parada B')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Cheguei|Enviar de novo/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByRole('button', { name: /Cheguei/ })).toBeInTheDocument();
   });
 
   it('sem localização: explica, não envia e oferece a dispensa do gestor', async () => {
@@ -239,7 +311,7 @@ describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
 
     await user.type(screen.getByLabelText('Motivo para o gestor'), 'GPS não pega no subsolo');
     await user.click(screen.getByRole('button', { name: 'Pedir dispensa' }));
-    await waitFor(() => expect(paradasAdministrativasApi.pedirDispensa).toHaveBeenCalledWith(40, 32, 3, 'GPS não pega no subsolo'));
+    await waitFor(() => expect(paradasAdministrativasApi.pedirDispensa).toHaveBeenCalledWith(40, 32, 3, 'GPS não pega no subsolo', expect.any(AbortSignal)));
     await user.click(screen.getByRole('button', { name: 'Verificar dispensa' }));
     expect(await screen.findByText('O pedido de dispensa ainda aguarda o gestor.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Verificar dispensa' }));

@@ -46,7 +46,7 @@ export function paradasNoCartao(viagem: Pick<Viagem, 'tipo_operacao' | 'status'>
 
 type Tentativa = {
   viagemId: number;
-  usuarioId: number | undefined;
+  contexto: string;
   paradaId: number;
   numero: number;
   versaoRoteiro: number;
@@ -60,9 +60,11 @@ const resultadoIncerto = (erro: unknown) =>
   !(erro instanceof ApiError) || erro.status === 0 || erro.status === 408 || erro.status >= 500;
 
 export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
-  const { usuario } = useAuth();
+  const { usuario, versaoSessao } = useAuth();
+  const contexto = JSON.stringify([usuario?.id ?? null, usuario?.perfil ?? null, versaoSessao, viagem.tipo_operacao, viagem.id, viagem.solicitacao_id]);
   const idTitulo = useId();
   const idMotivo = useId();
+  const [contextoRenderizado, setContextoRenderizado] = useState(contexto);
   const [roteiro, setRoteiro] = useState<RoteiroAdministrativo | null>(null);
   /** O roteiro na tela é o que o servidor confirmou por último; sem isso, nenhuma decisão é oferecida. */
   const [confirmado, setConfirmado] = useState(false);
@@ -80,8 +82,30 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
   const trava = useRef(false);
   const geracao = useRef(0);
   const carga = useRef<AbortController | null>(null);
-  const usuarioAtual = useRef(usuario?.id);
-  usuarioAtual.current = usuario?.id;
+  const contextoAtual = useRef(contexto);
+  contextoAtual.current = contexto;
+  const operacao = useRef<AbortController | null>(null);
+
+  const perderAcesso = (erro: unknown) => {
+    if (!(erro instanceof ApiError) || (erro.status !== 401 && erro.status !== 403)) return false;
+    geracao.current += 1;
+    carga.current?.abort();
+    operacao.current?.abort();
+    trava.current = false;
+    setFase('ocioso');
+    setCarregando(false);
+    setRoteiro(null);
+    setConfirmado(false);
+    setPendente(null);
+    setSemGps(null);
+    setDispensas(null);
+    setMotivo('');
+    setMotivoDispensa('');
+    setPedindoMotivo(false);
+    setAviso(null);
+    setErroCarga(mensagemDeErro(erro));
+    return true;
+  };
 
   /** Consulta o roteiro. Devolve se a lista na tela foi confirmada pelo servidor. */
   const carregar = useCallback(async (): Promise<boolean> => {
@@ -92,7 +116,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     setCarregando(true);
     try {
       const atual = await roteiroAdministrativoApi.consultar(viagem.solicitacao_id, controle.signal);
-      if (controle.signal.aborted || minha !== geracao.current) return false;
+      if (controle.signal.aborted || minha !== geracao.current || contexto !== contextoAtual.current) return false;
       if (atual.viagemId !== viagem.id) {
         setConfirmado(false);
         setErroCarga('o roteiro devolvido não é desta viagem.');
@@ -103,7 +127,8 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
       setErroCarga(null);
       return true;
     } catch (erro) {
-      if (controle.signal.aborted || minha !== geracao.current || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)) return false;
+      if (controle.signal.aborted || minha !== geracao.current || contexto !== contextoAtual.current || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)) return false;
+      if (perderAcesso(erro)) return false;
       setConfirmado(false);
       if (erro instanceof ApiError && erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') setDesligado(true);
       else setErroCarga(mensagemDeErro(erro));
@@ -111,21 +136,28 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     } finally {
       if (minha === geracao.current && !controle.signal.aborted) setCarregando(false);
     }
-  }, [viagem.id, viagem.solicitacao_id]);
+  }, [viagem.id, viagem.solicitacao_id, contexto]);
 
   useEffect(() => {
     geracao.current += 1;
+    setContextoRenderizado(contexto);
     setRoteiro(null);
     setConfirmado(false);
     setPendente(null);
     setAviso(null);
     setSemGps(null);
+    setDispensas(null);
+    setMotivo('');
+    setMotivoDispensa('');
+    setPedindoMotivo(false);
+    setErroCarga(null);
+    setDesligado(false);
     trava.current = false;
     setFase('ocioso');
-    void carregar();
+    if (usuario) void carregar();
     // Volta do app de navegação, foco ou conexão: o roteiro pode ter mudado
     const revalidar = () => {
-      if (document.visibilityState === 'visible' && !trava.current) void carregar();
+      if (usuario && document.visibilityState === 'visible' && !trava.current) void carregar();
     };
     document.addEventListener('visibilitychange', revalidar);
     window.addEventListener('focus', revalidar);
@@ -133,17 +165,14 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     return () => {
       geracao.current += 1;
       carga.current?.abort();
+      operacao.current?.abort();
       document.removeEventListener('visibilitychange', revalidar);
       window.removeEventListener('focus', revalidar);
       window.removeEventListener('online', revalidar);
     };
   }, [carregar]);
 
-  useEffect(() => {
-    // Outra conta no aparelho: a decisão pendente da conta anterior não é reenviada
-    setPendente((p) => (p && p.usuarioId !== usuario?.id ? null : p));
-  }, [usuario?.id]);
-
+  if (contexto !== contextoRenderizado) return null;
   if (desligado || (roteiro && confirmado && roteiro.paradas.length === 0)) return null;
 
   const paradas = roteiro?.paradas ?? [];
@@ -158,11 +187,14 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     if (trava.current) return;
     trava.current = true;
     const minha = geracao.current;
-    const vale = () => minha === geracao.current;
+    const controle = new AbortController();
+    operacao.current = controle;
+    const vale = () => minha === geracao.current && contexto === contextoAtual.current && !controle.signal.aborted;
     try {
       await acao(vale);
     } finally {
       if (vale()) {
+        operacao.current = null;
         trava.current = false;
         setFase('ocioso');
       }
@@ -171,7 +203,8 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
 
   async function enviar(tentativa: Tentativa, vale: () => boolean) {
     // A tentativa só vale para a viagem e a conta em que nasceu
-    if (tentativa.viagemId !== viagem.id || tentativa.usuarioId !== usuarioAtual.current) {
+    if (!vale()) return;
+    if (tentativa.viagemId !== viagem.id || tentativa.contexto !== contextoAtual.current) {
       setPendente(null);
       setAviso({ tom: 'warning', texto: 'A decisão pendente era de outra viagem ou conta e foi descartada.' });
       return;
@@ -185,7 +218,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
         ...(tentativa.decisao === 'REALIZADA'
           ? { decisao: 'REALIZADA', evidencia: tentativa.evidencia }
           : { decisao: 'NAO_REALIZADA', motivo: tentativa.motivo }),
-      });
+      }, operacao.current?.signal);
       if (!vale()) return;
       setPendente(null);
       setPedindoMotivo(false);
@@ -203,13 +236,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
       }
     } catch (erro) {
       if (!vale()) return;
-      if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403)) {
-        // Sem sessão ou sem vínculo: nada é reenviado, nem sob outra conta
-        setPendente(null);
-        const codigo = erro.codigo;
-        setAviso({ tom: 'danger', texto: (codigo && MENSAGENS_DECISAO_PARADA[codigo]) || mensagemDeErro(erro) });
-        return;
-      }
+      if (perderAcesso(erro)) return;
       if (resultadoIncerto(erro)) {
         setPendente(tentativa);
         setAviso({ tom: 'warning', texto: 'Sem confirmação do servidor: a decisão ainda não aparece como registrada. Envie de novo quando houver conexão; o envio repete a mesma decisão.' });
@@ -233,12 +260,13 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
   }
 
   const novaTentativa = (parada: ParadaRoteiroAdm, numero: number, versao: number, decisao: DecisaoParada): Tentativa => ({
-    viagemId: viagem.id, usuarioId: usuarioAtual.current, paradaId: parada.id, numero, versaoRoteiro: versao,
+    viagemId: viagem.id, contexto, paradaId: parada.id, numero, versaoRoteiro: versao,
     chave: crypto.randomUUID(), ...decisao,
   });
 
   const cheguei = () => comTrava(async (vale) => {
     if (!roteiro || !proxima || !confirmado || pendente) return;
+    const contextoCapturado = contexto;
     const alvo = { parada: proxima, numero: indiceProxima + 1, versao: roteiro.versaoRoteiro };
     setFase('gps');
     setAviso({ tom: 'info', texto: 'Obtendo a localização do aparelho…' });
@@ -255,7 +283,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
       });
       return;
     }
-    if (!vale()) return;
+    if (!vale() || contextoCapturado !== contextoAtual.current) return;
     await enviar(novaTentativa(alvo.parada, alvo.numero, alvo.versao, { decisao: 'REALIZADA', evidencia: { origem: 'GPS', gps } }), vale);
   });
 
@@ -271,14 +299,14 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
   });
 
   const reenviar = () => comTrava(async (vale) => {
-    if (pendente) await enviar(pendente, vale);
+    if (pendente && confirmado && !carregando) await enviar(pendente, vale);
   });
 
   const verificarDispensa = () => comTrava(async (vale) => {
     if (!semGps) return;
     setFase('dispensa');
     try {
-      const lista = await paradasAdministrativasApi.consultarDispensas(viagem.id, semGps.paradaId, semGps.versao);
+      const lista = await paradasAdministrativasApi.consultarDispensas(viagem.id, semGps.paradaId, semGps.versao, operacao.current?.signal);
       if (!vale()) return;
       setDispensas(lista);
       if (!dispensaValida(lista)) {
@@ -288,7 +316,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
         });
       }
     } catch (erro) {
-      if (vale()) setAviso({ tom: 'danger', texto: `Não foi possível consultar a dispensa: ${mensagemDeErro(erro)}` });
+      if (vale() && !perderAcesso(erro)) setAviso({ tom: 'danger', texto: `Não foi possível consultar a dispensa: ${mensagemDeErro(erro)}` });
     }
   });
 
@@ -301,12 +329,12 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     }
     setFase('dispensa');
     try {
-      await paradasAdministrativasApi.pedirDispensa(viagem.id, semGps.paradaId, semGps.versao, texto);
+      await paradasAdministrativasApi.pedirDispensa(viagem.id, semGps.paradaId, semGps.versao, texto, operacao.current?.signal);
       if (!vale()) return;
       setMotivoDispensa('');
       setAviso({ tom: 'info', texto: 'Pedido de dispensa enviado ao gestor. Depois da aprovação, toque em "Verificar dispensa".' });
     } catch (erro) {
-      if (vale()) setAviso({ tom: 'danger', texto: `Não foi possível pedir a dispensa: ${mensagemDeErro(erro)}` });
+      if (vale() && !perderAcesso(erro)) setAviso({ tom: 'danger', texto: `Não foi possível pedir a dispensa: ${mensagemDeErro(erro)}` });
     }
   });
 
@@ -368,7 +396,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
         {aviso && <Alert tone={aviso.tom}>{aviso.texto}</Alert>}
 
         {pendente && (
-          <Button type="button" className={BOTAO_GRANDE} disabled={ocupado} onClick={() => void reenviar()}>
+          <Button type="button" className={BOTAO_GRANDE} disabled={ocupado || !confirmado} onClick={() => void reenviar()}>
             {fase === 'enviando' ? 'Enviando…' : `Enviar de novo a parada ${pendente.numero}`}
           </Button>
         )}

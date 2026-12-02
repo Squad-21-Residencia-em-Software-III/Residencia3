@@ -116,6 +116,7 @@ export const paradasAdministrativasApi = {
     viagemId: number,
     paradaId: number,
     entrada: { versaoRoteiro: number; chaveIdempotencia: string } & DecisaoParada,
+    signal?: AbortSignal,
   ): Promise<ResultadoDecisaoParada> {
     const base = { versaoRoteiro: entrada.versaoRoteiro, chaveIdempotencia: entrada.chaveIdempotencia };
     const body = entrada.decisao === 'REALIZADA'
@@ -124,6 +125,7 @@ export const paradasAdministrativasApi = {
     return normalizarResultadoDecisao(
       await request<unknown>('POST', `/viagens/administrativas/${viagemId}/paradas/${paradaId}/decidir`, {
         body,
+        signal,
         cache: 'no-store',
       }),
       { paradaId, decisao: entrada.decisao },
@@ -140,9 +142,10 @@ export const paradasAdministrativasApi = {
     );
   },
 
-  async pedirDispensa(viagemId: number, paradaId: number, versao: number, motivo: string) {
+  async pedirDispensa(viagemId: number, paradaId: number, versao: number, motivo: string, signal?: AbortSignal) {
     return request<unknown>('POST', '/viagens/gps/dispensas', {
       body: { marco: marcoDaParada(viagemId, paradaId, versao), motivo: motivo.trim() },
+      signal,
     });
   },
 };
