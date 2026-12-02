@@ -47,13 +47,21 @@ export function ComprovanteProtocoloSvo({
     }
   }
 
+  const recuperado = comprovante.origem === 'recuperacao';
+
   return (
     <section aria-labelledby={idTitulo}>
       <Card className="p-5 sm:p-7">
         <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
-          <Badge tone="info">{comprovante.statusLabel}</Badge>
+          {recuperado ? (
+            <Badge tone="neutral">Comprovante recuperado</Badge>
+          ) : (
+            <Badge tone="info">{comprovante.statusLabel}</Badge>
+          )}
           <span className="text-xs text-text-muted">
-            Registrada em {formatarRegistro(comprovante.registradaEm)}
+            {recuperado
+              ? `Emitida em ${formatarRegistro(comprovante.emitidaEm)}`
+              : `Registrada em ${formatarRegistro(comprovante.registradaEm)}`}
           </span>
         </div>
 
@@ -62,7 +70,9 @@ export function ComprovanteProtocoloSvo({
             id={idTitulo}
             className="font-display text-xl font-extrabold tracking-tight text-text sm:text-2xl"
           >
-            Solicitação registrada com sucesso
+            {recuperado
+              ? 'Comprovante da solicitação recuperado'
+              : 'Solicitação registrada com sucesso'}
           </h1>
           <p className="mt-1.5 text-sm leading-relaxed text-text-muted">
             Seu chamado foi recebido e entrou na fila de triagem do SVO. O registro{' '}

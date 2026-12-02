@@ -9,7 +9,10 @@ import { RotaPortalSvo } from '../../routes/guards';
 import { authApi } from '../../services/api/authApi';
 import { ApiError, tokenStorage } from '../../services/api/http';
 import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi';
-import type { ComprovanteSolicitacaoExterna } from '../../services/api/solicitacaoExternaApi';
+import type {
+  ComprovanteCriacaoExterna,
+  ComprovanteRecuperacaoExterna,
+} from '../../services/api/solicitacaoExternaApi';
 import { PERFIS } from '../../types/usuario';
 import SolicitarSvoPage from './SolicitarSvoPage';
 
@@ -37,16 +40,26 @@ vi.mock('../../services/api/solicitacaoExternaApi', async () => {
     solicitacaoExternaApi: {
       ...atual.solicitacaoExternaApi,
       criar: vi.fn(),
+      recuperarComprovante: vi.fn(),
     },
   };
 });
 
-const comprovanteMock: ComprovanteSolicitacaoExterna = {
+const comprovanteMock: ComprovanteCriacaoExterna = {
+  origem: 'criacao',
   protocolo: 'SVO-20261201-K8M4P2Q7R9X1',
   credencial: '9xK4mP2vQ8nR7wL1zC5bF3tY6hJ0dS4aE2uG8pV1kM9',
   status: 'RECEBIDA',
   statusLabel: 'Recebida',
   registradaEm: '2026-12-01T15:00:00.000Z',
+};
+
+const comprovanteRecuperadoMock: ComprovanteRecuperacaoExterna = {
+  origem: 'recuperacao',
+  protocolo: 'SVO-20261201-K8M4P2Q7R9X1',
+  credencial: '9xK4mP2vQ8nR7wL1zC5bF3tY6hJ0dS4aE2uG8pV1kM9',
+  emitidaEm: '2026-12-01T15:00:00.000Z',
+  recuperacaoExpiraEm: '2026-12-01T15:15:00.000Z',
 };
 
 const recursosOriginais = { ...RECURSOS_BACKEND };
@@ -103,7 +116,7 @@ async function preencherEtapa3(user: ReturnType<typeof userEvent.setup>) {
 
 describe('SolicitarSvoPage — formulário público, tela de protocolo e integração real', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     tokenStorage.clear();
     localStorage.clear();
     sessionStorage.clear();
@@ -113,6 +126,9 @@ describe('SolicitarSvoPage — formulário público, tela de protocolo e integra
     vi.mocked(authApi.logout).mockResolvedValue(undefined);
     vi.mocked(authApi.refresh).mockRejectedValue(new ApiError('Sem sessão', 401));
     vi.mocked(solicitacaoExternaApi.criar).mockResolvedValue(comprovanteMock);
+    vi.mocked(solicitacaoExternaApi.recuperarComprovante).mockResolvedValue(
+      comprovanteRecuperadoMock,
+    );
   });
 
   afterEach(() => {
@@ -120,7 +136,7 @@ describe('SolicitarSvoPage — formulário público, tela de protocolo e integra
   });
 
   it('visitante anônimo conclui fluxo manual completo (mapas desligados), sem refresh, e recebe protocolo + segredo + link /acompanhar sem persistir PII', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -178,7 +194,7 @@ describe('SolicitarSvoPage — formulário público, tela de protocolo e integra
   });
 
   it('valida campos obrigatórios, condicionais (INSTITUICAO e sem número) e rejeita data futura', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderizarFluxoIntegrado();
 
     // Tenta avançar etapa 1 vazia
@@ -208,17 +224,18 @@ describe('SolicitarSvoPage — formulário público, tela de protocolo e integra
     expect(solicitacaoExternaApi.criar).not.toHaveBeenCalled();
   });
 
-  it('protege duplo clique e retoma após falha ambígua (503) reutilizando exatamente a mesma chave e prova', async () => {
-    const user = userEvent.setup();
+  it('protege duplo clique, preserva tentativa imutável em falha ambígua (503/edição/Enter/429) e recupera via endpoint dedicado sem inventar status', async () => {
+    const user = userEvent.setup({ delay: null });
     let rejeitarPrimeiro!: (erro: unknown) => void;
-    vi.mocked(solicitacaoExternaApi.criar)
-      .mockImplementationOnce(
-        () =>
-          new Promise((_, reject) => {
-            rejeitarPrimeiro = reject;
-          }),
-      )
-      .mockResolvedValueOnce(comprovanteMock);
+    vi.mocked(solicitacaoExternaApi.criar).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejeitarPrimeiro = reject;
+        }),
+    );
+    vi.mocked(solicitacaoExternaApi.recuperarComprovante)
+      .mockRejectedValueOnce(new ApiError('Instabilidade', 503))
+      .mockResolvedValueOnce(comprovanteRecuperadoMock);
 
     renderizarFluxoIntegrado();
     await preencherEtapa1(user);
@@ -232,23 +249,83 @@ describe('SolicitarSvoPage — formulário público, tela de protocolo e integra
 
     // Simula falha ambígua (503 / resposta perdida após commit)
     rejeitarPrimeiro(new ApiError('Servidor indisponível', 503));
-    const botaoVerificar = await screen.findByRole('button', { name: /verificar envio/i });
-    await user.click(botaoVerificar);
+    expect(await screen.findByText(/confirmação de envio pendente/i)).toBeInTheDocument();
+
+    // Editar um campo do rascunho NÃO apaga a tentativa pendente nem gera nova chave
+    const campoDescricao = screen.getByLabelText(/descrição da ocorrência/i);
+    await user.type(campoDescricao, ' texto editado no rascunho');
+    expect(screen.getByText(/confirmação de envio pendente/i)).toBeInTheDocument();
+
+    // Acionar submit principal (ou Enter) chama recuperarComprovante com a MESMA chave/prova/payload congelado
+    const botoesVerificar = screen.getAllByRole('button', { name: /verificar envio/i });
+    await user.click(botoesVerificar[botoesVerificar.length - 1]!);
+    expect(await screen.findByText(/instabilidade ao verificar o envio/i)).toBeInTheDocument();
+
+    // Segunda tentativa de verificação conclui via endpoint dedicado de recuperação
+    const botoesVerificar2 = screen.getAllByRole('button', { name: /verificar envio/i });
+    await user.click(botoesVerificar2[0]!);
+
+    expect(await screen.findByText(/comprovante da solicitação recuperado/i)).toBeInTheDocument();
+    expect(screen.getByText(/comprovante recuperado/i)).toBeInTheDocument();
+    expect(screen.getByText(/emitida em/i)).toBeInTheDocument();
+    expect(screen.queryByText(/registrada em/i)).not.toBeInTheDocument();
+
+    // Nunca chamou criar novamente!
+    expect(solicitacaoExternaApi.criar).toHaveBeenCalledTimes(1);
+    expect(solicitacaoExternaApi.recuperarComprovante).toHaveBeenCalledTimes(2);
+
+    const [payloadOriginal, opcaoOriginal] = vi.mocked(solicitacaoExternaApi.criar).mock.calls[0]!;
+    for (const [payloadRecup, opcaoRecup] of vi.mocked(solicitacaoExternaApi.recuperarComprovante)
+      .mock.calls) {
+      expect(opcaoRecup.chaveIdempotencia).toBe(opcaoOriginal.chaveIdempotencia);
+      expect(opcaoRecup.provaTentativa).toBe(opcaoOriginal.provaTentativa);
+      expect(payloadRecup).toEqual(payloadOriginal);
+    }
+  });
+
+  it('quando recuperação retorna 401 (não encontrada), permite replay explícito com a mesma chave e prova', async () => {
+    const user = userEvent.setup({ delay: null });
+    vi.mocked(solicitacaoExternaApi.criar)
+      .mockRejectedValueOnce(new ApiError('Erro de rede', 0))
+      .mockResolvedValueOnce(comprovanteMock);
+    vi.mocked(solicitacaoExternaApi.recuperarComprovante).mockRejectedValueOnce(
+      new ApiError('Não localizado', 401, [], 'CREDENCIAL_EXTERNA_INVALIDA'),
+    );
+
+    renderizarFluxoIntegrado();
+    await preencherEtapa1(user);
+    await preencherEtapa2(user);
+    await preencherEtapa3(user);
+
+    await user.click(screen.getByRole('button', { name: /enviar solicitação svo/i }));
+    const botoesVerificar = await screen.findAllByRole('button', { name: /verificar envio/i });
+    await user.click(botoesVerificar[0]!);
+
+    expect(await screen.findByText(/comprovante ainda não confirmado/i)).toBeInTheDocument();
+    const botoesReenviar = screen.getAllByRole('button', {
+      name: /reenviar esta mesma tentativa/i,
+    });
+    await user.click(botoesReenviar[0]!);
 
     expect(await screen.findByText(/solicitação registrada com sucesso/i)).toBeInTheDocument();
     expect(solicitacaoExternaApi.criar).toHaveBeenCalledTimes(2);
-
-    const primeiraOpcao = vi.mocked(solicitacaoExternaApi.criar).mock.calls[0]![1];
-    const segundaOpcao = vi.mocked(solicitacaoExternaApi.criar).mock.calls[1]![1];
-    expect(segundaOpcao.chaveIdempotencia).toBe(primeiraOpcao.chaveIdempotencia);
-    expect(segundaOpcao.provaTentativa).toBe(primeiraOpcao.provaTentativa);
+    const [payload1, op1] = vi.mocked(solicitacaoExternaApi.criar).mock.calls[0]!;
+    const [payload2, op2] = vi.mocked(solicitacaoExternaApi.criar).mock.calls[1]!;
+    expect(op2.chaveIdempotencia).toBe(op1.chaveIdempotencia);
+    expect(op2.provaTentativa).toBe(op1.provaTentativa);
+    expect(payload2).toEqual(payload1);
   });
 
-  it('trata 409 regenerando chave e trata 429 com contagem regressiva', async () => {
-    const user = userEvent.setup();
+  it('não regenera chave em 409 ou janela expirada sem abandono explícito informado, mas permite nova tentativa após erro definitivo 400', async () => {
+    const user = userEvent.setup({ delay: null });
     vi.mocked(solicitacaoExternaApi.criar)
       .mockRejectedValueOnce(
         new ApiError('Conflito de idempotência', 409, [], 'CONFLITO_IDEMPOTENCIA'),
+      )
+      .mockRejectedValueOnce(
+        new ApiError('Dados inválidos', 400, [
+          { campo: 'descricao_ocorrencia', mensagem: 'Descrição muito curta.' },
+        ]),
       )
       .mockRejectedValueOnce(new ApiError('Muitas tentativas', 429, [], undefined, undefined, 25));
 
@@ -257,20 +334,69 @@ describe('SolicitarSvoPage — formulário público, tela de protocolo e integra
     await preencherEtapa2(user);
     await preencherEtapa3(user);
 
+    // 1) 409 bloqueia submit principal e exige abandono explícito informado
     await user.click(screen.getByRole('button', { name: /enviar solicitação svo/i }));
-    expect(await screen.findByText(/diferem de uma tentativa anterior/i)).toBeInTheDocument();
+    expect(await screen.findByText(/conflito na tentativa anterior/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /resolução pendente/i })).toBeDisabled();
+    const botaoDescartar = screen.getByRole('button', {
+      name: /descartar verificação e iniciar nova tentativa/i,
+    });
+    expect(botaoDescartar).toBeDisabled();
 
+    await user.click(screen.getByLabelText(/estou ciente de que a solicitação anterior pode já/i));
+    expect(botaoDescartar).toBeEnabled();
+    await user.click(botaoDescartar);
+
+    // 2) Após abandono informado, envia nova tentativa e recebe erro definitivo 400
+    await user.click(screen.getByRole('button', { name: /enviar solicitação svo/i }));
+    expect((await screen.findAllByText(/descrição muito curta/i)).length).toBeGreaterThan(0);
+
+    // 3) Erro 400 é definitivo: corrigir e enviar gera chave nova legitimamente e trata 429
+    await user.type(screen.getByLabelText(/descrição da ocorrência/i), ' corrigida');
     await user.click(screen.getByRole('button', { name: /enviar solicitação svo/i }));
     expect(await screen.findByText(/muitas tentativas em sequência/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /aguarde 25s/i })).toBeDisabled();
 
     const chave1 = vi.mocked(solicitacaoExternaApi.criar).mock.calls[0]![1].chaveIdempotencia;
     const chave2 = vi.mocked(solicitacaoExternaApi.criar).mock.calls[1]![1].chaveIdempotencia;
+    const chave3 = vi.mocked(solicitacaoExternaApi.criar).mock.calls[2]![1].chaveIdempotencia;
     expect(chave2).not.toBe(chave1);
+    expect(chave3).not.toBe(chave2);
+  }, 15000);
+
+  it('quando a janela de recuperação de 15 minutos expira, bloqueia criação automática e orienta contato com a FSPH', async () => {
+    const user = userEvent.setup({ delay: null });
+    const agoraReal = Date.now();
+    const spyNow = vi.spyOn(Date, 'now').mockReturnValue(agoraReal);
+    try {
+      vi.mocked(solicitacaoExternaApi.criar).mockRejectedValueOnce(
+        new ApiError('Servidor indisponível', 503),
+      );
+
+      renderizarFluxoIntegrado();
+      await preencherEtapa1(user);
+      await preencherEtapa2(user);
+      await preencherEtapa3(user);
+
+      await user.click(screen.getByRole('button', { name: /enviar solicitação svo/i }));
+      expect(await screen.findByText(/confirmação de envio pendente/i)).toBeInTheDocument();
+
+      // Avança relógio em 16 minutos (> 15 min) e tenta verificar envio
+      spyNow.mockReturnValue(agoraReal + 16 * 60 * 1000);
+      const botoesVerificar = screen.getAllByRole('button', { name: /verificar envio/i });
+      await user.click(botoesVerificar[0]!);
+
+      expect(await screen.findByText(/prazo de verificação encerrado/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /resolução pendente/i })).toBeDisabled();
+      expect(solicitacaoExternaApi.criar).toHaveBeenCalledTimes(1);
+      expect(solicitacaoExternaApi.recuperarComprovante).not.toHaveBeenCalled();
+    } finally {
+      spyNow.mockRestore();
+    }
   });
 
   it('mantém honeypot website_hp oculto de teclado e leitores de tela e abre modal de Contatos com dados oficiais da FSPH', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     renderizarFluxoIntegrado();
 
     const honeypot = document.querySelector('input[name="website_hp"]') as HTMLInputElement;
@@ -290,7 +416,7 @@ describe('SolicitarSvoPage — formulário público, tela de protocolo e integra
   });
 
   it('integração real com AuthProvider + RotaPortalSvo: GESTOR_SVO associado vê orientação interna; sem associação usa modo cidadão e revalida em 403 USAR_FLUXO_INTERNO_SVO', async () => {
-    const user = userEvent.setup();
+    const user = userEvent.setup({ delay: null });
     const gestorSvo = {
       id: 7,
       nome: 'Gestor SVO Teste',

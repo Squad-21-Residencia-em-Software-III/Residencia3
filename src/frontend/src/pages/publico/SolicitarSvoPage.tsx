@@ -10,6 +10,7 @@ import { ApiError, CODIGO_CANCELADO } from '../../services/api/http';
 import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi';
 import type {
   ComprovanteSolicitacaoExterna,
+  PayloadSolicitacaoExterna,
   TipoSolicitanteExterno,
 } from '../../services/api/solicitacaoExternaApi';
 import type { CoordenadaMapa } from '../../types/mapa';
@@ -32,7 +33,6 @@ import {
 } from './solicitacaoExternaForm';
 import type {
   CampoFormularioExterno,
-  CredenciaisTentativa,
   ErrosFormularioExterno,
   EstadoFormularioExterno,
   EtapaFormulario,
@@ -47,20 +47,44 @@ const ETAPAS: ReadonlyArray<{ numero: EtapaFormulario; rotulo: string }> = [
   { numero: 3, rotulo: 'Ocorrência' },
 ];
 
+type EstadoTentativaPendente =
+  'incerta' | 'recuperacao_nao_confirmada' | 'janela_expirada' | 'conflito';
+
+interface TentativaEnvioImutavel {
+  readonly chaveIdempotencia: string;
+  readonly provaTentativa: string;
+  readonly payloadEnviado: PayloadSolicitacaoExterna;
+  readonly iniciadaEmMs: number;
+  readonly expiraRecuperacaoEmMs: number;
+  readonly estado: EstadoTentativaPendente;
+}
+
 interface FalhaEnvio {
   tipo:
-    'ambigua' | 'validacao' | 'fluxoInterno' | 'conflito' | 'limite' | 'indisponivel' | 'sessao';
+    | 'ambigua'
+    | 'recuperacaoNaoConfirmada'
+    | 'janelaExpirada'
+    | 'validacao'
+    | 'fluxoInterno'
+    | 'conflito'
+    | 'limite'
+    | 'indisponivel'
+    | 'sessao';
   mensagem: string;
   destinoInterno?: string;
 }
+
+const MENSAGEM_JANELA_EXPIRADA =
+  'O prazo de verificação automática desta tentativa terminou. A solicitação anterior pode já ter sido registrada no servidor — antes de registrar novamente, confirme pelos canais oficiais da FSPH ((79) 3234-6070 ou ouvidoria.fsph@fsph.se.gov.br).';
 
 /**
  * Formulário público de solicitação de atendimento SVO em 3 etapas, sem exigência de login.
  *
  * Regras de segurança e resiliência:
- * - nenhum dado pessoal ou credencial é salvo em localStorage, sessionStorage, URL ou cache;
+ * - nenhum dado pessoal, payload, chave/prova ou credencial é salvo em localStorage, sessionStorage, URL ou cache;
  * - cada intenção de envio gera chave de idempotência + prova CSPRNG mantidas apenas em memória;
- * - em falha ambígua (rede/timeout/5xx), permite retomar com a mesma chave e prova sem duplicar;
+ * - em falha ambígua (rede/timeout/5xx/resposta malformada), congela a tentativa imutável em memória e usa
+ *   recuperação dedicada antes de qualquer replay com a mesma chave e prova, sem duplicação silenciosa;
  * - funciona integralmente com endereço manual mesmo quando mapas ou CEP falham ou estão desligados;
  * - coordena com a guarda do portal para bloquear envio durante revalidação sem perder o preenchimento.
  */
@@ -79,13 +103,23 @@ export default function SolicitarSvoPage() {
   const [falhaEnvio, setFalhaEnvio] = useState<FalhaEnvio | null>(null);
   const [esperaSegundos, setEsperaSegundos] = useState(0);
   const [comprovante, setComprovante] = useState<ComprovanteSolicitacaoExterna | null>(null);
+  const [tentativaPendente, setTentativaPendente] = useState<TentativaEnvioImutavel | null>(null);
+  const [cienciaAbandono, setCienciaAbandono] = useState(false);
 
   const enviandoRef = useRef(false);
   const controleRef = useRef<AbortController | null>(null);
   const prazoRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const tentativaRef = useRef<CredenciaisTentativa | null>(null);
+  const tentativaPendenteRef = useRef<TentativaEnvioImutavel | null>(null);
 
   const idCampo = (campo: CampoFormularioExterno) => `${idBase}-${campo}`;
+
+  function definirTentativaPendente(proxima: TentativaEnvioImutavel | null) {
+    tentativaPendenteRef.current = proxima;
+    setTentativaPendente(proxima);
+    if (proxima === null) {
+      setCienciaAbandono(false);
+    }
+  }
 
   useEffect(
     () => () => {
@@ -103,13 +137,29 @@ export default function SolicitarSvoPage() {
     return () => clearTimeout(temporizador);
   }, [esperaSegundos]);
 
+  // Monitora expiração da janela de recuperação em memória sem jamais autorizar nova criação automática.
+  useEffect(() => {
+    if (!tentativaPendente || tentativaPendente.estado === 'janela_expirada') return;
+    const restanteMs = tentativaPendente.expiraRecuperacaoEmMs - Date.now();
+    if (restanteMs <= 0) {
+      definirTentativaPendente({ ...tentativaPendente, estado: 'janela_expirada' });
+      setFalhaEnvio({ tipo: 'janelaExpirada', mensagem: MENSAGEM_JANELA_EXPIRADA });
+      return;
+    }
+    const temporizador = setTimeout(() => {
+      const atual = tentativaPendenteRef.current;
+      if (!atual || atual.chaveIdempotencia !== tentativaPendente.chaveIdempotencia) return;
+      definirTentativaPendente({ ...atual, estado: 'janela_expirada' });
+      setFalhaEnvio({ tipo: 'janelaExpirada', mensagem: MENSAGEM_JANELA_EXPIRADA });
+    }, restanteMs);
+    return () => clearTimeout(temporizador);
+  }, [tentativaPendente]);
+
   function atualizarCampo<K extends CampoFormularioExterno>(
     campo: K,
     valor: EstadoFormularioExterno[K],
   ) {
-    // Qualquer alteração no conteúdo invalida eventual tentativa ambígua anterior,
-    // evitando conflito de idempotência com payload divergente.
-    tentativaRef.current = null;
+    // Nunca apaga uma tentativa pendente de confirmação ao editar o rascunho.
     setEstado((anterior) => ({ ...anterior, [campo]: valor }));
     setErros((anterior) => {
       if (!anterior[campo]) return anterior;
@@ -117,11 +167,10 @@ export default function SolicitarSvoPage() {
       delete proximo[campo];
       return proximo;
     });
-    if (falhaEnvio) setFalhaEnvio(null);
+    if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
   }
 
   function alterarTipoSolicitante(tipo: TipoSolicitanteExterno) {
-    tentativaRef.current = null;
     setEstado((anterior) => ({
       ...anterior,
       tipoSolicitante: tipo,
@@ -133,11 +182,10 @@ export default function SolicitarSvoPage() {
       if (tipo === 'PESSOA_FISICA') delete proximo.nomeInstituicao;
       return proximo;
     });
-    if (falhaEnvio) setFalhaEnvio(null);
+    if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
   }
 
   function alterarLocalMapa(valor: string, coordenadas: CoordenadaMapa | null) {
-    tentativaRef.current = null;
     setEstado((anterior) => ({
       ...anterior,
       localOcorrencia: valor,
@@ -149,11 +197,10 @@ export default function SolicitarSvoPage() {
       delete proximo.localOcorrencia;
       return proximo;
     });
-    if (falhaEnvio) setFalhaEnvio(null);
+    if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
   }
 
   function alterarSemNumero(marcado: boolean) {
-    tentativaRef.current = null;
     setEstado((anterior) => ({
       ...anterior,
       semNumeroImovel: marcado,
@@ -165,7 +212,7 @@ export default function SolicitarSvoPage() {
       delete proximo.numeroImovel;
       return proximo;
     });
-    if (falhaEnvio) setFalhaEnvio(null);
+    if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
   }
 
   function focarPrimeiroErro(errosEncontrados: ErrosFormularioExterno) {
@@ -209,19 +256,28 @@ export default function SolicitarSvoPage() {
     setEtapa(destino);
   }
 
-  function obterCredenciaisParaEnvio(reutilizarTentativa: boolean): CredenciaisTentativa {
-    const atual = tentativaRef.current;
-    const dentroDaJanela = atual !== null && Date.now() - atual.criadaEmMs < JANELA_RECUPERACAO_MS;
-    if (reutilizarTentativa && atual && dentroDaJanela) {
-      return atual;
-    }
-    const novas = gerarCredenciaisTentativa();
-    tentativaRef.current = novas;
-    return novas;
+  function marcarJanelaExpirada(tentativa: TentativaEnvioImutavel) {
+    definirTentativaPendente({ ...tentativa, estado: 'janela_expirada' });
+    setFalhaEnvio({ tipo: 'janelaExpirada', mensagem: MENSAGEM_JANELA_EXPIRADA });
   }
 
-  async function enviarSolicitacao(reutilizarTentativa = false) {
-    if (enviandoRef.current || bloqueadoParaEnvio || esperaSegundos > 0 || !online) return;
+  function abandonarTentativaPendente() {
+    if (!cienciaAbandono || enviandoRef.current) return;
+    definirTentativaPendente(null);
+    setFalhaEnvio(null);
+    setEsperaSegundos(0);
+  }
+
+  async function iniciarNovoEnvio() {
+    if (
+      enviandoRef.current ||
+      bloqueadoParaEnvio ||
+      esperaSegundos > 0 ||
+      !online ||
+      tentativaPendenteRef.current !== null
+    ) {
+      return;
+    }
 
     const { erros: errosValidacao, primeiraEtapaComErro } = validarFormularioCompleto(estado);
     if (primeiraEtapaComErro !== null) {
@@ -231,8 +287,16 @@ export default function SolicitarSvoPage() {
       return;
     }
 
-    const credenciais = obterCredenciaisParaEnvio(reutilizarTentativa);
-    const payload = montarPayloadSolicitacaoExterna(estado);
+    const credenciais = gerarCredenciaisTentativa();
+    const payloadEnviado = montarPayloadSolicitacaoExterna(estado);
+    const snapshotTentativa: TentativaEnvioImutavel = {
+      chaveIdempotencia: credenciais.chaveIdempotencia,
+      provaTentativa: credenciais.provaTentativa,
+      payloadEnviado,
+      iniciadaEmMs: credenciais.criadaEmMs,
+      expiraRecuperacaoEmMs: credenciais.criadaEmMs + JANELA_RECUPERACAO_MS,
+      estado: 'incerta',
+    };
 
     enviandoRef.current = true;
     setEnviando(true);
@@ -247,19 +311,20 @@ export default function SolicitarSvoPage() {
     }, PRAZO_ENVIO_MS);
 
     try {
-      const resultado = await solicitacaoExternaApi.criar(payload, {
+      const resultado = await solicitacaoExternaApi.criar(payloadEnviado, {
         chaveIdempotencia: credenciais.chaveIdempotencia,
         provaTentativa: credenciais.provaTentativa,
         signal: controle.signal,
       });
-      tentativaRef.current = null;
+      definirTentativaPendente(null);
       setComprovante(resultado);
     } catch (erro: unknown) {
       if (expirouPorPrazo) {
+        definirTentativaPendente(snapshotTentativa);
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A resposta demorou mais que o esperado. Como o servidor pode já ter registrado o chamado, clique em "Verificar envio" para confirmar sem duplicar.',
+            'A resposta demorou mais que o esperado. Como o servidor pode já ter registrado o chamado, clique em "Verificar envio" para confirmar com a mesma tentativa, sem duplicar.',
         });
         return;
       }
@@ -267,6 +332,7 @@ export default function SolicitarSvoPage() {
       if (erro instanceof ApiError) {
         if (erro.codigo === CODIGO_CANCELADO) return;
 
+        // Erros definitivamente rejeitados ANTES da gravação no banco: permitem corrigir e reenviar legitimamente.
         if (erro.status === 429) {
           setEsperaSegundos(erro.retryAfterSegundos ?? ESPERA_PADRAO_SEGUNDOS);
           setFalhaEnvio({
@@ -286,7 +352,6 @@ export default function SolicitarSvoPage() {
         }
 
         if (erro.status === 403 && erro.codigo === 'USAR_FLUXO_INTERNO_SVO') {
-          tentativaRef.current = null;
           const contexto = erro.contexto as { destino_interno?: string } | undefined;
           revalidarPermissoes();
           setFalhaEnvio({
@@ -298,7 +363,6 @@ export default function SolicitarSvoPage() {
         }
 
         if (erro.status === 401 || (erro.status === 403 && erro.codigo === 'USUARIO_INATIVO')) {
-          tentativaRef.current = null;
           setFalhaEnvio({
             tipo: 'sessao',
             mensagem: erro.mensagemCompleta,
@@ -306,18 +370,292 @@ export default function SolicitarSvoPage() {
           return;
         }
 
-        if (erro.status === 409) {
-          tentativaRef.current = null;
+        if (erro.status === 400) {
+          if (erro.detalhes.length > 0) {
+            const { erros: errosMapeados, primeiraEtapaComErro: etapaErro } =
+              mapearErrosApiParaFormulario(erro.detalhes);
+            if (Object.keys(errosMapeados).length > 0) {
+              setErros(errosMapeados);
+              if (etapaErro) setEtapa(etapaErro);
+              focarPrimeiroErro(errosMapeados);
+            }
+          }
           setFalhaEnvio({
-            tipo: 'conflito',
-            mensagem:
-              'Os dados diferem de uma tentativa anterior em andamento. Confira as informações e envie novamente.',
+            tipo: 'validacao',
+            mensagem: erro.mensagemCompleta,
           });
           return;
         }
 
+        if (erro.status === 409) {
+          definirTentativaPendente({ ...snapshotTentativa, estado: 'conflito' });
+          setFalhaEnvio({
+            tipo: 'conflito',
+            mensagem:
+              'O servidor apontou conflito para esta chave de tentativa. Não foi gerada uma nova tentativa automaticamente — confirme abaixo se deseja encerrar esta verificação.',
+          });
+          return;
+        }
+
+        if (erro.status === 0 || erro.status >= 500) {
+          definirTentativaPendente(snapshotTentativa);
+          setFalhaEnvio({
+            tipo: 'ambigua',
+            mensagem:
+              'Não foi possível confirmar se o chamado foi gravado devido a uma instabilidade na conexão ou no servidor. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+          });
+          return;
+        }
+      }
+
+      definirTentativaPendente(snapshotTentativa);
+      setFalhaEnvio({
+        tipo: 'ambigua',
+        mensagem:
+          'Ocorreu uma falha inesperada ao enviar. Clique em "Verificar envio" para confirmar se o registro já foi concluído.',
+      });
+    } finally {
+      clearTimeout(prazoRef.current);
+      controleRef.current = null;
+      enviandoRef.current = false;
+      setEnviando(false);
+    }
+  }
+
+  /**
+   * Consulta o endpoint dedicado de recuperação (`POST /solicitacoes-svo/externas/recuperar-comprovante`)
+   * reutilizando exatamente a mesma chave, prova e payload congelados — sem criar nova solicitação.
+   */
+  async function verificarTentativaPendente() {
+    const pendente = tentativaPendenteRef.current;
+    if (!pendente || enviandoRef.current || bloqueadoParaEnvio || esperaSegundos > 0 || !online) {
+      return;
+    }
+
+    if (Date.now() >= pendente.expiraRecuperacaoEmMs) {
+      marcarJanelaExpirada(pendente);
+      return;
+    }
+
+    enviandoRef.current = true;
+    setEnviando(true);
+
+    const controle = new AbortController();
+    controleRef.current = controle;
+    let expirouPorPrazo = false;
+    prazoRef.current = setTimeout(() => {
+      expirouPorPrazo = true;
+      controle.abort();
+    }, PRAZO_ENVIO_MS);
+
+    try {
+      const recuperado = await solicitacaoExternaApi.recuperarComprovante(pendente.payloadEnviado, {
+        chaveIdempotencia: pendente.chaveIdempotencia,
+        provaTentativa: pendente.provaTentativa,
+        signal: controle.signal,
+      });
+      definirTentativaPendente(null);
+      setFalhaEnvio(null);
+      setComprovante(recuperado);
+    } catch (erro: unknown) {
+      if (expirouPorPrazo) {
+        definirTentativaPendente({ ...pendente, estado: 'incerta' });
+        setFalhaEnvio({
+          tipo: 'ambigua',
+          mensagem:
+            'A verificação demorou mais que o esperado. Sua tentativa original permanece preservada — tente "Verificar envio" novamente.',
+        });
+        return;
+      }
+
+      if (erro instanceof ApiError) {
+        if (erro.codigo === CODIGO_CANCELADO) return;
+
+        if (erro.status === 429) {
+          setEsperaSegundos(erro.retryAfterSegundos ?? ESPERA_PADRAO_SEGUNDOS);
+          setFalhaEnvio({
+            tipo: 'limite',
+            mensagem:
+              'Muitas tentativas em sequência. Aguarde a contagem — sua tentativa original continua preservada para verificação sem duplicar.',
+          });
+          return;
+        }
+
+        if (erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') {
+          setFalhaEnvio({
+            tipo: 'indisponivel',
+            mensagem: 'O portal público de solicitações SVO está desativado no momento.',
+          });
+          return;
+        }
+
+        if (erro.status === 403 && erro.codigo === 'USAR_FLUXO_INTERNO_SVO') {
+          const contexto = erro.contexto as { destino_interno?: string } | undefined;
+          revalidarPermissoes();
+          setFalhaEnvio({
+            tipo: 'fluxoInterno',
+            mensagem: erro.mensagemCompleta,
+            destinoInterno: contexto?.destino_interno ?? '/solicitacoes?aba=svo',
+          });
+          return;
+        }
+
+        if (erro.status === 409) {
+          definirTentativaPendente({ ...pendente, estado: 'conflito' });
+          setFalhaEnvio({
+            tipo: 'conflito',
+            mensagem:
+              'O servidor indicou conflito de idempotência para esta tentativa. Nenhuma nova chave foi gerada automaticamente.',
+          });
+          return;
+        }
+
+        if (erro.status === 401) {
+          if (Date.now() >= pendente.expiraRecuperacaoEmMs) {
+            marcarJanelaExpirada(pendente);
+            return;
+          }
+          // 401 uniforme na recuperação indica que não há comprovante recuperável confirmado no servidor
+          // (ex.: a falha anterior ocorreu antes do commit). Permite replay explícito com a MESMA chave/prova/payload.
+          definirTentativaPendente({ ...pendente, estado: 'recuperacao_nao_confirmada' });
+          setFalhaEnvio({
+            tipo: 'recuperacaoNaoConfirmada',
+            mensagem:
+              'Não foi encontrado comprovante recuperável para esta tentativa. Se o envio anterior não concluiu no servidor, você pode reenviar esta mesma tentativa (a chave original será reutilizada para evitar duplicação).',
+          });
+          return;
+        }
+
+        if (erro.status === 0 || erro.status >= 500) {
+          definirTentativaPendente({ ...pendente, estado: 'incerta' });
+          setFalhaEnvio({
+            tipo: 'ambigua',
+            mensagem:
+              'Instabilidade ao verificar o envio. Sua tentativa original continua preservada — tente "Verificar envio" novamente.',
+          });
+          return;
+        }
+      }
+
+      definirTentativaPendente({ ...pendente, estado: 'incerta' });
+      setFalhaEnvio({
+        tipo: 'ambigua',
+        mensagem:
+          'Não foi possível confirmar o resultado da tentativa anterior. Tente "Verificar envio" novamente.',
+      });
+    } finally {
+      clearTimeout(prazoRef.current);
+      controleRef.current = null;
+      enviandoRef.current = false;
+      setEnviando(false);
+    }
+  }
+
+  /**
+   * Replay explícito de criação com EXATAMENTE a mesma chave, prova e payload congelados,
+   * acionado somente após a recuperação dedicada não localizar comprovante registrado.
+   */
+  async function reenviarMesmaTentativa() {
+    const pendente = tentativaPendenteRef.current;
+    if (
+      !pendente ||
+      pendente.estado !== 'recuperacao_nao_confirmada' ||
+      enviandoRef.current ||
+      bloqueadoParaEnvio ||
+      esperaSegundos > 0 ||
+      !online
+    ) {
+      return;
+    }
+
+    if (Date.now() >= pendente.expiraRecuperacaoEmMs) {
+      marcarJanelaExpirada(pendente);
+      return;
+    }
+
+    enviandoRef.current = true;
+    setEnviando(true);
+
+    const controle = new AbortController();
+    controleRef.current = controle;
+    let expirouPorPrazo = false;
+    prazoRef.current = setTimeout(() => {
+      expirouPorPrazo = true;
+      controle.abort();
+    }, PRAZO_ENVIO_MS);
+
+    try {
+      const resultado = await solicitacaoExternaApi.criar(pendente.payloadEnviado, {
+        chaveIdempotencia: pendente.chaveIdempotencia,
+        provaTentativa: pendente.provaTentativa,
+        signal: controle.signal,
+      });
+      definirTentativaPendente(null);
+      setFalhaEnvio(null);
+      setComprovante(resultado);
+    } catch (erro: unknown) {
+      if (expirouPorPrazo) {
+        definirTentativaPendente({ ...pendente, estado: 'incerta' });
+        setFalhaEnvio({
+          tipo: 'ambigua',
+          mensagem:
+            'A resposta demorou mais que o esperado. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+        });
+        return;
+      }
+
+      if (erro instanceof ApiError) {
+        if (erro.codigo === CODIGO_CANCELADO) return;
+
+        if (erro.status === 429) {
+          setEsperaSegundos(erro.retryAfterSegundos ?? ESPERA_PADRAO_SEGUNDOS);
+          setFalhaEnvio({
+            tipo: 'limite',
+            mensagem:
+              'Muitas tentativas em sequência. Aguarde a contagem — a mesma tentativa continua preservada.',
+          });
+          return;
+        }
+
+        if (erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') {
+          setFalhaEnvio({
+            tipo: 'indisponivel',
+            mensagem: 'O portal público de solicitações SVO está desativado no momento.',
+          });
+          return;
+        }
+
+        if (erro.status === 403 && erro.codigo === 'USAR_FLUXO_INTERNO_SVO') {
+          const contexto = erro.contexto as { destino_interno?: string } | undefined;
+          revalidarPermissoes();
+          setFalhaEnvio({
+            tipo: 'fluxoInterno',
+            mensagem: erro.mensagemCompleta,
+            destinoInterno: contexto?.destino_interno ?? '/solicitacoes?aba=svo',
+          });
+          return;
+        }
+
+        if (erro.status === 409) {
+          definirTentativaPendente({ ...pendente, estado: 'conflito' });
+          setFalhaEnvio({
+            tipo: 'conflito',
+            mensagem:
+              'Esta chave de tentativa já foi utilizada com dados diferentes no servidor. Nenhuma nova solicitação foi criada automaticamente.',
+          });
+          return;
+        }
+
+        if (erro.status === 401) {
+          // Em replay com a mesma chave, 401 uniforme indica que a chave já existe no servidor
+          // porém fora da janela ou com prova não recuperável — nunca regenerar automaticamente.
+          marcarJanelaExpirada(pendente);
+          return;
+        }
+
         if (erro.status === 400) {
-          tentativaRef.current = null;
+          // Validação rejeitada antes da gravação: permite corrigir e iniciar nova tentativa legitimamente.
+          definirTentativaPendente(null);
           if (erro.detalhes.length > 0) {
             const { erros: errosMapeados, primeiraEtapaComErro: etapaErro } =
               mapearErrosApiParaFormulario(erro.detalhes);
@@ -335,19 +673,21 @@ export default function SolicitarSvoPage() {
         }
 
         if (erro.status === 0 || erro.status >= 500) {
+          definirTentativaPendente({ ...pendente, estado: 'incerta' });
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Não foi possível confirmar se o chamado foi gravado devido a uma instabilidade na conexão ou no servidor. Clique em "Verificar envio" para retomar com segurança, sem duplicar.',
+              'Instabilidade ao reenviar. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
           });
           return;
         }
       }
 
+      definirTentativaPendente({ ...pendente, estado: 'incerta' });
       setFalhaEnvio({
         tipo: 'ambigua',
         mensagem:
-          'Ocorreu uma falha inesperada ao enviar. Clique em "Verificar envio" para confirmar se o registro já foi concluído.',
+          'Não foi possível confirmar o envio. Clique em "Verificar envio" para consultar esta mesma tentativa.',
       });
     } finally {
       clearTimeout(prazoRef.current);
@@ -363,11 +703,20 @@ export default function SolicitarSvoPage() {
       avancarEtapa();
       return;
     }
-    void enviarSolicitacao(false);
+    const pendente = tentativaPendenteRef.current;
+    if (pendente) {
+      if (pendente.estado === 'incerta') {
+        void verificarTentativaPendente();
+      } else if (pendente.estado === 'recuperacao_nao_confirmada') {
+        void reenviarMesmaTentativa();
+      }
+      return;
+    }
+    void iniciarNovoEnvio();
   }
 
   function reiniciarParaNovaSolicitacao() {
-    tentativaRef.current = null;
+    definirTentativaPendente(null);
     setComprovante(null);
     setEstado(criarEstadoInicialFormulario());
     setErros({});
@@ -481,35 +830,89 @@ export default function SolicitarSvoPage() {
             </div>
           )}
 
-          {falhaEnvio && (
+          {(falhaEnvio || tentativaPendente) && (
             <div className="mb-4">
               <Alert
-                tone={falhaEnvio.tipo === 'fluxoInterno' ? 'info' : 'warning'}
+                tone={falhaEnvio?.tipo === 'fluxoInterno' ? 'info' : 'warning'}
                 title={
-                  falhaEnvio.tipo === 'ambigua'
-                    ? 'Confirmação de envio pendente'
-                    : falhaEnvio.tipo === 'fluxoInterno'
-                      ? 'Utilize o fluxo interno do SVO'
-                      : 'Não foi possível concluir o envio'
+                  tentativaPendente?.estado === 'janela_expirada'
+                    ? 'Prazo de verificação encerrado'
+                    : tentativaPendente?.estado === 'conflito'
+                      ? 'Conflito na tentativa anterior'
+                      : tentativaPendente?.estado === 'recuperacao_nao_confirmada'
+                        ? 'Comprovante ainda não confirmado'
+                        : tentativaPendente?.estado === 'incerta' || falhaEnvio?.tipo === 'ambigua'
+                          ? 'Confirmação de envio pendente'
+                          : falhaEnvio?.tipo === 'fluxoInterno'
+                            ? 'Utilize o fluxo interno do SVO'
+                            : 'Não foi possível concluir o envio'
                 }
               >
-                <div className="flex flex-col gap-2.5">
-                  <p>{falhaEnvio.mensagem}</p>
-                  {falhaEnvio.tipo === 'ambigua' && (
-                    <div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={envioBloqueado}
-                        onClick={() => void enviarSolicitacao(true)}
-                      >
-                        <RefreshCw size={14} aria-hidden="true" />
-                        Verificar envio
-                      </Button>
+                <div className="flex flex-col gap-3">
+                  {falhaEnvio && <p>{falhaEnvio.mensagem}</p>}
+
+                  {tentativaPendente && (
+                    <div className="flex flex-col gap-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {tentativaPendente.estado === 'incerta' && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={envioBloqueado}
+                            onClick={() => void verificarTentativaPendente()}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" />
+                            {esperaSegundos > 0 ? `Aguarde ${esperaSegundos}s` : 'Verificar envio'}
+                          </Button>
+                        )}
+                        {tentativaPendente.estado === 'recuperacao_nao_confirmada' && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={envioBloqueado}
+                            onClick={() => void reenviarMesmaTentativa()}
+                          >
+                            <RefreshCw size={14} aria-hidden="true" />
+                            {esperaSegundos > 0
+                              ? `Aguarde ${esperaSegundos}s`
+                              : 'Reenviar esta mesma tentativa'}
+                          </Button>
+                        )}
+                      </div>
+
+                      <div className="rounded-lg border border-border bg-surface/80 p-3 text-xs text-text-secondary">
+                        <p className="mb-2 font-medium text-text">
+                          Os dados originais desta tentativa estão protegidos em memória para evitar
+                          duplicação. Caso queira encerrar esta verificação e enviar uma nova
+                          tentativa com os dados atuais do formulário:
+                        </p>
+                        <Checkbox
+                          id={`${idBase}-ciencia-abandono`}
+                          checked={cienciaAbandono}
+                          disabled={enviando}
+                          onChange={(e) => setCienciaAbandono(e.target.checked)}
+                        >
+                          Estou ciente de que a solicitação anterior pode já ter sido registrada e
+                          desejo encerrar esta verificação para iniciar um novo envio.
+                        </Checkbox>
+                        <div className="mt-2.5">
+                          <Button
+                            type="button"
+                            variant="danger-outline"
+                            size="sm"
+                            disabled={!cienciaAbandono || enviando}
+                            onClick={abandonarTentativaPendente}
+                          >
+                            Descartar verificação e iniciar nova tentativa
+                          </Button>
+                        </div>
+                      </div>
                     </div>
                   )}
-                  {falhaEnvio.tipo === 'fluxoInterno' && falhaEnvio.destinoInterno && (
+
+                  {falhaEnvio?.tipo === 'fluxoInterno' && falhaEnvio.destinoInterno && (
                     <div>
                       <Link
                         to={falhaEnvio.destinoInterno}
@@ -925,16 +1328,26 @@ export default function SolicitarSvoPage() {
                 <Button
                   type="submit"
                   variant="primary"
-                  disabled={envioBloqueado}
+                  disabled={
+                    envioBloqueado ||
+                    tentativaPendente?.estado === 'janela_expirada' ||
+                    tentativaPendente?.estado === 'conflito'
+                  }
                   className="flex-1 sm:flex-none"
                 >
                   {enviando ? (
                     <>
                       <Loader2 size={16} className="animate-spin" aria-hidden="true" />
-                      Enviando…
+                      {tentativaPendente ? 'Verificando…' : 'Enviando…'}
                     </>
                   ) : esperaSegundos > 0 ? (
                     `Aguarde ${esperaSegundos}s`
+                  ) : tentativaPendente?.estado === 'incerta' ? (
+                    'Verificar envio'
+                  ) : tentativaPendente?.estado === 'recuperacao_nao_confirmada' ? (
+                    'Reenviar esta mesma tentativa'
+                  ) : tentativaPendente ? (
+                    'Resolução pendente'
                   ) : (
                     'Enviar solicitação SVO'
                   )}

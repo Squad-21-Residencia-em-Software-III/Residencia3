@@ -62,13 +62,25 @@ export interface PayloadSolicitacaoExterna {
   website_hp?: string;
 }
 
-export interface ComprovanteSolicitacaoExterna {
+export interface ComprovanteCriacaoExterna {
+  origem: 'criacao';
   protocolo: string;
   credencial: string;
   status: EstadoPublico;
   statusLabel: string;
   registradaEm: string;
 }
+
+export interface ComprovanteRecuperacaoExterna {
+  origem: 'recuperacao';
+  protocolo: string;
+  credencial: string;
+  emitidaEm: string;
+  recuperacaoExpiraEm: string | null;
+}
+
+export type ComprovanteSolicitacaoExterna =
+  ComprovanteCriacaoExterna | ComprovanteRecuperacaoExterna;
 
 export interface OpcoesCriacaoExterna {
   chaveIdempotencia: string;
@@ -77,6 +89,7 @@ export interface OpcoesCriacaoExterna {
 }
 
 const CAMINHO_CRIACAO = '/solicitacoes-svo/externas';
+const CAMINHO_RECUPERACAO = '/solicitacoes-svo/externas/recuperar-comprovante';
 const CAMINHO_CONSULTA = '/solicitacoes-svo/externas/acompanhamento';
 
 const respostaInesperada = () => new ApiError('Resposta inesperada do servidor.', 502);
@@ -121,7 +134,7 @@ export function normalizarConsulta(dados: unknown): ConsultaPublica {
   };
 }
 
-export function normalizarComprovanteCriacao(dados: unknown): ComprovanteSolicitacaoExterna {
+export function normalizarComprovanteCriacao(dados: unknown): ComprovanteCriacaoExterna {
   if (typeof dados !== 'object' || dados === null || Array.isArray(dados))
     throw respostaInesperada();
   const bruto = dados as Record<string, unknown>;
@@ -130,11 +143,27 @@ export function normalizarComprovanteCriacao(dados: unknown): ComprovanteSolicit
   const registradaEm = dataOpcional(bruto.registrada_em);
   if (!registradaEm) throw respostaInesperada();
   return {
+    origem: 'criacao',
     protocolo: textoObrigatorio(bruto.protocolo),
     credencial: textoObrigatorio(bruto.credencial),
     status,
-    statusLabel: textoOpcional(bruto.status_label) ?? 'Recebida',
+    statusLabel: textoObrigatorio(bruto.status_label),
     registradaEm,
+  };
+}
+
+export function normalizarComprovanteRecuperacao(dados: unknown): ComprovanteRecuperacaoExterna {
+  if (typeof dados !== 'object' || dados === null || Array.isArray(dados))
+    throw respostaInesperada();
+  const bruto = dados as Record<string, unknown>;
+  const emitidaEm = dataOpcional(bruto.emitida_em);
+  if (!emitidaEm) throw respostaInesperada();
+  return {
+    origem: 'recuperacao',
+    protocolo: textoObrigatorio(bruto.protocolo),
+    credencial: textoObrigatorio(bruto.credencial),
+    emitidaEm,
+    recuperacaoExpiraEm: dataOpcional(bruto.recuperacao_expira_em),
   };
 }
 
@@ -142,7 +171,7 @@ export const solicitacaoExternaApi = {
   criar: async (
     payload: PayloadSolicitacaoExterna,
     opcoes: OpcoesCriacaoExterna,
-  ): Promise<ComprovanteSolicitacaoExterna> => {
+  ): Promise<ComprovanteCriacaoExterna> => {
     const dados = await request<unknown>('POST', CAMINHO_CRIACAO, {
       body: payload,
       publicoComSessaoOpcional: true,
@@ -153,6 +182,23 @@ export const solicitacaoExternaApi = {
       },
     });
     return normalizarComprovanteCriacao(dados);
+  },
+
+  recuperarComprovante: async (
+    payload: PayloadSolicitacaoExterna,
+    opcoes: OpcoesCriacaoExterna,
+  ): Promise<ComprovanteRecuperacaoExterna> => {
+    const { website_hp: _ignorado, ...payloadSemHoneypot } = payload;
+    const dados = await request<unknown>('POST', CAMINHO_RECUPERACAO, {
+      body: { payload: payloadSemHoneypot },
+      publicoComSessaoOpcional: true,
+      signal: opcoes.signal,
+      headers: {
+        'Idempotency-Key': opcoes.chaveIdempotencia,
+        'X-Prova-Tentativa': opcoes.provaTentativa,
+      },
+    });
+    return normalizarComprovanteRecuperacao(dados);
   },
 
   consultar: async (
