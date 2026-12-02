@@ -50,6 +50,47 @@ exports.up = async (knex) => {
   `);
 };
 
-exports.down = async () => {
-  throw new Error('Rollback bloqueado: preserva os recibos e a idempotência do histórico.');
+exports.down = async (knex) => {
+  await knex.raw(String.raw`
+    LOCK TABLE multas_conferencias IN ACCESS EXCLUSIVE MODE;
+    DO $$ BEGIN
+      IF EXISTS (SELECT 1 FROM multas_conferencias) THEN
+        RAISE EXCEPTION 'Rollback bloqueado: preserva os recibos e a idempotência do histórico.';
+      END IF;
+    END $$;
+    DROP TRIGGER multas_conferencias_snapshot ON multas_conferencias;
+    DROP FUNCTION snapshot_identificacao_conferencia();
+    ALTER TABLE multas_conferencias
+      DROP CONSTRAINT uq_conferencia_intencao,
+      DROP CONSTRAINT chk_conferencia_idempotencia,
+      DROP COLUMN chave_idempotencia,
+      DROP COLUMN hash_requisicao,
+      DROP COLUMN auto_conferido,
+      DROP COLUMN placa_conferida,
+      DROP COLUMN veiculo_conferido_id;
+    CREATE OR REPLACE FUNCTION versionar_identificacao_multa()
+    RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+    BEGIN
+      IF TG_OP = 'INSERT' THEN NEW.versao_identificacao := 1; RETURN NEW; END IF;
+      IF btrim(NEW.orgao_autuador, E' \t\n\r\f\013') COLLATE "C" IS DISTINCT FROM btrim(OLD.orgao_autuador, E' \t\n\r\f\013') COLLATE "C"
+         OR btrim(NEW.id_infracao, E' \t\n\r\f\013') COLLATE "C" IS DISTINCT FROM btrim(OLD.id_infracao, E' \t\n\r\f\013') COLLATE "C"
+         OR btrim(NEW.placa_veiculo, E' \t\n\r\f\013') COLLATE "C" IS DISTINCT FROM btrim(OLD.placa_veiculo, E' \t\n\r\f\013') COLLATE "C"
+         OR NEW.veiculo_id IS DISTINCT FROM OLD.veiculo_id THEN
+        NEW.versao_identificacao := OLD.versao_identificacao + 1;
+      ELSE NEW.versao_identificacao := OLD.versao_identificacao; END IF;
+      RETURN NEW;
+    END $$;
+    CREATE OR REPLACE FUNCTION conferir_estado_conferencia_multa()
+    RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM multas WHERE id = NEW.multa_id
+          AND versao_identificacao = NEW.versao_identificacao
+          AND NULLIF(btrim(orgao_autuador, E' \t\n\r\f\013'), '') COLLATE "C"
+            IS NOT DISTINCT FROM NEW.orgao_autuador_conferido COLLATE "C"
+          AND data_infracao <= NEW.consultado_em
+      ) THEN RAISE EXCEPTION 'A conferência diverge da identificação ou do período da multa' USING ERRCODE = '23514'; END IF;
+      RETURN NULL;
+    END $$;
+  `);
 };
