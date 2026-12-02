@@ -8,6 +8,7 @@ import { formatarQuando } from './formatarQuando';
 import { NavegacaoExterna } from './NavegacaoExterna';
 import { recursoAtivo } from '../../config/recursosBackend';
 import type { ViagensMotorista } from './useViagensMotorista';
+import { ParadasDaViagem, paradasNoCartao } from './ParadasDaViagem';
 
 const TOM_STATUS: Record<StatusViagem, BadgeTone> = {
   AGENDADA: 'purple',
@@ -52,7 +53,12 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
   const mapaLigado = isSvo ? recursoAtivo('mapasSvo') : recursoAtivo('mapasInternos');
   const navegar = mapaLigado && Boolean(v.destino) && (v.status === 'AGENDADA' || v.status === 'EM_ANDAMENTO');
 
+  // Paradas da viagem administrativa em andamento (SCRUM-286): ficam num cartão próprio, logo abaixo,
+  // para não apertar o cartão principal, que tem altura limitada.
+  const mostrarParadas = podeExecutar && paradasNoCartao(v);
+
   return (
+    <>
     <Card
       className={cn(
         'overflow-hidden',
@@ -166,6 +172,8 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
         </div>
       )}
     </Card>
+    {mostrarParadas && <ParadasDaViagem key={v.id} viagem={v} />}
+    </>
   );
 }
 
