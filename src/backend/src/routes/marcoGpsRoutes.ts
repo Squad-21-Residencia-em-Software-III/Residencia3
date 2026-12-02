@@ -3,6 +3,10 @@ import { z } from 'zod';
 import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { idParamSchema } from '../validators/comuns';
 import { aprovarDispensaGpsSchema, decisaoGpsSchema, excecaoGpsService, pedidoDispensaGpsSchema } from '../services/excecaoGpsService';
+import {
+  avaliarPermanenciaParadaBodySchema,
+  paradaAdministrativaService,
+} from '../services/paradaAdministrativaService';
 import { revisaoEmergenciaGpsService } from '../services/revisaoEmergenciaGpsService';
 import { viagemService } from '../services/viagemService';
 
@@ -43,5 +47,22 @@ export function registrarRotasGps(router: Router, operadores: RequestHandler,
     const { id } = idParamSchema.parse(req.params);
     const { decisao, justificativa } = decisaoGpsSchema.parse(req.body);
     res.json(await revisaoEmergenciaGpsService.decidir(id, decisao, justificativa, autor(req)));
+  });
+
+  // Decisões manuais e permanência automática nas paradas administrativas (SCRUM-285)
+  const paradaParams = idParamSchema.extend({ paradaId: z.coerce.number().int().positive().max(2_147_483_647) });
+  router.post('/administrativas/:id/paradas/:paradaId/solicitar-confirmacao', operadores, async (req, res) => {
+    const { id, paradaId } = paradaParams.parse(req.params);
+    res.status(201).json(await paradaAdministrativaService.solicitarConfirmacao(id, paradaId, autor(req)));
+  });
+  router.post('/administrativas/:id/paradas/:paradaId/decidir', operadores, async (req, res) => {
+    const { id, paradaId } = paradaParams.parse(req.params);
+    res.json(await paradaAdministrativaService.decidirManual(id, paradaId, req.body, autor(req)));
+  });
+  router.post('/administrativas/:id/paradas/:paradaId/avaliar-permanencia', operadores, async (req, res) => {
+    const { id, paradaId } = paradaParams.parse(req.params);
+    // Rejeita qualquer parâmetro operacional enviado pelo cliente; limites vêm apenas da configuração do servidor (C03).
+    avaliarPermanenciaParadaBodySchema.parse(req.body ?? {});
+    res.json(await paradaAdministrativaService.avaliarEConfirmarPermanencia(id, paradaId, autor(req)));
   });
 }
