@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FiltrosMultas, Multa, ResumoMultas } from '../types/multa';
 import MultasPage from './MultasPage';
@@ -68,6 +68,32 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
     await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalledTimes(2));
     resolver([{ id: 999, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z', valor: 10, pontos: 0, status_pagamento: 'PENDENTE' }]);
     await vi.waitFor(() => expect(screen.queryByText('MLT-0999')).toBeNull());
+  });
+
+  it('ignora resposta de busca antiga recebida após a busca mais recente', async () => {
+    let resolver!: (valor: Multa[]) => void;
+    const multa = (id: number): Multa => ({ id, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z',
+      valor: 10, pontos: 0, status_pagamento: 'PENDENTE', id_infracao: `AUTO-${id}` });
+    mocks.listarMultas.mockImplementation((filtros) => filtros?.busca === 'antiga'
+      ? new Promise((resolve) => { resolver = resolve; })
+      : Promise.resolve(filtros?.busca === 'nova' ? [multa(2)] : []));
+    render(<MultasPage />);
+    const busca = screen.getByPlaceholderText('Buscar por placa, condutor, código...');
+    fireEvent.change(busca, { target: { value: 'antiga' } });
+    await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalledWith(expect.objectContaining({ busca: 'antiga' })));
+    fireEvent.change(busca, { target: { value: 'nova' } });
+    expect(await screen.findByText('AUTO-2')).toBeVisible();
+    await act(async () => { resolver([multa(1)]); });
+    await vi.waitFor(() => expect(screen.queryByText('AUTO-1')).toBeNull());
+    expect(screen.getByText('AUTO-2')).toBeVisible();
+  });
+
+  it('indica ausência de totais quando o resumo falha', async () => {
+    mocks.listarMultas.mockResolvedValue([{ id: 1, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z',
+      valor: 10, pontos: 0, status_pagamento: 'PENDENTE' }]);
+    render(<MultasPage />);
+    expect(await screen.findByText('Resumo indisponível')).toBeVisible();
+    expect(screen.getByText('Contagem indisponível; tente recarregar.')).toBeVisible();
   });
 
   it('mostra a revisão cadastral sem somá-la aos alertas de vencimento', async () => {

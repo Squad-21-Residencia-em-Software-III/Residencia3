@@ -169,13 +169,13 @@ describe('ConferenciaMulta', () => {
     expect(screen.queryByText('Conferência registrada.')).toBeNull();
   });
 
-  it('remove histórico já carregado quando o acesso é revogado', async () => {
+  it.each([401, 403])('remove histórico já carregado quando o acesso retorna %s', async (status) => {
     mocks.conferencias.mockResolvedValueOnce([{
       id: 4, multa_id: 9, fonte: 'DER_MG', canal: 'MANUAL', resultado: 'SEM_CORRESPONDENCIA', situacao_fonte: null,
       consultado_em: '2026-11-12T13:00:00.000Z', registrado_em: '2026-11-12T13:05:00.000Z', referencia: 'P-1',
       observacao: null, orgao_autuador_conferido: 'DER/MG', versao_identificacao: 3, identificacao_vigente: true,
       autor_id: 1, autor_nome: 'Gestora sintética',
-    }]).mockRejectedValueOnce(new ApiError('Proibido', 403));
+    }]).mockRejectedValueOnce(new ApiError('Proibido', status));
     render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
     const historico = screen.getByText('Histórico de conferências').closest('details')!;
     historico.open = true;
