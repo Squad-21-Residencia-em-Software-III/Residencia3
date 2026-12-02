@@ -317,7 +317,7 @@ export const viagemModel = {
       const resultado = await conexao.raw(`
         SELECT ?::text AS origem, d.id AS registro_id, d.motorista_id,
                um.nome AS motorista_nome, d.status, d.${inicio} AS inicio, d.${fim} AS fim,
-               d.${inicio}::text AS inicio_exato, d.${fim}::text AS fim_exato,
+               ${sqlInstanteIso(`d.${inicio}`)} AS inicio_exato, ${sqlInstanteIso(`d.${fim}`)} AS fim_exato,
                (d.${inicio} = ${instanteSql} OR COALESCE(d.${fim} = ${instanteSql}, false)) AS no_limite_registrado
           FROM ${tabela} d
           JOIN motoristas m ON m.id = d.motorista_id

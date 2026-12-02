@@ -42,6 +42,11 @@ registerRoute(
 
 // Segurança / LGPD: nunca armazenar respostas autenticadas da API em cache.
 registerRoute(({ url }) => url.pathname.startsWith('/api/'), new NetworkOnly());
+registerRoute(
+  ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/api/solicitacoes-svo/externas/'),
+  new NetworkOnly(),
+  'POST',
+);
 
 // Fontes Google (mesma política de cache da Fase 1).
 registerRoute(

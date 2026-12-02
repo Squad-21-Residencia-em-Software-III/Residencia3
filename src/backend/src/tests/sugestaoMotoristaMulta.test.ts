@@ -46,6 +46,14 @@ describe('montarSugestao (BL25/RN17)', () => {
     expect(avisos[0].mensagem).toContain('confirmação explícita');
   });
 
+  it('preserva microssegundos nas janelas de evidência', () => {
+    const inicio = '2026-11-15T10:00:00.123456Z';
+    const fim = '2026-11-15T12:00:00.654321Z';
+    const candidato = montarSugestao([janela({ inicio_exato: inicio, fim_exato: fim })], INFRACAO).candidatos[0];
+    expect(candidato.janela).toEqual({ inicio, fim });
+    expect(candidato.evidencias[0].janela).toEqual({ inicio, fim });
+  });
+
   it('múltiplos candidatos: lista todos e sinaliza a sobreposição sem escolher', () => {
     const { candidatos, avisos } = montarSugestao(
       [

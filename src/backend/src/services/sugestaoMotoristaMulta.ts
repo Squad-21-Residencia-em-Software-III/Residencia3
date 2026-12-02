@@ -173,8 +173,8 @@ export function montarSugestao(
       no_limite_da_janela: limite,
       origem: principal.origem,
       janela: {
-        inicio: principal.inicio.toISOString(),
-        fim: principal.fim ? principal.fim.toISOString() : null,
+        inicio: principal.inicio_exato ?? principal.inicio.toISOString(),
+        fim: principal.fim_exato ?? (principal.fim?.toISOString() ?? null),
       },
       evidencias: ordenadas.map((j) => {
         const limiteEvidencia = j.no_limite_registrado ?? noLimite(j, instante);

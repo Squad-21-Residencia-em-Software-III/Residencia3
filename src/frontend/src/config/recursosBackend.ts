@@ -30,6 +30,13 @@ export const RECURSOS_BACKEND = {
    * SCRUM-178: `PATCH /solicitacoes-svo/:id/recusar` com `{ motivo_recusa }` e status RECUSADA.
    * Serviço: `solicitacoesSvoApi.recusar`.
    */
+  /**
+   * SCRUM-269: correção de contato e local e pedido de cancelamento no portal público. Depende das rotas
+   * da SCRUM-268 (contrato proposto em docs/scrum-269-correcao-cancelamento.md) e do acompanhamento externo.
+   * Desligado, a tela de acompanhamento continua só consultando. Serviço: `correcaoExternaApi`.
+   */
+  correcaoExternaSvo: recursosOperacionais.acompanhamentoExterno &&
+    flagAtiva(env.VITE_CORRECAO_EXTERNA_SVO_ATIVA, env.VITE_FASE3_CORRECAO_EXTERNA),
   recusaSvo: true,
 
   /**
@@ -37,6 +44,12 @@ export const RECURSOS_BACKEND = {
    * confirmação institucional da matriz; ligue junto com MOTORISTAS_ESCRITA_ATIVA no backend.
    */
   escritaMotoristas: env.VITE_MOTORISTAS_ESCRITA_ATIVA === 'true',
+
+  /**
+   * SCRUM-310: conferência manual da CNH (`GET|POST /motoristas/:id/conferencias`). Desligada até o
+   * aceite da FSPH; ligue junto com CONFERENCIA_CNH_ATIVA no backend.
+   */
+  conferenciaCnh: env.VITE_CONFERENCIA_CNH_ATIVA === 'true',
 
   /**
    * SCRUM-179: `GET /viagens/minhas`, viagens administrativas das solicitações do próprio usuário

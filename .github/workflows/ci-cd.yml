@@ -148,10 +148,12 @@ jobs:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
           ROTEIRO_SVO_POSTGRES_TESTS: '1'
+          ROTEIRO_ADM_POSTGRES_TESTS: '1'
+          PARADAS_ADM_POSTGRES_TESTS: '1'
           MAPAS_SVO_ATIVOS: 'true'
         run: |
           npx vitest run src/tests/evidenciaOdometroPostgres.test.ts -t SCRUM-288 --no-file-parallelism
-          npx vitest run src/tests/roteiroSvoPostgres.test.ts --no-file-parallelism
+          npx vitest run src/tests/roteiroSvoPostgres.test.ts src/tests/roteiroAdministrativoPostgres.test.ts src/tests/paradasAdministrativasPostgres.test.ts --no-file-parallelism
 
       - name: Validar CNH em PostgreSQL com a role restrita
         run: npx vitest run src/tests/motoristaCnhPostgres.test.ts --no-file-parallelism
@@ -169,6 +171,14 @@ jobs:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 
+      - name: Validar conferências da CNH em PostgreSQL com a role restrita
+        run: npx vitest run src/tests/conferenciaCnhPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          CONFERENCIA_CNH_POSTGRES_TESTS: '1'
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
       # A suíte do endpoint público SVO precisa rodar com a role restrita da aplicação (provada por current_user),
       # que foi provisionada no banco frotas_teste pelo passo de migração acima. As demais suítes seguem como estavam.
       - name: Validar endpoint público SVO em PostgreSQL com a role restrita
@@ -176,6 +186,15 @@ jobs:
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
           ENDPOINT_PUBLICO_SVO_POSTGRES_TESTS: '1'
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
+      - name: Validar proteção do portal SVO em PostgreSQL com a role restrita
+        run: npx vitest run src/tests/portalSvoProtecao.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          PORTAL_SVO_POSTGRES_TESTS: '1'
+          DB_ROLE: app
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 
@@ -237,6 +256,25 @@ jobs:
           DB_ROLE: app
           MULTAS_VINCULOS_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/multaVinculoPostgres.test.ts --no-file-parallelism
+      - name: Validar histórico geográfico e retenção em PostgreSQL com a role restrita
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_DB: frotas_pr243
+          POSTGRES_APP_USER: frotas_app_qa_historico
+          POSTGRES_APP_PASSWORD: ci-historico-test-only
+          POSTGRES_RETENCAO_FASE3_USER: frotas_retencao_pr243
+          POSTGRES_RETENCAO_FASE3_PASSWORD: ci-retencao-test-only
+          HISTORICO_GEO_POSTGRES_TESTS: '1'
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres "$POSTGRES_DB"
+          docker exec "$POSTGRES_CONTAINER" psql -U postgres -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c 'DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '\''fsph_retencao_fase3_definer'\'') THEN CREATE ROLE fsph_retencao_fase3_definer NOLOGIN; END IF; END $$;'
+          docker exec "$POSTGRES_CONTAINER" psql -U postgres -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -c "CREATE ROLE $POSTGRES_RETENCAO_FASE3_USER LOGIN PASSWORD '$POSTGRES_RETENCAO_FASE3_PASSWORD';"
+          npm run db:provisionar-app-user
+          npm run migrate
+          npm run db:provisionar-app-user
+          npm run db:provisionar-retencao-fase3
+          npx vitest run src/tests/historicoGeograficoPostgres.test.ts --no-file-parallelism
 
       - name: Verificar tipos TypeScript
         run: npm run typecheck

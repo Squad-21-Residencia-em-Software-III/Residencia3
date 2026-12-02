@@ -106,7 +106,13 @@ exports.up = async (knex) => {
         IF NEW.versao_vinculo <> OLD.versao_vinculo + 1 THEN
           RAISE EXCEPTION 'A decisão exige incremento unitário de versão' USING ERRCODE = '23514';
         END IF;
-        IF NOT EXISTS (
+        IF NOT (
+          OLD.motorista_id IS NULL AND NEW.motorista_id IS NULL
+          AND (NEW.veiculo_id IS DISTINCT FROM OLD.veiculo_id
+            OR NEW.data_infracao IS DISTINCT FROM OLD.data_infracao
+            OR NEW.precisao_data_infracao IS DISTINCT FROM OLD.precisao_data_infracao)
+          AND NOT EXISTS (SELECT 1 FROM multas_vinculos_historico WHERE multa_id = OLD.id)
+        ) AND NOT EXISTS (
           SELECT 1 FROM multas_vinculos_historico
            WHERE multa_id = NEW.id AND versao_anterior = OLD.versao_vinculo
              AND versao_nova = NEW.versao_vinculo

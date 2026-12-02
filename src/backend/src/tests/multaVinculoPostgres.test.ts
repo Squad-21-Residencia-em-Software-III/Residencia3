@@ -97,7 +97,9 @@ describe.skipIf(process.env.MULTAS_VINCULOS_POSTGRES_TESTS !== '1')('Decisão de
       motorista_id: motorista, no_limite_da_janela: true,
     });
 
-    expect((await candidato()).candidatos[0].no_limite_da_janela).toBe(true);
+    const sugestaoExata = (await candidato()).candidatos[0];
+    expect(sugestaoExata.no_limite_da_janela).toBe(true);
+    expect(sugestaoExata.evidencias[0].janela.fim).toBe(instante);
     const depois = await candidato('2026-11-20T10:00:00.123457Z');
     expect(depois.candidatos).toHaveLength(0);
 
@@ -179,6 +181,56 @@ describe.skipIf(process.env.MULTAS_VINCULOS_POSTGRES_TESTS !== '1')('Decisão de
       .rejects.toMatchObject({ code: '55000' });
     await expect(proprietario('multas_vinculos_historico').where({ multa_id: criada.id }).delete())
       .rejects.toMatchObject({ code: '55000' });
+  });
+
+  it('incrementa apenas em alteração real de veículo, data ou precisão sem histórico', async () => {
+    const [outroVeiculo] = await db('veiculos').insert({
+      tipo_frota: 'ADMINISTRATIVA', placa: `T${randomInt(10, 99)}A${randomInt(100, 999)}`,
+      modelo: 'Sintético', capacidade_maxima: 4,
+    }).returning('id');
+    const multa = await multaService.criar({ ...dados(), data_infracao: '2026-11-20' }, autor, gestor);
+    expect((await multaService.atualizar(multa.id, { descricao: 'Edição comum' }, autor, gestor)).versao_vinculo).toBe(1);
+    expect((await multaService.atualizar(multa.id, { veiculo_id: outroVeiculo.id }, autor, gestor)).versao_vinculo).toBe(2);
+    expect((await multaService.atualizar(multa.id, { data_infracao: '2026-11-21' }, autor, gestor)).versao_vinculo).toBe(3);
+    const alterada = await multaService.atualizar(multa.id, { data_infracao: '2026-11-21T00:00' }, autor, gestor);
+    expect(alterada).toMatchObject({ versao_vinculo: 4, precisao_data_infracao: 'INSTANTE' });
+    expect(await multaService.listarHistoricoVinculo(multa.id, autor, gestor)).toEqual([]);
+    await expect(db('multas').where({ id: multa.id }).update({ versao_vinculo: 5 })).rejects.toMatchObject({ code: '23514' });
+    await multaService.decidirVinculo(multa.id, {
+      motorista_id: null, versao_vinculo: 4, origem_evidencia: 'MANUAL', motivo: 'Conferência sem motorista',
+    }, autor, gestor);
+    await expect(multaService.atualizar(multa.id, { data_infracao: '2026-11-22' }, autor, gestor))
+      .rejects.toMatchObject({ codigo: 'CONTEXTO_VINCULO_PROTEGIDO' });
+  });
+
+  it.each(['contexto', 'decisão'] as const)('serializa concorrência iniciada por %s', async (primeiro) => {
+    const multa = await multaService.criar(dados(), autor, gestor);
+    const trava = await proprietario.transaction();
+    await trava('multas').where({ id: multa.id }).forUpdate().first();
+    const contexto = () => multaService.atualizar(multa.id, { data_infracao: '2026-11-20T17:00Z' }, autor, gestor);
+    const decisaoManual = () => multaService.decidirVinculo(multa.id, {
+      motorista_id: motorista, versao_vinculo: 1, origem_evidencia: 'MANUAL', motivo: 'Decisão concorrente',
+    }, autor, gestor);
+    const aguardarBloqueados = async (esperados: number) => {
+      for (let tentativa = 0; tentativa < 100; tentativa++) {
+        const { rows: [estado] } = await proprietario.raw(`SELECT count(*)::int AS total FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%multas%'`);
+        if (estado.total >= esperados) return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('As transações não aguardaram o bloqueio da multa');
+    };
+    const a = primeiro === 'contexto' ? contexto() : decisaoManual();
+    await aguardarBloqueados(1);
+    const b = primeiro === 'contexto' ? decisaoManual() : contexto();
+    const resultados = Promise.allSettled([a, b]);
+    await aguardarBloqueados(2);
+    await trava.commit();
+    const [vencedor, perdedor] = await resultados;
+    expect(vencedor.status).toBe('fulfilled');
+    expect(perdedor).toMatchObject({ status: 'rejected', reason: {
+      codigo: primeiro === 'contexto' ? 'VINCULO_DESATUALIZADO' : 'CONTEXTO_VINCULO_PROTEGIDO',
+    } });
   });
 
   it('resolve a corrida entre edição de contexto e decisão sem gravar evidência divergente', async () => {

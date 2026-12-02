@@ -1025,6 +1025,7 @@ function PainelViagens({ operacao, somenteProprias, filtros, atualizarFiltros }:
         viagem={viagemDetalhes}
         acessoRoteiroSvo={podeAlocarSvo ? { perfil: 'gestao' } : undefined}
         somentePropria={somenteProprias}
+        onRoteiroRevisado={() => void carregarViagens()}
         onClose={() => setChaveDetalhes(null)}
         onRegistrarChegada={podeRegistrarChegada ? handleRegistrarChegada : undefined}
         registrandoChegada={isSvo && viagemDetalhes !== null && chegadasPendentes.has(viagemDetalhes.id)}
