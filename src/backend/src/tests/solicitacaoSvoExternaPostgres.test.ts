@@ -119,6 +119,7 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
   const rolesDoPortal = { PORTAL_SVO_ATIVO: 'true', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true' };
 
   beforeEach(async () => {
+    await db('limites_portal_svo').delete();
     // Supertest compartilha o IP de loopback. Isola os casos sem desativar o limitador.
     for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
       await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(ip));
@@ -256,7 +257,16 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
   it('concorrência com a mesma chave gera um chamado e um S1 por destinatário', async () => {
     const t = tentativa();
     const antes = await contarExternas();
-    const respostas = await Promise.all(Array.from({ length: 6 }, () => enviar(corpo(), t)));
+    const iniciais = await Promise.all(Array.from({ length: 6 }, () => enviar(corpo(), t)));
+    const respostas = [];
+    for (const resposta of iniciais) {
+      if (resposta.status === 429) {
+        expect(resposta.headers['retry-after']).toBe('1');
+        respostas.push(await enviar(corpo(), t));
+      } else {
+        respostas.push(resposta);
+      }
+    }
 
     expect(respostas.filter((r) => r.status === 201)).toHaveLength(1);
     expect(respostas.filter((r) => r.status === 200)).toHaveLength(5);
@@ -270,6 +280,27 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
     criadas.push(s.id);
     const esperados = await audienciaEsperada();
     expect((await avisosS1(s.id)).map((a) => a.usuario_id)).toEqual(esperados);
+
+    // Garante também disputa real de 6 transações simultâneas no banco com a mesma chave (sem fila HTTP).
+    const tParalelo = tentativa();
+    const dadosParalelos = solicitacaoSvoExternaSchema.parse(corpo());
+    const antesSrv = await contarExternas();
+    const resultadosSrv = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        solicitacaoSvoExternaService.registrar(dadosParalelos, {
+          chaveIdempotencia: tParalelo.chave,
+          provaTentativa: tParalelo.prova,
+        }),
+      ),
+    );
+    expect(resultadosSrv.filter((r) => r.criada)).toHaveLength(1);
+    expect(resultadosSrv.filter((r) => !r.criada)).toHaveLength(5);
+    expect(new Set(resultadosSrv.map((r) => r.protocolo)).size).toBe(1);
+    expect(new Set(resultadosSrv.map((r) => r.credencial)).size).toBe(1);
+    expect(await contarExternas()).toBe(antesSrv + 1);
+    const sSrv = await solicitacaoPorProtocolo(resultadosSrv[0]!.protocolo);
+    criadas.push(sSrv.id);
+    expect((await avisosS1(sSrv.id)).map((a) => a.usuario_id)).toEqual(esperados);
   });
 
   it('mesma chave: prova errada recebe 401 uniforme; conteúdo diferente só para quem prova a posse (409)', async () => {

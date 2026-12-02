@@ -47,6 +47,10 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /viagens/ordens-svo/pendentes`, `GET /viagens/ordens-svo/:id/designacoes`, `POST /viagens/ordens-svo/:id/reprogramar` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `PATCH /viagens/ordens-svo/:id/chegar-local` | ❌ | ❌ | ❌ | ❌ | ❌ | 🔗⁷ | ❌ |
 | `PATCH /viagens/administrativas/:id/reprogramar` | ✅ | ❌ | 🔗³ | ❌ | ❌ | ❌ | ❌ |
+| `GET /viagens/administrativas/:id/historico-geografico` | ✅ | ❌ | 🔗³ | ❌ | 🔗⁷ | ❌ | ❌ |
+| `GET /viagens/administrativas/:id/historico-geografico/exportacao` | ✅ | ❌ | 🔗³ | ❌ | ❌ | ❌ | ❌ |
+| `GET /viagens/svo/:id/historico-geografico` | ✅ | ❌ | ❌ | 🔗² | ❌ | 🔗⁷ | ❌ |
+| `GET /viagens/svo/:id/historico-geografico/exportacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `GET /viagens` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | 🔗⁷ | 🔗⁷ | ❌ |
 | `POST /viagens`, `PATCH /viagens/:id/cancelar` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
 | `PATCH /viagens/:id/iniciar`, `/finalizar` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | 🔗⁷ | 🔗⁷ | ❌ |
@@ -66,6 +70,10 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `/notificacoes` (central In-App) | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ |
 
 Rotas públicas: `GET /status`, `POST /auth/login`, `POST /auth/refresh` e `POST /auth/logout`. As três rotas de autenticação validam a origem. Login e refresh também têm limites próprios de tentativas.
+
+Rotas públicas do Portal SVO (atrás de flags independentes `PORTAL_SVO_ATIVO` e `ACOMPANHAMENTO_EXTERNO_SVO_ATIVO`, detalhadas em `docs/scrum-272-acesso-publico-interno.md`):
+- `POST /solicitacoes-svo/externas`: aberta a visitantes anônimos e a usuários autenticados sem permissão efetiva de solicitação SVO interna (grava `EXTERNA` com `registrante_id = null`, sem ampliar RBAC). `ADMINISTRADOR` e `GESTOR_SVO` associados à unidade SVO recebem `403` (`USAR_FLUXO_INTERNO_SVO`). Token inválido/expirado recebe `401` explícito e conta desativada recebe `403` (`USUARIO_INATIVO`). A mesma capacidade efetiva é exposta em `GET /auth/me` (`pode_registrar_svo_interno`) para orientar a guarda `RotaPortalSvo` no frontend.
+- `POST /solicitacoes-svo/externas/acompanhamento`, `GET /solicitacoes-svo/externas/acompanhamento/:protocolo` e `POST /solicitacoes-svo/externas/recuperar-comprovante`: operam por credencial/prova própria, independentes de sessão, e nunca liberam acesso às rotas internas `/solicitacoes-svo/*`.
 
 ## Regras por registro
 

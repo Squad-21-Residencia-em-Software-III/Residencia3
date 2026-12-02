@@ -1,5 +1,16 @@
 import { z } from 'zod';
 import { LISTA_STATUS_SOLICITACAO_VIAGEM } from '../constants/solicitacoesViagem';
+import { arredondarCoordenada, coordenadasSchema, MAXIMO_PARADAS_ADM } from './mapasSchemas';
+
+const coordenadaLat = z.number().min(-90).max(90).transform(arredondarCoordenada);
+const coordenadaLng = z.number().min(-180).max(180).transform(arredondarCoordenada);
+
+const paradaInicialSchema = z.strictObject({
+  endereco: z.string().trim().min(1).max(255),
+  coordenadas: coordenadasSchema
+    .transform((c) => ({ latitude: arredondarCoordenada(c.latitude), longitude: arredondarCoordenada(c.longitude) }))
+    .nullish(),
+});
 
 export const criarSolicitacaoViagemSchema = z.object({
   // Unidade escolhida pelo solicitante: define quem analisa a solicitação
@@ -9,8 +20,12 @@ export const criarSolicitacaoViagemSchema = z.object({
     .positive('A unidade deve ser positiva'),
 
   origem: z.string().trim().min(1, 'Informe a origem').max(255),
+  origem_lat: coordenadaLat.nullish(),
+  origem_lng: coordenadaLng.nullish(),
 
   destino: z.string().trim().min(1, 'Informe o destino').max(255),
+  destino_lat: coordenadaLat.nullish(),
+  destino_lng: coordenadaLng.nullish(),
 
   finalidade: z.string().trim().min(1, 'Informe a finalidade'),
   material_sensivel: z.boolean().optional(),
@@ -22,6 +37,18 @@ export const criarSolicitacaoViagemSchema = z.object({
   data_chegada_desejada: z.string().datetime({
     offset: true,
   }).nullish(),
+
+  roteiro: z.strictObject({
+    paradas: z.array(paradaInicialSchema).max(MAXIMO_PARADAS_ADM),
+    retornarOrigem: z.boolean().default(false),
+  }).optional(),
+}).superRefine((dados, ctx) => {
+  if ((dados.origem_lat != null) !== (dados.origem_lng != null)) {
+    ctx.addIssue({ code: 'custom', path: ['origem_lat'], message: 'Informe latitude e longitude da origem em conjunto.' });
+  }
+  if ((dados.destino_lat != null) !== (dados.destino_lng != null)) {
+    ctx.addIssue({ code: 'custom', path: ['destino_lat'], message: 'Informe latitude e longitude do destino em conjunto.' });
+  }
 });
 
 export const recusarSolicitacaoViagemSchema = z.object({

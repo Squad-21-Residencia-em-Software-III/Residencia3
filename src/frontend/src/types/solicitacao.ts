@@ -51,6 +51,15 @@ export interface NovaSolicitacaoApiInput {
   finalidade: string;
   data_saida_desejada: string;
   data_chegada_desejada?: string;
+  /** SCRUM-281/282: só com a chave `multiplasParadas`. Latitude e longitude vão juntas. */
+  origem_lat?: number;
+  origem_lng?: number;
+  destino_lat?: number;
+  destino_lng?: number;
+  roteiro?: {
+    paradas: { endereco: string; coordenadas: { latitude: number; longitude: number } | null }[];
+    retornarOrigem: boolean;
+  };
 }
 
 /** Resposta de GET /solicitacoes-viagem/:id/disponibilidade. */

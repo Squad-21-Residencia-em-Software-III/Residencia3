@@ -40,15 +40,17 @@ function numero(valor: number): string {
 }
 
 // Na leitura em papel, o separador de milhar facilita (1.234,50)
-function decimalComMilhar(valor: unknown): string {
-  const texto = valorComoTexto(valor, 'decimal');
+function decimalComMilhar(valor: unknown, casasDecimais?: 2 | 6): string {
+  const texto = valorComoTexto(valor, 'decimal', casasDecimais);
   if (!texto) return '';
   const [inteiro = '', fracao] = texto.split(',');
   return `${inteiro.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${fracao}`;
 }
 
 function textoDaCelula(valor: unknown, coluna: ColunaTabela): string {
-  const texto = coluna.tipo === 'decimal' ? decimalComMilhar(valor) : valorComoTexto(valor, coluna.tipo);
+  const texto = coluna.tipo === 'decimal'
+    ? decimalComMilhar(valor, coluna.casasDecimais)
+    : valorComoTexto(valor, coluna.tipo, coluna.casasDecimais);
   return texto.replace(/\s+/g, ' ').trim();
 }
 

@@ -38,6 +38,8 @@ export interface EditorRoteiroProps {
   /** Problemas de `validarRoteiro`, mostrados só depois de tentar enviar. */
   problemas?: ProblemaRoteiro[];
   desabilitado?: boolean;
+  /** Viagem iniciada ou parada decidida: a origem é histórica e não pode mudar (o servidor confere). */
+  origemTravada?: boolean;
 }
 
 const SEM_PARADAS_DECIDIDAS = new Set<number>();
@@ -51,13 +53,14 @@ export function EditorRoteiro({
   renderizarMapa,
   problemas = [],
   desabilitado = false,
+  origemTravada = false,
 }: EditorRoteiroProps) {
   const idBase = useId();
   const [aviso, setAviso] = useState('');
-  const atual = useRef({ roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado });
+  const atual = useRef({ roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado, origemTravada });
   useLayoutEffect(() => {
-    atual.current = { roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado };
-  }, [roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado]);
+    atual.current = { roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado, origemTravada };
+  }, [roteiro, chaveRegistro, onChange, paradasDecididas, desabilitado, origemTravada]);
   const publicar = (novo: RoteiroEditavel) => {
     atual.current.roteiro = novo;
     atual.current.onChange(novo);
@@ -91,6 +94,7 @@ export function EditorRoteiro({
   const alterarLocal = (campo: 'origem' | 'destino', valor: string, coordenadas: CoordenadaMapa | null) => {
     const estado = atual.current;
     if (estado.chaveRegistro !== chaveRegistro || estado.desabilitado || estado.roteiro[campo] !== roteiro[campo]) return;
+    if (campo === 'origem' && estado.origemTravada) return;
     publicar({ ...estado.roteiro, [campo]: { endereco: valor, coordenadas } satisfies LocalRoteiro });
   };
 
@@ -152,14 +156,14 @@ export function EditorRoteiro({
       <SeletorLocalMapa
         id={`${idBase}-origem`}
         chaveRegistro={chaveRegistro}
-        label="Origem"
+        label={origemTravada ? 'Origem (registrada no início da viagem)' : 'Origem'}
         valor={roteiro.origem.endereco}
         coordenadas={roteiro.origem.coordenadas}
         onChange={(valor, coords) => alterarLocal('origem', valor, coords)}
         operacao={operacao}
         exibicaoMapa="expansivel"
         obrigatorio
-        desabilitado={desabilitado}
+        desabilitado={desabilitado || origemTravada}
         erro={erroDe('origem')}
       />
 

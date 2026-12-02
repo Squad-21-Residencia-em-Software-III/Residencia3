@@ -36,15 +36,15 @@ export function extrairCepValido(entrada: string): string | null {
 }
 
 /**
- * Aplica máscara `XXXXX-XXX` enquanto o usuário digita apenas dígitos de CEP,
- * sem interferir quando há letras ou texto de endereço.
+ * Aplica máscara `XXXXX-XXX` e limita a 8 dígitos enquanto o usuário digita apenas caracteres de CEP,
+ * sem interferir quando há espaços, letras ou texto de endereço.
  */
 export function aplicarMascaraCepSeAplicavel(entrada: string): string {
-  const aparado = entrada.trim();
-  if (!aparado || !REGEX_ENTRADA_APENAS_CEP.test(aparado)) return entrada;
-  const digitos = aparado.replace(/\D/g, '');
-  if (digitos.length <= 5 || digitos.length > 8) return entrada;
-  return `${digitos.slice(0, 5)}-${digitos.slice(5)}`;
+  const semEspacoInicial = entrada.trimStart();
+  if (!semEspacoInicial || !REGEX_ENTRADA_APENAS_CEP.test(semEspacoInicial)) return entrada;
+  const digitos = semEspacoInicial.replace(/\D/g, '');
+  if (digitos.length <= 5) return entrada;
+  return `${digitos.slice(0, 5)}-${digitos.slice(5, 8)}`;
 }
 
 export function formatarCep(cep: string): string {

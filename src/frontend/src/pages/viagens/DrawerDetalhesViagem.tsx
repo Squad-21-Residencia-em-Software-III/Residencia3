@@ -1,9 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Camera, Download, Flag, MapPin, Play } from 'lucide-react';
 import { Alert, Avatar, Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
-import { rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } from '../../types/viagem';
+import { chaveViagem, rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } from '../../types/viagem';
+import { HistoricoGeograficoViagem, podeVerHistorico, viagemTemHistorico } from './HistoricoGeograficoViagem';
 
 import { PainelRoteiroSvo, type AcessoRoteiroSvo } from './PainelRoteiroSvo';
+import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
+import { useAuth } from '../../contexts/AuthContext';
+import { PERFIS } from '../../types/usuario';
+import { SecaoRoteiroAdministrativo } from '../solicitacoes/SecaoRoteiroAdministrativo';
 
 interface DrawerDetalhesViagemProps {
   viagem: Viagem | null;
@@ -21,6 +26,8 @@ interface DrawerDetalhesViagemProps {
   onCancelar?: (viagem: Viagem) => void;
   /** Fotos do odômetro (SCRUM-203); só é passado a quem pode vê-las na operação da viagem. */
   onVerFotos?: (viagem: Viagem) => void;
+  /** Nova versão do roteiro publicada: a lista atrás da gaveta recarrega origem, destino e distância. */
+  onRoteiroRevisado?: () => void;
 }
 
 function obterBadgeToneStatus(status: StatusViagem): BadgeTone {
@@ -81,7 +88,10 @@ export function DrawerDetalhesViagem({
   onVerFotos,
   somentePropria = false,
   compacto = false,
+  onRoteiroRevisado,
 }: DrawerDetalhesViagemProps) {
+  const { usuario, versaoSessao } = useAuth();
+  const gestorDaFrota = usuario?.perfil === PERFIS.ADMINISTRADOR || usuario?.perfil === PERFIS.GESTOR_FROTA;
   const [viagemState, setViagemState] = useState<Viagem | null>(viagemProp);
 
   useEffect(() => {
@@ -92,6 +102,9 @@ export function DrawerDetalhesViagem({
 
   const viagem = viagemProp ?? viagemState;
   if (!viagem) return null;
+
+  // Histórico geográfico (SCRUM-294): nunca na visão de quem só pediu a viagem (Q55)
+  const exibirHistorico = !somentePropria && viagemTemHistorico(viagem) && podeVerHistorico(usuario?.perfil, viagem);
 
   const kmRodados =
     viagem.km_final !== null &&
@@ -240,6 +253,15 @@ export function DrawerDetalhesViagem({
       <div className="flex flex-col gap-6">
         {viagemProp?.tipo_operacao === 'SVO' && acessoRoteiroSvo && <PainelRoteiroSvo
           key={viagemProp.id} ordem={viagemProp} acesso={acessoRoteiroSvo} />}
+        {/* SCRUM-282: roteiro versionado da viagem administrativa; a revisão vale também com a viagem em andamento */}
+        {viagemProp?.tipo_operacao === 'ADMINISTRATIVA' && gestorDaFrota && !somentePropria && editorParadasDisponivel() && (
+          <SecaoRoteiroAdministrativo
+            key={`${usuario?.id}-${viagemProp.solicitacao_id}`}
+            solicitacaoId={viagemProp.solicitacao_id}
+            podeRevisar={viagemProp.status === 'AGENDADA' || viagemProp.status === 'EM_ANDAMENTO'}
+            onRevisado={onRoteiroRevisado}
+          />
+        )}
         {/* 1. Card de Partida e Destino (Fundo suave estilizado) */}
         <div className="rounded-2xl border border-blue-100 bg-[#f4f8fe] p-5">
           <div className="grid grid-cols-2 gap-4 items-start">
@@ -389,6 +411,17 @@ export function DrawerDetalhesViagem({
             </div>
           </div>
         </div>}
+
+        {exibirHistorico && (
+          <>
+            <div className="h-px w-full bg-slate-100" />
+            {/* A chave zera o histórico ao trocar a autorização ou a viagem */}
+            <HistoricoGeograficoViagem
+              key={`${usuario?.id}:${usuario?.perfil}:${versaoSessao}:${viagem.tipo_operacao}:${chaveViagem(viagem)}`}
+              viagem={viagem}
+            />
+          </>
+        )}
       </div>
     </Drawer>
   );
