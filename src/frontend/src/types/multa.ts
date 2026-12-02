@@ -290,6 +290,9 @@ export interface ConferenciaMulta {
   referencia: string | null;
   observacao: string | null;
   orgao_autuador_conferido: string | null;
+  auto_conferido?: string | null;
+  placa_conferida?: string | null;
+  veiculo_conferido_id?: number | null;
   versao_identificacao: number;
   identificacao_vigente: boolean;
   autor_id: number;
@@ -297,6 +300,7 @@ export interface ConferenciaMulta {
 }
 
 export interface NovaConferenciaInput {
+  chave_idempotencia: string;
   fonte: FonteConferencia;
   resultado: ResultadoConferencia;
   situacao_fonte: SituacaoFonte | null;
@@ -325,6 +329,8 @@ export interface FonteConferenciaInfo {
 }
 
 export interface FiltrosMultas {
+  busca?: string;
+  pagina?: string;
   status_pagamento?: StatusPagamentoMulta;
   situacao_vencimento?: SituacaoVencimento;
   situacao_verificacao?: SituacaoVerificacao;

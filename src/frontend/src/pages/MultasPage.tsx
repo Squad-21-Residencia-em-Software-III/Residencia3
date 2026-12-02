@@ -37,11 +37,12 @@ import { multasApi } from '../services/api/multasApi';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { motoristasApi } from '../services/api/motoristasApi';
 import { documentosApi, type DocumentoComAlerta } from '../services/api/documentosApi';
-import { mensagemDeErro } from '../services/api/http';
+import { ApiError, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { ModalMulta } from './multas/ModalMulta';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
-import { dataHoraLocalMulta, FUSO_MULTAS } from '../utils/dataMulta';
+import { FUSO_MULTAS } from '../utils/dataMulta';
 import { usePermissao } from '../utils/permissoes';
+import { useAuth } from '../contexts/AuthContext';
 import { TOM_SITUACAO_VENCIMENTO, TOM_SITUACAO_VERIFICACAO } from '../utils/conferenciaMulta';
 
 function formatarDataHora(iso: string): string {
@@ -78,6 +79,15 @@ function comContagem(rotulo: string, contagem?: number): string {
 }
 
 export default function MultasPage() {
+  const { usuario, versaoSessao } = useAuth();
+  return <MultasPageInterna key={`${usuario?.id ?? ''}:${usuario?.perfil ?? ''}:${versaoSessao}`} />;
+}
+
+function carregarDependencias() {
+  return Promise.allSettled([veiculosApi.listar(), motoristasApi.listar(), documentosApi.listarVencimentos()] as const);
+}
+
+function MultasPageInterna() {
   const [multas, setMultas] = useState<Multa[]>([]);
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('multas.gerenciar');
@@ -92,6 +102,9 @@ export default function MultasPage() {
   const [multaEditando, setMultaEditando] = useState<Multa | undefined>();
   const [multaExcluir, setMultaExcluir] = useState<Multa | null>(null);
   const [busca, setBusca] = useState('');
+  const [buscaAplicada, setBuscaAplicada] = useState('');
+  const [pagina, setPagina] = useState(1);
+  useEffect(() => { const timer = setTimeout(() => { setPagina(1); setBuscaAplicada(busca.trim()); }, 300); return () => clearTimeout(timer); }, [busca]);
   const [filtroStatus, setFiltroStatus] = useState<'' | StatusPagamentoMulta>('');
   const [filtroVencimento, setFiltroVencimento] = useState<'' | SituacaoVencimento>('');
   const [filtroVerificacao, setFiltroVerificacao] = useState<'' | SituacaoVerificacao>('');
@@ -99,8 +112,12 @@ export default function MultasPage() {
   const [ordenar, setOrdenar] = useState<OrdenacaoMultas>('infracao_desc');
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
+  useEffect(() => { setPagina(1); }, [filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, ordenar, de, ate]);
   const [resumo, setResumo] = useState<ResumoMultas | null>(null);
   const requisicaoAtual = useRef(0);
+  const cancelamento = useRef<AbortController | null>(null);
+  const dependencias = useRef<ReturnType<typeof carregarDependencias> | null>(null);
+  useEffect(() => () => { requisicaoAtual.current++; cancelamento.current?.abort(); }, []);
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
   const [avisoDuplicidade, setAvisoDuplicidade] = useState(false);
   const [feedback, setFeedback] = useState<{ msg: string; erro: boolean } | null>(null);
@@ -113,6 +130,8 @@ export default function MultasPage() {
   // Situação, vencimento, origem, datas e ordenação são aplicados pela API, no escopo do perfil.
   const filtrosApi = useMemo<FiltrosMultas>(
     () => ({
+      busca: buscaAplicada || undefined,
+      pagina: String(pagina),
       status_pagamento: filtroStatus || undefined,
       situacao_vencimento: filtroVencimento || undefined,
       situacao_verificacao: filtroVerificacao || undefined,
@@ -121,25 +140,46 @@ export default function MultasPage() {
       ate: ate || undefined,
       ordenar,
     }),
-    [filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, de, ate, ordenar],
+    [filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, de, ate, ordenar, buscaAplicada, pagina],
   );
 
   const carregarDados = useCallback(async () => {
     const requisicao = ++requisicaoAtual.current;
+    cancelamento.current?.abort();
+    const controller = new AbortController();
+    cancelamento.current = controller;
+    const revisao = tokenStorage.revisao();
     try {
       setCarregando(true);
       setErroCarga(null);
       setAvisoDependencias(null);
 
-      const [resMultas, resVeiculos, resMotoristas, resDocs, resResumo] = await Promise.allSettled([
-        multasApi.listar(filtrosApi),
-        veiculosApi.listar(),
-        motoristasApi.listar(),
-        documentosApi.listarVencimentos(),
-        Promise.resolve().then(() => multasApi.resumo(filtrosApi)),
+      const aoRevogar = (erro: unknown): never => {
+        if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403) &&
+            requisicao === requisicaoAtual.current && revisao === tokenStorage.revisao()) {
+          requisicaoAtual.current++; controller.abort(); dependencias.current = null;
+          setMultas([]); setResumo(null); setDocumentosAlerta([]); setModalAberto(false); setMultaEditando(undefined);
+          setErroCarga('Acesso revogado. Revalide sua sessão para continuar.'); setCarregando(false);
+        }
+        throw erro;
+      };
+      dependencias.current ??= carregarDependencias();
+      const [resultados, auxiliares] = await Promise.all([
+        Promise.allSettled([
+          multasApi.listar(filtrosApi, controller.signal).catch(aoRevogar),
+          multasApi.resumo(filtrosApi, controller.signal).catch(aoRevogar),
+        ]),
+        dependencias.current,
       ]);
+      const [resMultas, resResumo] = resultados;
+      const [resVeiculos, resMotoristas, resDocs] = auxiliares;
+      if (auxiliares.some((r) => r.status === 'rejected')) dependencias.current = null;
       // Uma troca rápida de filtros não deixa uma resposta antiga sobrescrever a atual.
-      if (requisicao !== requisicaoAtual.current) return;
+      if (requisicao !== requisicaoAtual.current || revisao !== tokenStorage.revisao()) return;
+      const revogada = [resMultas, resResumo].find(
+        (r) => r.status === 'rejected' && r.reason instanceof ApiError && (r.reason.status === 401 || r.reason.status === 403),
+      );
+      if (revogada?.status === 'rejected') throw revogada.reason;
 
       if (resMultas.status === 'rejected') {
         throw resMultas.reason;
@@ -180,12 +220,15 @@ export default function MultasPage() {
       setResumo(resResumo.status === 'fulfilled' ? resResumo.value : null);
       setDocumentosAlerta(listaDocs.filter((d) => d.status_vencimento !== 'VALIDO'));
     } catch (err) {
-      if (requisicao !== requisicaoAtual.current) return;
+      if (requisicao !== requisicaoAtual.current || revisao !== tokenStorage.revisao()) return;
       const msg = mensagemDeErro(err);
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        setMultas([]); setResumo(null); setDocumentosAlerta([]); setModalAberto(false); setMultaEditando(undefined);
+      }
       setErroCarga(msg);
       exibirFeedback(msg, true);
     } finally {
-      if (requisicao === requisicaoAtual.current) setCarregando(false);
+      if (requisicao === requisicaoAtual.current && revisao === tokenStorage.revisao()) setCarregando(false);
     }
   }, [filtrosApi]);
 
@@ -229,29 +272,7 @@ export default function MultasPage() {
 
   const listagemLimitada = Boolean(resumo && resumo.total_filtrado > multas.length);
 
-  const filtradas = useMemo(() => {
-    const termo = busca.trim().toLowerCase();
-    return multas.filter((m) => {
-      // Fallback local caso a API ainda não aplique os filtros (ex.: versão anterior do backend).
-      if (filtroStatus && m.status_pagamento !== filtroStatus) return false;
-      if (filtroVencimento && m.situacao_vencimento && m.situacao_vencimento !== filtroVencimento) return false;
-      if (filtroVerificacao && m.verificacao && m.verificacao.situacao !== filtroVerificacao) return false;
-      if (filtroOrigem && m.verificacao && m.verificacao.origem !== filtroOrigem) return false;
-      const dia = dataHoraLocalMulta(m.data_infracao).slice(0, 10);
-      if (de && dia < de) return false;
-      if (ate && dia > ate) return false;
-      if (!termo) return true;
-      return (
-        m.placa_veiculo?.toLowerCase().includes(termo) ||
-        m.veiculo_placa?.toLowerCase().includes(termo) ||
-        m.motorista_nome?.toLowerCase().includes(termo) ||
-        m.descricao?.toLowerCase().includes(termo) ||
-        m.id_infracao?.toLowerCase().includes(termo) ||
-        m.orgao_autuador?.toLowerCase().includes(termo) ||
-        String(m.id).includes(termo)
-      );
-    });
-  }, [multas, busca, filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, de, ate]);
+  const filtradas = multas;
 
   const temFiltro = Boolean(busca || filtroStatus || filtroVencimento || filtroVerificacao || filtroOrigem || de || ate);
 
@@ -355,25 +376,25 @@ export default function MultasPage() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <MetricCard
           label="Multas registradas"
-          value={kpis.total}
+          value={resumo ? kpis.total : '—'}
           tone="neutral"
-          subtitle={`${kpis.qtdPendentes} pendentes de regularização`}
+          subtitle={resumo ? `${kpis.qtdPendentes} pendentes de regularização` : 'Resumo indisponível'}
         />
         <MetricCard
           label="Total a pagar"
-          value={kpis.valorPendentes}
+          value={resumo ? kpis.valorPendentes : '—'}
           tone={kpis.qtdPendentes > 0 ? 'danger' : 'success'}
           subtitle="Valor acumulado pendente"
         />
         <MetricCard
           label="Vencidas ou vencendo hoje"
-          value={kpis.vencidas}
+          value={resumo ? kpis.vencidas : '—'}
           tone={kpis.vencidas > 0 ? 'danger' : 'neutral'}
           subtitle={resumo ? `Dia de referência ${dataCivil(resumo.data_referencia)}` : 'Pendentes com prazo esgotado'}
         />
         <MetricCard
           label="Sem condutor identificado"
-          value={kpis.semMotorista}
+          value={resumo ? kpis.semMotorista : '—'}
           tone={kpis.semMotorista > 0 ? 'warning' : 'neutral'}
           subtitle="Risco de penalidade à instituição"
         />
@@ -387,7 +408,7 @@ export default function MultasPage() {
               ? 'Carregando autuações...'
               : listagemLimitada && resumo
                 ? `${filtradas.length} exibidos de ${resumo.total_filtrado} (limite de ${resumo.limite_listagem})`
-                : `${filtradas.length} ${filtradas.length === 1 ? 'registro' : 'registros'}`
+                : resumo ? `${filtradas.length} ${filtradas.length === 1 ? 'registro' : 'registros'}` : `${filtradas.length} nesta página (total indisponível)`
           }
           actions={<BotaoExportarRelatorio tipo="multas" />}
           newLabel={podeRegistrar ? 'Registrar multa' : undefined}
@@ -486,13 +507,6 @@ export default function MultasPage() {
             </Button>
           )}
         </TableFilterCollapse>
-
-        {listagemLimitada && resumo && (
-          <Alert tone="info" className="mx-4 mb-3">
-            A consulta encontrou {resumo.total_filtrado} multas; são exibidas as {multas.length} primeiras pela ordenação
-            escolhida. Refine os filtros para ver as demais.
-          </Alert>
-        )}
 
         <Table>
           <thead>
@@ -663,7 +677,7 @@ export default function MultasPage() {
           </tbody>
         </Table>
 
-        <Pagination showing={`1–${filtradas.length}`} total={filtradas.length} />
+        {resumo ? <Pagination currentPage={pagina} pageSize={200} totalItems={resumo.total_filtrado} onPageChange={setPagina} /> : <p role="status">Contagem indisponível; tente recarregar.</p>}
       </Card>
 
       {modalAberto && (

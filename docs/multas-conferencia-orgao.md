@@ -59,8 +59,7 @@ interno. Exemplo: a fonte exibe "quitada" e a multa continua `PENDENTE` até o g
 
 `multas.versao_identificacao` começa em 1. A trigger `trg_multas_versao_identificacao` (depois de
 `trg_multas_placa_historica`) a incrementa quando órgão, auto (normalizados como na SCRUM-311), placa
-histórica ou veículo mudam, e ignora valores enviados pela aplicação. Cada conferência grava a versão
-vigente e o órgão conferido:
+histórica, veículo, data ou precisão da infração mudam, e ignora valores enviados pela aplicação. Cada conferência nova grava a versão e o snapshot de órgão, auto, placa histórica e veículo; registros anteriores à migration podem não possuir snapshot completo:
 
 - `POST` com versão diferente da atual retorna `409 IDENTIFICACAO_DESATUALIZADA`;
 - conferências antigas continuam no histórico com `identificacao_vigente: false`;
@@ -76,7 +75,7 @@ Perfis: `ADMINISTRADOR` e `GESTOR_FROTA` (só frota administrativa). O Gestor SV
 | `GET /api/multas?status_pagamento=&situacao_vencimento=&situacao_verificacao=&origem_verificacao=&de=&ate=&ordenar=` | Listagem com filtros opcionais. Sem filtros, a resposta é a mesma de antes (array, mais recentes primeiro, até 200). Cada item ganha `versao_identificacao`, `situacao_vencimento` e `verificacao` |
 | `GET /api/multas/resumo` (mesmos filtros) | Contagens no escopo: `total`, `total_filtrado`, pendentes, valor pendente, sem condutor e totais por vencimento, verificação e origem, com `data_referencia` |
 | `GET /api/multas/conferencias/fontes` | Inventário das fontes, com competência, acesso, encaminhamento e pendências |
-| `GET /api/multas/:id/conferencias` | Histórico (até 200), mais recente primeiro, com autor por nome |
+| `GET /api/multas/:id/conferencias` | Histórico de até 200 registros; `antes_em` e `antes_id` permitem buscar a página anterior em ordem de consulta e ID, revalidando o acesso |
 | `POST /api/multas/:id/conferencias` | Registra conferência manual (`201`) e devolve `{ conferencia, verificacao }` |
 
 `de` e `ate` são dias civis inclusivos (`[de 00:00, ate+1 00:00)` em Brasília). `ordenar`: `infracao_desc`
@@ -87,6 +86,7 @@ Corpo do `POST` (campos desconhecidos são recusados):
 
 ```json
 {
+  "chave_idempotencia": "5eb9596c-a09d-4ea2-89d2-6983a65e81bd",
   "fonte": "ORGAO_AUTUADOR",
   "resultado": "CORRESPONDENTE",
   "situacao_fonte": "EM_ABERTO",
@@ -102,6 +102,7 @@ Corpo do `POST` (campos desconhecidos são recusados):
 | `400` | Fonte não habilitada, situação ausente ou indevida, divergência sem observação, data sem hora, CPF/CNH/Renavam na referência ou na observação, campo extra (ex.: `status_pagamento`) |
 | `403` | Perfil sem acesso, autor inativo ou perfil divergente, veículo SVO ou vínculo fora do escopo do Gestor de Frota |
 | `404` | Multa inexistente |
+| `409 IDEMPOTENCIA_CONFLITANTE` | Mesma chave para multa ou conteúdo diferentes |
 | `409 IDENTIFICACAO_DESATUALIZADA` | Identificadores mudaram depois da tela carregada |
 | `409 MULTA_COM_CONFERENCIA` | Exclusão de multa com conferência (o histórico é preservado) |
 | `422 CONSULTA_NO_FUTURO` / `CONSULTA_ANTERIOR_A_INFRACAO` | Data da consulta fora do período válido |
@@ -152,11 +153,10 @@ institucional, custo, dados mínimos e cobertura, e anexe-a à evidência da iss
 
 ## Listagem, limite e contagem
 
-A listagem mantém o contrato de array e o limite de 200. Filtros e ordenação passaram para o servidor,
-sobre o mesmo escopo do perfil. O `resumo` fornece contagens além do limite. Quando `total_filtrado`
-supera o exibido, a tela informa quantos registros ficaram de fora em vez de apresentar uma contagem
-parcial. Não foi necessário migrar para paginação. A busca textual continua local, sobre os registros
-exibidos.
+A listagem mantém o contrato de array e o limite de 200 por página. `busca` (até 120 caracteres)
+consulta auto, órgão, placas, ID, descrição e motorista autorizado no servidor; `pagina` (a partir de 1)
+permite percorrer o resultado. O resumo informa o total filtrado; se falhar, a tela não apresenta
+os valores da página como totais gerais.
 
 ## Propostas sujeitas à aprovação (não ativadas)
 
@@ -184,31 +184,36 @@ JWT_SECRET=... MULTAS_CONFERENCIAS_POSTGRES_TESTS=1 MULTAS_POSTGRES_TESTS=1 MULT
 npm run db:inventariar-orgaos-multas
 ```
 
-### Cenários executados (ambiente local, PostgreSQL 16.15, Node 22.23, fixtures sintéticas)
+### Evidências locais
 
-| Cenário | Suíte | Resultado |
-| :--- | :--- | :--- |
-| Versão de identificação mantida pelo banco; valor arbitrário da role da aplicação ignorado | `multaConferenciaPostgres` | Passou |
-| Conferência por HTTP com role restrita; pagamento interno inalterado; auditoria sem referência | `multaConferenciaPostgres` | Passou |
-| Histórico imutável (privilégios revogados e `55000` para o proprietário); exclusão `409 MULTA_COM_CONFERENCIA` | `multaConferenciaPostgres` | Passou |
-| Fonte indisponível, sem correspondência e identificação alterada com estados distintos | `multaConferenciaPostgres` | Passou |
-| `409 IDENTIFICACAO_DESATUALIZADA`, nova conferência sobre a versão atual | `multaConferenciaPostgres` | Passou |
-| Consulta anterior à infração ou futura (`422`); inserção direta incoerente (`23514`); canal de integração e fonte não habilitada recusados | `multaConferenciaPostgres` | Passou |
-| Corrida entre troca de identificação e conferência | `multaConferenciaPostgres` | Passou (3 execuções) |
-| Escopo: gestor em multa SVO (`403`), Gestor SVO (`403`), resumo do gestor menor que o do administrador | `multaConferenciaPostgres` | Passou |
-| Vencimento no limite do dia, legado sem data, pago e cancelado; filtro, resumo e ordenação | `multaConferenciaPostgres` | Passou |
-| Filtro de data no limite 23:59:59/00:00 de Brasília | `multaConferenciaPostgres` | Passou |
-| Rollback bloqueado com conferências; ciclo `down`/`up` em banco vazio | Manual (`knex migrate:down/up`) | Passou |
-| Validação HTTP, perfis e códigos de erro | `multaConferenciaRoutes`, `multaConferenciaService` | Passou |
-| Tela: rótulos, filtros enviados à API, aviso de limite, bloqueio por edição, `409`, histórico | `ConferenciaMulta.test`, `MultasPage.test` | Passou |
-| Regressão: suítes de multas, vínculo e limites de consulta | Backend completo com as suítes PostgreSQL de multas (2576 aprovados) e frontend completo (1061 aprovados) | Passou, exceto as 2 falhas preexistentes abaixo |
+PostgreSQL 18 descartável, Node 24 e role restrita: migrations em banco vazio e upgrade em banco
+sintético populado, seeds em banco vazio, provisionamento da role e inventário agregado. A suíte de
+conferência executou 14 testes, incluindo HTTP, idempotência concorrente, rollback da transação de
+auditoria, mais de 200 multas e conferências, datas e microssegundos. O rollback da migration com
+histórico foi recusado para preservar os recibos. Os builds e os testes de interface devem ser
+confirmados novamente para o SHA publicado.
 
-### Cenários não executados
+A homologação visual e a confirmação institucional dos canais permanecem pendentes. O inventário
+local usou exclusivamente dados sintéticos e nenhuma integração externa foi consultada.
 
-- CI no SHA revisado, push e PR para `develop` (registrar após a abertura do PR).
-- PostgreSQL 18 da CI (a validação local usou PostgreSQL 16).
-- Aceite visual de filtros e conferência em navegador e homologação do procedimento com a FSPH (SCRUM-297).
-- Confirmação institucional de acesso, custo, dados mínimos e cobertura de cada órgão; inventário sobre dados reais.
-- Qualquer chamada à API Serpro/SENATRAN (não habilitada).
-- `relatoriosApi.test.ts` falha também na base original com Node 22 (`object.stream is not a function`); a CI usa Node 24.
-- `npm run seed` após as migrations já falhava antes desta subtarefa: o `TRUNCATE ... CASCADE` do seed atinge a proteção do histórico de vínculos. A correção do seed deve considerar também `multas_conferencias`, protegida da mesma forma.
+## Reenvio, precisão e competência
+
+Cada intenção de conferência exige `chave_idempotencia` UUID. A chave é única por autor; seu
+conteúdo normalizado e a multa são conferidos em transação com a auditoria. O reenvio igual retorna
+o recibo original e o estado consolidado atual; uma chave reutilizada com outro conteúdo retorna
+`409 IDEMPOTENCIA_CONFLITANTE`. Após resposta incerta, a tela mantém a tentativa em memória e oferece
+reenvio sem alterar os dados. Recarregar ou fechar a página perde a tentativa local: consulte o
+histórico autorizado antes de iniciar outra intenção.
+
+O banco compara `INSTANTE` pelo instante completo; `DATA` e `LEGADO_DESCONHECIDO` usam o dia civil em
+`America/Sao_Paulo`. O legado não comprova horário. Ao alterar data ou precisão, a versão da
+conferência muda sem alterar a definição de unicidade forte. A tolerância de futuro é de cinco minutos.
+
+DER/MG e Portal MG são fontes manuais, sem homologação institucional implícita. Se o órgão informa
+explicitamente outra UF por sufixo, a API recusa correspondência, divergência ou ausência nessas fontes e orienta o
+canal oficial do autuador. O DER/MG também não é tratado como fonte competente para a PRF. Nos demais casos a cobertura precisa ser verificada; registrar manualmente
+não equivale a confirmação automática. A integração SENATRAN/Serpro continua desabilitada. Para o
+inventário institucional, registre para cada órgão o canal oficial candidato, competência conhecida,
+dados necessários, forma de acesso, custo conhecido ou pendente, autorização, limitações e o
+encaminhamento para o órgão quando a fonte não cobrir o auto. Não insira dados pessoais em textos
+livres; a filtragem de formatos reconhecíveis não garante ausência absoluta de dados pessoais.

@@ -9,9 +9,11 @@ const mocks = vi.hoisted(() => ({
   listarVeiculos: vi.fn(),
   atualizarMulta: vi.fn(),
   podeGerenciar: false,
+  usuario: null as null | { id: number; perfil: string },
+  versaoSessao: 1,
 }));
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: null }) }));
+vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: mocks.usuario, versaoSessao: mocks.versaoSessao }) }));
 vi.mock('../utils/permissoes', () => ({
   usePermissao: () => ({
     pode: () => mocks.podeGerenciar,
@@ -43,11 +45,29 @@ vi.mock('../services/api/documentosApi', () => ({
 
 describe('Controles documentais e placa histórica na tela de Multas', () => {
   beforeEach(() => {
+    mocks.usuario = null; mocks.versaoSessao = 1;
     mocks.podeGerenciar = false;
     mocks.listarMultas.mockReset().mockResolvedValue([]);
     mocks.resumo.mockReset().mockRejectedValue(new Error('resumo indisponível'));
     mocks.listarVeiculos.mockReset().mockResolvedValue([]);
     mocks.atualizarMulta.mockReset();
+  });
+
+  it.each([
+    ['usuário', { id: 2, perfil: 'GESTOR_FROTA' }, 1],
+    ['perfil', { id: 1, perfil: 'ADMINISTRADOR' }, 1],
+    ['sessão', { id: 1, perfil: 'GESTOR_FROTA' }, 2],
+  ] as const)('descarta a listagem anterior ao trocar %s', async (_caso, usuario, versaoSessao) => {
+    let resolver!: (valor: Multa[]) => void;
+    mocks.usuario = { id: 1, perfil: 'GESTOR_FROTA' };
+    mocks.listarMultas.mockImplementationOnce(() => new Promise((resolve) => { resolver = resolve; })).mockResolvedValue([]);
+    const tela = render(<MultasPage />);
+    await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalled());
+    mocks.usuario = usuario; mocks.versaoSessao = versaoSessao;
+    tela.rerender(<MultasPage />);
+    await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalledTimes(2));
+    resolver([{ id: 999, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z', valor: 10, pontos: 0, status_pagamento: 'PENDENTE' }]);
+    await vi.waitFor(() => expect(screen.queryByText('MLT-0999')).toBeNull());
   });
 
   it('mostra a revisão cadastral sem somá-la aos alertas de vencimento', async () => {
@@ -62,7 +82,7 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
       { id: 10, placa: 'NEW9Z99', modelo: 'Fiat Mobi', tipo_frota: 'ADMINISTRATIVA', status: 'DISPONIVEL', capacidade_maxima: 4 },
       { id: 11, placa: 'LEG1A22', modelo: 'Onix', tipo_frota: 'ADMINISTRATIVA', status: 'DISPONIVEL', capacidade_maxima: 4 },
     ]);
-    mocks.listarMultas.mockResolvedValue([
+    const registros: Multa[] = [
       {
         id: 1,
         veiculo_id: 10,
@@ -99,7 +119,8 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
         valor: 293.47,
         pontos: 7,
       },
-    ]);
+    ];
+    mocks.listarMultas.mockImplementation(async (filtros) => registros.filter((m) => !filtros?.busca || m.placa_veiculo === filtros.busca || (m.veiculo_id === 10 && filtros.busca === 'NEW9Z99')));
 
     render(<MultasPage />);
 
@@ -112,13 +133,13 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
     const campoBusca = screen.getByPlaceholderText('Buscar por placa, condutor, código...');
     fireEvent.change(campoBusca, { target: { value: 'ABC1D23' } });
     expect(screen.getByText('00123')).toBeVisible();
-    expect(screen.queryByText('00456')).not.toBeInTheDocument();
+    await vi.waitFor(() => expect(screen.queryByText('00456')).not.toBeInTheDocument());
 
     // Busca pela placa cadastral atual encontra as multas do veículo 10
     fireEvent.change(campoBusca, { target: { value: 'NEW9Z99' } });
     expect(screen.getByText('00123')).toBeVisible();
-    expect(screen.getByText('00789')).toBeVisible();
-    expect(screen.queryByText('00456')).not.toBeInTheDocument();
+    expect(await screen.findByText('00789')).toBeVisible();
+    await vi.waitFor(() => expect(screen.queryByText('00456')).not.toBeInTheDocument());
   });
 
   it('mostra a placa histórica no modal de edição e não envia placa_veiculo no PUT', async () => {
@@ -189,6 +210,7 @@ const resumoBase = (extra: Partial<ResumoMultas> = {}): ResumoMultas => ({
 
 describe('Acompanhamento de vencimentos e verificação na tela de Multas', () => {
   beforeEach(() => {
+    mocks.usuario = null; mocks.versaoSessao = 1;
     mocks.podeGerenciar = false;
     mocks.listarVeiculos.mockReset().mockResolvedValue([]);
     mocks.listarMultas.mockReset().mockResolvedValue([
@@ -224,7 +246,7 @@ describe('Acompanhamento de vencimentos e verificação na tela de Multas', () =
     expect(await screen.findByText('Vence hoje')).toBeVisible();
     expect(screen.getByText('Conferência inconclusiva')).toBeVisible();
     expect(screen.getByText(/Fonte indisponível em 24\/11\/2026/)).toBeVisible();
-    expect(screen.getByText('250')).toBeVisible();
+    expect(screen.getAllByText('250').length).toBeGreaterThan(0);
     expect(screen.getByText('Dia de referência 25/11/2026')).toBeVisible();
   });
 
@@ -255,7 +277,8 @@ describe('Acompanhamento de vencimentos e verificação na tela de Multas', () =
     mocks.resumo.mockResolvedValue(resumoBase({ total_filtrado: 320 }));
     render(<MultasPage />);
 
-    expect(await screen.findByText(/A consulta encontrou 320 multas; são exibidas as 1 primeiras/)).toBeVisible();
-    expect(screen.getByText('1 exibidos de 320 (limite de 200)')).toBeVisible();
+    expect(await screen.findByRole('button', { name: 'Próxima página' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Próxima página' }));
+    await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ pagina: '2' })));
   });
 });

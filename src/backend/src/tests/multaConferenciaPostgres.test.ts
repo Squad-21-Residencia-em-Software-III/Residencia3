@@ -1,4 +1,4 @@
-import { randomInt } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import knex, { type Knex } from 'knex';
 import request from 'supertest';
@@ -27,6 +27,7 @@ describe.skipIf(process.env.MULTAS_CONFERENCIAS_POSTGRES_TESTS !== '1')('Confer�
   let sequencia = randomInt(10_000, 90_000);
 
   const conferencia = (versao = 1, extra: Record<string, unknown> = {}) => ({
+    chave_idempotencia: randomUUID(),
     fonte: 'ORGAO_AUTUADOR',
     resultado: 'CORRESPONDENTE',
     situacao_fonte: 'EM_ABERTO',
@@ -139,6 +140,115 @@ describe.skipIf(process.env.MULTAS_CONFERENCIAS_POSTGRES_TESTS !== '1')('Confer�
 
     const exclusao = await api('delete', `/${multa.id}`).expect(409);
     expect(exclusao.body.codigo).toBe('MULTA_COM_CONFERENCIA');
+  });
+
+  it('pesquisa além de 200 registros e combina filtros no escopo autorizado', async () => {
+    const prefixo = `BUSCA-${Date.now()}`;
+    await db('multas').insert(Array.from({ length: 205 }, (_, n) => ({
+      veiculo_id: veiculo, data_infracao: '2025-10-20T13:00:00Z', valor: 100, pontos: 0,
+      status_pagamento: 'PENDENTE', orgao_autuador: 'Órgão Sintético',
+      id_infracao: `${prefixo}-${String(n).padStart(3, '0')}`,
+    })));
+    const primeira = await api('get', `?busca=${prefixo}&status_pagamento=PENDENTE&pagina=1`).expect(200);
+    const segunda = await api('get', `?busca=${prefixo}&status_pagamento=PENDENTE&pagina=2`).expect(200);
+    expect(primeira.body).toHaveLength(200);
+    expect(segunda.body).toHaveLength(5);
+    const busca = await api('get', `?busca=${prefixo}-000`).expect(200);
+    expect(busca.body).toHaveLength(1);
+    const resumo = await api('get', `/resumo?busca=${prefixo}&status_pagamento=PENDENTE`).expect(200);
+    expect(resumo.body.total_filtrado).toBe(205);
+  });
+
+  it('reenvia a mesma intenção concorrentemente sem duplicar conferência ou auditoria', async () => {
+    const multa = await novaMulta();
+    const dados = conferencia();
+    const [a, b] = await Promise.all([
+      api('post', `/${multa.id}/conferencias`).send(dados),
+      api('post', `/${multa.id}/conferencias`).send(dados),
+    ]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(a.body.conferencia.id).toBe(b.body.conferencia.id);
+    const maiuscula = await api('post', `/${multa.id}/conferencias`).send({ ...dados, chave_idempotencia: dados.chave_idempotencia.toUpperCase() }).expect(201);
+    expect(maiuscula.body.conferencia.id).toBe(a.body.conferencia.id);
+    await api('post', `/${multa.id}/conferencias`, PERFIS.GESTOR_SVO).send(dados).expect(403);
+    expect(await db('multas_conferencias').where({ multa_id: multa.id })).toHaveLength(1);
+    expect(await db('auditorias').where('acao', 'like', `Multa ${multa.id}: conferência%`)).toHaveLength(1);
+    const divergente = await api('post', `/${multa.id}/conferencias`)
+      .send({ ...dados, resultado: 'SEM_CORRESPONDENCIA', situacao_fonte: null }).expect(409);
+    expect(divergente.body.codigo).toBe('IDEMPOTENCIA_CONFLITANTE');
+    const outra = await novaMulta();
+    await api('post', `/${outra.id}/conferencias`).send(dados).expect(409);
+    await api('put', `/${multa.id}`).send({ id_infracao: `${multa.id_infracao}-nova` }).expect(200);
+    const replay = await api('post', `/${multa.id}/conferencias`).send(dados).expect(201);
+    expect(replay.body.conferencia).toMatchObject({ id: a.body.conferencia.id, identificacao_vigente: false,
+      auto_conferido: multa.id_infracao, veiculo_conferido_id: veiculo });
+    expect(replay.body.verificacao.situacao).toBe('IDENTIFICACAO_ALTERADA');
+    await api('post', `/${multa.id}/conferencias`).send(conferencia(2)).expect(201);
+    expect(await db('multas_conferencias').where({ multa_id: multa.id })).toHaveLength(2);
+  });
+
+  it('revalida a conta antes de devolver um recibo existente', async () => {
+    const multa = await novaMulta();
+    const [usuario] = await db('usuarios').insert({
+      nome: 'Gestor sintético', email: `replay-${Date.now()}-${randomInt(1000, 9999)}@testes.invalid`,
+      senha: 'hash-sintetico', perfil: PERFIS.GESTOR_FROTA, tipo_usuario: tipoUsuarioDoPerfil(PERFIS.GESTOR_FROTA),
+    }).returning(['id', 'versao_sessao']);
+    const token = jwt.sign({ typ: 'access', perfil: PERFIS.GESTOR_FROTA, sv: usuario.versao_sessao,
+      sessao_exp: Math.floor(Date.now() / 1000) + 3600 }, env.jwtSecret,
+      { issuer: 'fsph-frotas-api', audience: 'fsph-frotas-web', subject: String(usuario.id), expiresIn: 1800 });
+    const dados = conferencia();
+    const caminho = `/api/multas/${multa.id}/conferencias`;
+    await request(app).post(caminho).set('Authorization', `Bearer ${token}`).send(dados).expect(201);
+    await proprietario('usuarios').where({ id: usuario.id }).update({ ativo: false });
+    const negado = await request(app).post(caminho).set('Authorization', `Bearer ${token}`).send(dados);
+    expect([401, 403]).toContain(negado.status);
+    expect(await db('multas_conferencias').where({ multa_id: multa.id })).toHaveLength(1);
+  });
+
+  it('respeita precisão de data, instante com microssegundos e legado', async () => {
+    const data = await novaMulta({ data_infracao: '2026-11-20' });
+    await api('post', `/${data.id}/conferencias`).send(conferencia(1, { consultado_em: '2026-11-20T00:00' })).expect(201);
+    await api('post', `/${data.id}/conferencias`).send(conferencia(1, { consultado_em: '2026-11-19T23:59' })).expect(422);
+    const instante = await novaMulta({ data_infracao: '2026-11-20T10:00:00.123456-03:00' });
+    await api('post', `/${instante.id}/conferencias`).send(conferencia(1, { consultado_em: '2026-11-20T13:00:00.123455Z' })).expect(422);
+    await api('post', `/${instante.id}/conferencias`).send(conferencia(1, { consultado_em: '2026-11-20T13:00:00.123456Z' })).expect(201);
+    const legado = await novaMulta({ data_infracao: '2026-11-20T15:00:00-03:00' });
+    await proprietario('multas').where({ id: legado.id }).update({ precisao_data_infracao: 'LEGADO_DESCONHECIDO', versao_vinculo: 2 });
+    const atual = await multaModel.buscarPorId(legado.id);
+    await api('post', `/${legado.id}/conferencias`).send(conferencia(atual!.versao_identificacao, { consultado_em: '2026-11-20T01:00' })).expect(201);
+    await api('put', `/${data.id}`).send({ data_infracao: '2026-11-21' }).expect(200);
+    expect((await api('get', `/${data.id}/conferencias`).expect(200)).body[0].identificacao_vigente).toBe(false);
+  });
+
+  it('reverte conferência e chave quando a auditoria falha', async () => {
+    const multa = await novaMulta();
+    const dados = conferencia();
+    await proprietario.raw(`ALTER TABLE auditorias ADD CONSTRAINT teste_falha_auditoria_conferencia CHECK (acao NOT LIKE 'Multa ${multa.id}: conferência%') NOT VALID`);
+    try {
+      await api('post', `/${multa.id}/conferencias`).send(dados).expect(500);
+      expect(await db('multas_conferencias').where({ multa_id: multa.id })).toHaveLength(0);
+    } finally {
+      await proprietario.raw('ALTER TABLE auditorias DROP CONSTRAINT teste_falha_auditoria_conferencia');
+    }
+    await api('post', `/${multa.id}/conferencias`).send(dados).expect(201);
+    expect(await db('multas_conferencias').where({ multa_id: multa.id })).toHaveLength(1);
+  });
+
+  it('percorre histórico com mais de 200 registros usando data e ID', async () => {
+    const multa = await novaMulta();
+    const autor = atores.get(PERFIS.GESTOR_FROTA)!.id;
+    await db('multas_conferencias').insert(Array.from({ length: 205 }, () => ({
+      multa_id: multa.id, fonte: 'ORGAO_AUTUADOR', resultado: 'SEM_CORRESPONDENCIA',
+      consultado_em: '2026-11-21T12:00:00Z', orgao_autuador_conferido: 'SMTT Sintética',
+      versao_identificacao: 1, autor_id: autor,
+    })));
+    const primeira = await api('get', `/${multa.id}/conferencias`).expect(200);
+    expect(primeira.body).toHaveLength(200);
+    const ultimo = primeira.body.at(-1);
+    const segunda = await api('get', `/${multa.id}/conferencias?antes_em=${encodeURIComponent(ultimo.consultado_em)}&antes_id=${ultimo.id}`).expect(200);
+    expect(segunda.body).toHaveLength(5);
+    expect(new Set([...primeira.body, ...segunda.body].map((c: { id: number }) => c.id)).size).toBe(205);
+    await api('get', `/${multa.id}/conferencias?antes_em=${encodeURIComponent(ultimo.consultado_em)}&antes_id=${ultimo.id}`, PERFIS.GESTOR_SVO).expect(403);
   });
 
   it('distingue fonte indisponível, ausência de correspondência e identificação alterada', async () => {

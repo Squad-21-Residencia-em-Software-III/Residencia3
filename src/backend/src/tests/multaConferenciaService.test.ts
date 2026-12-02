@@ -19,7 +19,7 @@ vi.mock('../config/database', () => {
     }),
   });
   const db: any = Object.assign(vi.fn(tabela), {
-    transaction: vi.fn(async (callback: (trx: any) => Promise<any>) => callback(vi.fn(tabela))),
+    transaction: vi.fn(async (callback: (trx: any) => Promise<any>) => callback(Object.assign(vi.fn(tabela), { raw: vi.fn() }))),
   });
   return { db };
 });
@@ -38,6 +38,8 @@ vi.mock('../models/multaModel', () => ({
     buscarParaAtualizar: vi.fn(),
     avaliarInstanteConsulta: vi.fn(),
     registrarConferencia: vi.fn(),
+    buscarConferenciaPorChave: vi.fn(),
+    buscarConferencia: vi.fn(),
     listarConferencias: vi.fn(),
     buscarVerificacao: vi.fn(),
   },
@@ -64,6 +66,7 @@ const multaLida = (extra: Partial<Multa> = {}): Multa => ({
 });
 
 const conferenciaValida: RegistrarConferenciaInput = {
+  chave_idempotencia: '5eb9596c-a09d-4ea2-89d2-6983a65e81bd',
   fonte: 'DER_MG',
   resultado: 'CORRESPONDENTE',
   situacao_fonte: 'EM_ABERTO',
@@ -93,6 +96,7 @@ describe('multaService - acompanhamento e conferência por órgão', () => {
     vi.mocked(multaModel.registrarConferencia).mockImplementation(async (dados) => ({
       ...dados,
       id: 30,
+      auto_conferido: 'A00123', placa_conferida: 'ABC1D23', veiculo_conferido_id: 1,
       canal: 'MANUAL',
       registrado_em: '2026-11-20T13:01:00.000Z',
       identificacao_vigente: true,
@@ -133,6 +137,13 @@ describe('multaService - acompanhamento e conferência por órgão', () => {
     const [registro] = vi.mocked(auditoriaModel.registrar).mock.calls[0];
     expect(registro.acao).toBe('Multa 7: conferência registrada (DER_MG, DIVERGENTE)');
     expect(registro.acao).not.toMatch(/Protocolo|Valor diferente|A00123|ABC1D23/);
+  });
+
+  it('impede confirmação em fonte mineira para órgão explicitamente de outro estado', async () => {
+    vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(multaLida({ orgao_autuador: 'DETRAN/SE' }));
+    const erro = await erroDe(multaService.registrarConferencia(7, conferenciaValida, 99, PERFIS.GESTOR_FROTA));
+    expect(erro.codigo).toBe('FONTE_FORA_COMPETENCIA');
+    await multaService.registrarConferencia(7, { ...conferenciaValida, resultado: 'FORA_DA_COMPETENCIA', situacao_fonte: null }, 99, PERFIS.GESTOR_FROTA);
   });
 
   it('recusa conferência sobre identificação desatualizada', async () => {

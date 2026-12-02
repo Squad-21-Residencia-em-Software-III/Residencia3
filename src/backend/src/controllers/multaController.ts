@@ -9,6 +9,7 @@ import {
   decidirVinculoSchema,
   filtrosMultasSchema,
   registrarConferenciaSchema,
+  cursorConferenciasSchema,
 } from '../validators/multaSchemas';
 import { AppError } from '../errors/AppError';
 
@@ -42,7 +43,8 @@ export const multaController = {
   async listarConferencias(req: Request, res: Response): Promise<void> {
     const id = idDaMulta(req);
     const autor = usuarioAutenticado(req);
-    res.json(await multaService.listarConferencias(id, autor.id, autor.perfil));
+    const cursor = Object.keys(req.query).length ? cursorConferenciasSchema.parse(req.query) : undefined;
+    res.json(cursor ? await multaService.listarConferencias(id, autor.id, autor.perfil, cursor) : await multaService.listarConferencias(id, autor.id, autor.perfil));
   },
 
   async registrarConferencia(req: Request, res: Response): Promise<void> {

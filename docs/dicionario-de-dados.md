@@ -198,6 +198,9 @@ Histórico imutável das conferências da multa em fontes oficiais autorizadas (
 | `referencia` | Varchar(120) | NULLABLE | Referência mínima (protocolo ou código da consulta). Sem CPF, CNH ou Renavam. |
 | `observacao` | Text | NULLABLE | 1 a 500 caracteres; obrigatória em `DIVERGENTE`. |
 | `orgao_autuador_conferido` | Varchar(255) | NULLABLE | Órgão autuador da multa no momento da conferência. |
+| `chave_idempotencia` | UUID | UNIQUE com autor, nullable no legado | Identifica a intenção de registro. |
+| `hash_requisicao` | Varchar(64) | Nullable no legado | Resumo SHA-256 do conteúdo normalizado para detectar conflitos. |
+| `auto_conferido`, `placa_conferida`, `veiculo_conferido_id` | Texto, texto, Integer | Nullable no legado | Snapshot canônico gravado na inserção; nulo em registros anteriores sem snapshot. |
 | `versao_identificacao` | Integer | NOT NULL | Versão dos identificadores conferida. Precisa ser a versão vigente no registro (trigger diferida `multas_conferencias_estado`). |
 | `autor_id` | Integer | FOREIGN KEY, NOT NULL | Usuário autenticado que conferiu (RESTRICT). |
 

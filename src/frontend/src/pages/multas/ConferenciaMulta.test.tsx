@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConferenciaMulta as Conferencia, FonteConferenciaInfo, Multa } from '../../types/multa';
-import { ApiError } from '../../services/api/http';
+import { ApiError, tokenStorage } from '../../services/api/http';
 import { ConferenciaMulta } from './ConferenciaMulta';
 import { validarConferencia } from '../../utils/conferenciaMulta';
 
@@ -92,6 +92,7 @@ describe('ConferenciaMulta', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
 
     await waitFor(() => expect(mocks.registrar).toHaveBeenCalledWith(9, {
+      chave_idempotencia: expect.any(String),
       fonte: 'DER_MG',
       resultado: 'CORRESPONDENTE',
       situacao_fonte: 'EM_ABERTO',
@@ -99,14 +100,14 @@ describe('ConferenciaMulta', () => {
       referencia: 'Protocolo 77',
       observacao: '',
       versao_identificacao: 3,
-    }));
+    }, expect.any(AbortSignal)));
     expect(await screen.findByText('Conferência registrada.')).toBeVisible();
     expect(screen.getByText('Conferida manualmente')).toBeVisible();
     expect(onRegistrada).toHaveBeenCalledTimes(1);
   });
 
   it('não envia situação da fonte quando ela está indisponível', async () => {
-    mocks.registrar.mockResolvedValue({ conferencia: {}, verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null } });
+    mocks.registrar.mockResolvedValue({ conferencia: { id: 2 }, verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null } });
     render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
     await preencher('FONTE_INDISPONIVEL');
 
@@ -116,6 +117,66 @@ describe('ConferenciaMulta', () => {
     await waitFor(() => expect(mocks.registrar).toHaveBeenCalled());
     expect(mocks.registrar.mock.calls[0][1]).toMatchObject({ resultado: 'FONTE_INDISPONIVEL', situacao_fonte: null });
     expect(await screen.findByText('Conferência inconclusiva')).toBeVisible();
+  });
+
+  it('reenvia a tentativa incerta com a mesma chave e o mesmo conteúdo', async () => {
+    mocks.registrar.mockRejectedValueOnce(new Error('conexão perdida')).mockResolvedValueOnce({
+      conferencia: { id: 7 }, verificacao: { situacao: 'INCONCLUSIVA', origem: 'CONFERENCIA_MANUAL', versao_identificacao: 3, ultima_conferencia: null },
+    });
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    await preencher('SEM_CORRESPONDENCIA');
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
+    expect(await screen.findByText(/Resultado incerto/)).toBeVisible();
+    expect(screen.getByLabelText('Fonte consultada *')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reenviar tentativa' }));
+    await screen.findByText('Conferência registrada.');
+    expect(mocks.registrar.mock.calls[0].slice(0, 2)).toEqual(mocks.registrar.mock.calls[1].slice(0, 2));
+  });
+
+  it('descarta resposta tardia ao trocar de multa', async () => {
+    let resolver!: (valor: unknown) => void;
+    mocks.registrar.mockImplementation(() => new Promise((resolve) => { resolver = resolve; }));
+    const onRegistrada = vi.fn();
+    const tela = render(<ConferenciaMulta multa={multa} identificacaoEditada={false} onRegistrada={onRegistrada} />);
+    await preencher('SEM_CORRESPONDENCIA');
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
+    tela.rerender(<ConferenciaMulta multa={{ ...multa, id: 10 }} identificacaoEditada={false} onRegistrada={onRegistrada} />);
+    resolver({ conferencia: { id: 7 }, verificacao: { situacao: 'INCONCLUSIVA' } });
+    await waitFor(() => expect(screen.queryByText('Conferência registrada.')).toBeNull());
+    expect(onRegistrada).not.toHaveBeenCalled();
+  });
+
+  it('não confirma a gravação antiga quando a sessão termina', async () => {
+    let resolver!: (valor: unknown) => void;
+    mocks.registrar.mockImplementation(() => new Promise((resolve) => { resolver = resolve; }));
+    const onRegistrada = vi.fn();
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} onRegistrada={onRegistrada} />);
+    await preencher('SEM_CORRESPONDENCIA');
+    fireEvent.click(screen.getByRole('button', { name: 'Registrar conferência' }));
+    tokenStorage.clear();
+    resolver({ conferencia: { id: 7 }, verificacao: { situacao: 'INCONCLUSIVA' } });
+    await waitFor(() => expect(onRegistrada).not.toHaveBeenCalled());
+    expect(screen.queryByText('Conferência registrada.')).toBeNull();
+  });
+
+  it('remove histórico já carregado quando o acesso é revogado', async () => {
+    mocks.conferencias.mockResolvedValueOnce([{
+      id: 4, multa_id: 9, fonte: 'DER_MG', canal: 'MANUAL', resultado: 'SEM_CORRESPONDENCIA', situacao_fonte: null,
+      consultado_em: '2026-11-12T13:00:00.000Z', registrado_em: '2026-11-12T13:05:00.000Z', referencia: 'P-1',
+      observacao: null, orgao_autuador_conferido: 'DER/MG', versao_identificacao: 3, identificacao_vigente: true,
+      autor_id: 1, autor_nome: 'Gestora sintética',
+    }]).mockRejectedValueOnce(new ApiError('Proibido', 403));
+    render(<ConferenciaMulta multa={multa} identificacaoEditada={false} />);
+    const historico = screen.getByText('Histórico de conferências').closest('details')!;
+    historico.open = true;
+    fireEvent(historico, new Event('toggle'));
+    expect(await screen.findByText('Referência: P-1')).toBeVisible();
+    historico.open = false; fireEvent(historico, new Event('toggle'));
+    historico.open = true; fireEvent(historico, new Event('toggle'));
+    expect(await screen.findByText(/Acesso revogado/)).toBeVisible();
+    expect(screen.queryByText('Referência: P-1')).toBeNull();
+    expect(screen.queryByText('Histórico de conferências')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Registrar conferência' })).toBeDisabled();
   });
 
   it('bloqueia o registro enquanto a identificação editada não for salva', async () => {

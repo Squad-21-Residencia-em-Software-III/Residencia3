@@ -226,7 +226,7 @@ export function ModalMulta({
   // A conferência vale para os identificadores salvos; edição pendente bloqueia o registro.
   const identificacaoEditada = Boolean(
     multa &&
-      (trocouVeiculo ||
+      (trocouVeiculo || contextoEditado ||
         idInfracao.trim() !== (multa.id_infracao ?? '').trim() ||
         orgao.trim() !== (multa.orgao_autuador ?? '').trim()),
   );
@@ -639,7 +639,7 @@ export function ModalMulta({
             multa={multa}
             identificacaoEditada={identificacaoEditada}
             onRegistrada={onConferenciaRegistrada}
-            onRecarregar={onRecarregar}
+            onRecarregar={() => { onClose(); onRecarregar?.(); }}
           />
         )}
       </form>

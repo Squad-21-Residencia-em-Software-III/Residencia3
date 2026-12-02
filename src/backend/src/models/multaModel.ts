@@ -83,6 +83,8 @@ export interface VerificacaoMulta {
 }
 
 export interface NovaConferencia {
+  chave_idempotencia: string;
+  hash_requisicao: string;
   multa_id: number;
   fonte: FonteConferenciaManual;
   resultado: ResultadoConferencia;
@@ -108,6 +110,9 @@ export interface ConferenciaMulta {
   referencia: string | null;
   observacao: string | null;
   orgao_autuador_conferido: string | null;
+  auto_conferido: string | null;
+  placa_conferida: string | null;
+  veiculo_conferido_id: number | null;
   versao_identificacao: number;
   /** A conferência foi feita sobre os identificadores atuais da multa. */
   identificacao_vigente: boolean;
@@ -116,6 +121,8 @@ export interface ConferenciaMulta {
 }
 
 export interface FiltrosListagemMultas {
+  busca?: string;
+  pagina?: number;
   status_pagamento?: StatusPagamentoMulta;
   situacao_vencimento?: SituacaoVencimento;
   situacao_verificacao?: SituacaoVerificacao;
@@ -301,7 +308,19 @@ function consultaAcompanhamento(conexao: Knex, apenasAdministrativa: boolean, ho
     });
 }
 
-function aplicarFiltros(q: Knex.QueryBuilder, filtros: FiltrosListagemMultas): void {
+function aplicarFiltros(q: Knex.QueryBuilder, filtros: FiltrosListagemMultas, apenasAdministrativa = false): void {
+  if (filtros.busca) {
+    const termo = filtros.busca.toLocaleLowerCase('pt-BR');
+    q.whereRaw(`(strpos(lower(coalesce(m.id_infracao, '')), ?) > 0
+      OR strpos(lower(coalesce(m.orgao_autuador, '')), ?) > 0
+      OR strpos(lower(coalesce(m.placa_veiculo, '')), ?) > 0
+      OR strpos(lower(coalesce(m.descricao, '')), ?) > 0
+      OR strpos(m.id::text, ?) > 0
+      OR EXISTS (SELECT 1 FROM veiculos v WHERE v.id = m.veiculo_id AND strpos(lower(v.placa), ?) > 0)
+      OR EXISTS (SELECT 1 FROM motoristas mot JOIN usuarios mu ON mu.id = mot.usuario_id WHERE mot.id = m.motorista_id
+          AND (? = false OR mot.tipo_motorista = 'FROTA') AND strpos(lower(mu.nome), ?) > 0))`,
+      [termo, termo, termo, termo, termo, termo, apenasAdministrativa, termo]);
+  }
   if (filtros.status_pagamento) q.where('m.status_pagamento', filtros.status_pagamento);
   if (filtros.situacao_vencimento) q.where('m.situacao_vencimento', filtros.situacao_vencimento);
   if (filtros.situacao_verificacao) q.where('m.situacao_verificacao', filtros.situacao_verificacao);
@@ -373,6 +392,9 @@ function consultaConferencias(conexao: Knex, multaId: number) {
       'c.referencia',
       'c.observacao',
       'c.orgao_autuador_conferido',
+      'c.auto_conferido',
+      'c.placa_conferida',
+      'c.veiculo_conferido_id',
       'c.versao_identificacao',
       conexao.raw('c.versao_identificacao = m.versao_identificacao AS identificacao_vigente'),
       'c.autor_id',
@@ -463,9 +485,10 @@ export const multaModel = {
     const multas: LinhaAcompanhamento[] = await conexao
       .from(consultaAcompanhamento(conexao, apenasAdministrativa, hoje).as('m'))
       .select('m.*')
-      .modify((q) => aplicarFiltros(q, filtros))
+      .modify((q) => aplicarFiltros(q, filtros, apenasAdministrativa))
       .modify((q) => aplicarOrdenacao(q, filtros.ordenar))
 
+      .modify((q) => { if (filtros.pagina && filtros.pagina > 1) q.offset((filtros.pagina - 1) * normalizarLimite(limite)); })
       .limit(normalizarLimite(limite));
 
     return multas.map((multa) =>
@@ -483,7 +506,7 @@ export const multaModel = {
         trx.raw("COALESCE(sum(m.valor) FILTER (WHERE m.status_pagamento = 'PENDENTE'), 0)::text AS valor_pendente"),
         trx.raw("count(*) FILTER (WHERE m.motorista_id IS NULL AND m.status_pagamento <> 'CANCELADO')::int AS sem_condutor")
       );
-      const [filtrado] = await base().modify((q) => aplicarFiltros(q, filtros)).select(trx.raw('count(*)::int AS total'));
+      const [filtrado] = await base().modify((q) => aplicarFiltros(q, filtros, apenasAdministrativa)).select(trx.raw('count(*)::int AS total'));
       const agrupar = async <T extends string>(coluna: string, valores: readonly T[]): Promise<Record<T, number>> => {
         const linhas: { chave: T; total: number }[] = await base()
           .select(`m.${coluna} as chave`, trx.raw('count(*)::int AS total'))
@@ -536,9 +559,19 @@ export const multaModel = {
       .where({ id })
       .first(
         trx.raw(`${instante} > CURRENT_TIMESTAMP + interval '5 minutes' AS no_futuro`, valores),
-        trx.raw(`${instante} < data_infracao AS anterior_infracao`, valores)
+        trx.raw(`CASE WHEN precisao_data_infracao = 'INSTANTE' THEN ${instante} < data_infracao ELSE (${instante} AT TIME ZONE 'America/Sao_Paulo')::date < (data_infracao AT TIME ZONE 'America/Sao_Paulo')::date END AS anterior_infracao`, [...valores, ...valores])
       );
     return { no_futuro: Boolean(linha?.no_futuro), anterior_infracao: Boolean(linha?.anterior_infracao) };
+  },
+
+  async buscarConferenciaPorChave(autorId: number, chave: string, trx: Knex.Transaction) {
+    return trx('multas_conferencias').where({ autor_id: autorId, chave_idempotencia: chave })
+      .first<{ id: number; multa_id: number; hash_requisicao: string }>('id', 'multa_id', 'hash_requisicao');
+  },
+
+  async buscarConferencia(id: number, multaId: number, trx: Knex.Transaction): Promise<ConferenciaMulta> {
+    const [conferencia] = await consultaConferencias(trx, multaId).where('c.id', id);
+    return normalizarConferencia(conferencia);
   },
 
   async registrarConferencia(dados: NovaConferencia, trx: Knex.Transaction): Promise<ConferenciaMulta> {
@@ -549,8 +582,9 @@ export const multaModel = {
     return normalizarConferencia(conferencia);
   },
 
-  async listarConferencias(multaId: number, conexao: Knex = db): Promise<ConferenciaMulta[]> {
+  async listarConferencias(multaId: number, conexao: Knex = db, cursor?: { antes_em: string; antes_id: number }): Promise<ConferenciaMulta[]> {
     const linhas = await consultaConferencias(conexao, multaId)
+      .modify((q) => { if (cursor) q.whereRaw('(c.consultado_em, c.id) < (?::timestamptz, ?)', [cursor.antes_em, cursor.antes_id]); })
       .orderBy('c.consultado_em', 'desc')
       .orderBy('c.id', 'desc')
       .limit(LIMITE_MAXIMO_MULTAS);

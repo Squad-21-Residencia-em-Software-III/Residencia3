@@ -14,12 +14,13 @@ import type {
   FonteConferencia,
   FonteConferenciaInfo,
   Multa,
+  NovaConferenciaInput,
   ResultadoConferencia,
   SituacaoFonte,
   VerificacaoMulta,
 } from '../../types/multa';
 import { multasApi } from '../../services/api/multasApi';
-import { ApiError, mensagemDeErro } from '../../services/api/http';
+import { ApiError, mensagemDeErro, tokenStorage } from '../../services/api/http';
 import { dataHoraLocalMulta, FUSO_MULTAS } from '../../utils/dataMulta';
 import {
   OBSERVACAO_MAXIMA,
@@ -63,6 +64,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
   const base = useId();
   const agora = useMemo(() => dataHoraLocalMulta(new Date()), []);
   const infracaoLocal = dataHoraLocalMulta(multa.data_infracao);
+  const minimoConsulta = multa.precisao_data_infracao === 'INSTANTE' ? infracaoLocal : `${infracaoLocal.slice(0, 10)}T00:00`;
 
   const [fontes, setFontes] = useState<FonteConferenciaInfo[]>([]);
   const [erroFontes, setErroFontes] = useState('');
@@ -80,47 +82,89 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
   const [enviando, setEnviando] = useState(false);
+  const [tentativa, setTentativa] = useState<NovaConferenciaInput | null>(null);
   const enviandoRef = useRef(false);
+  const envioAbort = useRef<AbortController | null>(null);
   const [recarregarObrigatorio, setRecarregarObrigatorio] = useState(false);
 
   const [historicoAberto, setHistoricoAberto] = useState(false);
   const [historico, setHistorico] = useState<Conferencia[] | null>(null);
   const [erroHistorico, setErroHistorico] = useState('');
   const [versaoHistorico, setVersaoHistorico] = useState(0);
+  const [maisHistorico, setMaisHistorico] = useState(false);
+  const [carregandoMais, setCarregandoMais] = useState(false);
+
+  const contexto = `${multa.id}:${versaoIdentificacao}:${tokenStorage.revisao()}`;
+  const contextoRef = useRef(contexto);
+  contextoRef.current = contexto;
+  const ativa = useRef(true);
+  const [acessoRevogado, setAcessoRevogado] = useState(false);
+  const acessoRevogadoRef = useRef(false);
+  const valido = (capturado: string, revisao: number) => !acessoRevogadoRef.current && ativa.current && contextoRef.current === capturado && tokenStorage.revisao() === revisao;
+  const revogar = () => {
+    acessoRevogadoRef.current = true; setAcessoRevogado(true); setHistorico(null); setFontes([]); setTentativa(null);
+    setReferencia(''); setObservacao(''); setAviso('');
+    setVerificacao({ ...VERIFICACAO_INICIAL, versao_identificacao: versaoIdentificacao });
+  };
+  useEffect(() => {
+    ativa.current = true; acessoRevogadoRef.current = false;
+    setAcessoRevogado(false); setHistorico(null); setFontes([]); setTentativa(null);
+    setReferencia(''); setObservacao(''); setAviso(''); setErro('');
+    enviandoRef.current = false; setEnviando(false);
+    return () => { ativa.current = false; envioAbort.current?.abort(); };
+  }, [contexto]);
 
   useEffect(() => {
-    let ativo = true;
-    multasApi
-      .fontesConferencia()
-      .then((lista) => ativo && setFontes(lista))
-      .catch((e) => ativo && setErroFontes(mensagemDeErro(e)));
-    return () => {
-      ativo = false;
-    };
-  }, []);
+    const controller = new AbortController();
+    const revisao = tokenStorage.revisao();
+    multasApi.fontesConferencia(controller.signal)
+      .then((lista) => { if (valido(contexto, revisao)) setFontes(lista); })
+      .catch((e) => {
+        if (!valido(contexto, revisao) || controller.signal.aborted) return;
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) revogar();
+        else setErroFontes(mensagemDeErro(e));
+      });
+    return () => controller.abort();
+  }, [contexto]);
 
   useEffect(() => {
-    if (!historicoAberto) return;
-    let ativo = true;
-    multasApi
-      .conferencias(multa.id)
+    if (!historicoAberto || acessoRevogado) return;
+    const controller = new AbortController();
+    const revisao = tokenStorage.revisao();
+    multasApi.conferencias(multa.id, controller.signal)
       .then((lista) => {
-        if (ativo) {
-          setHistorico(lista);
-          setErroHistorico('');
-        }
+        if (valido(contexto, revisao)) { setHistorico(lista); setMaisHistorico(lista.length === 200); setErroHistorico(''); }
       })
-      .catch((e) => ativo && setErroHistorico(mensagemDeErro(e)));
-    return () => {
-      ativo = false;
-    };
-  }, [historicoAberto, multa.id, versaoHistorico]);
+      .catch((e) => {
+        if (!valido(contexto, revisao) || controller.signal.aborted) return;
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) revogar();
+        else { setHistorico(null); setErroHistorico(mensagemDeErro(e)); }
+      });
+    return () => controller.abort();
+  }, [historicoAberto, multa.id, versaoHistorico, contexto, acessoRevogado]);
+
+  const carregarAnteriores = async () => {
+    const ultimo = historico?.at(-1);
+    if (!ultimo || carregandoMais || acessoRevogado) return;
+    const revisao = tokenStorage.revisao();
+    setCarregandoMais(true); setErroHistorico('');
+    try {
+      const lista = await multasApi.conferencias(multa.id, undefined, { antes_em: ultimo.consultado_em, antes_id: String(ultimo.id) });
+      if (!valido(contexto, revisao)) return;
+      setHistorico((atual) => [...(atual ?? []), ...lista]);
+      setMaisHistorico(lista.length === 200);
+    } catch (e) {
+      if (!valido(contexto, revisao)) return;
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) revogar();
+      else setErroHistorico(mensagemDeErro(e));
+    } finally { if (valido(contexto, revisao)) setCarregandoMais(false); }
+  };
 
   const habilitadas = fontes.filter((f) => f.habilitada && f.canal === 'MANUAL');
   const naoHabilitadas = fontes.filter((f) => !f.habilitada);
   const fonteSelecionada = habilitadas.find((f) => f.codigo === fonte);
   const localizado = resultado !== '' && RESULTADOS_LOCALIZADOS.includes(resultado);
-  const bloqueada = identificacaoEditada || recarregarObrigatorio;
+  const bloqueada = identificacaoEditada || recarregarObrigatorio || acessoRevogado;
   const ultima = verificacao.ultima_conferencia;
 
   const registrar = async () => {
@@ -135,18 +179,26 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
       referencia,
       observacao,
     };
-    const problema = validarConferencia(dados, dataHoraLocalMulta(new Date()), infracaoLocal);
+    const problema = tentativa ? null : validarConferencia(dados, dataHoraLocalMulta(new Date()), minimoConsulta);
     if (problema) return setErro(problema);
-
+    const revisao = tokenStorage.revisao();
+    const contextoEnvio = contexto;
+    if (!valido(contextoEnvio, revisao)) return;
+    const envio: NovaConferenciaInput = tentativa ?? {
+      ...dados, versao_identificacao: versaoIdentificacao, chave_idempotencia: crypto.randomUUID(),
+    };
+    setTentativa(envio);
+    const controller = new AbortController();
+    envioAbort.current = controller;
     enviandoRef.current = true;
     setEnviando(true);
     setErro('');
     setAviso('');
     try {
-      const resposta = await multasApi.registrarConferencia(multa.id, {
-        ...dados,
-        versao_identificacao: versaoIdentificacao,
-      });
+      const resposta = await multasApi.registrarConferencia(multa.id, envio, controller.signal);
+      if (!valido(contextoEnvio, revisao)) return;
+      if (!resposta?.conferencia?.id || !resposta?.verificacao) throw new Error('Resposta incompleta');
+      setTentativa(null);
       setVerificacao(resposta.verificacao);
       setFonte('');
       setResultado('');
@@ -157,15 +209,22 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
       setAviso('Conferência registrada.');
       onRegistrada?.();
     } catch (e) {
+      if (!valido(contextoEnvio, revisao)) return;
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+        revogar(); setErro('Acesso revogado. Revalide sua sessão para continuar.'); return;
+      }
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+        setTentativa(null);
+      }
       if (e instanceof ApiError && e.codigo === 'IDENTIFICACAO_DESATUALIZADA') {
         setRecarregarObrigatorio(true);
         setErro('A identificação da multa foi alterada por outra pessoa. Recarregue os dados e confira novamente.');
       } else {
-        setErro(mensagemDeErro(e));
+        setErro(e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429
+          ? mensagemDeErro(e) : 'Resultado incerto. Reenvie a mesma tentativa para confirmar o registro. Ao recarregar a página, consulte o histórico antes de iniciar outra tentativa.');
       }
     } finally {
-      enviandoRef.current = false;
-      setEnviando(false);
+      if (valido(contextoEnvio, revisao)) { enviandoRef.current = false; setEnviando(false); }
     }
   };
 
@@ -189,15 +248,17 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
       </div>
 
       <p className="mt-2 text-xs text-text-muted">
+        {multa.precisao_data_infracao === 'LEGADO_DESCONHECIDO' && 'A infração legada não tem horário comprovado; a comparação usa apenas o dia civil. '}
         A conferência não altera o status de pagamento. Ausência de resultado ou fonte indisponível não prova que
         não existam multas.
       </p>
 
       {identificacaoEditada && (
         <Alert tone="warning" className="mt-2">
-          Salve as alterações de veículo, órgão ou auto antes de registrar a conferência.
+          Salve as alterações de veículo, órgão ou auto e da data da infração antes de registrar a conferência.
         </Alert>
       )}
+      {acessoRevogado && <Alert tone="danger" className="mt-2">Acesso revogado. Revalide sua sessão para continuar.</Alert>}
       {erroFontes && (
         <Alert tone="danger" className="mt-2">
           Não foi possível carregar as fontes de conferência: {erroFontes}
@@ -213,12 +274,12 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
         <Select
           label="Fonte consultada *"
           value={fonte}
-          disabled={bloqueada}
+          disabled={bloqueada || !!tentativa || enviando}
           onChange={(e: ChangeEvent<HTMLSelectElement>) => setFonte(e.target.value as FonteConferencia | '')}
           descricao={
             fonteSelecionada
               ? `${fonteSelecionada.competencia} ${fonteSelecionada.encaminhamento ?? ''}`.trim()
-              : 'Use apenas fontes oficiais autorizadas.'
+              : 'Procedimento manual disponível; confirme autorização institucional e cobertura.'
           }
         >
           <option value="">Selecione a fonte</option>
@@ -232,7 +293,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
         <Select
           label="Resultado *"
           value={resultado}
-          disabled={bloqueada}
+          disabled={bloqueada || !!tentativa || enviando}
           onChange={(e: ChangeEvent<HTMLSelectElement>) => {
             const novo = e.target.value as ResultadoConferencia | '';
             setResultado(novo);
@@ -251,7 +312,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
           <Select
             label="Situação exibida pela fonte *"
             value={situacaoFonte}
-            disabled={bloqueada}
+            disabled={bloqueada || !!tentativa || enviando}
             onChange={(e: ChangeEvent<HTMLSelectElement>) => setSituacaoFonte(e.target.value as SituacaoFonte | '')}
           >
             <option value="">Selecione a situação</option>
@@ -267,9 +328,11 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
           label="Data e hora da consulta *"
           type="datetime-local"
           value={consultadoEm}
-          min={infracaoLocal}
-          max={agora}
-          disabled={bloqueada}
+          min={minimoConsulta}
+          step="0.000001"
+          descricao="Para infração com horário conhecido, a conferência é comparada ao instante exato, incluindo segundos e frações."
+          max={`${dataHoraLocalMulta(new Date())}:59.999999`}
+          disabled={bloqueada || !!tentativa || enviando}
           onChange={(e: ChangeEvent<HTMLInputElement>) => setConsultadoEm(e.target.value)}
         />
 
@@ -277,7 +340,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
           label="Referência da consulta"
           value={referencia}
           maxLength={REFERENCIA_MAXIMA}
-          disabled={bloqueada}
+          disabled={bloqueada || !!tentativa || enviando}
           descricao="Protocolo ou código da consulta. Não informe CPF, CNH ou Renavam."
           onChange={(e: ChangeEvent<HTMLInputElement>) => setReferencia(e.target.value)}
         />
@@ -287,14 +350,14 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
         label={resultado === 'DIVERGENTE' ? 'Observação *' : 'Observação'}
         value={observacao}
         maxLength={OBSERVACAO_MAXIMA}
-        disabled={bloqueada}
+        disabled={bloqueada || !!tentativa || enviando}
         descricao="Descreva divergências ou o encaminhamento ao órgão autuador, sem documentos pessoais."
         onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setObservacao(e.target.value)}
       />
 
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <Button type="button" variant="outline" disabled={bloqueada || enviando} onClick={registrar}>
-          {enviando ? 'Registrando…' : 'Registrar conferência'}
+          {enviando ? 'Registrando…' : tentativa ? 'Reenviar tentativa' : 'Registrar conferência'}
         </Button>
         <span role="status" className="text-sm text-text-muted">
           {aviso}
@@ -312,7 +375,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
         </p>
       )}
 
-      <details className="mt-3 text-sm" onToggle={(e) => setHistoricoAberto((e.currentTarget as HTMLDetailsElement).open)}>
+      {!acessoRevogado && <details className="mt-3 text-sm" onToggle={(e) => setHistoricoAberto((e.currentTarget as HTMLDetailsElement).open)}>
         <summary className="cursor-pointer font-semibold text-text-secondary">Histórico de conferências</summary>
         <div aria-live="polite" className="mt-2">
           {erroHistorico && <p className="text-rose-700">Não foi possível carregar o histórico: {erroHistorico}</p>}
@@ -332,7 +395,13 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
                     Consulta em {quando(c.consultado_em)} · registrada em {quando(c.registrado_em)} por{' '}
                     {c.autor_nome ?? `usuário ${c.autor_id}`}
                     {c.orgao_autuador_conferido ? ` · órgão: ${c.orgao_autuador_conferido}` : ''}
+                    {c.auto_conferido ? ` · auto: ${c.auto_conferido}` : ''}
+                    {c.placa_conferida ? ` · placa: ${c.placa_conferida}` : ''}
+                    {c.veiculo_conferido_id ? ` · veículo: ${c.veiculo_conferido_id}` : ''}
                   </p>
+                  {c.auto_conferido == null && c.placa_conferida == null && c.veiculo_conferido_id == null && (
+                    <p className="text-xs text-text-muted">Identificação histórica incompleta: o registro foi feito antes do snapshot.</p>
+                  )}
                   {!c.identificacao_vigente && (
                     <p className="text-xs text-purple">Feita sobre identificação anterior (versão {c.versao_identificacao}).</p>
                   )}
@@ -342,8 +411,9 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
               ))}
             </ol>
           )}
+          {maisHistorico && <Button type="button" variant="outline" disabled={carregandoMais} onClick={carregarAnteriores}>Carregar conferências anteriores</Button>}
         </div>
-      </details>
+      </details>}
     </section>
   );
 }

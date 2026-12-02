@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
@@ -541,10 +542,10 @@ export const multaService = {
     return CATALOGO_FONTES_CONFERENCIA;
   },
 
-  async listarConferencias(id: number, autorId: number, perfil: Perfil): Promise<ConferenciaMulta[]> {
+  async listarConferencias(id: number, autorId: number, perfil: Perfil, cursor?: { antes_em: string; antes_id: number }): Promise<ConferenciaMulta[]> {
     return db.transaction(async (trx) => {
       await multaNoEscopo(trx, id, autorId, perfil);
-      return multaModel.listarConferencias(id, trx);
+      return multaModel.listarConferencias(id, trx, cursor);
     });
   },
 
@@ -561,6 +562,23 @@ export const multaService = {
     dados = registrarConferenciaSchema.parse(dados);
     return db.transaction(async (trx) => {
       const multa = await multaNoEscopo(trx, id, autorId, perfil);
+      const hash = createHash('sha256').update(JSON.stringify({
+        multa: id, fonte: dados.fonte, resultado: dados.resultado,
+        situacao_fonte: dados.situacao_fonte ?? null, consultado_em: dados.consultado_em,
+        referencia: dados.referencia ?? null, observacao: dados.observacao ?? null,
+        versao_identificacao: dados.versao_identificacao,
+      })).digest('hex');
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`multa-conferencia:${autorId}:${dados.chave_idempotencia}`]);
+      const anterior = await multaModel.buscarConferenciaPorChave(autorId, dados.chave_idempotencia, trx);
+      if (anterior) {
+        if (anterior.multa_id !== id || anterior.hash_requisicao !== hash) {
+          throw new AppError('A chave já foi usada para outra intenção.', 409, 'IDEMPOTENCIA_CONFLITANTE');
+        }
+        const conferencia = await multaModel.buscarConferencia(anterior.id, id, trx);
+        const verificacao = await multaModel.buscarVerificacao(id, trx);
+        if (!verificacao) throw new AppError('Multa não encontrada', 404);
+        return { conferencia, verificacao };
+      }
       if (multa.versao_identificacao !== dados.versao_identificacao) {
         throw new AppError(
           'A identificação da multa foi alterada. Recarregue e confira novamente.',
@@ -572,6 +590,13 @@ export const multaService = {
       if (!fonte?.habilitada || fonte.canal !== 'MANUAL') {
         throw new AppError('Fonte não habilitada para conferência manual.', 422, 'FONTE_NAO_HABILITADA');
       }
+      const orgao = multa.orgao_autuador?.trim() ?? '';
+      const ufExplicita = orgao.match(/[\/-]\s*(AC|AL|AP|AM|BA|CE|DF|ES|GO|MA|MT|MS|PA|PB|PR|PE|PI|RJ|RN|RS|RO|RR|SC|SP|SE|TO)\s*$/i);
+      if (((dados.fonte === 'DER_MG' || dados.fonte === 'PORTAL_MG') && ufExplicita ||
+           (dados.fonte === 'DER_MG' && /^(?:PRF|POL[IÍ]CIA RODOVI[AÁ]RIA FEDERAL)(?:\b|$)/i.test(orgao))) &&
+          (dados.resultado === 'CORRESPONDENTE' || dados.resultado === 'DIVERGENTE' || dados.resultado === 'SEM_CORRESPONDENCIA')) {
+        throw new AppError('Fonte de Minas Gerais incompatível com o órgão indicado; consulte o canal oficial do órgão autuador.', 422, 'FONTE_FORA_COMPETENCIA');
+      }
       const periodo = await multaModel.avaliarInstanteConsulta(id, dados.consultado_em, trx);
       if (periodo.no_futuro) {
         throw new AppError('A data da consulta não pode ser futura.', 422, 'CONSULTA_NO_FUTURO');
@@ -582,6 +607,8 @@ export const multaService = {
 
       const conferencia = await multaModel.registrarConferencia({
         multa_id: id,
+        chave_idempotencia: dados.chave_idempotencia,
+        hash_requisicao: hash,
         fonte: dados.fonte,
         resultado: dados.resultado,
         situacao_fonte: dados.situacao_fonte ?? null,

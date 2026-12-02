@@ -19,21 +19,23 @@ function consultaDosFiltros(filtros: FiltrosMultas = {}): Record<string, string 
 }
 
 export const multasApi = {
-  listar: (filtros?: FiltrosMultas) =>
-    request<Multa[]>('GET', '/multas', filtros ? { query: consultaDosFiltros(filtros) } : {}),
+  listar: (filtros?: FiltrosMultas, signal?: AbortSignal) =>
+    request<Multa[]>('GET', '/multas', { query: consultaDosFiltros(filtros), signal }),
 
   /** Contagens no escopo do perfil; `total_filtrado` indica quando a listagem foi limitada. */
-  resumo: (filtros?: FiltrosMultas) =>
-    request<ResumoMultas>('GET', '/multas/resumo', { query: consultaDosFiltros(filtros) }),
+  resumo: (filtros?: FiltrosMultas, signal?: AbortSignal) =>
+    request<ResumoMultas>('GET', '/multas/resumo', { query: consultaDosFiltros(filtros), signal }),
 
-  fontesConferencia: () => request<FonteConferenciaInfo[]>('GET', '/multas/conferencias/fontes'),
+  fontesConferencia: (signal?: AbortSignal) => request<FonteConferenciaInfo[]>('GET', '/multas/conferencias/fontes', { signal }),
 
-  conferencias: (id: number) => request<ConferenciaMulta[]>('GET', `/multas/${id}/conferencias`),
+  conferencias: (id: number, signal?: AbortSignal, cursor?: { antes_em: string; antes_id: string }) => request<ConferenciaMulta[]>('GET', `/multas/${id}/conferencias`, { signal, query: cursor }),
 
   /** Conferência manual em fonte autorizada; não altera o pagamento interno. */
-  registrarConferencia: (id: number, dados: NovaConferenciaInput) =>
+  registrarConferencia: (id: number, dados: NovaConferenciaInput, signal?: AbortSignal) =>
     request<ResultadoRegistroConferencia>('POST', `/multas/${id}/conferencias`, {
+      signal,
       body: {
+        chave_idempotencia: dados.chave_idempotencia,
         fonte: dados.fonte,
         resultado: dados.resultado,
         situacao_fonte: dados.situacao_fonte,

@@ -35,14 +35,14 @@ export function contemDocumentoPessoal(texto: string): boolean {
  * data e hora civis (YYYY-MM-DDTHH:mm) em America/Sao_Paulo.
  */
 export function validarConferencia(
-  dados: Omit<NovaConferenciaInput, 'versao_identificacao'>,
+  dados: Omit<NovaConferenciaInput, 'versao_identificacao' | 'chave_idempotencia'>,
   agora: string,
   infracao: string,
 ): string | null {
   const localizado = RESULTADOS_LOCALIZADOS.includes(dados.resultado);
   if (!dados.consultado_em) return 'Informe a data e a hora da consulta.';
-  if (dados.consultado_em > agora) return 'A data da consulta não pode ser futura.';
-  if (dados.consultado_em < infracao) return 'A consulta não pode ser anterior à infração.';
+  if (dados.consultado_em.slice(0, 16) > agora.slice(0, 16)) return 'A data da consulta não pode ser futura.';
+  if (dados.consultado_em.slice(0, 16) < infracao.slice(0, 16)) return 'A consulta não pode ser anterior à infração.';
   if (localizado && !dados.situacao_fonte) return 'Informe a situação exibida pela fonte.';
   if (dados.resultado === 'DIVERGENTE' && !dados.observacao?.trim()) return 'Descreva a divergência encontrada.';
   const referencia = dados.referencia?.trim() ?? '';

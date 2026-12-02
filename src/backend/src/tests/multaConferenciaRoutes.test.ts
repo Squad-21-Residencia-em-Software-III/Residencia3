@@ -6,6 +6,7 @@ const { frota } = vi.hoisted(() => ({ frota: { tipo: 'ADMINISTRATIVA' } }));
 vi.mock('../config/database', () => ({ db: () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: frota.tipo }) }) }) }));
 
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { contemDocumentoPessoal } from '../constants/conferenciaMulta';
 
 vi.mock('../services/authService', () => ({
   authService: { usuarioDoToken: vi.fn() },
@@ -35,6 +36,7 @@ const autenticarComo = (perfil: Perfil, id = 1) =>
 const token = 'Bearer token-teste';
 
 const conferencia = {
+  chave_idempotencia: '5eb9596c-a09d-4ea2-89d2-6983a65e81bd',
   fonte: 'ORGAO_AUTUADOR',
   resultado: 'CORRESPONDENTE',
   situacao_fonte: 'EM_ABERTO',
@@ -74,7 +76,7 @@ describe('Acompanhamento e conferência de multas (/api/multas)', () => {
       [{ de: '2026-02-30' }, 'de'],
       [{ de: '2026-11-30', ate: '2026-11-01' }, 'ate'],
       [{ ordenar: 'placa' }, 'ordenar'],
-      [{ pagina: '2' }, ''],
+      [{ pagina: '0' }, 'pagina'],
     ])('rejeita filtro inválido %j', async (query, campo) => {
       const resposta = await request(app).get('/api/multas').query(query).set('Authorization', token);
 
@@ -99,7 +101,6 @@ describe('Acompanhamento e conferência de multas (/api/multas)', () => {
   });
 
   it('rejeita documentos com separadores sem confundi-los com protocolo longo', async () => {
-    const { contemDocumentoPessoal } = await import('../constants/conferenciaMulta');
     expect(contemDocumentoPessoal('123 456 789 01')).toBe(true);
     expect(contemDocumentoPessoal('CNH: 01 234 567 890')).toBe(true);
     expect(contemDocumentoPessoal('Protocolo 2026/000123456789')).toBe(false);

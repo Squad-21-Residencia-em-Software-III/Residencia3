@@ -260,6 +260,8 @@ const dataCivilFiltro = z.string().trim().refine(ehDataCivilValida, 'Use uma dat
  */
 export const filtrosMultasSchema = z
   .object({
+    busca: parametroOpcional(z.string().trim().max(120)),
+    pagina: parametroOpcional(z.coerce.number().int().min(1).max(10000)),
     status_pagamento: parametroOpcional(z.enum(STATUS_PAGAMENTO_MULTA, {
       error: `Status de pagamento inválido. Aceitos: ${STATUS_PAGAMENTO_MULTA.join(', ')}`,
     })),
@@ -299,6 +301,7 @@ const textoConferencia = (maximo: number, rotulo: string) =>
  */
 export const registrarConferenciaSchema = z
   .object({
+    chave_idempotencia: z.uuid({ error: 'Informe uma chave de idempotência válida' }).transform((valor) => valor.toLowerCase()),
     fonte: z.enum(FONTES_CONFERENCIA_MANUAL, {
       error: `Fonte não habilitada para conferência manual. Aceitas: ${FONTES_CONFERENCIA_MANUAL.join(', ')}`,
     }),
@@ -340,6 +343,11 @@ export const registrarConferenciaSchema = z
       ctx.addIssue({ code: 'custom', path: ['observacao'], message: 'Descreva a divergência encontrada' });
     }
   });
+
+export const cursorConferenciasSchema = z.object({
+  antes_em: z.iso.datetime({ offset: true }),
+  antes_id: z.coerce.number().int().positive().max(INTEIRO_MAXIMO_MULTA),
+}).strict();
 
 export type FiltrosMultasInput = z.infer<typeof filtrosMultasSchema>;
 export type RegistrarConferenciaInput = z.infer<typeof registrarConferenciaSchema>;
