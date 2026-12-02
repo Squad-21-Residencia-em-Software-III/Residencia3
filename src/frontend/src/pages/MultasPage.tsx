@@ -15,7 +15,7 @@ import {
   TableToolbar,
 } from '../components/ui';
 import { LABELS_STATUS_MULTA } from '../types/multa';
-import type { Multa, NovaMultaInput, StatusPagamentoMulta } from '../types/multa';
+import type { DecisaoVinculoInput, Multa, NovaMultaInput, StatusPagamentoMulta } from '../types/multa';
 import { multasApi } from '../services/api/multasApi';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { motoristasApi } from '../services/api/motoristasApi';
@@ -194,24 +194,38 @@ export default function MultasPage() {
     setModalAberto(true);
   };
 
-  const handleSalvar = async (dados: NovaMultaInput) => {
+  const handleSalvar = async (dados: NovaMultaInput): Promise<Multa> => {
     try {
+      let salva: Multa;
       if (multaEditando) {
         const { data_infracao, ...demaisCampos } = dados;
-        const atualizada = await multasApi.atualizar(multaEditando.id, {
+        salva = await multasApi.atualizar(multaEditando.id, {
           ...demaisCampos,
           ...(data_infracao !== multaEditando.data_infracao ? { data_infracao } : {}),
         });
-        setAvisoDuplicidade(atualizada?.aviso_duplicidade === true);
+        setAvisoDuplicidade(salva?.aviso_duplicidade === true);
         exibirFeedback(`Multa MLT-${String(multaEditando.id).padStart(4, '0')} atualizada com sucesso.`);
       } else {
-        const criada = await multasApi.criar(dados);
-        setAvisoDuplicidade(criada.aviso_duplicidade === true);
-        exibirFeedback(`Multa MLT-${String(criada.id).padStart(4, '0')} registrada com sucesso.`);
+        salva = await multasApi.criar(dados);
+        setAvisoDuplicidade(salva.aviso_duplicidade === true);
+        exibirFeedback(`Multa MLT-${String(salva.id).padStart(4, '0')} registrada com sucesso.`);
       }
       carregarDados();
+      return salva;
     } catch (error) {
       exibirFeedback(mensagemDeErro(error), true);
+      throw error;
+    }
+  };
+
+  const handleDecidirVinculo = async (id: number, dados: DecisaoVinculoInput): Promise<Multa> => {
+    try {
+      const atualizada = await multasApi.decidirVinculo(id, dados);
+      exibirFeedback(`Vínculo da multa MLT-${String(id).padStart(4, '0')} registrado com sucesso.`);
+      carregarDados();
+      return atualizada;
+    } catch (error) {
+      carregarDados();
       throw error;
     }
   };
@@ -489,6 +503,8 @@ export default function MultasPage() {
           filtrarVeiculo={(v) => podeNaFrota('multas.gerenciar', v.tipo_frota)}
           onClose={() => setModalAberto(false)}
           onSalvar={handleSalvar}
+          onDecidirVinculo={handleDecidirVinculo}
+          onRecarregar={() => { void carregarDados(); }}
         />
       )}
 

@@ -1,12 +1,28 @@
 import type { Request, Response } from 'express';
 import { usuarioAutenticado } from '../middlewares/autenticar';
 import { multaService } from '../services/multaService';
-import { INTEIRO_MAXIMO_MULTA, criarMultaSchema, atualizarMultaSchema } from '../validators/multaSchemas';
+import {
+  INTEIRO_MAXIMO_MULTA,
+  criarMultaSchema,
+  atualizarMultaSchema,
+  consultaCandidatosSchema,
+  decidirVinculoSchema,
+} from '../validators/multaSchemas';
 import { AppError } from '../errors/AppError';
 
 export const multaController = {
   async listar(req: Request, res: Response): Promise<void> {
-    res.json(await multaService.listar(usuarioAutenticado(req).perfil));
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.listar(autor.id, autor.perfil));
+  },
+
+  async buscarPorId(req: Request, res: Response): Promise<void> {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
+      throw new AppError('ID da multa inválido', 400);
+    }
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.buscarPorId(id, autor.id, autor.perfil));
   },
 
   async criar(req: Request, res: Response): Promise<void> {
@@ -15,6 +31,36 @@ export const multaController = {
     const multa = await multaService.criar(criarMultaSchema.parse(req.body), autor.id, autor.perfil);
 
     res.status(201).location(`/api/multas/${multa.id}`).json(multa);
+  },
+
+  /** Sugestão somente leitura: candidatos pelo veículo e horário da infração. */
+  async candidatosMotorista(req: Request, res: Response): Promise<void> {
+    const consulta = consultaCandidatosSchema.parse(req.query);
+    const autor = usuarioAutenticado(req);
+
+    res.json(await multaService.sugerirMotoristas(consulta, autor.id, autor.perfil));
+  },
+
+  async decidirVinculo(req: Request, res: Response): Promise<void> {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
+      throw new AppError('ID da multa inválido', 400);
+    }
+
+    const dados = decidirVinculoSchema.parse(req.body);
+    const autor = usuarioAutenticado(req);
+
+    res.json(await multaService.decidirVinculo(id, dados, autor.id, autor.perfil));
+  },
+
+  async historicoVinculo(req: Request, res: Response): Promise<void> {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0 || id > INTEIRO_MAXIMO_MULTA) {
+      throw new AppError('ID da multa inválido', 400);
+    }
+
+    const autor = usuarioAutenticado(req);
+    res.json(await multaService.listarHistoricoVinculo(id, autor.id, autor.perfil));
   },
 
   async atualizar(req: Request, res: Response): Promise<void> {

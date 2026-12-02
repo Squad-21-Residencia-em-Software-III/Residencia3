@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ORIGENS_EVIDENCIA } from '../services/sugestaoMotoristaMulta';
 import { dataCivilInfracao } from '../utils/dataMulta';
 import { STATUS_PAGAMENTO_MULTA } from '../models/multaModel';
 
@@ -114,7 +115,64 @@ const baseMultaSchema = z.object({
     .nullable(),
 });
 
-export const criarMultaSchema = baseMultaSchema.strict().superRefine((dados, ctx) => {
+/** Justificativa da decisão de vínculo (texto livre, até 500 caracteres, sem dados de terceiros). */
+const motivoVinculoSchema = z
+  .string()
+  .trim()
+  .max(500, 'O motivo deve ter no máximo 500 caracteres')
+  .nullable()
+  .optional();
+
+const origemEvidenciaSchema = z.enum(ORIGENS_EVIDENCIA, {
+  error: `Origem da evidência inválida. Aceitas: ${ORIGENS_EVIDENCIA.join(', ')}`,
+});
+
+/** Evidência que sustenta o vínculo: registro do sistema (origem + id) ou decisão manual. */
+const evidenciaVinculoSchema = z.object({
+  origem_evidencia: origemEvidenciaSchema,
+  evidencia_id: z.number().int().positive().max(INTEIRO_MAXIMO_MULTA).nullable().optional(),
+  motivo: motivoVinculoSchema,
+}).strict();
+
+type EvidenciaVinculoEntrada = z.infer<typeof evidenciaVinculoSchema>;
+
+/** Registro do sistema exige o id; decisão manual não tem id de registro. */
+interface ContextoValidacao {
+  addIssue: (problema: { code: 'custom'; path: (string | number)[]; message: string }) => void;
+}
+
+function validarEvidencia(
+  dados: EvidenciaVinculoEntrada,
+  ctx: ContextoValidacao,
+  caminho: (string | number)[] = []
+): void {
+  const temId = dados.evidencia_id != null;
+  if (dados.origem_evidencia === 'MANUAL' && temId) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [...caminho, 'evidencia_id'],
+      message: 'Decisão manual não possui registro de evidência',
+    });
+  }
+  if (dados.origem_evidencia !== 'MANUAL' && !temId) {
+    ctx.addIssue({
+      code: 'custom',
+      path: [...caminho, 'evidencia_id'],
+      message: 'Informe o registro (viagem ou ordem) que sustenta o vínculo',
+    });
+  }
+}
+
+export const criarMultaSchema = baseMultaSchema.extend({ vinculo: evidenciaVinculoSchema.optional() }).strict().superRefine((dados, ctx) => {
+  if (dados.motorista_id != null && !dados.vinculo) {
+    ctx.addIssue({ code: 'custom', path: ['vinculo'], message: 'Informe a origem da evidência para vincular o motorista' });
+  }
+  if (dados.vinculo) {
+    validarEvidencia(dados.vinculo, ctx, ['vinculo']);
+    if (dados.motorista_id == null && dados.vinculo.origem_evidencia !== 'MANUAL') {
+      ctx.addIssue({ code: 'custom', path: ['vinculo'], message: 'Sem motorista, a decisão é manual' });
+    }
+  }
   if (dados.data_vencimento && dados.data_vencimento < dataCivilInfracao(dados.data_infracao)) {
     ctx.addIssue({
       code: 'custom',
@@ -144,5 +202,41 @@ export const atualizarMultaSchema = baseMultaSchema
     }
   });
 
+export const consultaCandidatosSchema = z.object({
+  veiculo_id: z.coerce.number().int().positive().max(INTEIRO_MAXIMO_MULTA),
+  data_infracao: baseMultaSchema.shape.data_infracao,
+}).strict();
+
+/**
+ * Decisão de vínculo. `motorista_id: null` remove o vínculo ou mantém a multa sem condutor
+ * (sempre decisão manual, com motivo). `versao_vinculo` é a versão que o gestor viu na tela.
+ */
+export const decidirVinculoSchema = evidenciaVinculoSchema
+  .extend({
+    motorista_id: z
+      .number({ error: 'Informe o motorista ou null para manter/deixar sem vínculo' })
+      .int('O motorista deve possuir um identificador válido')
+      .positive('O motorista deve possuir um identificador válido')
+      .nullable(),
+    versao_vinculo: z
+      .number({ error: 'Informe a versão da decisão exibida na tela' })
+      .int()
+      .positive(),
+  })
+  .strict()
+  .superRefine((dados, ctx) => {
+    if (dados.motorista_id === null && dados.origem_evidencia !== 'MANUAL') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['origem_evidencia'],
+        message: 'Sem motorista, a decisão é manual',
+      });
+    }
+    validarEvidencia(dados, ctx);
+  });
+
+export type EvidenciaVinculoInput = EvidenciaVinculoEntrada;
+export type ConsultaCandidatosInput = z.infer<typeof consultaCandidatosSchema>;
+export type DecidirVinculoInput = z.infer<typeof decidirVinculoSchema>;
 export type CriarMultaInput = z.infer<typeof criarMultaSchema>;
 export type AtualizarMultaInput = z.infer<typeof atualizarMultaSchema>;
