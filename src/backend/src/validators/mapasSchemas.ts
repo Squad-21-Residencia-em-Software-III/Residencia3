@@ -8,7 +8,8 @@ export const coordenadasSchema = z.object({
   longitude: z.number().min(-180).max(180),
 });
 export type CoordenadasMapa = z.infer<typeof coordenadasSchema>;
-const arredondar = (valor: number) => Number(valor.toFixed(6));
+export const arredondarCoordenada = (valor: number) => Number(valor.toFixed(6));
+const arredondar = arredondarCoordenada;
 const decimal = /^-?\d{1,3}(?:\.\d{1,12})?$/;
 
 const coordenada = (minimo: number, maximo: number) => z.string().regex(decimal)
@@ -26,10 +27,14 @@ const textoEndereco = z.string().max(240).transform((texto) => texto.normalize('
 export const unidadeMapaSchema = z.enum(['HEMOSE', 'LACEN', 'SVO']);
 export type UnidadeMapa = z.infer<typeof unidadeMapaSchema>;
 
+const cepMapa = z.string().trim().regex(/^\d{5}-?\d{3}$/).transform((cep) => cep.replace('-', ''));
+export const buscarCepPublicoSchema = z.strictObject({ cep: cepMapa });
+export const reversoPublicoSchema = z.strictObject({ lat: latitude, lon: longitude });
+
 export const buscarMapaSchema = z.strictObject({
   operacao,
   q: textoEndereco.optional(),
-  cep: z.string().trim().regex(/^\d{5}-?\d{3}$/).transform((cep) => cep.replace('-', '')).optional(),
+  cep: cepMapa.optional(),
   unidade: z.string().trim().toUpperCase().pipe(unidadeMapaSchema).optional(),
 }).refine((query) => [query.q, query.cep, query.unidade].filter(Boolean).length === 1);
 

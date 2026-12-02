@@ -358,6 +358,62 @@ function configuracaoCredencialExternaSvo(
   });
 }
 
+export interface ParametrosConfirmacaoAutomaticaServidor {
+  readonly intervaloMaximoMs: number;
+  readonly precisaoMaximaMetros: number;
+  readonly frescorMaximoMs: number;
+  readonly toleranciaRelogioMs: number;
+}
+
+/**
+ * Lê parâmetros homologados de confirmação automática exclusivamente da configuração do servidor (C03 / SCRUM-285).
+ * Falha fechado (retorna null) se qualquer parâmetro obrigatório estiver ausente ou fora dos limites seguros.
+ */
+export function carregarParametrosConfirmacaoParadas(
+  origem: Origem,
+): ParametrosConfirmacaoAutomaticaServidor | null {
+  const lerInteiroEstrito = (nome: string, min: number, max: number): number | null => {
+    const bruto = origem[nome]?.trim();
+    if (!bruto || !/^\d+$/.test(bruto)) return null;
+    const numero = Number(bruto);
+    if (!Number.isSafeInteger(numero) || numero < min || numero > max) return null;
+    return numero;
+  };
+
+  const lerNumeroEstrito = (nome: string, min: number, max: number): number | null => {
+    const bruto = origem[nome]?.trim();
+    if (!bruto || !/^\d+(\.\d+)?$/.test(bruto)) return null;
+    const numero = Number(bruto);
+    if (!Number.isFinite(numero) || numero < min || numero > max) return null;
+    return numero;
+  };
+
+  const intervaloMaximoMs = lerInteiroEstrito('CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS', 1_000, 59_999);
+  const precisaoMaximaMetros = lerNumeroEstrito('CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS', 1, 100);
+  if (intervaloMaximoMs === null || precisaoMaximaMetros === null) {
+    return null;
+  }
+
+  const frescorBruto = origem.CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS?.trim();
+  const frescorMaximoMs = frescorBruto
+    ? lerInteiroEstrito('CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS', 1_000, 60_000)
+    : intervaloMaximoMs;
+  if (frescorMaximoMs === null) return null;
+
+  const toleranciaBruta = origem.CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS?.trim();
+  const toleranciaRelogioMs = toleranciaBruta
+    ? lerInteiroEstrito('CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS', 0, 10_000)
+    : 5_000;
+  if (toleranciaRelogioMs === null) return null;
+
+  return Object.freeze({
+    intervaloMaximoMs,
+    precisaoMaximaMetros,
+    frescorMaximoMs,
+    toleranciaRelogioMs,
+  });
+}
+
 export function carregarEnv(origem: Origem = process.env) {
   const nodeEnv = origem.NODE_ENV ?? 'development';
   const producao = nodeEnv === 'production';
@@ -411,6 +467,7 @@ export function carregarEnv(origem: Origem = process.env) {
     ...configuracaoEvidenciasOdometro(origem, nodeEnv),
     ...configuracaoWebPush(origem),
     recursosOperacionais,
+    confirmacaoAutomaticaParadas: carregarParametrosConfirmacaoParadas(origem),
     credencialExternaSvo: configuracaoCredencialExternaSvo(
       origem,
       producao,

@@ -1,4 +1,5 @@
 import { marcoGpsSchema } from '../services/checkpointGps';
+import { revisaoRoteiroAdministrativoSchema } from '../services/roteiroAdministrativo';
 import { z } from 'zod';
 import { roteiroAgendamentoSvoSchema } from './roteiroSvoSchemas';
 
@@ -36,6 +37,7 @@ export const criarViagemSchema = z.discriminatedUnion(
     z.object({
       tipo_operacao: z.literal('ADMINISTRATIVA'),
       ...recursosViagem,
+      roteiro_administrativo: revisaoRoteiroAdministrativoSchema.optional(),
     }),
     z.object({
       tipo_operacao: z.literal('SVO'),
