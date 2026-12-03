@@ -3,12 +3,12 @@
   "role": "frotas_app_qa_svo_externo",
   "cenarios": [
     "Portal: cadastro sintético por interface em 320px, sem transbordamento inicial, e HTTP 201.",
-    "Triagem: consulta autorizada e correção sem mapa por interface, HTTP 200 e persistência.",
+    "Triagem em 320px: consulta autorizada, conferência manual auditada e correção sem mapa por interface, HTTP 200 e persistência.",
     "Triagem: recusa externa por interface com duas justificativas e HTTP 200.",
     "Acompanhamento: HTTP 200, motivo público visível no DTO e motivo interno ausente.",
     "Cancelamento: pedido pelo portal não cancelou; gestor aceitou pela triagem e acompanhamento refletiu a decisão.",
     "Confirmação: interface e requisição concorrente retornaram a mesma ordem, sem duplicação."
   ],
   "sha_aplicacao": "4e7d5281f2dc05b9fe5aa011dba6bb842393555b",
-  "ambiente": "PostgreSQL 18 descartável, role restrita; Chromium headless, portal 320x800"
+  "ambiente": "PostgreSQL 18 descartável, role restrita; Chromium headless, portal e triagem 320x800"
 }

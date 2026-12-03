@@ -131,6 +131,14 @@ try {
   const painel = interna.getByRole('dialog').first();
   await painel.getByRole('button', { name: 'Consultar detalhes externos' }).click();
   await painel.getByText('PESSOA_FISICA').waitFor();
+  await interna.setViewportSize({ width: 320, height: 800 });
+  await painel.getByRole('button', { name: 'Registrar conferência manual' }).click();
+  const verificacao = interna.waitForResponse(r => r.url().endsWith(`/solicitacoes-svo/${solicitacao.id}/verificacao-autenticidade`));
+  await interna.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  assert.equal((await verificacao).status(), 200);
+  await painel.getByText('Conferência manual registrada.').waitFor();
+  const auditoria = await admin('auditorias').where({ usuario_id: gestor.id }).where('acao', `REGISTROU_VERIFICACAO_MANUAL_AUTENTICIDADE_SVO id=${solicitacao.id}`).first();
+  assert.ok(auditoria);
   assert.ok(await interna.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'Triagem excedeu a largura da tela');
   await painel.getByRole('button', { name: 'Corrigir endereço' }).click();
   await painel.getByLabel('Local da ocorrência').fill('Rua Sintetica Corrigida');
@@ -140,7 +148,7 @@ try {
   assert.equal((await respLocal).status(), 200);
   await painel.getByText('Rua Sintetica Corrigida').waitFor();
   assert.equal((await admin('solicitacoes_svo').where({ id: solicitacao.id }).first()).local_ocorrencia, 'Rua Sintetica Corrigida');
-  registros.push('Triagem: consulta autorizada e correção sem mapa por interface, HTTP 200 e persistência.');
+  registros.push('Triagem em 320px: consulta autorizada, conferência manual auditada e correção sem mapa por interface, HTTP 200 e persistência.');
 
   await painel.getByRole('button', { name: 'Recusar', exact: true }).click();
   await painel.getByLabel(/justificativa da recusa/i).fill('Justificativa interna sintetica reservada');
