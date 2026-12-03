@@ -1,7 +1,15 @@
 import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal } from '../../components/ui';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
+import { ApiError } from '../../services/api/http';
 import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
+import {
+  gerarUuidFila,
+  grupoCausalDaViagem,
+  type FotoOdometroNaFila,
+  type RegistroReferenciaOffline,
+} from '../../services/offline/filaOfflineTipos';
 import type { Viagem } from '../../types/viagem';
 import { cn } from '../../utils/cn';
 import { CLASSES_ACOES_FOLHA } from './acoesFolha';
@@ -35,7 +43,11 @@ export function ModalIniciarViagem({
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
+  const [salvoOffline, setSalvoOffline] = useState(false);
   const envioEmCurso = useRef(false);
+  const fila = useFilaOfflineOpcional();
+  const chaveDedup = `SAIDA:${viagem.tipo_operacao}:${viagem.id}`;
+  const jaNaFila = fila?.obterPendenciaPorChave(chaveDedup);
   const foto = useFotoOdometro(viagem, 'SAIDA');
   const gps = useMarcoGps({
     viagem,
@@ -45,10 +57,87 @@ export function ModalIniciarViagem({
     onReconciliarOperacao,
   });
 
+  const enfileirarOffline = async (kmInicialNum: number): Promise<boolean> => {
+    if (!fila) return false;
+    const marcoGps = gps.obterMarcoParaFilaOffline();
+    const idItem = marcoGps?.chave ?? gerarUuidFila();
+    const fotoInfo = foto.prepararFotoParaFilaOffline();
+    if (foto.fotoExigida && fotoInfo.tipo === 'AUSENTE') {
+      setErro('Tire ou carregue a foto do odômetro na saída.');
+      return false;
+    }
+
+    let evidenciaId: string | undefined;
+    let fotoPendente: FotoOdometroNaFila | undefined;
+    let arquivoFoto: { blob: Blob; nomeArquivo: string; mimeType: string } | undefined;
+
+    if (fotoInfo.tipo === 'JA_ENVIADA') {
+      evidenciaId = fotoInfo.evidenciaId;
+    } else if (fotoInfo.tipo === 'PENDENTE_UPLOAD') {
+      fotoPendente = {
+        midiaId: idItem,
+        fase: fotoInfo.fase,
+        viagemReferenciaId: viagem.id,
+        tipoOperacao: viagem.tipo_operacao,
+        nomeArquivo: fotoInfo.arquivo.name || 'odometro-saida.jpg',
+        mimeType: fotoInfo.arquivo.type || 'image/jpeg',
+        tamanhoBytes: fotoInfo.arquivo.size,
+        chaveIdempotenciaFoto: fotoInfo.chaveIdempotenciaFoto,
+        evidenciaIdObtido: null,
+        evidenciaExpiraEm: null,
+        tentativasReenvioFoto: 0,
+      };
+      arquivoFoto = {
+        blob: fotoInfo.arquivo,
+        nomeArquivo: fotoPendente.nomeArquivo,
+        mimeType: fotoPendente.mimeType,
+      };
+    }
+
+    const registroRef: RegistroReferenciaOffline = {
+      id: viagem.id,
+      tipo_operacao: viagem.tipo_operacao,
+      solicitacao_id: viagem.solicitacao_id,
+      veiculo_id: viagem.veiculo_id,
+      motorista_id: viagem.motorista_id,
+      status: viagem.status,
+    };
+
+    await fila.enfileirar({
+      id: idItem,
+      grupoCausal: grupoCausalDaViagem(
+        viagem.tipo_operacao,
+        viagem.id,
+        gps.politica?.deslocamentoId,
+      ),
+      chaveDeduplicacao: chaveDedup,
+      resumo:
+        viagem.tipo_operacao === 'SVO'
+          ? `Saída da coleta SVO #${viagem.id}`
+          : `Saída da viagem #${viagem.id}`,
+      ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+      payload: {
+        tipo: 'INICIAR_VIAGEM',
+        dados: {
+          viagem: registroRef,
+          kmInicial: kmInicialNum,
+          evidenciaId,
+          marcoGps,
+          fotoPendente,
+        },
+      },
+      arquivoFoto,
+    });
+    setSalvoOffline(true);
+    return true;
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (
       envioEmCurso.current ||
+      salvoOffline ||
+      Boolean(jaNaFila) ||
       foto.consultando ||
       foto.validandoArquivo ||
       gps.bloqueadoPorEstado
@@ -80,6 +169,12 @@ export function ModalIniciarViagem({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
+      if (fila && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enfileirarOffline(kmInicialNum);
+        envioEmCurso.current = false;
+        setSalvando(false);
+        return;
+      }
       const evidenciaId = await foto.obterEvidenciaId();
       const marcoGps = gps.obterMarcoParaEnvio();
       if (marcoGps) await onSalvar(kmInicialNum, evidenciaId, marcoGps);
@@ -87,6 +182,25 @@ export function ModalIniciarViagem({
       else await onSalvar(kmInicialNum);
       onClose();
     } catch (error) {
+      const semRede = error instanceof ApiError && error.status === 0;
+      if (semRede && fila) {
+        try {
+          await enfileirarOffline(kmInicialNum);
+          envioEmCurso.current = false;
+          setSalvando(false);
+          return;
+        } catch (erroFila) {
+          setErro(
+            erroFila instanceof Error
+              ? erroFila.message
+              : 'Não foi possível salvar na fila offline.',
+          );
+          setFalhaAoSalvar(true);
+          envioEmCurso.current = false;
+          setSalvando(false);
+          return;
+        }
+      }
       foto.tratarErroTransicao(error);
       gps.tratarErroTransicao(error);
       setErro(mensagemFalhaTransicao(error, 'saída'));
@@ -109,6 +223,32 @@ export function ModalIniciarViagem({
         {erro && (
           <Alert tone="danger" className="mb-4">
             {erro}
+          </Alert>
+        )}
+
+        {(salvoOffline || jaNaFila) && (
+          <Alert tone="warning" className="mb-4" title="Salvo na fila offline">
+            <div className="space-y-2">
+              <p>
+                A saída ainda não foi confirmada pelo servidor. Ela foi salva com segurança no
+                aparelho e será enviada automaticamente assim que a conexão voltar.
+              </p>
+              {fila && (
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      onClose();
+                      fila.abrirPainel();
+                    }}
+                  >
+                    Ver fila offline
+                  </Button>
+                </div>
+              )}
+            </div>
           </Alert>
         )}
 
@@ -180,7 +320,13 @@ export function ModalIniciarViagem({
           )}
           <Button
             type="submit"
-            disabled={foto.consultando || foto.validandoArquivo || gps.bloqueadoPorEstado}
+            disabled={
+              salvoOffline ||
+              Boolean(jaNaFila) ||
+              foto.consultando ||
+              foto.validandoArquivo ||
+              gps.bloqueadoPorEstado
+            }
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >

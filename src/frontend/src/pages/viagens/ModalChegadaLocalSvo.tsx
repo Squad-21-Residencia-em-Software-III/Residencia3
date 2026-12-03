@@ -1,7 +1,13 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, Modal } from '../../components/ui';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
-import { mensagemDeErro } from '../../services/api/http';
+import { ApiError, mensagemDeErro } from '../../services/api/http';
+import {
+  gerarUuidFila,
+  grupoCausalDaViagem,
+  type RegistroReferenciaOffline,
+} from '../../services/offline/filaOfflineTipos';
 import type { Viagem } from '../../types/viagem';
 import { CLASSES_ACOES_FOLHA } from './acoesFolha';
 import { SecaoMarcoGps } from './SecaoMarcoGps';
@@ -29,7 +35,11 @@ export function ModalChegadaLocalSvo({
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
+  const [salvoOffline, setSalvoOffline] = useState(false);
   const envioEmCurso = useRef(false);
+  const fila = useFilaOfflineOpcional();
+  const chaveDedup = `CHEGADA:SVO:${viagem.id}`;
+  const jaNaFila = fila?.obterPendenciaPorChave(chaveDedup);
   const gps = useMarcoGps({
     viagem,
     registro: viagem,
@@ -37,9 +47,35 @@ export function ModalChegadaLocalSvo({
     onReconciliarOperacao,
   });
 
+  const enfileirarOffline = async () => {
+    if (!fila) return;
+    const marcoGps = gps.obterMarcoParaFilaOffline();
+    const idItem = marcoGps?.chave ?? gerarUuidFila();
+    const registroRef: RegistroReferenciaOffline = {
+      id: viagem.id,
+      tipo_operacao: viagem.tipo_operacao,
+      solicitacao_id: viagem.solicitacao_id,
+      veiculo_id: viagem.veiculo_id,
+      motorista_id: viagem.motorista_id,
+      status: viagem.status,
+    };
+    await fila.enfileirar({
+      id: idItem,
+      grupoCausal: grupoCausalDaViagem('SVO', viagem.id, gps.politica?.deslocamentoId),
+      chaveDeduplicacao: chaveDedup,
+      resumo: `Chegada ao local — Coleta SVO #${viagem.id}`,
+      ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+      payload: {
+        tipo: 'CHEGADA_LOCAL_SVO',
+        dados: { viagem: registroRef, marcoGps },
+      },
+    });
+    setSalvoOffline(true);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (envioEmCurso.current || gps.bloqueadoPorEstado) return;
+    if (envioEmCurso.current || salvoOffline || Boolean(jaNaFila) || gps.bloqueadoPorEstado) return;
     setErro('');
     setFalhaAoSalvar(false);
 
@@ -52,10 +88,35 @@ export function ModalChegadaLocalSvo({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
+      if (fila && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enfileirarOffline();
+        envioEmCurso.current = false;
+        setSalvando(false);
+        return;
+      }
       const marcoGps = gps.obterMarcoParaEnvio();
       await onConfirmar(viagem, marcoGps);
       onClose();
     } catch (error) {
+      const semRede = error instanceof ApiError && error.status === 0;
+      if (semRede && fila) {
+        try {
+          await enfileirarOffline();
+          envioEmCurso.current = false;
+          setSalvando(false);
+          return;
+        } catch (erroFila) {
+          setErro(
+            erroFila instanceof Error
+              ? erroFila.message
+              : 'Não foi possível salvar na fila offline.',
+          );
+          setFalhaAoSalvar(true);
+          envioEmCurso.current = false;
+          setSalvando(false);
+          return;
+        }
+      }
       gps.tratarErroTransicao(error);
       setErro(mensagemDeErro(error));
       setFalhaAoSalvar(true);
@@ -77,6 +138,30 @@ export function ModalChegadaLocalSvo({
         {erro && (
           <Alert tone="danger" className="mb-4">
             {erro}
+          </Alert>
+        )}
+
+        {(salvoOffline || jaNaFila) && (
+          <Alert tone="warning" className="mb-4" title="Salvo na fila offline">
+            <div className="space-y-2">
+              <p>
+                A chegada ao local ainda não foi confirmada pelo servidor. Ela foi salva no aparelho
+                e será enviada automaticamente ao reconectar.
+              </p>
+              {fila && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    fila.abrirPainel();
+                  }}
+                >
+                  Ver fila offline
+                </Button>
+              )}
+            </div>
           </Alert>
         )}
 
@@ -104,7 +189,7 @@ export function ModalChegadaLocalSvo({
           </Button>
           <Button
             type="submit"
-            disabled={gps.bloqueadoPorEstado}
+            disabled={salvoOffline || Boolean(jaNaFila) || gps.bloqueadoPorEstado}
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >

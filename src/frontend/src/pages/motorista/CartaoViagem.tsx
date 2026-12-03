@@ -1,7 +1,14 @@
 import type { ReactNode } from 'react';
 import { ChevronRight, CircleDot, Clock, Flag, MapPin, Play } from 'lucide-react';
 import { Badge, Button, Card, PlacaMercosul, type BadgeTone } from '../../components/ui';
-import { rotuloStatusViagem, viagemEmCurso, type StatusViagem, type Viagem } from '../../types/viagem';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
+import { grupoCausalDaViagem } from '../../services/offline/filaOfflineTipos';
+import {
+  rotuloStatusViagem,
+  viagemEmCurso,
+  type StatusViagem,
+  type Viagem,
+} from '../../types/viagem';
 import { cn } from '../../utils/cn';
 import { BOTAO_GRANDE, BOTAO_PRINCIPAL } from './comuns';
 import { formatarQuando } from './formatarQuando';
@@ -38,6 +45,9 @@ interface CartaoViagemProps {
 /** Cartão da viagem: o essencial no topo (toque abre os detalhes) e um botão principal. */
 export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViagemProps) {
   const { isSvo, podeExecutar, saidaBloqueada, chegadasPendentes } = painel;
+  const filaOffline = useFilaOfflineOpcional();
+  const temPendenciaOffline =
+    filaOffline?.possuiPendenciaNoGrupo(grupoCausalDaViagem(v.tipo_operacao, v.id)) ?? false;
   const emCurso = viagemEmCurso(v.status);
   const registrandoChegada = chegadasPendentes.has(v.id);
   const aguardaChegada = isSvo && v.status === 'EM_ANDAMENTO';
@@ -51,7 +61,8 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
   // Navegação externa (SCRUM-286): até o destino da viagem ou o local da coleta, antes e durante o trajeto.
   // Na coleta já no local, o próximo destino (entrega) ainda não vem na viagem
   const mapaLigado = isSvo ? recursoAtivo('mapasSvo') : recursoAtivo('mapasInternos');
-  const navegar = mapaLigado && Boolean(v.destino) && (v.status === 'AGENDADA' || v.status === 'EM_ANDAMENTO');
+  const navegar =
+    mapaLigado && Boolean(v.destino) && (v.status === 'AGENDADA' || v.status === 'EM_ANDAMENTO');
 
   // Paradas da viagem administrativa em andamento (SCRUM-286): ficam num cartão próprio, logo abaixo,
   // para não apertar o cartão principal, que tem altura limitada.
@@ -59,120 +70,133 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
 
   return (
     <>
-    <Card
-      className={cn(
-        'overflow-hidden',
-        completo && 'flex flex-1 flex-col',
-        // A coleta SVO não tem origem: menos dados, cartão menor
-        completo && (v.origem ? 'max-h-[600px]' : 'max-h-[440px]'),
-      )}
-    >
-      <button
-        type="button"
+      <Card
         className={cn(
-          'block w-full px-4 pt-3 pb-3 text-left active:bg-surface-hover',
-          completo && 'flex flex-1 flex-col justify-evenly gap-3 [@media(min-height:600px)]:pt-4',
+          'overflow-hidden',
+          completo && 'flex flex-1 flex-col',
+          // A coleta SVO não tem origem: menos dados, cartão menor
+          completo && (v.origem ? 'max-h-[600px]' : 'max-h-[440px]'),
         )}
-        onClick={() => painel.abrirDetalhes(v)}
-        aria-label={`Ver detalhes: ${destino}`}
       >
-        <span className="flex w-full items-center justify-between gap-2">
-          <Badge tone={TOM_STATUS[v.status]}>{rotuloStatusViagem(v)}</Badge>
-          {quando && (
-            <span className="flex items-center gap-1.5 font-sans text-sm font-semibold text-text-strong">
-              <Clock size={15} className="text-neutral" aria-hidden="true" />
-              {quando}
-            </span>
+        <button
+          type="button"
+          className={cn(
+            'block w-full px-4 pt-3 pb-3 text-left active:bg-surface-hover',
+            completo && 'flex flex-1 flex-col justify-evenly gap-3 [@media(min-height:600px)]:pt-4',
           )}
-        </span>
-
-        {completo ? (
-          <Rota origem={v.origem} destino={destino} />
-        ) : (
-          <span className="mt-2.5 flex items-start gap-2">
-            <MapPin size={19} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 text-[1.0625rem] leading-snug font-bold wrap-anywhere text-text">
-                {destino}
+          onClick={() => painel.abrirDetalhes(v)}
+          aria-label={`Ver detalhes: ${destino}`}
+        >
+          <span className="flex w-full items-center justify-between gap-2">
+            <span className="flex flex-wrap items-center gap-1.5">
+              <Badge tone={TOM_STATUS[v.status]}>{rotuloStatusViagem(v)}</Badge>
+              {temPendenciaOffline && <Badge tone="warning">Sincronização pendente</Badge>}
+            </span>
+            {quando && (
+              <span className="flex items-center gap-1.5 font-sans text-sm font-semibold text-text-strong">
+                <Clock size={15} className="text-neutral" aria-hidden="true" />
+                {quando}
               </span>
-              {v.origem && (
-                <span className="mt-0.5 block truncate font-sans text-sm text-neutral">
-                  Saída de {v.origem}
-                </span>
-              )}
-            </span>
-          </span>
-        )}
-
-        {completo && <DadosDaViagem viagem={v} kmDoVeiculo={painel.kmDoVeiculo(v.veiculo_id)} />}
-
-        <span className={cn('flex w-full items-center gap-2.5', !completo && 'mt-2.5')}>
-          <PlacaMercosul placa={v.veiculo_placa} size={completo ? 'md' : 'sm'} />
-          <span
-            className={cn(
-              'min-w-0 flex-1 truncate font-sans font-medium text-text-strong',
-              completo ? 'text-base' : 'text-sm',
             )}
-          >
-            {v.veiculo_modelo}
           </span>
-          {kmRodados !== null && (
-            <span className="font-sans text-sm font-semibold text-success">{kmRodados} km</span>
-          )}
-          <ChevronRight size={20} className="shrink-0 text-text-subtle" aria-hidden="true" />
-        </span>
 
-        {v.tipo_operacao === 'ADMINISTRATIVA' && v.material_sensivel && (
-          <span className={cn('block font-sans text-sm font-semibold text-warning', !completo && 'mt-2')}>
-            Material sensível
+          {completo ? (
+            <Rota origem={v.origem} destino={destino} />
+          ) : (
+            <span className="mt-2.5 flex items-start gap-2">
+              <MapPin size={19} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <span className="line-clamp-2 text-[1.0625rem] leading-snug font-bold wrap-anywhere text-text">
+                  {destino}
+                </span>
+                {v.origem && (
+                  <span className="mt-0.5 block truncate font-sans text-sm text-neutral">
+                    Saída de {v.origem}
+                  </span>
+                )}
+              </span>
+            </span>
+          )}
+
+          {completo && <DadosDaViagem viagem={v} kmDoVeiculo={painel.kmDoVeiculo(v.veiculo_id)} />}
+
+          <span className={cn('flex w-full items-center gap-2.5', !completo && 'mt-2.5')}>
+            <PlacaMercosul placa={v.veiculo_placa} size={completo ? 'md' : 'sm'} />
+            <span
+              className={cn(
+                'min-w-0 flex-1 truncate font-sans font-medium text-text-strong',
+                completo ? 'text-base' : 'text-sm',
+              )}
+            >
+              {v.veiculo_modelo}
+            </span>
+            {kmRodados !== null && (
+              <span className="font-sans text-sm font-semibold text-success">{kmRodados} km</span>
+            )}
+            <ChevronRight size={20} className="shrink-0 text-text-subtle" aria-hidden="true" />
           </span>
-        )}
-      </button>
 
-      {podeExecutar && (v.status === 'AGENDADA' || emCurso) && (
-        <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
-          {navegar && (
-            <NavegacaoExterna destino={{ endereco: v.destino }} rotulo={isSvo ? 'Local da coleta' : 'Destino'} />
+          {v.tipo_operacao === 'ADMINISTRATIVA' && v.material_sensivel && (
+            <span
+              className={cn(
+                'block font-sans text-sm font-semibold text-warning',
+                !completo && 'mt-2',
+              )}
+            >
+              Material sensível
+            </span>
           )}
-          {v.status === 'AGENDADA' && isSvo && v.inicio_previsto && !v.liberada_em && (
-            <p className="m-0 text-center text-sm text-neutral">Aguardando liberação</p>
-          )}
-          {v.status === 'AGENDADA' &&
-            (saidaBloqueada ? (
-              <p className="m-0 text-center text-sm text-neutral">
-                Finalize a viagem atual para iniciar esta.
-              </p>
-            ) : (
-              <Button className={botao} onClick={() => painel.setIniciando(v)}>
-                <Play size={20} aria-hidden="true" /> {isSvo ? 'Iniciar coleta' : 'Iniciar viagem'}
+        </button>
+
+        {podeExecutar && (v.status === 'AGENDADA' || emCurso) && (
+          <div className="flex shrink-0 flex-col gap-2 px-3 pb-3">
+            {navegar && (
+              <NavegacaoExterna
+                destino={{ endereco: v.destino }}
+                rotulo={isSvo ? 'Local da coleta' : 'Destino'}
+              />
+            )}
+            {v.status === 'AGENDADA' && isSvo && v.inicio_previsto && !v.liberada_em && (
+              <p className="m-0 text-center text-sm text-neutral">Aguardando liberação</p>
+            )}
+            {v.status === 'AGENDADA' &&
+              (saidaBloqueada ? (
+                <p className="m-0 text-center text-sm text-neutral">
+                  Finalize a viagem atual para iniciar esta.
+                </p>
+              ) : (
+                <Button className={botao} onClick={() => painel.setIniciando(v)}>
+                  <Play size={20} aria-hidden="true" />{' '}
+                  {isSvo ? 'Iniciar coleta' : 'Iniciar viagem'}
+                </Button>
+              ))}
+            {emCurso && (
+              <Button
+                variant={aguardaChegada ? 'outline' : 'primary'}
+                className={aguardaChegada ? BOTAO_GRANDE : botao}
+                disabled={registrandoChegada}
+                onClick={() => painel.setFinalizando(v)}
+              >
+                <Flag size={20} aria-hidden="true" />{' '}
+                {isSvo ? 'Finalizar coleta' : 'Finalizar viagem'}
               </Button>
-            ))}
-          {emCurso && (
-            <Button
-              variant={aguardaChegada ? 'outline' : 'primary'}
-              className={aguardaChegada ? BOTAO_GRANDE : botao}
-              disabled={registrandoChegada}
-              onClick={() => painel.setFinalizando(v)}
-            >
-              <Flag size={20} aria-hidden="true" /> {isSvo ? 'Finalizar coleta' : 'Finalizar viagem'}
-            </Button>
-          )}
-          {/* A ação esperada fica por último, mais perto do polegar */}
-          {aguardaChegada && (
-            <Button
-              className={botao}
-              disabled={registrandoChegada}
-              aria-busy={registrandoChegada}
-              onClick={() => void painel.registrarChegada(v)}
-            >
-              <MapPin size={20} aria-hidden="true" />
-              {registrandoChegada ? 'Registrando chegada…' : 'Cheguei ao local'}
-            </Button>
-          )}
-        </div>
-      )}
-    </Card>
-    {mostrarParadas && <ParadasDaViagem key={v.id} viagem={v} />}
+            )}
+            {/* A ação esperada fica por último, mais perto do polegar */}
+            {aguardaChegada && (
+              <Button
+                className={botao}
+                disabled={registrandoChegada}
+                aria-busy={registrandoChegada}
+                onClick={() => void painel.registrarChegada(v)}
+              >
+                <MapPin size={20} aria-hidden="true" />
+                {registrandoChegada ? 'Registrando chegada…' : 'Cheguei ao local'}
+              </Button>
+            )}
+          </div>
+        )}
+      </Card>
+      {mostrarParadas && <ParadasDaViagem key={v.id} viagem={v} />}
     </>
   );
 }
@@ -192,14 +216,21 @@ function Rota({ origem, destino }: { origem: string | null; destino: string }) {
               </span>
             </span>
           </span>
-          <span className="my-1 ml-2.5 h-5 w-0.5 rounded-full bg-border-strong [@media(max-height:500px)]:hidden" aria-hidden="true" />
+          <span
+            className="my-1 ml-2.5 h-5 w-0.5 rounded-full bg-border-strong [@media(max-height:500px)]:hidden"
+            aria-hidden="true"
+          />
         </>
       )}
       <span className="flex items-center gap-3">
         <MapPin size={22} className="shrink-0 text-primary" aria-hidden="true" />
         <span className="min-w-0">
-          <span className="block font-sans text-sm text-neutral">{origem ? 'Destino' : 'Local'}</span>
-          <span className="line-clamp-2 text-xl leading-tight font-bold wrap-anywhere text-text">{destino}</span>
+          <span className="block font-sans text-sm text-neutral">
+            {origem ? 'Destino' : 'Local'}
+          </span>
+          <span className="line-clamp-2 text-xl leading-tight font-bold wrap-anywhere text-text">
+            {destino}
+          </span>
         </span>
       </span>
     </span>
@@ -246,7 +277,9 @@ function Dado({ rotulo, children }: { rotulo: string; children: ReactNode }) {
   return (
     <span className="min-w-0 rounded-md bg-surface-alt px-3 py-2.5">
       <span className="block font-sans text-sm text-neutral">{rotulo}</span>
-      <span className="line-clamp-2 text-base leading-snug font-bold wrap-anywhere text-text">{children}</span>
+      <span className="line-clamp-2 text-base leading-snug font-bold wrap-anywhere text-text">
+        {children}
+      </span>
     </span>
   );
 }
