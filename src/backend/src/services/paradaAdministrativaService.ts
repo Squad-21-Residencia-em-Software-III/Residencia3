@@ -20,9 +20,11 @@ import {
 } from './marcoGpsOperacional';
 import {
   avaliarPermanenciaParada,
+  distanciaMetros,
   type AmostraPermanencia,
 } from './permanenciaParada';
 import { registrarCheckpointParadaAdministrativa } from './viagemService';
+import { coordenadasSchema } from '../validators/mapasSchemas';
 
 const PEDIDOS = 'pedidos_confirmacao_parada_adm';
 const LIMITE_AMOSTRAS_PERMANENCIA = 1_000;
@@ -63,6 +65,7 @@ interface PedidoConfirmacaoRow {
  * Todos os parâmetros vêm exclusivamente da configuração validada no servidor.
  */
 export const avaliarPermanenciaParadaBodySchema = z.strictObject({});
+export const solicitarConfirmacaoParadaBodySchema = z.strictObject({ versaoRoteiro: z.number().int().positive().max(2_147_483_647).optional() });
 
 function normalizarEvidenciaParaHash(evidencia: Extract<DecisaoManualParadaInput, { decisao: 'REALIZADA' }>['evidencia']) {
   if (evidencia.origem === 'GPS') {
@@ -249,8 +252,61 @@ async function validarSessaoApresentacaoSobLock(
   };
 }
 
+async function proximidadeComprovada(trx: Knex.Transaction, ctx: Awaited<ReturnType<typeof carregarContextoParada>>, agoraMs: number) {
+  const parametros = env.confirmacaoAutomaticaParadas;
+  if (!env.recursosOperacionais.flags.confirmacaoAutomatica || !parametros ||
+      ctx.viagem.status !== 'EM_ANDAMENTO' || !ctx.solicitacao.versao_roteiro ||
+      ctx.parada.estado !== 'PENDENTE' || ctx.proximaPendente?.id !== ctx.parada.id || !ctx.motoristaUsuarioId ||
+      ctx.parada.latitude === null || ctx.parada.longitude === null) return false;
+  const destino = { latitude: ctx.parada.latitude, longitude: ctx.parada.longitude };
+  if (!coordenadasSchema.safeParse(destino).success) return false;
+  const versao = await trx('solicitacoes_viagem_roteiro_versoes')
+    .where({ solicitacao_id: ctx.solicitacao.id, versao: ctx.solicitacao.versao_roteiro }).first('criado_em');
+  if (!versao?.criado_em) return false;
+  // A última amostra, inclusive uma lacuna ou amostra de outro autor, invalida uma aproximação anterior.
+  const ponto = await trx('pontos_percurso_gps as p')
+    .leftJoin('lotes_percurso_gps as l', function () { this.on('l.id', '=', 'p.lote_id').andOn('l.viagem_frota_id', '=', 'p.viagem_frota_id'); })
+    .where({ 'p.operacao': 'ADMINISTRATIVA', 'p.viagem_frota_id': ctx.viagem.id })
+    .orderBy('p.capturado_em', 'desc').orderBy('p.id', 'desc')
+    .first('p.tipo', 'p.latitude', 'p.longitude', 'p.precisao_metros', 'p.capturado_em', 'p.recebido_em', 'p.geracao', 'p.sequencia', 'l.motorista_id');
+  if (!ponto || ponto.tipo !== 'PONTO' || Number(ponto.motorista_id) !== ctx.motoristaUsuarioId ||
+      !ponto.geracao || !Number.isSafeInteger(Number(ponto.sequencia)) || Number(ponto.sequencia) <= 0 ||
+      ponto.latitude === null || ponto.longitude === null || ponto.precisao_metros === null) return false;
+  const coordenadas = { latitude: Number(ponto.latitude), longitude: Number(ponto.longitude) };
+  const precisao = Number(ponto.precisao_metros);
+  const capturado = new Date(ponto.capturado_em).getTime();
+  const recebido = new Date(ponto.recebido_em).getTime();
+  return coordenadasSchema.safeParse(coordenadas).success && Number.isFinite(precisao) && precisao >= 0 &&
+    precisao <= parametros.precisaoMaximaMetros && Number.isFinite(capturado) && Number.isFinite(recebido) &&
+    capturado >= new Date(versao.criado_em).getTime() - parametros.toleranciaRelogioMs &&
+    capturado <= recebido + parametros.toleranciaRelogioMs && recebido <= agoraMs &&
+    capturado <= agoraMs + parametros.toleranciaRelogioMs && agoraMs - capturado <= parametros.frescorMaximoMs &&
+    distanciaMetros(coordenadas, destino) + precisao <= 100;
+}
+
 export const paradaAdministrativaService = {
-  async solicitarConfirmacao(viagemId: number, paradaId: number, autor: AutorMarcoGps) {
+  async consultarProximidade(viagemId: number, paradaId: number, autor: AutorMarcoGps) {
+    if (!env.recursosOperacionais.flags.confirmacaoAutomatica || !env.confirmacaoAutomaticaParadas) {
+      throw new AppError('Confirmação automática indisponível.', 404, 'RECURSO_DESATIVADO');
+    }
+    return db.transaction(async (trx) => {
+      const ctx = await carregarContextoParada(trx, viagemId, paradaId);
+      const sessao = await revalidarSessaoOperacionalGps(trx, autor);
+      if (autor.perfil !== PERFIS.MOTORISTA_FROTA || ctx.motoristaUsuarioId !== autor.id) throw new AppError('Motorista sem vínculo com a viagem.', 403);
+      if (!sessao) throw new AppError('Sessão operacional necessária.', 401);
+      const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
+      const agoraMs = new Date(agora).getTime();
+      if (sessao.expiraEm <= agoraMs) throw new AppError('Sessão operacional expirada.', 401);
+      const aberto = await trx<PedidoConfirmacaoRow>(PEDIDOS).where({ viagem_frota_id: viagemId, parada_id: paradaId })
+        .whereNull('respondido_em').whereNull('invalidado_em').forUpdate().first();
+      const apresentado = Boolean(aberto && aberto.apresentado_em && (await validarSessaoApresentacaoSobLock(trx, aberto, ctx, agoraMs, sessao)).valida);
+      const vigente = ctx.viagem.status === 'EM_ANDAMENTO' && ctx.parada.estado === 'PENDENTE' && ctx.proximaPendente?.id === paradaId;
+      return { paradaId, versaoRoteiro: ctx.solicitacao.versao_roteiro, vigente, apresentado: vigente && apresentado,
+        proximidade: vigente && await proximidadeComprovada(trx, ctx, agoraMs) };
+    });
+  },
+
+  async solicitarConfirmacao(viagemId: number, paradaId: number, autor: AutorMarcoGps, versaoRoteiro?: number) {
     if (!env.recursosOperacionais.flags.multiplasParadas) {
       throw new AppError('O controle de paradas está desativado neste ambiente.', 404, 'RECURSO_DESATIVADO');
     }
@@ -279,6 +335,9 @@ export const paradaAdministrativaService = {
       if (ctx.parada.estado !== 'PENDENTE' || ctx.proximaPendente?.id !== paradaId) {
         throw new AppError('Apenas a próxima parada pendente pode receber pedido de confirmação.', 409, 'PARADA_ESTADO_DESATUALIZADO');
       }
+      if (ehMotorista && versaoRoteiro !== ctx.solicitacao.versao_roteiro) {
+        throw new AppError('A versão do roteiro mudou. Consulte novamente.', 409, 'PARADA_ESTADO_DESATUALIZADO');
+      }
 
       const dadosApresentacaoMotorista = {
         apresentado_em: trx.raw('clock_timestamp()'),
@@ -295,6 +354,12 @@ export const paradaAdministrativaService = {
         .whereNull('invalidado_em')
         .forUpdate()
         .first();
+
+      const apresentacaoAtualValida = Boolean(aberto && aberto.apresentado_em &&
+        (await validarSessaoApresentacaoSobLock(trx, aberto, ctx, agoraMs, sessao)).valida);
+      if (ehMotorista && !apresentacaoAtualValida && !(await proximidadeComprovada(trx, ctx, agoraMs))) {
+        throw new AppError('Aproximação ainda não comprovada por GPS válido.', 409, 'PARADA_PROXIMIDADE_NAO_COMPROVADA');
+      }
 
       if (aberto) {
         if (aberto.versao_roteiro === versaoAtual && aberto.motorista_id === ctx.viagem.motorista_id) {

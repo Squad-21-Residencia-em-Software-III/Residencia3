@@ -34,6 +34,9 @@ describe('permanência automática para parada administrativa (SCRUM-285 / C03)'
     expect(avaliarPermanenciaParada(contexto)).toMatchObject({ capturadoEm: 300_000 });
     // Menos de 5 min sem resposta -> nulo.
     expect(avaliarPermanenciaParada({ ...contexto, agora: 299_999 })).toBeNull();
+    // O dispositivo suspendeu antes do prazo e a lacuna ainda não chegou, embora o ponto pareça fresco.
+    const antesDaSuspensao = segmentoFinal.map(p => ({ ...p, capturadoEm: p.capturadoEm - 1000 }));
+    expect(avaliarPermanenciaParada({ ...contexto, amostras: antesDaSuspensao })).toBeNull();
     // 30 s é insuficiente (exige >= 1 min).
     expect(avaliarPermanenciaParada({ ...contexto, amostras: segmentoFinal.slice(2) })).toBeNull();
     // Passagem rápida / intervalo acima do máximo -> nulo.

@@ -70,6 +70,7 @@ export function criarControladorCapturaPeriodicaPwa(deps: {
   let lacuna: { inicio: number; motivo: MotivoLacunaPwa } | null = null;
   let ultimoPonto: PontoPwa | null = null;
   let ultimoInstante = 0;
+  let contextoRevalidado = false;
 
   const visivel = () => documento.visibilityState === 'visible';
   const podeCapturar = () => ativo && visivel() && deps.sessaoValida() && contexto !== null &&
@@ -146,6 +147,7 @@ export function criarControladorCapturaPeriodicaPwa(deps: {
     ultimoPonto = null;
     ultimoInstante = 0;
     lacuna = null;
+    contextoRevalidado = false;
   }
 
   async function revalidar() {
@@ -175,6 +177,7 @@ export function criarControladorCapturaPeriodicaPwa(deps: {
         fecharLacuna(agora());
         suspensoEm = null;
       }
+      contextoRevalidado = true;
       iniciarWatcher();
     } catch (erro) {
       if (!consulta.signal.aborted && online() && !deps.ehFalhaDeConexao?.(erro)) limparAlvo();
@@ -184,6 +187,7 @@ export function criarControladorCapturaPeriodicaPwa(deps: {
   }
 
   function suspender() {
+    contextoRevalidado = false;
     revalidacao?.abort();
     pararWatcher();
     if (contexto && suspensoEm === null) {
@@ -194,6 +198,7 @@ export function criarControladorCapturaPeriodicaPwa(deps: {
   const aoMudarVisibilidade = () => visivel() ? void revalidar() : suspender();
   const aoConectar = () => { void revalidar(); };
   const aoOcultarPagina = () => suspender();
+  const aoDesconectar = () => { contextoRevalidado = false; };
 
   return {
     iniciar() {
@@ -201,12 +206,18 @@ export function criarControladorCapturaPeriodicaPwa(deps: {
       ativo = true;
       documento.addEventListener('visibilitychange', aoMudarVisibilidade);
       janela.addEventListener('online', aoConectar);
+      janela.addEventListener('offline', aoDesconectar);
       janela.addEventListener('pageshow', aoConectar);
       janela.addEventListener('pagehide', aoOcultarPagina);
       void revalidar();
     },
     revalidar,
     suspender,
+    confirmouPonto(alvo: AlvoCapturaPwa, geracaoRecebida: string, amostra: AmostraPwa | undefined) {
+      return contextoRevalidado && podeCapturar() && online() && !lacuna && suspensoEm === null &&
+        mesmoAlvo(contexto, alvo) && geracao === geracaoRecebida && amostra?.tipo === 'PONTO' &&
+        ultimoPonto?.sequencia === amostra.sequencia;
+    },
     parar() {
       if (!ativo) return;
       ativo = false;
@@ -214,6 +225,7 @@ export function criarControladorCapturaPeriodicaPwa(deps: {
       limparAlvo();
       documento.removeEventListener('visibilitychange', aoMudarVisibilidade);
       janela.removeEventListener('online', aoConectar);
+      janela.removeEventListener('offline', aoDesconectar);
       janela.removeEventListener('pageshow', aoConectar);
       janela.removeEventListener('pagehide', aoOcultarPagina);
     },

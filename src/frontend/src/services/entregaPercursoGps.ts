@@ -44,6 +44,7 @@ export function criarEntregaPercursoGps(deps: {
   aoFalhar: (mensagem: string) => void;
   aoPerderAcesso: () => void;
   persistencia?: PersistenciaLotesPercurso;
+  aoReceber?: (lote: LotePercursoGps, filaVazia: () => boolean) => void;
 }) {
   const fila: Pendente[] = [];
   const envio = new AbortController();
@@ -147,20 +148,30 @@ export function criarEntregaPercursoGps(deps: {
         const inicio = inicioDoLoteMs(item.lote);
         if (Date.now() - inicio > JANELA_OFFLINE_MS) {
           fila.shift();
-          await removerLotePersistido(item.lote.chaveLote);
+          if (deps.persistencia) {
+            await removerLotePersistido(item.lote.chaveLote);
+          }
           deps.aoFalhar('Um lote de percurso excedeu a janela de sincronização.');
           continue;
         }
         item.selado = true;
-        await persistirLote(item);
+        if (deps.persistencia) {
+          await persistirLote(item);
+        }
         try {
           const recebido = await percursoGpsApi.enviarLote(item.lote, envio.signal);
+          if (envio.signal.aborted || !deps.sessaoValida()) return;
           if (recebido.chaveLote !== item.lote.chaveLote) {
             throw new Error('Confirmação de lote incompatível.');
           }
           fila.shift();
-          await removerLotePersistido(item.lote.chaveLote);
+          if (deps.persistencia) {
+            await removerLotePersistido(item.lote.chaveLote);
+          }
           limiteInformado = false;
+          if (fila.length === 0 && podeEnviar()) {
+            deps.aoReceber?.(item.lote, () => fila.length === 0 && podeEnviar());
+          }
         } catch (erro) {
           if (envio.signal.aborted || !deps.sessaoValida()) return;
           if (
