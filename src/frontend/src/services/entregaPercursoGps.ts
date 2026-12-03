@@ -51,6 +51,7 @@ export function criarEntregaPercursoGps(deps: {
         item.selado = true;
         try {
           const recebido = await percursoGpsApi.enviarLote(item.lote, envio.signal);
+          if (envio.signal.aborted || !deps.sessaoValida()) return;
           if (recebido.chaveLote !== item.lote.chaveLote) throw new Error('Confirmação de lote incompatível.');
           fila.shift();
           limiteInformado = false;
