@@ -9,14 +9,24 @@ import { criarEntregaPercursoGps } from '../services/entregaPercursoGps';
 export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void) {
   const { usuario, versaoSessao } = useAuth();
   const captura = useRef<ReturnType<typeof criarControladorCapturaPeriodicaPwa> | null>(null);
-  const motoristaId = usuario && ['MOTORISTA_FROTA', 'MOTORISTA_SVO'].includes(usuario.perfil) ? usuario.id : null;
+  const motoristaId =
+    usuario && ['MOTORISTA_FROTA', 'MOTORISTA_SVO'].includes(usuario.perfil) ? usuario.id : null;
+  const perfilMotorista = motoristaId ? usuario!.perfil : null;
 
   useEffect(() => {
-    if (!motoristaId || !recursoAtivo('capturaPeriodica')) return;
+    if (!motoristaId || !perfilMotorista || !recursoAtivo('capturaPeriodica')) return;
     const revisao = tokenStorage.revisao();
     const sessaoValida = () => tokenStorage.revisao() === revisao && tokenStorage.get() !== null;
     const entrega = criarEntregaPercursoGps({
-      sessaoValida, aoFalhar, aoPerderAcesso: () => { void captura.current?.revalidar(); },
+      sessaoValida,
+      aoFalhar,
+      aoPerderAcesso: () => {
+        void captura.current?.revalidar();
+      },
+      persistencia: {
+        contaId: motoristaId,
+        perfil: perfilMotorista,
+      },
     });
     const controlador = criarControladorCapturaPeriodicaPwa({
       obterContexto: percursoGpsApi.consultarCaptura,
@@ -25,13 +35,17 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
       sessaoValida,
     });
     captura.current = controlador;
-    const sincronizar = () => { void entrega.sincronizar(); };
+    const sincronizar = () => {
+      void entrega.sincronizar();
+    };
     const encerrar = () => {
       controlador.parar();
       entrega.encerrar();
     };
     const pararAoMudarSessao = tokenStorage.aoMudar(encerrar);
-    const revalidarAcesso = setInterval(() => { void controlador.revalidar(); }, 60_000);
+    const revalidarAcesso = setInterval(() => {
+      void controlador.revalidar();
+    }, 60_000);
     window.addEventListener('online', sincronizar);
     document.addEventListener('visibilitychange', sincronizar);
     controlador.iniciar();
@@ -43,7 +57,7 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
       document.removeEventListener('visibilitychange', sincronizar);
       captura.current = null;
     };
-  }, [motoristaId, versaoSessao, aoFalhar]);
+  }, [motoristaId, perfilMotorista, versaoSessao, aoFalhar]);
 
   return captura;
 }

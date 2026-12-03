@@ -3,7 +3,9 @@ import { CheckCircle2, MapPin, XCircle } from 'lucide-react';
 import { Alert, Badge, Button, Card, Textarea, type BadgeTone } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { useAuth } from '../../contexts/AuthContext';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import { ApiError, CODIGO_CANCELADO, mensagemDeErro } from '../../services/api/http';
+import { grupoCausalDaViagem } from '../../services/offline/filaOfflineTipos';
 import {
   MENSAGENS_DECISAO_PARADA,
   capturarPosicaoAtual,
@@ -41,7 +43,11 @@ const ESTADO: Record<EstadoParadaAdm, { texto: string; tom: BadgeTone }> = {
 };
 
 export function paradasNoCartao(viagem: Pick<Viagem, 'tipo_operacao' | 'status'>): boolean {
-  return viagem.tipo_operacao === 'ADMINISTRATIVA' && viagem.status === 'EM_ANDAMENTO' && recursoAtivo('multiplasParadas');
+  return (
+    viagem.tipo_operacao === 'ADMINISTRATIVA' &&
+    viagem.status === 'EM_ANDAMENTO' &&
+    recursoAtivo('multiplasParadas')
+  );
 }
 
 type Tentativa = {
@@ -61,7 +67,16 @@ const resultadoIncerto = (erro: unknown) =>
 
 export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
   const { usuario, versaoSessao } = useAuth();
-  const contexto = JSON.stringify([usuario?.id ?? null, usuario?.perfil ?? null, versaoSessao, viagem.tipo_operacao, viagem.id, viagem.solicitacao_id]);
+  const filaOffline = useFilaOfflineOpcional();
+  const grupoViagem = grupoCausalDaViagem('ADMINISTRATIVA', viagem.id);
+  const contexto = JSON.stringify([
+    usuario?.id ?? null,
+    usuario?.perfil ?? null,
+    versaoSessao,
+    viagem.tipo_operacao,
+    viagem.id,
+    viagem.solicitacao_id,
+  ]);
   const idTitulo = useId();
   const idMotivo = useId();
   const [contextoRenderizado, setContextoRenderizado] = useState(contexto);
@@ -115,8 +130,16 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     const minha = geracao.current;
     setCarregando(true);
     try {
-      const atual = await roteiroAdministrativoApi.consultar(viagem.solicitacao_id, controle.signal);
-      if (controle.signal.aborted || minha !== geracao.current || contexto !== contextoAtual.current) return false;
+      const atual = await roteiroAdministrativoApi.consultar(
+        viagem.solicitacao_id,
+        controle.signal,
+      );
+      if (
+        controle.signal.aborted ||
+        minha !== geracao.current ||
+        contexto !== contextoAtual.current
+      )
+        return false;
       if (atual.viagemId !== viagem.id) {
         setConfirmado(false);
         setErroCarga('o roteiro devolvido não é desta viagem.');
@@ -127,10 +150,17 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
       setErroCarga(null);
       return true;
     } catch (erro) {
-      if (controle.signal.aborted || minha !== geracao.current || contexto !== contextoAtual.current || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)) return false;
+      if (
+        controle.signal.aborted ||
+        minha !== geracao.current ||
+        contexto !== contextoAtual.current ||
+        (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
+      )
+        return false;
       if (perderAcesso(erro)) return false;
       setConfirmado(false);
-      if (erro instanceof ApiError && erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') setDesligado(true);
+      if (erro instanceof ApiError && erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO')
+        setDesligado(true);
       else setErroCarga(mensagemDeErro(erro));
       return false;
     } finally {
@@ -172,12 +202,24 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     };
   }, [carregar]);
 
+  useEffect(() => {
+    if (!filaOffline) return;
+    return filaOffline.aoSincronizarItem((evento) => {
+      if (evento.tipo === 'DECIDIR_PARADA_ADM' && evento.grupoCausal === grupoViagem) {
+        void carregar();
+      }
+    });
+  }, [carregar, filaOffline, grupoViagem]);
+
   if (contexto !== contextoRenderizado) return null;
   if (desligado || (roteiro && confirmado && roteiro.paradas.length === 0)) return null;
 
   const paradas = roteiro?.paradas ?? [];
   const indiceProxima = paradas.findIndex((p) => p.estado === 'PENDENTE');
   const proxima: ParadaRoteiroAdm | undefined = paradas[indiceProxima];
+  const pendenciaOfflineProxima = proxima
+    ? filaOffline?.obterPendenciaPorChave(`PARADA:${viagem.id}:${proxima.id}`)
+    : undefined;
   const decididas = paradas.filter((p) => p.estado !== 'PENDENTE').length;
   const ocupado = fase !== 'ocioso' || carregando;
   const podeAgir = Boolean(roteiro && confirmado && proxima && !pendente && !carregando);
@@ -189,7 +231,8 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     const minha = geracao.current;
     const controle = new AbortController();
     operacao.current = controle;
-    const vale = () => minha === geracao.current && contexto === contextoAtual.current && !controle.signal.aborted;
+    const vale = () =>
+      minha === geracao.current && contexto === contextoAtual.current && !controle.signal.aborted;
     try {
       await acao(vale);
     } finally {
@@ -206,19 +249,72 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     if (!vale()) return;
     if (tentativa.viagemId !== viagem.id || tentativa.contexto !== contextoAtual.current) {
       setPendente(null);
-      setAviso({ tom: 'warning', texto: 'A decisão pendente era de outra viagem ou conta e foi descartada.' });
+      setAviso({
+        tom: 'warning',
+        texto: 'A decisão pendente era de outra viagem ou conta e foi descartada.',
+      });
       return;
     }
     setFase('enviando');
     setAviso(null);
-    try {
-      const recibo = await paradasAdministrativasApi.decidir(viagem.id, tentativa.paradaId, {
-        versaoRoteiro: tentativa.versaoRoteiro,
-        chaveIdempotencia: tentativa.chave,
-        ...(tentativa.decisao === 'REALIZADA'
+    const enfileirarParadaOffline = async () => {
+      if (!filaOffline) return false;
+      const chaveDedup = `PARADA:${viagem.id}:${tentativa.paradaId}`;
+      const decisaoPayload: DecisaoParada =
+        tentativa.decisao === 'REALIZADA'
           ? { decisao: 'REALIZADA', evidencia: tentativa.evidencia }
-          : { decisao: 'NAO_REALIZADA', motivo: tentativa.motivo }),
-      }, operacao.current?.signal);
+          : { decisao: 'NAO_REALIZADA', motivo: tentativa.motivo };
+      await filaOffline.enfileirar({
+        id: tentativa.chave,
+        grupoCausal: grupoViagem,
+        chaveDeduplicacao: chaveDedup,
+        resumo: `Parada #${tentativa.numero} — Viagem #${viagem.id} (${tentativa.decisao === 'REALIZADA' ? 'Realizada' : 'Não realizada'})`,
+        ocorridoEm:
+          tentativa.decisao === 'REALIZADA' && tentativa.evidencia.origem === 'GPS'
+            ? tentativa.evidencia.gps.capturadoEm
+            : new Date().toISOString(),
+        payload: {
+          tipo: 'DECIDIR_PARADA_ADM',
+          dados: {
+            viagemId: viagem.id,
+            solicitacaoId: viagem.solicitacao_id,
+            paradaId: tentativa.paradaId,
+            numeroParada: tentativa.numero,
+            versaoRoteiro: tentativa.versaoRoteiro,
+            chaveIdempotencia: tentativa.chave,
+            decisao: decisaoPayload,
+          },
+        },
+      });
+      setPendente(null);
+      setPedindoMotivo(false);
+      setMotivo('');
+      setSemGps(null);
+      setDispensas(null);
+      setAviso({
+        tom: 'warning',
+        texto: `Parada ${tentativa.numero} salva na fila offline (ainda não confirmada pelo servidor). Ela será enviada automaticamente ao reconectar.`,
+      });
+      return true;
+    };
+
+    try {
+      if (filaOffline && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enfileirarParadaOffline();
+        return;
+      }
+      const recibo = await paradasAdministrativasApi.decidir(
+        viagem.id,
+        tentativa.paradaId,
+        {
+          versaoRoteiro: tentativa.versaoRoteiro,
+          chaveIdempotencia: tentativa.chave,
+          ...(tentativa.decisao === 'REALIZADA'
+            ? { decisao: 'REALIZADA', evidencia: tentativa.evidencia }
+            : { decisao: 'NAO_REALIZADA', motivo: tentativa.motivo }),
+        },
+        operacao.current?.signal,
+      );
       if (!vale()) return;
       setPendente(null);
       setPedindoMotivo(false);
@@ -226,20 +322,44 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
       setSemGps(null);
       setDispensas(null);
       const origem = recibo.origemDecisao === 'AUTOMATICA' ? ' (confirmação automática)' : '';
-      const base = tentativa.decisao === 'REALIZADA'
-        ? `Parada ${tentativa.numero} registrada como realizada${origem}.`
-        : `Parada ${tentativa.numero} registrada como não realizada${origem}.`;
+      const base =
+        tentativa.decisao === 'REALIZADA'
+          ? `Parada ${tentativa.numero} registrada como realizada${origem}.`
+          : `Parada ${tentativa.numero} registrada como não realizada${origem}.`;
       setAviso({ tom: 'success', texto: base });
       const atualizada = await carregar();
       if (vale() && !atualizada) {
-        setAviso({ tom: 'warning', texto: `${base} Não foi possível atualizar a lista: as próximas ações ficam bloqueadas até recarregar.` });
+        setAviso({
+          tom: 'warning',
+          texto: `${base} Não foi possível atualizar a lista: as próximas ações ficam bloqueadas até recarregar.`,
+        });
       }
     } catch (erro) {
       if (!vale()) return;
       if (perderAcesso(erro)) return;
+      if (filaOffline && erro instanceof ApiError && erro.status === 0) {
+        try {
+          await enfileirarParadaOffline();
+          return;
+        } catch (erroFila) {
+          setPendente(tentativa);
+          setAviso({
+            tom: 'warning',
+            texto:
+              erroFila instanceof Error
+                ? erroFila.message
+                : 'Sem confirmação do servidor: não foi possível salvar na fila offline.',
+          });
+          return;
+        }
+      }
       if (resultadoIncerto(erro)) {
         setPendente(tentativa);
-        setAviso({ tom: 'warning', texto: 'Sem confirmação do servidor: a decisão ainda não aparece como registrada. Envie de novo quando houver conexão; o envio repete a mesma decisão.' });
+        setAviso({
+          tom: 'warning',
+          texto:
+            'Sem confirmação do servidor: a decisão ainda não aparece como registrada. Envie de novo quando houver conexão; o envio repete a mesma decisão.',
+        });
         void carregar();
         return;
       }
@@ -251,7 +371,9 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
         if (!vale()) return;
         setAviso({
           tom: 'danger',
-          texto: atualizada ? `${explicacao} A lista foi atualizada.` : `${explicacao} Não foi possível atualizar a lista: recarregue antes de continuar.`,
+          texto: atualizada
+            ? `${explicacao} A lista foi atualizada.`
+            : `${explicacao} Não foi possível atualizar a lista: recarregue antes de continuar.`,
         });
       } else {
         setAviso({ tom: 'danger', texto: explicacao });
@@ -259,100 +381,163 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     }
   }
 
-  const novaTentativa = (parada: ParadaRoteiroAdm, numero: number, versao: number, decisao: DecisaoParada): Tentativa => ({
-    viagemId: viagem.id, contexto, paradaId: parada.id, numero, versaoRoteiro: versao,
-    chave: crypto.randomUUID(), ...decisao,
+  const novaTentativa = (
+    parada: ParadaRoteiroAdm,
+    numero: number,
+    versao: number,
+    decisao: DecisaoParada,
+  ): Tentativa => ({
+    viagemId: viagem.id,
+    contexto,
+    paradaId: parada.id,
+    numero,
+    versaoRoteiro: versao,
+    chave: crypto.randomUUID(),
+    ...decisao,
   });
 
-  const cheguei = () => comTrava(async (vale) => {
-    if (!roteiro || !proxima || !confirmado || pendente) return;
-    const contextoCapturado = contexto;
-    const alvo = { parada: proxima, numero: indiceProxima + 1, versao: roteiro.versaoRoteiro };
-    setFase('gps');
-    setAviso({ tom: 'info', texto: 'Obtendo a localização do aparelho…' });
-    let gps;
-    try {
-      gps = await capturarPosicaoAtual();
-    } catch (erro) {
-      if (!vale()) return;
-      setSemGps({ paradaId: alvo.parada.id, versao: alvo.versao });
-      setDispensas(null);
-      setAviso({
-        tom: 'danger',
-        texto: `${erro instanceof Error ? erro.message : 'Não foi possível obter a localização.'} Sem a localização, a chegada só é registrada com uma dispensa aprovada pelo gestor.`,
-      });
-      return;
-    }
-    if (!vale() || contextoCapturado !== contextoAtual.current) return;
-    await enviar(novaTentativa(alvo.parada, alvo.numero, alvo.versao, { decisao: 'REALIZADA', evidencia: { origem: 'GPS', gps } }), vale);
-  });
+  const cheguei = () =>
+    comTrava(async (vale) => {
+      if (!roteiro || !proxima || !confirmado || pendente) return;
+      const contextoCapturado = contexto;
+      const alvo = { parada: proxima, numero: indiceProxima + 1, versao: roteiro.versaoRoteiro };
+      setFase('gps');
+      setAviso({ tom: 'info', texto: 'Obtendo a localização do aparelho…' });
+      let gps;
+      try {
+        gps = await capturarPosicaoAtual();
+      } catch (erro) {
+        if (!vale()) return;
+        setSemGps({ paradaId: alvo.parada.id, versao: alvo.versao });
+        setDispensas(null);
+        setAviso({
+          tom: 'danger',
+          texto: `${erro instanceof Error ? erro.message : 'Não foi possível obter a localização.'} Sem a localização, a chegada só é registrada com uma dispensa aprovada pelo gestor.`,
+        });
+        return;
+      }
+      if (!vale() || contextoCapturado !== contextoAtual.current) return;
+      await enviar(
+        novaTentativa(alvo.parada, alvo.numero, alvo.versao, {
+          decisao: 'REALIZADA',
+          evidencia: { origem: 'GPS', gps },
+        }),
+        vale,
+      );
+    });
 
-  const naoPassei = () => comTrava(async (vale) => {
-    if (!roteiro || !proxima || !confirmado || pendente) return;
-    const texto = motivo.trim();
-    if (!texto) {
-      setAviso({ tom: 'danger', texto: 'Explique por que a parada não foi feita.' });
-      document.getElementById(idMotivo)?.focus();
-      return;
-    }
-    await enviar(novaTentativa(proxima, indiceProxima + 1, roteiro.versaoRoteiro, { decisao: 'NAO_REALIZADA', motivo: texto }), vale);
-  });
+  const naoPassei = () =>
+    comTrava(async (vale) => {
+      if (!roteiro || !proxima || !confirmado || pendente) return;
+      const texto = motivo.trim();
+      if (!texto) {
+        setAviso({ tom: 'danger', texto: 'Explique por que a parada não foi feita.' });
+        document.getElementById(idMotivo)?.focus();
+        return;
+      }
+      await enviar(
+        novaTentativa(proxima, indiceProxima + 1, roteiro.versaoRoteiro, {
+          decisao: 'NAO_REALIZADA',
+          motivo: texto,
+        }),
+        vale,
+      );
+    });
 
-  const reenviar = () => comTrava(async (vale) => {
-    if (pendente && confirmado && !carregando) await enviar(pendente, vale);
-  });
+  const reenviar = () =>
+    comTrava(async (vale) => {
+      if (pendente && confirmado && !carregando) await enviar(pendente, vale);
+    });
 
-  const verificarDispensa = () => comTrava(async (vale) => {
-    if (!semGps) return;
-    setFase('dispensa');
-    try {
-      const lista = await paradasAdministrativasApi.consultarDispensas(viagem.id, semGps.paradaId, semGps.versao, operacao.current?.signal);
-      if (!vale()) return;
-      setDispensas(lista);
-      if (!dispensaValida(lista)) {
+  const verificarDispensa = () =>
+    comTrava(async (vale) => {
+      if (!semGps) return;
+      setFase('dispensa');
+      try {
+        const lista = await paradasAdministrativasApi.consultarDispensas(
+          viagem.id,
+          semGps.paradaId,
+          semGps.versao,
+          operacao.current?.signal,
+        );
+        if (!vale()) return;
+        setDispensas(lista);
+        if (!dispensaValida(lista)) {
+          setAviso({
+            tom: 'info',
+            texto: lista.some((p) => p.status === 'PENDENTE')
+              ? 'O pedido de dispensa ainda aguarda o gestor.'
+              : 'Não há dispensa aprovada para esta parada.',
+          });
+        }
+      } catch (erro) {
+        if (vale() && !perderAcesso(erro))
+          setAviso({
+            tom: 'danger',
+            texto: `Não foi possível consultar a dispensa: ${mensagemDeErro(erro)}`,
+          });
+      }
+    });
+
+  const pedirDispensa = () =>
+    comTrava(async (vale) => {
+      if (!semGps) return;
+      const texto = motivoDispensa.trim();
+      if (!texto) {
+        setAviso({
+          tom: 'danger',
+          texto: 'Explique ao gestor por que a localização não funciona.',
+        });
+        return;
+      }
+      setFase('dispensa');
+      try {
+        await paradasAdministrativasApi.pedirDispensa(
+          viagem.id,
+          semGps.paradaId,
+          semGps.versao,
+          texto,
+          operacao.current?.signal,
+        );
+        if (!vale()) return;
+        setMotivoDispensa('');
         setAviso({
           tom: 'info',
-          texto: lista.some((p) => p.status === 'PENDENTE') ? 'O pedido de dispensa ainda aguarda o gestor.' : 'Não há dispensa aprovada para esta parada.',
+          texto:
+            'Pedido de dispensa enviado ao gestor. Depois da aprovação, toque em "Verificar dispensa".',
         });
+      } catch (erro) {
+        if (vale() && !perderAcesso(erro))
+          setAviso({
+            tom: 'danger',
+            texto: `Não foi possível pedir a dispensa: ${mensagemDeErro(erro)}`,
+          });
       }
-    } catch (erro) {
-      if (vale() && !perderAcesso(erro)) setAviso({ tom: 'danger', texto: `Não foi possível consultar a dispensa: ${mensagemDeErro(erro)}` });
-    }
-  });
+    });
 
-  const pedirDispensa = () => comTrava(async (vale) => {
-    if (!semGps) return;
-    const texto = motivoDispensa.trim();
-    if (!texto) {
-      setAviso({ tom: 'danger', texto: 'Explique ao gestor por que a localização não funciona.' });
-      return;
-    }
-    setFase('dispensa');
-    try {
-      await paradasAdministrativasApi.pedirDispensa(viagem.id, semGps.paradaId, semGps.versao, texto, operacao.current?.signal);
-      if (!vale()) return;
-      setMotivoDispensa('');
-      setAviso({ tom: 'info', texto: 'Pedido de dispensa enviado ao gestor. Depois da aprovação, toque em "Verificar dispensa".' });
-    } catch (erro) {
-      if (vale() && !perderAcesso(erro)) setAviso({ tom: 'danger', texto: `Não foi possível pedir a dispensa: ${mensagemDeErro(erro)}` });
-    }
-  });
-
-  const registrarComDispensa = () => comTrava(async (vale) => {
-    const valida = dispensas ? dispensaValida(dispensas) : null;
-    if (!roteiro || !proxima || !confirmado || pendente || !semGps || !valida?.autorizacaoId) return;
-    // A dispensa é da parada e versão consultadas; se a próxima parada mudou, não serve
-    if (proxima.id !== semGps.paradaId || roteiro.versaoRoteiro !== semGps.versao) {
-      setSemGps(null);
-      setDispensas(null);
-      setAviso({ tom: 'warning', texto: 'O roteiro mudou depois da consulta da dispensa. Tente registrar de novo.' });
-      return;
-    }
-    await enviar(
-      novaTentativa(proxima, indiceProxima + 1, roteiro.versaoRoteiro, { decisao: 'REALIZADA', evidencia: { origem: 'DISPENSA', autorizacaoId: valida.autorizacaoId } }),
-      vale,
-    );
-  });
+  const registrarComDispensa = () =>
+    comTrava(async (vale) => {
+      const valida = dispensas ? dispensaValida(dispensas) : null;
+      if (!roteiro || !proxima || !confirmado || pendente || !semGps || !valida?.autorizacaoId)
+        return;
+      // A dispensa é da parada e versão consultadas; se a próxima parada mudou, não serve
+      if (proxima.id !== semGps.paradaId || roteiro.versaoRoteiro !== semGps.versao) {
+        setSemGps(null);
+        setDispensas(null);
+        setAviso({
+          tom: 'warning',
+          texto: 'O roteiro mudou depois da consulta da dispensa. Tente registrar de novo.',
+        });
+        return;
+      }
+      await enviar(
+        novaTentativa(proxima, indiceProxima + 1, roteiro.versaoRoteiro, {
+          decisao: 'REALIZADA',
+          evidencia: { origem: 'DISPENSA', autorizacaoId: valida.autorizacaoId },
+        }),
+        vale,
+      );
+    });
 
   const dispensa = dispensas ? dispensaValida(dispensas) : null;
   const semGpsDaProxima = semGps !== null && proxima?.id === semGps.paradaId;
@@ -361,18 +546,35 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     <Card className="px-4 py-3">
       <section aria-labelledby={idTitulo} className="space-y-3">
         <div className="flex items-baseline justify-between gap-2">
-          <h3 id={idTitulo} className="m-0 font-display text-base font-bold text-text">Paradas</h3>
-          {roteiro && <span className="text-sm text-neutral">{decididas} de {paradas.length} registradas</span>}
+          <h3 id={idTitulo} className="m-0 font-display text-base font-bold text-text">
+            Paradas
+          </h3>
+          {roteiro && (
+            <span className="text-sm text-neutral">
+              {decididas} de {paradas.length} registradas
+            </span>
+          )}
         </div>
 
-        {!roteiro && !erroCarga && <p className="m-0 text-sm text-neutral">Carregando as paradas…</p>}
+        {!roteiro && !erroCarga && (
+          <p className="m-0 text-sm text-neutral">Carregando as paradas…</p>
+        )}
         {erroCarga && (
           <Alert tone="warning">
             <span>
               Não foi possível carregar as paradas: {erroCarga}
-              {roteiro ? ' A lista abaixo pode estar desatualizada; as ações ficam bloqueadas até recarregar.' : ''}
+              {roteiro
+                ? ' A lista abaixo pode estar desatualizada; as ações ficam bloqueadas até recarregar.'
+                : ''}
             </span>
-            <Button type="button" size="sm" variant="outline" className="mt-2" disabled={carregando} onClick={() => void carregar()}>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="mt-2"
+              disabled={carregando}
+              onClick={() => void carregar()}
+            >
               Tentar novamente
             </Button>
           </Alert>
@@ -381,11 +583,17 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
         {roteiro && (
           <ol className="m-0 list-none space-y-1.5 p-0">
             {paradas.map((p, i) => (
-              <li key={p.id} className="flex items-start gap-2 text-sm" aria-current={p === proxima ? 'step' : undefined}>
+              <li
+                key={p.id}
+                className="flex items-start gap-2 text-sm"
+                aria-current={p === proxima ? 'step' : undefined}
+              >
                 <span className="w-5 shrink-0 font-semibold text-text-strong">{i + 1}.</span>
                 <span className="min-w-0 flex-1 wrap-anywhere text-text">
                   {p.endereco}
-                  {p === proxima && <span className="ml-1 font-semibold text-primary">(próxima)</span>}
+                  {p === proxima && (
+                    <span className="ml-1 font-semibold text-primary">(próxima)</span>
+                  )}
                 </span>
                 <Badge tone={ESTADO[p.estado].tom}>{ESTADO[p.estado].texto}</Badge>
               </li>
@@ -395,13 +603,34 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
 
         {aviso && <Alert tone={aviso.tom}>{aviso.texto}</Alert>}
 
+        {pendenciaOfflineProxima && proxima && (
+          <Alert tone="warning" title="Parada na fila offline">
+            <div className="space-y-2">
+              <p className="m-0">
+                A decisão da parada {indiceProxima + 1} está salva na fila offline aguardando
+                sincronização com o servidor.
+              </p>
+              {filaOffline && (
+                <Button type="button" size="sm" variant="outline" onClick={filaOffline.abrirPainel}>
+                  Ver fila offline
+                </Button>
+              )}
+            </div>
+          </Alert>
+        )}
+
         {pendente && (
-          <Button type="button" className={BOTAO_GRANDE} disabled={ocupado || !confirmado} onClick={() => void reenviar()}>
+          <Button
+            type="button"
+            className={BOTAO_GRANDE}
+            disabled={ocupado || !confirmado}
+            onClick={() => void reenviar()}
+          >
             {fase === 'enviando' ? 'Enviando…' : `Enviar de novo a parada ${pendente.numero}`}
           </Button>
         )}
 
-        {podeAgir && proxima && (
+        {podeAgir && proxima && !pendenciaOfflineProxima && (
           <div className="space-y-2">
             <NavegacaoExterna
               destino={{ endereco: proxima.endereco, coordenadas: proxima.coordenadas }}
@@ -410,15 +639,32 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
             />
             {!pedindoMotivo ? (
               <>
-                <Button type="button" className={BOTAO_GRANDE} disabled={ocupado} aria-busy={fase === 'gps' || fase === 'enviando'} onClick={() => void cheguei()}>
+                <Button
+                  type="button"
+                  className={BOTAO_GRANDE}
+                  disabled={ocupado}
+                  aria-busy={fase === 'gps' || fase === 'enviando'}
+                  onClick={() => void cheguei()}
+                >
                   <CheckCircle2 size={20} aria-hidden="true" />
-                  {fase === 'gps' ? 'Obtendo localização…' : fase === 'enviando' ? 'Registrando…' : `Cheguei na parada ${indiceProxima + 1}`}
+                  {fase === 'gps'
+                    ? 'Obtendo localização…'
+                    : fase === 'enviando'
+                      ? 'Registrando…'
+                      : `Cheguei na parada ${indiceProxima + 1}`}
                 </Button>
                 {semGpsDaProxima && (
                   <div className="space-y-2 rounded-lg border border-border p-3">
-                    <p className="m-0 text-sm font-semibold text-text">Sem localização: dispensa do gestor</p>
+                    <p className="m-0 text-sm font-semibold text-text">
+                      Sem localização: dispensa do gestor
+                    </p>
                     {dispensa ? (
-                      <Button type="button" className="w-full" disabled={ocupado} onClick={() => void registrarComDispensa()}>
+                      <Button
+                        type="button"
+                        className="w-full"
+                        disabled={ocupado}
+                        onClick={() => void registrarComDispensa()}
+                      >
                         Registrar chegada com a dispensa aprovada
                       </Button>
                     ) : (
@@ -432,10 +678,22 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
                           disabled={ocupado}
                         />
                         <div className="flex flex-wrap gap-2">
-                          <Button type="button" variant="outline" size="sm" disabled={ocupado} onClick={() => void pedirDispensa()}>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={ocupado}
+                            onClick={() => void pedirDispensa()}
+                          >
                             Pedir dispensa
                           </Button>
-                          <Button type="button" variant="ghost" size="sm" disabled={ocupado} onClick={() => void verificarDispensa()}>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            disabled={ocupado}
+                            onClick={() => void verificarDispensa()}
+                          >
                             Verificar dispensa
                           </Button>
                         </div>
@@ -443,7 +701,16 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
                     )}
                   </div>
                 )}
-                <Button type="button" variant="ghost" className="w-full" disabled={ocupado} onClick={() => { setPedindoMotivo(true); setAviso(null); }}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full"
+                  disabled={ocupado}
+                  onClick={() => {
+                    setPedindoMotivo(true);
+                    setAviso(null);
+                  }}
+                >
                   <XCircle size={18} aria-hidden="true" /> Não passei por esta parada
                 </Button>
               </>
@@ -460,10 +727,24 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
                   autoFocus
                 />
                 <div className="flex gap-2">
-                  <Button type="button" variant="ghost" className="flex-1" disabled={ocupado} onClick={() => { setPedindoMotivo(false); setAviso(null); }}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="flex-1"
+                    disabled={ocupado}
+                    onClick={() => {
+                      setPedindoMotivo(false);
+                      setAviso(null);
+                    }}
+                  >
                     Voltar
                   </Button>
-                  <Button type="button" className="flex-1" disabled={ocupado} onClick={() => void naoPassei()}>
+                  <Button
+                    type="button"
+                    className="flex-1"
+                    disabled={ocupado}
+                    onClick={() => void naoPassei()}
+                  >
                     {fase === 'enviando' ? 'Registrando…' : 'Registrar não realizada'}
                   </Button>
                 </div>
@@ -474,7 +755,8 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
 
         {roteiro && confirmado && !proxima && (
           <p className="m-0 flex items-center gap-1.5 text-sm text-success">
-            <MapPin size={16} aria-hidden="true" /> Todas as paradas foram registradas. Siga para o destino final.
+            <MapPin size={16} aria-hidden="true" /> Todas as paradas foram registradas. Siga para o
+            destino final.
           </p>
         )}
       </section>
