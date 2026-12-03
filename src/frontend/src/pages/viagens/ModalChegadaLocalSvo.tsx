@@ -32,7 +32,7 @@ export function ModalChegadaLocalSvo({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (envioEmCurso.current || gps.consultandoPolitica || gps.capturando) return;
+    if (envioEmCurso.current || gps.bloqueadoPorEstado) return;
     setErro('');
     setFalhaAoSalvar(false);
 
@@ -97,7 +97,7 @@ export function ModalChegadaLocalSvo({
           </Button>
           <Button
             type="submit"
-            disabled={gps.consultandoPolitica || gps.capturando}
+            disabled={gps.bloqueadoPorEstado}
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >

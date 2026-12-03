@@ -47,8 +47,7 @@ export function ModalIniciarViagem({
       envioEmCurso.current ||
       foto.consultando ||
       foto.validandoArquivo ||
-      gps.consultandoPolitica ||
-      gps.capturando
+      gps.bloqueadoPorEstado
     ) {
       return;
     }
@@ -177,9 +176,7 @@ export function ModalIniciarViagem({
           )}
           <Button
             type="submit"
-            disabled={
-              foto.consultando || foto.validandoArquivo || gps.consultandoPolitica || gps.capturando
-            }
+            disabled={foto.consultando || foto.validandoArquivo || gps.bloqueadoPorEstado}
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >

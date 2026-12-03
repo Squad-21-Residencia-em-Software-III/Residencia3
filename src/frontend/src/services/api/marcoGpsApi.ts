@@ -241,6 +241,7 @@ export const marcoGpsApi = {
     decisao: DecisaoRevisaoGps,
     justificativa: string,
     expiraEm?: string,
+    signal?: AbortSignal,
   ): Promise<PedidoDispensaGps> {
     const dados = await request<unknown>('PATCH', `/viagens/gps/dispensas/${id}`, {
       body: {
@@ -248,13 +249,19 @@ export const marcoGpsApi = {
         justificativa: justificativa.trim(),
         ...(decisao === 'APROVADA' && expiraEm ? { expiraEm } : {}),
       },
+      signal,
     });
     return normalizarPedidoDispensaGps(dados);
   },
 
-  async revogarDispensa(id: number, justificativa: string): Promise<PedidoDispensaGps> {
+  async revogarDispensa(
+    id: number,
+    justificativa: string,
+    signal?: AbortSignal,
+  ): Promise<PedidoDispensaGps> {
     const dados = await request<unknown>('PATCH', `/viagens/gps/dispensas/${id}/revogar`, {
       body: { justificativa: justificativa.trim() },
+      signal,
     });
     return normalizarPedidoDispensaGps(dados);
   },
@@ -272,11 +279,12 @@ export const marcoGpsApi = {
     id: number,
     decisao: DecisaoRevisaoGps,
     justificativa: string,
+    signal?: AbortSignal,
   ): Promise<{ id: number; decisao_revisao: DecisaoRevisaoGps }> {
     return request<{ id: number; decisao_revisao: DecisaoRevisaoGps }>(
       'PATCH',
       `/viagens/gps/emergencias/${id}`,
-      { body: { decisao, justificativa: justificativa.trim() } },
+      { body: { decisao, justificativa: justificativa.trim() }, signal },
     );
   },
 };

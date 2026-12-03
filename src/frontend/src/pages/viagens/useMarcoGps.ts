@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { useAuth } from '../../contexts/AuthContext';
-import { ApiError, CODIGO_CANCELADO, mensagemDeErro } from '../../services/api/http';
+import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../../services/api/http';
 import {
   dispensaAtivaDoMarco,
   marcoGpsApi,
@@ -30,7 +30,17 @@ export interface OpcoesUseMarcoGps {
   habilitado?: boolean;
   /** Quando há pedido de dispensa de foto no mesmo marco (SAIDA ou FINAL), vincula o pedido combinado. */
   excecaoFotoId?: number;
+  /** Callback opcional acionado após reconciliar um conflito de versão/deslocamento com o servidor. */
+  onReconciliarOperacao?: () => void;
 }
+
+export interface EstadoConflitoMarco {
+  reconciliando: boolean;
+  encerrado: boolean;
+  mensagem: string;
+}
+
+const MAX_TIMEOUT_MS = 2_147_483_000;
 
 function novaChaveMarco(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -97,11 +107,20 @@ const CODIGOS_REGENERAR_MARCO = new Set([
   'GPS_OBRIGATORIO',
   'GPS_HORARIO_INVALIDO',
   'GPS_FORA_DO_PERIODO',
-  'GPS_CAPTURA_REUTILIZADA',
   'GPS_DISPENSA_INVALIDA',
   'GPS_REGISTRO_ADMINISTRATIVO',
   'GPS_EMERGENCIA_INDISPONIVEL',
 ]);
+
+function ehErroAutorizacao(erro: unknown): boolean {
+  return erro instanceof ApiError && (erro.status === 401 || erro.status === 403);
+}
+
+function ehFalhaIncerta(erro: unknown): boolean {
+  return (
+    !(erro instanceof ApiError) || erro.status === 0 || erro.status === 408 || erro.status >= 500
+  );
+}
 
 function useAuthSeguro() {
   try {
@@ -113,7 +132,7 @@ function useAuthSeguro() {
 
 /**
  * Gerencia política, captura pontual (5 s -> 15 s), dispensas independentes de GPS,
- * registro administrativo sem GPS do escritório e exceção emergencial nos modais operacionais.
+ * registro administrativo sem GPS do escritório, recuperação de conflito 409 e exceção emergencial.
  */
 export function useMarcoGps({
   viagem,
@@ -121,10 +140,19 @@ export function useMarcoGps({
   deslocamentoId,
   habilitado = true,
   excecaoFotoId,
+  onReconciliarOperacao,
 }: OpcoesUseMarcoGps) {
   const auth = useAuthSeguro();
   const usuario = auth?.usuario ?? null;
   const versaoSessao = auth?.versaoSessao ?? 0;
+  const [revisaoToken, setRevisaoToken] = useState(() => tokenStorage.revisao());
+
+  useEffect(() => {
+    return tokenStorage.aoMudar(() => {
+      setRevisaoToken(tokenStorage.revisao());
+    });
+  }, []);
+
   const viagemId = viagem.id;
   const tipoOperacao = viagem.tipo_operacao;
   const flagGpsAtiva = habilitado && recursoAtivo('gpsObrigatorio');
@@ -137,13 +165,18 @@ export function useMarcoGps({
     usuario?.perfil === PERFIS.GESTOR_FROTA ||
     usuario?.perfil === PERFIS.GESTOR_SVO;
 
-  const contexto = `${usuario?.id ?? ''}:${usuario?.perfil ?? ''}:${versaoSessao}:${tipoOperacao}:${viagemId}:${etapa}:${deslocamentoId ?? ''}`;
+  const contexto = `${usuario?.id ?? ''}:${usuario?.perfil ?? ''}:${versaoSessao}:${revisaoToken}:${tipoOperacao}:${viagemId}:${etapa}:${deslocamentoId ?? ''}`;
   const contextoRef = useRef(contexto);
   contextoRef.current = contexto;
+  const geracaoRef = useRef(0);
+  const onReconciliarRef = useRef(onReconciliarOperacao);
+  onReconciliarRef.current = onReconciliarOperacao;
 
   const [consultandoPolitica, setConsultandoPolitica] = useState(flagGpsAtiva);
   const [erroPolitica, setErroPolitica] = useState<string | null>(null);
   const [politica, setPolitica] = useState<PoliticaMarcoGps | null>(null);
+  const [acessoRevogado, setAcessoRevogado] = useState(false);
+  const [conflitoMarco, setConflitoMarco] = useState<EstadoConflitoMarco | null>(null);
 
   const [capturando, setCapturando] = useState(false);
   const [tentativaCaptura, setTentativaCaptura] = useState<1 | 2>(1);
@@ -157,7 +190,9 @@ export function useMarcoGps({
   const [consultandoDispensas, setConsultandoDispensas] = useState(false);
   const [enviandoDispensa, setEnviandoDispensa] = useState(false);
   const [erroDispensa, setErroDispensa] = useState<string | null>(null);
+  const [revalidacaoDispensaPendente, setRevalidacaoDispensaPendente] = useState(false);
   const [motivoDispensa, setMotivoDispensa] = useState('');
+  const [instanteRelogio, setInstanteRelogio] = useState(() => Date.now());
 
   const [motivoAdministrativo, setMotivoAdministrativo] = useState('');
   const [modoEmergencia, setModoEmergencia] = useState(false);
@@ -166,6 +201,11 @@ export function useMarcoGps({
   const politicaCtrlRef = useRef<AbortController | null>(null);
   const capturaCtrlRef = useRef<AbortController | null>(null);
   const dispensasCtrlRef = useRef<AbortController | null>(null);
+  const solicitarDispensaCtrlRef = useRef<AbortController | null>(null);
+  const operacaoPoliticaIdRef = useRef(0);
+  const operacaoCapturaIdRef = useRef(0);
+  const operacaoDispensasIdRef = useRef(0);
+  const operacaoSolicitarDispensaIdRef = useRef(0);
   const tentativaCongeladaRef = useRef<{ chave: string; entrada: EntradaMarcoGps } | null>(null);
 
   const alvo = useMemo(
@@ -181,11 +221,24 @@ export function useMarcoGps({
     [deslocamentoId, etapa, politica, tipoOperacao, viagemId],
   );
 
-  const exigido = flagGpsAtiva && politica?.gpsObrigatorio === true;
+  const exigido = flagGpsAtiva && !acessoRevogado && politica?.gpsObrigatorio === true;
   const permitePedidoSemAutorizacao = alvo !== null && 'ordemSaidaId' in alvo;
   const dispensaAprovada = useMemo(
-    () => dispensaAtivaDoMarco(dispensas, permitePedidoSemAutorizacao),
-    [dispensas, permitePedidoSemAutorizacao],
+    () => dispensaAtivaDoMarco(dispensas, permitePedidoSemAutorizacao, instanteRelogio),
+    [dispensas, instanteRelogio, permitePedidoSemAutorizacao],
+  );
+  const dispensaExpirada = useMemo(
+    () =>
+      !dispensaAprovada
+        ? (dispensas.find(
+            (p) =>
+              p.status === 'APROVADA' &&
+              !p.revogada &&
+              p.expiraEm !== null &&
+              Date.parse(p.expiraEm) <= instanteRelogio,
+          ) ?? null)
+        : null,
+    [dispensaAprovada, dispensas, instanteRelogio],
   );
   const pedidoPendente = useMemo(
     () => dispensas.find((p) => p.status === 'PENDENTE' && !p.revogada) ?? null,
@@ -199,6 +252,43 @@ export function useMarcoGps({
     [dispensaAprovada, dispensas, pedidoPendente],
   );
 
+  // Atualiza a validade automaticamente no instante exato de vencimento da dispensa aprovada.
+  useEffect(() => {
+    const expiraIso = dispensaAprovada?.expiraEm;
+    if (!expiraIso) return;
+    const expiraMs = Date.parse(expiraIso);
+    if (!Number.isFinite(expiraMs)) return;
+    const restante = expiraMs - Date.now();
+    if (restante <= 0) {
+      setInstanteRelogio(Date.now());
+      return;
+    }
+    const atraso = Math.min(restante + 25, MAX_TIMEOUT_MS);
+    const timer = window.setTimeout(() => {
+      setInstanteRelogio(Date.now());
+    }, atraso);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [dispensaAprovada?.id, dispensaAprovada?.expiraEm, instanteRelogio]);
+
+  // Revalida o relógio ao retomar o PWA (visibilidade ou foco) para não exibir dispensa vencida.
+  useEffect(() => {
+    if (!flagGpsAtiva) return;
+    const atualizarRelogio = () => {
+      if (document.visibilityState === 'visible') {
+        setInstanteRelogio(Date.now());
+      }
+    };
+    const aoFocar = () => setInstanteRelogio(Date.now());
+    document.addEventListener('visibilitychange', atualizarRelogio);
+    window.addEventListener('focus', aoFocar);
+    return () => {
+      document.removeEventListener('visibilitychange', atualizarRelogio);
+      window.removeEventListener('focus', aoFocar);
+    };
+  }, [flagGpsAtiva]);
+
   const cancelarOperacoesEmCurso = useCallback(() => {
     politicaCtrlRef.current?.abort();
     politicaCtrlRef.current = null;
@@ -206,41 +296,97 @@ export function useMarcoGps({
     capturaCtrlRef.current = null;
     dispensasCtrlRef.current?.abort();
     dispensasCtrlRef.current = null;
+    solicitarDispensaCtrlRef.current?.abort();
+    solicitarDispensaCtrlRef.current = null;
   }, []);
 
-  const consultarDispensas = useCallback(async (alvoConsulta: AlvoMarcoGps) => {
-    dispensasCtrlRef.current?.abort();
-    const ctrl = new AbortController();
-    dispensasCtrlRef.current = ctrl;
-    const ctx = contextoRef.current;
-    setConsultandoDispensas(true);
-    setErroDispensa(null);
-    try {
-      const lista = await marcoGpsApi.consultarDispensas(alvoConsulta, ctrl.signal);
-      if (ctrl.signal.aborted || ctx !== contextoRef.current) return;
-      setDispensas(lista);
-    } catch (erro) {
-      if (
-        ctrl.signal.aborted ||
-        ctx !== contextoRef.current ||
-        (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
-      ) {
-        return;
+  const perderAutorizacao = useCallback(
+    (erro: unknown) => {
+      geracaoRef.current += 1;
+      cancelarOperacoesEmCurso();
+      tentativaCongeladaRef.current = null;
+      setAcessoRevogado(true);
+      setConflitoMarco(null);
+      setConsultandoPolitica(false);
+      setConsultandoDispensas(false);
+      setEnviandoDispensa(false);
+      setCapturando(false);
+      setPolitica(null);
+      setPosicao(null);
+      setFalhaGps(null);
+      setDispensas([]);
+      setErroDispensa(null);
+      setRevalidacaoDispensaPendente(false);
+      setMotivoDispensa('');
+      setMotivoAdministrativo('');
+      setModoEmergencia(false);
+      setMotivoEmergencia('');
+      setErroPolitica(mensagemDeErro(erro));
+    },
+    [cancelarOperacoesEmCurso],
+  );
+
+  const consultarDispensas = useCallback(
+    async (alvoConsulta: AlvoMarcoGps) => {
+      dispensasCtrlRef.current?.abort();
+      const ctrl = new AbortController();
+      dispensasCtrlRef.current = ctrl;
+      const ctx = contextoRef.current;
+      const gen = geracaoRef.current;
+      const opId = ++operacaoDispensasIdRef.current;
+
+      setConsultandoDispensas(true);
+      setErroDispensa(null);
+      try {
+        const lista = await marcoGpsApi.consultarDispensas(alvoConsulta, ctrl.signal);
+        if (
+          ctrl.signal.aborted ||
+          ctx !== contextoRef.current ||
+          gen !== geracaoRef.current ||
+          opId !== operacaoDispensasIdRef.current
+        ) {
+          return;
+        }
+        setInstanteRelogio(Date.now());
+        setDispensas(lista);
+        setRevalidacaoDispensaPendente(false);
+      } catch (erro) {
+        if (
+          ctrl.signal.aborted ||
+          ctx !== contextoRef.current ||
+          gen !== geracaoRef.current ||
+          opId !== operacaoDispensasIdRef.current ||
+          (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
+        ) {
+          return;
+        }
+        if (ehErroAutorizacao(erro)) {
+          perderAutorizacao(erro);
+          return;
+        }
+        setErroDispensa(mensagemDeErro(erro));
+      } finally {
+        if (
+          !ctrl.signal.aborted &&
+          ctx === contextoRef.current &&
+          gen === geracaoRef.current &&
+          opId === operacaoDispensasIdRef.current
+        ) {
+          setConsultandoDispensas(false);
+        }
       }
-      setErroDispensa(mensagemDeErro(erro));
-    } finally {
-      if (ctx === contextoRef.current && !ctrl.signal.aborted) {
-        setConsultandoDispensas(false);
-      }
-    }
-  }, []);
+    },
+    [perderAutorizacao],
+  );
 
   const capturarLocalizacao = useCallback(async () => {
-    if (!ehMotorista || !flagGpsAtiva) return;
+    if (!ehMotorista || !flagGpsAtiva || acessoRevogado) return;
     capturaCtrlRef.current?.abort();
     const ctrl = new AbortController();
     capturaCtrlRef.current = ctrl;
     const ctx = contextoRef.current;
+    const gen = geracaoRef.current;
+    const opId = ++operacaoCapturaIdRef.current;
 
     tentativaCongeladaRef.current = null;
     setCapturando(true);
@@ -252,16 +398,35 @@ export function useMarcoGps({
       const obtida = await capturarPosicaoOperacional({
         signal: ctrl.signal,
         onTentativa: (numero) => {
-          if (!ctrl.signal.aborted && ctx === contextoRef.current) {
+          if (
+            !ctrl.signal.aborted &&
+            ctx === contextoRef.current &&
+            gen === geracaoRef.current &&
+            opId === operacaoCapturaIdRef.current
+          ) {
             setTentativaCaptura(numero);
           }
         },
       });
-      if (ctrl.signal.aborted || ctx !== contextoRef.current) return;
+      if (
+        ctrl.signal.aborted ||
+        ctx !== contextoRef.current ||
+        gen !== geracaoRef.current ||
+        opId !== operacaoCapturaIdRef.current
+      ) {
+        return;
+      }
       setPosicao(obtida);
       setFalhaGps(null);
     } catch (erro) {
-      if (ctrl.signal.aborted || ctx !== contextoRef.current) return;
+      if (
+        ctrl.signal.aborted ||
+        ctx !== contextoRef.current ||
+        gen !== geracaoRef.current ||
+        opId !== operacaoCapturaIdRef.current
+      ) {
+        return;
+      }
       setPosicao(null);
       if (ehErroGpsOperacional(erro)) {
         if (erro.falha === 'CANCELADO') return;
@@ -274,112 +439,300 @@ export function useMarcoGps({
         });
       }
     } finally {
-      if (ctx === contextoRef.current && !ctrl.signal.aborted) {
+      if (
+        !ctrl.signal.aborted &&
+        ctx === contextoRef.current &&
+        gen === geracaoRef.current &&
+        opId === operacaoCapturaIdRef.current
+      ) {
         setCapturando(false);
       }
     }
-  }, [ehMotorista, flagGpsAtiva]);
+  }, [acessoRevogado, ehMotorista, flagGpsAtiva]);
 
-  const consultarPolitica = useCallback(async () => {
-    if (!flagGpsAtiva) {
-      setConsultandoPolitica(false);
-      setPolitica(null);
-      setErroPolitica(null);
-      return;
-    }
-
-    politicaCtrlRef.current?.abort();
-    const ctrl = new AbortController();
-    politicaCtrlRef.current = ctrl;
-    const ctx = contextoRef.current;
-
-    setConsultandoPolitica(true);
-    setErroPolitica(null);
-    try {
-      const resultado = await marcoGpsApi.consultarPolitica(tipoOperacao, viagemId, ctrl.signal);
-      if (ctrl.signal.aborted || ctx !== contextoRef.current) return;
-      setPolitica(resultado);
-      setErroPolitica(null);
-
-      if (resultado.gpsObrigatorio && ehMotorista) {
-        const alvoResolvido = montarAlvoMarcoGps(
-          { id: viagemId, tipo_operacao: tipoOperacao },
-          etapa,
-          resultado,
-          deslocamentoId,
-        );
-        if (alvoResolvido) void consultarDispensas(alvoResolvido);
-        void capturarLocalizacao();
-      }
-    } catch (erro) {
-      if (
-        ctrl.signal.aborted ||
-        ctx !== contextoRef.current ||
-        (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
-      ) {
+  const consultarPolitica = useCallback(
+    async (opcoes?: { reconciliandoConflito?: boolean }) => {
+      if (!flagGpsAtiva) {
+        setConsultandoPolitica(false);
+        setPolitica(null);
+        setErroPolitica(null);
         return;
       }
-      setPolitica(null);
-      setErroPolitica(mensagemDeErro(erro));
-    } finally {
-      if (ctx === contextoRef.current && !ctrl.signal.aborted) {
-        setConsultandoPolitica(false);
-      }
-    }
-  }, [
-    capturarLocalizacao,
-    consultarDispensas,
-    deslocamentoId,
-    ehMotorista,
-    etapa,
-    flagGpsAtiva,
-    tipoOperacao,
-    viagemId,
-  ]);
 
-  // Reinicia completamente ao trocar sessão/conta/viagem/etapa e cancela capturas ao desmontar.
+      politicaCtrlRef.current?.abort();
+      const ctrl = new AbortController();
+      politicaCtrlRef.current = ctrl;
+      const ctx = contextoRef.current;
+      const gen = geracaoRef.current;
+      const opId = ++operacaoPoliticaIdRef.current;
+      const reconciliandoConflito = opcoes?.reconciliandoConflito === true;
+
+      setConsultandoPolitica(true);
+      setErroPolitica(null);
+      if (!reconciliandoConflito) {
+        setAcessoRevogado(false);
+        setConflitoMarco(null);
+      }
+
+      try {
+        const resultado = await marcoGpsApi.consultarPolitica(tipoOperacao, viagemId, ctrl.signal);
+        if (
+          ctrl.signal.aborted ||
+          ctx !== contextoRef.current ||
+          gen !== geracaoRef.current ||
+          opId !== operacaoPoliticaIdRef.current
+        ) {
+          return;
+        }
+        setPolitica(resultado);
+        setErroPolitica(null);
+        setInstanteRelogio(Date.now());
+
+        if (reconciliandoConflito) {
+          // Só descarta a intenção incompatível após reconciliar a política canônica do servidor.
+          tentativaCongeladaRef.current = null;
+          setDispensas([]);
+          setRevalidacaoDispensaPendente(false);
+          onReconciliarRef.current?.();
+
+          const acaoEncerrada =
+            tipoOperacao === 'SVO' &&
+            etapa === 'SAIDA' &&
+            resultado.saidaFisicaRegistrada &&
+            deslocamentoId === undefined &&
+            resultado.deslocamentoId !== null;
+
+          if (acaoEncerrada) {
+            setConflitoMarco({
+              reconciliando: false,
+              encerrado: true,
+              mensagem:
+                'A saída física deste deslocamento já foi registrada no servidor. Feche o modal e atualize a tela.',
+            });
+            return;
+          }
+
+          if (!resultado.gpsObrigatorio) {
+            setConflitoMarco({
+              reconciliando: false,
+              encerrado: false,
+              mensagem:
+                'Os dados oficiais da operação foram atualizados no servidor. Revise e confirme novamente.',
+            });
+            return;
+          }
+
+          const descricaoVersao =
+            resultado.versao !== null
+              ? `versão ${resultado.versao}`
+              : resultado.deslocamentoId !== null
+                ? `deslocamento #${resultado.deslocamentoId}`
+                : 'contexto atual';
+          setConflitoMarco({
+            reconciliando: false,
+            encerrado: false,
+            mensagem: `O contexto operacional foi atualizado no servidor (${descricaoVersao}). Confira os dados e confirme novamente.`,
+          });
+
+          if (ehMotorista) {
+            const alvoResolvido = montarAlvoMarcoGps(
+              { id: viagemId, tipo_operacao: tipoOperacao },
+              etapa,
+              resultado,
+              deslocamentoId,
+            );
+            if (alvoResolvido) void consultarDispensas(alvoResolvido);
+            if (!posicao) void capturarLocalizacao();
+          }
+          return;
+        }
+
+        if (resultado.gpsObrigatorio && ehMotorista) {
+          const alvoResolvido = montarAlvoMarcoGps(
+            { id: viagemId, tipo_operacao: tipoOperacao },
+            etapa,
+            resultado,
+            deslocamentoId,
+          );
+          if (alvoResolvido) void consultarDispensas(alvoResolvido);
+          void capturarLocalizacao();
+        }
+      } catch (erro) {
+        if (
+          ctrl.signal.aborted ||
+          ctx !== contextoRef.current ||
+          gen !== geracaoRef.current ||
+          opId !== operacaoPoliticaIdRef.current ||
+          (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
+        ) {
+          return;
+        }
+        if (ehErroAutorizacao(erro)) {
+          perderAutorizacao(erro);
+          return;
+        }
+        setPolitica(null);
+        if (reconciliandoConflito) {
+          const encerradoNoServidor =
+            erro instanceof ApiError &&
+            (erro.status === 404 || erro.status === 409 || erro.status === 422);
+          if (encerradoNoServidor) {
+            tentativaCongeladaRef.current = null;
+            setDispensas([]);
+            setConflitoMarco({
+              reconciliando: false,
+              encerrado: true,
+              mensagem: mensagemDeErro(erro),
+            });
+            onReconciliarRef.current?.();
+            return;
+          }
+          setConflitoMarco({
+            reconciliando: false,
+            encerrado: false,
+            mensagem:
+              'Não foi possível reconciliar a versão atual no servidor. Consulte novamente antes de tentar enviar.',
+          });
+        }
+        setErroPolitica(mensagemDeErro(erro));
+      } finally {
+        if (
+          !ctrl.signal.aborted &&
+          ctx === contextoRef.current &&
+          gen === geracaoRef.current &&
+          opId === operacaoPoliticaIdRef.current
+        ) {
+          setConsultandoPolitica(false);
+        }
+      }
+    },
+    [
+      capturarLocalizacao,
+      consultarDispensas,
+      deslocamentoId,
+      ehMotorista,
+      etapa,
+      flagGpsAtiva,
+      perderAutorizacao,
+      posicao,
+      tipoOperacao,
+      viagemId,
+    ],
+  );
+
+  // Reinicia completamente ao trocar sessão/conta/viagem/etapa e cancela operações ao desmontar.
   useEffect(() => {
+    geracaoRef.current += 1;
+    cancelarOperacoesEmCurso();
     tentativaCongeladaRef.current = null;
+    setAcessoRevogado(false);
+    setConflitoMarco(null);
+    setPolitica(null);
+    setErroPolitica(null);
+    setCapturando(false);
     setPosicao(null);
     setFalhaGps(null);
     setDispensas([]);
+    setConsultandoDispensas(false);
+    setEnviandoDispensa(false);
     setErroDispensa(null);
+    setRevalidacaoDispensaPendente(false);
     setMotivoDispensa('');
     setMotivoAdministrativo('');
     setModoEmergencia(false);
     setMotivoEmergencia('');
+    setInstanteRelogio(Date.now());
     void consultarPolitica();
     return () => {
+      geracaoRef.current += 1;
       cancelarOperacoesEmCurso();
     };
-  }, [cancelarOperacoesEmCurso, consultarPolitica, contexto]);
+    // `consultarPolitica` usa `posicao` apenas na reconciliação de conflito; o reset de contexto não depende de `posicao`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cancelarOperacoesEmCurso, contexto, flagGpsAtiva]);
 
   const solicitarDispensa = useCallback(async () => {
-    if (!alvo || !ehMotorista || enviandoDispensa) return;
+    if (!alvo || !ehMotorista || enviandoDispensa || acessoRevogado) return;
     const texto = motivoDispensa.trim();
     if (texto.length < 3) {
       setErroDispensa('Informe o motivo da dispensa de GPS (mínimo de 3 caracteres).');
       return;
     }
+
+    solicitarDispensaCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    solicitarDispensaCtrlRef.current = ctrl;
+    const ctx = contextoRef.current;
+    const gen = geracaoRef.current;
+    const opId = ++operacaoSolicitarDispensaIdRef.current;
+    const alvoCaptura = alvo;
+
     setEnviandoDispensa(true);
     setErroDispensa(null);
     try {
       const podeVincularFoto = etapa === 'SAIDA' || etapa === 'FINAL';
-      const criado = await marcoGpsApi.solicitarDispensa(alvo, texto, {
+      const criado = await marcoGpsApi.solicitarDispensa(alvoCaptura, texto, {
         ...(podeVincularFoto && excecaoFotoId ? { excecaoFotoId } : {}),
+        signal: ctrl.signal,
       });
+      if (
+        ctrl.signal.aborted ||
+        ctx !== contextoRef.current ||
+        gen !== geracaoRef.current ||
+        opId !== operacaoSolicitarDispensaIdRef.current
+      ) {
+        return;
+      }
+      setInstanteRelogio(Date.now());
       setDispensas((anterior) => [criado, ...anterior.filter((p) => p.id !== criado.id)]);
       setMotivoDispensa('');
+      setRevalidacaoDispensaPendente(false);
     } catch (erro) {
-      setErroDispensa(mensagemDeErro(erro));
+      if (
+        ctrl.signal.aborted ||
+        ctx !== contextoRef.current ||
+        gen !== geracaoRef.current ||
+        opId !== operacaoSolicitarDispensaIdRef.current ||
+        (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
+      ) {
+        return;
+      }
+      if (ehErroAutorizacao(erro)) {
+        perderAutorizacao(erro);
+        return;
+      }
+      if (ehFalhaIncerta(erro)) {
+        setRevalidacaoDispensaPendente(true);
+        setErroDispensa(
+          `${mensagemDeErro(erro)} Atualize o status da dispensa antes de reenviar para confirmar se o servidor já registrou o pedido.`,
+        );
+      } else {
+        setErroDispensa(mensagemDeErro(erro));
+      }
     } finally {
-      setEnviandoDispensa(false);
+      if (
+        !ctrl.signal.aborted &&
+        ctx === contextoRef.current &&
+        gen === geracaoRef.current &&
+        opId === operacaoSolicitarDispensaIdRef.current
+      ) {
+        setEnviandoDispensa(false);
+      }
     }
-  }, [alvo, ehMotorista, enviandoDispensa, etapa, excecaoFotoId, motivoDispensa]);
+  }, [
+    acessoRevogado,
+    alvo,
+    ehMotorista,
+    enviandoDispensa,
+    etapa,
+    excecaoFotoId,
+    motivoDispensa,
+    perderAutorizacao,
+  ]);
 
   const atualizarDispensas = useCallback(() => {
-    if (alvo) void consultarDispensas(alvo);
-  }, [alvo, consultarDispensas]);
+    if (alvo && !acessoRevogado) void consultarDispensas(alvo);
+  }, [acessoRevogado, alvo, consultarDispensas]);
 
   const alterarMotivoAdministrativo = useCallback((valor: string) => {
     tentativaCongeladaRef.current = null;
@@ -393,20 +746,32 @@ export function useMarcoGps({
 
   const ativarModoEmergencia = useCallback(
     (ativo: boolean) => {
-      if (!emergenciaPermitida) return;
+      if (!emergenciaPermitida || acessoRevogado) return;
       tentativaCongeladaRef.current = null;
       setModoEmergencia(ativo);
     },
-    [emergenciaPermitida],
+    [acessoRevogado, emergenciaPermitida],
   );
 
   const validarProntoParaEnvio = useCallback((): string | null => {
     if (!flagGpsAtiva) return null;
+    if (acessoRevogado) {
+      return 'Sua autorização para este registro foi encerrada. Atualize a sessão antes de continuar.';
+    }
+    if (conflitoMarco?.reconciliando) {
+      return 'Aguarde a atualização dos dados oficiais da operação no servidor.';
+    }
+    if (conflitoMarco?.encerrado) {
+      return conflitoMarco.mensagem;
+    }
     if (consultandoPolitica) return 'Aguarde a verificação dos requisitos de localização.';
     if (erroPolitica) {
       return 'Não foi possível verificar os requisitos de GPS. Atualize antes de confirmar.';
     }
     if (!exigido) return null;
+
+    // Se já há tentativa congelada por falha ambígua anterior, preserva o retry idempotente.
+    if (tentativaCongeladaRef.current) return null;
 
     if (ehGestor) {
       if (!motivoAdministrativo.trim()) {
@@ -417,7 +782,16 @@ export function useMarcoGps({
 
     if (capturando) return 'Aguarde a conclusão da leitura de localização.';
     if (posicao) return null;
-    if (dispensaAprovada) return null;
+
+    // Reavalia validade da dispensa no instante exato da nova ação.
+    const agora = Date.now();
+    const dispensaValidaAgora = dispensaAtivaDoMarco(dispensas, permitePedidoSemAutorizacao, agora);
+    if (dispensaValidaAgora) return null;
+    if (dispensaAprovada && !dispensaValidaAgora) {
+      setInstanteRelogio(agora);
+      return 'A dispensa de GPS expirou. Capture a localização ou solicite uma nova dispensa.';
+    }
+
     if (emergenciaPermitida && modoEmergencia) {
       if (motivoEmergencia.trim().length < 5) {
         return 'Informe o motivo obrigatório da exceção emergencial (ao menos 5 caracteres).';
@@ -427,9 +801,12 @@ export function useMarcoGps({
 
     return 'Capture a localização GPS ou aguarde uma dispensa aprovada para confirmar esta ação.';
   }, [
+    acessoRevogado,
     capturando,
+    conflitoMarco,
     consultandoPolitica,
     dispensaAprovada,
+    dispensas,
     ehGestor,
     emergenciaPermitida,
     erroPolitica,
@@ -438,6 +815,7 @@ export function useMarcoGps({
     modoEmergencia,
     motivoAdministrativo,
     motivoEmergencia,
+    permitePedidoSemAutorizacao,
     posicao,
   ]);
 
@@ -446,11 +824,20 @@ export function useMarcoGps({
    * Retorna `undefined` quando o GPS não é exigido pela flag/política.
    */
   const obterMarcoParaEnvio = useCallback((): EntradaMarcoGps | undefined => {
+    if (acessoRevogado) {
+      throw new Error('Sessão ou autorização encerrada para este registro.');
+    }
+    if (conflitoMarco?.reconciliando || conflitoMarco?.encerrado) {
+      throw new Error(conflitoMarco.mensagem);
+    }
     if (!exigido || !politica) return undefined;
 
     if (tentativaCongeladaRef.current) {
       return tentativaCongeladaRef.current.entrada;
     }
+
+    const agora = Date.now();
+    const dispensaValidaAgora = dispensaAtivaDoMarco(dispensas, permitePedidoSemAutorizacao, agora);
 
     let evidencia: EvidenciaMarcoGps;
     if (ehGestor) {
@@ -460,14 +847,20 @@ export function useMarcoGps({
       };
     } else if (posicao) {
       evidencia = { origem: 'GPS', gps: posicao };
-    } else if (dispensaAprovada) {
+    } else if (dispensaValidaAgora) {
       evidencia =
-        dispensaAprovada.autorizacaoId !== null
-          ? { origem: 'DISPENSA', autorizacaoId: dispensaAprovada.autorizacaoId }
-          : { origem: 'DISPENSA', pedidoId: dispensaAprovada.id };
+        dispensaValidaAgora.autorizacaoId !== null
+          ? { origem: 'DISPENSA', autorizacaoId: dispensaValidaAgora.autorizacaoId }
+          : { origem: 'DISPENSA', pedidoId: dispensaValidaAgora.id };
     } else if (emergenciaPermitida && modoEmergencia) {
       evidencia = { origem: 'EMERGENCIA', motivo: motivoEmergencia.trim() };
     } else {
+      if (dispensaAprovada) {
+        setInstanteRelogio(agora);
+        throw new Error(
+          'A dispensa de GPS expirou. Capture a localização ou solicite uma nova dispensa.',
+        );
+      }
       throw new Error('Evidência de localização GPS indisponível para o marco.');
     }
 
@@ -476,52 +869,98 @@ export function useMarcoGps({
     const entrada: EntradaMarcoGps = {
       chave,
       versao: politica.versao,
-      ...(viagem.tipo_operacao === 'SVO' && deslocamentoAlvo
-        ? { deslocamentoId: deslocamentoAlvo }
-        : {}),
+      ...(tipoOperacao === 'SVO' && deslocamentoAlvo ? { deslocamentoId: deslocamentoAlvo } : {}),
       evidencia,
     };
     tentativaCongeladaRef.current = { chave, entrada };
     return entrada;
   }, [
+    acessoRevogado,
+    conflitoMarco,
     deslocamentoId,
     dispensaAprovada,
+    dispensas,
     ehGestor,
     emergenciaPermitida,
     exigido,
     modoEmergencia,
     motivoAdministrativo,
     motivoEmergencia,
+    permitePedidoSemAutorizacao,
     politica,
     posicao,
-    viagem.tipo_operacao,
+    tipoOperacao,
   ]);
 
   /**
-   * Em falha ambígua (5xx/rede/timeout), mantém `tentativaCongeladaRef` intacta para retry idempotente.
-   * Em erro definitivo de validação GPS (400/422), libera a chave e recarrega política/dispensas.
+   * Classifica o erro da transição:
+   * - 401/403: invalida autorização, limpa estado protegido e impede reenvio com evidência antiga.
+   * - 409 GPS_MARCO_CONFLITO: bloqueia envio obsoleto e reconcilia política/versão/deslocamento no servidor.
+   * - 409 GPS_CAPTURA_REUTILIZADA: libera chave e exige nova captura de GPS.
+   * - 422 GPS_DISPENSA_INVALIDA: invalida dispensa local, libera chave e reconsulta dispensas.
+   * - 400/422 definitivos: libera chave (e limpa GPS ou reconsulta política conforme o código).
+   * - Rede/5xx/429/outros 409 (ex.: GPS_REENVIO_CONFLITO): preserva `tentativaCongeladaRef` para retry idempotente.
    */
   const tratarErroTransicao = useCallback(
     (erro: unknown) => {
       if (!(erro instanceof ApiError)) return;
+
+      if (ehErroAutorizacao(erro)) {
+        perderAutorizacao(erro);
+        return;
+      }
+
+      if (erro.status === 409 && erro.codigo === 'GPS_MARCO_CONFLITO') {
+        setConflitoMarco({
+          reconciliando: true,
+          encerrado: false,
+          mensagem:
+            'A versão ou o deslocamento deste registro foi alterado no servidor. Atualizando o contexto oficial…',
+        });
+        void consultarPolitica({ reconciliandoConflito: true });
+        return;
+      }
+
+      if (erro.status === 409 && erro.codigo === 'GPS_CAPTURA_REUTILIZADA') {
+        tentativaCongeladaRef.current = null;
+        setPosicao(null);
+        setFalhaGps({
+          codigo: 'INDISPONIVEL',
+          mensagem: 'Esta leitura de GPS já foi utilizada em outro marco. Capture novamente.',
+        });
+        return;
+      }
+
       const definitivo =
         erro.status === 400 ||
         erro.status === 422 ||
         (erro.codigo !== undefined && CODIGOS_REGENERAR_MARCO.has(erro.codigo));
+
       if (definitivo) {
         tentativaCongeladaRef.current = null;
-        if (erro.codigo === 'GPS_DISPENSA_INVALIDA' && alvo) {
-          void consultarDispensas(alvo);
+        if (erro.codigo === 'GPS_DISPENSA_INVALIDA') {
+          setDispensas([]);
+          setInstanteRelogio(Date.now());
+          if (alvo) void consultarDispensas(alvo);
         }
-        if (erro.codigo === 'GPS_OBRIGATORIO' || erro.codigo === 'GPS_MARCO_CONFLITO') {
+        if (erro.codigo === 'GPS_HORARIO_INVALIDO' || erro.codigo === 'GPS_FORA_DO_PERIODO') {
+          setPosicao(null);
+        }
+        if (erro.codigo === 'GPS_OBRIGATORIO') {
           void consultarPolitica();
         }
       }
     },
-    [alvo, consultarDispensas, consultarPolitica],
+    [alvo, consultarDispensas, consultarPolitica, perderAutorizacao],
   );
 
   const baixaPrecisao = posicao !== null && precisaoGpsBaixa(posicao);
+  const bloqueadoPorEstado =
+    consultandoPolitica ||
+    capturando ||
+    acessoRevogado ||
+    conflitoMarco?.reconciliando === true ||
+    conflitoMarco?.encerrado === true;
   const prontoParaConfirmar = validarProntoParaEnvio() === null;
 
   return {
@@ -532,6 +971,9 @@ export function useMarcoGps({
     emergenciaPermitida,
     politica,
     alvo,
+    acessoRevogado,
+    conflitoMarco,
+    bloqueadoPorEstado,
     consultandoPolitica,
     erroPolitica,
     consultarPolitica,
@@ -543,11 +985,13 @@ export function useMarcoGps({
     capturarLocalizacao,
     dispensas,
     dispensaAprovada,
+    dispensaExpirada,
     pedidoPendente,
     ultimoPedidoRecusado,
     consultandoDispensas,
     enviandoDispensa,
     erroDispensa,
+    revalidacaoDispensaPendente,
     motivoDispensa,
     setMotivoDispensa,
     solicitarDispensa,
@@ -558,10 +1002,10 @@ export function useMarcoGps({
     ativarModoEmergencia,
     motivoEmergencia,
     alterarMotivoEmergencia,
-    prontoParaConfirmar,
     validarProntoParaEnvio,
     obterMarcoParaEnvio,
     tratarErroTransicao,
+    prontoParaConfirmar,
   };
 }
 

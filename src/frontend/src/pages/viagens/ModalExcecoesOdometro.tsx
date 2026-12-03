@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Alert, Badge, Button, Modal, Textarea } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
+import { useAuth } from '../../contexts/AuthContext';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
-import { mensagemDeErro } from '../../services/api/http';
+import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../../services/api/http';
 import {
   marcoGpsApi,
   type DecisaoRevisaoGps,
@@ -18,6 +19,31 @@ import type { TipoOperacaoViagem } from '../../types/viagem';
 type Fila = Awaited<ReturnType<typeof evidenciasOdometroApi.listarExcecoes>>;
 type AbaExcecoes = 'foto' | 'emergencias';
 
+const LIMITE_PAGINA_EMERGENCIAS = 50;
+const MAX_PAGINAS_BUSCA_POR_PASSO = 10;
+
+function ehErroAutorizacao(erro: unknown): boolean {
+  return erro instanceof ApiError && (erro.status === 401 || erro.status === 403);
+}
+
+function mesclarEmergencias(
+  existentes: EmergenciaGpsPendente[],
+  novas: EmergenciaGpsPendente[],
+): EmergenciaGpsPendente[] {
+  const porId = new Map<number, EmergenciaGpsPendente>();
+  for (const item of existentes) porId.set(item.id, item);
+  for (const item of novas) porId.set(item.id, item);
+  return Array.from(porId.values()).sort((a, b) => a.id - b.id);
+}
+
+function useAuthSeguro() {
+  try {
+    return useAuth();
+  } catch {
+    return null;
+  }
+}
+
 export function ModalExcecoesOdometro({
   tipo,
   onClose,
@@ -25,6 +51,17 @@ export function ModalExcecoesOdometro({
   tipo: TipoOperacaoViagem;
   onClose: () => void;
 }) {
+  const auth = useAuthSeguro();
+  const usuario = auth?.usuario ?? null;
+  const versaoSessao = auth?.versaoSessao ?? 0;
+  const [revisaoToken, setRevisaoToken] = useState(() => tokenStorage.revisao());
+
+  useEffect(() => {
+    return tokenStorage.aoMudar(() => {
+      setRevisaoToken(tokenStorage.revisao());
+    });
+  }, []);
+
   const exibirAbaEmergencias = recursoAtivo('gpsObrigatorio') || recursoAtivo('emergenciaGps');
   const [aba, setAba] = useState<AbaExcecoes>('foto');
   const [pagina, setPagina] = useState(1);
@@ -36,12 +73,48 @@ export function ModalExcecoesOdometro({
   const [salvando, setSalvando] = useState(false);
 
   const [emergencias, setEmergencias] = useState<EmergenciaGpsPendente[] | null>(null);
+  const [carregandoMaisEmergencias, setCarregandoMaisEmergencias] = useState(false);
+  const [temMaisEmergencias, setTemMaisEmergencias] = useState(false);
+  const [acessoEmergenciaRevogado, setAcessoEmergenciaRevogado] = useState(false);
   const [emergenciaSelecionada, setEmergenciaSelecionada] = useState<EmergenciaGpsPendente | null>(
     null,
   );
   const [justificativaEmergencia, setJustificativaEmergencia] = useState('');
   const [erroEmergencia, setErroEmergencia] = useState<string | null>(null);
-  const [revisaoEmergencia, setRevisaoEmergencia] = useState(0);
+
+  const contextoEmergencia = `${usuario?.id ?? ''}:${usuario?.perfil ?? ''}:${versaoSessao}:${revisaoToken}:${tipo}`;
+  const contextoEmergenciaRef = useRef(contextoEmergencia);
+  contextoEmergenciaRef.current = contextoEmergencia;
+  const geracaoEmergenciaRef = useRef(0);
+  const cursorAposRef = useRef(0);
+  const cargaEmergenciaCtrlRef = useRef<AbortController | null>(null);
+  const acaoEmergenciaCtrlRef = useRef<AbortController | null>(null);
+  const opCargaEmergenciaIdRef = useRef(0);
+  const opAcaoEmergenciaIdRef = useRef(0);
+
+  const cancelarEmergencias = useCallback(() => {
+    cargaEmergenciaCtrlRef.current?.abort();
+    cargaEmergenciaCtrlRef.current = null;
+    acaoEmergenciaCtrlRef.current?.abort();
+    acaoEmergenciaCtrlRef.current = null;
+  }, []);
+
+  const perderAcessoEmergencias = useCallback(
+    (falha: unknown) => {
+      geracaoEmergenciaRef.current += 1;
+      cancelarEmergencias();
+      cursorAposRef.current = 0;
+      setAcessoEmergenciaRevogado(true);
+      setEmergencias(null);
+      setTemMaisEmergencias(false);
+      setCarregandoMaisEmergencias(false);
+      setEmergenciaSelecionada(null);
+      setJustificativaEmergencia('');
+      setSalvando(false);
+      setErroEmergencia(mensagemDeErro(falha));
+    },
+    [cancelarEmergencias],
+  );
 
   useEffect(() => {
     let ativo = true;
@@ -59,23 +132,107 @@ export function ModalExcecoesOdometro({
     };
   }, [tipo, pagina, revisao]);
 
+  const carregarEmergencias = useCallback(
+    async (modo: 'reiniciar' | 'mais') => {
+      if (!exibirAbaEmergencias) return;
+
+      cargaEmergenciaCtrlRef.current?.abort();
+      const ctrl = new AbortController();
+      cargaEmergenciaCtrlRef.current = ctrl;
+      const ctx = contextoEmergenciaRef.current;
+      const gen = geracaoEmergenciaRef.current;
+      const opId = ++opCargaEmergenciaIdRef.current;
+
+      const aindaValido = () =>
+        !ctrl.signal.aborted &&
+        ctx === contextoEmergenciaRef.current &&
+        gen === geracaoEmergenciaRef.current &&
+        opId === opCargaEmergenciaIdRef.current;
+
+      if (modo === 'reiniciar') {
+        cursorAposRef.current = 0;
+        setEmergencias(null);
+        setTemMaisEmergencias(false);
+        setAcessoEmergenciaRevogado(false);
+      } else {
+        setCarregandoMaisEmergencias(true);
+      }
+      setErroEmergencia(null);
+
+      try {
+        let cursor = modo === 'reiniciar' ? 0 : cursorAposRef.current;
+        let temMais = false;
+        const coletados: EmergenciaGpsPendente[] = [];
+
+        for (let passo = 0; passo < MAX_PAGINAS_BUSCA_POR_PASSO; passo += 1) {
+          const lote = await marcoGpsApi.listarEmergencias(cursor, ctrl.signal);
+          if (!aindaValido()) return;
+
+          for (const item of lote) {
+            if (item.operacao === tipo) {
+              coletados.push(item);
+            }
+          }
+
+          const ultimoId = lote.length > 0 ? lote[lote.length - 1]!.id : cursor;
+          if (lote.length < LIMITE_PAGINA_EMERGENCIAS || ultimoId <= cursor) {
+            cursor = ultimoId;
+            temMais = false;
+            break;
+          }
+
+          cursor = ultimoId;
+          temMais = true;
+          if (coletados.length > 0) {
+            break;
+          }
+        }
+
+        if (!aindaValido()) return;
+        cursorAposRef.current = cursor;
+        setTemMaisEmergencias(temMais);
+        setEmergencias((anteriores) =>
+          modo === 'reiniciar'
+            ? mesclarEmergencias([], coletados)
+            : mesclarEmergencias(anteriores ?? [], coletados),
+        );
+      } catch (falha) {
+        if (!aindaValido() || (falha instanceof ApiError && falha.codigo === CODIGO_CANCELADO)) {
+          return;
+        }
+        if (ehErroAutorizacao(falha)) {
+          perderAcessoEmergencias(falha);
+          return;
+        }
+        setErroEmergencia(mensagemDeErro(falha));
+      } finally {
+        if (aindaValido()) {
+          setCarregandoMaisEmergencias(false);
+        }
+      }
+    },
+    [exibirAbaEmergencias, perderAcessoEmergencias, tipo],
+  );
+
   useEffect(() => {
-    if (!exibirAbaEmergencias || aba !== 'emergencias') return;
-    let ativo = true;
+    geracaoEmergenciaRef.current += 1;
+    cancelarEmergencias();
+    cursorAposRef.current = 0;
     setEmergencias(null);
+    setTemMaisEmergencias(false);
+    setCarregandoMaisEmergencias(false);
+    setAcessoEmergenciaRevogado(false);
+    setEmergenciaSelecionada(null);
+    setJustificativaEmergencia('');
     setErroEmergencia(null);
-    marcoGpsApi.listarEmergencias(0).then(
-      (lista) => {
-        if (ativo) setEmergencias(lista.filter((item) => item.operacao === tipo));
-      },
-      (falha) => {
-        if (ativo) setErroEmergencia(mensagemDeErro(falha));
-      },
-    );
+    if (exibirAbaEmergencias && aba === 'emergencias') {
+      void carregarEmergencias('reiniciar');
+    }
     return () => {
-      ativo = false;
+      geracaoEmergenciaRef.current += 1;
+      cancelarEmergencias();
     };
-  }, [aba, exibirAbaEmergencias, revisaoEmergencia, tipo]);
+  }, [aba, cancelarEmergencias, carregarEmergencias, contextoEmergencia, exibirAbaEmergencias]);
 
   const decidir = async (decisao: DecisaoExcecaoOdometro) => {
     if (!pedido || salvando || justificativa.trim().length < 10) return;
@@ -95,22 +252,55 @@ export function ModalExcecoesOdometro({
   };
 
   const decidirEmergencia = async (decisao: DecisaoRevisaoGps) => {
-    if (!emergenciaSelecionada || salvando || justificativaEmergencia.trim().length < 5) return;
+    if (
+      !emergenciaSelecionada ||
+      salvando ||
+      acessoEmergenciaRevogado ||
+      justificativaEmergencia.trim().length < 5
+    ) {
+      return;
+    }
+
+    acaoEmergenciaCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    acaoEmergenciaCtrlRef.current = ctrl;
+    const ctx = contextoEmergenciaRef.current;
+    const gen = geracaoEmergenciaRef.current;
+    const opId = ++opAcaoEmergenciaIdRef.current;
+    const alvoId = emergenciaSelecionada.id;
+
+    const aindaValido = () =>
+      !ctrl.signal.aborted &&
+      ctx === contextoEmergenciaRef.current &&
+      gen === geracaoEmergenciaRef.current &&
+      opId === opAcaoEmergenciaIdRef.current;
+
     setSalvando(true);
     setErroEmergencia(null);
     try {
       await marcoGpsApi.decidirEmergencia(
-        emergenciaSelecionada.id,
+        alvoId,
         decisao,
         justificativaEmergencia.trim(),
+        ctrl.signal,
       );
+      if (!aindaValido()) return;
       setEmergenciaSelecionada(null);
       setJustificativaEmergencia('');
-      setRevisaoEmergencia((atual) => atual + 1);
+      await carregarEmergencias('reiniciar');
     } catch (falha) {
+      if (!aindaValido() || (falha instanceof ApiError && falha.codigo === CODIGO_CANCELADO)) {
+        return;
+      }
+      if (ehErroAutorizacao(falha)) {
+        perderAcessoEmergencias(falha);
+        return;
+      }
       setErroEmergencia(mensagemDeErro(falha));
     } finally {
-      setSalvando(false);
+      if (aindaValido()) {
+        setSalvando(false);
+      }
     }
   };
 
@@ -264,10 +454,16 @@ export function ModalExcecoesOdometro({
             </Alert>
           )}
           {!emergencias && !erroEmergencia && <p role="status">Carregando emergências GPS…</p>}
-          {emergencias?.length === 0 && (
+          {emergencias?.length === 0 && !temMaisEmergencias && (
             <p className="text-sm text-text-muted">
               Nenhuma exceção emergencial de GPS pendente de revisão.
             </p>
+          )}
+          {emergencias?.length === 0 && temMaisEmergencias && (
+            <Alert tone="warning" className="mb-3">
+              Nenhuma emergência desta operação nas páginas consultadas até agora. Continue buscando
+              para verificar o restante da fila.
+            </Alert>
           )}
           <ul className="grid gap-3">
             {emergencias?.map((item) => (
@@ -320,7 +516,7 @@ export function ModalExcecoesOdometro({
                     type="button"
                     variant="outline"
                     className="min-h-11"
-                    disabled={salvando}
+                    disabled={salvando || acessoEmergenciaRevogado}
                     onClick={() => {
                       setEmergenciaSelecionada(item);
                       setJustificativaEmergencia('');
@@ -333,15 +529,32 @@ export function ModalExcecoesOdometro({
               </li>
             ))}
           </ul>
+          {carregandoMaisEmergencias && (
+            <p role="status" className="mt-3 text-xs text-text-muted">
+              Carregando mais emergências GPS…
+            </p>
+          )}
           <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={salvando}
-              onClick={() => setRevisaoEmergencia((atual) => atual + 1)}
-            >
-              Atualizar
-            </Button>
+            {!acessoEmergenciaRevogado && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={salvando || carregandoMaisEmergencias}
+                onClick={() => void carregarEmergencias('reiniciar')}
+              >
+                Atualizar
+              </Button>
+            )}
+            {!acessoEmergenciaRevogado && temMaisEmergencias && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={salvando || carregandoMaisEmergencias}
+                onClick={() => void carregarEmergencias('mais')}
+              >
+                {emergencias?.length === 0 ? 'Continuar buscando' : 'Carregar mais emergências'}
+              </Button>
+            )}
           </div>
         </>
       )}

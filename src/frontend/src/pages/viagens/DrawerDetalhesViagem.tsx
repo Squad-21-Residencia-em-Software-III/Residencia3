@@ -109,7 +109,10 @@ export function DrawerDetalhesViagem({
   const { usuario, versaoSessao } = useAuth();
   const gestorDaFrota =
     usuario?.perfil === PERFIS.ADMINISTRADOR || usuario?.perfil === PERFIS.GESTOR_FROTA;
+  const gestorSvo =
+    usuario?.perfil === PERFIS.ADMINISTRADOR || usuario?.perfil === PERFIS.GESTOR_SVO;
   const [viagemState, setViagemState] = useState<Viagem | null>(viagemProp);
+  const [revisaoRoteiro, setRevisaoRoteiro] = useState(0);
 
   useEffect(() => {
     if (viagemProp) {
@@ -284,17 +287,20 @@ export function DrawerDetalhesViagem({
               key={`${usuario?.id}-${viagemProp.solicitacao_id}`}
               solicitacaoId={viagemProp.solicitacao_id}
               podeRevisar={viagemProp.status === 'AGENDADA' || viagemProp.status === 'EM_ANDAMENTO'}
-              onRevisado={onRoteiroRevisado}
+              onRevisado={() => {
+                setRevisaoRoteiro((atual) => atual + 1);
+                onRoteiroRevisado?.();
+              }}
             />
           )}
         {viagemProp &&
           !somentePropria &&
-          (usuario?.perfil === PERFIS.ADMINISTRADOR ||
-            usuario?.perfil === PERFIS.GESTOR_FROTA ||
-            usuario?.perfil === PERFIS.GESTOR_SVO) && (
+          ((viagemProp.tipo_operacao === 'ADMINISTRATIVA' && gestorDaFrota) ||
+            (viagemProp.tipo_operacao === 'SVO' && gestorSvo)) && (
             <SecaoDispensasGpsGestor
-              key={`gps-${usuario.id}-${viagemProp.tipo_operacao}-${viagemProp.id}-${viagemProp.status}`}
+              key={`gps-${usuario?.id}-${viagemProp.tipo_operacao}-${viagemProp.id}-${viagemProp.status}`}
               viagem={viagemProp}
+              revisaoRoteiro={revisaoRoteiro}
             />
           )}
         {/* 1. Card de Partida e Destino (Fundo suave estilizado) */}

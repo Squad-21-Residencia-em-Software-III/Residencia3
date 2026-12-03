@@ -100,8 +100,7 @@ function FormularioFinalizarViagem({
       envioEmCurso.current ||
       foto.consultando ||
       foto.validandoArquivo ||
-      gps.consultandoPolitica ||
-      gps.capturando
+      gps.bloqueadoPorEstado
     ) {
       return;
     }
@@ -261,9 +260,7 @@ function FormularioFinalizarViagem({
           )}
           <Button
             type="submit"
-            disabled={
-              foto.consultando || foto.validandoArquivo || gps.consultandoPolitica || gps.capturando
-            }
+            disabled={foto.consultando || foto.validandoArquivo || gps.bloqueadoPorEstado}
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >
