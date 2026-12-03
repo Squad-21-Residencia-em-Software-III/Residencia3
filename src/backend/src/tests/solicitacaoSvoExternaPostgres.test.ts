@@ -758,6 +758,67 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
     });
   });
 
+    it('SCRUM-270: detalhes minimizados e correção administrativa concorrente com versão e auditoria', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      const base = `/api/solicitacoes-svo/${id}`;
+      await request(app).get(`${base}/detalhes-externos`).set('Authorization', solicitante.token).expect(403);
+      const semAssociacao = await conta(admin, 'GESTOR_SVO');
+      await admin('gestores_unidades').where({ usuario_id: semAssociacao.id }).delete();
+      await request(app).get(`${base}/detalhes-externos`).set('Authorization', semAssociacao.token).expect(403);
+      await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', semAssociacao.token).send({}).expect(403);
+      const revogado = await conta(admin, 'GESTOR_SVO');
+      await admin('usuarios').where({ id: revogado.id }).increment('versao_sessao', 1);
+      await request(app).get(`${base}/detalhes-externos`).set('Authorization', revogado.token).expect(401);
+      await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', revogado.token).send({}).expect(401);
+      const detalhes = await request(app).get(`${base}/detalhes-externos`).set('Authorization', gestorSvo.token).expect(200);
+      expect(detalhes.headers['cache-control']).toContain('no-store');
+      expect(detalhes.body).toMatchObject({ tipo_solicitante: 'PESSOA_FISICA', numero_imovel: '10' });
+      expect(JSON.stringify(detalhes.body)).not.toMatch(/cpf|telefone|email|credencial|medic/i);
+      await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', solicitante.token).send({}).expect(403);
+      const verificar = (versao: number) => request(app).post(`${base}/verificacao-autenticidade`)
+        .set('Authorization', gestorSvo.token).send({ versao });
+      const versao = detalhes.body.versao_dados;
+      expect((await verificar(versao).expect(200)).body).toEqual({ solicitacao_id: id, registrada: true, versao });
+      const snapshot = () => request(app).get(`${base}/detalhes-externos`).set('Authorization', gestorSvo.token).expect(200);
+      expect((await snapshot()).body.versao_conferida).toBe(versao);
+      const antigo = await request(app).get(base).set('Authorization', gestorSvo.token).expect(200);
+      expect(antigo.body.local_ocorrencia).toBe('Rua Ficticia dos Testes');
+      await request(app).patch(`${base}/iniciar-analise`).set('Authorization', gestorSvo.token).expect(200);
+      await request(app).post(`${URL_EXTERNA}/correcao`).set('Idempotency-Key', tentativa().chave)
+        .send({ protocolo, credencial, versao, local_ocorrencia: 'Rua B do portal' }).expect(200);
+      expect((await snapshot()).body).toMatchObject({ local_ocorrencia: 'Rua B do portal',
+        versao_dados: versao + 1, local_lat: null, local_lng: null, versao_conferida: null });
+      await verificar(versao).expect(409);
+      const payload = { versao: versao + 1, local_ocorrencia: 'Rua alterada sintetica', coordenadas: null,
+        numero_imovel: null, sem_numero_imovel: true, complemento_ocorrencia: null, ponto_referencia: 'Praça nova' };
+      await request(app).patch(`${base}/local-triagem`).set('Authorization', solicitante.token).send(payload).expect(403);
+      await request(app).patch(`${base}/local-triagem`).set('Authorization', semAssociacao.token).send(payload).expect(403);
+      const corrigir = (token: string) => request(app).patch(`${base}/local-triagem`).set('Authorization', token).send(payload);
+      await request(app).patch(`${base}/local-triagem`).set('Authorization', gestorSvo.token)
+        .send({ ...payload, numero_imovel: '30' }).expect(400);
+      const respostas = await Promise.all([corrigir(gestorSvo.token), corrigir(administrador.token)]);
+      expect(respostas.map(r => r.status).sort()).toEqual([200, 409]);
+      expect(await solicitacaoPorProtocolo(protocolo)).toMatchObject({ local_ocorrencia: payload.local_ocorrencia, local_lat: null, local_lng: null });
+      expect((await snapshot()).body).toMatchObject({ versao_dados: versao + 2, versao_conferida: null,
+        numero_imovel: null, sem_numero_imovel: true, complemento_ocorrencia: null, ponto_referencia: 'Praça nova' });
+      const audit = await db('auditorias').where('modulo', 'SOLICITACOES_SVO').where('acao', 'like', `%SVO id=${id} %`)
+        .select('acao', 'usuario_id', 'data_hora');
+      expect(audit.filter(a => a.acao.startsWith('REGISTROU_VERIFICACAO_MANUAL_AUTENTICIDADE_SVO'))).toEqual([
+        expect.objectContaining({ acao: `REGISTROU_VERIFICACAO_MANUAL_AUTENTICIDADE_SVO id=${id} versao=${versao}`,
+          usuario_id: gestorSvo.id, data_hora: expect.any(Date) }),
+      ]);
+      expect(audit.filter(a => a.acao.startsWith('CORRIGIU_LOCAL_TRIAGEM_SVO'))).toHaveLength(1);
+      const acompanhamento = await consultar(protocolo, credencial).expect(200);
+      expect(acompanhamento.body).toMatchObject({ versao: versao + 2 });
+      expect(acompanhamento.body).not.toHaveProperty('versao_conferida');
+      const confirmada = await request(app).patch(`${base}/confirmar`).set('Authorization', gestorSvo.token).expect(201);
+      expect(confirmada.body.solicitacao).toMatchObject({ local_ocorrencia: payload.local_ocorrencia, local_lat: null, local_lng: null });
+      expect(await db('ordens_svo').where({ solicitacao_id: id })).toHaveLength(1);
+    });
+
     it('SCRUM-268: pedido pendente não cancela a ordem, repetição é única e gestor decide atomicamente', async () => {
       const criada = await enviar(corpo(), tentativa()).expect(201);
       const { protocolo, credencial } = criada.body;
