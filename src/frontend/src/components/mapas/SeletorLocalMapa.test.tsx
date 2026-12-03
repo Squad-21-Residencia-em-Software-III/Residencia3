@@ -93,7 +93,7 @@ afterEach(() => {
 describe('SeletorLocalMapa', () => {
   it.each([['-10', ''], ['91', '-37'], ['-10', '-181'], ['Infinity', '0'], ['1e1', '0']])(
     'não consulta com latitude %s e longitude %s inválidas', (latitude, longitude) => {
-      render(<Harness />);
+      render(<Harness exibicaoCoordenadas="abertas" />);
       const campoLatitude = screen.getByRole('textbox', { name: 'Latitude' });
       fireEvent.change(campoLatitude, { target: { value: latitude } });
       fireEvent.change(screen.getByRole('textbox', { name: 'Longitude' }), { target: { value: longitude } });
@@ -112,6 +112,13 @@ describe('SeletorLocalMapa', () => {
     await teclado.tab(); // endereço
     await teclado.tab(); // GPS
     await teclado.tab(); // abrir mapa
+    await teclado.tab();
+    const alternar = screen.getByRole('button', { name: 'Informar coordenadas manualmente' });
+    expect(alternar).toHaveFocus();
+    expect(alternar).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('textbox', { name: 'Latitude' })).not.toBeInTheDocument();
+    await teclado.keyboard('{Enter}');
+    expect(alternar).toHaveAttribute('aria-expanded', 'true');
     await teclado.tab();
     expect(screen.getByRole('textbox', { name: 'Latitude' })).toHaveFocus();
     await teclado.keyboard('-10,91');
@@ -144,7 +151,7 @@ describe('SeletorLocalMapa', () => {
     vi.mocked(mapasApi.buscar).mockReturnValueOnce(new Promise((resolver) => { resolverCep = resolver; }));
     vi.mocked(mapasApi.reverso).mockReturnValueOnce(new Promise((resolver) => { resolverReverso = resolver; }));
     const confirmar = vi.fn();
-    render(<Harness onSelecaoSpy={confirmar} modoPublico />);
+    render(<Harness onSelecaoSpy={confirmar} modoPublico exibicaoCoordenadas="abertas" />);
     const endereco = screen.getByRole('combobox');
     fireEvent.change(endereco, { target: { value: '49075100' } });
     await act(() => vi.advanceTimersByTimeAsync(400));
@@ -168,7 +175,7 @@ describe('SeletorLocalMapa', () => {
     const confirmar = vi.fn();
     const onChange = vi.fn();
     render(<Harness valorInicial="Endereço confirmado" coordenadasIniciais={ENDERECO_ARACAJU.coordenadas}
-      onChangeSpy={onChange} onSelecaoSpy={confirmar} />);
+      onChangeSpy={onChange} onSelecaoSpy={confirmar} exibicaoCoordenadas="abertas" />);
 
     const latitude = screen.getByRole('textbox', { name: 'Latitude' });
     const longitude = screen.getByRole('textbox', { name: 'Longitude' });
@@ -238,21 +245,34 @@ describe('SeletorLocalMapa', () => {
     },
   );
 
-  it('substitui o endereço antigo quando o reverso falha e oferece a confirmação territorial', async () => {
+  it('mantém o texto digitado quando o reverso falha e oferece a confirmação territorial', async () => {
     vi.mocked(mapasApi.reverso).mockRejectedValueOnce(new ApiError('Offline', 0));
     const confirmar = vi.fn();
-    render(<Harness valorInicial="Endereço antigo" onSelecaoSpy={confirmar} />);
+    render(<Harness valorInicial="Portão 2 do HEMOSE" onSelecaoSpy={confirmar} exibicaoCoordenadas="abertas" />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Latitude' }), { target: { value: '-23.5614' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Longitude' }), { target: { value: '-46.6559' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar coordenadas' }));
-    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('-23.5614, -46.6559'));
+    expect(await screen.findByText(/O texto digitado foi mantido; não foi possível consultar/)).toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toHaveValue('Portão 2 do HEMOSE');
+    expect(screen.queryByTestId('seletor-local-endereco-no-ponto')).not.toBeInTheDocument();
     const territorial = screen.getByRole('checkbox', { name: /fora de Sergipe/ });
     fireEvent.click(territorial);
     expect(territorial).toBeChecked();
     expect(confirmar).toHaveBeenCalledWith(expect.objectContaining({ foraDeSergipe: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Limpar ponto no mapa' }));
-    expect(screen.getByRole('combobox')).toHaveValue('');
+    expect(screen.getByRole('combobox')).toHaveValue('Portão 2 do HEMOSE');
     expect(territorial).not.toBeInTheDocument();
+  });
+
+  it('troca o texto pelas coordenadas quando o campo só tinha coordenadas e o reverso falha', async () => {
+    vi.mocked(mapasApi.reverso).mockRejectedValueOnce(new ApiError('Offline', 0));
+    render(<Harness valorInicial="-10.9, -37.05" exibicaoCoordenadas="abertas" />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Latitude' }), { target: { value: '-23.5614' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Longitude' }), { target: { value: '-46.6559' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar coordenadas' }));
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('-23.5614, -46.6559'));
+    fireEvent.click(screen.getByRole('button', { name: 'Limpar ponto no mapa' }));
+    expect(screen.getByRole('combobox')).toHaveValue('');
   });
 
   it('cancela imediatamente a busca iniciada quando o texto muda durante o debounce', async () => {
@@ -581,7 +601,7 @@ describe('SeletorLocalMapa', () => {
     const onSelecaoSpy = vi.fn();
     const onChangeSpy = vi.fn();
 
-    render(<Harness exibicaoMapa="aberto" onSelecaoSpy={onSelecaoSpy} onChangeSpy={onChangeSpy} />);
+    render(<Harness exibicaoMapa="aberto" exibicaoCoordenadas="abertas" onSelecaoSpy={onSelecaoSpy} onChangeSpy={onChangeSpy} />);
 
     await screen.findByTestId('mock-maplibre');
     fireEvent.click(screen.getByRole('button', { name: 'Clicar no mapa' }));
@@ -735,5 +755,158 @@ describe('SeletorLocalMapa', () => {
       await vi.advanceTimersByTimeAsync(410);
     });
     expect(screen.getByText(/Muitas consultas em sequência/i)).toBeInTheDocument();
+  });
+});
+
+describe('SeletorLocalMapa: coordenadas recolhidas e ponto pelo texto', () => {
+  const alternar = () => screen.getByRole('button', { name: 'Informar coordenadas manualmente' });
+
+  it('começa com latitude e longitude recolhidas e abre pelo botão', () => {
+    render(<Harness />);
+    expect(alternar()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('textbox', { name: 'Latitude' })).not.toBeInTheDocument();
+    fireEvent.click(alternar());
+    expect(alternar()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('group', { name: 'Coordenadas opcionais' })).toHaveAttribute('id', alternar().getAttribute('aria-controls'));
+    fireEvent.click(alternar());
+    expect(screen.queryByRole('textbox', { name: 'Latitude' })).not.toBeInTheDocument();
+  });
+
+  it('mostra as coordenadas confirmadas em texto discreto com o painel fechado', () => {
+    render(<Harness valorInicial="HEMOSE" coordenadasIniciais={{ latitude: -10.91, longitude: -37.07 }} />);
+    expect(screen.getByText('(-10.91, -37.07)')).toBeInTheDocument();
+    expect(screen.queryByTestId('seletor-local-badge-sem-ponto')).not.toBeInTheDocument();
+  });
+
+  it('fechar o painel descarta só a digitação, sem mexer no ponto confirmado', () => {
+    const onChange = vi.fn();
+    render(<Harness valorInicial="HEMOSE" coordenadasIniciais={{ latitude: -10.91, longitude: -37.07 }} onChangeSpy={onChange} />);
+    fireEvent.click(alternar());
+    fireEvent.change(screen.getByRole('textbox', { name: 'Latitude' }), { target: { value: '-11' } });
+    fireEvent.click(alternar());
+    fireEvent.click(alternar());
+    expect(screen.getByRole('textbox', { name: 'Latitude' })).toHaveValue('-10.91');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(mapasApi.reverso).not.toHaveBeenCalled();
+  });
+
+  it('mantém as coordenadas abertas na edição institucional (Gestão de Unidades)', () => {
+    render(<Harness preservarLocalizacaoInstitucional valorInicial="Rua A, 10" />);
+    expect(alternar()).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('textbox', { name: 'Latitude' })).toBeInTheDocument();
+  });
+
+  it('abre as coordenadas sozinho quando o mapa não carrega', async () => {
+    vi.mocked(suporteWebgl.verificarSuporteWebgl).mockReturnValue(false);
+    render(<Harness exibicaoMapa="aberto" />);
+    expect(await screen.findByRole('textbox', { name: 'Latitude' })).toBeInTheDocument();
+    expect(alternar()).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('confirmar coordenadas mantém o nome digitado e oferece o endereço do ponto', async () => {
+    vi.mocked(mapasApi.reverso).mockResolvedValueOnce({ resultados: [ENDERECO_ARACAJU], degradado: false });
+    const onSelecao = vi.fn();
+    render(<Harness valorInicial="LACEN - portão dos fundos" onSelecaoSpy={onSelecao} exibicaoCoordenadas="abertas" />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Latitude' }), { target: { value: '-10.9167' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Longitude' }), { target: { value: '-37.0772' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar coordenadas' }));
+
+    const cartao = await screen.findByTestId('seletor-local-endereco-no-ponto');
+    expect(cartao).toHaveTextContent('Endereço neste ponto: Av. Augusto Franco, 1200');
+    expect(screen.getByRole('combobox')).toHaveValue('LACEN - portão dos fundos');
+    expect(screen.getByText('Ponto definido pelas coordenadas. O texto digitado foi mantido.')).toBeInTheDocument();
+    expect(onSelecao).toHaveBeenLastCalledWith(expect.objectContaining({
+      endereco: 'LACEN - portão dos fundos', origem: 'manual', coordenadas: { latitude: -10.9167, longitude: -37.0772 },
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Usar este endereço' }));
+    expect(screen.getByRole('combobox')).toHaveProperty('value', expect.stringContaining('Av. Augusto Franco, 1200'));
+    expect(screen.queryByTestId('seletor-local-endereco-no-ponto')).not.toBeInTheDocument();
+    expect(onSelecao).toHaveBeenLastCalledWith(expect.objectContaining({
+      origem: 'busca', coordenadas: { latitude: -10.9167, longitude: -37.0772 },
+    }));
+  });
+
+  it('com o campo vazio, confirmar coordenadas preenche o endereço como antes', async () => {
+    vi.mocked(mapasApi.reverso).mockResolvedValueOnce({ resultados: [ENDERECO_ARACAJU], degradado: false });
+    render(<Harness exibicaoCoordenadas="abertas" />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Latitude' }), { target: { value: '-10.9167' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Longitude' }), { target: { value: '-37.0772' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar coordenadas' }));
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveProperty('value', expect.stringContaining('Av. Augusto Franco')));
+    expect(screen.queryByTestId('seletor-local-endereco-no-ponto')).not.toBeInTheDocument();
+  });
+
+  it('ao sair do campo, busca o ponto do texto digitado sem trocar o texto', async () => {
+    vi.mocked(mapasApi.buscar).mockResolvedValue({ resultados: [ENDERECO_ARACAJU], degradado: false });
+    const onChange = vi.fn();
+    const onSelecao = vi.fn();
+    render(<Harness onChangeSpy={onChange} onSelecaoSpy={onSelecao} />);
+    const endereco = screen.getByRole('combobox');
+    act(() => endereco.focus());
+    fireEvent.change(endereco, { target: { value: 'Av Augusto Franco 1200' } });
+    expect(screen.getByTestId('seletor-local-badge-sem-ponto')).toHaveTextContent('Sem ponto no mapa');
+    act(() => endereco.blur());
+
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith('Av Augusto Franco 1200', { latitude: -10.9167, longitude: -37.0772 }));
+    expect(mapasApi.buscar).toHaveBeenCalledWith(expect.objectContaining({ q: 'Av Augusto Franco 1200' }));
+    expect(onSelecao).toHaveBeenCalledWith(expect.objectContaining({ origem: 'busca', endereco: 'Av Augusto Franco 1200' }));
+    expect(endereco).toHaveValue('Av Augusto Franco 1200');
+    expect(screen.getByText(/Ponto encontrado pelo texto digitado/)).toBeInTheDocument();
+    expect(screen.getByTestId('seletor-local-endereco-no-ponto')).toBeInTheDocument();
+    expect(screen.queryByTestId('seletor-local-badge-sem-ponto')).not.toBeInTheDocument();
+  });
+
+  it('avisa sem bloquear quando o texto não é encontrado no mapa', async () => {
+    vi.mocked(mapasApi.buscar).mockResolvedValue({ resultados: [], degradado: false });
+    const onChange = vi.fn();
+    render(<Harness onChangeSpy={onChange} />);
+    const endereco = screen.getByRole('combobox');
+    act(() => endereco.focus());
+    fireEvent.change(endereco, { target: { value: 'Sítio Boa Esperança' } });
+    act(() => endereco.blur());
+    expect(await screen.findByText(/Não encontramos este endereço no mapa/)).toBeInTheDocument();
+    expect(onChange).toHaveBeenLastCalledWith('Sítio Boa Esperança', null);
+    expect(screen.getByTestId('seletor-local-badge-sem-ponto')).toBeInTheDocument();
+    expect(endereco).toBeEnabled();
+  });
+
+  it('aproveita as sugestões já carregadas em vez de consultar de novo', async () => {
+    vi.useFakeTimers();
+    vi.mocked(mapasApi.buscar).mockResolvedValueOnce({ resultados: [ENDERECO_ARACAJU], degradado: false });
+    const onChange = vi.fn();
+    render(<Harness onChangeSpy={onChange} />);
+    const endereco = screen.getByRole('combobox');
+    act(() => endereco.focus());
+    fireEvent.change(endereco, { target: { value: 'Avenida Augusto Franco' } });
+    await act(() => vi.advanceTimersByTimeAsync(400));
+    expect(screen.getByRole('option')).toBeInTheDocument();
+    act(() => endereco.blur());
+    expect(mapasApi.buscar).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith('Avenida Augusto Franco', { latitude: -10.9167, longitude: -37.0772 });
+  });
+
+  it.each([
+    ['no portal público', { modoPublico: true }, 'Avenida Augusto Franco'],
+    ['para CEP (já tem busca própria)', {}, '49075-100'],
+  ])('não busca o ponto ao sair do campo %s', async (_caso, props, texto) => {
+    vi.mocked(mapasApi.buscar).mockResolvedValue({ resultados: [], degradado: false });
+    render(<Harness {...props} />);
+    const endereco = screen.getByRole('combobox');
+    act(() => endereco.focus());
+    fireEvent.change(endereco, { target: { value: texto } });
+    act(() => endereco.blur());
+    await act(async () => {});
+    // Sem esperar o debounce das sugestões: qualquer chamada aqui viria da busca ao sair do campo.
+    expect(mapasApi.buscar).not.toHaveBeenCalled();
+  });
+
+  it('não busca o ponto quando a pessoa só passa pelo campo sem editar', async () => {
+    render(<Harness valorInicial="Avenida Augusto Franco" />);
+    const endereco = screen.getByRole('combobox');
+    act(() => endereco.focus());
+    act(() => endereco.blur());
+    await act(async () => {});
+    expect(mapasApi.buscar).not.toHaveBeenCalled();
   });
 });

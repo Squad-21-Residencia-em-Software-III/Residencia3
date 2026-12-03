@@ -23,6 +23,7 @@ Componente reutilizável de seleção de endereço/coordenadas e cliente REST de
 | `operacao` | `'ADM' \| 'SVO'` | `'ADM'` | Escopo operacional enviado ao backend (`/api/mapas/*`). |
 | `modoPublico` | `boolean` | `false` | Usa `/api/portal-svo/mapas/*` sem cookies/Bearer (`credentials: 'omit'`, `cache: 'no-store'`), aceitando CEP e reverso, com degradação silenciosa quando desativado. |
 | `exibicaoMapa` | `'expansivel' \| 'aberto'` | `'expansivel'` | Define se o mapa abre imediatamente ou sob demanda pelo botão `"Abrir mapa"`. |
+| `exibicaoCoordenadas` | `'recolhidas' \| 'abertas'` | `'recolhidas'` (`'abertas'` com `preservarLocalizacaoInstitucional`) | Define se latitude e longitude aparecem logo ou ficam sob o botão `"Informar coordenadas manualmente"`. Abrem sozinhas quando o mapa não carrega. |
 | `exibirAtalhosUnidades` | `boolean` | `true` (interno) / `false` (público) | Exibe chips rápidos `HEMOSE`, `SVO` e `LACEN`. |
 | `exibirBotaoGps` | `boolean` | `true` | Exibe o botão `"Usar minha localização"`. |
 | `alturaMapa` | `string` | `'260px'` | Altura do contêiner do mapa. |
@@ -52,9 +53,18 @@ Componente reutilizável de seleção de endereço/coordenadas e cliente REST de
 - **Fora de Sergipe:** exibe aviso `role="alert"` com confirmação consciente via checkbox, sem impedir o envio.
 - **Acessibilidade:** `role="combobox"` / `listbox` / `option` navegável por teclado (`ArrowDown`, `ArrowUp`, `Enter`, `Escape`), ajuste de coordenadas por teclado e suporte a `prefers-reduced-motion`.
 
+## Coordenadas recolhidas e ponto pelo texto (SCRUM-277, revisão de 02/12)
+
+Ajuste pedido na revisão do Yarllei depois do PR #246: latitude e longitude não precisam ficar sempre à vista, e a rota deve sair do endereço, como no Google Maps.
+
+- **Campos recolhidos por padrão.** Latitude e longitude ficam sob o botão `"Informar coordenadas manualmente"` (`aria-expanded`/`aria-controls`). Com o painel fechado e um ponto confirmado, aparece só o par `(lat, lon)` em texto discreto. Fechar o painel com digitação pela metade descarta só o rascunho; o ponto confirmado fica como estava. Os campos continuam existindo: são a alternativa por teclado e leitor de tela ao clique no mapa. Abrem sozinhos quando o mapa não carrega (sem WebGL) e ficam abertos na Gestão de Unidades (`preservarLocalizacaoInstitucional`), onde a coordenada oficial precisa ser conferida.
+- **Ponto encontrado pelo texto.** Ao sair do campo de endereço depois de editar, se ainda não há ponto, o seletor procura o texto no mapa. Usa a primeira sugestão já carregada e, sem lista, faz uma consulta própria, que não cancela a busca de sugestões. O texto digitado não muda; o endereço encontrado aparece em `"Endereço neste ponto"`. Não roda no portal público, para CEP (que já tem busca própria), com texto bloqueado por `consultaTextoValidaParaBusca`, com busca de sugestões em andamento ou quando a pessoa só passou pelo campo. Se não encontrar, avisa sem bloquear.
+- **Nome digitado não é trocado.** Confirmar coordenadas com um texto já escrito ("LACEN - portão dos fundos") mantém o texto e mostra `"Endereço neste ponto: …"` com o botão `"Usar este endereço"`, que aplica o endereço do reverso. Com o campo vazio ou só com um rótulo de coordenadas, o comportamento anterior continua: o endereço do reverso entra no campo. Clique no mapa, arraste do marcador e GPS também continuam substituindo o texto.
+- **Indicador.** Com texto e sem ponto, aparece a etiqueta `"Sem ponto no mapa"` (`"Buscando o ponto…"` durante a consulta). Não bloqueia o envio.
+
 ## Ajuste de coordenadas por teclado
 
-Com a cartografia ativa, o seletor oferece campos opcionais para latitude e longitude mesmo com o mapa recolhido ou sem WebGL. Aceita ponto ou vírgula decimal, exige o par e valida latitude de −90 a 90 e longitude de −180 a 180. A confirmação inicia o mesmo fluxo de geocodificação reversa usado pelo mapa e pelo GPS. O ajuste prevalece sobre consultas antigas. A primeira edição da latitude ou da longitude invalida consultas anteriores e preserva o rascunho até a próxima confirmação. A edição do endereço e a limpeza também cancelam o reverso pendente. Se o provedor não encontrar um endereço, o ponto recebe um rótulo de coordenadas, preservando a possibilidade de informar o endereço textualmente. Se o único rótulo for de coordenadas, limpar o ponto limpa também esse rótulo.
+Com a cartografia ativa, o seletor oferece campos opcionais para latitude e longitude mesmo com o mapa recolhido ou sem WebGL; por padrão eles ficam sob `"Informar coordenadas manualmente"` (ver seção acima). Aceita ponto ou vírgula decimal, exige o par e valida latitude de −90 a 90 e longitude de −180 a 180. A confirmação inicia o mesmo fluxo de geocodificação reversa usado pelo mapa e pelo GPS. O ajuste prevalece sobre consultas antigas. A primeira edição da latitude ou da longitude invalida consultas anteriores e preserva o rascunho até a próxima confirmação. A edição do endereço e a limpeza também cancelam o reverso pendente. Se o provedor não encontrar um endereço e o campo estiver vazio, o ponto recebe um rótulo de coordenadas; havendo texto digitado, ele é mantido. Em ambos os casos fica preservada a possibilidade de informar o endereço textualmente. Se o único rótulo for de coordenadas, limpar o ponto limpa também esse rótulo.
 
 
 ## Referências cartográficas das unidades
