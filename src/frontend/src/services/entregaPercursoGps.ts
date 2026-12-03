@@ -1,13 +1,8 @@
 import { ApiError } from './api/http';
 import { percursoGpsApi, type LotePercursoGps } from './api/percursoGpsApi';
 import type { AmostraPwa, ContextoCapturaPwa } from './capturaPeriodicaGpsPwa';
+import { obterEpocaGravacaoFila, salvarItemNaFila } from './offline/filaOfflineDb';
 import {
-  listarItensDaConta,
-  removerItemEMidiaDaFila,
-  salvarItemNaFila,
-} from './offline/filaOfflineDb';
-import {
-  LIMITE_LOTES_PERCURSO,
   TTL_FILA_OFFLINE_MS,
   grupoCausalDaViagem,
   type ItemFilaOffline,
@@ -19,12 +14,13 @@ const AMOSTRAS_POR_LOTE = 50;
 const LOTES_EM_MEMORIA = 4;
 const JANELA_OFFLINE_MS = TTL_FILA_OFFLINE_MS;
 
-type Pendente = { lote: LotePercursoGps; selado: boolean; tentativas: number; persistido: boolean };
+type Pendente = { lote: LotePercursoGps; selado: boolean; tentativas: number };
 
 export interface PersistenciaLotesPercurso {
   contaId: number;
   perfil: Perfil;
-  aoAtualizarFila?: () => void;
+  geracaoSessao?: string | null;
+  aoPersistirLote?: () => void;
 }
 
 function inicioDoLoteMs(lote: LotePercursoGps): number {
@@ -36,8 +32,10 @@ function inicioDoLoteMs(lote: LotePercursoGps): number {
 
 /**
  * Transporte de lotes periódicos de percurso GPS.
- * Quando recebe `persistencia`, grava lotes selados/pendentes no IndexedDB protegido da conta
- * (TTL 24 h, conferência de `chaveLote` antes de remover e limpeza imediata no logout).
+ * - Sem `persistencia` (flag `filaOffline` desligada): mantém o transporte original em memória.
+ * - Com `persistencia` (flag `filaOffline` ligada): atua exclusivamente como produtor serializado
+ *   para o IndexedDB protegido, delegando 100% do envio, ordenação causal e reconciliação ao
+ *   `motorFilaOffline` (proprietário único).
  */
 export function criarEntregaPercursoGps(deps: {
   sessaoValida: () => boolean;
@@ -46,79 +44,151 @@ export function criarEntregaPercursoGps(deps: {
   persistencia?: PersistenciaLotesPercurso;
   aoReceber?: (lote: LotePercursoGps, filaVazia: () => boolean) => void;
 }) {
-  const fila: Pendente[] = [];
-  const envio = new AbortController();
-  const limiteLotes = deps.persistencia ? LIMITE_LOTES_PERCURSO : LOTES_EM_MEMORIA;
+  if (deps.persistencia) {
+    return criarProdutorPersistido(
+      deps as Required<Pick<typeof deps, 'persistencia'>> & typeof deps,
+    );
+  }
+  return criarTransporteEmMemoria(deps);
+}
+
+function criarProdutorPersistido(deps: {
+  sessaoValida: () => boolean;
+  aoFalhar: (mensagem: string) => void;
+  aoPerderAcesso: () => void;
+  persistencia: PersistenciaLotesPercurso;
+}) {
+  const { contaId, perfil, geracaoSessao, aoPersistirLote } = deps.persistencia;
+  const epocaInicial = obterEpocaGravacaoFila();
+  let encerrado = false;
+  let loteAberto: LotePercursoGps | null = null;
   let temporizador: ReturnType<typeof setTimeout> | undefined;
-  let enviando = false;
+  let cadeiaPersistencia: Promise<void> = Promise.resolve();
   let limiteInformado = false;
 
-  async function persistirLote(item: Pendente): Promise<void> {
-    if (!deps.persistencia || item.persistido || item.lote.amostras.length === 0) return;
-    const { contaId, perfil, aoAtualizarFila } = deps.persistencia;
-    const inicio = inicioDoLoteMs(item.lote);
+  function enfileirarPersistenciaSerial(lote: LotePercursoGps): Promise<void> {
+    if (lote.amostras.length === 0) return Promise.resolve();
+    const inicio = inicioDoLoteMs(lote);
     const registro: ItemFilaOffline = {
-      id: item.lote.chaveLote,
+      id: lote.chaveLote,
       sequencia: 0,
       contaId,
       perfil,
+      geracaoSessao: geracaoSessao ?? null,
       grupoCausal: grupoCausalDaViagem(
-        item.lote.operacao,
-        item.lote.viagemId,
-        item.lote.operacao === 'SVO' ? item.lote.viagemId : null,
+        lote.operacao,
+        lote.viagemId,
+        lote.operacao === 'SVO' ? lote.viagemId : null,
       ),
-      chaveDeduplicacao: `LOTE:${item.lote.chaveLote}`,
+      chaveDeduplicacao: `LOTE:${lote.chaveLote}`,
       tipo: 'LOTE_PERCURSO_GPS',
-      resumo: `Lote de percurso (${item.lote.amostras.length} amostras)`,
-      payload: { tipo: 'LOTE_PERCURSO_GPS', dados: { lote: item.lote } },
+      resumo: `Lote de percurso (${lote.amostras.length} amostras)`,
+      payload: { tipo: 'LOTE_PERCURSO_GPS', dados: { lote } },
       ocorridoEm: new Date(inicio).toISOString(),
       criadoEm: Date.now(),
       expiraEm: inicio + JANELA_OFFLINE_MS,
       status: 'PENDENTE',
-      tentativas: item.tentativas,
+      tentativas: 0,
       proximoEnvioEm: null,
       ultimoErro: null,
     };
-    try {
-      await salvarItemNaFila(registro);
-      item.persistido = true;
-      notificarMudancaFilaEntreAbas('ATUALIZADA', contaId);
-      aoAtualizarFila?.();
-    } catch {
-      /* Mantém em memória se o limite já foi atingido ou storage estiver indisponível. */
-    }
-  }
 
-  async function removerLotePersistido(chaveLote: string): Promise<void> {
-    if (!deps.persistencia) return;
-    await removerItemEMidiaDaFila(chaveLote);
-    notificarMudancaFilaEntreAbas('ATUALIZADA', deps.persistencia.contaId);
-    deps.persistencia.aoAtualizarFila?.();
-  }
-
-  // Restaura lotes persistidos da conta ativa ao abrir/recarregar o PWA.
-  if (deps.persistencia) {
-    const contaId = deps.persistencia.contaId;
-    void listarItensDaConta(contaId).then((salvos) => {
-      if (envio.signal.aborted || !deps.sessaoValida()) return;
-      for (const item of salvos) {
-        if (item.payload.tipo !== 'LOTE_PERCURSO_GPS') continue;
-        const { lote } = item.payload.dados;
-        const jaNaFila = fila.some((p) => p.lote.chaveLote === lote.chaveLote);
-        if (!jaNaFila) {
-          fila.push({
-            lote,
-            selado: true,
-            tentativas: item.tentativas,
-            persistido: true,
-          });
+    cadeiaPersistencia = cadeiaPersistencia
+      .then(async () => {
+        if (encerrado || !deps.sessaoValida()) return;
+        await salvarItemNaFila(registro, undefined, epocaInicial);
+        limiteInformado = false;
+        notificarMudancaFilaEntreAbas('ATUALIZADA', contaId);
+        aoPersistirLote?.();
+      })
+      .catch((erro: unknown) => {
+        if (encerrado || !deps.sessaoValida()) return;
+        const msg =
+          erro instanceof Error
+            ? erro.message
+            : 'Não foi possível persistir o lote de percurso na fila offline.';
+        if (!limiteInformado) {
+          deps.aoFalhar(msg);
+          limiteInformado = true;
         }
-      }
-      if (fila.length > 0 && podeEnviar()) {
-        void sincronizar();
-      }
-    });
+      });
+    return cadeiaPersistencia;
   }
+
+  function selarEPersistirAtual(): Promise<void> {
+    clearTimeout(temporizador);
+    temporizador = undefined;
+    if (!loteAberto || loteAberto.amostras.length === 0) return cadeiaPersistencia;
+    const selado = loteAberto;
+    loteAberto = null;
+    return enfileirarPersistenciaSerial(selado);
+  }
+
+  function agendarSelagem(ms: number) {
+    if (temporizador !== undefined || encerrado) return;
+    temporizador = setTimeout(() => {
+      temporizador = undefined;
+      void selarEPersistirAtual();
+    }, ms);
+  }
+
+  return {
+    adicionar(contexto: ContextoCapturaPwa, geracao: string, amostra: AmostraPwa) {
+      if (encerrado || !deps.sessaoValida()) return;
+      if (
+        loteAberto &&
+        (loteAberto.geracao !== geracao ||
+          loteAberto.operacao !== contexto.operacao ||
+          loteAberto.viagemId !== contexto.viagemId ||
+          loteAberto.sessao !== contexto.sessao)
+      ) {
+        void selarEPersistirAtual();
+      }
+      if (!loteAberto) {
+        loteAberto = {
+          operacao: contexto.operacao,
+          viagemId: contexto.viagemId,
+          sessao: contexto.sessao,
+          chaveLote: crypto.randomUUID(),
+          geracao,
+          amostras: [],
+        };
+      }
+      loteAberto.amostras.push(amostra);
+      if (
+        loteAberto.amostras.length >= AMOSTRAS_POR_LOTE ||
+        (typeof navigator !== 'undefined' && !navigator.onLine)
+      ) {
+        void selarEPersistirAtual();
+        return;
+      }
+      agendarSelagem(Math.min(60_000, contexto.parametros.intervaloSegundos * 2000));
+    },
+    async sincronizar() {
+      if (encerrado || !deps.sessaoValida()) return;
+      await selarEPersistirAtual();
+      aoPersistirLote?.();
+    },
+    encerrar() {
+      encerrado = true;
+      clearTimeout(temporizador);
+      temporizador = undefined;
+      loteAberto = null;
+    },
+  };
+}
+
+function criarTransporteEmMemoria(deps: {
+  sessaoValida: () => boolean;
+  aoFalhar: (mensagem: string) => void;
+  aoPerderAcesso: () => void;
+  aoReceber?: (lote: LotePercursoGps, filaVazia: () => boolean) => void;
+}) {
+  const fila: Pendente[] = [];
+  const envio = new AbortController();
+  let temporizador: ReturnType<typeof setTimeout> | undefined;
+  let enviando = false;
+  let limiteInformado = false;
 
   function podeEnviar() {
     return (
@@ -148,16 +218,10 @@ export function criarEntregaPercursoGps(deps: {
         const inicio = inicioDoLoteMs(item.lote);
         if (Date.now() - inicio > JANELA_OFFLINE_MS) {
           fila.shift();
-          if (deps.persistencia) {
-            await removerLotePersistido(item.lote.chaveLote);
-          }
           deps.aoFalhar('Um lote de percurso excedeu a janela de sincronização.');
           continue;
         }
         item.selado = true;
-        if (deps.persistencia) {
-          await persistirLote(item);
-        }
         try {
           const recebido = await percursoGpsApi.enviarLote(item.lote, envio.signal);
           if (envio.signal.aborted || !deps.sessaoValida()) return;
@@ -165,9 +229,6 @@ export function criarEntregaPercursoGps(deps: {
             throw new Error('Confirmação de lote incompatível.');
           }
           fila.shift();
-          if (deps.persistencia) {
-            await removerLotePersistido(item.lote.chaveLote);
-          }
           limiteInformado = false;
           if (fila.length === 0 && podeEnviar()) {
             deps.aoReceber?.(item.lote, () => fila.length === 0 && podeEnviar());
@@ -179,9 +240,6 @@ export function criarEntregaPercursoGps(deps: {
             [400, 401, 403, 404, 409, 413, 422].includes(erro.status)
           ) {
             fila.shift();
-            if (erro.status !== 401 && erro.status !== 403) {
-              await removerLotePersistido(item.lote.chaveLote);
-            }
             deps.aoFalhar('Um lote de percurso foi recusado pelo servidor.');
             if ([401, 403, 404, 409].includes(erro.status)) deps.aoPerderAcesso();
             continue;
@@ -203,7 +261,7 @@ export function criarEntregaPercursoGps(deps: {
       if (envio.signal.aborted || !deps.sessaoValida()) return;
       let item = fila.at(-1);
       if (!item || item.selado || item.lote.geracao !== geracao) {
-        if (fila.length >= limiteLotes) {
+        if (fila.length >= LOTES_EM_MEMORIA) {
           if (!limiteInformado) deps.aoFalhar('Limite de pendências de percurso atingido.');
           limiteInformado = true;
           return;
@@ -220,19 +278,13 @@ export function criarEntregaPercursoGps(deps: {
           },
           selado: false,
           tentativas: 0,
-          persistido: false,
         };
         fila.push(item);
       }
       item.lote.amostras.push(amostra);
       if (item.lote.amostras.length === AMOSTRAS_POR_LOTE) {
         item.selado = true;
-        void persistirLote(item);
         if (fila[0] === item) void sincronizar();
-      } else if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        // Sem internet, sela e persiste logo no IndexedDB para sobreviver ao fechamento do PWA.
-        item.selado = true;
-        void persistirLote(item);
       }
       agendar(Math.min(60_000, contexto.parametros.intervaloSegundos * 2000));
     },

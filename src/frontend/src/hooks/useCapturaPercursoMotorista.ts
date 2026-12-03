@@ -1,48 +1,73 @@
 import { useEffect, useRef } from 'react';
 import { recursoAtivo } from '../config/recursosBackend';
 import { useAuth } from '../contexts/AuthContext';
+import { useFilaOfflineOpcional } from '../contexts/FilaOfflineContext';
 import { ApiError, tokenStorage } from '../services/api/http';
 import { percursoGpsApi } from '../services/api/percursoGpsApi';
 import { criarControladorCapturaPeriodicaPwa } from '../services/capturaPeriodicaGpsPwa';
 import { criarEntregaPercursoGps } from '../services/entregaPercursoGps';
+import {
+  EVENTO_LOTE_PERCURSO_SINCRONIZADO,
+  type DetalheLotePercursoSincronizado,
+} from '../services/offline/motorFilaOffline';
 
 export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void) {
-  const { usuario, versaoSessao } = useAuth();
+  const { usuario, versaoSessao, geracaoSessao } = useAuth();
+  const filaOffline = useFilaOfflineOpcional();
+  const sincronizarFilaRef = useRef<(() => Promise<void>) | undefined>(undefined);
+  sincronizarFilaRef.current = filaOffline?.sincronizarAgora;
   const captura = useRef<ReturnType<typeof criarControladorCapturaPeriodicaPwa> | null>(null);
   const motoristaId =
     usuario && ['MOTORISTA_FROTA', 'MOTORISTA_SVO'].includes(usuario.perfil) ? usuario.id : null;
   const perfilMotorista = motoristaId ? usuario!.perfil : null;
+  const filaOfflineAtiva = recursoAtivo('filaOffline');
 
   useEffect(() => {
     if (!motoristaId || !perfilMotorista || !recursoAtivo('capturaPeriodica')) return;
     const revisao = tokenStorage.revisao();
     const sessaoValida = () => tokenStorage.revisao() === revisao && tokenStorage.get() !== null;
-    const entrega = criarEntregaPercursoGps({
-      sessaoValida,
-      aoFalhar,
-      aoPerderAcesso: () => {
-        void captura.current?.revalidar();
-      },
-      persistencia: {
-        contaId: motoristaId,
-        perfil: perfilMotorista,
-      },
-      aoReceber: (lote, filaVazia) => {
-        const reconciliado = () =>
-          filaVazia() && controlador.confirmouPonto(lote, lote.geracao, lote.amostras.at(-1));
-        if (
-          lote.operacao === 'ADMINISTRATIVA' &&
-          recursoAtivo('confirmacaoAutomatica') &&
-          reconciliado()
-        ) {
-          window.dispatchEvent(
-            new CustomEvent('fsph:gps-percurso-reconciliado', {
-              detail: { viagemId: lote.viagemId, reconciliado },
-            }),
-          );
-        }
-      },
-    });
+
+    const entrega = criarEntregaPercursoGps(
+      filaOfflineAtiva
+        ? {
+            sessaoValida,
+            aoFalhar,
+            aoPerderAcesso: () => {
+              void captura.current?.revalidar();
+            },
+            persistencia: {
+              contaId: motoristaId,
+              perfil: perfilMotorista,
+              geracaoSessao: geracaoSessao ?? null,
+              aoPersistirLote: () => {
+                void sincronizarFilaRef.current?.();
+              },
+            },
+          }
+        : {
+            sessaoValida,
+            aoFalhar,
+            aoPerderAcesso: () => {
+              void captura.current?.revalidar();
+            },
+            aoReceber: (lote, filaVazia) => {
+              const reconciliado = () =>
+                filaVazia() && controlador.confirmouPonto(lote, lote.geracao, lote.amostras.at(-1));
+              if (
+                lote.operacao === 'ADMINISTRATIVA' &&
+                recursoAtivo('confirmacaoAutomatica') &&
+                reconciliado()
+              ) {
+                window.dispatchEvent(
+                  new CustomEvent('fsph:gps-percurso-reconciliado', {
+                    detail: { viagemId: lote.viagemId, reconciliado },
+                  }),
+                );
+              }
+            },
+          },
+    );
+
     const controlador = criarControladorCapturaPeriodicaPwa({
       obterContexto: percursoGpsApi.consultarCaptura,
       aoEmitirAmostra: entrega.adicionar,
@@ -50,6 +75,31 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
       sessaoValida,
     });
     captura.current = controlador;
+
+    // Quando a fila offline está ativa, somente o motor único emite este evento após recibo válido
+    // E confirmação de que o grupo causal inteiro está drenado (sem lacunas/falhas/expirados).
+    const aoReconciliarPeloMotor = (evento: Event) => {
+      const detalhe = (evento as CustomEvent<DetalheLotePercursoSincronizado>).detail;
+      if (!detalhe || detalhe.contaId !== motoristaId || detalhe.perfil !== perfilMotorista) {
+        return;
+      }
+      if (!sessaoValida()) return;
+      const { lote } = detalhe;
+      const reconciliado = () =>
+        sessaoValida() && controlador.confirmouPonto(lote, lote.geracao, lote.amostras.at(-1));
+      if (
+        lote.operacao === 'ADMINISTRATIVA' &&
+        recursoAtivo('confirmacaoAutomatica') &&
+        reconciliado()
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('fsph:gps-percurso-reconciliado', {
+            detail: { viagemId: lote.viagemId, reconciliado },
+          }),
+        );
+      }
+    };
+
     const sincronizar = () => {
       void entrega.sincronizar();
     };
@@ -63,6 +113,9 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
     }, 60_000);
     window.addEventListener('online', sincronizar);
     document.addEventListener('visibilitychange', sincronizar);
+    if (filaOfflineAtiva) {
+      window.addEventListener(EVENTO_LOTE_PERCURSO_SINCRONIZADO, aoReconciliarPeloMotor);
+    }
     controlador.iniciar();
     return () => {
       encerrar();
@@ -70,9 +123,12 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
       clearInterval(revalidarAcesso);
       window.removeEventListener('online', sincronizar);
       document.removeEventListener('visibilitychange', sincronizar);
+      if (filaOfflineAtiva) {
+        window.removeEventListener(EVENTO_LOTE_PERCURSO_SINCRONIZADO, aoReconciliarPeloMotor);
+      }
       captura.current = null;
     };
-  }, [motoristaId, perfilMotorista, versaoSessao, aoFalhar]);
+  }, [motoristaId, perfilMotorista, versaoSessao, geracaoSessao, filaOfflineAtiva, aoFalhar]);
 
   return captura;
 }

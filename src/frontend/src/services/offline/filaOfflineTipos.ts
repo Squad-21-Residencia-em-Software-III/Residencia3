@@ -8,10 +8,20 @@ import type { LotePercursoGps } from '../api/percursoGpsApi';
 export const TTL_FILA_OFFLINE_MS = 24 * 60 * 60 * 1000;
 export const LIMITE_ACOES_OPERACIONAIS = 50;
 export const LIMITE_LOTES_PERCURSO = 50;
+export const LIMITE_POLITICAS_SESSAO = 100;
 export const LIMITE_FOTOS_OFFLINE = 5;
 export const LIMITE_BYTES_MIDIA_OFFLINE = 25 * 1024 * 1024;
+export const LIMITE_BYTES_METADADOS_OFFLINE = 5 * 1024 * 1024;
 export const FOLGA_EXPIRACAO_EVIDENCIA_MS = 30 * 1000;
 export const MAX_REENVIOS_FOTO_EXPIRADA = 2;
+
+export type ModoArmazenamentoFila = 'INDEXEDDB' | 'MEMORIA_TEMPORARIA' | 'ERRO_PERSISTENCIA';
+
+export interface ContextoContaFila {
+  contaId: number;
+  perfil: Perfil;
+  geracaoSessao?: string | null;
+}
 
 export type TipoItemFilaOffline =
   | 'INICIAR_VIAGEM'
@@ -112,13 +122,19 @@ export interface PayloadLotePercursoOffline {
   lote: LotePercursoGps;
 }
 
+export interface PayloadExpiradoSanitizado {
+  tipoOriginal: TipoItemFilaOffline;
+  motivo: string;
+}
+
 export type PayloadItemFilaOffline =
   | { tipo: 'INICIAR_VIAGEM'; dados: PayloadIniciarViagemOffline }
   | { tipo: 'CHEGADA_LOCAL_SVO'; dados: PayloadChegadaLocalSvoOffline }
   | { tipo: 'DECIDIR_PARADA_ADM'; dados: PayloadDecidirParadaAdmOffline }
   | { tipo: 'FINALIZAR_VIAGEM'; dados: PayloadFinalizarViagemOffline }
   | { tipo: 'FINALIZAR_DESLOCAMENTO_SVO'; dados: PayloadFinalizarDeslocamentoSvoOffline }
-  | { tipo: 'LOTE_PERCURSO_GPS'; dados: PayloadLotePercursoOffline };
+  | { tipo: 'LOTE_PERCURSO_GPS'; dados: PayloadLotePercursoOffline }
+  | { tipo: 'EXPIRADO_SANITIZADO'; dados: PayloadExpiradoSanitizado };
 
 export interface ItemFilaOffline {
   /** Chave UUID idempotente (igual a `marco_gps.chave`, `chaveIdempotencia` ou `chaveLote`). */
@@ -127,6 +143,8 @@ export interface ItemFilaOffline {
   sequencia: number;
   contaId: number;
   perfil: Perfil;
+  /** Geração opaca da sessão em que o item foi criado (nunca token nem credencial). */
+  geracaoSessao?: string | null;
   /** Agrupa ações causalmente dependentes (mesma viagem ou deslocamento). */
   grupoCausal: string;
   /** Chave de deduplicação para evitar enfileirar duas vezes o mesmo marco operacional. */
@@ -142,11 +160,17 @@ export interface ItemFilaOffline {
   tentativas: number;
   proximoEnvioEm: number | null;
   ultimoErro: ErroItemFilaOffline | null;
+  /** True quando houve tentativa de transmissão cujo resultado no servidor ficou incerto. */
+  jaTransmitidoComIncerteza?: boolean;
+  /** True quando a conta reautenticou em nova sessão e precisa revalidar antes de retomar. */
+  requerRevalidacaoSessao?: boolean;
 }
 
 export interface MidiaOfflineRegistro {
   midiaId: string;
   contaId: number;
+  perfil?: Perfil;
+  geracaoSessao?: string | null;
   blob: Blob;
   tamanhoBytes: number;
   mimeType: string;
@@ -157,6 +181,8 @@ export interface MidiaOfflineRegistro {
 export interface PoliticaSessaoCache {
   chave: string;
   contaId: number;
+  perfil?: Perfil;
+  geracaoSessao?: string | null;
   operacao: TipoOperacaoViagem;
   registroId: number;
   politica: PoliticaMarcoGps;
@@ -186,18 +212,43 @@ export function grupoCausalDaViagem(
   viagemId: number,
   deslocamentoId?: number | null,
 ): string {
-  if (operacao === 'SVO' && typeof deslocamentoId === 'number' && deslocamentoId > 0) {
-    return `SVO:${deslocamentoId}`;
+  if (operacao === 'SVO') {
+    if (typeof deslocamentoId === 'number' && deslocamentoId > 0) {
+      return `SVO:DESLOCAMENTO:${deslocamentoId}`;
+    }
+    return `SVO:ORDEM:${viagemId}`;
   }
-  return `${operacao}:${viagemId}`;
+  return `ADMINISTRATIVA:${viagemId}`;
 }
 
 export function chavePoliticaSessao(
   contaId: number,
   operacao: TipoOperacaoViagem,
   registroId: number,
+  perfil?: Perfil,
 ): string {
-  return `${contaId}:${operacao}:${registroId}`;
+  return perfil
+    ? `${contaId}:${perfil}:${operacao}:${registroId}`
+    : `${contaId}:${operacao}:${registroId}`;
+}
+
+export function sanitizarItemExpirado(
+  item: ItemFilaOffline,
+  mensagem = 'Janela de 24 horas vencida. Os dados sensíveis foram descartados automaticamente; registre novamente se ainda for necessário.',
+): ItemFilaOffline {
+  return {
+    ...item,
+    status: 'EXPIRADO',
+    proximoEnvioEm: null,
+    payload: {
+      tipo: 'EXPIRADO_SANITIZADO',
+      dados: { tipoOriginal: item.tipo, motivo: mensagem },
+    },
+    ultimoErro: {
+      codigo: 'TTL_24H_EXPIRADO',
+      mensagem,
+    },
+  };
 }
 
 export function extrairFotoPendente(item: ItemFilaOffline): FotoOdometroNaFila | undefined {
