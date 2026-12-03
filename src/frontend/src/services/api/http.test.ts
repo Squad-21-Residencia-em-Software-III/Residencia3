@@ -28,6 +28,8 @@ describe('http: token em memória e silent refresh via cookie HttpOnly', () => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
+    document.cookie = 'csrfToken=; Max-Age=0; path=/';
+    document.cookie = '__Host-csrfToken=; Max-Age=0; path=/';
     tokenStorage.clear();
   });
 
@@ -66,8 +68,19 @@ describe('http: token em memória e silent refresh via cookie HttpOnly', () => {
     expect(autorizacao(fetchMock.mock.calls[0]!)).toBe('Bearer access-ativo');
   });
 
+  it('envia o token CSRF do cookie nas mutações de autenticação', async () => {
+    document.cookie = 'csrfToken=csrf-de-teste; path=/; SameSite=Strict';
+    fetchMock.mockResolvedValueOnce(resposta(200, { token: 'access-novo' }));
+
+    await request('POST', '/auth/refresh', { semAutenticacao: true });
+
+    expect((fetchMock.mock.calls[0]![1] as { headers: Record<string, string> }).headers['X-CSRF-Token'])
+      .toBe('csrf-de-teste');
+  });
+
   it('renova a sessão via cookie no 401 e repete a requisição com o novo token', async () => {
     tokenStorage.set('access-expirado');
+    document.cookie = 'csrfToken=csrf-refresh; path=/; SameSite=Strict';
     fetchMock
       .mockResolvedValueOnce(resposta(401, { erro: 'Token inválido ou expirado' }))
       .mockResolvedValueOnce(resposta(200, { token: 'access-novo' }))
@@ -78,6 +91,8 @@ describe('http: token em memória e silent refresh via cookie HttpOnly', () => {
     const chamadaRefresh = fetchMock.mock.calls[1]!;
     expect(String(chamadaRefresh[0])).toContain('/auth/refresh');
     expect(credenciais(chamadaRefresh)).toBe('include');
+    expect((chamadaRefresh[1] as { headers: Record<string, string> }).headers['X-CSRF-Token'])
+      .toBe('csrf-refresh');
     expect((chamadaRefresh[1] as { body?: string }).body).toBeUndefined();
     expect(autorizacao(fetchMock.mock.calls[2]!)).toBe('Bearer access-novo');
     expect(tokenStorage.get()).toBe('access-novo');
