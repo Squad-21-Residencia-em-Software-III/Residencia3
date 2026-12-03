@@ -51,7 +51,12 @@ function temAteDuasCasasDecimais(valor: number): boolean {
 const textoPostgres = z.string().refine((valor) => !valor.includes('\0'), 'O texto contém um caractere inválido');
 
 export function normalizarIdentificacaoMulta(valor: string): string {
-  return valor.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, '');
+  const espacos = ' \t\n\r\f\v';
+  let inicio = 0;
+  let fim = valor.length;
+  while (inicio < fim && espacos.includes(valor[inicio]!)) inicio++;
+  while (fim > inicio && espacos.includes(valor[fim - 1]!)) fim--;
+  return valor.slice(inicio, fim);
 }
 
 const baseMultaSchema = z.object({
