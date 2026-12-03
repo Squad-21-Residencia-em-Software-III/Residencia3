@@ -318,22 +318,22 @@ describe('TriagemSvoPage', () => {
     expect(onAtualizada).not.toHaveBeenCalled();
   });
 
-  it('avisa sobre duplicidade sem bloquear e decide pedido de cancelamento pelo servidor', async () => {
+  it.each([['ACEITO', 'Aceitar cancelamento'], ['NEGADO', 'Recusar cancelamento']] as const)('avisa sobre duplicidade e registra decisão %s pelo servidor', async (decisao, botao) => {
     const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
     api.listar.mockResolvedValue(lista([externo]));
     api.buscarPorId.mockResolvedValue({ ...externo, ordem: null, possivel_duplicidade: true,
       pedido_cancelamento: { cancelamento_status: 'PENDENTE', cancelamento_motivo: 'Pedido sintético', cancelamento_solicitado_em: null, cancelamento_justificativa_decisao: null, cancelamento_mensagem_publica: null } });
-    api.decidirCancelamento.mockResolvedValue({ solicitacao_id: 5, cancelamento_status: 'ACEITO', versao_dados: 2 });
+    api.decidirCancelamento.mockResolvedValue({ solicitacao_id: 5, cancelamento_status: decisao, versao_dados: 2 });
     render(<TriagemSvoPage />);
     const painel = await abrirSolicitacao(5);
     expect(await within(painel).findByText(/Possível duplicidade/)).toBeInTheDocument();
     expect(within(painel).getByRole('button', { name: 'Confirmar e gerar ordem' })).toBeEnabled();
     expect(within(painel).getByText(/não cancela o atendimento automaticamente/)).toBeInTheDocument();
     await userEvent.type(within(painel).getByLabelText('Justificativa interna *'), 'Decisão interna');
-    await userEvent.click(within(painel).getByRole('button', { name: 'Aceitar cancelamento' }));
+    await userEvent.click(within(painel).getByRole('button', { name: botao }));
     expect(api.decidirCancelamento).not.toHaveBeenCalled();
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar decisão' }));
-    expect(api.decidirCancelamento).toHaveBeenCalledWith(5, { decisao: 'ACEITO', justificativa_interna: 'Decisão interna' });
+    expect(api.decidirCancelamento).toHaveBeenCalledWith(5, { decisao, justificativa_interna: 'Decisão interna' });
   });
 
   it('limpa o detalhe quando a confirmação perde autorização', async () => {

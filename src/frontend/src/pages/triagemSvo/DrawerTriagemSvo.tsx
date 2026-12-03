@@ -157,7 +157,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       if (confirmacao !== ultimaAcao.current) return;
 
       // A ordem exibida é sempre a devolvida pela API
-      setDetalhe({ ...solicitacao, ordem, analise_iniciada_em: detalhe.analise_iniciada_em });
+      setDetalhe({ ...detalhe, ...solicitacao, ordem });
       setConfirmadaAgora(true);
       setErroAnalise(null);
       onAtualizada();
