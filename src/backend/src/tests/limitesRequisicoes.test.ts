@@ -10,6 +10,7 @@ vi.mock('../config/database', () => ({ db: { raw: vi.fn(async () => ({ rows: [{ 
 
 import { app } from '../app';
 import { env } from '../config/env';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { configurarServidor, TEMPO_CABECALHOS_MS, TEMPO_KEEP_ALIVE_MS } from '../config/servidor';
 import { AppError } from '../errors/AppError';
 import { errorHandler } from '../middlewares/errorHandler';
@@ -153,6 +154,12 @@ describe('Limites por tipo de operação (app real)', () => {
   });
 
   it('segrega o rate-limit geral do cadastro contra rajadas auxiliares, mantendo limite para corpo malformado, flags desligadas e rotas internas', async () => {
+    const recursosAnteriores = env.recursosOperacionais;
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      PORTAL_SVO_ATIVO: 'false',
+      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false',
+    });
+    try {
     // 1. Satura auxiliar de escrita (limite=3) com requisições em /acompanhamento
     const aux = await repetir(4, () =>
       request(app).post('/api/solicitacoes-svo/externas/acompanhamento').set('X-Forwarded-For', ip).send({}),
@@ -202,6 +209,9 @@ describe('Limites por tipo de operação (app real)', () => {
       limitarPortalSvoAuxiliarLeitura,
     ]) {
       await lim.resetKey(ip);
+    }
+    } finally {
+      env.recursosOperacionais = recursosAnteriores;
     }
   });
 });
