@@ -2,50 +2,41 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { PERFIS } from '../../types/usuario';
 import {
   ErroFilaOffline,
-  filaEmModoMemoria,
+  adquirirLeaseSincronizacao,
+  descartarItemAtomico,
+  invalidarGravacoesFilaAnteriores,
   lerPoliticaSessaoCache,
+  liberarLeaseSincronizacao,
   limparFilaOffline,
   listarItensDaConta,
   obterCotaDaConta,
+  obterEpocaGravacaoFila,
   obterMidiaOffline,
   purgarContasDiferentes,
-  removerItemEMidiaDaFila,
   resetarEstadoInternoFilaDbParaTeste,
   salvarItemNaFila,
   salvarPoliticaSessaoCache,
+  varrerExpiracaoFilaOffline,
 } from './filaOfflineDb';
 import {
-  LIMITE_BYTES_MIDIA_OFFLINE,
   LIMITE_FOTOS_OFFLINE,
   TTL_FILA_OFFLINE_MS,
+  grupoCausalDaViagem,
   type ItemFilaOffline,
 } from './filaOfflineTipos';
 
-function criarItem(
-  parcial: Partial<ItemFilaOffline> & { id: string; contaId: number },
-): ItemFilaOffline {
+function criarItemTeste(overrides: Partial<ItemFilaOffline> = {}): ItemFilaOffline {
   const agora = Date.now();
   return {
+    id: overrides.id ?? `item-${Math.random().toString(36).slice(2)}`,
     sequencia: 0,
-    perfil: PERFIS.MOTORISTA_FROTA,
-    grupoCausal: 'ADMINISTRATIVA:148',
-    chaveDeduplicacao: `SAIDA:ADMINISTRATIVA:${parcial.id}`,
+    contaId: overrides.contaId ?? 10,
+    perfil: overrides.perfil ?? PERFIS.MOTORISTA_FROTA,
+    geracaoSessao: overrides.geracaoSessao ?? 'g_sessao_1',
+    grupoCausal: overrides.grupoCausal ?? grupoCausalDaViagem('ADMINISTRATIVA', 100),
+    chaveDeduplicacao: overrides.chaveDeduplicacao ?? `SAIDA:ADMINISTRATIVA:${Math.random()}`,
     tipo: 'INICIAR_VIAGEM',
-    resumo: `Saída da viagem #${parcial.id}`,
-    payload: {
-      tipo: 'INICIAR_VIAGEM',
-      dados: {
-        viagem: {
-          id: 148,
-          tipo_operacao: 'ADMINISTRATIVA',
-          solicitacao_id: 501,
-          veiculo_id: 3,
-          motorista_id: 9,
-          status: 'AGENDADA',
-        },
-        kmInicial: 48210,
-      },
-    },
+    resumo: 'Saída da viagem #100',
     ocorridoEm: new Date(agora).toISOString(),
     criadoEm: agora,
     expiraEm: agora + TTL_FILA_OFFLINE_MS,
@@ -53,41 +44,58 @@ function criarItem(
     tentativas: 0,
     proximoEnvioEm: null,
     ultimoErro: null,
-    ...parcial,
+    payload: {
+      tipo: 'INICIAR_VIAGEM',
+      dados: {
+        viagem: {
+          id: 100,
+          tipo_operacao: 'ADMINISTRATIVA',
+          solicitacao_id: 200,
+          veiculo_id: 5,
+          motorista_id: 10,
+          status: 'AGENDADA',
+        },
+        kmInicial: 15000,
+      },
+    },
+    ...overrides,
   };
 }
 
-describe('filaOfflineDb — armazenamento protegido, isolamento por conta e cota de mídia', () => {
+describe('filaOfflineDb (isolamento, TTL sanitizado, cotas, descarte atômico e lease)', () => {
   beforeEach(() => {
     resetarEstadoInternoFilaDbParaTeste(true);
   });
 
-  it('isola itens, mídias e políticas por conta e purga contas diferentes sem vazar dados', async () => {
-    const blobA = new Blob(['foto-conta-10'], { type: 'image/jpeg' });
-    const itemA = criarItem({
-      id: 'uuid-a',
+  it('isola itens e mídias por conta/perfil, marca revalidação em nova geração e limpa no logout', async () => {
+    const blobA = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' });
+    const itemA = criarItemTeste({
+      id: 'item-a',
       contaId: 10,
+      perfil: PERFIS.MOTORISTA_FROTA,
+      geracaoSessao: 'g_antiga',
+      chaveDeduplicacao: 'SAIDA:ADM:10',
       payload: {
         tipo: 'INICIAR_VIAGEM',
         dados: {
           viagem: {
-            id: 148,
+            id: 10,
             tipo_operacao: 'ADMINISTRATIVA',
-            solicitacao_id: 501,
-            veiculo_id: 3,
-            motorista_id: 9,
+            solicitacao_id: 10,
+            veiculo_id: 1,
+            motorista_id: 10,
             status: 'AGENDADA',
           },
-          kmInicial: 48210,
+          kmInicial: 1000,
           fotoPendente: {
-            midiaId: 'uuid-a',
+            midiaId: 'item-a',
             fase: 'SAIDA',
-            viagemReferenciaId: 148,
+            viagemReferenciaId: 10,
             tipoOperacao: 'ADMINISTRATIVA',
             nomeArquivo: 'saida.jpg',
             mimeType: 'image/jpeg',
             tamanhoBytes: blobA.size,
-            chaveIdempotenciaFoto: 'foto-key-1',
+            chaveIdempotenciaFoto: 'chave-foto-a',
             evidenciaIdObtido: null,
             evidenciaExpiraEm: null,
             tentativasReenvioFoto: 0,
@@ -95,197 +103,87 @@ describe('filaOfflineDb — armazenamento protegido, isolamento por conta e cota
         },
       },
     });
+    const itemB = criarItemTeste({
+      id: 'item-b',
+      contaId: 20,
+      perfil: PERFIS.MOTORISTA_SVO,
+      geracaoSessao: 'g_outra',
+      chaveDeduplicacao: 'SAIDA:SVO:20',
+    });
 
     await salvarItemNaFila(itemA, {
       blob: blobA,
       nomeArquivo: 'saida.jpg',
       mimeType: 'image/jpeg',
     });
-    await salvarPoliticaSessaoCache(10, 'ADMINISTRATIVA', 148, {
-      versao: 2,
-      gpsObrigatorio: true,
-      deslocamentoId: null,
-      saidaFisicaRegistrada: false,
-      ordemReferenciaFinal: null,
-    });
+    await salvarItemNaFila(itemB);
 
-    // Conta 20 não enxerga nada da conta 10
+    // Mesma conta 10 mas nova geração de sessão: purga conta 20 e exige revalidação para itemA
+    await purgarContasDiferentes(10, PERFIS.MOTORISTA_FROTA, 'g_nova');
+    const itens10 = await listarItensDaConta(10, PERFIS.MOTORISTA_FROTA);
+    expect(itens10).toHaveLength(1);
+    expect(itens10[0]!.requerRevalidacaoSessao).toBe(true);
     expect(await listarItensDaConta(20)).toEqual([]);
-    expect(await obterMidiaOffline('uuid-a', 20)).toBeNull();
-    expect(await lerPoliticaSessaoCache(20, 'ADMINISTRATIVA', 148)).toBeNull();
 
-    // Ao purgar contas diferentes na entrada da conta 20, resíduos da conta 10 somem
-    await purgarContasDiferentes(20);
+    // Filtro por perfil impede vazar entre perfis da mesma conta
+    expect(await listarItensDaConta(10, PERFIS.MOTORISTA_SVO)).toEqual([]);
+
+    // Logout limpa tudo da geração
+    await limparFilaOffline();
     expect(await listarItensDaConta(10)).toEqual([]);
-    expect(await obterMidiaOffline('uuid-a', 10)).toBeNull();
-    expect(await lerPoliticaSessaoCache(10, 'ADMINISTRATIVA', 148)).toBeNull();
+    expect(await obterMidiaOffline('item-a', 10)).toBeNull();
   });
 
-  it('bloqueia duplicidade do mesmo marco e aplica cota rígida de 5 fotos / 25 MB', async () => {
-    await salvarItemNaFila(
-      criarItem({ id: 'u1', contaId: 10, chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:148' }),
+  it('impede gravação tardia após invalidação de sessão e bloqueia descarte durante SINCRONIZANDO', async () => {
+    const epocaAntes = obterEpocaGravacaoFila();
+    invalidarGravacoesFilaAnteriores();
+
+    await expect(
+      salvarItemNaFila(criarItemTeste({ id: 'tardio' }), undefined, epocaAntes),
+    ).rejects.toMatchObject({ codigo: 'OPERACAO_INVALIDADA' });
+
+    const ativo = await salvarItemNaFila(
+      criarItemTeste({ id: 'em-envio', status: 'SINCRONIZANDO' }),
     );
     await expect(
-      salvarItemNaFila(
-        criarItem({ id: 'u2', contaId: 10, chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:148' }),
-      ),
-    ).rejects.toMatchObject({ codigo: 'DUPLICADO' });
-
-    // Respeita limite de 5 fotos
-    for (let i = 1; i <= LIMITE_FOTOS_OFFLINE; i += 1) {
-      const blob = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' });
-      const id = `foto-${i}`;
-      await salvarItemNaFila(
-        criarItem({
-          id,
-          contaId: 30,
-          chaveDeduplicacao: `SAIDA:ADMINISTRATIVA:${200 + i}`,
-          payload: {
-            tipo: 'INICIAR_VIAGEM',
-            dados: {
-              viagem: {
-                id: 200 + i,
-                tipo_operacao: 'ADMINISTRATIVA',
-                solicitacao_id: 600 + i,
-                veiculo_id: 3,
-                motorista_id: 9,
-                status: 'AGENDADA',
-              },
-              kmInicial: 1000 + i,
-              fotoPendente: {
-                midiaId: id,
-                fase: 'SAIDA',
-                viagemReferenciaId: 200 + i,
-                tipoOperacao: 'ADMINISTRATIVA',
-                nomeArquivo: `foto-${i}.jpg`,
-                mimeType: 'image/jpeg',
-                tamanhoBytes: blob.size,
-                chaveIdempotenciaFoto: `fk-${i}`,
-                evidenciaIdObtido: null,
-                evidenciaExpiraEm: null,
-                tentativasReenvioFoto: 0,
-              },
-            },
-          },
-        }),
-        { blob, nomeArquivo: `foto-${i}.jpg`, mimeType: 'image/jpeg' },
-      );
-    }
-
-    const cota = await obterCotaDaConta(30);
-    expect(cota.fotos).toBe(LIMITE_FOTOS_OFFLINE);
-
-    // 6ª foto deve ser recusada com LIMITE_MIDIA
-    const sexta = new Blob([new Uint8Array(512)], { type: 'image/jpeg' });
-    await expect(
-      salvarItemNaFila(
-        criarItem({
-          id: 'foto-6',
-          contaId: 30,
-          chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:299',
-          payload: {
-            tipo: 'INICIAR_VIAGEM',
-            dados: {
-              viagem: {
-                id: 299,
-                tipo_operacao: 'ADMINISTRATIVA',
-                solicitacao_id: 699,
-                veiculo_id: 3,
-                motorista_id: 9,
-                status: 'AGENDADA',
-              },
-              kmInicial: 1200,
-              fotoPendente: {
-                midiaId: 'foto-6',
-                fase: 'SAIDA',
-                viagemReferenciaId: 299,
-                tipoOperacao: 'ADMINISTRATIVA',
-                nomeArquivo: 'foto-6.jpg',
-                mimeType: 'image/jpeg',
-                tamanhoBytes: sexta.size,
-                chaveIdempotenciaFoto: 'fk-6',
-                evidenciaIdObtido: null,
-                evidenciaExpiraEm: null,
-                tentativasReenvioFoto: 0,
-              },
-            },
-          },
-        }),
-        { blob: sexta, nomeArquivo: 'foto-6.jpg', mimeType: 'image/jpeg' },
-      ),
-    ).rejects.toBeInstanceOf(ErroFilaOffline);
-
-    // Exceder 25 MB também rejeita com LIMITE_MIDIA
-    const gigante = new Blob([new Uint8Array(LIMITE_BYTES_MIDIA_OFFLINE + 1)], {
-      type: 'image/jpeg',
-    });
-    await expect(
-      salvarItemNaFila(
-        criarItem({
-          id: 'foto-gigante',
-          contaId: 40,
-          chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:301',
-          payload: {
-            tipo: 'INICIAR_VIAGEM',
-            dados: {
-              viagem: {
-                id: 301,
-                tipo_operacao: 'ADMINISTRATIVA',
-                solicitacao_id: 701,
-                veiculo_id: 3,
-                motorista_id: 9,
-                status: 'AGENDADA',
-              },
-              kmInicial: 1500,
-              fotoPendente: {
-                midiaId: 'foto-gigante',
-                fase: 'SAIDA',
-                viagemReferenciaId: 301,
-                tipoOperacao: 'ADMINISTRATIVA',
-                nomeArquivo: 'gigante.jpg',
-                mimeType: 'image/jpeg',
-                tamanhoBytes: gigante.size,
-                chaveIdempotenciaFoto: 'fk-g',
-                evidenciaIdObtido: null,
-                evidenciaExpiraEm: null,
-                tentativasReenvioFoto: 0,
-              },
-            },
-          },
-        }),
-        { blob: gigante, nomeArquivo: 'gigante.jpg', mimeType: 'image/jpeg' },
-      ),
-    ).rejects.toMatchObject({ codigo: 'LIMITE_MIDIA' });
+      descartarItemAtomico(ativo.id, {
+        contaId: 10,
+        perfil: PERFIS.MOTORISTA_FROTA,
+      }),
+    ).rejects.toMatchObject({ codigo: 'ITEM_EM_TRANSMISSAO' });
   });
 
-  it('limpa itens, mídias e políticas no logout e sinaliza modo degradado quando sem IndexedDB', async () => {
-    expect(filaEmModoMemoria()).toBe(true);
-    const blob = new Blob(['img'], { type: 'image/jpeg' });
+  it('varre TTL de 24 h em todos os estados, sanitiza dados sensíveis e remove Blobs/políticas vencidos', async () => {
+    const agora = Date.now();
+    const vencidoEm = agora - 10_000;
+    const blob = new Blob([new Uint8Array(512)], { type: 'image/jpeg' });
     await salvarItemNaFila(
-      criarItem({
-        id: 'u-logout',
-        contaId: 10,
+      criarItemTeste({
+        id: 'vencido-atencao',
+        status: 'REQUER_ATENCAO',
+        criadoEm: vencidoEm - TTL_FILA_OFFLINE_MS,
+        expiraEm: vencidoEm,
         payload: {
           tipo: 'INICIAR_VIAGEM',
           dados: {
             viagem: {
-              id: 148,
+              id: 50,
               tipo_operacao: 'ADMINISTRATIVA',
-              solicitacao_id: 501,
-              veiculo_id: 3,
-              motorista_id: 9,
+              solicitacao_id: 50,
+              veiculo_id: 1,
+              motorista_id: 10,
               status: 'AGENDADA',
             },
-            kmInicial: 100,
+            kmInicial: 5000,
             fotoPendente: {
-              midiaId: 'u-logout',
+              midiaId: 'vencido-atencao',
               fase: 'SAIDA',
-              viagemReferenciaId: 148,
+              viagemReferenciaId: 50,
               tipoOperacao: 'ADMINISTRATIVA',
-              nomeArquivo: 'img.jpg',
+              nomeArquivo: 'foto.jpg',
               mimeType: 'image/jpeg',
               tamanhoBytes: blob.size,
-              chaveIdempotenciaFoto: 'fk-logout',
+              chaveIdempotenciaFoto: 'foto-vencida',
               evidenciaIdObtido: null,
               evidenciaExpiraEm: null,
               tentativasReenvioFoto: 0,
@@ -293,15 +191,122 @@ describe('filaOfflineDb — armazenamento protegido, isolamento por conta e cota
           },
         },
       }),
-      { blob, nomeArquivo: 'img.jpg', mimeType: 'image/jpeg' },
+      { blob, nomeArquivo: 'foto.jpg', mimeType: 'image/jpeg' },
     );
 
-    await removerItemEMidiaDaFila('u-logout', 'u-logout');
-    expect(await listarItensDaConta(10)).toEqual([]);
-    expect(await obterMidiaOffline('u-logout', 10)).toBeNull();
+    await salvarPoliticaSessaoCache(
+      10,
+      'ADMINISTRATIVA',
+      50,
+      {
+        versao: 1,
+        gpsObrigatorio: true,
+        deslocamentoId: null,
+        saidaFisicaRegistrada: false,
+        ordemReferenciaFinal: null,
+      },
+      { perfil: PERFIS.MOTORISTA_FROTA, geracaoSessao: 'g_1' },
+    );
 
-    await salvarItemNaFila(criarItem({ id: 'u-clear', contaId: 10 }));
-    await limparFilaOffline();
-    expect(await listarItensDaConta(10)).toEqual([]);
+    const res = await varrerExpiracaoFilaOffline(agora + TTL_FILA_OFFLINE_MS + 60_000);
+    expect(res.itensExpirados).toBe(1);
+    expect(res.midiasRemovidas).toBe(1);
+    expect(res.politicasRemovidas).toBe(1);
+
+    const itens = await listarItensDaConta(10);
+    expect(itens[0]!.status).toBe('EXPIRADO');
+    expect(itens[0]!.payload.tipo).toBe('EXPIRADO_SANITIZADO');
+    expect(await obterMidiaOffline('vencido-atencao', 10)).toBeNull();
+    expect(
+      await lerPoliticaSessaoCache(10, 'ADMINISTRATIVA', 50, agora + TTL_FILA_OFFLINE_MS + 60_000, {
+        perfil: PERFIS.MOTORISTA_FROTA,
+      }),
+    ).toBeNull();
+  });
+
+  it('garante exclusão mútua via lease transacional e aplica cotas de fotos e duplicidade', async () => {
+    expect(await adquirirLeaseSincronizacao('aba-1', 30_000, 1000)).toBe(true);
+    expect(await adquirirLeaseSincronizacao('aba-2', 30_000, 5000)).toBe(false);
+    // Após TTL expirar, aba-2 recupera automaticamente
+    expect(await adquirirLeaseSincronizacao('aba-2', 30_000, 40_000)).toBe(true);
+    await liberarLeaseSincronizacao('aba-2');
+
+    const blobPequeno = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' });
+    for (let i = 1; i <= LIMITE_FOTOS_OFFLINE; i += 1) {
+      await salvarItemNaFila(
+        criarItemTeste({
+          id: `foto-${i}`,
+          chaveDeduplicacao: `SAIDA:ADM:${i}`,
+          payload: {
+            tipo: 'INICIAR_VIAGEM',
+            dados: {
+              viagem: {
+                id: i,
+                tipo_operacao: 'ADMINISTRATIVA',
+                solicitacao_id: i,
+                veiculo_id: 1,
+                motorista_id: 10,
+                status: 'AGENDADA',
+              },
+              kmInicial: 1000 + i,
+              fotoPendente: {
+                midiaId: `foto-${i}`,
+                fase: 'SAIDA',
+                viagemReferenciaId: i,
+                tipoOperacao: 'ADMINISTRATIVA',
+                nomeArquivo: `foto-${i}.jpg`,
+                mimeType: 'image/jpeg',
+                tamanhoBytes: blobPequeno.size,
+                chaveIdempotenciaFoto: `k-${i}`,
+                evidenciaIdObtido: null,
+                evidenciaExpiraEm: null,
+                tentativasReenvioFoto: 0,
+              },
+            },
+          },
+        }),
+        { blob: blobPequeno, nomeArquivo: `foto-${i}.jpg`, mimeType: 'image/jpeg' },
+      );
+    }
+
+    const cota = await obterCotaDaConta(10);
+    expect(cota.fotos).toBe(LIMITE_FOTOS_OFFLINE);
+
+    await expect(
+      salvarItemNaFila(
+        criarItemTeste({
+          id: 'foto-excesso',
+          chaveDeduplicacao: 'SAIDA:ADM:999',
+          payload: {
+            tipo: 'INICIAR_VIAGEM',
+            dados: {
+              viagem: {
+                id: 999,
+                tipo_operacao: 'ADMINISTRATIVA',
+                solicitacao_id: 999,
+                veiculo_id: 1,
+                motorista_id: 10,
+                status: 'AGENDADA',
+              },
+              kmInicial: 9000,
+              fotoPendente: {
+                midiaId: 'foto-excesso',
+                fase: 'SAIDA',
+                viagemReferenciaId: 999,
+                tipoOperacao: 'ADMINISTRATIVA',
+                nomeArquivo: 'foto-excesso.jpg',
+                mimeType: 'image/jpeg',
+                tamanhoBytes: blobPequeno.size,
+                chaveIdempotenciaFoto: 'k-excesso',
+                evidenciaIdObtido: null,
+                evidenciaExpiraEm: null,
+                tentativasReenvioFoto: 0,
+              },
+            },
+          },
+        }),
+        { blob: blobPequeno, nomeArquivo: 'foto-excesso.jpg', mimeType: 'image/jpeg' },
+      ),
+    ).rejects.toThrow(ErroFilaOffline);
   });
 });

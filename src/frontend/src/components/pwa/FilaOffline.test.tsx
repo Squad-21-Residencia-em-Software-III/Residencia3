@@ -53,11 +53,13 @@ describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () =
       fotosOdometro: false,
       gpsObrigatorio: false,
       emergenciaGps: false,
+      filaOffline: true,
     });
     tokenStorage.set('token-ui-teste');
     vi.mocked(useAuth).mockReturnValue({
       usuario: motoristaFrota,
       versaoSessao: 1,
+      geracaoSessao: 'g_ui_teste',
       carregando: false,
       falhaVerificacaoSessao: null,
       temPerfil: (...perfis) => perfis.includes(motoristaFrota.perfil),
@@ -162,5 +164,24 @@ describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () =
 
     fireEvent.click(screen.getByRole('button', { name: /Limpar expirados \(1\)/i }));
     await waitFor(async () => expect(await listarItensDaConta(10)).toEqual([]));
+  });
+
+  it('preserva o fluxo legado sem enfileirar quando a flag filaOffline está desligada', async () => {
+    RECURSOS_BACKEND.filaOffline = false;
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    const onSalvar = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <FilaOfflineProvider>
+        <BarraFilaOffline />
+        <ModalIniciarViagem viagem={viagemAdm} onClose={vi.fn()} onSalvar={onSalvar} />
+      </FilaOfflineProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Odômetro de Saída/i), { target: { value: '48210' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
+
+    await waitFor(() => expect(onSalvar).toHaveBeenCalledWith(48210));
+    expect(await listarItensDaConta(10)).toEqual([]);
   });
 });

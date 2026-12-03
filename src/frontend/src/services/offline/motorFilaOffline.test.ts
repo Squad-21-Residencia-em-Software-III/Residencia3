@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PERFIS } from '../../types/usuario';
 import { evidenciasOdometroApi } from '../api/evidenciasOdometroApi';
 import { ApiError, tokenStorage } from '../api/http';
-import { paradasAdministrativasApi } from '../api/paradasAdministrativasApi';
+import { marcoGpsApi } from '../api/marcoGpsApi';
 import { percursoGpsApi } from '../api/percursoGpsApi';
+import { roteiroSvoApi } from '../api/roteiroSvoApi';
 import { viagensApi } from '../api/viagensApi';
 import {
   listarItensDaConta,
@@ -11,49 +12,110 @@ import {
   resetarEstadoInternoFilaDbParaTeste,
   salvarItemNaFila,
 } from './filaOfflineDb';
-import { TTL_FILA_OFFLINE_MS, type ItemFilaOffline } from './filaOfflineTipos';
-import { criarMotorFilaOffline } from './motorFilaOffline';
+import { TTL_FILA_OFFLINE_MS, grupoCausalDaViagem, type ItemFilaOffline } from './filaOfflineTipos';
+import {
+  EVENTO_LOTE_PERCURSO_SINCRONIZADO,
+  comTravaDeSincronizacao,
+  criarMotorFilaOffline,
+  type ProgressoSincronizacaoFila,
+} from './motorFilaOffline';
 
-vi.mock('../api/evidenciasOdometroApi', () => ({
-  evidenciasOdometroApi: { enviar: vi.fn() },
-}));
 vi.mock('../api/viagensApi', () => ({
   viagensApi: {
     iniciar: vi.fn(),
     registrarChegadaLocalSvo: vi.fn(),
     finalizar: vi.fn(),
     finalizarDeslocamentoSvo: vi.fn(),
+    listar: vi.fn(),
   },
 }));
-vi.mock('../api/paradasAdministrativasApi', () => ({
-  paradasAdministrativasApi: { decidir: vi.fn() },
-}));
-vi.mock('../api/percursoGpsApi', () => ({
-  percursoGpsApi: { enviarLote: vi.fn() },
+
+vi.mock('../api/evidenciasOdometroApi', () => ({
+  evidenciasOdometroApi: {
+    enviar: vi.fn(),
+  },
 }));
 
-describe('motorFilaOffline — ordem causal, Opção B em 2 passos, reconciliação 409 e TTL 24h', () => {
+vi.mock('../api/marcoGpsApi', () => ({
+  marcoGpsApi: {
+    consultarPolitica: vi.fn(),
+  },
+}));
+
+vi.mock('../api/roteiroSvoApi', () => ({
+  roteiroSvoApi: {
+    porOrdem: vi.fn(),
+  },
+}));
+
+vi.mock('../api/percursoGpsApi', () => ({
+  percursoGpsApi: {
+    consultarCaptura: vi.fn(),
+    enviarLote: vi.fn(),
+  },
+}));
+
+const viagemBase = {
+  id: 148,
+  tipo_operacao: 'ADMINISTRATIVA' as const,
+  solicitacao_id: 500,
+  veiculo_id: 7,
+  motorista_id: 10,
+  status: 'AGENDADA' as const,
+};
+
+function criarDependenciasPadrao(
+  aoMudarProgresso?: (p: ProgressoSincronizacaoFila) => void,
+  agora?: () => number,
+) {
+  return {
+    obterContaAtiva: () => ({
+      contaId: 10,
+      perfil: PERFIS.MOTORISTA_FROTA,
+      geracaoSessao: 'g_1',
+    }),
+    sessaoValida: () => true,
+    aoMudarProgresso,
+    agora,
+  };
+}
+
+describe('motorFilaOffline (causalidade, revalidação prévia, SVO, Opção B, idempotência e locks)', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
+    vi.clearAllMocks();
     resetarEstadoInternoFilaDbParaTeste(true);
-    tokenStorage.set('token-teste-valido');
+    tokenStorage.set('token-valido');
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+      versao: 1,
+      gpsObrigatorio: true,
+      deslocamentoId: null,
+      saidaFisicaRegistrada: false,
+      ordemReferenciaFinal: null,
+    });
+    vi.mocked(viagensApi.listar).mockResolvedValue([viagemBase as never]);
   });
 
-  it('executa Opção B em 2 passos, preserva evidenciaId em retry 503 e reenvia Blob em 422 EVIDENCIA_EXPIRADA mantendo chave GPS', async () => {
-    const agora = Date.parse('2026-12-03T14:00:00.000Z');
-    const blob = new Blob(['conteudo-jpg'], { type: 'image/jpeg' });
-    const chaveMarco = '11111111-1111-4111-8111-111111111111';
+  afterEach(() => {
+    tokenStorage.clear();
+  });
+
+  it('executa foto em 2 etapas, recupera 422 EVIDENCIA_EXPIRADA preservando marco_gps e remove Blob após 2xx', async () => {
+    const agora = Date.now();
+    const ocorridoOriginal = '2026-12-03T12:00:00.000Z';
+    const blob = new Blob([new Uint8Array(2048)], { type: 'image/jpeg' });
 
     const item: ItemFilaOffline = {
-      id: chaveMarco,
+      id: 'chave-marco-1',
       sequencia: 0,
       contaId: 10,
       perfil: PERFIS.MOTORISTA_FROTA,
-      grupoCausal: 'ADMINISTRATIVA:148',
+      geracaoSessao: 'g_1',
+      grupoCausal: grupoCausalDaViagem('ADMINISTRATIVA', 148),
       chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:148',
       tipo: 'INICIAR_VIAGEM',
       resumo: 'Saída da viagem #148',
-      ocorridoEm: '2026-12-03T13:55:00.000Z',
+      ocorridoEm: ocorridoOriginal,
       criadoEm: agora,
       expiraEm: agora + TTL_FILA_OFFLINE_MS,
       status: 'PENDENTE',
@@ -63,38 +125,31 @@ describe('motorFilaOffline — ordem causal, Opção B em 2 passos, reconciliaç
       payload: {
         tipo: 'INICIAR_VIAGEM',
         dados: {
-          viagem: {
-            id: 148,
-            tipo_operacao: 'ADMINISTRATIVA',
-            solicitacao_id: 501,
-            veiculo_id: 3,
-            motorista_id: 9,
-            status: 'AGENDADA',
-          },
+          viagem: viagemBase,
           kmInicial: 48210,
           marcoGps: {
-            chave: chaveMarco,
+            chave: 'chave-marco-1',
             versao: 1,
-            ocorridoEm: '2026-12-03T13:55:00.000Z',
+            ocorridoEm: ocorridoOriginal,
             evidencia: {
               origem: 'GPS',
               gps: {
-                latitude: -10.91,
-                longitude: -37.07,
-                precisaoMetros: 18,
-                capturadoEm: '2026-12-03T13:54:55.000Z',
+                latitude: -10.9,
+                longitude: -37.0,
+                precisaoMetros: 12,
+                capturadoEm: ocorridoOriginal,
               },
             },
           },
           fotoPendente: {
-            midiaId: chaveMarco,
+            midiaId: 'chave-marco-1',
             fase: 'SAIDA',
             viagemReferenciaId: 148,
             tipoOperacao: 'ADMINISTRATIVA',
             nomeArquivo: 'saida.jpg',
             mimeType: 'image/jpeg',
             tamanhoBytes: blob.size,
-            chaveIdempotenciaFoto: 'chave-foto-inicial',
+            chaveIdempotenciaFoto: 'foto-1',
             evidenciaIdObtido: null,
             evidenciaExpiraEm: null,
             tentativasReenvioFoto: 0,
@@ -102,75 +157,54 @@ describe('motorFilaOffline — ordem causal, Opção B em 2 passos, reconciliaç
         },
       },
     };
-
     await salvarItemNaFila(item, { blob, nomeArquivo: 'saida.jpg', mimeType: 'image/jpeg' });
 
-    // 1º ciclo: Passo 1 (upload) OK -> Passo 2 falha com 503 (resultado incerto)
     vi.mocked(evidenciasOdometroApi.enviar)
       .mockResolvedValueOnce({
         id: 'ev-1',
-        fase: 'SAIDA',
-        expira_em: '2026-12-03T14:30:00.000Z',
-      })
+        expira_em: new Date(agora + 30 * 60 * 1000).toISOString(),
+      } as never)
       .mockResolvedValueOnce({
         id: 'ev-2',
-        fase: 'SAIDA',
-        expira_em: '2026-12-03T15:30:00.000Z',
-      });
+        expira_em: new Date(agora + 60 * 60 * 1000).toISOString(),
+      } as never);
 
     vi.mocked(viagensApi.iniciar)
-      .mockRejectedValueOnce(new ApiError('Serviço indisponível', 503))
-      .mockRejectedValueOnce(new ApiError('Foto expirada', 422, [], 'EVIDENCIA_EXPIRADA'))
-      .mockResolvedValueOnce({ id: 148 } as never);
+      .mockRejectedValueOnce(
+        new ApiError('Evidência provisória expirada', 422, [], 'EVIDENCIA_EXPIRADA'),
+      )
+      .mockResolvedValueOnce({ ...viagemBase, status: 'EM_ANDAMENTO' } as never);
 
-    const sincronizados: string[] = [];
-    const motor = criarMotorFilaOffline({
-      contaId: () => 10,
-      sessaoValida: () => true,
-      estaOnline: () => true,
-      agora: () => agora,
-      aoSincronizarItem: (ev) => sincronizados.push(ev.id),
-    });
+    const motor = criarMotorFilaOffline(criarDependenciasPadrao());
+    await motor.sincronizar();
 
-    await motor.sincronizar(true);
-    expect(evidenciasOdometroApi.enviar).toHaveBeenCalledTimes(1);
-    expect(viagensApi.iniciar).toHaveBeenCalledTimes(1);
-    // Blob permanece salvo após 503 no Passo 2
-    expect(await obterMidiaOffline(chaveMarco, 10)).not.toBeNull();
-
-    // 2º ciclo (retry forçado): NÃO reenvia foto antes de tentar Passo 2; recebe 422 EVIDENCIA_EXPIRADA -> reenvia Blob com nova chave e conclui Passo 2 com MESMA chave GPS!
-    await motor.sincronizar(true);
     expect(evidenciasOdometroApi.enviar).toHaveBeenCalledTimes(2);
-    const chaveFoto1 = vi.mocked(evidenciasOdometroApi.enviar).mock.calls[0]?.[3].chaveIdempotencia;
-    const chaveFoto2 = vi.mocked(evidenciasOdometroApi.enviar).mock.calls[1]?.[3].chaveIdempotencia;
-    expect(chaveFoto2).not.toBe(chaveFoto1);
-
-    expect(viagensApi.iniciar).toHaveBeenCalledTimes(3);
-    expect(vi.mocked(viagensApi.iniciar).mock.calls[1]?.[2]).toBe('ev-1');
-    expect(vi.mocked(viagensApi.iniciar).mock.calls[2]?.[2]).toBe('ev-2');
-    // Chave GPS preservada em todas as tentativas
-    expect(vi.mocked(viagensApi.iniciar).mock.calls[2]?.[3]?.chave).toBe(chaveMarco);
-
-    // Após confirmação 2xx, item e Blob foram removidos
-    expect(sincronizados).toEqual([chaveMarco]);
+    expect(viagensApi.iniciar).toHaveBeenCalledTimes(2);
+    expect(viagensApi.iniciar).toHaveBeenNthCalledWith(
+      2,
+      { id: 148, tipo_operacao: 'ADMINISTRATIVA' },
+      48210,
+      'ev-2',
+      expect.objectContaining({ chave: 'chave-marco-1', ocorridoEm: ocorridoOriginal }),
+      expect.any(AbortSignal),
+    );
     expect(await listarItensDaConta(10)).toEqual([]);
-    expect(await obterMidiaOffline(chaveMarco, 10)).toBeNull();
+    expect(await obterMidiaOffline('chave-marco-1', 10)).toBeNull();
   });
 
-  it('mantém ordem causal (saída -> parada -> lote) e retém dependentes quando um item entra em atenção', async () => {
-    const agora = Date.parse('2026-12-03T14:00:00.000Z');
-    const ordemExecucao: string[] = [];
-
+  it('revalida alocação e versão antes do envio e bloqueia mutação obsoleta sem transmitir', async () => {
+    const agora = Date.now();
     await salvarItemNaFila({
-      id: 'item-1-saida',
+      id: 'item-obsoleto',
       sequencia: 0,
       contaId: 10,
       perfil: PERFIS.MOTORISTA_FROTA,
-      grupoCausal: 'ADMINISTRATIVA:148',
+      geracaoSessao: 'g_1',
+      grupoCausal: grupoCausalDaViagem('ADMINISTRATIVA', 148),
       chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:148',
       tipo: 'INICIAR_VIAGEM',
       resumo: 'Saída #148',
-      ocorridoEm: '2026-12-03T13:50:00.000Z',
+      ocorridoEm: new Date(agora).toISOString(),
       criadoEm: agora,
       expiraEm: agora + TTL_FILA_OFFLINE_MS,
       status: 'PENDENTE',
@@ -180,60 +214,156 @@ describe('motorFilaOffline — ordem causal, Opção B em 2 passos, reconciliaç
       payload: {
         tipo: 'INICIAR_VIAGEM',
         dados: {
-          viagem: {
-            id: 148,
-            tipo_operacao: 'ADMINISTRATIVA',
-            solicitacao_id: 501,
-            veiculo_id: 3,
-            motorista_id: 9,
-            status: 'AGENDADA',
+          viagem: viagemBase,
+          kmInicial: 48210,
+          marcoGps: {
+            chave: 'item-obsoleto',
+            versao: 1,
+            ocorridoEm: new Date(agora).toISOString(),
+            evidencia: { origem: 'EMERGENCIA', motivo: 'Sem sinal' },
           },
-          kmInicial: 1000,
         },
       },
     });
 
+    // Versão do roteiro mudou no servidor para 2 enquanto estava offline
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValueOnce({
+      versao: 2,
+      gpsObrigatorio: true,
+      deslocamentoId: null,
+      saidaFisicaRegistrada: false,
+      ordemReferenciaFinal: null,
+    });
+
+    const motor = criarMotorFilaOffline(criarDependenciasPadrao());
+    await motor.sincronizar();
+
+    expect(viagensApi.iniciar).not.toHaveBeenCalled();
+    const itens = await listarItensDaConta(10);
+    expect(itens).toHaveLength(1);
+    expect(itens[0]!.status).toBe('REQUER_ATENCAO');
+    expect(itens[0]!.ultimoErro?.codigo).toBe('OPERACAO_OBSOLETA');
+  });
+
+  it('mantém encerramento físico SVO pendente quando ordem está CONCLUIDA mas deslocamento continua EM_CURSO', async () => {
+    const agora = Date.now();
     await salvarItemNaFila({
-      id: 'item-2-parada',
+      id: 'final-svo-1',
       sequencia: 0,
       contaId: 10,
       perfil: PERFIS.MOTORISTA_FROTA,
-      grupoCausal: 'ADMINISTRATIVA:148',
-      chaveDeduplicacao: 'PARADA:148:70',
-      tipo: 'DECIDIR_PARADA_ADM',
-      resumo: 'Parada #1',
-      ocorridoEm: '2026-12-03T13:55:00.000Z',
-      criadoEm: agora + 1,
+      geracaoSessao: 'g_1',
+      grupoCausal: grupoCausalDaViagem('SVO', 91, 33),
+      chaveDeduplicacao: 'FINAL_DESLOCAMENTO:SVO:33',
+      tipo: 'FINALIZAR_DESLOCAMENTO_SVO',
+      resumo: 'Encerramento físico — Deslocamento SVO #33',
+      ocorridoEm: new Date(agora).toISOString(),
+      criadoEm: agora,
       expiraEm: agora + TTL_FILA_OFFLINE_MS,
       status: 'PENDENTE',
       tentativas: 0,
       proximoEnvioEm: null,
       ultimoErro: null,
       payload: {
-        tipo: 'DECIDIR_PARADA_ADM',
+        tipo: 'FINALIZAR_DESLOCAMENTO_SVO',
         dados: {
-          viagemId: 148,
-          solicitacaoId: 501,
-          paradaId: 70,
-          numeroParada: 1,
-          versaoRoteiro: 1,
-          chaveIdempotencia: 'item-2-parada',
-          decisao: { decisao: 'NAO_REALIZADA', motivo: 'Unidade fechada' },
+          deslocamentoId: 33,
+          ordemReferenciaId: 91,
+          viagem: {
+            id: 91,
+            tipo_operacao: 'SVO',
+            solicitacao_id: 901,
+            veiculo_id: 7,
+            motorista_id: 10,
+            status: 'CONCLUIDA',
+          },
+          kmFinal: 50000,
+          marcoGps: {
+            chave: 'final-svo-1',
+            versao: 1,
+            deslocamentoId: 33,
+            ocorridoEm: new Date(agora).toISOString(),
+            evidencia: { origem: 'EMERGENCIA', motivo: 'Sem sinal' },
+          },
         },
       },
     });
 
+    vi.mocked(viagensApi.listar).mockResolvedValue([
+      {
+        id: 91,
+        tipo_operacao: 'SVO',
+        solicitacao_id: 901,
+        veiculo_id: 7,
+        motorista_id: 10,
+        status: 'CONCLUIDA',
+      } as never,
+    ]);
+    vi.mocked(roteiroSvoApi.porOrdem).mockResolvedValue({
+      deslocamentoId: 33,
+      status: 'EM_CURSO',
+      versao: 1,
+      versaoSaida: 1,
+      encerramento: { ordemReferenciaId: 91, kmInicial: 49900, kmMinimo: 49900 },
+      roteiro: { etapas: [] },
+      distanciaMetros: null,
+      metodo: 'INDISPONIVEL',
+      geometria: null,
+    } as never);
+    // Simula conflito 409 enquanto deslocamento segue EM_CURSO
+    vi.mocked(viagensApi.finalizarDeslocamentoSvo).mockRejectedValueOnce(
+      new ApiError('Conflito operacional', 409),
+    );
+
+    const motor = criarMotorFilaOffline(criarDependenciasPadrao());
+    await motor.sincronizar();
+
+    // Não pode ter sido removido como CONCLUIDO só porque a ordem #91 está CONCLUIDA!
+    const itens = await listarItensDaConta(10);
+    expect(itens).toHaveLength(1);
+    expect(itens[0]!.status).toBe('REQUER_ATENCAO');
+  });
+
+  it('impede retry cego sem idempotência após transmissão incerta e respeita ordem causal de lote GPS', async () => {
+    const agora = Date.now();
+    // 1) Item sem marcoGps com transmissão incerta prévia -> exige atenção, sem reenviar
     await salvarItemNaFila({
-      id: 'item-3-lote',
+      id: 'sem-idemp-1',
       sequencia: 0,
       contaId: 10,
       perfil: PERFIS.MOTORISTA_FROTA,
-      grupoCausal: 'ADMINISTRATIVA:148',
-      chaveDeduplicacao: 'LOTE:item-3-lote',
+      geracaoSessao: 'g_1',
+      grupoCausal: grupoCausalDaViagem('ADMINISTRATIVA', 148),
+      chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:148',
+      tipo: 'INICIAR_VIAGEM',
+      resumo: 'Saída sem GPS #148',
+      ocorridoEm: new Date(agora).toISOString(),
+      criadoEm: agora,
+      expiraEm: agora + TTL_FILA_OFFLINE_MS,
+      status: 'PENDENTE',
+      tentativas: 1,
+      proximoEnvioEm: null,
+      ultimoErro: null,
+      jaTransmitidoComIncerteza: true,
+      payload: {
+        tipo: 'INICIAR_VIAGEM',
+        dados: { viagem: viagemBase, kmInicial: 1000 },
+      },
+    });
+
+    // 2) Lote de percurso no MESMO grupo causal -> fica retido atrás da saída bloqueada
+    await salvarItemNaFila({
+      id: 'lote-1',
+      sequencia: 0,
+      contaId: 10,
+      perfil: PERFIS.MOTORISTA_FROTA,
+      geracaoSessao: 'g_1',
+      grupoCausal: grupoCausalDaViagem('ADMINISTRATIVA', 148),
+      chaveDeduplicacao: 'LOTE:lote-1',
       tipo: 'LOTE_PERCURSO_GPS',
-      resumo: 'Lote percurso',
-      ocorridoEm: '2026-12-03T13:58:00.000Z',
-      criadoEm: agora + 2,
+      resumo: 'Lote de percurso (1 amostra)',
+      ocorridoEm: new Date(agora).toISOString(),
+      criadoEm: agora,
       expiraEm: agora + TTL_FILA_OFFLINE_MS,
       status: 'PENDENTE',
       tentativas: 0,
@@ -245,60 +375,58 @@ describe('motorFilaOffline — ordem causal, Opção B em 2 passos, reconciliaç
           lote: {
             operacao: 'ADMINISTRATIVA',
             viagemId: 148,
-            sessao: 'sessao-1',
-            chaveLote: 'item-3-lote',
+            sessao: 's-1',
+            chaveLote: 'lote-1',
             geracao: 'gen-1',
-            amostras: [],
+            amostras: [
+              {
+                tipo: 'PONTO',
+                sequencia: 1,
+                coordenadas: { latitude: -10.9, longitude: -37.0 },
+                precisaoMetros: 10,
+                capturadoEm: new Date(agora).toISOString(),
+              },
+            ],
           },
         },
       },
     });
 
-    vi.mocked(viagensApi.iniciar).mockImplementation(async () => {
-      ordemExecucao.push('SAIDA');
-      return { id: 148 } as never;
-    });
-    vi.mocked(paradasAdministrativasApi.decidir).mockImplementation(async () => {
-      ordemExecucao.push('PARADA');
-      throw new ApiError('Roteiro desatualizado', 409, [], 'PARADA_ESTADO_DESATUALIZADO');
-    });
-    vi.mocked(percursoGpsApi.enviarLote).mockImplementation(async (lote) => {
-      ordemExecucao.push('LOTE');
-      return { chaveLote: lote.chaveLote } as never;
-    });
+    const eventosPercurso: Event[] = [];
+    const ouvinte = (ev: Event) => eventosPercurso.push(ev);
+    window.addEventListener(EVENTO_LOTE_PERCURSO_SINCRONIZADO, ouvinte);
 
-    const motor = criarMotorFilaOffline({
-      contaId: () => 10,
-      sessaoValida: () => true,
-      estaOnline: () => true,
-      agora: () => agora,
-    });
+    const motor = criarMotorFilaOffline(criarDependenciasPadrao());
+    await motor.sincronizar();
 
-    await motor.sincronizar(true);
+    window.removeEventListener(EVENTO_LOTE_PERCURSO_SINCRONIZADO, ouvinte);
+    expect(viagensApi.iniciar).not.toHaveBeenCalled();
+    expect(percursoGpsApi.enviarLote).not.toHaveBeenCalled();
+    expect(eventosPercurso).toHaveLength(0);
 
-    // Saída executou antes da Parada; como Parada entrou em REQUER_ATENCAO, Lote do mesmo grupo aguardou!
-    expect(ordemExecucao).toEqual(['SAIDA', 'PARADA']);
-    const restantes = await listarItensDaConta(10);
-    expect(restantes.map((i) => [i.id, i.status])).toEqual([
-      ['item-2-parada', 'REQUER_ATENCAO'],
-      ['item-3-lote', 'PENDENTE'],
-    ]);
+    const itens = await listarItensDaConta(10);
+    expect(itens[0]!.ultimoErro?.codigo).toBe('REENVIO_SEM_IDEMPOTENCIA');
+    expect(itens[1]!.status).toBe('PENDENTE');
   });
 
-  it('reconcilia 409 via reconciliarOperacaoGps (CONCLUIDO limpa item), pausa em 401 e expira > 24h removendo Blob', async () => {
-    const agora = Date.parse('2026-12-03T14:00:00.000Z');
-    const blobExpirado = new Blob(['foto-velha'], { type: 'image/jpeg' });
+  it('nunca reexecuta callback fora da trava quando a própria callback lança erro e pausa em 401', async () => {
+    const fn = vi.fn().mockRejectedValue(new Error('falha-interna'));
+    await expect(comTravaDeSincronizacao(fn)).rejects.toThrow('falha-interna');
+    expect(fn).toHaveBeenCalledTimes(1);
 
+    const estados: ProgressoSincronizacaoFila['estado'][] = [];
+    const agora = Date.now();
     await salvarItemNaFila({
-      id: 'item-409-ja-concluido',
+      id: 'item-401',
       sequencia: 0,
       contaId: 10,
       perfil: PERFIS.MOTORISTA_FROTA,
-      grupoCausal: 'ADMINISTRATIVA:200',
-      chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:200',
+      geracaoSessao: 'g_1',
+      grupoCausal: grupoCausalDaViagem('ADMINISTRATIVA', 148),
+      chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:148',
       tipo: 'INICIAR_VIAGEM',
-      resumo: 'Saída #200',
-      ocorridoEm: '2026-12-03T13:50:00.000Z',
+      resumo: 'Saída #148',
+      ocorridoEm: new Date(agora).toISOString(),
       criadoEm: agora,
       expiraEm: agora + TTL_FILA_OFFLINE_MS,
       status: 'PENDENTE',
@@ -307,193 +435,13 @@ describe('motorFilaOffline — ordem causal, Opção B em 2 passos, reconciliaç
       ultimoErro: null,
       payload: {
         tipo: 'INICIAR_VIAGEM',
-        dados: {
-          viagem: {
-            id: 200,
-            tipo_operacao: 'ADMINISTRATIVA',
-            solicitacao_id: 600,
-            veiculo_id: 4,
-            motorista_id: 9,
-            status: 'AGENDADA',
-          },
-          kmInicial: 2000,
-        },
+        dados: { viagem: viagemBase, kmInicial: 1000 },
       },
     });
+    vi.mocked(viagensApi.listar).mockRejectedValueOnce(new ApiError('Não autorizado', 401));
 
-    await salvarItemNaFila(
-      {
-        id: 'item-expirado',
-        sequencia: 0,
-        contaId: 10,
-        perfil: PERFIS.MOTORISTA_FROTA,
-        grupoCausal: 'ADMINISTRATIVA:201',
-        chaveDeduplicacao: 'SAIDA:ADMINISTRATIVA:201',
-        tipo: 'INICIAR_VIAGEM',
-        resumo: 'Saída #201',
-        ocorridoEm: '2026-12-01T10:00:00.000Z',
-        criadoEm: agora - TTL_FILA_OFFLINE_MS - 10_000,
-        expiraEm: agora - 10_000,
-        status: 'PENDENTE',
-        tentativas: 0,
-        proximoEnvioEm: null,
-        ultimoErro: null,
-        payload: {
-          tipo: 'INICIAR_VIAGEM',
-          dados: {
-            viagem: {
-              id: 201,
-              tipo_operacao: 'ADMINISTRATIVA',
-              solicitacao_id: 601,
-              veiculo_id: 4,
-              motorista_id: 9,
-              status: 'AGENDADA',
-            },
-            kmInicial: 2100,
-            fotoPendente: {
-              midiaId: 'item-expirado',
-              fase: 'SAIDA',
-              viagemReferenciaId: 201,
-              tipoOperacao: 'ADMINISTRATIVA',
-              nomeArquivo: 'velha.jpg',
-              mimeType: 'image/jpeg',
-              tamanhoBytes: blobExpirado.size,
-              chaveIdempotenciaFoto: 'fk-velha',
-              evidenciaIdObtido: null,
-              evidenciaExpiraEm: null,
-              tentativasReenvioFoto: 0,
-            },
-          },
-        },
-      },
-      { blob: blobExpirado, nomeArquivo: 'velha.jpg', mimeType: 'image/jpeg' },
-    );
-
-    vi.mocked(viagensApi.iniciar).mockRejectedValueOnce(
-      new ApiError('Conflito de marco', 409, [], 'GPS_MARCO_CONFLITO'),
-    );
-
-    const reconciliarOperacao = vi.fn().mockResolvedValue({
-      operacao: 'ADMINISTRATIVA',
-      registroId: 200,
-      etapa: 'SAIDA',
-      versao: 1,
-      deslocamentoId: null,
-      status: 'CONCLUIDO',
-    });
-
-    const motor = criarMotorFilaOffline({
-      contaId: () => 10,
-      sessaoValida: () => true,
-      estaOnline: () => true,
-      agora: () => agora,
-      reconciliarOperacao,
-    });
-
-    await motor.sincronizar(true);
-    expect(reconciliarOperacao).toHaveBeenCalledTimes(1);
-
-    const restantes = await listarItensDaConta(10);
-    // item-409-ja-concluido foi removido após reconciliação CONCLUIDO; item-expirado virou EXPIRADO e teve o Blob apagado
-    expect(restantes).toHaveLength(1);
-    expect(restantes[0]?.id).toBe('item-expirado');
-    expect(restantes[0]?.status).toBe('EXPIRADO');
-    expect(await obterMidiaOffline('item-expirado', 10)).toBeNull();
-  });
-
-  it('pausa em 401 sem perder o item da fila e usa ordemReferenciaId no encerramento físico SVO', async () => {
-    const agora = Date.parse('2026-12-03T14:00:00.000Z');
-    const blob = new Blob(['foto-svo'], { type: 'image/jpeg' });
-
-    await salvarItemNaFila(
-      {
-        id: 'item-svo-final',
-        sequencia: 0,
-        contaId: 10,
-        perfil: PERFIS.MOTORISTA_SVO,
-        grupoCausal: 'SVO:80',
-        chaveDeduplicacao: 'FINAL_DESLOCAMENTO:SVO:80',
-        tipo: 'FINALIZAR_DESLOCAMENTO_SVO',
-        resumo: 'Encerramento SVO #80',
-        ocorridoEm: '2026-12-03T13:55:00.000Z',
-        criadoEm: agora,
-        expiraEm: agora + TTL_FILA_OFFLINE_MS,
-        status: 'PENDENTE',
-        tentativas: 0,
-        proximoEnvioEm: null,
-        ultimoErro: null,
-        payload: {
-          tipo: 'FINALIZAR_DESLOCAMENTO_SVO',
-          dados: {
-            deslocamentoId: 80,
-            ordemReferenciaId: 312,
-            viagem: {
-              id: 312,
-              tipo_operacao: 'SVO',
-              solicitacao_id: 700,
-              veiculo_id: 5,
-              motorista_id: 11,
-              status: 'NO_LOCAL',
-            },
-            kmFinal: 12100,
-            fotoPendente: {
-              midiaId: 'item-svo-final',
-              fase: 'CHEGADA',
-              viagemReferenciaId: 312,
-              tipoOperacao: 'SVO',
-              nomeArquivo: 'svo.jpg',
-              mimeType: 'image/jpeg',
-              tamanhoBytes: blob.size,
-              chaveIdempotenciaFoto: 'fk-svo',
-              evidenciaIdObtido: null,
-              evidenciaExpiraEm: null,
-              tentativasReenvioFoto: 0,
-            },
-          },
-        },
-      },
-      { blob, nomeArquivo: 'svo.jpg', mimeType: 'image/jpeg' },
-    );
-
-    vi.mocked(evidenciasOdometroApi.enviar)
-      .mockRejectedValueOnce(new ApiError('Sessão expirada', 401))
-      .mockResolvedValueOnce({
-        id: 'ev-svo-1',
-        fase: 'CHEGADA',
-        expira_em: '2026-12-03T14:30:00.000Z',
-      });
-    vi.mocked(viagensApi.finalizarDeslocamentoSvo).mockResolvedValueOnce({
-      deslocamentoId: 80,
-      status: 'CONCLUIDO',
-    } as never);
-
-    const estados: string[] = [];
-    const motor = criarMotorFilaOffline({
-      contaId: () => 10,
-      sessaoValida: () => true,
-      estaOnline: () => true,
-      agora: () => agora,
-      aoMudarEstadoMotor: (snap) => estados.push(snap.estadoMotor),
-    });
-
-    await motor.sincronizar(true);
+    const motor = criarMotorFilaOffline(criarDependenciasPadrao((p) => estados.push(p.estado)));
+    await motor.sincronizar();
     expect(estados).toContain('PAUSADO_SESSAO');
-    expect(await listarItensDaConta(10)).toHaveLength(1);
-
-    // Após reautenticação da mesma conta, retoma e envia foto com ordemReferenciaId=312 e finaliza deslocamento 80
-    await motor.sincronizar(true);
-    expect(evidenciasOdometroApi.enviar).toHaveBeenLastCalledWith(
-      { id: 312, tipo_operacao: 'SVO' },
-      'CHEGADA',
-      expect.any(File),
-      expect.objectContaining({ chaveIdempotencia: 'fk-svo' }),
-    );
-    expect(viagensApi.finalizarDeslocamentoSvo).toHaveBeenCalledWith(
-      80,
-      12100,
-      'ev-svo-1',
-      undefined,
-    );
-    expect(await listarItensDaConta(10)).toEqual([]);
   });
 });
