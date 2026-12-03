@@ -38,6 +38,18 @@ vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
     revisar: vi.fn(),
   },
 }));
+vi.mock('../../services/api/roteiroSvoApi', () => ({
+  roteiroSvoApi: {
+    sede: vi.fn(() => Promise.resolve(null)),
+    porOrdem: vi.fn(() => Promise.resolve(null)),
+    designacao: vi.fn(() => Promise.resolve(null)),
+    publicar: vi.fn(),
+    versoes: vi.fn(() => Promise.resolve([])),
+    correcoes: vi.fn(() => Promise.resolve([])),
+    solicitarCorrecao: vi.fn(),
+    decidirCorrecao: vi.fn(),
+  },
+}));
 
 const sessao = vi.hoisted(() => ({ perfil: 'MOTORISTA_FROTA', logout: vi.fn() }));
 vi.mock('../../contexts/AuthContext', () => ({
@@ -109,7 +121,9 @@ const voltarAoAplicativo = () => act(() => { document.dispatchEvent(new Event('v
 async function iniciarViagem() {
   await userEvent.click(screen.getByRole('button', { name: 'Iniciar viagem' }));
   await userEvent.type(screen.getByPlaceholderText('Último km: 45000'), '45010');
-  await userEvent.click(screen.getByRole('button', { name: 'Confirmar Saída' }));
+  const confirmar = screen.getByRole('button', { name: 'Confirmar Saída' });
+  await waitFor(() => expect(confirmar).toBeEnabled());
+  await userEvent.click(confirmar);
   await screen.findByText('Viagem iniciada.');
 }
 
@@ -125,7 +139,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   telaDeCelular(true);
   sessao.perfil = 'MOTORISTA_FROTA';
-  api.listar.mockResolvedValue([]);
+  api.listar.mockReset().mockResolvedValue([]);
   vi.mocked(veiculosApi.listar).mockResolvedValue([veiculo(1)]);
   vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({ id: 9 } as never);
   vi.mocked(abastecimentosApi.listarTodos).mockResolvedValue([]);
@@ -453,8 +467,10 @@ describe('Coletas SVO', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Próximas (1)' }));
     await userEvent.click(screen.getByRole('button', { name: 'Iniciar coleta' }));
     await userEvent.type(screen.getByPlaceholderText('Último km: 45000'), '45010');
+    const confirmarSaida = screen.getByRole('button', { name: 'Confirmar Saída' });
+    await waitFor(() => expect(confirmarSaida).toBeEnabled());
     const depoisDaSaida = segurarProximaLista();
-    await userEvent.click(screen.getByRole('button', { name: 'Confirmar Saída' }));
+    await userEvent.click(confirmarSaida);
     await waitFor(() => expect(api.listar).toHaveBeenCalledTimes(2));
 
     const atual = [{ ...primeira, status: 'NO_LOCAL' as const }, coleta(8, { status: 'EM_ANDAMENTO', km_inicial: 45010 })];
