@@ -9,6 +9,13 @@ import type {
 } from '../../types/solicitacaoSvo';
 import { request } from './http';
 
+export interface ComponentesLocalTriagem {
+  numero_imovel: string | null;
+  sem_numero_imovel: boolean;
+  complemento_ocorrencia: string | null;
+  ponto_referencia: string | null;
+}
+
 // Trava de segurança contra paginação sem fim: acima disso a listagem falha de forma explícita
 const MAX_PAGINAS = 50;
 const POR_PAGINA = 100;
@@ -65,15 +72,15 @@ export const solicitacoesSvoApi = {
   iniciarAnalise: (id: number) =>
     request<InicioAnaliseSvo>('PATCH', `/solicitacoes-svo/${id}/iniciar-analise`),
 
-  detalhesExternos: (id: number) => request<{
+  detalhesExternos: (id: number) => request<ComponentesLocalTriagem & {
     tipo_solicitante: string; nome_instituicao: string | null; data_hora_ocorrencia: string;
-    numero_imovel: string | null; sem_numero_imovel: boolean; complemento_ocorrencia: string | null;
-    ponto_referencia: string | null; versao_dados: number;
+    local_ocorrencia: string; local_lat: number | null; local_lng: number | null;
+    versao_dados: number; versao_conferida: number | null;
   }>('GET', `/solicitacoes-svo/${id}/detalhes-externos`, { cache: 'no-store' }),
-  registrarVerificacao: (id: number) => request<{ solicitacao_id: number; registrada: boolean }>(
-    'POST', `/solicitacoes-svo/${id}/verificacao-autenticidade`, { body: {} },
+  registrarVerificacao: (id: number, versao: number) => request<{ solicitacao_id: number; registrada: boolean; versao: number }>(
+    'POST', `/solicitacoes-svo/${id}/verificacao-autenticidade`, { body: { versao } },
   ),
-  corrigirLocal: (id: number, dados: { versao: number; local_ocorrencia: string; coordenadas: { latitude: number; longitude: number } | null }) =>
+  corrigirLocal: (id: number, dados: Partial<ComponentesLocalTriagem> & { versao: number; local_ocorrencia: string; coordenadas: { latitude: number; longitude: number } | null }) =>
     request<{ solicitacao_id: number; versao_dados: number }>('PATCH', `/solicitacoes-svo/${id}/local-triagem`, { body: dados }),
   decidirCancelamento: (id: number, dados: { decisao: 'ACEITO' | 'NEGADO'; justificativa_interna: string; mensagem_publica?: string }) =>
     request<{ solicitacao_id: number; cancelamento_status: 'ACEITO' | 'NEGADO'; versao_dados: number }>(

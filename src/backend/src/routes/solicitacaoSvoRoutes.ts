@@ -1,7 +1,6 @@
 import { Router } from 'express';
-import { triagemExternaSvoService } from '../services/triagemExternaSvoService';
+import { triagemExternaSvoService, verificacaoTriagemSchema } from '../services/triagemExternaSvoService';
 import { idParamSchema } from '../validators/comuns';
-import { confirmarSolicitacaoSvoSchema } from '../validators/solicitacaoSvoSchemas';
 import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { cancelamentoExternoSvoController } from '../controllers/cancelamentoExternoSvoController';
 import { PERFIS } from '../constants/perfis';
@@ -29,8 +28,8 @@ solicitacaoSvoRoutes.get('/:id/detalhes-externos', async (req, res) => {
 });
 solicitacaoSvoRoutes.post('/:id/verificacao-autenticidade', async (req, res) => {
   const { id } = idParamSchema.parse(req.params);
-  confirmarSolicitacaoSvoSchema.parse(req.body ?? {});
-  res.json(await triagemExternaSvoService.registrarVerificacao(id, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
+  const { versao } = verificacaoTriagemSchema.parse(req.body);
+  res.json(await triagemExternaSvoService.registrarVerificacao(id, versao, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
 });
 solicitacaoSvoRoutes.patch('/:id/local-triagem', async (req, res) => {
   const { id } = idParamSchema.parse(req.params);

@@ -129,6 +129,17 @@ try {
   await interna.goto(origem + '/solicitacoes');
   await interna.getByRole('button', { name: `Analisar solicitação ${solicitacao.id}` }).click();
   const painel = interna.getByRole('dialog').first();
+  const base = `/api/solicitacoes-svo/${solicitacao.id}`;
+  const snapshot = () => api(base + '/detalhes-externos', { metodo: 'GET', token: gestor.token });
+  const antes = await api(base, { metodo: 'GET', token: gestor.token });
+  await painel.getByText(antes.local_ocorrencia, { exact: true }).waitFor();
+  await api(base + '/iniciar-analise', { metodo: 'PATCH', token: gestor.token });
+  const inicial = await snapshot();
+  const corrigirPortal = (versao, local_ocorrencia) => api(cadastro + '/correcao', {
+    corpo: { protocolo: comprovante.protocolo, credencial: comprovante.credencial, versao, local_ocorrencia },
+    headers: { 'Idempotency-Key': randomBytes(24).toString('hex') },
+  });
+  await corrigirPortal(inicial.versao_dados, 'Rua B do Portal');
   await painel.getByRole('button', { name: 'Consultar detalhes externos' }).click();
   await painel.getByText('PESSOA_FISICA').waitFor();
   await interna.setViewportSize({ width: 320, height: 800 });
@@ -140,20 +151,49 @@ try {
   await painel.getByRole('button', { name: 'Registrar conferência manual' }).press('Enter');
   const verificacao = interna.waitForResponse(r => r.url().endsWith(`/solicitacoes-svo/${solicitacao.id}/verificacao-autenticidade`));
   await interna.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
-  assert.equal((await verificacao).status(), 200);
-  await painel.getByText('Conferência manual registrada.').waitFor();
-  const auditoria = await admin('auditorias').where({ usuario_id: gestor.id }).where('acao', `REGISTROU_VERIFICACAO_MANUAL_AUTENTICIDADE_SVO id=${solicitacao.id}`).first();
+  const respostaVerificacao = await verificacao;
+  assert.equal(respostaVerificacao.status(), 200);
+  const { versao } = await respostaVerificacao.json();
+  assert.equal(versao, inicial.versao_dados + 1);
+  await painel.getByText(`Conferência manual registrada. Versão ${versao}.`).waitFor();
+  const auditoria = await admin('auditorias').where({ usuario_id: gestor.id }).where('acao', `REGISTROU_VERIFICACAO_MANUAL_AUTENTICIDADE_SVO id=${solicitacao.id} versao=${versao}`).first();
   assert.ok(auditoria);
   assert.ok(await interna.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'Triagem excedeu a largura da tela');
   await painel.getByRole('button', { name: 'Corrigir endereço' }).click();
-  await painel.getByLabel('Local da ocorrência').fill('Rua Sintetica Corrigida');
+  assert.equal(await painel.getByLabel('Local da ocorrência').inputValue(), 'Rua B do Portal');
+  await painel.getByLabel('Local da ocorrência').fill('Rascunho da edição');
+  await corrigirPortal(versao, 'Rua C concorrente');
+  const aguardarCorrecao = () => interna.waitForResponse(r => r.url().endsWith(`/solicitacoes-svo/${solicitacao.id}/local-triagem`) && r.request().method() === 'PATCH');
+  const conflito = aguardarCorrecao();
   await painel.getByRole('button', { name: 'Salvar endereço' }).click();
-  const respLocal = interna.waitForResponse(r => r.url().endsWith(`/solicitacoes-svo/${solicitacao.id}/local-triagem`) && r.request().method() === 'PATCH');
+  await interna.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
+  assert.equal((await conflito).status(), 409);
+  await painel.getByText(/Dados atualizados/).waitFor();
+  assert.equal(await painel.getByText(/Conferência manual registrada/).count(), 0);
+  assert.equal((await snapshot()).local_ocorrencia, 'Rua C concorrente');
+  await painel.getByRole('button', { name: 'Corrigir endereço' }).click();
+  assert.equal(await painel.getByLabel('Local da ocorrência').inputValue(), 'Rua C concorrente');
+  await painel.getByLabel('Local da ocorrência').fill('Rua Sintetica Corrigida');
+  await painel.getByLabel('Imóvel sem número').check();
+  await painel.getByLabel('Ponto de referência').fill('Referência sintética nova');
+  await painel.getByRole('button', { name: 'Salvar endereço' }).click();
+  const respLocal = aguardarCorrecao();
   await interna.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   assert.equal((await respLocal).status(), 200);
   await painel.getByText('Rua Sintetica Corrigida').waitFor();
   assert.equal((await admin('solicitacoes_svo').where({ id: solicitacao.id }).first()).local_ocorrencia, 'Rua Sintetica Corrigida');
-  registros.push('Triagem em 320px: axe-core sem violações no painel examinado; conferência acionada por teclado e auditada; correção sem mapa por interface, HTTP 200 e persistência.');
+  const final = await snapshot();
+  assert.equal(final.numero_imovel, null);
+  assert.equal(final.sem_numero_imovel, true);
+  assert.equal(final.ponto_referencia, 'Referência sintética nova');
+  assert.equal(final.versao_conferida, null);
+  registros.push('Triagem em 320px: editor abriu o endereço mais recente do portal. Nova correção concorrente recebeu 409 e o gestor abriu uma nova edição. A conferência histórica permaneceu na auditoria. A nova localização foi corrigida sem mapa, com atualização de número e referência.');
+  if (process.env.SVO_BROWSER_APENAS_EDICAO === '1') {
+    await writeFile(join(evidencias, 'triagem-svo-edicao-versionada.json'), JSON.stringify({
+      browser: browser.version(), role: papel.rows[0].current_user, cenarios: registros,
+    }, null, 2));
+    console.log(registros.join('\n'));
+  } else {
 
   await painel.getByRole('button', { name: 'Recusar', exact: true }).click();
   await painel.getByLabel(/justificativa da recusa/i).fill('Justificativa interna sintetica reservada');
@@ -226,6 +266,7 @@ try {
   registros.push('Confirmação: interface e requisição concorrente retornaram a mesma ordem, sem duplicação.');
   await writeFile(join(evidencias, 'triagem-svo-sintetica.json'), JSON.stringify({ browser: browser.version(), role: papel.rows[0].current_user, cenarios: registros }, null, 2));
   console.log(registros.join('\n'));
+  }
 } finally {
   await browser?.close();
   servidor.close();

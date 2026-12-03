@@ -358,8 +358,8 @@ describe('TriagemSvoPage', () => {
     api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
     api.detalhesExternos.mockResolvedValue({ tipo_solicitante: 'PESSOA_FISICA', nome_instituicao: null,
       data_hora_ocorrencia: '2026-11-12T12:00:00.000Z', numero_imovel: '10', sem_numero_imovel: false,
-      complemento_ocorrencia: null, ponto_referencia: null, versao_dados: 1 });
-    api.registrarVerificacao.mockResolvedValue({ solicitacao_id: 5, registrada: true });
+      complemento_ocorrencia: null, ponto_referencia: null, versao_dados: 1, versao_conferida: null, local_ocorrencia: 'Rua A', local_lat: null, local_lng: null });
+    api.registrarVerificacao.mockResolvedValue({ solicitacao_id: 5, registrada: true, versao: 1 });
     render(<TriagemSvoPage />);
     const painel = await abrirSolicitacao(5);
     expect(api.detalhesExternos).not.toHaveBeenCalled();
@@ -368,29 +368,44 @@ describe('TriagemSvoPage', () => {
     await userEvent.click(within(painel).getByRole('button', { name: 'Registrar conferência manual' }));
     expect(api.registrarVerificacao).not.toHaveBeenCalled();
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
-    expect(await within(painel).findByText('Conferência manual registrada.')).toBeInTheDocument();
-    expect(api.registrarVerificacao).toHaveBeenCalledWith(5);
+    expect(await within(painel).findByText('Conferência manual registrada. Versão 1.')).toBeInTheDocument();
+    expect(api.registrarVerificacao).toHaveBeenCalledWith(5, 1);
   });
 
-  it('corrige endereço sem mapa após confirmação e envia a versão consultada', async () => {
-    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null, local_lat: -10.9, local_lng: -37 });
+  it('abre o snapshot atual e descarta o rascunho em conflito sem trocar sua versão', async () => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null, local_ocorrencia: 'Rua A', local_lat: -10.9, local_lng: -37 });
     api.listar.mockResolvedValue(lista([externo]));
     api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
-    api.detalhesExternos.mockResolvedValue({ tipo_solicitante: 'PESSOA_FISICA', nome_instituicao: null,
+    const snapshot = { tipo_solicitante: 'PESSOA_FISICA', nome_instituicao: null,
       data_hora_ocorrencia: '2026-11-12T12:00:00.000Z', numero_imovel: null, sem_numero_imovel: true,
-      complemento_ocorrencia: null, ponto_referencia: null, versao_dados: 3 });
-    api.corrigirLocal.mockResolvedValue({ solicitacao_id: 5, versao_dados: 4 });
+      complemento_ocorrencia: 'Ala B', ponto_referencia: null, versao_dados: 3, versao_conferida: 3,
+      local_ocorrencia: 'Rua B', local_lat: null, local_lng: null };
+    api.detalhesExternos.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({
+      ...snapshot, local_ocorrencia: 'Rua C', versao_dados: 4, versao_conferida: null,
+    });
+    api.corrigirLocal.mockRejectedValueOnce(new ApiError('Versão desatualizada', 409));
     render(<TriagemSvoPage />);
     const painel = await abrirSolicitacao(5);
     await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
     await userEvent.click(await within(painel).findByRole('button', { name: 'Corrigir endereço' }));
     const campo = within(painel).getByLabelText(/Local da ocorrência/);
+    expect(campo).toHaveValue('Rua B');
     await userEvent.clear(campo);
     await userEvent.type(campo, 'Rua nova sintetica');
+    await userEvent.clear(within(painel).getByLabelText('Complemento'));
     await userEvent.click(within(painel).getByRole('button', { name: 'Salvar endereço' }));
     expect(api.corrigirLocal).not.toHaveBeenCalled();
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
-    await waitFor(() => expect(api.corrigirLocal).toHaveBeenCalledWith(5, { versao: 3, local_ocorrencia: 'Rua nova sintetica', coordenadas: null }));
+    await waitFor(() => expect(api.corrigirLocal).toHaveBeenCalledWith(5, {
+      versao: 3, local_ocorrencia: 'Rua nova sintetica', coordenadas: null,
+      numero_imovel: null, sem_numero_imovel: true, complemento_ocorrencia: null, ponto_referencia: null,
+    }));
+    expect(await within(painel).findByText(/Dados atualizados/)).toBeInTheDocument();
+    expect(within(painel).queryByText(/Conferência manual registrada/)).not.toBeInTheDocument();
+    expect(within(painel).getByRole('button', { name: 'Registrar conferência manual' })).toBeEnabled();
+    expect(api.corrigirLocal).toHaveBeenCalledTimes(1);
+    await userEvent.click(within(painel).getByRole('button', { name: 'Corrigir endereço' }));
+    expect(within(painel).getByLabelText(/Local da ocorrência/)).toHaveValue('Rua C');
   });
 
   it('solicitação que não está em triagem não pode ser confirmada', async () => {
