@@ -393,7 +393,10 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       .expect(200).expect(({ body }) => expect(body.proximidade).toBe(false));
     await request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', motoristaUser.token)
       .send({ versaoRoteiro: 2 }).expect(409).expect(({ body }) => expect(body.codigo).toBe('PARADA_ESTADO_DESATUALIZADO'));
-    await solicitar().expect(201);
+    const [aba1, aba2] = await Promise.all([solicitar(), solicitar()]);
+    expect([aba1.status, aba2.status]).toEqual([201, 201]);
+    expect(aba1.body.id).toBe(aba2.body.id);
+    expect(await db('pedidos_confirmacao_parada_adm').where({ viagem_frota_id: viagem.id, parada_id: p1.id })).toHaveLength(1);
     expect((await consulta().expect(200)).body.apresentado).toBe(true);
     const resultado = await request(app).post(`${base}/avaliar-permanencia`).set('Authorization', motoristaUser.token).send({}).expect(200);
     expect(resultado.body).toEqual({ confirmada: false, motivo: 'CRITERIOS_NAO_ATENDIDOS' });
