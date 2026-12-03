@@ -9,6 +9,6 @@
     "Cancelamento: pedido pelo portal não cancelou; gestor aceitou pela triagem e acompanhamento refletiu a decisão.",
     "Confirmação: interface e requisição concorrente retornaram a mesma ordem, sem duplicação."
   ],
-  "sha_aplicacao": "4e7d5281f2dc05b9fe5aa011dba6bb842393555b",
+  "sha_aplicacao": "1a8d56e33f18a8fd381bba364a61715aeb379d78",
   "ambiente": "PostgreSQL 18 descartável, role restrita; Chromium headless, portal e triagem 320x800"
 }
