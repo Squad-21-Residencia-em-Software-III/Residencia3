@@ -65,7 +65,7 @@ afterEach(() => {
 
 describe('POST /api/solicitacoes-svo/externas (SCRUM-264, rota pública)', () => {
   it('com a flag desligada responde 404 sem chamar o serviço', async () => {
-    env.recursosOperacionais = carregarRecursosOperacionais({});
+    env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'false' });
     const resposta = await enviar();
     expect(resposta.status).toBe(404);
     expect(resposta.body.codigo).toBe('RECURSO_DESATIVADO');

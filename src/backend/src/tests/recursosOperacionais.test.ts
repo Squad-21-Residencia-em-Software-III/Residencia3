@@ -9,17 +9,45 @@ const recursosOriginais = env.recursosOperacionais;
 afterEach(() => { env.recursosOperacionais = recursosOriginais; });
 
 describe('Configuração dos recursos operacionais', () => {
-  it('desliga todas por padrão e rejeita um valor inválido sem afetar flags independentes', () => {
-    expect(Object.values(carregarRecursosOperacionais({ NODE_ENV: 'production' }).flags)).toEqual(Array(Object.keys(VARIAVEIS_RECURSOS_OPERACIONAIS).length).fill(false));
+  it('ativa mapas, múltiplas paradas, portal SVO e acompanhamento por padrão, mantém demais desligadas e respeita kill switch e valor inválido', () => {
+    expect(carregarRecursosOperacionais({ NODE_ENV: 'production' }).flags).toEqual({
+      mapasInternos: true,
+      multiplasParadas: true,
+      mapasSvo: true,
+      portalSvo: true,
+      acompanhamentoExterno: true,
+      gpsObrigatorio: false,
+      emergenciaGps: false,
+      capturaPeriodica: false,
+      confirmacaoAutomatica: false,
+      retencaoGpsCheckpoints: false,
+      retencaoGpsIntermediarios: false,
+      retencaoExterna: false,
+    });
+    expect(carregarRecursosOperacionais({
+      MAPAS_INTERNOS_ATIVOS: 'false',
+      MULTIPLAS_PARADAS_ATIVAS: 'false',
+      MAPAS_SVO_ATIVOS: 'false',
+      PORTAL_SVO_ATIVO: 'false',
+      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false',
+    }).flags).toMatchObject({
+      mapasInternos: false,
+      multiplasParadas: false,
+      mapasSvo: false,
+      portalSvo: false,
+      acompanhamentoExterno: false,
+    });
     const { flags, diagnostico } = carregarRecursosOperacionais({
-      PORTAL_SVO_ATIVO: 'true', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true', MAPAS_INTERNOS_ATIVOS: 'sim',
+      PORTAL_SVO_ATIVO: 'true', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true', MAPAS_INTERNOS_ATIVOS: 'sim', MAPAS_SVO_ATIVOS: 'false',
     });
     expect(flags).toMatchObject({ portalSvo: true, acompanhamentoExterno: true, mapasInternos: false, mapasSvo: false });
     expect(diagnostico.invalidas).toEqual([VARIAVEIS_RECURSOS_OPERACIONAIS.mapasInternos]);
   });
 
   it.each([
-    [undefined, undefined, false],
+    [undefined, undefined, true],
+    ['false', undefined, false],
+    [undefined, 'false', false],
     [undefined, 'true', true],
     ['true', undefined, true],
     ['true', 'true', true],
@@ -90,7 +118,10 @@ describe('Configuração dos recursos operacionais', () => {
     const config = carregarRecursosOperacionais({ MAPAS_SVO_ATIVOS: 'true' });
     env.recursosOperacionais = config;
     await request(app).get('/mapas').expect(204);
-    env.recursosOperacionais = carregarRecursosOperacionais({});
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      MAPAS_INTERNOS_ATIVOS: 'false',
+      MAPAS_SVO_ATIVOS: 'false',
+    });
     await request(app).get('/mapas').expect(404, { erro: 'Rota não encontrada', codigo: 'RECURSO_DESATIVADO' });
     await request(app).post('/viagens/1/finalizar').expect(204);
   });
@@ -106,7 +137,10 @@ describe('Configuração dos recursos operacionais', () => {
   it('mantém a política de uma viagem admitida e usa as flags atuais para novas viagens', () => {
     const antes = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'true', MULTIPLAS_PARADAS_ATIVAS: 'true' }).flags;
     const politicaNaSaida = { ...politicaOperacionalViagem(antes, { estado: 'nova' }) };
-    const depois = carregarRecursosOperacionais({ CAPTURA_PERIODICA_GPS_ATIVA: 'true' }).flags;
+    const depois = carregarRecursosOperacionais({
+      CAPTURA_PERIODICA_GPS_ATIVA: 'true',
+      MULTIPLAS_PARADAS_ATIVAS: 'false',
+    }).flags;
     const politicaAtual = politicaOperacionalViagem(depois, { estado: 'emAndamento', politicaNaSaida });
     politicaNaSaida.gpsObrigatorio = false;
     politicaNaSaida.capturaPeriodica = true;

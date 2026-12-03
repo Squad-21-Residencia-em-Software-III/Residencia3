@@ -52,6 +52,8 @@ jobs:
           EVIDENCIAS_STORAGE: postgres
           NODE_ENV: production
           TRUST_PROXY: '0'
+          PORTAL_SVO_ATIVO: 'false'
+          ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false'
         run: |
           if [[ -z "$POSTGRES_HOST" || -z "$POSTGRES_DB" || -z "$POSTGRES_APP_USER" || -z "$POSTGRES_APP_PASSWORD" ]]; then
             echo "::error::Configure os segredos de conexão no ambiente protegido deste workflow."

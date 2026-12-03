@@ -100,7 +100,11 @@ describe('Rotas de mapa no app real com autenticação e provedores simulados', 
   });
 
   it('aplica gates independentes de mapa e mantém portal manual independente', async () => {
-    env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'true', MAPAS_SVO_ATIVOS: 'true' });
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      PORTAL_SVO_ATIVO: 'true',
+      MAPAS_INTERNOS_ATIVOS: 'false',
+      MAPAS_SVO_ATIVOS: 'true',
+    });
     await request(app).get('/api/mapas/buscar?q=Via+Teste').set('Authorization', token)
       .expect(404).expect(({ body }) => expect(body.codigo).toBe('RECURSO_DESATIVADO'));
     await request(app).get('/api/mapas/buscar?unidade=LACEN&operacao=SVO').set('Authorization', token).expect(200);

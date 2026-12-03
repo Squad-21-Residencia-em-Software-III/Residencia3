@@ -89,7 +89,7 @@ describe('CORS por ambiente', () => {
     expect(res.headers['access-control-allow-origin']).toBe(ORIGEM_FRONT);
     expect(res.headers['access-control-allow-methods']).toBe('GET,POST,PUT,PATCH,DELETE');
     expect(res.headers['access-control-allow-headers']).toBe(
-      'Content-Type,Authorization,Idempotency-Key,X-Prova-Tentativa,X-Credencial-Acompanhamento,X-Versao-CNH',
+      'Content-Type,Authorization,Idempotency-Key,X-Prova-Tentativa,X-Credencial-Acompanhamento,X-Versao-CNH,X-CSRF-Token',
     );
     expect(res.headers['access-control-max-age']).toBe('600');
   });

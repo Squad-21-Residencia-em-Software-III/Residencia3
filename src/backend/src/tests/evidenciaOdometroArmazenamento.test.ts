@@ -9,6 +9,10 @@ import { detectarFormato, LIMITE_FOTO_ARMAZENADA, normalizarFotoOdometro } from 
 
 const CHAVE = 'odometro/7/3f6c0d8e-1a2b-4c3d-8e9f-0a1b2c3d4e5f';
 const BASE_ENV = { JWT_SECRET: 'ci-test-only-secret-not-for-production' };
+const PROD_SVO_ENV = {
+  CREDENCIAL_EXTERNA_SVO_SECRET: 'svo-test-only-secret-dedicated-32-chars-ok',
+  AVISO_PRIVACIDADE_SVO_VERSOES: '2026-11-v1',
+};
 
 describe('Armazenamento local das fotos do odômetro', () => {
   let pasta: string;
@@ -22,7 +26,7 @@ describe('Armazenamento local das fotos do odômetro', () => {
   });
 
   it('mantém a exceção desligada por padrão e coordena as flags de produção', () => {
-    const producao = { ...BASE_ENV, NODE_ENV: 'production', TRUST_PROXY: '1', EVIDENCIAS_STORAGE: 'postgres' };
+    const producao = { ...BASE_ENV, ...PROD_SVO_ENV, NODE_ENV: 'production', TRUST_PROXY: '1', EVIDENCIAS_STORAGE: 'postgres' };
     expect(carregarEnv(producao).excecoesOdometroAtivas).toBe(false);
     expect(() => carregarEnv({ ...BASE_ENV, EXCECOES_ODOMETRO_ATIVAS: 'true' })).toThrow('exige EVIDENCIAS_STORAGE');
     expect(() => carregarEnv({ ...producao, FOTOS_ODOMETRO_OBRIGATORIAS: 'true' })).toThrow('EXCECOES_ODOMETRO_ATIVAS');
@@ -112,7 +116,7 @@ describe('Configuração das fotos do odômetro', () => {
   });
 
   it('em produção, a pasta local precisa ser declarada como caminho absoluto (disco persistente)', () => {
-    const producao = { ...BASE_ENV, NODE_ENV: 'production', TRUST_PROXY: '1', EVIDENCIAS_STORAGE: 'local' };
+    const producao = { ...BASE_ENV, ...PROD_SVO_ENV, NODE_ENV: 'production', TRUST_PROXY: '1', EVIDENCIAS_STORAGE: 'local' };
     expect(() => carregarEnv(producao)).toThrow('disco persistente');
     expect(() => carregarEnv({ ...producao, EVIDENCIAS_STORAGE_DIR: 'relativo/fotos' })).toThrow('disco persistente');
     expect(carregarEnv({ ...producao, EVIDENCIAS_STORAGE_DIR: path.resolve('/var/data/fotos') }).evidenciasStorageDir)

@@ -11,8 +11,8 @@ describe('solicitação administrativa com material sensível', () => {
     const salvar = vi.fn().mockResolvedValue(undefined);
     render(<ModalNovaSolicitacao onClose={vi.fn()} onSalvar={salvar} />);
     await userEvent.selectOptions(await screen.findByLabelText('Unidade *'), '1');
-    await userEvent.type(screen.getByLabelText('Local de Origem'), 'Origem');
-    await userEvent.type(screen.getByLabelText('Local de Destino'), 'Destino');
+    await userEvent.type(screen.getByLabelText(/^Origem/), 'Origem');
+    await userEvent.type(screen.getByLabelText(/^Destino/), 'Destino');
     fireEvent.change(screen.getByLabelText('Data/Hora de Saída Desejada'), { target: { value: '2099-01-01T10:00' } });
     fireEvent.change(screen.getByLabelText('Retorno Previsto (Opcional)'), { target: { value: '' } });
     await userEvent.type(screen.getByLabelText('Finalidade Institucional *'), 'Transporte');

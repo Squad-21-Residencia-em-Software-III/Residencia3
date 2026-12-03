@@ -83,20 +83,44 @@ export const tokenStorage = {
   },
 };
 
+export const TRAVA_COOKIE_AUTH = 'fsph-auth-cookie';
+export const TIMEOUT_REFRESH_MS = 10_000;
+
+/**
+ * Serializa operações que leem/atualizam os cookies de sessão e CSRF entre abas do navegador
+ * (login, logout, restauração no F5 e renovação silenciosa por 401).
+ */
+export function comTravaDeCookie<T>(acao: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function') {
+    return acao();
+  }
+  return navigator.locks.request(TRAVA_COOKIE_AUTH, acao);
+}
+
 let renovacaoEmAndamento: { revisao: number; resultado: Promise<boolean> } | null = null;
 
 async function renovarSessao(revisao: number): Promise<boolean> {
   try {
-    const resposta = await fetch(new URL(`${BASE_URL}/auth/refresh`, window.location.origin), {
-      method: 'POST',
-      headers: { Accept: 'application/json', ...cabecalhoCsrf() },
-      credentials: 'include',
+    return await comTravaDeCookie(async () => {
+      if (revisao !== revisaoSessao) return false;
+      const controle = new AbortController();
+      const temporizador = setTimeout(() => controle.abort(), TIMEOUT_REFRESH_MS);
+      try {
+        const resposta = await fetch(new URL(`${BASE_URL}/auth/refresh`, window.location.origin), {
+          method: 'POST',
+          headers: { Accept: 'application/json', ...cabecalhoCsrf() },
+          credentials: 'include',
+          signal: controle.signal,
+        });
+        if (!resposta.ok) return false;
+        const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
+        if (!sessao?.token || revisao !== revisaoSessao) return false;
+        accessToken = sessao.token;
+        return true;
+      } finally {
+        clearTimeout(temporizador);
+      }
     });
-    if (!resposta.ok) return false;
-    const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
-    if (!sessao?.token || revisao !== revisaoSessao) return false;
-    accessToken = sessao.token;
-    return true;
   } catch {
     return false;
   }
@@ -108,7 +132,15 @@ function cabecalhoCsrf(): Record<string, string> {
   const cookieCsrf =
     cookies.find((cookie) => cookie.startsWith('__Host-csrfToken=')) ??
     cookies.find((cookie) => cookie.startsWith('csrfToken='));
-  return cookieCsrf ? { 'X-CSRF-Token': cookieCsrf.slice(cookieCsrf.indexOf('=') + 1) } : {};
+  if (!cookieCsrf) return {};
+  const bruto = cookieCsrf.slice(cookieCsrf.indexOf('=') + 1);
+  let valor = bruto;
+  try {
+    valor = decodeURIComponent(bruto);
+  } catch {
+    valor = bruto;
+  }
+  return valor ? { 'X-CSRF-Token': valor } : {};
 }
 
 function renovarUmaVez(revisao: number): Promise<boolean> {

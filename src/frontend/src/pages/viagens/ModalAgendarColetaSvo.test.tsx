@@ -71,8 +71,13 @@ async function preencherPeriodo() {
 }
 
 describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
+  const mapasSvoOriginal = RECURSOS_BACKEND.mapasSvo;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    RECURSOS_BACKEND.mapasSvo = false;
+    vi.mocked(roteiroSvoApi.sede).mockResolvedValue({ endereco: 'Sede', coordenadas: null });
+    vi.mocked(roteiroSvoApi.porOrdem).mockResolvedValue(null);
     vi.mocked(motoristasApi.consultarCnhNoPeriodo).mockResolvedValue([
       { ...motoristas[0], impedimento_cnh_no_periodo: null },
     ]);
@@ -84,7 +89,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   });
 
   afterEach(() => {
-    RECURSOS_BACKEND.mapasSvo = false;
+    RECURSOS_BACKEND.mapasSvo = mapasSvoOriginal;
   });
 
   it('só oferece veículo e motorista SVO', () => {

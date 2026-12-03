@@ -1075,6 +1075,7 @@ describe.skipIf(!habilitado)('SCRUM-208/209 com PostgreSQL isolado e HTTP autent
         env: {
           ...process.env,
           NODE_ENV: 'production', TRUST_PROXY: '0', EVIDENCIAS_STORAGE: 'postgres', DB_ROLE: 'app',
+          PORTAL_SVO_ATIVO: 'false', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false',
           POSTGRES_APP_USER: 'cron_retencao_ci', POSTGRES_APP_PASSWORD: 'cron-retencao-ci-apenas',
           POSTGRES_POOL_MIN: '0', POSTGRES_POOL_MAX: '1',
         },
