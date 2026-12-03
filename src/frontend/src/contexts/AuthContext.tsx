@@ -19,6 +19,8 @@ import {
 import type { Perfil, Usuario } from '../types/usuario';
 import { CHAVE_CLIQUE_PUSH } from '../sw/logicaPushSw';
 import { suspenderApresentacao } from '../sw/estadoPush';
+import { limparFilaOffline } from '../services/offline/filaOfflineDb';
+import { notificarMudancaFilaEntreAbas } from '../services/offline/motorFilaOffline';
 import { comLimite, invalidarOperacoesPush } from '../utils/operacoesPush';
 import { ehRotaPublicaAnonima, ehRotaPublicaComSessaoConhecida } from '../utils/rotasPublicas';
 
@@ -417,6 +419,8 @@ export function AuthProvider({
     marcarLogout(marcadorLogout);
     invalidarIndicadorCompartilhado(geracaoSaindo);
     void encerrarPushAoSair(tokenSaindo);
+    notificarMudancaFilaEntreAbas('LIMPA');
+    void limparFilaOffline().catch(() => undefined);
     limparSessaoLocalAba();
     try {
       sessionStorage.removeItem(CHAVE_CLIQUE_PUSH);
