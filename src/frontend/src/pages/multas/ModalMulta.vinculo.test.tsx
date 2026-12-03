@@ -5,7 +5,9 @@ import { ApiError } from '../../services/api/http';
 import { ModalMulta } from './ModalMulta';
 
 const { buscar, buscarPorId } = vi.hoisted(() => ({ buscar: vi.fn(), buscarPorId: vi.fn() }));
-vi.mock('../../services/api/multasApi', () => ({ multasApi: { candidatosMotorista: buscar, buscarPorId, historicoVinculo: async () => [] } }));
+vi.mock('../../services/api/multasApi', () => ({
+  multasApi: { candidatosMotorista: buscar, buscarPorId, historicoVinculo: async () => [], fontesConferencia: async () => [] },
+}));
 vi.mock('../../services/api/veiculosApi', () => ({ veiculosApi: { listar: async () => [
   { id: 1, tipo_frota: 'ADMINISTRATIVA', placa: 'AAA1A11', modelo: 'ADM' },
   { id: 2, tipo_frota: 'SVO', placa: 'AAA1A12', modelo: 'SVO' },

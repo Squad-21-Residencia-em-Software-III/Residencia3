@@ -17,6 +17,7 @@ import { multasApi } from '../../services/api/multasApi';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { SelecaoCondutor } from './SelecaoCondutor';
 import { HistoricoVinculoMulta } from './HistoricoVinculoMulta';
+import { ConferenciaMulta } from './ConferenciaMulta';
 import { encontrarCandidato, ESCOLHA_INICIAL, resolverDecisao } from './decisaoCondutor';
 import type { EscolhaCondutor } from './decisaoCondutor';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../../utils/veiculoPermitido';
@@ -34,6 +35,8 @@ interface ModalMultaProps {
    */
   onDecidirVinculo?: (multaId: number, dados: DecisaoVinculoInput) => Promise<Multa>;
   onRecarregar?: () => void;
+  /** Conferência por órgão registrada (o modal continua aberto; a listagem pode ser atualizada). */
+  onConferenciaRegistrada?: () => void;
   veiculoIdInicial?: string;
   /** Restringe os veículos selecionáveis (ex.: Gestor de Frota só registra multa de veículo da frota administrativa). */
   filtrarVeiculo?: (veiculo: Veiculo) => boolean;
@@ -55,6 +58,7 @@ export function ModalMulta({
   onSalvar,
   onDecidirVinculo,
   onRecarregar,
+  onConferenciaRegistrada,
   veiculoIdInicial,
   filtrarVeiculo,
 }: ModalMultaProps) {
@@ -219,6 +223,13 @@ export function ModalMulta({
   const veiculoSelecionado = veiculosPermitidos.find((v) => String(v.id) === veiculoId);
   const frota = veiculoSelecionado?.tipo_frota;
   const trocouVeiculo = Boolean(multa && veiculoId && Number(veiculoId) !== contextoPersistido.veiculoId);
+  // A conferência vale para os identificadores salvos; edição pendente bloqueia o registro.
+  const identificacaoEditada = Boolean(
+    multa &&
+      (trocouVeiculo || contextoEditado ||
+        idInfracao.trim() !== (multa.id_infracao ?? '').trim() ||
+        orgao.trim() !== (multa.orgao_autuador ?? '').trim()),
+  );
   const motoristasPermitidos = frota ? motoristas.filter((m) => m.tipo_motorista === (frota === 'SVO' ? 'SVO' : 'FROTA')) : [];
 
   const alterarContexto = (atualizar: (valor: string) => void, valor: string) => {
@@ -623,6 +634,14 @@ export function ModalMulta({
           <Button type="button" variant="outline" onClick={onRecarregar}>Recarregar multas</Button>
         )}
         {multa && <HistoricoVinculoMulta multaId={multa.id} versao={versaoHistorico} />}
+        {multa && (
+          <ConferenciaMulta
+            multa={multa}
+            identificacaoEditada={identificacaoEditada}
+            onRegistrada={onConferenciaRegistrada}
+            onRecarregar={() => { onClose(); onRecarregar?.(); }}
+          />
+        )}
       </form>
     </Modal>
   );

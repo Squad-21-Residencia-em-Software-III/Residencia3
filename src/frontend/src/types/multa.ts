@@ -44,6 +44,13 @@ export interface Multa {
 
   /** Versão da decisão de vínculo exibida; enviada de volta para detectar decisão concorrente. */
   versao_vinculo?: number;
+
+  /** Versão dos identificadores (órgão, auto, placa); enviada na conferência para detectar alteração. */
+  readonly versao_identificacao?: number;
+  /** Calculada pela API no dia civil de America/Sao_Paulo. */
+  readonly situacao_vencimento?: SituacaoVencimento;
+  /** Conferência mais recente e situação derivada (dimensão separada do pagamento). */
+  readonly verificacao?: VerificacaoMulta;
 }
 
 export interface NovaMultaInput {
@@ -164,4 +171,187 @@ export interface HistoricoVinculo {
   motorista_novo_nome: string | null;
   autor_id: number;
   autor_nome: string | null;
+}
+
+// --- Acompanhamento e conferência por órgão ----------------------------------------------------
+
+export type FonteConferencia = 'DER_MG' | 'PORTAL_MG' | 'ORGAO_AUTUADOR';
+export type CodigoFonteConferencia = FonteConferencia | 'SENATRAN_SERPRO';
+export type CanalConferencia = 'MANUAL' | 'INTEGRACAO';
+
+export type ResultadoConferencia =
+  | 'CORRESPONDENTE'
+  | 'DIVERGENTE'
+  | 'SEM_CORRESPONDENCIA'
+  | 'FONTE_INDISPONIVEL'
+  | 'FORA_DA_COMPETENCIA';
+
+export const RESULTADOS_CONFERENCIA: ResultadoConferencia[] = [
+  'CORRESPONDENTE',
+  'DIVERGENTE',
+  'SEM_CORRESPONDENCIA',
+  'FONTE_INDISPONIVEL',
+  'FORA_DA_COMPETENCIA',
+];
+
+/** Resultados em que o registro foi localizado e a situação exibida pela fonte é informada. */
+export const RESULTADOS_LOCALIZADOS: ResultadoConferencia[] = ['CORRESPONDENTE', 'DIVERGENTE'];
+
+export const LABELS_RESULTADO_CONFERENCIA: Record<ResultadoConferencia, string> = {
+  CORRESPONDENTE: 'Localizada e confere',
+  DIVERGENTE: 'Localizada com divergência',
+  SEM_CORRESPONDENCIA: 'Sem correspondência na fonte',
+  FONTE_INDISPONIVEL: 'Fonte indisponível',
+  FORA_DA_COMPETENCIA: 'Fora da competência da fonte',
+};
+
+export type SituacaoFonte = 'EM_ABERTO' | 'QUITADA' | 'SUSPENSA_OU_EM_RECURSO' | 'BAIXADA_OU_CANCELADA' | 'NAO_EXIBIDA';
+
+export const SITUACOES_FONTE: SituacaoFonte[] = [
+  'EM_ABERTO',
+  'QUITADA',
+  'SUSPENSA_OU_EM_RECURSO',
+  'BAIXADA_OU_CANCELADA',
+  'NAO_EXIBIDA',
+];
+
+export const LABELS_SITUACAO_FONTE: Record<SituacaoFonte, string> = {
+  EM_ABERTO: 'Em aberto na fonte',
+  QUITADA: 'Quitada na fonte',
+  SUSPENSA_OU_EM_RECURSO: 'Suspensa ou em recurso',
+  BAIXADA_OU_CANCELADA: 'Baixada ou cancelada na fonte',
+  NAO_EXIBIDA: 'Situação não exibida',
+};
+
+export type SituacaoVerificacao =
+  | 'NAO_VERIFICADA'
+  | 'CONFERIDA_MANUALMENTE'
+  | 'CONFERIDA_COM_DIVERGENCIA'
+  | 'INCONCLUSIVA'
+  | 'IDENTIFICACAO_ALTERADA'
+  | 'CONFIRMADA_INTEGRACAO';
+
+export const LABELS_SITUACAO_VERIFICACAO: Record<SituacaoVerificacao, string> = {
+  NAO_VERIFICADA: 'Registro interno (não verificado)',
+  CONFERIDA_MANUALMENTE: 'Conferida manualmente',
+  CONFERIDA_COM_DIVERGENCIA: 'Conferida com divergência',
+  INCONCLUSIVA: 'Conferência inconclusiva',
+  IDENTIFICACAO_ALTERADA: 'Identificação alterada após conferência',
+  CONFIRMADA_INTEGRACAO: 'Confirmada por integração oficial',
+};
+
+export type OrigemVerificacao = 'REGISTRO_INTERNO' | 'CONFERENCIA_MANUAL' | 'INTEGRACAO';
+
+export const LABELS_ORIGEM_VERIFICACAO: Record<OrigemVerificacao, string> = {
+  REGISTRO_INTERNO: 'Registro interno',
+  CONFERENCIA_MANUAL: 'Conferência manual',
+  INTEGRACAO: 'Integração oficial',
+};
+
+export type SituacaoVencimento = 'VENCIDA' | 'VENCE_HOJE' | 'PROXIMA' | 'NO_PRAZO' | 'SEM_VENCIMENTO' | 'ENCERRADA';
+
+export const LABELS_SITUACAO_VENCIMENTO: Record<SituacaoVencimento, string> = {
+  VENCIDA: 'Vencida',
+  VENCE_HOJE: 'Vence hoje',
+  PROXIMA: 'Próxima do vencimento',
+  NO_PRAZO: 'No prazo',
+  SEM_VENCIMENTO: 'Sem vencimento (legado)',
+  ENCERRADA: 'Paga ou cancelada',
+};
+
+export type OrdenacaoMultas = 'infracao_desc' | 'infracao_asc' | 'vencimento_asc' | 'valor_desc';
+
+export interface UltimaConferencia {
+  id: number;
+  fonte: FonteConferencia;
+  canal: CanalConferencia;
+  resultado: ResultadoConferencia;
+  situacao_fonte: SituacaoFonte | null;
+  consultado_em: string;
+  versao_identificacao: number;
+}
+
+export interface VerificacaoMulta {
+  situacao: SituacaoVerificacao;
+  origem: OrigemVerificacao;
+  versao_identificacao: number;
+  ultima_conferencia: UltimaConferencia | null;
+}
+
+export interface ConferenciaMulta {
+  id: number;
+  multa_id: number;
+  fonte: FonteConferencia;
+  canal: CanalConferencia;
+  resultado: ResultadoConferencia;
+  situacao_fonte: SituacaoFonte | null;
+  consultado_em: string;
+  registrado_em: string;
+  referencia: string | null;
+  observacao: string | null;
+  orgao_autuador_conferido: string | null;
+  auto_conferido?: string | null;
+  placa_conferida?: string | null;
+  veiculo_conferido_id?: number | null;
+  versao_identificacao: number;
+  identificacao_vigente: boolean;
+  autor_id: number;
+  autor_nome: string | null;
+}
+
+export interface NovaConferenciaInput {
+  chave_idempotencia: string;
+  fonte: FonteConferencia;
+  resultado: ResultadoConferencia;
+  situacao_fonte: SituacaoFonte | null;
+  /** Data e hora civis (datetime-local) da consulta na fonte. */
+  consultado_em: string;
+  referencia?: string | null;
+  observacao?: string | null;
+  versao_identificacao: number;
+}
+
+export interface ResultadoRegistroConferencia {
+  conferencia: ConferenciaMulta;
+  verificacao: VerificacaoMulta;
+}
+
+export interface FonteConferenciaInfo {
+  codigo: CodigoFonteConferencia;
+  nome: string;
+  canal: CanalConferencia;
+  habilitada: boolean;
+  competencia: string;
+  dados_consulta: string[];
+  acesso: string;
+  encaminhamento: string | null;
+  pendencias: string[];
+}
+
+export interface FiltrosMultas {
+  busca?: string;
+  pagina?: string;
+  status_pagamento?: StatusPagamentoMulta;
+  situacao_vencimento?: SituacaoVencimento;
+  situacao_verificacao?: SituacaoVerificacao;
+  origem_verificacao?: OrigemVerificacao;
+  de?: string;
+  ate?: string;
+  ordenar?: OrdenacaoMultas;
+}
+
+/** Resposta de GET /multas/resumo: contagens no escopo do perfil, além do limite da listagem. */
+export interface ResumoMultas {
+  data_referencia: string;
+  fuso: string;
+  dias_vencimento_proximo: number;
+  limite_listagem: number;
+  total: number;
+  total_filtrado: number;
+  pendentes: number;
+  valor_pendente: number;
+  sem_condutor: number;
+  por_situacao_vencimento: Record<SituacaoVencimento, number>;
+  por_situacao_verificacao: Record<SituacaoVerificacao, number>;
+  por_origem_verificacao: Record<OrigemVerificacao, number>;
 }

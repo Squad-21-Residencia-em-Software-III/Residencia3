@@ -420,6 +420,9 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.multas_vinculos_historico') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.multas_vinculos_historico FROM %I', '${appUser}');
           END IF;
+          IF to_regclass('public.multas_conferencias') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.multas_conferencias FROM PUBLIC, %I', '${appUser}');
+          END IF;
           IF to_regclass('public.conferencias_cnh') IS NOT NULL THEN
             EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.conferencias_cnh FROM PUBLIC, %I', '${appUser}');
           END IF;
