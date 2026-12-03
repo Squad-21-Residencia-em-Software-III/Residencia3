@@ -14,6 +14,7 @@ import { authApi } from '../services/api/authApi';
 import {
   ApiError,
   CODIGO_USUARIO_INATIVO,
+  comTravaDeCookie,
   EVENTO_SESSAO_EXPIRADA,
   tokenStorage,
 } from '../services/api/http';
@@ -137,10 +138,6 @@ export interface FalhaVerificacaoSessao {
 
 type MensagemCanalAuth =
   { tipo: 'LOGOUT'; geracao?: string } | { tipo: 'SESSAO_SUBSTITUIDA'; geracao: string };
-
-function comTravaDeCookie<T>(acao: () => Promise<T>): Promise<T> {
-  return navigator.locks?.request('fsph-auth-cookie', acao) ?? acao();
-}
 
 async function concluirLogout(marcadorEsperado?: string) {
   const atual = lerLogoutPendente();

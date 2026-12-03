@@ -39,10 +39,13 @@ afterEach(() => {
 });
 
 it('mantém o mapa público desligado e as rotas internas autenticadas', async () => {
-  env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'true' });
+  env.recursosOperacionais = carregarRecursosOperacionais({
+    PORTAL_SVO_ATIVO: 'true',
+    MAPAS_SVO_ATIVOS: 'false',
+  });
   await request(app).get(PUBLICO + '/buscar?cep=49000-000').expect(404).expect('Cache-Control', 'private, no-store');
   await request(app).get('/api/mapas/buscar?cep=49000-000').expect(401);
-  env.recursosOperacionais = carregarRecursosOperacionais({});
+  env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'false' });
   await request(app).post(FORMULARIO).send({}).expect(404).expect('Cache-Control', 'private, no-store');
 });
 
@@ -316,6 +319,7 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
 
   it('cobre ambos os caminhos de acompanhamento com a mesma cota e flag independente', async () => {
     const acompanhamento = FORMULARIO + '/acompanhamento';
+    env.recursosOperacionais = carregarRecursosOperacionais({ ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false' });
     await request(app).post(acompanhamento).send({}).expect(404);
     env.recursosOperacionais = carregarRecursosOperacionais({ ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true' });
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)

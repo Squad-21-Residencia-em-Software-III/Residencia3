@@ -2,12 +2,21 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ApiError } from '../../services/api/http'
 import { solicitacoesApi } from '../../services/api/solicitacoesApi'
 import type { DisponibilidadeSolicitacao, SolicitacaoViagem } from '../../types/solicitacao'
 import { ModalAnaliseSolicitacao } from './ModalAnaliseSolicitacao'
 
 vi.mock('../../services/api/solicitacoesApi', () => ({
   solicitacoesApi: { consultarDisponibilidade: vi.fn() },
+}))
+vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
+  ...(await original<typeof import('../../services/api/roteiroAdministrativoApi')>()),
+  roteiroAdministrativoApi: {
+    consultar: vi.fn(() => Promise.reject(new ApiError('Indisponível', 404, [], 'RECURSO_DESATIVADO'))),
+    versoes: vi.fn(() => Promise.resolve([])),
+    revisar: vi.fn(),
+  },
 }))
 
 const consultarDisponibilidade = vi.mocked(solicitacoesApi.consultarDisponibilidade)

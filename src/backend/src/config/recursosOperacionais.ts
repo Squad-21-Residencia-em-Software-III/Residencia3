@@ -60,6 +60,14 @@ const DEPENDENCIAS = {
   confirmacaoAutomatica: ['multiplasParadas', 'capturaPeriodica'],
 } as const;
 
+const RECURSOS_ATIVOS_POR_PADRAO: ReadonlySet<VariavelOperacional> = new Set([
+  VARIAVEIS_RECURSOS_OPERACIONAIS.mapasInternos,
+  VARIAVEIS_RECURSOS_OPERACIONAIS.multiplasParadas,
+  VARIAVEIS_RECURSOS_OPERACIONAIS.mapasSvo,
+  VARIAVEIS_RECURSOS_OPERACIONAIS.portalSvo,
+  VARIAVEIS_RECURSOS_OPERACIONAIS.acompanhamentoExterno,
+]);
+
 export function carregarRecursosOperacionais(origem: Record<string, string | undefined>) {
   const invalidas: string[] = [];
   const conflitantes: string[] = [];
@@ -68,14 +76,21 @@ export function carregarRecursosOperacionais(origem: Record<string, string | und
     const alias = ALIASES_LEGADOS[nome];
     const atual = origem[nome];
     const legado = origem[alias];
+    let invalida = false;
     for (const [chave, valor] of [[nome, atual], [alias, legado]] as const) {
-      if (valor !== undefined && valor !== '' && valor !== 'true' && valor !== 'false') invalidas.push(chave);
+      if (valor !== undefined && valor !== '' && valor !== 'true' && valor !== 'false') {
+        invalidas.push(chave);
+        invalida = true;
+      }
     }
     if (atual !== undefined && legado !== undefined && atual !== legado) {
       conflitantes.push(nome);
       return false;
     }
-    return (atual ?? legado) === 'true';
+    if (invalida) return false;
+    const efetivo = atual ?? legado;
+    if (efetivo === undefined || efetivo === '') return RECURSOS_ATIVOS_POR_PADRAO.has(nome);
+    return efetivo === 'true';
   };
 
   const recursosCondicionados = Object.keys(AUTORIZACOES) as (keyof typeof AUTORIZACOES)[];

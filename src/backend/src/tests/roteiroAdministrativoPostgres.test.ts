@@ -88,7 +88,7 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
   }
 
   it('preserva fluxo legado com flag desligada e bloqueia publicação de múltiplas paradas', async () => {
-    env.recursosOperacionais = carregarRecursosOperacionais({});
+    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'false' });
     const solicitante = await criarUsuario(PERFIS.SOLICITANTE);
     const gestor = await criarUsuario(PERFIS.GESTOR_FROTA, unidadeA);
     const inicio = instante(60);

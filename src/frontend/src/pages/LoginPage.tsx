@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
+import { recursoAtivo } from '../config/recursosBackend';
 import { useAuth } from '../contexts/AuthContext';
 import { ApiError } from '../services/api/http';
 import { Alert, Button, Modal, ModalFooter } from '../components/ui';
@@ -260,6 +261,35 @@ export default function LoginPage() {
                 </button>
               </div>
             </form>
+
+            {(recursoAtivo('portalSvo') || recursoAtivo('acompanhamentoExterno')) && (
+              <nav
+                aria-label="Acesso público SVO"
+                className="mt-7 border-t border-white/10 pt-6 text-center"
+              >
+                <p className="mb-3 font-sans text-xs font-semibold tracking-wide text-[#cbd5e1] uppercase">
+                  Atendimento público — SVO
+                </p>
+                <div className="flex flex-col gap-2.5">
+                  {recursoAtivo('portalSvo') && (
+                    <Link
+                      to="/solicitar-svo"
+                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/20 bg-white/10 px-4 py-2.5 font-sans text-sm font-semibold text-white transition-colors duration-150 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    >
+                      Solicitar coleta SVO
+                    </Link>
+                  )}
+                  {recursoAtivo('acompanhamentoExterno') && (
+                    <Link
+                      to="/acompanhar"
+                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/15 bg-transparent px-4 py-2.5 font-sans text-sm font-medium text-[#e2e8f0] transition-colors duration-150 hover:border-white/30 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                    >
+                      Acompanhar solicitação SVO
+                    </Link>
+                  )}
+                </div>
+              </nav>
+            )}
           </div>
         </div>
       </div>

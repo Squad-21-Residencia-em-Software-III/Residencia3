@@ -3,6 +3,13 @@ import { generateVAPIDKeys } from 'web-push';
 import { carregarEnv, HOSTS_PUSH_PADRAO } from '../config/env';
 
 const SEGREDO_VALIDO = 'k3J9-qZx81_LmPv0Wb7Rt2Ys5Hn4Gc6Df';
+const SEGREDO_SVO_VALIDO = 'm8P2-vBn74_QrTx9Kj3Lw6Zy1Cf5Hs0De';
+const PRODUCAO_VALIDA = {
+  NODE_ENV: 'production',
+  TRUST_PROXY: '2',
+  CREDENCIAL_EXTERNA_SVO_SECRET: SEGREDO_SVO_VALIDO,
+  AVISO_PRIVACIDADE_SVO_VERSOES: '2026-11-v1',
+};
 
 const carregar = (extras: Record<string, string | undefined> = {}) =>
   carregarEnv({ JWT_SECRET: SEGREDO_VALIDO, ...extras });
@@ -63,7 +70,7 @@ describe('Configuração do JWT (env)', () => {
 describe('Configuração de CORS, proxy e cookie (env)', () => {
   it('usa a origem do Vite no desenvolvimento e nenhuma origem cruzada em produção', () => {
     expect(carregar().corsOrigens).toEqual(['http://localhost:5173']);
-    expect(carregar({ NODE_ENV: 'production', TRUST_PROXY: '2' }).corsOrigens).toEqual([]);
+    expect(carregar(PRODUCAO_VALIDA).corsOrigens).toEqual([]);
   });
 
   it('aceita uma lista explícita de origens', () => {
@@ -106,23 +113,31 @@ describe('Configuração de CORS, proxy e cookie (env)', () => {
   );
 
   it('exige TRUST_PROXY em produção, sem presumir a cadeia de proxies', () => {
-    expect(() => carregar({ NODE_ENV: 'production' })).toThrow('TRUST_PROXY é obrigatório em produção');
-    expect(carregar({ NODE_ENV: 'production', TRUST_PROXY: '2' }).trustProxy).toBe(2);
+    expect(() => carregar({ ...PRODUCAO_VALIDA, TRUST_PROXY: undefined })).toThrow('TRUST_PROXY é obrigatório em produção');
+    expect(carregar(PRODUCAO_VALIDA).trustProxy).toBe(2);
+  });
+
+  it('exige CREDENCIAL_EXTERNA_SVO_SECRET e AVISO_PRIVACIDADE_SVO_VERSOES em produção com portal ativo por padrão', () => {
+    expect(() =>
+      carregar({ NODE_ENV: 'production', TRUST_PROXY: '2', CREDENCIAL_EXTERNA_SVO_SECRET: SEGREDO_SVO_VALIDO })
+    ).toThrow('AVISO_PRIVACIDADE_SVO_VERSOES');
+    expect(() =>
+      carregar({ NODE_ENV: 'production', TRUST_PROXY: '2', AVISO_PRIVACIDADE_SVO_VERSOES: '2026-11-v1' })
+    ).toThrow('CREDENCIAL_EXTERNA_SVO_SECRET');
   });
 
   it('aceita apenas origens https no CORS_ORIGIN em produção', () => {
-    const producao = { NODE_ENV: 'production', TRUST_PROXY: '2' };
-    expect(() => carregar({ ...producao, CORS_ORIGIN: 'http://fsph-web.vercel.app' })).toThrow('https');
-    expect(carregar({ ...producao, CORS_ORIGIN: 'https://fsph-web.vercel.app' }).corsOrigens).toEqual([
+    expect(() => carregar({ ...PRODUCAO_VALIDA, CORS_ORIGIN: 'http://fsph-web.vercel.app' })).toThrow('https');
+    expect(carregar({ ...PRODUCAO_VALIDA, CORS_ORIGIN: 'https://fsph-web.vercel.app' }).corsOrigens).toEqual([
       'https://fsph-web.vercel.app',
     ]);
   });
 
   it('exige cookie Secure em produção', () => {
-    expect(carregar({ NODE_ENV: 'production', TRUST_PROXY: '2' }).cookieSecure).toBe(true);
+    expect(carregar(PRODUCAO_VALIDA).cookieSecure).toBe(true);
     expect(carregar().cookieSecure).toBe(false);
     expect(carregar({ COOKIE_SECURE: 'true' }).cookieSecure).toBe(true);
-    expect(() => carregar({ NODE_ENV: 'production', TRUST_PROXY: '2', COOKIE_SECURE: 'false' })).toThrow('COOKIE_SECURE');
+    expect(() => carregar({ ...PRODUCAO_VALIDA, COOKIE_SECURE: 'false' })).toThrow('COOKIE_SECURE');
     expect(() => carregar({ COOKIE_SECURE: 'sim' })).toThrow('COOKIE_SECURE');
   });
 });
@@ -161,7 +176,7 @@ describe('Limites de requisição e tempo (env)', () => {
   });
 
   it('não permite desligar os limites em produção', () => {
-    expect(() => carregar({ NODE_ENV: 'production', TRUST_PROXY: '2', RATE_LIMIT: 'off' })).toThrow(
+    expect(() => carregar({ ...PRODUCAO_VALIDA, RATE_LIMIT: 'off' })).toThrow(
       'RATE_LIMIT não pode ser desligado em produção'
     );
   });

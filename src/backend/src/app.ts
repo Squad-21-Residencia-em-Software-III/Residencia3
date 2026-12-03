@@ -1,4 +1,3 @@
-import cookieParser from 'cookie-parser';
 import express from 'express';
 import { z } from 'zod';
 import { env } from './config/env';
@@ -38,7 +37,6 @@ app.use((req, res, next) => (ehEnvioDeFotoOdometro(req) ? next() : limitarTempoR
 // Limites por tipo de operação antes do parser JSON/cookies: limita excesso inclusive de corpos malformados ou flags desligadas
 app.use('/api', limitarPorTipoDeOperacao);
 app.use(['/api/dashboard', '/api/auditorias'], limitarConsultasPesadas);
-app.use('/api/auth', cookieParser());
 app.use(express.json({ limit: '100kb' }));
 app.use('/api', (_req, _res, next) => {
   acordarFilaPushDeCarona();
