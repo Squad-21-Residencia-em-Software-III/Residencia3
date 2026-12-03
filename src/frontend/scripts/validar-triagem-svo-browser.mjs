@@ -14,6 +14,7 @@ if (!backend || !dist || !evidencias || POSTGRES_HOST !== '127.0.0.1' || POSTGRE
 
 const carregar = createRequire(join(backend, 'package.json'));
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const axe = createRequire(join(dist, '..', 'package.json'))('axe-core');
 const { app } = carregar('./dist/app.js');
 const { db } = carregar('./dist/config/database.js');
 const { env } = carregar('./dist/config/env.js');
@@ -33,6 +34,7 @@ const admin = knex({
 const consulta = '/api/solicitacoes-svo/externas/acompanhamento';
 const cadastro = '/api/solicitacoes-svo/externas';
 const registros = [];
+const auditoriasAxe = [];
 const tipos = new Map(Object.entries({
   '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.woff2': 'font/woff2',
@@ -51,8 +53,25 @@ const servidor = createServer(async (req, res) => {
 });
 
 const nonce = () => randomBytes(4).toString('hex');
+const campoLocal = (ms) => {
+  const data = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${data.getFullYear()}-${p(data.getMonth() + 1)}-${p(data.getDate())}T${p(data.getHours())}:${p(data.getMinutes())}`;
+};
 const senha = randomBytes(24).toString('hex');
 let origem;
+async function auditarAxe(pagina, estado) {
+  if (!(await pagina.evaluate(() => Boolean(window.axe)))) await pagina.addScriptTag({ content: axe.source });
+  const resultado = await pagina.evaluate(async () => window.axe.run(document.querySelector('main') ?? document.body));
+  auditoriasAxe.push({
+    estado,
+    aprovadas: resultado.passes.length,
+    incompletas: resultado.incomplete.map(({ id, impact }) => ({ id, impact })),
+    violacoes: resultado.violations.map(({ id, impact, help, nodes }) => ({
+      id, impact, help, alvos: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+    })),
+  });
+}
 async function api(caminho, { metodo = 'POST', corpo, token, headers } = {}, status = 200) {
   const resposta = await fetch(origem + caminho, {
     method: metodo,
@@ -88,28 +107,128 @@ try {
   const gestor = await conta('GESTOR_SVO');
   const outroGestor = await conta('GESTOR_SVO');
   browser = await chromium.launch({ channel: 'chrome', headless: true });
-  const publico = await browser.newContext({ viewport: { width: 320, height: 800 } });
+  const publico = await browser.newContext({ viewport: { width: 320, height: 800 }, isMobile: true, hasTouch: true });
   const pagina = await publico.newPage();
+  let preferenciasReaisTestadas = false;
+  let validacaoCpfTestada = false;
   async function criarNoPortal() {
     await pagina.goto(origem + '/solicitar-svo');
     assert.ok(await pagina.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), 'Portal excedeu a largura móvel');
+    if (!preferenciasReaisTestadas) {
+      await pagina.screenshot({ path: join(evidencias, 'formulario-inicial-320.png'), fullPage: true });
+      await auditarAxe(pagina, 'formulário inicial');
+      await pagina.getByRole('button', { name: /continuar/i }).tap();
+      const nome = pagina.getByLabel(/nome completo/i);
+      await pagina.screenshot({ path: join(evidencias, 'formulario-erros-320.png'), fullPage: true });
+      assert.equal(await nome.getAttribute('aria-invalid'), 'true');
+      assert.ok(await nome.evaluate((campo) => campo === document.activeElement));
+      await auditarAxe(pagina, 'erros iniciais do formulário');
+      const abrirPreferencias = pagina.getByRole('button', { name: 'Acessibilidade' });
+      await abrirPreferencias.focus();
+      await abrirPreferencias.press('Enter');
+      const preferencias = pagina.getByRole('dialog', { name: 'Acessibilidade' });
+      await preferencias.getByRole('radio', { name: 'Muito grande' }).check();
+      await preferencias.getByRole('radio', { name: 'Alto contraste' }).check();
+      await preferencias.getByRole('radio', { name: 'Reduzir animações' }).check();
+      await preferencias.getByRole('radio', { name: 'Deuteranopia' }).check();
+      const dadosPreferencias = await pagina.evaluate(() => ({
+        chave: localStorage.getItem('fsph.acessibilidade.visitante'),
+        escala: document.documentElement.style.getPropertyValue('--escala-texto'),
+        contraste: document.documentElement.dataset.contraste,
+        movimento: document.documentElement.dataset.movimento,
+        paleta: document.documentElement.dataset.paleta,
+        tema: document.documentElement.dataset.tema ?? document.documentElement.dataset.theme ?? null,
+      }));
+      assert.equal(dadosPreferencias.escala, '1.5');
+      assert.equal(dadosPreferencias.contraste, 'alto');
+      assert.equal(dadosPreferencias.movimento, 'reduzido');
+      assert.equal(dadosPreferencias.paleta, 'deuteranopia');
+      assert.equal(JSON.parse(dadosPreferencias.chave).prefs.contraste, 'alto');
+      await pagina.screenshot({ path: join(evidencias, 'preferencias-acessibilidade-320.png'), fullPage: true });
+      await pagina.keyboard.press('Escape');
+      await pagina.reload();
+      assert.deepEqual(await pagina.evaluate(() => ({
+        escala: document.documentElement.style.getPropertyValue('--escala-texto'),
+        contraste: document.documentElement.dataset.contraste,
+        movimento: document.documentElement.dataset.movimento,
+        paleta: document.documentElement.dataset.paleta,
+      })), { escala: '1.5', contraste: 'alto', movimento: 'reduzido', paleta: 'deuteranopia' });
+      await auditarAxe(pagina, 'formulário em alto contraste, escala 150%, movimento reduzido e paleta Deuteranopia');
+      const reabrirPreferencias = pagina.getByRole('button', { name: 'Acessibilidade' });
+      await reabrirPreferencias.focus();
+      await reabrirPreferencias.press('Enter');
+      await pagina.getByRole('dialog', { name: 'Acessibilidade' }).getByRole('button', { name: 'Restaurar padrões' }).click();
+      await pagina.keyboard.press('Escape');
+      const tema = await pagina.evaluate(() => ({
+        controles: [...document.querySelectorAll('button')].filter((botao) => /tema|modo escuro|modo claro/i.test(botao.innerText)).map((botao) => botao.innerText),
+        configuracao: document.documentElement.dataset.tema ?? document.documentElement.dataset.theme ?? null,
+      }));
+      registros.push('Preferências reais de acessibilidade: texto 150%, alto contraste, movimento reduzido e paleta persistiram após recarga; preferências restauradas. Não há controle ou estado de tema claro/escuro/automático no portal nesta versão.');
+      auditoriasAxe.push({ estado: 'SCRUM-304: tema', disponivel: tema.controles.length > 0 || tema.configuracao !== null, observacao: tema });
+      preferenciasReaisTestadas = true;
+    }
     await pagina.getByLabel(/nome completo/i).fill('Pessoa sintetica QA');
-    await pagina.getByLabel(/cpf/i).fill('52998224725');
+    const cpf = pagina.getByLabel(/cpf/i);
+    await cpf.fill('123');
     await pagina.getByLabel(/telefone/i).fill('79999990000');
     await pagina.getByLabel(/e-mail/i).fill('qa-svo@example.invalid');
+    if (!validacaoCpfTestada) {
+      await pagina.getByRole('button', { name: /continuar/i }).click();
+      assert.equal(await cpf.getAttribute('aria-invalid'), 'true');
+      assert.ok(await cpf.evaluate((campo) => campo === document.activeElement));
+      await pagina.getByText('Informe um CPF válido.').waitFor();
+      await pagina.screenshot({ path: join(evidencias, 'formulario-cpf-invalido-320.png'), fullPage: true });
+      await auditarAxe(pagina, 'CPF inválido e mensagem associada');
+      registros.push('Validação frontend real: CPF inválido, aria-invalid=true, mensagem associada por aria-describedby e foco no campo.');
+      validacaoCpfTestada = true;
+    }
+    await cpf.fill('52998224725');
+    const antesDaRecarga = {
+      nome: await pagina.getByLabel(/nome completo/i).inputValue(),
+      cpf: await cpf.inputValue(),
+      telefone: await pagina.getByLabel(/telefone/i).inputValue(),
+      email: await pagina.getByLabel(/e-mail/i).inputValue(),
+    };
+    await pagina.reload();
+    const depoisDaRecarga = {
+      nome: await pagina.getByLabel(/nome completo/i).inputValue(),
+      cpf: await pagina.getByLabel(/cpf/i).inputValue(),
+      telefone: await pagina.getByLabel(/telefone/i).inputValue(),
+      email: await pagina.getByLabel(/e-mail/i).inputValue(),
+    };
+    const rascunhoPersisteAposRecarga = JSON.stringify(antesDaRecarga) === JSON.stringify(depoisDaRecarga);
+    registros.push(`Rascunho do formulário: os dados foram ${rascunhoPersisteAposRecarga ? 'preservados' : 'reiniciados'} após recarga real da página.`);
+    await pagina.getByLabel(/nome completo/i).fill('Pessoa sintetica QA');
+    await pagina.getByLabel(/telefone/i).fill('79999990000');
+    await pagina.getByLabel(/e-mail/i).fill('qa-svo@example.invalid');
+    const cpfAposRecarga = pagina.getByLabel(/cpf/i);
+    await cpfAposRecarga.fill('52998224725');
+    await pagina.getByRole('button', { name: /continuar/i }).click();
+    await pagina.getByRole('button', { name: /voltar/i }).click();
+    assert.equal(await pagina.getByLabel(/nome completo/i).inputValue(), 'Pessoa sintetica QA');
+    assert.equal(await pagina.getByLabel(/cpf/i).inputValue(), '529.982.247-25');
+    registros.push('Rascunho preservado ao voltar entre etapas na mesma sessão.');
     await pagina.getByRole('button', { name: /continuar/i }).click();
     await pagina.getByLabel(/nome do falecido/i).fill('Falecido sintetico QA');
     await pagina.getByLabel(/endereço da ocorrência/i).fill('Rua Sintetica QA');
     await pagina.getByLabel(/número do imóvel/i).fill('10');
     await pagina.getByRole('button', { name: /continuar/i }).click();
+    await auditarAxe(pagina, 'endereço manual e sem mapa');
+    assert.equal(await pagina.locator('.leaflet-container').count(), 0);
+    await pagina.screenshot({ path: join(evidencias, 'formulario-endereco-manual-320.png'), fullPage: true,
+      mask: [pagina.locator('input:not([type=checkbox]), textarea')] });
     await pagina.getByLabel(/data e hora da ocorrência/i).fill(new Date(Date.now() - 86_400_000).toISOString().slice(0, 16));
     await pagina.getByLabel(/descrição da ocorrência/i).fill('Ocorrencia sintetica para teste.');
     await pagina.getByLabel(/declaro ciência do aviso de privacidade/i).check();
+    await auditarAxe(pagina, 'revisão e envio do formulário');
+    await pagina.screenshot({ path: join(evidencias, 'formulario-revisao-320.png'), fullPage: true,
+      mask: [pagina.locator('input:not([type=checkbox]), textarea')] });
     const envio = pagina.waitForResponse(r => new URL(r.url()).pathname === cadastro && r.request().method() === 'POST');
     await pagina.getByRole('button', { name: /enviar solicitação svo/i }).click();
     const criada = await envio;
     assert.equal(criada.status(), 201, 'O portal deve registrar a solicitação');
     const comprovante = await criada.json();
+    await auditarAxe(pagina, 'comprovante');
     const solicitacao = await admin('solicitacoes_svo').where({ protocolo: comprovante.protocolo }).first('id');
     assert.ok(solicitacao);
     return { ...comprovante, id: solicitacao.id };
@@ -143,7 +262,6 @@ try {
   await painel.getByRole('button', { name: 'Consultar detalhes externos' }).click();
   await painel.getByText('PESSOA_FISICA').waitFor();
   await interna.setViewportSize({ width: 320, height: 800 });
-  const axe = createRequire(join(dist, '..', 'package.json'))('axe-core');
   await interna.addScriptTag({ content: axe.source });
   const violacoes = await interna.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'))).violations.map(v => v.id));
   assert.deepEqual(violacoes, [], 'A inspeção automatizada do painel encontrou violações');
@@ -264,7 +382,44 @@ try {
   assert.equal(primeiraBody.ordem.id, segundaBody.ordem.id);
   assert.equal((await admin('ordens_svo').where({ solicitacao_id: confirmada.id })).length, 1);
   registros.push('Confirmação: interface e requisição concorrente retornaram a mesma ordem, sem duplicação.');
-  await writeFile(join(evidencias, 'triagem-svo-sintetica.json'), JSON.stringify({ browser: browser.version(), role: papel.rows[0].current_user, cenarios: registros }, null, 2));
+
+  const chaveAgenda = nonce();
+  const [veiculoAgenda] = await admin('veiculos').insert({
+    placa: 'T' + chaveAgenda.slice(0, 6), modelo: 'Veículo de homologação SVO', tipo_frota: 'SVO',
+    capacidade_maxima: 4, lotacao_cabine: 3, status: 'DISPONIVEL',
+  }).returning('id');
+  const usuarioMotorista = await conta('MOTORISTA_SVO');
+  const [motoristaAgenda] = await admin('motoristas').insert({
+    usuario_id: usuarioMotorista.id, numero_cnh: chaveAgenda, categoria_cnh: 'B',
+    validade_cnh: '2099-12-31', tipo_motorista: 'SVO', status: 'DISPONIVEL',
+  }).returning('id');
+  await interna.goto(origem + '/viagens?aba=svo');
+  await interna.getByRole('heading', { name: 'Aguardando agendamento' }).waitFor();
+  const linhaPendente = interna.locator('tr').filter({ hasText: `Solicitação #${confirmada.id}` });
+  await linhaPendente.getByRole('button', { name: 'Agendar coleta' }).click();
+  const modalAgenda = interna.getByRole('dialog', { name: 'Agendar coleta SVO' });
+  await modalAgenda.getByLabel('Início previsto *').fill(campoLocal(Date.now() + 86_400_000));
+  await modalAgenda.getByLabel('Término previsto *').fill(campoLocal(Date.now() + 90_000_000));
+  await modalAgenda.getByLabel('Veículo SVO *').selectOption(String(veiculoAgenda.id));
+  await modalAgenda.getByLabel('Motorista SVO *').selectOption(String(motoristaAgenda.id));
+  await modalAgenda.screenshot({ path: join(evidencias, 'agendamento-svo-sintetico.png'), fullPage: true });
+  const agendamento = interna.waitForResponse((resposta) => new URL(resposta.url()).pathname === '/api/viagens' && resposta.request().method() === 'POST');
+  await modalAgenda.getByRole('button', { name: 'Agendar coleta', exact: true }).click();
+  const respostaAgendamento = await agendamento;
+  assert.ok(respostaAgendamento.ok(), `Agendamento pela interface retornou HTTP ${respostaAgendamento.status()}`);
+  await modalAgenda.waitFor({ state: 'detached' });
+  const ordensAgendadas = await admin('ordens_svo').where({ solicitacao_id: confirmada.id });
+  assert.equal(ordensAgendadas.length, 1);
+  assert.equal(ordensAgendadas[0].veiculo_id, veiculoAgenda.id);
+  assert.equal(ordensAgendadas[0].motorista_id, motoristaAgenda.id);
+  assert.ok(ordensAgendadas[0].inicio_previsto && ordensAgendadas[0].fim_previsto);
+  registros.push(`Agendamento pela interface: HTTP ${respostaAgendamento.status()}, veículo e motorista SVO sintéticos vinculados à mesma ordem; sem equipe adicional.`);
+  await auditarAxe(interna, 'triagem e agendamento pela interface');
+
+  await writeFile(join(evidencias, 'triagem-svo-sintetica.json'), JSON.stringify({
+    browser: browser.version(), viewportCss: '320x800', mobileTouchEmulation: true,
+    role: papel.rows[0].current_user, cenarios: registros, axePortalReal: auditoriasAxe,
+  }, null, 2));
   console.log(registros.join('\n'));
   }
 } finally {

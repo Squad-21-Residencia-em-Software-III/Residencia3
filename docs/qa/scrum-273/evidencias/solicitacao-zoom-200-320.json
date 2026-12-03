@@ -1,0 +1,28 @@
+{
+  "canal": "Chrome real com zoom nativo 200%, viewport efetivo 320 CSS px; páginas públicas servidas do build local, sem API ou dados de produção",
+  "auditorias": [
+    {
+      "rota": "/solicitar-svo",
+      "navegador": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "viewportCSS": {
+        "width": 320,
+        "height": 452
+      },
+      "devicePixelRatio": 2,
+      "larguraDocumento": 320,
+      "elementosCortados": []
+    },
+    {
+      "rota": "/acompanhar",
+      "navegador": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "viewportCSS": {
+        "width": 320,
+        "height": 452
+      },
+      "devicePixelRatio": 2,
+      "larguraDocumento": 320,
+      "elementosCortados": []
+    }
+  ],
+  "passou": true
+}

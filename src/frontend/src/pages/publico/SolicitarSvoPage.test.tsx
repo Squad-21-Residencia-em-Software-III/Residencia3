@@ -206,6 +206,11 @@ describe(
       // Tenta avançar etapa 1 vazia
       await user.click(screen.getByRole('button', { name: /continuar/i }));
       expect(screen.getByText(/nome do solicitante deve ter no mínimo/i)).toBeInTheDocument();
+      const nomeSolicitante = screen.getByLabelText(/nome completo/i);
+      expect(nomeSolicitante).toHaveAttribute('aria-invalid', 'true');
+      const idErroNome = nomeSolicitante.getAttribute('aria-describedby')?.split(' ').find((id) => id.endsWith('-erro'));
+      expect(idErroNome).toBeTruthy();
+      expect(document.getElementById(idErroNome!)).toHaveTextContent(/nome do solicitante deve ter no mínimo/i);
 
       // Seleciona Instituição e exige nome da instituição
       await user.click(screen.getByRole('button', { name: /instituição/i }));
