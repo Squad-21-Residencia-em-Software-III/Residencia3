@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { CalendarClock, CheckCircle2 } from 'lucide-react';
 import { Alert, Badge, Button, ConfirmDialog, Drawer, IdBadge, Textarea } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
+import { useAuth } from '../../contexts/AuthContext';
 import { solicitacoesSvoApi } from '../../services/api/solicitacoesSvoApi';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import type { SolicitacaoSvoDetalhada } from '../../types/solicitacaoSvo';
@@ -40,6 +41,7 @@ const usuario = (id?: number | null) => (id ? `Usuário #${id}` : 'Não informad
 /** Análise, confirmação e recusa justificada de uma solicitação SVO (BL27 / RF20, RF21). */
 export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: DrawerTriagemSvoProps) {
   const { pode } = usePermissao();
+  const { usuario: usuarioAtual, versaoSessao } = useAuth();
   const podeAnalisar = pode('triagemSvo.analisar');
   // Recusa SVO depende do endpoint da SCRUM-178
   const podeRecusar = podeAnalisar && recursoAtivo('recusaSvo');
@@ -53,6 +55,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [confirmadaAgora, setConfirmadaAgora] = useState(false);
   const [modoRecusa, setModoRecusa] = useState(false);
   const [motivo, setMotivo] = useState('');
+  const [motivoPublico, setMotivoPublico] = useState('');
+  const [erroMotivoPublico, setErroMotivoPublico] = useState<string | null>(null);
+  const [confirmarRecusa, setConfirmarRecusa] = useState(false);
   const [erroMotivo, setErroMotivo] = useState<string | null>(null);
   const [erroRecusa, setErroRecusa] = useState<string | null>(null);
   const [recusadaAgora, setRecusadaAgora] = useState(false);
@@ -91,16 +96,19 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setDialogoAberto(false);
     setModoRecusa(false);
     setMotivo('');
+    setMotivoPublico('');
+    setErroMotivoPublico(null);
+    setConfirmarRecusa(false);
     setErroMotivo(null);
     setErroRecusa(null);
     setRecusadaAgora(false);
     setEnviando(false);
-    if (solicitacaoId !== null) void carregar(solicitacaoId);
+    if (solicitacaoId !== null && podeAnalisar) void carregar(solicitacaoId);
     return () => {
       ++ultimaConsulta.current;
       ++ultimaAcao.current;
     };
-  }, [solicitacaoId, carregar]);
+  }, [solicitacaoId, carregar, podeAnalisar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
 
   async function confirmar() {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;
@@ -168,6 +176,31 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     }
   }
 
+  function prepararRecusa() {
+    const erro = erroDaJustificativa(motivo, MAX_JUSTIFICATIVA_RECUSA_SVO);
+    if (erro) {
+      setErroMotivo(erro);
+      document.getElementById('motivo-recusa-svo')?.focus();
+      return;
+    }
+    if (chamadoExterno) {
+      const publico = motivoPublico.trim();
+      const comparar = (valor: string) => valor.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+      const erroPublico = publico.length < 5 || publico.length > 500
+        ? 'Informe uma justificativa pública entre 5 e 500 caracteres.'
+        : /[\u0000-\u001f\u007f]/.test(publico)
+          ? 'A justificativa pública contém caracteres inválidos.'
+          : comparar(publico) === comparar(motivo)
+            ? 'A justificativa pública deve ser diferente da interna.' : null;
+      if (erroPublico) {
+        setErroMotivoPublico(erroPublico);
+        document.getElementById('motivo-recusa-publico-svo')?.focus();
+        return;
+      }
+    }
+    setConfirmarRecusa(true);
+  }
+
   async function recusar() {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;
     const erroJustificativa = erroDaJustificativa(motivo, MAX_JUSTIFICATIVA_RECUSA_SVO);
@@ -184,11 +217,13 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setErroRecusa(null);
 
     try {
-      await solicitacoesSvoApi.recusar(id, motivo.trim());
+      if (chamadoExterno) await solicitacoesSvoApi.recusar(id, motivo.trim(), motivoPublico.trim());
+      else await solicitacoesSvoApi.recusar(id, motivo.trim());
       if (acao !== ultimaAcao.current) return;
       // Status e motivo exibidos são os gravados pelo servidor
       setModoRecusa(false);
       setMotivo('');
+      setMotivoPublico('');
       setRecusadaAgora(true);
       setErroAnalise(null);
       onAtualizada();
@@ -196,11 +231,18 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
       setErroRecusa(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        setMotivo('');
+        setMotivoPublico('');
+        setModoRecusa(false);
+        setDetalhe(null);
+        setErroCarga(mensagemDeErro(error));
+      } else if (error instanceof ApiError && error.status === 409) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
         setEnviando(false);
+        setConfirmarRecusa(false);
       }
     }
   }
@@ -400,6 +442,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                 <h3 id="recusa-svo" className="mb-3 text-sm font-bold text-slate-900">
                   Recusar solicitação
                 </h3>
+                <p className="mb-2 text-sm">A justificativa interna é restrita à equipe de gestão.</p>
                 <Textarea
                   id="motivo-recusa-svo"
                   label={`Justificativa da recusa * (máx. ${MAX_JUSTIFICATIVA_RECUSA_SVO} caracteres):`}
@@ -425,6 +468,16 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                     {erroMotivo}
                   </p>
                 )}
+                {chamadoExterno && (
+                  <div className="mt-3">
+                    <p className="mb-2 text-sm">A justificativa pública será exibida ao solicitante. Não inclua dados pessoais, de saúde ou informações administrativas restritas.</p>
+                    <Textarea id="motivo-recusa-publico-svo" label="Justificativa pública * (5 a 500 caracteres):"
+                      value={motivoPublico} onChange={(e) => { setMotivoPublico(e.target.value); setErroMotivoPublico(null); }}
+                      required maxLength={500} disabled={ocupado} aria-invalid={Boolean(erroMotivoPublico)}
+                      aria-describedby={erroMotivoPublico ? 'motivo-recusa-publico-erro' : undefined} />
+                    {erroMotivoPublico && <p id="motivo-recusa-publico-erro" role="alert" className="text-xs font-semibold text-rose-700">{erroMotivoPublico}</p>}
+                  </div>
+                )}
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[0.6875rem] text-slate-500">
                     {motivo.length}/{MAX_JUSTIFICATIVA_RECUSA_SVO} caracteres
@@ -444,7 +497,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                     <Button
                       size="sm"
                       variant="danger"
-                      onClick={() => void recusar()}
+                      onClick={prepararRecusa}
                       disabled={ocupado}
                     >
                       {enviando ? 'Recusando...' : 'Confirmar recusa'}
@@ -457,6 +510,16 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         )}
       </Drawer>
 
+      <ConfirmDialog
+        isOpen={confirmarRecusa}
+        onClose={() => !ocupado && setConfirmarRecusa(false)}
+        onConfirm={recusar}
+        variant="danger"
+        title="Confirmar recusa da solicitação"
+        description="Confirma a recusa desta solicitação?"
+        confirmLabel="Confirmar recusa"
+        isLoading={enviando}
+      />
       <ConfirmDialog
         isOpen={dialogoAberto}
         onClose={() => !ocupado && setDialogoAberto(false)}

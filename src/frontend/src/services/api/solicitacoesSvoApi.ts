@@ -69,6 +69,8 @@ export const solicitacoesSvoApi = {
    * Recusa a solicitação em triagem com justificativa obrigatória (SCRUM-178). Só é chamado
    * com `RECURSOS_BACKEND.recusaSvo` ligado; a tela recarrega o detalhe depois da resposta.
    */
-  recusar: (id: number, motivo_recusa: string) =>
-    request<unknown>('PATCH', `/solicitacoes-svo/${id}/recusar`, { body: { motivo_recusa } }),
+  recusar: (id: number, motivo_recusa: string, motivo_recusa_publico?: string) =>
+    request<unknown>('PATCH', `/solicitacoes-svo/${id}/recusar`, {
+      body: { motivo_recusa, ...(motivo_recusa_publico === undefined ? {} : { motivo_recusa_publico }) },
+    }),
 };

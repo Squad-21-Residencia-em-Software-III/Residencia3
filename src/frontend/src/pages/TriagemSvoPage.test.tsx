@@ -389,6 +389,7 @@ describe('TriagemSvoPage', () => {
       });
       await userEvent.click(within(painel).getByRole('button', { name: 'Confirmar recusa' }));
 
+      await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar recusa' }));
       expect(api.recusar).toHaveBeenCalledWith(5, 'Óbito fora da área de cobertura.');
       expect(await within(painel).findByText('Solicitação recusada')).toBeInTheDocument();
       expect(within(painel).getByText('Óbito fora da área de cobertura.')).toBeInTheDocument();
@@ -406,6 +407,7 @@ describe('TriagemSvoPage', () => {
       expect(campo).toHaveAttribute('maxLength', '500');
       fireEvent.change(campo, { target: { value: 'a'.repeat(500) } });
       await userEvent.click(within(painel).getByRole('button', { name: 'Confirmar recusa' }));
+      await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar recusa' }));
       expect(api.recusar).toHaveBeenCalledWith(5, 'a'.repeat(500));
     });
 
@@ -421,6 +423,32 @@ describe('TriagemSvoPage', () => {
       expect(api.recusar).not.toHaveBeenCalled();
     });
 
+    it('exige justificativa pública distinta para recusa externa e envia ambas após confirmação', async () => {
+      RECURSOS_BACKEND.recusaSvo = true;
+      const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+      api.listar.mockResolvedValue(lista([externo]));
+      api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+      api.recusar.mockResolvedValue(undefined);
+      render(<TriagemSvoPage />);
+      const painel = await abrirSolicitacao(5);
+      await userEvent.click(await within(painel).findByRole('button', { name: 'Recusar' }));
+      await userEvent.type(within(painel).getByLabelText(/Justificativa da recusa/), 'Motivo interno');
+      await userEvent.click(within(painel).getByRole('button', { name: 'Confirmar recusa' }));
+      expect(within(painel).getByRole('alert')).toHaveTextContent('entre 5 e 500');
+      const publico = within(painel).getByLabelText(/Justificativa pública/);
+      expect(publico).toHaveFocus();
+      await userEvent.type(publico, '  MOTIVO   INTERNO  ');
+      await userEvent.click(within(painel).getByRole('button', { name: 'Confirmar recusa' }));
+      expect(within(painel).getByRole('alert')).toHaveTextContent('diferente da interna');
+      expect(api.recusar).not.toHaveBeenCalled();
+      await userEvent.clear(publico);
+      await userEvent.type(publico, 'Solicitação não acolhida após análise.');
+      await userEvent.click(within(painel).getByRole('button', { name: 'Confirmar recusa' }));
+      expect(api.recusar).not.toHaveBeenCalled();
+      await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar recusa' }));
+      expect(api.recusar).toHaveBeenCalledWith(5, 'Motivo interno', 'Solicitação não acolhida após análise.');
+    });
+
     it('em falha da API não mostra sucesso', async () => {
       RECURSOS_BACKEND.recusaSvo = true;
       const painel = await abrirEmTriagem();
@@ -430,6 +458,7 @@ describe('TriagemSvoPage', () => {
       await userEvent.type(within(painel).getByLabelText(/Justificativa da recusa/), 'Duplicada');
       await userEvent.click(within(painel).getByRole('button', { name: 'Confirmar recusa' }));
 
+      await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar recusa' }));
       expect(await within(painel).findByText('Solicitação já confirmada.')).toBeInTheDocument();
       expect(within(painel).queryByText('Solicitação recusada')).not.toBeInTheDocument();
     });
