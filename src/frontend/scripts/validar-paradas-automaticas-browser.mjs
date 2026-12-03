@@ -4,6 +4,7 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { extname, join, resolve, sep } from 'node:path';
+import { setTimeout as esperar } from 'node:timers/promises';
 
 const [backend, dist, evidencias] = process.argv.slice(2).map((pasta) => resolve(pasta));
 const { POSTGRES_HOST, POSTGRES_DB, POSTGRES_APP_USER, DB_ROLE, NODE_ENV } = process.env;
@@ -73,6 +74,8 @@ async function fixture() {
   const parada = await db.transaction(async (trx) => {
     const [registro] = await trx('solicitacoes_viagem_paradas').insert({ solicitacao_id: sol.id, ordem: 1,
       endereco: 'Parada sintetica', latitude: -10.915, longitude: -37.07 }).returning('*');
+    await trx('solicitacoes_viagem_paradas').insert({ solicitacao_id: sol.id, ordem: 2,
+      endereco: 'Parada manual sintetica', latitude: -10.915, longitude: -37.07 });
     await trx('solicitacoes_viagem_roteiro_versoes').insert({ solicitacao_id: sol.id, versao: 1, justificativa: 'Roteiro sintetico',
       autor_id: gestor.id, retornar_origem: false, origem: 'Sede', origem_lat: -10.9095, origem_lng: -37.0748,
       destino: 'LACEN', destino_lat: -10.93, destino_lng: -37.06 });
@@ -129,7 +132,29 @@ try {
   assert.ok(pedido?.apresentado_em);
   const inicial = await admin('solicitacoes_viagem_paradas').where({ id: parada.id }).first();
   assert.equal(inicial.estado, 'PENDENTE');
-  console.log('Solicitação apresentada após GPS emulado persistido; aguardando decisão canônica.');
+  console.log('Solicitação apresentada; aguardando a janela de suspensão antes do prazo.');
+  const prazo = new Date(pedido.apresentado_em).getTime() + 300_000;
+  await esperar(Math.max(0, prazo - Date.now() - 8_000));
+  let liberarEnvio;
+  const suspensao = new Promise(resolve => { liberarEnvio = resolve; });
+  const lotes = '**/api/percurso-gps/lotes';
+  await pagina.route(lotes, async (route) => { await suspensao; await route.continue(); });
+  await pagina.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await esperar(Math.max(0, prazo - Date.now() + 1_000));
+  const { authorization } = await respostaPedido.request().allHeaders();
+  const avaliacaoDuranteLacuna = await fetch(`${origem}/api/viagens/administrativas/${viagem.id}/paradas/${parada.id}/avaliar-permanencia`, {
+    method: 'POST', headers: { Authorization: authorization, 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.equal(avaliacaoDuranteLacuna.status, 200);
+  assert.deepEqual(await avaliacaoDuranteLacuna.json(), { confirmada: false, motivo: 'CRITERIOS_NAO_ATENDIDOS' });
+  const antesDeRetomar = avaliacoes.CRITERIOS_NAO_ATENDIDOS;
+  await pagina.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+  await esperar(3000);
+  assert.equal(avaliacoes.CRITERIOS_NAO_ATENDIDOS, antesDeRetomar);
+  assert.equal((await admin('solicitacoes_viagem_paradas').where({ id: parada.id }).first()).estado, 'PENDENTE');
+  liberarEnvio();
+  await pagina.unroute(lotes);
+  console.log('Servidor rejeitou a cadeia anterior ao prazo; retomada ficou pendente com sincronização retida.');
   await pagina.getByText('Parada confirmada pelo servidor após avaliação automática.').waitFor({ timeout: 540_000 });
   const final = await admin('solicitacoes_viagem_paradas').where({ id: parada.id }).first();
   const checkpoints = await admin('checkpoints_gps').where({ viagem_frota_id: viagem.id, parada_id: parada.id });
@@ -138,6 +163,7 @@ try {
   assert.equal(checkpoints.length, 1);
   assert.equal(pedidos.length, 1);
   assert.equal(pedidos[0].origem_decisao, 'AUTOMATICA');
+  assert.ok(await admin('pontos_percurso_gps').where({ viagem_frota_id: viagem.id, tipo: 'LACUNA', lacuna_motivo: 'PWA_SUSPENSO' }).first());
   assert.ok(new Date(pedidos[0].respondido_em).getTime() - new Date(pedidos[0].apresentado_em).getTime() >= 300_000);
   const pontos = await admin('pontos_percurso_gps').where({ viagem_frota_id: viagem.id, tipo: 'PONTO' })
     .orderBy('capturado_em', 'asc').select('geracao', 'sequencia', 'capturado_em');
@@ -146,9 +172,15 @@ try {
     pontos[inicio - 1].sequencia + 1 === pontos[inicio].sequencia &&
     new Date(pontos[inicio].capturado_em).getTime() - new Date(pontos[inicio - 1].capturado_em).getTime() <= 20_000) inicio--;
   assert.ok(new Date(pontos.at(-1).capturado_em).getTime() - new Date(pontos[inicio].capturado_em).getTime() >= 60_000);
-  await writeFile(join(evidencias, 'confirmacao-automatica-sintetica.json'), JSON.stringify({ browser: browser.version(), role: papel.rows[0].current_user,
+  await pagina.getByRole('button', { name: /Cheguei na parada 2/ }).click();
+  await pagina.getByText('Decisão manual', { exact: true }).waitFor();
+  await pagina.reload();
+  await pagina.getByText('Decisão automática', { exact: true }).waitFor();
+  await pagina.getByText('Decisão manual', { exact: true }).waitFor();
+  await writeFile(join(evidencias, 'reconciliacao-gps-sintetica.json'), JSON.stringify({ browser: browser.version(), role: papel.rows[0].current_user,
     geolocalizacao: 'emulada', esperaSemResposta: 'pelo menos 5 minutos reais', pontos: pontos.length, checkpoints: checkpoints.length,
-    decisao: 'AUTOMATICA', resultado: 'REALIZADA', avaliacoes }, null, 2));
+    decisao: 'AUTOMATICA', resultado: 'REALIZADA', avaliacoes, lacunaSincronizada: true,
+    origensAposRecarga: ['AUTOMATICA', 'MANUAL'] }, null, 2));
   console.log('Confirmação automática persistida com uma decisão e um checkpoint; GPS emulado.');
 } finally {
   clearInterval(geolocalizacao);

@@ -17,9 +17,13 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
     const sessaoValida = () => tokenStorage.revisao() === revisao && tokenStorage.get() !== null;
     const entrega = criarEntregaPercursoGps({
       sessaoValida, aoFalhar, aoPerderAcesso: () => { void captura.current?.revalidar(); },
-      aoReceber: (operacao, viagemId) => {
-        if (operacao === 'ADMINISTRATIVA' && recursoAtivo('confirmacaoAutomatica')) {
-          window.dispatchEvent(new CustomEvent('fsph:gps-lote-confirmado', { detail: { viagemId } }));
+      aoReceber: (lote, filaVazia) => {
+        const reconciliado = () => filaVazia() &&
+          controlador.confirmouPonto(lote, lote.geracao, lote.amostras.at(-1));
+        if (lote.operacao === 'ADMINISTRATIVA' && recursoAtivo('confirmacaoAutomatica') && reconciliado()) {
+          window.dispatchEvent(new CustomEvent('fsph:gps-percurso-reconciliado', {
+            detail: { viagemId: lote.viagemId, reconciliado },
+          }));
         }
       },
     });

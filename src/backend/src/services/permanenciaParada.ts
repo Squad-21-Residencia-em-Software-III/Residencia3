@@ -226,8 +226,10 @@ export function avaliarPermanenciaParada(contexto: {
     }
   }
 
-  // Exige frescor até "agora": permanência antiga seguida de saída, lacuna ou suspensão PWA não confirma.
-  if (!confirmacaoSegmentoAtual || agora - confirmacaoSegmentoAtual.capturadoEm > frescorMaximoMs) {
+  // Exige evidência após o prazo: uma lacuna ainda em trânsito não torna suficiente o ponto anterior à suspensão.
+  if (!confirmacaoSegmentoAtual ||
+      confirmacaoSegmentoAtual.capturadoEm < pedido.registradoEm + CINCO_MINUTOS_MS ||
+      agora - confirmacaoSegmentoAtual.capturadoEm > frescorMaximoMs) {
     return null;
   }
 

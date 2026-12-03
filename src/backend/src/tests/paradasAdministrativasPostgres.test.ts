@@ -854,6 +854,12 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     ]);
     const resRecomp = await request(app).post(urlAvaliar(p2.id)).set('Authorization', motoristaUser.token).send({}).expect(200);
     expect(resRecomp.body).toMatchObject({ confirmada: true, paradaId: p2.id, estado: 'REALIZADA', origemDecisao: 'AUTOMATICA' });
+    const roteiroReaberto = await request(app).get(`/api/solicitacoes-viagem/${sol.id}/roteiro`)
+      .set('Authorization', motoristaUser.token).expect(200);
+    expect(roteiroReaberto.body.paradas).toEqual([
+      expect.objectContaining({ id: p1.id, origemDecisao: 'MANUAL' }),
+      expect.objectContaining({ id: p2.id, origemDecisao: 'AUTOMATICA' }),
+    ]);
   });
 
   it('revalida sessão de apresentação no disparo por gestor e motorista (revogação de senha/versão, expiração, troca de sessão, reatribuição e preservação do GPS)', async () => {

@@ -399,6 +399,9 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
                 <span className="min-w-0 flex-1 wrap-anywhere text-text">
                   {p.endereco}
                   {p === proxima && <span className="ml-1 font-semibold text-primary">(próxima)</span>}
+                  {p.estado !== 'PENDENTE' && <span className="block text-xs">
+                    {p.origemDecisao === 'AUTOMATICA' ? 'Decisão automática' : p.origemDecisao === 'MANUAL' ? 'Decisão manual' : 'Origem não registrada'}
+                  </span>}
                 </span>
                 <Badge tone={ESTADO[p.estado].tom}>{ESTADO[p.estado].texto}</Badge>
               </li>

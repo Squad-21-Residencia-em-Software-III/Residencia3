@@ -33,7 +33,7 @@ export function useConfirmacaoAutomaticaParada(opcoes: {
     const valido = (controle: AbortController) => meuCiclo === ciclo.current && !controle.signal.aborted &&
       callbacks.current.ativa && callbacks.current.contexto === contexto && callbacks.current.viagemId === viagemId &&
       callbacks.current.paradaId === paradaId && callbacks.current.versao === versao && document.visibilityState === 'visible';
-    async function verificar() {
+    async function verificar(reconciliado?: () => boolean) {
       if (ocupado.current || document.visibilityState !== 'visible' || !navigator.onLine) return;
       ocupado.current = true;
       const controle = new AbortController();
@@ -49,6 +49,7 @@ export function useConfirmacaoAutomaticaParada(opcoes: {
         }
         if (estadoServidor.apresentado) {
           setEstado('pendente');
+          if (!reconciliado?.()) return;
           const resultado = await paradasAdministrativasApi.avaliarPermanencia(viagemId, paradaId!, controle.signal);
           if (!valido(controle)) return;
           if (resultado.confirmada) {
@@ -71,23 +72,28 @@ export function useConfirmacaoAutomaticaParada(opcoes: {
         if (valido(controle)) { ocupado.current = false; operacao.current = null; }
       }
     }
-    const aoLote = (evento: Event) => {
-      if ((evento as CustomEvent<{ viagemId: number }>).detail?.viagemId === viagemId) void verificar();
+    const aoReconciliar = (evento: Event) => {
+      const detalhe = (evento as CustomEvent<{ viagemId: number; reconciliado: () => boolean }>).detail;
+      if (detalhe?.viagemId === viagemId && detalhe.reconciliado()) void verificar(detalhe.reconciliado);
     };
     const visibilidade = () => {
       if (document.visibilityState === 'visible') void verificar();
       else { operacao.current?.abort(); ocupado.current = false; setEstado('oculto'); }
     };
-    window.addEventListener('fsph:gps-lote-confirmado', aoLote);
-    window.addEventListener('online', verificar);
+    const online = () => { void verificar(); };
+    const offline = () => { operacao.current?.abort(); ocupado.current = false; };
+    window.addEventListener('fsph:gps-percurso-reconciliado', aoReconciliar);
+    window.addEventListener('online', online);
+    window.addEventListener('offline', offline);
     document.addEventListener('visibilitychange', visibilidade);
     void verificar();
     return () => {
       ++ciclo.current;
       operacao.current?.abort();
       ocupado.current = false;
-      window.removeEventListener('fsph:gps-lote-confirmado', aoLote);
-      window.removeEventListener('online', verificar);
+      window.removeEventListener('fsph:gps-percurso-reconciliado', aoReconciliar);
+      window.removeEventListener('online', online);
+      window.removeEventListener('offline', offline);
       document.removeEventListener('visibilitychange', visibilidade);
     };
   }, [ativa, contexto, viagemId, paradaId, versao]);

@@ -5,6 +5,32 @@ import { percursoGpsApi, type RecebimentoLoteGps } from './api/percursoGpsApi';
 vi.mock('./api/percursoGpsApi', () => ({ percursoGpsApi: { enviarLote: vi.fn() } }));
 
 describe('entrega periódica de percurso', () => {
+  it('não libera avaliação no recibo antigo com uma lacuna posterior na fila', async () => {
+    const enviar = vi.mocked(percursoGpsApi.enviarLote);
+    enviar.mockClear();
+    const responder: ((recibo: RecebimentoLoteGps) => void)[] = [];
+    enviar.mockImplementation(() => new Promise(resolve => { responder.push(resolve); }));
+    const aoReceber = vi.fn();
+    const entrega = criarEntregaPercursoGps({ sessaoValida: () => true, aoFalhar: vi.fn(), aoPerderAcesso: vi.fn(), aoReceber });
+    const agora = new Date().toISOString();
+    const contexto = { operacao: 'ADMINISTRATIVA' as const, viagemId: 4, sessao: 'sessao-sintetica',
+      iniciadaEm: agora, sessaoExpiraEm: agora, parametros: { intervaloSegundos: 10, deslocamentoMetros: 1, continuidadeSegundos: 20 } };
+    const ponto = { tipo: 'PONTO' as const, coordenadas: { latitude: -10.9, longitude: -37 }, precisaoMetros: 5, capturadoEm: agora };
+    entrega.adicionar(contexto, 'geracao', { ...ponto, sequencia: 1 });
+    const sincronizacao = entrega.sincronizar();
+    entrega.adicionar(contexto, 'geracao', { tipo: 'LACUNA', inicioEm: agora, fimEm: agora, sequencia: 2, motivo: 'PWA_SUSPENSO' });
+    entrega.adicionar(contexto, 'geracao', { ...ponto, sequencia: 3 });
+    const confirmar = (indice: number) => responder[indice]!({ duplicado: false,
+      chaveLote: enviar.mock.calls[indice]![0].chaveLote, recebidoEm: agora, pontosAceitos: 1, lacunasAceitas: indice });
+    confirmar(0);
+    await Promise.resolve();
+    expect(aoReceber).not.toHaveBeenCalled();
+    confirmar(1);
+    await sincronizacao;
+    expect(aoReceber).toHaveBeenCalledExactlyOnceWith(enviar.mock.calls[1]![0], expect.any(Function));
+    entrega.encerrar();
+  });
+
   it('descarta recibo tardio após mudança de sessão sem disparar avaliação', async () => {
     let valida = true;
     let resolver: (recibo: RecebimentoLoteGps) => void = () => {};
@@ -21,5 +47,6 @@ describe('entrega periódica de percurso', () => {
     await sincronizacao;
     expect(aoReceber).not.toHaveBeenCalled();
     entrega.encerrar();
+    vi.mocked(percursoGpsApi.enviarLote).mockReset();
   });
 });
