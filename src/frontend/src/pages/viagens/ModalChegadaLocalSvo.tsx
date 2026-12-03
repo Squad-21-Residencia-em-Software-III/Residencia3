@@ -1,7 +1,13 @@
 import { useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, Modal } from '../../components/ui';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
 import { mensagemDeErro } from '../../services/api/http';
+import {
+  gerarUuidFila,
+  grupoCausalDaViagem,
+  type RegistroReferenciaOffline,
+} from '../../services/offline/filaOfflineTipos';
 import type { Viagem } from '../../types/viagem';
 import { CLASSES_ACOES_FOLHA } from './acoesFolha';
 import { SecaoMarcoGps } from './SecaoMarcoGps';
@@ -29,7 +35,11 @@ export function ModalChegadaLocalSvo({
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
+  const [salvoOffline, setSalvoOffline] = useState(false);
   const envioEmCurso = useRef(false);
+  const fila = useFilaOfflineOpcional();
+  const chaveDedup = `CHEGADA:SVO:${viagem.id}`;
+  const jaNaFila = fila?.obterPendenciaPorChave(chaveDedup);
   const gps = useMarcoGps({
     viagem,
     registro: viagem,
@@ -37,9 +47,44 @@ export function ModalChegadaLocalSvo({
     onReconciliarOperacao,
   });
 
+  const enfileirarOffline = async () => {
+    if (!fila?.ativo) return;
+    if (!gps.politica)
+      throw new Error(
+        'Confirme o vínculo do deslocamento SVO com o servidor antes de registrar a chegada.',
+      );
+    const marcoGps = gps.obterMarcoParaFilaOffline();
+    const idItem = marcoGps?.chave ?? gerarUuidFila();
+    const registroRef: RegistroReferenciaOffline = {
+      id: viagem.id,
+      tipo_operacao: viagem.tipo_operacao,
+      solicitacao_id: viagem.solicitacao_id,
+      veiculo_id: viagem.veiculo_id,
+      motorista_id: viagem.motorista_id,
+      status: viagem.status,
+      deslocamentoId: gps.politica?.deslocamentoId,
+      versaoOperacao: gps.politica?.versao,
+    };
+    await fila.enfileirar({
+      id: idItem,
+      grupoCausal: grupoCausalDaViagem('SVO', viagem.id),
+      gruposAntecedentes: gps.politica?.deslocamentoId
+        ? [grupoCausalDaViagem('SVO', viagem.id, gps.politica.deslocamentoId)]
+        : undefined,
+      chaveDeduplicacao: chaveDedup,
+      resumo: `Chegada ao local — Coleta SVO #${viagem.id}`,
+      ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+      payload: {
+        tipo: 'CHEGADA_LOCAL_SVO',
+        dados: { viagem: registroRef, marcoGps },
+      },
+    });
+    setSalvoOffline(true);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (envioEmCurso.current || gps.bloqueadoPorEstado) return;
+    if (envioEmCurso.current || salvoOffline || Boolean(jaNaFila) || gps.bloqueadoPorEstado) return;
     setErro('');
     setFalhaAoSalvar(false);
 
@@ -52,6 +97,12 @@ export function ModalChegadaLocalSvo({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
+      if (fila?.ativo) {
+        await enfileirarOffline();
+        envioEmCurso.current = false;
+        setSalvando(false);
+        return;
+      }
       const marcoGps = gps.obterMarcoParaEnvio();
       await onConfirmar(viagem, marcoGps);
       onClose();
@@ -80,6 +131,30 @@ export function ModalChegadaLocalSvo({
           </Alert>
         )}
 
+        {(salvoOffline || jaNaFila) && (
+          <Alert tone="warning" className="mb-4" title="Salvo na fila offline">
+            <div className="space-y-2">
+              <p>
+                A chegada ao local ainda não foi confirmada pelo servidor. Ela foi salva no aparelho
+                e será enviada automaticamente ao reconectar.
+              </p>
+              {fila && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    fila.abrirPainel();
+                  }}
+                >
+                  Ver fila offline
+                </Button>
+              )}
+            </div>
+          </Alert>
+        )}
+
         <div className="mb-4 rounded-md border border-border bg-surface-alt px-4 py-3 text-[0.8125rem]">
           <div className="font-bold text-text">
             Coleta SVO #{viagem.id}
@@ -104,7 +179,7 @@ export function ModalChegadaLocalSvo({
           </Button>
           <Button
             type="submit"
-            disabled={gps.bloqueadoPorEstado}
+            disabled={salvoOffline || Boolean(jaNaFila) || gps.bloqueadoPorEstado}
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >

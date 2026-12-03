@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 import { recursoAtivo } from '../../config/recursosBackend';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import { useMarcarReferenciaLida } from '../../contexts/NotificacoesContext';
 import { useCapturaPercursoMotorista } from '../../hooks/useCapturaPercursoMotorista';
 import { mensagemDeErro } from '../../services/api/http';
@@ -12,7 +13,10 @@ import { chaveViagem, viagemEmCurso, type Viagem } from '../../types/viagem';
 import { usePermissao } from '../../utils/permissoes';
 import { useRegistrarChegada } from '../viagens/useRegistrarChegada';
 import { reconciliarOperacaoGps } from '../viagens/reconciliarOperacaoGps';
-import type { ContextoReconciliacaoOperacao, EstadoReconciliacaoOperacao } from '../viagens/useMarcoGps';
+import type {
+  ContextoReconciliacaoOperacao,
+  EstadoReconciliacaoOperacao,
+} from '../viagens/useMarcoGps';
 import { useAviso } from './useAviso';
 
 const instante = (iso?: string | null) => (iso ? new Date(iso).getTime() : null);
@@ -86,6 +90,16 @@ export function useViagensMotorista() {
     return () => document.removeEventListener('visibilitychange', aoVoltar);
   }, [recarregar]);
 
+  const filaOffline = useFilaOfflineOpcional();
+  useEffect(() => {
+    if (!filaOffline) return;
+    return filaOffline.aoSincronizarItem((evento) => {
+      if (evento.tipo !== 'LOTE_PERCURSO_GPS') {
+        void recarregar();
+      }
+    });
+  }, [filaOffline, recarregar]);
+
   const aplicarChegada = (alteracao: SetStateAction<Viagem[]>) => {
     // Consultas já enviadas podem ser anteriores à chegada: são descartadas e refeitas
     const haviaConsulta = ultimaConsulta.current > consultaNaTela.current;
@@ -154,7 +168,11 @@ export function useViagensMotorista() {
     const chave = chaveViagem(registro);
     setViagens((lista) =>
       lista.flatMap((item) =>
-        chaveViagem(item) === chave ? (resultado.registroAtual ? [resultado.registroAtual] : []) : [item],
+        chaveViagem(item) === chave
+          ? resultado.registroAtual
+            ? [resultado.registroAtual]
+            : []
+          : [item],
       ),
     );
     if (haviaConsulta) void recarregar();

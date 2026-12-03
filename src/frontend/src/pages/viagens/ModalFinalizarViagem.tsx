@@ -3,7 +3,14 @@ import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Check } from 'lucide-react';
 import { Alert, Button, Input, Modal } from '../../components/ui';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
+import {
+  gerarUuidFila,
+  grupoCausalDaViagem,
+  type FotoOdometroNaFila,
+  type RegistroReferenciaOffline,
+} from '../../services/offline/filaOfflineTipos';
 import type { Viagem } from '../../types/viagem';
 import { cn } from '../../utils/cn';
 import { CLASSES_ACOES_FOLHA } from './acoesFolha';
@@ -23,6 +30,7 @@ interface ModalFinalizarViagemProps {
   onReconciliarOperacao?: OpcoesUseMarcoGps['onReconciliarOperacao'];
   encerramento?: {
     deslocamentoId: number;
+    versao?: number;
     ordemReferenciaId: number;
     kmInicial: number;
     kmMinimo: number;
@@ -51,7 +59,13 @@ export function ModalFinalizarViagem(props: ModalFinalizarViagemProps) {
       </Modal>
     );
   }
-  return <FormularioFinalizarViagem {...props} somenteOrdem={Boolean(consulta.dados)} />;
+  return (
+    <FormularioFinalizarViagem
+      {...props}
+      somenteOrdem={Boolean(consulta.dados)}
+      deslocamentoDaOrdem={consulta.dados?.deslocamentoId}
+    />
+  );
 }
 
 function FormularioFinalizarViagem({
@@ -60,10 +74,11 @@ function FormularioFinalizarViagem({
   onSalvar,
   compacto = false,
   somenteOrdem,
+  deslocamentoDaOrdem,
   encerramento,
   onEntregue,
   onReconciliarOperacao,
-}: ModalFinalizarViagemProps & { somenteOrdem: boolean }) {
+}: ModalFinalizarViagemProps & { somenteOrdem: boolean; deslocamentoDaOrdem?: number }) {
   const deslocamentoId = encerramento?.deslocamentoId;
   const kmInicial = encerramento?.kmInicial ?? viagem.km_inicial ?? 0;
   const minimo = encerramento?.kmMinimo ?? kmInicial;
@@ -72,12 +87,18 @@ function FormularioFinalizarViagem({
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
+  const [salvoOffline, setSalvoOffline] = useState(false);
   const envioEmCurso = useRef(false);
+  const fila = useFilaOfflineOpcional();
   const referenciaFoto = encerramento
     ? { id: encerramento.ordemReferenciaId, tipo_operacao: viagem.tipo_operacao }
     : viagem;
   const foto = useFotoOdometro(referenciaFoto, 'CHEGADA', !somenteOrdem);
   const etapaGps = encerramento ? 'FINAL' : somenteOrdem ? 'ENTREGA' : 'FINAL';
+  const chaveDedup = encerramento
+    ? `FINAL_DESLOCAMENTO:SVO:${encerramento.deslocamentoId}`
+    : `${etapaGps}:${viagem.tipo_operacao}:${viagem.id}`;
+  const jaNaFila = fila?.obterPendenciaPorChave(chaveDedup);
   const gps = useMarcoGps({
     viagem: encerramento
       ? { id: encerramento.ordemReferenciaId, tipo_operacao: viagem.tipo_operacao }
@@ -88,6 +109,134 @@ function FormularioFinalizarViagem({
     excecaoFotoId: !somenteOrdem ? foto.pedido?.id : undefined,
     onReconciliarOperacao,
   });
+
+  const enfileirarOffline = async () => {
+    if (!fila?.ativo) return;
+    const marcoGps = gps.obterMarcoParaFilaOffline();
+    const idItem = marcoGps?.chave ?? gerarUuidFila();
+    const fotoInfo = !somenteOrdem
+      ? foto.prepararFotoParaFilaOffline()
+      : { tipo: 'NAO_APLICAVEL' as const };
+    if (!somenteOrdem && foto.fotoExigida && fotoInfo.tipo === 'AUSENTE') {
+      setErro('Tire ou carregue a foto do odômetro na chegada.');
+      return;
+    }
+
+    let evidenciaId: string | undefined;
+    let fotoPendente: FotoOdometroNaFila | undefined;
+    let arquivoFoto: { blob: Blob; nomeArquivo: string; mimeType: string } | undefined;
+
+    if (fotoInfo.tipo === 'JA_ENVIADA') {
+      evidenciaId = fotoInfo.evidenciaId;
+      if (foto.arquivo) {
+        fotoPendente = {
+          midiaId: idItem,
+          fase: 'CHEGADA',
+          viagemReferenciaId: referenciaFoto.id,
+          tipoOperacao: referenciaFoto.tipo_operacao,
+          nomeArquivo: foto.arquivo.name || 'odometro-chegada.jpg',
+          mimeType: foto.arquivo.type || 'image/jpeg',
+          tamanhoBytes: foto.arquivo.size,
+          chaveIdempotenciaFoto: gerarUuidFila(),
+          evidenciaIdObtido: fotoInfo.evidenciaId,
+          evidenciaExpiraEm: new Date(Date.now() + 25 * 60 * 1000).toISOString(),
+          tentativasReenvioFoto: 0,
+        };
+        arquivoFoto = {
+          blob: foto.arquivo,
+          nomeArquivo: fotoPendente.nomeArquivo,
+          mimeType: fotoPendente.mimeType,
+        };
+      }
+    } else if (fotoInfo.tipo === 'PENDENTE_UPLOAD') {
+      fotoPendente = {
+        midiaId: idItem,
+        fase: fotoInfo.fase,
+        viagemReferenciaId: referenciaFoto.id,
+        tipoOperacao: referenciaFoto.tipo_operacao,
+        nomeArquivo: fotoInfo.arquivo.name || 'odometro-chegada.jpg',
+        mimeType: fotoInfo.arquivo.type || 'image/jpeg',
+        tamanhoBytes: fotoInfo.arquivo.size,
+        chaveIdempotenciaFoto: fotoInfo.chaveIdempotenciaFoto,
+        evidenciaIdObtido: null,
+        evidenciaExpiraEm: null,
+        tentativasReenvioFoto: 0,
+      };
+      arquivoFoto = {
+        blob: fotoInfo.arquivo,
+        nomeArquivo: fotoPendente.nomeArquivo,
+        mimeType: fotoPendente.mimeType,
+      };
+    }
+
+    const registroRef: RegistroReferenciaOffline = {
+      id: viagem.id,
+      tipo_operacao: viagem.tipo_operacao,
+      solicitacao_id: viagem.solicitacao_id,
+      veiculo_id: viagem.veiculo_id,
+      motorista_id: viagem.motorista_id,
+      status: viagem.status,
+      deslocamentoId: deslocamentoDaOrdem ?? gps.politica?.deslocamentoId,
+      versaoOperacao: gps.politica?.versao,
+    };
+
+    if (encerramento) {
+      await fila.enfileirar({
+        id: idItem,
+        grupoCausal: grupoCausalDaViagem('SVO', viagem.id, encerramento.deslocamentoId),
+        gruposAntecedentes: [grupoCausalDaViagem('SVO', encerramento.ordemReferenciaId)],
+        chaveDeduplicacao: chaveDedup,
+        resumo: `Encerramento físico — Deslocamento SVO #${encerramento.deslocamentoId}`,
+        ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+        payload: {
+          tipo: 'FINALIZAR_DESLOCAMENTO_SVO',
+          dados: {
+            deslocamentoId: encerramento.deslocamentoId,
+            ordemReferenciaId: encerramento.ordemReferenciaId,
+            versao: encerramento.versao ?? gps.politica?.versao ?? undefined,
+            viagem: registroRef,
+            kmFinal: kmFinalNum,
+            evidenciaId,
+            marcoGps,
+            fotoPendente,
+          },
+        },
+        arquivoFoto,
+      });
+    } else {
+      await fila.enfileirar({
+        id: idItem,
+        grupoCausal: grupoCausalDaViagem(
+          viagem.tipo_operacao,
+          viagem.id,
+          somenteOrdem ? null : gps.politica?.deslocamentoId,
+        ),
+        gruposAntecedentes: deslocamentoDaOrdem
+          ? [grupoCausalDaViagem('SVO', viagem.id, deslocamentoDaOrdem)]
+          : undefined,
+        chaveDeduplicacao: chaveDedup,
+        resumo: somenteOrdem
+          ? `Entrega da coleta SVO #${viagem.id}`
+          : viagem.tipo_operacao === 'SVO'
+            ? `Finalização da coleta SVO #${viagem.id}`
+            : `Finalização da viagem #${viagem.id}`,
+        ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+        payload: {
+          tipo: 'FINALIZAR_VIAGEM',
+          dados: {
+            viagem: registroRef,
+            kmFinal: kmFinalNum,
+            evidenciaId,
+            marcoGps,
+            fotoPendente,
+            somenteOrdem,
+          },
+        },
+        arquivoFoto,
+      });
+    }
+    setSalvoOffline(true);
+  };
 
   const kmFinalNum = Number(kmFinal);
   const kmRodados =
@@ -102,6 +251,8 @@ function FormularioFinalizarViagem({
     e.preventDefault();
     if (
       envioEmCurso.current ||
+      salvoOffline ||
+      Boolean(jaNaFila) ||
       foto.consultando ||
       foto.validandoArquivo ||
       gps.bloqueadoPorEstado
@@ -141,6 +292,12 @@ function FormularioFinalizarViagem({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
+      if (fila?.ativo) {
+        await enfileirarOffline();
+        envioEmCurso.current = false;
+        setSalvando(false);
+        return;
+      }
       const evidenciaId = await foto.obterEvidenciaId();
       const marcoGps = gps.obterMarcoParaEnvio();
       if (marcoGps) await onSalvar(kmFinalNum, evidenciaId, marcoGps);
@@ -177,6 +334,30 @@ function FormularioFinalizarViagem({
         {erro && (
           <Alert tone="danger" className="mb-4">
             {erro}
+          </Alert>
+        )}
+
+        {(salvoOffline || jaNaFila) && (
+          <Alert tone="warning" className="mb-4" title="Salvo na fila offline">
+            <div className="space-y-2">
+              <p>
+                O encerramento foi registrado na fila deste aparelho e aguarda confirmação do
+                servidor.
+              </p>
+              {fila && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onClose();
+                    fila.abrirPainel();
+                  }}
+                >
+                  Ver fila offline
+                </Button>
+              )}
+            </div>
           </Alert>
         )}
 
@@ -264,7 +445,13 @@ function FormularioFinalizarViagem({
           )}
           <Button
             type="submit"
-            disabled={foto.consultando || foto.validandoArquivo || gps.bloqueadoPorEstado}
+            disabled={
+              salvoOffline ||
+              Boolean(jaNaFila) ||
+              foto.consultando ||
+              foto.validandoArquivo ||
+              gps.bloqueadoPorEstado
+            }
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >
