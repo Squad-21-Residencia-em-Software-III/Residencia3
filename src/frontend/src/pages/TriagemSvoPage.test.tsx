@@ -25,6 +25,9 @@ vi.mock('../services/api/solicitacoesSvoApi', () => ({
     recusar: vi.fn(),
     iniciarAnalise: vi.fn(),
     decidirCancelamento: vi.fn(),
+    detalhesExternos: vi.fn(),
+    registrarVerificacao: vi.fn(),
+    corrigirLocal: vi.fn(),
   },
 }));
 
@@ -347,6 +350,47 @@ describe('TriagemSvoPage', () => {
     expect(await within(painel).findByText('Acesso revogado')).toBeInTheDocument();
     expect(within(painel).queryByText('Familiar 5 - (79) 99999-0000')).not.toBeInTheDocument();
     expect(within(painel).queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+  });
+
+  it('consulta detalhes somente sob demanda e registra conferência manual explícita', async () => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    api.listar.mockResolvedValue(lista([externo]));
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+    api.detalhesExternos.mockResolvedValue({ tipo_solicitante: 'PESSOA_FISICA', nome_instituicao: null,
+      data_hora_ocorrencia: '2026-11-12T12:00:00.000Z', numero_imovel: '10', sem_numero_imovel: false,
+      complemento_ocorrencia: null, ponto_referencia: null, versao_dados: 1 });
+    api.registrarVerificacao.mockResolvedValue({ solicitacao_id: 5, registrada: true });
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    expect(api.detalhesExternos).not.toHaveBeenCalled();
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    expect(await within(painel).findByText('PESSOA_FISICA')).toBeInTheDocument();
+    await userEvent.click(within(painel).getByRole('button', { name: 'Registrar conferência manual' }));
+    expect(api.registrarVerificacao).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
+    expect(await within(painel).findByText('Conferência manual registrada.')).toBeInTheDocument();
+    expect(api.registrarVerificacao).toHaveBeenCalledWith(5);
+  });
+
+  it('corrige endereço sem mapa após confirmação e envia a versão consultada', async () => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null, local_lat: -10.9, local_lng: -37 });
+    api.listar.mockResolvedValue(lista([externo]));
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+    api.detalhesExternos.mockResolvedValue({ tipo_solicitante: 'PESSOA_FISICA', nome_instituicao: null,
+      data_hora_ocorrencia: '2026-11-12T12:00:00.000Z', numero_imovel: null, sem_numero_imovel: true,
+      complemento_ocorrencia: null, ponto_referencia: null, versao_dados: 3 });
+    api.corrigirLocal.mockResolvedValue({ solicitacao_id: 5, versao_dados: 4 });
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Corrigir endereço' }));
+    const campo = within(painel).getByLabelText(/Local da ocorrência/);
+    await userEvent.clear(campo);
+    await userEvent.type(campo, 'Rua nova sintetica');
+    await userEvent.click(within(painel).getByRole('button', { name: 'Salvar endereço' }));
+    expect(api.corrigirLocal).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
+    await waitFor(() => expect(api.corrigirLocal).toHaveBeenCalledWith(5, { versao: 3, local_ocorrencia: 'Rua nova sintetica', coordenadas: null }));
   });
 
   it('solicitação que não está em triagem não pode ser confirmada', async () => {

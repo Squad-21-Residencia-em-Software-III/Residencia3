@@ -65,6 +65,16 @@ export const solicitacoesSvoApi = {
   iniciarAnalise: (id: number) =>
     request<InicioAnaliseSvo>('PATCH', `/solicitacoes-svo/${id}/iniciar-analise`),
 
+  detalhesExternos: (id: number) => request<{
+    tipo_solicitante: string; nome_instituicao: string | null; data_hora_ocorrencia: string;
+    numero_imovel: string | null; sem_numero_imovel: boolean; complemento_ocorrencia: string | null;
+    ponto_referencia: string | null; versao_dados: number;
+  }>('GET', `/solicitacoes-svo/${id}/detalhes-externos`, { cache: 'no-store' }),
+  registrarVerificacao: (id: number) => request<{ solicitacao_id: number; registrada: boolean }>(
+    'POST', `/solicitacoes-svo/${id}/verificacao-autenticidade`, { body: {} },
+  ),
+  corrigirLocal: (id: number, dados: { versao: number; local_ocorrencia: string; coordenadas: { latitude: number; longitude: number } | null }) =>
+    request<{ solicitacao_id: number; versao_dados: number }>('PATCH', `/solicitacoes-svo/${id}/local-triagem`, { body: dados }),
   decidirCancelamento: (id: number, dados: { decisao: 'ACEITO' | 'NEGADO'; justificativa_interna: string; mensagem_publica?: string }) =>
     request<{ solicitacao_id: number; cancelamento_status: 'ACEITO' | 'NEGADO'; versao_dados: number }>(
       'PATCH', `/solicitacoes-svo/${id}/pedido-cancelamento/decidir`, { body: dados },

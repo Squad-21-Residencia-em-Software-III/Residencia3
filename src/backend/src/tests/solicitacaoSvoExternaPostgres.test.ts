@@ -758,6 +758,35 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
     });
   });
 
+    it('SCRUM-270: detalhes minimizados e correção administrativa concorrente com versão e auditoria', async () => {
+      const criada = await enviar(corpo(), tentativa()).expect(201);
+      const { protocolo } = criada.body;
+      const { id } = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(id);
+      const base = `/api/solicitacoes-svo/${id}`;
+      await request(app).get(`${base}/detalhes-externos`).set('Authorization', solicitante.token).expect(403);
+      const semAssociacao = await conta(admin, 'GESTOR_SVO');
+      await admin('gestores_unidades').where({ usuario_id: semAssociacao.id }).delete();
+      await request(app).get(`${base}/detalhes-externos`).set('Authorization', semAssociacao.token).expect(403);
+      await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', semAssociacao.token).send({}).expect(403);
+      const detalhes = await request(app).get(`${base}/detalhes-externos`).set('Authorization', gestorSvo.token).expect(200);
+      expect(detalhes.headers['cache-control']).toContain('no-store');
+      expect(detalhes.body).toMatchObject({ tipo_solicitante: 'PESSOA_FISICA', numero_imovel: '10' });
+      expect(JSON.stringify(detalhes.body)).not.toMatch(/cpf|telefone|email|credencial|medic/i);
+      await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', solicitante.token).send({}).expect(403);
+      await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', gestorSvo.token).send({}).expect(200);
+      const payload = { versao: detalhes.body.versao_dados, local_ocorrencia: 'Rua alterada sintetica', coordenadas: null };
+      await request(app).patch(`${base}/local-triagem`).set('Authorization', solicitante.token).send(payload).expect(403);
+      await request(app).patch(`${base}/local-triagem`).set('Authorization', semAssociacao.token).send(payload).expect(403);
+      const corrigir = (token: string) => request(app).patch(`${base}/local-triagem`).set('Authorization', token).send(payload);
+      const respostas = await Promise.all([corrigir(gestorSvo.token), corrigir(administrador.token)]);
+      expect(respostas.map(r => r.status).sort()).toEqual([200, 409]);
+      expect(await solicitacaoPorProtocolo(protocolo)).toMatchObject({ local_ocorrencia: payload.local_ocorrencia, local_lat: null, local_lng: null });
+      const audit = await db('auditorias').where('modulo', 'SOLICITACOES_SVO').where('acao', 'like', `%SVO id=${id}%`).select('acao');
+      expect(audit.some(a => a.acao.startsWith('REGISTROU_VERIFICACAO_MANUAL_AUTENTICIDADE_SVO'))).toBe(true);
+      expect(audit.filter(a => a.acao.startsWith('CORRIGIU_LOCAL_TRIAGEM_SVO'))).toHaveLength(1);
+    });
+
     it('SCRUM-268: pedido pendente não cancela a ordem, repetição é única e gestor decide atomicamente', async () => {
       const criada = await enviar(corpo(), tentativa()).expect(201);
       const { protocolo, credencial } = criada.body;

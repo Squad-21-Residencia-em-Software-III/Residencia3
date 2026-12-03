@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { CalendarClock, CheckCircle2 } from 'lucide-react';
 import { Alert, Badge, Button, ConfirmDialog, Drawer, IdBadge, Textarea } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
+import { SeletorLocalMapa, type PendenciaSeletorLocal } from '../../components/mapas/SeletorLocalMapa';
+import type { CoordenadaMapa } from '../../types/mapa';
 import { useAuth } from '../../contexts/AuthContext';
 import { solicitacoesSvoApi } from '../../services/api/solicitacoesSvoApi';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
@@ -68,6 +70,14 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [justificativaCancelamento, setJustificativaCancelamento] = useState('');
   const [mensagemCancelamento, setMensagemCancelamento] = useState('');
   const [erroCancelamento, setErroCancelamento] = useState<string | null>(null);
+  const [dadosExternos, setDadosExternos] = useState<Awaited<ReturnType<typeof solicitacoesSvoApi.detalhesExternos>> | null>(null);
+  const [erroExterno, setErroExterno] = useState<string | null>(null);
+  const [editandoLocal, setEditandoLocal] = useState(false);
+  const [local, setLocal] = useState('');
+  const [coordenadas, setCoordenadas] = useState<CoordenadaMapa | null>(null);
+  const [pendenciaMapa, setPendenciaMapa] = useState<PendenciaSeletorLocal>({ processando: false, coordenadasPendentes: false });
+  const [confirmacaoExterna, setConfirmacaoExterna] = useState<'LOCAL' | 'AUTENTICIDADE' | null>(null);
+  const [verificacaoRegistrada, setVerificacaoRegistrada] = useState(false);
 
   // Só a resposta da solicitação aberta por último é aplicada
   const ultimaConsulta = useRef(0);
@@ -80,6 +90,12 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     ++ultimaAcao.current;
     acaoAtiva.current = false;
     setDetalhe(null);
+    setDadosExternos(null);
+    setLocal('');
+    setCoordenadas(null);
+    setEditandoLocal(false);
+    setConfirmacaoExterna(null);
+    setVerificacaoRegistrada(false);
     setMotivo('');
     setMotivoPublico('');
     setJustificativaCancelamento('');
@@ -122,6 +138,14 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setJustificativaCancelamento('');
     setMensagemCancelamento('');
     setErroCancelamento(null);
+    setDadosExternos(null);
+    setErroExterno(null);
+    setLocal('');
+    setCoordenadas(null);
+    setEditandoLocal(false);
+    setConfirmacaoExterna(null);
+    setVerificacaoRegistrada(false);
+    setPendenciaMapa({ processando: false, coordenadasPendentes: false });
     setDetalhe(null);
     setErroCarga(null);
     setErroConfirmacao(null);
@@ -277,6 +301,54 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     }
   }
 
+  async function executarExterno(tipo: 'DETALHES' | 'LOCAL' | 'AUTENTICIDADE') {
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !chamadoExterno || acaoAtiva.current) return;
+    if (tipo !== 'DETALHES' && (!podeConfirmar || !dadosExternos)) return;
+    if (tipo === 'LOCAL' && (!local.trim() || pendenciaMapa.processando || pendenciaMapa.coordenadasPendentes)) {
+      setErroExterno('Informe o endereço e conclua a seleção das coordenadas antes de continuar.');
+      setConfirmacaoExterna(null);
+      return;
+    }
+    const id = detalhe.id;
+    const acao = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    setErroExterno(null);
+    try {
+      if (tipo === 'DETALHES') {
+        const resposta = await solicitacoesSvoApi.detalhesExternos(id);
+        if (acao === ultimaAcao.current) setDadosExternos(resposta);
+      } else if (tipo === 'LOCAL' && dadosExternos) {
+        const resposta = await solicitacoesSvoApi.corrigirLocal(id, { versao: dadosExternos.versao_dados, local_ocorrencia: local.trim(), coordenadas });
+        if (acao !== ultimaAcao.current) return;
+        if (resposta.solicitacao_id !== id || resposta.versao_dados !== dadosExternos.versao_dados + 1) throw new Error('Resposta inesperada. Consulte a solicitação novamente.');
+        setDadosExternos(null);
+        setEditandoLocal(false);
+        onAtualizada();
+        void carregar(id);
+      } else {
+        const resposta = await solicitacoesSvoApi.registrarVerificacao(id);
+        if (acao !== ultimaAcao.current) return;
+        if (resposta.solicitacao_id !== id || resposta.registrada !== true) throw new Error('O servidor não confirmou o registro da verificação.');
+        setVerificacaoRegistrada(true);
+      }
+    } catch (error) {
+      if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
+      setErroExterno(mensagemDeErro(error));
+      if (error instanceof ApiError && error.status === 409) {
+        setDadosExternos(null);
+        setEditandoLocal(false);
+        void carregar(id);
+      }
+    } finally {
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+        setConfirmacaoExterna(null);
+      }
+    }
+  }
+
   async function decidirPedido() {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !decisaoCancelamento || acaoAtiva.current || detalhe.pedido_cancelamento?.cancelamento_status !== 'PENDENTE') return;
     const interna = justificativaCancelamento.trim();
@@ -403,6 +475,35 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               </Alert>
             )}
 
+            {chamadoExterno && podeAnalisar && (
+              <section aria-labelledby="dados-externos-svo" className="rounded-lg border border-divider p-4 space-y-3">
+                <h3 id="dados-externos-svo" className="text-sm font-bold">Detalhes externos</h3>
+                <p className="text-sm">Os detalhes são consultados somente quando necessários à análise.</p>
+                {erroExterno && <Alert tone="danger">{erroExterno}</Alert>}
+                {!dadosExternos ? <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => void executarExterno('DETALHES')}>Consultar detalhes externos</Button> : (
+                  <>
+                    <dl className="grid gap-3 sm:grid-cols-2">
+                      <Campo rotulo="Tipo de solicitante">{dadosExternos.tipo_solicitante}</Campo>
+                      {dadosExternos.nome_instituicao && <Campo rotulo="Instituição">{dadosExternos.nome_instituicao}</Campo>}
+                      <Campo rotulo="Data da ocorrência">{formatarDataHora(dadosExternos.data_hora_ocorrencia)}</Campo>
+                      <Campo rotulo="Número">{dadosExternos.sem_numero_imovel ? 'Sem número' : dadosExternos.numero_imovel || 'Não informado'}</Campo>
+                      {dadosExternos.complemento_ocorrencia && <Campo rotulo="Complemento">{dadosExternos.complemento_ocorrencia}</Campo>}
+                      {dadosExternos.ponto_referencia && <Campo rotulo="Referência">{dadosExternos.ponto_referencia}</Campo>}
+                    </dl>
+                    {podeConfirmar && <>
+                      <p className="text-sm">A verificação de autenticidade é uma conferência manual do gestor; não consulta bases externas.</p>
+                      {verificacaoRegistrada ? <p role="status">Conferência manual registrada.</p> : <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => setConfirmacaoExterna('AUTENTICIDADE')}>Registrar conferência manual</Button>}
+                      {!editandoLocal ? <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => { setLocal(detalhe.local_ocorrencia); setCoordenadas(detalhe.local_lat != null && detalhe.local_lng != null ? { latitude: detalhe.local_lat, longitude: detalhe.local_lng } : null); setEditandoLocal(true); }}>Corrigir endereço</Button> : <div className="space-y-3">
+                        <SeletorLocalMapa chaveRegistro={detalhe.id} label="Local da ocorrência" valor={local} coordenadas={coordenadas} onChange={(valor, ponto) => { setLocal(valor); setCoordenadas(ponto); }} onPendenciaChange={setPendenciaMapa} operacao="SVO" maxLength={255} desabilitado={ocupado} obrigatorio />
+                        <p className="text-sm">O endereço pode ser informado sem mapa. A alteração é registrada e as coordenadas são opcionais.</p>
+                        <Button size="sm" disabled={ocupado || pendenciaMapa.processando || pendenciaMapa.coordenadasPendentes} onClick={() => setConfirmacaoExterna('LOCAL')}>Salvar endereço</Button>
+                        <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => setEditandoLocal(false)}>Cancelar edição</Button>
+                      </div>}
+                    </>}
+                  </>
+                )}
+              </section>
+            )}
             {chamadoExterno && detalhe.possivel_duplicidade && (
               <Alert tone="warning" title="Possível duplicidade">Existe uma possível duplicidade. Confira os dados antes de decidir; este aviso não bloqueia a solicitação.</Alert>
             )}
@@ -598,6 +699,15 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         )}
       </Drawer>
 
+      <ConfirmDialog
+        isOpen={confirmacaoExterna !== null}
+        onClose={() => !ocupado && setConfirmacaoExterna(null)}
+        onConfirm={() => executarExterno(confirmacaoExterna === 'LOCAL' ? 'LOCAL' : 'AUTENTICIDADE')}
+        title={confirmacaoExterna === 'LOCAL' ? 'Confirmar correção do endereço?' : 'Registrar conferência manual?'}
+        description={confirmacaoExterna === 'LOCAL' ? 'A localização operacional será atualizada.' : 'Você confirma que realizou a conferência manual dos dados? O registro não representa validação automática.'}
+        confirmLabel="Confirmar"
+        isLoading={enviando}
+      />
       <ConfirmDialog
         isOpen={decisaoCancelamento !== null}
         onClose={() => !ocupado && setDecisaoCancelamento(null)}
