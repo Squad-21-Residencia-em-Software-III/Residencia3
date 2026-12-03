@@ -6,6 +6,20 @@ import { env } from './env';
 // o cookie fica preso ao host que o emitiu (o domínio do frontend, quando atrás do proxy /api).
 export const COOKIE_REFRESH = 'refreshToken';
 export const CAMINHO_COOKIE_REFRESH = '/api/auth';
+export const COOKIE_CSRF = 'csrfToken';
+export const COOKIE_CSRF_HOST = '__Host-csrfToken';
+
+export function nomeCookieCsrf(): string {
+  return env.cookieSecure ? COOKIE_CSRF_HOST : COOKIE_CSRF;
+}
+
+export function opcoesBaseCookieCsrf(): CookieOptions {
+  return { httpOnly: false, secure: env.cookieSecure, sameSite: 'strict', path: '/' };
+}
+
+export function opcoesCookieCsrf(sessaoExp: number): CookieOptions {
+  return { ...opcoesBaseCookieCsrf(), maxAge: Math.max(0, sessaoExp * 1000 - Date.now()) };
+}
 
 export function opcoesBaseCookieRefresh(): CookieOptions {
   return { httpOnly: true, secure: env.cookieSecure, sameSite: 'strict', path: CAMINHO_COOKIE_REFRESH };

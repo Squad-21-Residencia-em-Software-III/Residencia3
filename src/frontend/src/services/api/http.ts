@@ -89,7 +89,7 @@ async function renovarSessao(revisao: number): Promise<boolean> {
   try {
     const resposta = await fetch(new URL(`${BASE_URL}/auth/refresh`, window.location.origin), {
       method: 'POST',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...cabecalhoCsrf() },
       credentials: 'include',
     });
     if (!resposta.ok) return false;
@@ -100,6 +100,15 @@ async function renovarSessao(revisao: number): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function cabecalhoCsrf(): Record<string, string> {
+  if (typeof document === 'undefined') return {};
+  const cookies = document.cookie.split(';').map((cookie) => cookie.trim());
+  const cookieCsrf =
+    cookies.find((cookie) => cookie.startsWith('__Host-csrfToken=')) ??
+    cookies.find((cookie) => cookie.startsWith('csrfToken='));
+  return cookieCsrf ? { 'X-CSRF-Token': cookieCsrf.slice(cookieCsrf.indexOf('=') + 1) } : {};
 }
 
 function renovarUmaVez(revisao: number): Promise<boolean> {
@@ -313,6 +322,9 @@ async function executar<T>(
   const token = opcoes.token ?? tokenStorage.get();
   const enviouBearer = Boolean(token && !opcoes.semAutenticacao && !publico);
   if (enviouBearer) headers.Authorization = `Bearer ${token}`;
+  if (!modoPublico && metodo !== 'GET' && caminho.startsWith('/auth/')) {
+    Object.assign(headers, cabecalhoCsrf());
+  }
   for (const [nome, valor] of Object.entries(opcoes.headers ?? {})) {
     const chaveNormalizada = nome.toLowerCase().trim();
     if (

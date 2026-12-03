@@ -31,6 +31,8 @@ const sessao = () => ({ resposta, refreshToken: REFRESH, sessaoExp: Math.floor(D
 
 const cookieRefresh = (res: request.Response) =>
   ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((c) => c.startsWith('refreshToken='));
+const cookieCsrf = (res: request.Response) =>
+  ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((c) => c.includes('csrfToken='));
 
 const ambiente = env as { cookieSecure: boolean };
 
@@ -104,6 +106,10 @@ describe('POST /api/auth/login', () => {
     expect(maxAge).toBeGreaterThan(3500);
     expect(maxAge).toBeLessThanOrEqual(3600);
     expect(cookie).not.toMatch(/Domain=/i);
+    expect(cookieCsrf(res)).toMatch(/(?:__Host-)?csrfToken=[a-f0-9]{64};/);
+    expect(cookieCsrf(res)).toContain('SameSite=Strict');
+    expect(cookieCsrf(res)).toContain('Path=/');
+    expect(cookieCsrf(res)).not.toContain('HttpOnly');
   });
 
   it('marca o cookie como Secure quando COOKIE_SECURE está ativo (produção)', async () => {
@@ -112,6 +118,8 @@ describe('POST /api/auth/login', () => {
     const res = await request(app).post('/api/auth/login').set('Origin', ORIGEM_FRONT).send({ email: 'g@exemplo.com', senha: 'Senha123' });
 
     expect(cookieRefresh(res)).toContain('Secure');
+    expect(cookieCsrf(res)).toContain('__Host-csrfToken=');
+    expect(cookieCsrf(res)).toContain('Secure');
   });
 
   it('não emite cookie quando as credenciais são recusadas', async () => {
@@ -253,9 +261,22 @@ describe('Proteção contra CSRF nas rotas de sessão', () => {
       .set('X-Forwarded-Proto', 'https')
       .set('Origin', ORIGEM_FRONT)
       .set('Sec-Fetch-Site', 'same-origin')
-      .set('Cookie', `refreshToken=${REFRESH}`);
+      .set('Cookie', `refreshToken=${REFRESH}; csrfToken=csrf-valido`)
+      .set('X-CSRF-Token', 'csrf-valido');
 
     expect(res.status).toBe(200);
+  });
+
+  it('recusa token CSRF divergente mesmo com origem autorizada', async () => {
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', ORIGEM_FRONT)
+      .set('Cookie', `refreshToken=${REFRESH}; csrfToken=csrf-esperado`)
+      .set('X-CSRF-Token', 'csrf-incorreto');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ erro: 'Token CSRF inválido' });
+    expect(authService.renovarSessao).not.toHaveBeenCalled();
   });
 
   it.each(rotas)('%s %s rejeita cabeçalhos ausentes mesmo com cookie', async (metodo, rota) => {
@@ -292,9 +313,11 @@ describe('Proteção contra CSRF nas rotas de sessão', () => {
     env.corsOrigens.push(origemProducao);
     ambiente.cookieSecure = true;
     try {
-      const res = await request(app).post('/api/auth/refresh').set('Host', 'render.internal').set('X-Forwarded-Proto', 'https').set('Origin', origemProducao).set('Sec-Fetch-Site', 'same-origin').set('Cookie', `refreshToken=${REFRESH}`);
+      const res = await request(app).post('/api/auth/refresh').set('Host', 'render.internal').set('X-Forwarded-Proto', 'https').set('Origin', origemProducao).set('Sec-Fetch-Site', 'same-origin').set('Cookie', `refreshToken=${REFRESH}; __Host-csrfToken=csrf-seguro`).set('X-CSRF-Token', 'csrf-seguro');
       expect(res.status).toBe(200);
       expect(cookieRefresh(res)).toContain('Secure');
+      expect(cookieCsrf(res)).toContain('__Host-csrfToken=');
+      expect(cookieCsrf(res)).toContain('Secure');
     } finally {
       env.corsOrigens.pop();
     }

@@ -1,5 +1,15 @@
 import type { Request, Response } from 'express';
-import { COOKIE_REFRESH, opcoesBaseCookieRefresh, opcoesCookieRefresh } from '../config/cookieSessao';
+import { randomBytes } from 'node:crypto';
+import {
+  COOKIE_CSRF,
+  COOKIE_CSRF_HOST,
+  COOKIE_REFRESH,
+  nomeCookieCsrf,
+  opcoesBaseCookieCsrf,
+  opcoesBaseCookieRefresh,
+  opcoesCookieCsrf,
+  opcoesCookieRefresh,
+} from '../config/cookieSessao';
 import { AppError } from '../errors/AppError';
 import { usuarioAutenticado } from '../middlewares/autenticar';
 import { possuiPermissaoInternaSvo } from '../middlewares/verificarAcessoPortalSvo';
@@ -9,6 +19,7 @@ import { alterarSenhaSchema, loginSchema } from '../validators/authSchemas';
 // O access token vai no corpo; o refresh token só no cookie HttpOnly, nunca no JSON
 function responderSessao(res: Response, sessao: SessaoEmitida): void {
   res.cookie(COOKIE_REFRESH, sessao.refreshToken, opcoesCookieRefresh(sessao.sessaoExp));
+  res.cookie(nomeCookieCsrf(), randomBytes(32).toString('hex'), opcoesCookieCsrf(sessao.sessaoExp));
   res.json(sessao.resposta);
 }
 
@@ -30,6 +41,8 @@ export const authController = {
   // Remove o cookie deste navegador. Não revoga cópias do token, que valem até expirar
   logout(_req: Request, res: Response): void {
     res.clearCookie(COOKIE_REFRESH, opcoesBaseCookieRefresh());
+    res.clearCookie(COOKIE_CSRF, opcoesBaseCookieCsrf());
+    res.clearCookie(COOKIE_CSRF_HOST, opcoesBaseCookieCsrf());
     res.status(204).end();
   },
 
