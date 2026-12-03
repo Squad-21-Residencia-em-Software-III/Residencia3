@@ -108,7 +108,15 @@ function cabecalhoCsrf(): Record<string, string> {
   const cookieCsrf =
     cookies.find((cookie) => cookie.startsWith('__Host-csrfToken=')) ??
     cookies.find((cookie) => cookie.startsWith('csrfToken='));
-  return cookieCsrf ? { 'X-CSRF-Token': cookieCsrf.slice(cookieCsrf.indexOf('=') + 1) } : {};
+  if (!cookieCsrf) return {};
+  const bruto = cookieCsrf.slice(cookieCsrf.indexOf('=') + 1);
+  let valor = bruto;
+  try {
+    valor = decodeURIComponent(bruto);
+  } catch {
+    valor = bruto;
+  }
+  return valor ? { 'X-CSRF-Token': valor } : {};
 }
 
 function renovarUmaVez(revisao: number): Promise<boolean> {

@@ -39,7 +39,10 @@ afterEach(() => {
 });
 
 it('mantém o mapa público desligado e as rotas internas autenticadas', async () => {
-  env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'true' });
+  env.recursosOperacionais = carregarRecursosOperacionais({
+    PORTAL_SVO_ATIVO: 'true',
+    MAPAS_SVO_ATIVOS: 'false',
+  });
   await request(app).get(PUBLICO + '/buscar?cep=49000-000').expect(404).expect('Cache-Control', 'private, no-store');
   await request(app).get('/api/mapas/buscar?cep=49000-000').expect(401);
   env.recursosOperacionais = carregarRecursosOperacionais({});

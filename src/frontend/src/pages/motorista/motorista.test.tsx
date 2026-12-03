@@ -30,6 +30,14 @@ vi.mock('../../services/api/dashboardApi', () => ({
 vi.mock('../../services/api/solicitacoesApi', () => ({
   solicitacoesApi: { listar: vi.fn().mockResolvedValue([]) },
 }));
+vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
+  ...(await original<typeof import('../../services/api/roteiroAdministrativoApi')>()),
+  roteiroAdministrativoApi: {
+    consultar: vi.fn(() => Promise.reject(new ApiError('Indisponível', 404, [], 'RECURSO_DESATIVADO'))),
+    versoes: vi.fn(() => Promise.resolve([])),
+    revisar: vi.fn(),
+  },
+}));
 
 const sessao = vi.hoisted(() => ({ perfil: 'MOTORISTA_FROTA', logout: vi.fn() }));
 vi.mock('../../contexts/AuthContext', () => ({

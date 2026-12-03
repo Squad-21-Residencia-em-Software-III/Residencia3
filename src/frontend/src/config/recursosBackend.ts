@@ -1,15 +1,25 @@
 const env = import.meta.env;
 
 // Compatibilidade temporária com os nomes documentados em docs/configuracao-recursos-operacionais.md.
-function flagAtiva(atual: string | undefined, legado: string | undefined): boolean {
+function flagAtiva(
+  atual: string | undefined,
+  legado: string | undefined,
+  padrao = false,
+): boolean {
   if (atual !== undefined && legado !== undefined && atual !== legado) return false;
-  return (atual ?? legado) === 'true';
+  const efetivo = atual ?? legado;
+  if (efetivo === undefined || efetivo === '') return padrao;
+  return efetivo === 'true';
 }
 
 const recursosOperacionais = {
-  mapasInternos: flagAtiva(env.VITE_MAPAS_INTERNOS_ATIVOS, env.VITE_FASE3_MAPAS_INTERNOS),
-  multiplasParadas: flagAtiva(env.VITE_MULTIPLAS_PARADAS_ATIVAS, env.VITE_FASE3_MULTIPLAS_PARADAS),
-  mapasSvo: flagAtiva(env.VITE_MAPAS_SVO_ATIVOS, env.VITE_FASE3_MAPAS_SVO),
+  mapasInternos: flagAtiva(env.VITE_MAPAS_INTERNOS_ATIVOS, env.VITE_FASE3_MAPAS_INTERNOS, true),
+  multiplasParadas: flagAtiva(
+    env.VITE_MULTIPLAS_PARADAS_ATIVAS,
+    env.VITE_FASE3_MULTIPLAS_PARADAS,
+    true,
+  ),
+  mapasSvo: flagAtiva(env.VITE_MAPAS_SVO_ATIVOS, env.VITE_FASE3_MAPAS_SVO, true),
   portalSvo: flagAtiva(env.VITE_PORTAL_SVO_ATIVO, env.VITE_FASE3_PORTAL_SVO),
   acompanhamentoExterno: flagAtiva(
     env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO,

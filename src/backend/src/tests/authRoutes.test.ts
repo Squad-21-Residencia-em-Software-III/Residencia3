@@ -279,6 +279,24 @@ describe('Proteção contra CSRF nas rotas de sessão', () => {
     expect(authService.renovarSessao).not.toHaveBeenCalled();
   });
 
+  it('permite login e logout mesmo quando há cookie CSRF residual sem cabeçalho correspondente', async () => {
+    const login = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', ORIGEM_FRONT)
+      .set('Cookie', `refreshToken=${REFRESH}; __Host-csrfToken=csrf-antigo; csrfToken=csrf-antigo`)
+      .send({ email: 'g@exemplo.com', senha: 'Senha123' });
+
+    expect(login.status).toBe(200);
+    expect(cookieCsrf(login)).toMatch(/(?:__Host-)?csrfToken=[a-f0-9]{64};/);
+
+    const logout = await request(app)
+      .post('/api/auth/logout')
+      .set('Origin', ORIGEM_FRONT)
+      .set('Cookie', `refreshToken=${REFRESH}; __Host-csrfToken=csrf-antigo`);
+
+    expect(logout.status).toBe(204);
+  });
+
   it.each(rotas)('%s %s rejeita cabeçalhos ausentes mesmo com cookie', async (metodo, rota) => {
     const res = await request(app)[metodo](rota).set('Cookie', `refreshToken=${REFRESH}`).set('Authorization', 'Bearer token').send({});
     expect(res.status).toBe(403);

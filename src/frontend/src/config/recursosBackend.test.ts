@@ -6,6 +6,25 @@ afterEach(() => {
 });
 
 describe('Visibilidade dos recursos operacionais', () => {
+  it('ativa mapas internos, mapas SVO e múltiplas paradas por padrão e respeita kill switch false', async () => {
+    const { recursoAtivo } = await import('./recursosBackend');
+    expect(recursoAtivo('mapasInternos')).toBe(true);
+    expect(recursoAtivo('multiplasParadas')).toBe(true);
+    expect(recursoAtivo('mapasSvo')).toBe(true);
+    expect(recursoAtivo('portalSvo')).toBe(false);
+    expect(recursoAtivo('acompanhamentoExterno')).toBe(false);
+    expect(recursoAtivo('gpsObrigatorio')).toBe(false);
+
+    vi.resetModules();
+    vi.stubEnv('VITE_MAPAS_INTERNOS_ATIVOS', 'false');
+    vi.stubEnv('VITE_MULTIPLAS_PARADAS_ATIVAS', 'false');
+    vi.stubEnv('VITE_MAPAS_SVO_ATIVOS', 'false');
+    const { recursoAtivo: recursoDesligado } = await import('./recursosBackend');
+    expect(recursoDesligado('mapasInternos')).toBe(false);
+    expect(recursoDesligado('multiplasParadas')).toBe(false);
+    expect(recursoDesligado('mapasSvo')).toBe(false);
+  });
+
   it('mantém o portal manual e acompanhamento independentes das flags de mapas', async () => {
     vi.stubEnv('VITE_PORTAL_SVO_ATIVO', 'true');
     vi.stubEnv('VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO', 'true');
