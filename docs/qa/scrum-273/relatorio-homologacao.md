@@ -21,7 +21,7 @@
 
 ## Matriz, dependências e limitações
 
-A [matriz](matriz-cenarios.md) contém agora 19 cenários agregados: 10 Passou, 1 Falhou, 8 Não executado e 0 Fora de escopo. Não são os 1022 testes individuais. Na continuação foi identificada falha de integração na recusa externa; nenhuma correção de produto foi efetuada. Ausência de falha encontrada não prova ausência de defeitos.
+A [matriz](matriz-cenarios.md) contém agora 20 cenários agregados: 11 Passou, 1 Falhou, 8 Não executado e 0 Fora de escopo. Não são os 1022 testes individuais. Na continuação foi identificada falha de integração na recusa externa; nenhuma correção de produto foi efetuada. Ausência de falha encontrada não prova ausência de defeitos.
 
 No Jira, SCRUM-263–268, 272, 277, 295, 296, 306 e 307 constavam Feito; SCRUM-269 em revisão (Vinicius Loboock); SCRUM-270 em andamento (Kaylan); SCRUM-271 em andamento (Gabriel de Arruda Cordeiro); SCRUM-304 em andamento (Yarllei Alves Lima). Status não comprova entrega integrada.
 
@@ -43,4 +43,6 @@ O roteiro existente `src/frontend/scripts/homologar-acompanhamento-svo.mjs` perc
 
 **Defeito de integração — QA3-06:** `DrawerTriagemSvo.tsx` chama `solicitacoesSvoApi.recusar` com um único motivo; a API frontend envia somente `motivo_recusa`. Para solicitação externa o backend exige `motivo_recusa_publico` distinto: a chamada equivalente retornou 400 no roteiro, impedindo recusa externa por essa interface. Responsável pela integração: SCRUM-270, Kaylan. A correção depende de complementar o fluxo visual de decisão e não foi assumida nesta homologação.
 
-Na inspeção local, `PublicLayout.tsx` e `SecaoAcessibilidade.tsx` não oferecem seleção de tema claro/escuro/automático; SCRUM-304 segue sob Yarllei Alves Lima. Persistência de tema e rascunho, telas sob os três temas, triagem e agendamento completos, retenção com fixtures controladas, análise integral de PWA/logs/auditoria e testes de tecnologia assistiva seguem pendentes. Buscas no repositório, diretórios locais do projeto e anexos não localizaram o DVP ou o documento das 88 decisões. Não se presume conteúdo ou aprovação institucional.
+Na inspeção local, `PublicLayout.tsx` e `SecaoAcessibilidade.tsx` não oferecem seleção de tema claro/escuro/automático; SCRUM-304 segue sob Yarllei Alves Lima. Persistência de tema e rascunho, telas sob os três temas, triagem e agendamento completos, análise integral de PWA/logs/auditoria e testes de tecnologia assistiva seguem pendentes. Buscas no repositório, diretórios locais do projeto e anexos não localizaram o DVP ou o documento das 88 decisões. Não se presume conteúdo ou aprovação institucional.
+
+A suíte `RETENCAO_FASE3_POSTGRES_TESTS=1 npx vitest run src/tests/retencaoDadosFase3Postgres.test.ts --no-file-parallelism --silent` executou **6 testes aprovados** em PostgreSQL 18, banco descartável `fsph_pr260` com 60 migrations e roles distintas para aplicação e rotina. Os casos incluem expiração relativa, preservação sob hold, descarte de cópias e credenciais elegíveis e restrições de acesso. Não há comprovação de aprovação institucional dos prazos.
