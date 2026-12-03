@@ -554,8 +554,15 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
     expect(screen.queryByText(/Erro tardio da sessão anterior/i)).not.toBeInTheDocument();
   });
 
-  it('recupera 409 GPS_MARCO_CONFLITO reconciliando política canônica, preserva retry em 503/GPS_REENVIO_CONFLITO e bloqueia em 401/403', async () => {
+  it('recupera conflito de versão, bloqueia GPS_REENVIO_CONFLITO e mantém bloqueio em resultado indeterminado', async () => {
     simularUsuario(motoristaFrota, 1);
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+      versao: 2,
+      gpsObrigatorio: true,
+      deslocamentoId: null,
+      saidaFisicaRegistrada: false,
+      ordemReferenciaFinal: null,
+    });
     vi.mocked(marcoGpsApi.consultarPolitica)
       .mockResolvedValueOnce({
         versao: 1,
@@ -582,8 +589,7 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
     const onSalvar = vi
       .fn()
       .mockRejectedValueOnce(new ApiError('Versão incompatível', 409, [], 'GPS_MARCO_CONFLITO'))
-      .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'))
-      .mockRejectedValueOnce(new ApiError('Sessão expirada', 401));
+      .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'));
 
     render(<ModalIniciarViagem viagem={viagemAdm} onClose={vi.fn()} onSalvar={onSalvar} />);
     await screen.findByText(/Localização GPS capturada/i);
@@ -605,14 +611,152 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
     expect(onSalvar.mock.calls[1]?.[2]?.versao).toBe(2);
     expect(chaveVersao2).not.toBe(chaveVersao1);
 
-    // 409 GPS_REENVIO_CONFLITO NÃO regenera chave (mantém a mesma chave da tentativa anterior)
+    // Um conflito de chave não permite o retry repetitivo.
     fireEvent.click(screen.getByRole('button', { name: /Tentar novamente/i }));
-    await waitFor(() => expect(onSalvar).toHaveBeenCalledTimes(3));
-    expect(onSalvar.mock.calls[2]?.[2]?.chave).toBe(chaveVersao2);
+    expect(onSalvar).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText(/A chave de reenvio não pode mais ser usada/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar estado da operação/i }));
+    expect(await screen.findByText(/tentativa está bloqueada/i)).toBeInTheDocument();
+    expect(onSalvar).toHaveBeenCalledTimes(2);
+  });
 
-    // 401 invalida acesso, limpa estado protegido e desabilita confirmação
+  it('401 invalida acesso, limpa estado protegido e bloqueia nova confirmação', async () => {
+    simularUsuario(motoristaFrota, 1);
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+      versao: 1,
+      gpsObrigatorio: true,
+      deslocamentoId: null,
+      saidaFisicaRegistrada: false,
+      ordemReferenciaFinal: null,
+    });
+    vi.mocked(marcoGpsApi.consultarDispensas).mockResolvedValue([]);
+    vi.mocked(capturarPosicaoOperacional).mockResolvedValue({
+      latitude: -10.9111,
+      longitude: -37.0717,
+      precisaoMetros: 20,
+      capturadoEm: '2026-12-03T10:00:00.000Z',
+    });
+    const onSalvar = vi.fn().mockRejectedValue(new ApiError('Sessão expirada', 401));
+    render(<ModalIniciarViagem viagem={viagemAdm} onClose={vi.fn()} onSalvar={onSalvar} />);
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.change(screen.getByLabelText(/Odômetro de Saída/i), { target: { value: '48215' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
     expect(await screen.findByText(/Acesso ou sessão encerrada/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Tentar novamente/i })).toBeDisabled();
+  });
+
+  it('invalida modal de encerramento quando o deslocamento SVO muda durante a ação', async () => {
+    simularUsuario(motoristaSvo);
+    vi.mocked(marcoGpsApi.consultarPolitica)
+      .mockResolvedValueOnce({
+        versao: 2,
+        gpsObrigatorio: true,
+        deslocamentoId: 80,
+        saidaFisicaRegistrada: true,
+        ordemReferenciaFinal: 312,
+      })
+      .mockResolvedValueOnce({
+        versao: 3,
+        gpsObrigatorio: true,
+        deslocamentoId: 81,
+        saidaFisicaRegistrada: true,
+        ordemReferenciaFinal: 312,
+      });
+    const onSalvar = vi.fn().mockRejectedValue(
+      new ApiError('Versão ou deslocamento incompatível', 409, [], 'GPS_MARCO_CONFLITO'),
+    );
+    const onReconciliarOperacao = vi.fn().mockResolvedValue({
+      status: 'INDETERMINADO',
+      deslocamentoId: 81,
+    });
+    render(
+      <ModalFinalizarViagem
+        viagem={coletaSvo}
+        encerramento={{ deslocamentoId: 80, ordemReferenciaId: 312, kmInicial: 12000, kmMinimo: 12000 }}
+        onClose={vi.fn()}
+        onSalvar={onSalvar}
+        onReconciliarOperacao={onReconciliarOperacao}
+      />,
+    );
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.change(screen.getByLabelText(/Odômetro Final/i), { target: { value: '12010' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar encerramento físico/i }));
+
+    expect(await screen.findByText(/agora #81/i)).toBeInTheDocument();
+    expect(onSalvar).toHaveBeenCalledOnce();
+    expect(onSalvar.mock.calls[0]![2]).toMatchObject({ deslocamentoId: 80 });
+    expect(onReconciliarOperacao).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: /Tentar novamente/i })).toBeDisabled();
+  });
+
+  it('não repete GPS_REENVIO_CONFLITO quando a operação já foi concluída', async () => {
+    simularUsuario(motoristaSvo);
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+      versao: 2,
+      gpsObrigatorio: true,
+      deslocamentoId: 80,
+      saidaFisicaRegistrada: true,
+      ordemReferenciaFinal: 312,
+    });
+    const onSalvar = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'));
+    const onReconciliarOperacao = vi.fn().mockResolvedValue({ status: 'CONCLUIDO', deslocamentoId: 80 });
+    render(
+      <ModalFinalizarViagem
+        viagem={coletaSvo}
+        encerramento={{ deslocamentoId: 80, ordemReferenciaId: 312, kmInicial: 12000, kmMinimo: 12000 }}
+        onClose={vi.fn()}
+        onSalvar={onSalvar}
+        onReconciliarOperacao={onReconciliarOperacao}
+      />,
+    );
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.change(screen.getByLabelText(/Odômetro Final/i), { target: { value: '12010' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar encerramento físico/i }));
+    await screen.findByText(/A chave de reenvio não pode mais ser usada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar estado da operação/i }));
+
+    expect(await screen.findByText(/operação já foi concluída/i)).toBeInTheDocument();
+    expect(onSalvar).toHaveBeenCalledOnce();
+    expect(onReconciliarOperacao).toHaveBeenCalledOnce();
+  });
+
+  it('permite nova chave somente após confirmar que o deslocamento segue pendente', async () => {
+    simularUsuario(motoristaSvo);
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+      versao: 2,
+      gpsObrigatorio: true,
+      deslocamentoId: 80,
+      saidaFisicaRegistrada: true,
+      ordemReferenciaFinal: 312,
+    });
+    const onSalvar = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'))
+      .mockResolvedValueOnce(undefined);
+    const onReconciliarOperacao = vi.fn().mockResolvedValue({ status: 'PENDENTE', deslocamentoId: 80 });
+    render(
+      <ModalFinalizarViagem
+        viagem={coletaSvo}
+        encerramento={{ deslocamentoId: 80, ordemReferenciaId: 312, kmInicial: 12000, kmMinimo: 12000 }}
+        onClose={vi.fn()}
+        onSalvar={onSalvar}
+        onReconciliarOperacao={onReconciliarOperacao}
+      />,
+    );
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.change(screen.getByLabelText(/Odômetro Final/i), { target: { value: '12010' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar encerramento físico/i }));
+    await screen.findByText(/A chave de reenvio não pode mais ser usada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar estado da operação/i }));
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Tentar novamente/i }));
+
+    await waitFor(() => expect(onSalvar).toHaveBeenCalledTimes(2));
+    expect(onSalvar.mock.calls[0]![2]).toMatchObject({ deslocamentoId: 80 });
+    expect(onSalvar.mock.calls[1]![2]).toMatchObject({ deslocamentoId: 80 });
+    expect(onSalvar.mock.calls[1]![2]?.chave).not.toBe(onSalvar.mock.calls[0]![2]?.chave);
   });
 
   it('SecaoDispensasGpsGestor exibe, aprova e revalida dispensas de PARADA administrativa ao revisar roteiro', async () => {

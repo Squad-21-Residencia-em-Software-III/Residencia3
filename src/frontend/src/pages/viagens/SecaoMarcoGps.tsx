@@ -71,6 +71,19 @@ export function SecaoMarcoGps({
     return (
       <Alert tone="danger" className="mb-4" title="Ação não permitida no estado atual">
         <p>{gps.conflitoMarco.mensagem}</p>
+        {gps.conflitoMarco.reenvioIndeterminado && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="mt-2"
+            disabled={disabled}
+            onClick={() => void gps.reconciliarReenvio()}
+          >
+            <RefreshCw size={14} aria-hidden="true" />
+            Atualizar estado da operação
+          </Button>
+        )}
       </Alert>
     );
   }

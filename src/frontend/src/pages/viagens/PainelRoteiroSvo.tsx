@@ -249,6 +249,25 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
               encerramento={{ ...encerramento, deslocamentoId: dados.deslocamentoId }}
               compacto={!gestor}
               onClose={() => setEncerrando(false)}
+              onReconciliarOperacao={async () => {
+                const atual = await roteiroSvoApi.porOrdem(ordem.id);
+                consulta.recarregar();
+                if (!atual) return { status: 'INDETERMINADO' };
+                if (atual.deslocamentoId !== dados.deslocamentoId) {
+                  setEncerrando(false);
+                  return { status: 'INDETERMINADO', deslocamentoId: atual.deslocamentoId };
+                }
+                if (atual.status === 'CONCLUIDO') setEncerrando(false);
+                return {
+                  status:
+                    atual.status === 'CONCLUIDO'
+                      ? 'CONCLUIDO'
+                      : atual.status === 'EM_CURSO'
+                        ? 'PENDENTE'
+                        : 'INDETERMINADO',
+                  deslocamentoId: atual.deslocamentoId,
+                };
+              }}
               onSalvar={async (km, evidenciaId, marcoGps) => {
                 if (marcoGps) {
                   await viagensApi.finalizarDeslocamentoSvo(

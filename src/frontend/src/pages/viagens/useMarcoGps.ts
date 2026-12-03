@@ -23,6 +23,11 @@ import {
 
 export type EtapaOperacionalModal = 'SAIDA' | 'CHEGADA' | 'ENTREGA' | 'FINAL';
 
+export type EstadoReconciliacaoOperacao = {
+  status: 'CONCLUIDO' | 'PENDENTE' | 'INDETERMINADO';
+  deslocamentoId?: number | null;
+};
+
 export interface OpcoesUseMarcoGps {
   viagem: Pick<Viagem, 'id' | 'tipo_operacao'>;
   etapa: EtapaOperacionalModal;
@@ -30,14 +35,15 @@ export interface OpcoesUseMarcoGps {
   habilitado?: boolean;
   /** Quando há pedido de dispensa de foto no mesmo marco (SAIDA ou FINAL), vincula o pedido combinado. */
   excecaoFotoId?: number;
-  /** Callback opcional acionado após reconciliar um conflito de versão/deslocamento com o servidor. */
-  onReconciliarOperacao?: () => void;
+  /** Consulta o estado operacional canônico quando o resultado do envio é incerto. */
+  onReconciliarOperacao?: () => EstadoReconciliacaoOperacao | Promise<EstadoReconciliacaoOperacao>;
 }
 
 export interface EstadoConflitoMarco {
   reconciliando: boolean;
   encerrado: boolean;
   mensagem: string;
+  reenvioIndeterminado?: boolean;
 }
 
 const MAX_TIMEOUT_MS = 2_147_483_000;
@@ -488,12 +494,32 @@ export function useMarcoGps({
         setErroPolitica(null);
         setInstanteRelogio(Date.now());
 
+        if (
+          tipoOperacao === 'SVO' &&
+          deslocamentoId !== undefined &&
+          resultado.deslocamentoId !== deslocamentoId
+        ) {
+          tentativaCongeladaRef.current = null;
+          setPosicao(null);
+          setFalhaGps(null);
+          setDispensas([]);
+          setRevalidacaoDispensaPendente(false);
+          setConflitoMarco({
+            reconciliando: false,
+            encerrado: true,
+            mensagem: `O deslocamento desta ação mudou no servidor (agora #${resultado.deslocamentoId ?? 'indisponível'}). Feche este modal e abra uma nova ação para o deslocamento atual.`,
+          });
+          void Promise.resolve(onReconciliarRef.current?.()).catch(() => undefined);
+          return;
+        }
+
         if (reconciliandoConflito) {
           // Só descarta a intenção incompatível após reconciliar a política canônica do servidor.
           tentativaCongeladaRef.current = null;
+          setPosicao(null);
           setDispensas([]);
           setRevalidacaoDispensaPendente(false);
-          onReconciliarRef.current?.();
+          void Promise.resolve(onReconciliarRef.current?.()).catch(() => undefined);
 
           const acaoEncerrada =
             tipoOperacao === 'SVO' &&
@@ -542,7 +568,7 @@ export function useMarcoGps({
               deslocamentoId,
             );
             if (alvoResolvido) void consultarDispensas(alvoResolvido);
-            if (!posicao) void capturarLocalizacao();
+            void capturarLocalizacao();
           }
           return;
         }
@@ -584,7 +610,7 @@ export function useMarcoGps({
               encerrado: true,
               mensagem: mensagemDeErro(erro),
             });
-            onReconciliarRef.current?.();
+            void Promise.resolve(onReconciliarRef.current?.()).catch(() => undefined);
             return;
           }
           setConflitoMarco({
@@ -764,6 +790,13 @@ export function useMarcoGps({
     if (conflitoMarco?.encerrado) {
       return conflitoMarco.mensagem;
     }
+    if (
+      tipoOperacao === 'SVO' &&
+      deslocamentoId !== undefined &&
+      politica?.deslocamentoId !== deslocamentoId
+    ) {
+      return 'O deslocamento mudou. Feche este modal e abra uma nova ação para o deslocamento atual.';
+    }
     if (consultandoPolitica) return 'Aguarde a verificação dos requisitos de localização.';
     if (erroPolitica) {
       return 'Não foi possível verificar os requisitos de GPS. Atualize antes de confirmar.';
@@ -816,7 +849,10 @@ export function useMarcoGps({
     motivoAdministrativo,
     motivoEmergencia,
     permitePedidoSemAutorizacao,
+    deslocamentoId,
+    politica,
     posicao,
+    tipoOperacao,
   ]);
 
   /**
@@ -899,8 +935,90 @@ export function useMarcoGps({
    * - 409 GPS_CAPTURA_REUTILIZADA: libera chave e exige nova captura de GPS.
    * - 422 GPS_DISPENSA_INVALIDA: invalida dispensa local, libera chave e reconsulta dispensas.
    * - 400/422 definitivos: libera chave (e limpa GPS ou reconsulta política conforme o código).
-   * - Rede/5xx/429/outros 409 (ex.: GPS_REENVIO_CONFLITO): preserva `tentativaCongeladaRef` para retry idempotente.
+   * - Rede/5xx/429: preserva `tentativaCongeladaRef` para retry idempotente.
+   * - GPS_REENVIO_CONFLITO: bloqueia o retry até reconciliar o estado canônico.
    */
+  const reconciliarReenvio = useCallback(async () => {
+    const ctx = contextoRef.current;
+    const gen = geracaoRef.current;
+    setConflitoMarco({
+      reconciliando: true,
+      encerrado: true,
+      reenvioIndeterminado: true,
+      mensagem: 'Verificando o estado atual da operação no servidor…',
+    });
+
+    try {
+      const reconciliar = onReconciliarRef.current;
+      const resultado = reconciliar ? await reconciliar() : undefined;
+      if (ctx !== contextoRef.current || gen !== geracaoRef.current) return;
+
+      if (resultado?.status === 'CONCLUIDO') {
+        tentativaCongeladaRef.current = null;
+        setPosicao(null);
+        setDispensas([]);
+        setConflitoMarco({
+          reconciliando: false,
+          encerrado: true,
+          mensagem: 'A operação já foi concluída no servidor. O estado da tela foi atualizado; não reenvie esta ação.',
+        });
+        return;
+      }
+
+      if (
+        resultado?.status === 'PENDENTE' &&
+        (deslocamentoId === undefined || resultado.deslocamentoId === deslocamentoId)
+      ) {
+        tentativaCongeladaRef.current = null;
+        setPosicao(null);
+        setFalhaGps(null);
+        setDispensas([]);
+        setRevalidacaoDispensaPendente(false);
+        setConflitoMarco(null);
+        void consultarPolitica();
+        return;
+      }
+
+      if (!reconciliar) {
+        const ctrl = new AbortController();
+        politicaCtrlRef.current?.abort();
+        politicaCtrlRef.current = ctrl;
+        const opId = ++operacaoPoliticaIdRef.current;
+        const politicaAtual = await marcoGpsApi.consultarPolitica(tipoOperacao, viagemId, ctrl.signal);
+        if (
+          ctrl.signal.aborted ||
+          ctx !== contextoRef.current ||
+          gen !== geracaoRef.current ||
+          opId !== operacaoPoliticaIdRef.current
+        ) return;
+        setPolitica(politicaAtual);
+      }
+
+      setConflitoMarco({
+        reconciliando: false,
+        encerrado: true,
+        reenvioIndeterminado: true,
+        mensagem:
+          resultado?.status === 'PENDENTE' ||
+          (resultado?.deslocamentoId !== undefined && resultado.deslocamentoId !== deslocamentoId)
+            ? 'O deslocamento atual mudou. Feche este modal e abra uma nova ação para o deslocamento correto.'
+            : 'Não foi possível confirmar o resultado da operação. A tentativa está bloqueada; atualize o estado antes de qualquer novo envio.',
+      });
+    } catch (erro) {
+      if (ctx !== contextoRef.current || gen !== geracaoRef.current) return;
+      if (ehErroAutorizacao(erro)) {
+        perderAutorizacao(erro);
+        return;
+      }
+      setConflitoMarco({
+        reconciliando: false,
+        encerrado: true,
+        reenvioIndeterminado: true,
+        mensagem: `${mensagemDeErro(erro)} A tentativa está bloqueada; atualize o estado antes de qualquer novo envio.`,
+      });
+    }
+  }, [deslocamentoId, consultarPolitica, perderAutorizacao, tipoOperacao, viagemId]);
+
   const tratarErroTransicao = useCallback(
     (erro: unknown) => {
       if (!(erro instanceof ApiError)) return;
@@ -918,6 +1036,16 @@ export function useMarcoGps({
             'A versão ou o deslocamento deste registro foi alterado no servidor. Atualizando o contexto oficial…',
         });
         void consultarPolitica({ reconciliandoConflito: true });
+        return;
+      }
+
+      if (erro.status === 409 && erro.codigo === 'GPS_REENVIO_CONFLITO') {
+        setConflitoMarco({
+          reconciliando: false,
+          encerrado: true,
+          reenvioIndeterminado: true,
+          mensagem: 'A chave de reenvio não pode mais ser usada. Verifique o estado da operação antes de tentar novamente.',
+        });
         return;
       }
 
@@ -1005,6 +1133,7 @@ export function useMarcoGps({
     validarProntoParaEnvio,
     obterMarcoParaEnvio,
     tratarErroTransicao,
+    reconciliarReenvio,
     prontoParaConfirmar,
   };
 }

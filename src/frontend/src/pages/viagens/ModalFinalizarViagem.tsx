@@ -11,7 +11,7 @@ import { ERRO_LIMITE_ODOMETRO, KM_ODOMETRO_MAXIMO } from './limiteOdometro';
 import { SecaoMarcoGps } from './SecaoMarcoGps';
 import { SituacaoFotoOdometro } from './SituacaoFotoOdometro';
 import { mensagemFalhaTransicao, useFotoOdometro } from './useFotoOdometro';
-import { useMarcoGps } from './useMarcoGps';
+import { useMarcoGps, type EstadoReconciliacaoOperacao } from './useMarcoGps';
 
 interface ModalFinalizarViagemProps {
   viagem: Viagem;
@@ -20,6 +20,7 @@ interface ModalFinalizarViagemProps {
   onSalvar: (kmFinal: number, evidenciaId?: string, marcoGps?: EntradaMarcoGps) => Promise<void>;
   /** Motorista no celular: folha inferior, dados essenciais e botões maiores. */
   compacto?: boolean;
+  onReconciliarOperacao?: () => EstadoReconciliacaoOperacao | Promise<EstadoReconciliacaoOperacao>;
   encerramento?: {
     deslocamentoId: number;
     ordemReferenciaId: number;
@@ -61,6 +62,7 @@ function FormularioFinalizarViagem({
   somenteOrdem,
   encerramento,
   onEntregue,
+  onReconciliarOperacao,
 }: ModalFinalizarViagemProps & { somenteOrdem: boolean }) {
   const deslocamentoId = encerramento?.deslocamentoId;
   const kmInicial = encerramento?.kmInicial ?? viagem.km_inicial ?? 0;
@@ -83,6 +85,7 @@ function FormularioFinalizarViagem({
     etapa: etapaGps,
     deslocamentoId,
     excecaoFotoId: !somenteOrdem ? foto.pedido?.id : undefined,
+    onReconciliarOperacao,
   });
 
   const kmFinalNum = Number(kmFinal);
