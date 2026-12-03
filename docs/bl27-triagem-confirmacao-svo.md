@@ -122,4 +122,11 @@ O detalhe de triagem também apresenta o indicador de possível duplicidade como
 
 A triagem consulta sob demanda `GET /solicitacoes-svo/:id/detalhes-externos` com projeção mínima e sem cache; documentos, dados médicos, credenciais e contatos não integram essa resposta. A conferência manual é registrada pelo gestor em `POST /:id/verificacao-autenticidade`, com auditoria, sem consulta automática a bases externas. A correção de endereço usa `PATCH /:id/local-triagem`, com versão, bloqueio transacional e auditoria. O endereço operacional em `solicitacoes_svo.local_ocorrencia` continua canônico; coordenadas opcionais são gravadas conjuntamente ou invalidadas.
 
-Os novos endpoints seguem a autorização e associação SVO das rotas existentes. A prova HTTP em PostgreSQL 18 descartável com role restrita cobre negação por perfil, dados minimizados, auditoria e duas correções concorrentes. Ainda são necessárias evidências integradas no navegador e revisão independente; não se trata de homologação institucional.
+Os novos endpoints seguem a autorização e associação SVO das rotas existentes. A prova HTTP em PostgreSQL 18 descartável com role restrita cobre negação por perfil, dados minimizados, auditoria e duas correções concorrentes. A revisão independente continua necessária; não se trata de homologação institucional.
+
+
+### Evidência integrada da triagem externa
+
+No SHA de aplicação `4e7d5281f2dc05b9fe5aa011dba6bb842393555b`, Chromium headless 158 e PostgreSQL 18 descartável com role restrita, o roteiro `src/frontend/scripts/validar-triagem-svo-browser.mjs` criou solicitações sintéticas pelo portal, corrigiu endereço sem mapa, recusou uma solicitação com duas justificativas e confirmou que somente a justificativa pública aparece no acompanhamento. Também pediu cancelamento pelo portal, verificou que não há cancelamento automático, aceitou o pedido pela triagem e conferiu o acompanhamento. Uma confirmação pela interface concorrente com outro gestor retornou a mesma ordem e uma única linha persistida. O portal inicial em 320×800 não apresentou transbordamento horizontal; isso não equivale a auditoria completa de acessibilidade. Detalhes sanitizados: `docs/qa/scrum-270/triagem-svo-sintetica.json`.
+
+Ainda são necessárias revisão independente, revalidação da SCRUM-273 e comprovação de tecnologia assistiva e aparelhos físicos quando exigidos.
