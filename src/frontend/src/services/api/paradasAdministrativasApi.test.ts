@@ -24,6 +24,7 @@ describe('paradasAdministrativasApi (contrato da SCRUM-285)', () => {
     vi.stubGlobal('fetch', fetchMock);
     expect(await paradasAdministrativasApi.consultarProximidade(40, 32, 3)).toEqual({ proximidade: true, apresentado: false, vigente: true });
     await paradasAdministrativasApi.solicitarConfirmacao(40, 32, 3);
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body)).toEqual({ versaoRoteiro: 3 });
     expect(await paradasAdministrativasApi.avaliarPermanencia(40, 32)).toEqual({ confirmada: true });
     await expect(paradasAdministrativasApi.avaliarPermanencia(40, 32)).rejects.toThrow('Resposta inesperada');
     expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toEqual({});

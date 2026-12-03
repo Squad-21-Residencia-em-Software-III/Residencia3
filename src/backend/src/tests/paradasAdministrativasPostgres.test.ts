@@ -253,8 +253,10 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
   // A apresentação precisa de ponto válido; a fixture é removida antes dos cenários temporais seguintes.
   async function solicitarComAproximacao(viagemId: number, paradaId: number, motorista: { id: number; token: string }, latitude: number, longitude: number) {
     const { loteId } = await inserirAmostrasContinuas(viagemId, motorista.id, latitude, longitude, [0]);
+    const { versao_roteiro } = await db('solicitacoes_viagem as s').join('viagens_frota as v', 'v.solicitacao_id', 's.id')
+      .where('v.id', viagemId).first('s.versao_roteiro');
     const resposta = await request(app).post(`/api/viagens/administrativas/${viagemId}/paradas/${paradaId}/solicitar-confirmacao`)
-      .set('Authorization', motorista.token).send({}).expect(201);
+      .set('Authorization', motorista.token).send({ versaoRoteiro: versao_roteiro }).expect(201);
     await owner('pontos_percurso_gps').where({ lote_id: loteId }).del();
     await owner('lotes_percurso_gps').where({ id: loteId }).del();
     return resposta;
@@ -374,11 +376,11 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     const { motoristaUser, outroMotorista, viagem, p1, p2 } = await criarViagemComDuasParadas();
     const base = `/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}`;
     const consulta = () => request(app).get(`${base}/proximidade`).set('Authorization', motoristaUser.token);
-    const solicitar = () => request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', motoristaUser.token).send({});
+    const solicitar = () => request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', motoristaUser.token).send({ versaoRoteiro: 1 });
     expect((await consulta().expect(200)).body).toMatchObject({ proximidade: false, apresentado: false });
     await solicitar().expect(409).expect(({ body }) => expect(body.codigo).toBe('PARADA_PROXIMIDADE_NAO_COMPROVADA'));
     await request(app).get(`${base}/proximidade`).set('Authorization', outroMotorista.token).expect(403);
-    await request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', outroMotorista.token).send({}).expect(403);
+    await request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', outroMotorista.token).send({ versaoRoteiro: 1 }).expect(403);
     await inserirAmostrasContinuas(viagem.id, outroMotorista.id, -10.915, -37.07, [0]);
     expect((await consulta().expect(200)).body.proximidade).toBe(false);
     await inserirAmostrasContinuas(viagem.id, motoristaUser.id, -10.92, -37.065, [0]);
@@ -389,6 +391,8 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     expect((await consulta().expect(200)).body).toMatchObject({ paradaId: p1.id, versaoRoteiro: 1, proximidade: true, apresentado: false });
     await request(app).get(`/api/viagens/administrativas/${viagem.id}/paradas/${p2.id}/proximidade`).set('Authorization', motoristaUser.token)
       .expect(200).expect(({ body }) => expect(body.proximidade).toBe(false));
+    await request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', motoristaUser.token)
+      .send({ versaoRoteiro: 2 }).expect(409).expect(({ body }) => expect(body.codigo).toBe('PARADA_ESTADO_DESATUALIZADO'));
     await solicitar().expect(201);
     expect((await consulta().expect(200)).body.apresentado).toBe(true);
     const resultado = await request(app).post(`${base}/avaliar-permanencia`).set('Authorization', motoristaUser.token).send({}).expect(200);
@@ -408,7 +412,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       .set('Authorization', motoristaUser.token).expect(200);
     expect(consulta.body).toMatchObject({ apresentado: true, proximidade: false });
     const repeticao = await request(app).post(`/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/solicitar-confirmacao`)
-      .set('Authorization', motoristaUser.token).send({}).expect(201);
+      .set('Authorization', motoristaUser.token).send({ versaoRoteiro: 1 }).expect(201);
     expect(repeticao.body.id).toBe(resposta.body.id);
     expect(await db('pedidos_confirmacao_parada_adm').where({ viagem_frota_id: viagem.id, parada_id: p1.id })).toHaveLength(1);
   });
@@ -459,7 +463,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     expect(semApresentacao.body).toEqual({ confirmada: false, motivo: 'PEDIDO_NAO_APRESENTADO' });
 
     // Motorista confirma apresentação (mesma linha, carimba apresentado_em/sessao_apresentacao imutáveis).
-    const apresentado = await request(app).post(urlSolicitar).set('Authorization', motoristaUser.token).expect(201);
+    const apresentado = await request(app).post(urlSolicitar).set('Authorization', motoristaUser.token).send({ versaoRoteiro: 1 }).expect(201);
     expect(apresentado.body.id).toBe(pedidoGestor.body.id);
     expect(apresentado.body.apresentado_em).not.toBeNull();
 

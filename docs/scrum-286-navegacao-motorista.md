@@ -70,3 +70,5 @@ Rodada antes (01/12, `8d0ddc6` + `5acefbe`): "Não passei" com motivo gravou NAO
 - Em Android e iOS, com o veículo parado, abrir Google Maps e Waze pelo cartão e voltar ao PWA.
 - "Cheguei" com o GPS real de um aparelho físico.
 - Roteiro com 8 paradas e retorno no navegador real.
+
+O registro da apresentação pelo motorista envia `versaoRoteiro`; o servidor compara a versão sob bloqueio e responde 409 se ela tiver mudado desde a apresentação. A consulta de proximidade é sem cache e não inicia o prazo. Parâmetros usados em testes locais são sintéticos e não representam homologação institucional.

@@ -65,6 +65,7 @@ interface PedidoConfirmacaoRow {
  * Todos os parâmetros vêm exclusivamente da configuração validada no servidor.
  */
 export const avaliarPermanenciaParadaBodySchema = z.strictObject({});
+export const solicitarConfirmacaoParadaBodySchema = z.strictObject({ versaoRoteiro: z.number().int().positive().max(2_147_483_647).optional() });
 
 function normalizarEvidenciaParaHash(evidencia: Extract<DecisaoManualParadaInput, { decisao: 'REALIZADA' }>['evidencia']) {
   if (evidencia.origem === 'GPS') {
@@ -305,7 +306,7 @@ export const paradaAdministrativaService = {
     });
   },
 
-  async solicitarConfirmacao(viagemId: number, paradaId: number, autor: AutorMarcoGps) {
+  async solicitarConfirmacao(viagemId: number, paradaId: number, autor: AutorMarcoGps, versaoRoteiro?: number) {
     if (!env.recursosOperacionais.flags.multiplasParadas) {
       throw new AppError('O controle de paradas está desativado neste ambiente.', 404, 'RECURSO_DESATIVADO');
     }
@@ -333,6 +334,9 @@ export const paradaAdministrativaService = {
       }
       if (ctx.parada.estado !== 'PENDENTE' || ctx.proximaPendente?.id !== paradaId) {
         throw new AppError('Apenas a próxima parada pendente pode receber pedido de confirmação.', 409, 'PARADA_ESTADO_DESATUALIZADO');
+      }
+      if (ehMotorista && versaoRoteiro !== ctx.solicitacao.versao_roteiro) {
+        throw new AppError('A versão do roteiro mudou. Consulte novamente.', 409, 'PARADA_ESTADO_DESATUALIZADO');
       }
 
       const dadosApresentacaoMotorista = {

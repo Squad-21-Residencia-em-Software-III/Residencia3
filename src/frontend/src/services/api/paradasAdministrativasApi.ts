@@ -121,7 +121,7 @@ export const paradasAdministrativasApi = {
     return { proximidade: r.proximidade, apresentado: r.apresentado, vigente: r.vigente };
   },
   async solicitarConfirmacao(viagemId: number, paradaId: number, versaoRoteiro: number, signal?: AbortSignal) {
-    const bruto = await request<unknown>('POST', `/viagens/administrativas/${viagemId}/paradas/${paradaId}/solicitar-confirmacao`, { body: {}, cache: 'no-store', signal });
+    const bruto = await request<unknown>('POST', `/viagens/administrativas/${viagemId}/paradas/${paradaId}/solicitar-confirmacao`, { body: { versaoRoteiro }, cache: 'no-store', signal });
     if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) throw inesperada();
     const r = bruto as Record<string, unknown>;
     if (r.viagem_frota_id !== viagemId || r.parada_id !== paradaId || r.versao_roteiro !== versaoRoteiro ||
