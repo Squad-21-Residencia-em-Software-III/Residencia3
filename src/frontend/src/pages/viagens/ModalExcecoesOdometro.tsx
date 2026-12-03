@@ -1,13 +1,32 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Modal, Textarea } from '../../components/ui';
+import { Alert, Badge, Button, Modal, Textarea } from '../../components/ui';
+import { recursoAtivo } from '../../config/recursosBackend';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { mensagemDeErro } from '../../services/api/http';
-import { LABELS_FASE_ODOMETRO, type DecisaoExcecaoOdometro, type PedidoExcecaoOdometro } from '../../types/evidenciaOdometro';
+import {
+  marcoGpsApi,
+  type DecisaoRevisaoGps,
+  type EmergenciaGpsPendente,
+} from '../../services/api/marcoGpsApi';
+import {
+  LABELS_FASE_ODOMETRO,
+  type DecisaoExcecaoOdometro,
+  type PedidoExcecaoOdometro,
+} from '../../types/evidenciaOdometro';
 import type { TipoOperacaoViagem } from '../../types/viagem';
 
 type Fila = Awaited<ReturnType<typeof evidenciasOdometroApi.listarExcecoes>>;
+type AbaExcecoes = 'foto' | 'emergencias';
 
-export function ModalExcecoesOdometro({ tipo, onClose }: { tipo: TipoOperacaoViagem; onClose: () => void }) {
+export function ModalExcecoesOdometro({
+  tipo,
+  onClose,
+}: {
+  tipo: TipoOperacaoViagem;
+  onClose: () => void;
+}) {
+  const exibirAbaEmergencias = recursoAtivo('gpsObrigatorio') || recursoAtivo('emergenciaGps');
+  const [aba, setAba] = useState<AbaExcecoes>('foto');
   const [pagina, setPagina] = useState(1);
   const [revisao, setRevisao] = useState(0);
   const [fila, setFila] = useState<Fila | null>(null);
@@ -16,15 +35,47 @@ export function ModalExcecoesOdometro({ tipo, onClose }: { tipo: TipoOperacaoVia
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
+  const [emergencias, setEmergencias] = useState<EmergenciaGpsPendente[] | null>(null);
+  const [emergenciaSelecionada, setEmergenciaSelecionada] = useState<EmergenciaGpsPendente | null>(
+    null,
+  );
+  const [justificativaEmergencia, setJustificativaEmergencia] = useState('');
+  const [erroEmergencia, setErroEmergencia] = useState<string | null>(null);
+  const [revisaoEmergencia, setRevisaoEmergencia] = useState(0);
+
   useEffect(() => {
     let ativo = true;
     setFila(null);
     evidenciasOdometroApi.listarExcecoes(tipo, pagina).then(
-      (resultado) => { if (ativo) setFila(resultado); },
-      (falha) => { if (ativo) setErro(mensagemDeErro(falha)); },
+      (resultado) => {
+        if (ativo) setFila(resultado);
+      },
+      (falha) => {
+        if (ativo) setErro(mensagemDeErro(falha));
+      },
     );
-    return () => { ativo = false; };
+    return () => {
+      ativo = false;
+    };
   }, [tipo, pagina, revisao]);
+
+  useEffect(() => {
+    if (!exibirAbaEmergencias || aba !== 'emergencias') return;
+    let ativo = true;
+    setEmergencias(null);
+    setErroEmergencia(null);
+    marcoGpsApi.listarEmergencias(0).then(
+      (lista) => {
+        if (ativo) setEmergencias(lista.filter((item) => item.operacao === tipo));
+      },
+      (falha) => {
+        if (ativo) setErroEmergencia(mensagemDeErro(falha));
+      },
+    );
+    return () => {
+      ativo = false;
+    };
+  }, [aba, exibirAbaEmergencias, revisaoEmergencia, tipo]);
 
   const decidir = async (decisao: DecisaoExcecaoOdometro) => {
     if (!pedido || salvando || justificativa.trim().length < 10) return;
@@ -43,6 +94,26 @@ export function ModalExcecoesOdometro({ tipo, onClose }: { tipo: TipoOperacaoVia
     }
   };
 
+  const decidirEmergencia = async (decisao: DecisaoRevisaoGps) => {
+    if (!emergenciaSelecionada || salvando || justificativaEmergencia.trim().length < 5) return;
+    setSalvando(true);
+    setErroEmergencia(null);
+    try {
+      await marcoGpsApi.decidirEmergencia(
+        emergenciaSelecionada.id,
+        decisao,
+        justificativaEmergencia.trim(),
+      );
+      setEmergenciaSelecionada(null);
+      setJustificativaEmergencia('');
+      setRevisaoEmergencia((atual) => atual + 1);
+    } catch (falha) {
+      setErroEmergencia(mensagemDeErro(falha));
+    } finally {
+      setSalvando(false);
+    }
+  };
+
   function atualizar(novaPagina: number) {
     setPedido(null);
     setJustificativa('');
@@ -52,43 +123,228 @@ export function ModalExcecoesOdometro({ tipo, onClose }: { tipo: TipoOperacaoVia
   }
 
   return (
-    <Modal gerenciarFoco bloquearFechamento={salvando} onClose={onClose}
-      title={tipo === 'SVO' ? 'Pedidos sem foto · SVO' : 'Pedidos sem foto · Administrativo'}>
-      {erro && <Alert tone="danger" className="mb-3">{erro}</Alert>}
-      {!fila && !erro && <p role="status">Carregando pedidos…</p>}
-      {fila?.dados.length === 0 && <p>Nenhum pedido pendente nesta página.</p>}
-      <ul className="grid gap-3">
-        {fila?.dados.map((item) => (
-          <li key={item.id} className="min-w-0 rounded-md border border-slate-200 p-3">
-            <h3 className="font-semibold">#{item.viagem_id} · {LABELS_FASE_ODOMETRO[item.fase]}</h3>
-            <p className="text-sm">{item.motorista_nome} · {new Date(item.solicitada_em).toLocaleString('pt-BR')}</p>
-            <p className="my-2 text-sm break-words">{item.motivo}</p>
-            {pedido?.id === item.id ? (
-              <>
-                <Textarea label="Justificativa da decisão" value={justificativa} maxLength={500}
-                  placeholder="Informe pelo menos 10 caracteres" disabled={salvando}
-                  onChange={(evento) => setJustificativa(evento.target.value)} />
-                <div className="flex flex-wrap gap-2 [&>button]:min-h-11">
-                  <Button type="button" disabled={salvando || justificativa.trim().length < 10}
-                    onClick={() => void decidir('APROVADA')}>Aprovar</Button>
-                  <Button type="button" variant="outline" disabled={salvando || justificativa.trim().length < 10}
-                    onClick={() => void decidir('RECUSADA')}>Recusar</Button>
-                </div>
-              </>
-            ) : (
-              <Button type="button" variant="outline" className="min-h-11" disabled={salvando}
-                onClick={() => { setPedido(item); setJustificativa(''); setErro(null); }}>
-                Analisar pedido #{item.id}
+    <Modal
+      gerenciarFoco
+      bloquearFechamento={salvando}
+      onClose={onClose}
+      title={tipo === 'SVO' ? 'Pedidos sem foto · SVO' : 'Pedidos sem foto · Administrativo'}
+    >
+      {exibirAbaEmergencias && (
+        <div
+          role="tablist"
+          aria-label="Tipo de exceção operacional"
+          className="mb-4 flex gap-2 border-b border-border pb-2"
+        >
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={aba === 'foto'}
+            variant={aba === 'foto' ? 'primary' : 'outline'}
+            size="sm"
+            disabled={salvando}
+            onClick={() => setAba('foto')}
+          >
+            Pedidos sem foto
+          </Button>
+          <Button
+            type="button"
+            role="tab"
+            aria-selected={aba === 'emergencias'}
+            variant={aba === 'emergencias' ? 'primary' : 'outline'}
+            size="sm"
+            disabled={salvando}
+            onClick={() => setAba('emergencias')}
+          >
+            Revisão de emergências GPS
+          </Button>
+        </div>
+      )}
+
+      {aba === 'foto' ? (
+        <>
+          {erro && (
+            <Alert tone="danger" className="mb-3">
+              {erro}
+            </Alert>
+          )}
+          {!fila && !erro && <p role="status">Carregando pedidos…</p>}
+          {fila?.dados.length === 0 && <p>Nenhum pedido pendente nesta página.</p>}
+          <ul className="grid gap-3">
+            {fila?.dados.map((item) => (
+              <li key={item.id} className="min-w-0 rounded-md border border-slate-200 p-3">
+                <h3 className="font-semibold">
+                  #{item.viagem_id} · {LABELS_FASE_ODOMETRO[item.fase]}
+                </h3>
+                <p className="text-sm">
+                  {item.motorista_nome} · {new Date(item.solicitada_em).toLocaleString('pt-BR')}
+                </p>
+                <p className="my-2 text-sm break-words">{item.motivo}</p>
+                {pedido?.id === item.id ? (
+                  <>
+                    <Textarea
+                      label="Justificativa da decisão"
+                      value={justificativa}
+                      maxLength={500}
+                      placeholder="Informe pelo menos 10 caracteres"
+                      disabled={salvando}
+                      onChange={(evento) => setJustificativa(evento.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-2 [&>button]:min-h-11">
+                      <Button
+                        type="button"
+                        disabled={salvando || justificativa.trim().length < 10}
+                        onClick={() => void decidir('APROVADA')}
+                      >
+                        Aprovar
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={salvando || justificativa.trim().length < 10}
+                        onClick={() => void decidir('RECUSADA')}
+                      >
+                        Recusar
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    disabled={salvando}
+                    onClick={() => {
+                      setPedido(item);
+                      setJustificativa('');
+                      setErro(null);
+                    }}
+                  >
+                    Analisar pedido #{item.id}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={salvando}
+              onClick={() => atualizar(pagina)}
+            >
+              Atualizar
+            </Button>
+            {pagina > 1 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={salvando}
+                onClick={() => atualizar(pagina - 1)}
+              >
+                Anterior
               </Button>
             )}
-          </li>
-        ))}
-      </ul>
-      <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
-        <Button type="button" variant="outline" disabled={salvando} onClick={() => atualizar(pagina)}>Atualizar</Button>
-        {pagina > 1 && <Button type="button" variant="outline" disabled={salvando} onClick={() => atualizar(pagina - 1)}>Anterior</Button>}
-        {fila?.tem_mais && <Button type="button" variant="outline" disabled={salvando} onClick={() => atualizar(pagina + 1)}>Próxima</Button>}
-      </div>
+            {fila?.tem_mais && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={salvando}
+                onClick={() => atualizar(pagina + 1)}
+              >
+                Próxima
+              </Button>
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {erroEmergencia && (
+            <Alert tone="danger" className="mb-3">
+              {erroEmergencia}
+            </Alert>
+          )}
+          {!emergencias && !erroEmergencia && <p role="status">Carregando emergências GPS…</p>}
+          {emergencias?.length === 0 && (
+            <p className="text-sm text-text-muted">
+              Nenhuma exceção emergencial de GPS pendente de revisão.
+            </p>
+          )}
+          <ul className="grid gap-3">
+            {emergencias?.map((item) => (
+              <li key={item.id} className="min-w-0 rounded-md border border-border p-3">
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">
+                    Checkpoint #{item.id} · {item.etapa}
+                    {item.viagemFrotaId
+                      ? ` · Viagem #${item.viagemFrotaId}`
+                      : item.ordemSvoId
+                        ? ` · Ordem #${item.ordemSvoId}`
+                        : ''}
+                  </h3>
+                  <Badge tone="warning">Revisão pendente</Badge>
+                </div>
+                <p className="text-xs text-text-muted">
+                  Recebido em {new Date(item.recebidoEm).toLocaleString('pt-BR')}
+                </p>
+                <p className="my-2 text-sm break-words">{item.motivo}</p>
+                {emergenciaSelecionada?.id === item.id ? (
+                  <div className="space-y-2">
+                    <Textarea
+                      label="Parecer da revisão *"
+                      value={justificativaEmergencia}
+                      maxLength={500}
+                      placeholder="Informe ao menos 5 caracteres"
+                      disabled={salvando}
+                      onChange={(e) => setJustificativaEmergencia(e.target.value)}
+                    />
+                    <div className="flex flex-wrap gap-2 [&>button]:min-h-11">
+                      <Button
+                        type="button"
+                        disabled={salvando || justificativaEmergencia.trim().length < 5}
+                        onClick={() => void decidirEmergencia('APROVADA')}
+                      >
+                        Aprovar revisão
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger-outline"
+                        disabled={salvando || justificativaEmergencia.trim().length < 5}
+                        onClick={() => void decidirEmergencia('RECUSADA')}
+                      >
+                        Recusar revisão
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="min-h-11"
+                    disabled={salvando}
+                    onClick={() => {
+                      setEmergenciaSelecionada(item);
+                      setJustificativaEmergencia('');
+                      setErroEmergencia(null);
+                    }}
+                  >
+                    Revisar emergência #{item.id}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={salvando}
+              onClick={() => setRevisaoEmergencia((atual) => atual + 1)}
+            >
+              Atualizar
+            </Button>
+          </div>
+        </>
+      )}
     </Modal>
   );
 }

@@ -4,6 +4,7 @@ import { recursoAtivo } from '../../config/recursosBackend';
 import { useMarcarReferenciaLida } from '../../contexts/NotificacoesContext';
 import { useCapturaPercursoMotorista } from '../../hooks/useCapturaPercursoMotorista';
 import { mensagemDeErro } from '../../services/api/http';
+import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Veiculo } from '../../types/veiculo';
@@ -16,7 +17,10 @@ const instante = (iso?: string | null) => (iso ? new Date(iso).getTime() : null)
 
 /** Agendadas: a mais próxima primeiro; sem horário previsto, no fim. */
 function porPartida(a: Viagem, b: Viagem) {
-  return (instante(a.inicio_previsto) ?? Infinity) - (instante(b.inicio_previsto) ?? Infinity) || a.id - b.id;
+  return (
+    (instante(a.inicio_previsto) ?? Infinity) - (instante(b.inicio_previsto) ?? Infinity) ||
+    a.id - b.id
+  );
 }
 
 /** Histórico: a mais recente primeiro. */
@@ -45,6 +49,7 @@ export function useViagensMotorista() {
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [iniciando, setIniciando] = useState<Viagem | null>(null);
   const [finalizando, setFinalizando] = useState<Viagem | null>(null);
+  const [chegando, setChegando] = useState<Viagem | null>(null);
   const [chaveDetalhes, setChaveDetalhes] = useState<string | null>(null);
   const { aviso, avisar, fecharAviso } = useAviso();
   const avisarFalhaDeCaptura = useCallback((texto: string) => avisar(texto, true), [avisar]);
@@ -87,32 +92,48 @@ export function useViagensMotorista() {
     if (haviaConsulta) void recarregar();
   };
 
-  const { chegadasPendentes, registrarChegada } = useRegistrarChegada({
+  const {
+    chegadasPendentes,
+    registrarChegada: registrarChegadaDireta,
+    confirmarChegadaComGps,
+  } = useRegistrarChegada({
     habilitado: isSvo && podeExecutar,
     setViagens: aplicarChegada,
     exibirFeedback: avisar,
   });
 
+  const registrarChegada = async (viagem: Viagem) => {
+    if (recursoAtivo('gpsObrigatorio')) {
+      setChegando(viagem);
+      return;
+    }
+    await registrarChegadaDireta(viagem);
+  };
+
   const grupos = useMemo(
     () => ({
       agora: viagens.filter((v) => viagemEmCurso(v.status)).sort(porPartida),
       proximas: viagens.filter((v) => v.status === 'AGENDADA').sort(porPartida),
-      historico: viagens.filter((v) => v.status === 'CONCLUIDA' || v.status === 'CANCELADA').sort(porRecente),
+      historico: viagens
+        .filter((v) => v.status === 'CONCLUIDA' || v.status === 'CANCELADA')
+        .sort(porRecente),
     }),
     [viagens],
   );
 
-  const salvarInicio = async (km: number, evidenciaId?: string) => {
+  const salvarInicio = async (km: number, evidenciaId?: string, marcoGps?: EntradaMarcoGps) => {
     if (!iniciando) return;
-    await viagensApi.iniciar(iniciando, km, evidenciaId);
+    if (marcoGps) await viagensApi.iniciar(iniciando, km, evidenciaId, marcoGps);
+    else await viagensApi.iniciar(iniciando, km, evidenciaId);
     void captura.current?.revalidar();
     await recarregar();
     avisar(isSvo ? 'Coleta iniciada.' : 'Viagem iniciada.');
   };
 
-  const salvarFim = async (km: number, evidenciaId?: string) => {
+  const salvarFim = async (km: number, evidenciaId?: string, marcoGps?: EntradaMarcoGps) => {
     if (!finalizando) return;
-    await viagensApi.finalizar(finalizando, km, evidenciaId);
+    if (marcoGps) await viagensApi.finalizar(finalizando, km, evidenciaId, marcoGps);
+    else await viagensApi.finalizar(finalizando, km, evidenciaId);
     captura.current?.parar();
     captura.current?.iniciar();
     await recarregar();
@@ -146,6 +167,9 @@ export function useViagensMotorista() {
     finalizando,
     setFinalizando,
     salvarFim,
+    chegando,
+    setChegando,
+    confirmarChegadaComGps,
     kmDoVeiculo: (id: number) => veiculos.find((v) => v.id === id)?.km_atual,
     detalhes,
     abrirDetalhes: (v: Viagem) => setChaveDetalhes(chaveViagem(v)),

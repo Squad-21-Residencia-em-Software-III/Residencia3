@@ -3,39 +3,64 @@ import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Check } from 'lucide-react';
 import { Alert, Button, Input, Modal } from '../../components/ui';
+import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
 import type { Viagem } from '../../types/viagem';
 import { cn } from '../../utils/cn';
 import { CLASSES_ACOES_FOLHA } from './acoesFolha';
 import { ERRO_LIMITE_ODOMETRO, KM_ODOMETRO_MAXIMO } from './limiteOdometro';
+import { SecaoMarcoGps } from './SecaoMarcoGps';
 import { SituacaoFotoOdometro } from './SituacaoFotoOdometro';
 import { mensagemFalhaTransicao, useFotoOdometro } from './useFotoOdometro';
+import { useMarcoGps } from './useMarcoGps';
 
 interface ModalFinalizarViagemProps {
   viagem: Viagem;
   onClose: () => void;
-  /** `evidenciaId`: foto da chegada já enviada (SCRUM-206), quando `fotosOdometro` está ligado. */
-  onSalvar: (kmFinal: number, evidenciaId?: string) => Promise<void>;
+  /** `evidenciaId`: foto da chegada já enviada; `marcoGps`: localização ou exceção de GPS do marco. */
+  onSalvar: (kmFinal: number, evidenciaId?: string, marcoGps?: EntradaMarcoGps) => Promise<void>;
   /** Motorista no celular: folha inferior, dados essenciais e botões maiores. */
   compacto?: boolean;
-  encerramento?: { deslocamentoId: number; ordemReferenciaId: number; kmInicial: number; kmMinimo: number };
+  encerramento?: {
+    deslocamentoId: number;
+    ordemReferenciaId: number;
+    kmInicial: number;
+    kmMinimo: number;
+  };
   onEntregue?: () => void;
 }
 
 export function ModalFinalizarViagem(props: ModalFinalizarViagemProps) {
   const { viagem, encerramento, onClose, compacto } = props;
-  const consulta = useRoteiroSvoPorOrdem(viagem.tipo_operacao === 'SVO' && !encerramento ? viagem.id : undefined);
+  const consulta = useRoteiroSvoPorOrdem(
+    viagem.tipo_operacao === 'SVO' && !encerramento ? viagem.id : undefined,
+  );
   if (consulta.carregando || consulta.erro) {
-    return <Modal title="Concluir coleta SVO" onClose={onClose} gerenciarFoco folhaInferior={compacto}>
-      {consulta.erro ? <Alert tone="danger">
-        {consulta.erro}{' '}<Button type="button" variant="outline" onClick={consulta.recarregar}>Tentar novamente</Button>
-      </Alert> : <p role="status">Consultando o deslocamento da ordem…</p>}
-    </Modal>;
+    return (
+      <Modal title="Concluir coleta SVO" onClose={onClose} gerenciarFoco folhaInferior={compacto}>
+        {consulta.erro ? (
+          <Alert tone="danger">
+            {consulta.erro}{' '}
+            <Button type="button" variant="outline" onClick={consulta.recarregar}>
+              Tentar novamente
+            </Button>
+          </Alert>
+        ) : (
+          <p role="status">Consultando o deslocamento da ordem…</p>
+        )}
+      </Modal>
+    );
   }
   return <FormularioFinalizarViagem {...props} somenteOrdem={Boolean(consulta.dados)} />;
 }
 
 function FormularioFinalizarViagem({
-  viagem, onClose, onSalvar, compacto = false, somenteOrdem, encerramento, onEntregue,
+  viagem,
+  onClose,
+  onSalvar,
+  compacto = false,
+  somenteOrdem,
+  encerramento,
+  onEntregue,
 }: ModalFinalizarViagemProps & { somenteOrdem: boolean }) {
   const deslocamentoId = encerramento?.deslocamentoId;
   const kmInicial = encerramento?.kmInicial ?? viagem.km_inicial ?? 0;
@@ -50,16 +75,36 @@ function FormularioFinalizarViagem({
     ? { id: encerramento.ordemReferenciaId, tipo_operacao: viagem.tipo_operacao }
     : viagem;
   const foto = useFotoOdometro(referenciaFoto, 'CHEGADA', !somenteOrdem);
+  const etapaGps = encerramento ? 'FINAL' : somenteOrdem ? 'ENTREGA' : 'FINAL';
+  const gps = useMarcoGps({
+    viagem: encerramento
+      ? { id: encerramento.ordemReferenciaId, tipo_operacao: viagem.tipo_operacao }
+      : viagem,
+    etapa: etapaGps,
+    deslocamentoId,
+    excecaoFotoId: !somenteOrdem ? foto.pedido?.id : undefined,
+  });
 
   const kmFinalNum = Number(kmFinal);
-  const kmRodados = kmFinal && Number.isInteger(kmFinalNum)
-    && kmFinalNum >= minimo && kmFinalNum <= KM_ODOMETRO_MAXIMO
-    ? kmFinalNum - kmInicial
-    : null;
+  const kmRodados =
+    kmFinal &&
+    Number.isInteger(kmFinalNum) &&
+    kmFinalNum >= minimo &&
+    kmFinalNum <= KM_ODOMETRO_MAXIMO
+      ? kmFinalNum - kmInicial
+      : null;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (envioEmCurso.current || foto.consultando || foto.validandoArquivo) return;
+    if (
+      envioEmCurso.current ||
+      foto.consultando ||
+      foto.validandoArquivo ||
+      gps.consultandoPolitica ||
+      gps.capturando
+    ) {
+      return;
+    }
     setErro('');
     setFalhaAoSalvar(false);
 
@@ -84,17 +129,25 @@ function FormularioFinalizarViagem({
       setErro('Tire ou carregue a foto do odômetro na chegada.');
       return;
     }
+    const erroGps = gps.validarProntoParaEnvio();
+    if (erroGps) {
+      setErro(erroGps);
+      return;
+    }
 
     envioEmCurso.current = true;
     setSalvando(true);
     try {
       const evidenciaId = await foto.obterEvidenciaId();
-      if (evidenciaId) await onSalvar(kmFinalNum, evidenciaId);
+      const marcoGps = gps.obterMarcoParaEnvio();
+      if (marcoGps) await onSalvar(kmFinalNum, evidenciaId, marcoGps);
+      else if (evidenciaId) await onSalvar(kmFinalNum, evidenciaId);
       else await onSalvar(kmFinalNum);
       onClose();
       if (somenteOrdem) onEntregue?.();
     } catch (error) {
       foto.tratarErroTransicao(error);
+      gps.tratarErroTransicao(error);
       setErro(mensagemFalhaTransicao(error, 'chegada'));
       setFalhaAoSalvar(true);
       envioEmCurso.current = false;
@@ -104,8 +157,13 @@ function FormularioFinalizarViagem({
 
   return (
     <Modal
-      title={deslocamentoId ? `Encerrar deslocamento SVO #${deslocamentoId}`
-        : somenteOrdem ? `Concluir ordem SVO #${viagem.id}` : `Registrar Retorno da Viagem #${viagem.id}`}
+      title={
+        deslocamentoId
+          ? `Encerrar deslocamento SVO #${deslocamentoId}`
+          : somenteOrdem
+            ? `Concluir ordem SVO #${viagem.id}`
+            : `Registrar Retorno da Viagem #${viagem.id}`
+      }
       onClose={onClose}
       gerenciarFoco
       ajustarAoTeclado
@@ -121,7 +179,8 @@ function FormularioFinalizarViagem({
 
         <div className="mb-4 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-[0.8125rem]">
           <div className="font-bold text-slate-900">
-            {compacto && !viagem.origem ? '' : `${viagem.origem ?? '—'} → `}{viagem.destino ?? '—'}
+            {compacto && !viagem.origem ? '' : `${viagem.origem ?? '—'} → `}
+            {viagem.destino ?? '—'}
           </div>
           <div className="mt-0.5 text-xs text-slate-500">
             Veículo:{' '}
@@ -141,10 +200,13 @@ function FormularioFinalizarViagem({
         </div>
 
         <Input
-          label={somenteOrdem ? "Odômetro na entrega *" : "Odômetro Final (Km de Retorno) *"}
+          label={somenteOrdem ? 'Odômetro na entrega *' : 'Odômetro Final (Km de Retorno) *'}
           type="number"
           inputMode="numeric"
-          className={cn('min-h-11 text-base md:text-sm', compacto && 'min-h-13 text-xl font-bold md:text-xl')}
+          className={cn(
+            'min-h-11 text-base md:text-sm',
+            compacto && 'min-h-13 text-xl font-bold md:text-xl',
+          )}
           placeholder={deslocamentoId ? `Pelo menos ${minimo}` : `Maior que ${kmInicial}`}
           value={kmFinal}
           readOnly={salvando}
@@ -161,9 +223,19 @@ function FormularioFinalizarViagem({
           </div>
         )}
 
-        {somenteOrdem
-          ? <p className="mb-3 text-sm text-text-muted">O retorno e a eventual foto do odômetro serão registrados no encerramento físico.</p>
-          : <SituacaoFotoOdometro fase="CHEGADA" foto={foto} disabled={salvando} />}
+        {somenteOrdem ? (
+          <p className="mb-3 text-sm text-text-muted">
+            O retorno e a eventual foto do odômetro serão registrados no encerramento físico.
+          </p>
+        ) : (
+          <SituacaoFotoOdometro fase="CHEGADA" foto={foto} disabled={salvando} />
+        )}
+
+        <SecaoMarcoGps
+          gps={gps}
+          disabled={salvando}
+          excecaoFotoVinculada={!somenteOrdem && Boolean(foto.pedido?.id)}
+        />
 
         {foto.enviando && (
           <p role="status" className="mb-3 text-xs font-semibold text-primary">
@@ -189,11 +261,25 @@ function FormularioFinalizarViagem({
           )}
           <Button
             type="submit"
-            disabled={foto.consultando || foto.validandoArquivo}
+            disabled={
+              foto.consultando || foto.validandoArquivo || gps.consultandoPolitica || gps.capturando
+            }
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >
-            {salvando ? (foto.enviando ? 'Enviando foto...' : 'Concluindo...') : falhaAoSalvar ? 'Tentar novamente' : somenteOrdem ? 'Confirmar entrega' : deslocamentoId ? 'Confirmar encerramento físico' : compacto ? 'Confirmar chegada' : 'Confirmar Chegada e Concluir'}
+            {salvando
+              ? foto.enviando
+                ? 'Enviando foto...'
+                : 'Concluindo...'
+              : falhaAoSalvar
+                ? 'Tentar novamente'
+                : somenteOrdem
+                  ? 'Confirmar entrega'
+                  : deslocamentoId
+                    ? 'Confirmar encerramento físico'
+                    : compacto
+                      ? 'Confirmar chegada'
+                      : 'Confirmar Chegada e Concluir'}
           </Button>
         </div>
       </form>

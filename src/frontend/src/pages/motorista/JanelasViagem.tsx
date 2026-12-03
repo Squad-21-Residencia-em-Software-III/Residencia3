@@ -1,5 +1,6 @@
 import type { Viagem } from '../../types/viagem';
 import { DrawerDetalhesViagem } from '../viagens/DrawerDetalhesViagem';
+import { ModalChegadaLocalSvo } from '../viagens/ModalChegadaLocalSvo';
 import { ModalFinalizarViagem } from '../viagens/ModalFinalizarViagem';
 import { ModalIniciarViagem } from '../viagens/ModalIniciarViagem';
 import { AvisoFlutuante } from './comuns';
@@ -7,7 +8,7 @@ import type { ViagensMotorista } from './useViagensMotorista';
 
 /** Detalhes, saída, chegada e avisos, compartilhados por Início e Viagens. */
 export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
-  const { iniciando, finalizando, detalhes, podeExecutar } = painel;
+  const { iniciando, finalizando, chegando, detalhes, podeExecutar } = painel;
   /** Fecha os detalhes antes da ação, que abre a própria janela ou mostra um aviso. */
   const aposFechar = (acao: (v: Viagem) => void) => (v: Viagem) => {
     painel.fecharDetalhes();
@@ -18,11 +19,19 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
       <DrawerDetalhesViagem
         compacto
         viagem={detalhes}
-        acessoRoteiroSvo={painel.isSvo ? {
-          perfil: 'motorista', podeEncerrar: podeExecutar, onEncerrado: painel.recarregar,
-        } : undefined}
+        acessoRoteiroSvo={
+          painel.isSvo
+            ? {
+                perfil: 'motorista',
+                podeEncerrar: podeExecutar,
+                onEncerrado: painel.recarregar,
+              }
+            : undefined
+        }
         onClose={painel.fecharDetalhes}
-        onIniciar={podeExecutar && !painel.saidaBloqueada ? aposFechar(painel.setIniciando) : undefined}
+        onIniciar={
+          podeExecutar && !painel.saidaBloqueada ? aposFechar(painel.setIniciando) : undefined
+        }
         onFinalizar={podeExecutar ? aposFechar(painel.setFinalizando) : undefined}
         onRegistrarChegada={
           podeExecutar && painel.isSvo
@@ -50,6 +59,14 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
           onClose={() => painel.setFinalizando(null)}
           onSalvar={painel.salvarFim}
           onEntregue={() => painel.abrirDetalhes(finalizando)}
+        />
+      )}
+      {chegando && (
+        <ModalChegadaLocalSvo
+          compacto
+          viagem={chegando}
+          onClose={() => painel.setChegando(null)}
+          onConfirmar={painel.confirmarChegadaComGps}
         />
       )}
       <AvisoFlutuante aviso={painel.aviso} onFechar={painel.fecharAviso} />
