@@ -38,7 +38,7 @@ async function todasAsPaginas<T>(buscar: (pagina: number) => Promise<Paginada<T>
 }
 
 export const viagensApi = {
-  listar: () => request<Viagem[]>('GET', '/viagens'),
+  listar: (signal?: AbortSignal) => request<Viagem[]>('GET', '/viagens', { signal }),
 
   /**
    * Viagens administrativas das solicitações do próprio usuário (SCRUM-179). Usado pelo Gestor

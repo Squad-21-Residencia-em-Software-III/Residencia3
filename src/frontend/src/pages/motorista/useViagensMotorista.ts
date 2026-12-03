@@ -11,6 +11,8 @@ import type { Veiculo } from '../../types/veiculo';
 import { chaveViagem, viagemEmCurso, type Viagem } from '../../types/viagem';
 import { usePermissao } from '../../utils/permissoes';
 import { useRegistrarChegada } from '../viagens/useRegistrarChegada';
+import { reconciliarOperacaoGps } from '../viagens/reconciliarOperacaoGps';
+import type { ContextoReconciliacaoOperacao, EstadoReconciliacaoOperacao } from '../viagens/useMarcoGps';
 import { useAviso } from './useAviso';
 
 const instante = (iso?: string | null) => (iso ? new Date(iso).getTime() : null);
@@ -140,6 +142,25 @@ export function useViagensMotorista() {
     avisar(isSvo ? 'Coleta finalizada.' : 'Viagem finalizada.');
   };
 
+  const reconciliarOperacao = async (
+    registro: Viagem,
+    contexto: ContextoReconciliacaoOperacao,
+    signal: AbortSignal,
+  ): Promise<EstadoReconciliacaoOperacao> => {
+    const resultado = await reconciliarOperacaoGps(registro, contexto, signal);
+    if (signal.aborted) return resultado;
+    const haviaConsulta = ultimaConsulta.current > consultaNaTela.current;
+    consultaNaTela.current = ++ultimaConsulta.current;
+    const chave = chaveViagem(registro);
+    setViagens((lista) =>
+      lista.flatMap((item) =>
+        chaveViagem(item) === chave ? (resultado.registroAtual ? [resultado.registroAtual] : []) : [item],
+      ),
+    );
+    if (haviaConsulta) void recarregar();
+    return resultado;
+  };
+
   const detalhes = viagens.find((v) => chaveViagem(v) === chaveDetalhes) ?? null;
   useMarcarReferenciaLida(
     detalhes ? (detalhes.tipo_operacao === 'SVO' ? 'ORDEM_SVO' : 'VIAGEM_FROTA') : null,
@@ -164,6 +185,7 @@ export function useViagensMotorista() {
     iniciando,
     setIniciando,
     salvarInicio,
+    reconciliarOperacao,
     finalizando,
     setFinalizando,
     salvarFim,

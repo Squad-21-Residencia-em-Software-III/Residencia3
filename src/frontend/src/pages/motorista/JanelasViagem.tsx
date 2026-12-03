@@ -9,6 +9,12 @@ import type { ViagensMotorista } from './useViagensMotorista';
 /** Detalhes, saída, chegada e avisos, compartilhados por Início e Viagens. */
 export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
   const { iniciando, finalizando, chegando, detalhes, podeExecutar } = painel;
+  const reconciliar = (viagem: Viagem, fechar: () => void) => async (contexto: Parameters<ViagensMotorista['reconciliarOperacao']>[1], signal: AbortSignal) => {
+    const resultado = await painel.reconciliarOperacao(viagem, contexto, signal);
+    if (signal.aborted) return resultado;
+    if (resultado.status === 'CONCLUIDO' || resultado.status === 'OBSOLETO') fechar();
+    return resultado;
+  };
   /** Fecha os detalhes antes da ação, que abre a própria janela ou mostra um aviso. */
   const aposFechar = (acao: (v: Viagem) => void) => (v: Viagem) => {
     painel.fecharDetalhes();
@@ -50,6 +56,7 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
           viagem={iniciando}
           onClose={() => painel.setIniciando(null)}
           onSalvar={painel.salvarInicio}
+          onReconciliarOperacao={reconciliar(iniciando, () => painel.setIniciando(null))}
         />
       )}
       {finalizando && (
@@ -59,6 +66,7 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
           onClose={() => painel.setFinalizando(null)}
           onSalvar={painel.salvarFim}
           onEntregue={() => painel.abrirDetalhes(finalizando)}
+          onReconciliarOperacao={reconciliar(finalizando, () => painel.setFinalizando(null))}
         />
       )}
       {chegando && (
@@ -67,6 +75,7 @@ export function JanelasViagem({ painel }: { painel: ViagensMotorista }) {
           viagem={chegando}
           onClose={() => painel.setChegando(null)}
           onConfirmar={painel.confirmarChegadaComGps}
+          onReconciliarOperacao={reconciliar(chegando, () => painel.setChegando(null))}
         />
       )}
       <AvisoFlutuante aviso={painel.aviso} onFechar={painel.fecharAviso} />

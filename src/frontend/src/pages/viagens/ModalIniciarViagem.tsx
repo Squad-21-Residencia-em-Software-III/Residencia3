@@ -9,7 +9,7 @@ import { ERRO_LIMITE_ODOMETRO, KM_ODOMETRO_MAXIMO } from './limiteOdometro';
 import { SecaoMarcoGps } from './SecaoMarcoGps';
 import { SituacaoFotoOdometro } from './SituacaoFotoOdometro';
 import { mensagemFalhaTransicao, useFotoOdometro } from './useFotoOdometro';
-import { useMarcoGps } from './useMarcoGps';
+import { useMarcoGps, type OpcoesUseMarcoGps } from './useMarcoGps';
 
 interface ModalIniciarViagemProps {
   viagem: Viagem;
@@ -20,6 +20,7 @@ interface ModalIniciarViagemProps {
   compacto?: boolean;
   /** Km atual do veículo, só como referência do valor mínimo. */
   kmReferencia?: number;
+  onReconciliarOperacao?: OpcoesUseMarcoGps['onReconciliarOperacao'];
 }
 
 export function ModalIniciarViagem({
@@ -28,6 +29,7 @@ export function ModalIniciarViagem({
   onSalvar,
   compacto = false,
   kmReferencia,
+  onReconciliarOperacao,
 }: ModalIniciarViagemProps) {
   const [kmInicial, setKmInicial] = useState<string>('');
   const [erro, setErro] = useState<string>('');
@@ -37,8 +39,10 @@ export function ModalIniciarViagem({
   const foto = useFotoOdometro(viagem, 'SAIDA');
   const gps = useMarcoGps({
     viagem,
+    registro: viagem,
     etapa: 'SAIDA',
     excecaoFotoId: foto.pedido?.id,
+    onReconciliarOperacao,
   });
 
   const handleSubmit = async (e: FormEvent) => {

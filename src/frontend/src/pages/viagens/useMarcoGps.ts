@@ -20,23 +20,36 @@ import {
   type FalhaGpsOperacional,
   type PosicaoGpsOperacional,
 } from '../../utils/geolocalizacaoOperacional';
+import { reconciliarOperacaoGps } from './reconciliarOperacaoGps';
 
 export type EtapaOperacionalModal = 'SAIDA' | 'CHEGADA' | 'ENTREGA' | 'FINAL';
 
-export type EstadoReconciliacaoOperacao = {
-  status: 'CONCLUIDO' | 'PENDENTE' | 'INDETERMINADO';
-  deslocamentoId?: number | null;
-};
+export interface ContextoReconciliacaoOperacao {
+  operacao: Viagem['tipo_operacao'];
+  registroId: number;
+  etapa: EtapaOperacionalModal;
+  versao: number | null;
+  deslocamentoId: number | null;
+}
+
+export interface EstadoReconciliacaoOperacao extends ContextoReconciliacaoOperacao {
+  status: 'CONCLUIDO' | 'PENDENTE' | 'INDETERMINADO' | 'OBSOLETO';
+  registroAtual?: Viagem;
+}
 
 export interface OpcoesUseMarcoGps {
   viagem: Pick<Viagem, 'id' | 'tipo_operacao'>;
+  registro?: Viagem;
   etapa: EtapaOperacionalModal;
   deslocamentoId?: number;
   habilitado?: boolean;
   /** Quando há pedido de dispensa de foto no mesmo marco (SAIDA ou FINAL), vincula o pedido combinado. */
   excecaoFotoId?: number;
   /** Consulta o estado operacional canônico quando o resultado do envio é incerto. */
-  onReconciliarOperacao?: () => EstadoReconciliacaoOperacao | Promise<EstadoReconciliacaoOperacao>;
+  onReconciliarOperacao?: (
+    contexto: ContextoReconciliacaoOperacao,
+    signal: AbortSignal,
+  ) => EstadoReconciliacaoOperacao | Promise<EstadoReconciliacaoOperacao>;
 }
 
 export interface EstadoConflitoMarco {
@@ -142,6 +155,7 @@ function useAuthSeguro() {
  */
 export function useMarcoGps({
   viagem,
+  registro,
   etapa,
   deslocamentoId,
   habilitado = true,
@@ -212,6 +226,7 @@ export function useMarcoGps({
   const operacaoCapturaIdRef = useRef(0);
   const operacaoDispensasIdRef = useRef(0);
   const operacaoSolicitarDispensaIdRef = useRef(0);
+  const reconciliacaoCtrlRef = useRef<AbortController | null>(null);
   const tentativaCongeladaRef = useRef<{ chave: string; entrada: EntradaMarcoGps } | null>(null);
 
   const alvo = useMemo(
@@ -225,6 +240,17 @@ export function useMarcoGps({
           )
         : null,
     [deslocamentoId, etapa, politica, tipoOperacao, viagemId],
+  );
+
+  const contextoReconciliacao = useMemo<ContextoReconciliacaoOperacao>(
+    () => ({
+      operacao: tipoOperacao,
+      registroId: viagemId,
+      etapa,
+      versao: politica?.versao ?? null,
+      deslocamentoId: deslocamentoId ?? politica?.deslocamentoId ?? null,
+    }),
+    [deslocamentoId, etapa, politica?.deslocamentoId, politica?.versao, tipoOperacao, viagemId],
   );
 
   const exigido = flagGpsAtiva && !acessoRevogado && politica?.gpsObrigatorio === true;
@@ -304,6 +330,8 @@ export function useMarcoGps({
     dispensasCtrlRef.current = null;
     solicitarDispensaCtrlRef.current?.abort();
     solicitarDispensaCtrlRef.current = null;
+    reconciliacaoCtrlRef.current?.abort();
+    reconciliacaoCtrlRef.current = null;
   }, []);
 
   const perderAutorizacao = useCallback(
@@ -509,7 +537,9 @@ export function useMarcoGps({
             encerrado: true,
             mensagem: `O deslocamento desta ação mudou no servidor (agora #${resultado.deslocamentoId ?? 'indisponível'}). Feche este modal e abra uma nova ação para o deslocamento atual.`,
           });
-          void Promise.resolve(onReconciliarRef.current?.()).catch(() => undefined);
+          void Promise.resolve(
+            onReconciliarRef.current?.(contextoReconciliacao, ctrl.signal),
+          ).catch(() => undefined);
           return;
         }
 
@@ -519,7 +549,9 @@ export function useMarcoGps({
           setPosicao(null);
           setDispensas([]);
           setRevalidacaoDispensaPendente(false);
-          void Promise.resolve(onReconciliarRef.current?.()).catch(() => undefined);
+          void Promise.resolve(
+            onReconciliarRef.current?.(contextoReconciliacao, ctrl.signal),
+          ).catch(() => undefined);
 
           const acaoEncerrada =
             tipoOperacao === 'SVO' &&
@@ -610,7 +642,9 @@ export function useMarcoGps({
               encerrado: true,
               mensagem: mensagemDeErro(erro),
             });
-            void Promise.resolve(onReconciliarRef.current?.()).catch(() => undefined);
+            void Promise.resolve(
+              onReconciliarRef.current?.(contextoReconciliacao, ctrl.signal),
+            ).catch(() => undefined);
             return;
           }
           setConflitoMarco({
@@ -640,6 +674,7 @@ export function useMarcoGps({
       etapa,
       flagGpsAtiva,
       perderAutorizacao,
+      politica,
       posicao,
       tipoOperacao,
       viagemId,
@@ -941,6 +976,10 @@ export function useMarcoGps({
   const reconciliarReenvio = useCallback(async () => {
     const ctx = contextoRef.current;
     const gen = geracaoRef.current;
+    reconciliacaoCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    reconciliacaoCtrlRef.current = ctrl;
+    const contexto = contextoReconciliacao;
     setConflitoMarco({
       reconciliando: true,
       encerrado: true,
@@ -950,10 +989,48 @@ export function useMarcoGps({
 
     try {
       const reconciliar = onReconciliarRef.current;
-      const resultado = reconciliar ? await reconciliar() : undefined;
-      if (ctx !== contextoRef.current || gen !== geracaoRef.current) return;
+      const resultado = reconciliar
+        ? await reconciliar(contexto, ctrl.signal)
+        : registro
+          ? await reconciliarOperacaoGps(registro, contexto, ctrl.signal)
+          : undefined;
+      if (
+        ctrl.signal.aborted ||
+        ctx !== contextoRef.current ||
+        gen !== geracaoRef.current
+      ) return;
 
-      if (resultado?.status === 'CONCLUIDO') {
+      const identidadeCorreta =
+        resultado?.operacao === contexto.operacao &&
+        resultado.registroId === contexto.registroId &&
+        resultado.etapa === contexto.etapa &&
+        (resultado.versao === null || Number.isSafeInteger(resultado.versao)) &&
+        (resultado.deslocamentoId === null || Number.isSafeInteger(resultado.deslocamentoId));
+
+      if (!identidadeCorreta) {
+        setConflitoMarco({
+          reconciliando: false,
+          encerrado: true,
+          reenvioIndeterminado: true,
+          mensagem: 'A consulta não confirmou a identidade e a etapa da operação. A tentativa permanece bloqueada.',
+        });
+        return;
+      }
+
+      if (resultado.status === 'OBSOLETO') {
+        tentativaCongeladaRef.current = null;
+        setPosicao(null);
+        setFalhaGps(null);
+        setDispensas([]);
+        setConflitoMarco({
+          reconciliando: false,
+          encerrado: true,
+          mensagem: 'A operação foi cancelada, alterada ou deixou de corresponder a este modal. Feche esta ação e atualize a tela.',
+        });
+        return;
+      }
+
+      if (resultado.status === 'CONCLUIDO') {
         tentativaCongeladaRef.current = null;
         setPosicao(null);
         setDispensas([]);
@@ -966,8 +1043,8 @@ export function useMarcoGps({
       }
 
       if (
-        resultado?.status === 'PENDENTE' &&
-        (deslocamentoId === undefined || resultado.deslocamentoId === deslocamentoId)
+        resultado.status === 'PENDENTE' &&
+        resultado.deslocamentoId === contexto.deslocamentoId
       ) {
         tentativaCongeladaRef.current = null;
         setPosicao(null);
@@ -979,33 +1056,23 @@ export function useMarcoGps({
         return;
       }
 
-      if (!reconciliar) {
-        const ctrl = new AbortController();
-        politicaCtrlRef.current?.abort();
-        politicaCtrlRef.current = ctrl;
-        const opId = ++operacaoPoliticaIdRef.current;
-        const politicaAtual = await marcoGpsApi.consultarPolitica(tipoOperacao, viagemId, ctrl.signal);
-        if (
-          ctrl.signal.aborted ||
-          ctx !== contextoRef.current ||
-          gen !== geracaoRef.current ||
-          opId !== operacaoPoliticaIdRef.current
-        ) return;
-        setPolitica(politicaAtual);
-      }
-
       setConflitoMarco({
         reconciliando: false,
         encerrado: true,
         reenvioIndeterminado: true,
         mensagem:
-          resultado?.status === 'PENDENTE' ||
-          (resultado?.deslocamentoId !== undefined && resultado.deslocamentoId !== deslocamentoId)
+          resultado.status === 'PENDENTE' ||
+          resultado.deslocamentoId !== contexto.deslocamentoId
             ? 'O deslocamento atual mudou. Feche este modal e abra uma nova ação para o deslocamento correto.'
             : 'Não foi possível confirmar o resultado da operação. A tentativa está bloqueada; atualize o estado antes de qualquer novo envio.',
       });
     } catch (erro) {
-      if (ctx !== contextoRef.current || gen !== geracaoRef.current) return;
+      if (
+        ctrl.signal.aborted ||
+        ctx !== contextoRef.current ||
+        gen !== geracaoRef.current ||
+        (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
+      ) return;
       if (ehErroAutorizacao(erro)) {
         perderAutorizacao(erro);
         return;
@@ -1017,7 +1084,12 @@ export function useMarcoGps({
         mensagem: `${mensagemDeErro(erro)} A tentativa está bloqueada; atualize o estado antes de qualquer novo envio.`,
       });
     }
-  }, [deslocamentoId, consultarPolitica, perderAutorizacao, tipoOperacao, viagemId]);
+  }, [
+    contextoReconciliacao,
+    consultarPolitica,
+    perderAutorizacao,
+    registro,
+  ]);
 
   const tratarErroTransicao = useCallback(
     (erro: unknown) => {

@@ -56,6 +56,7 @@ import {
   podeReprogramarAdministrativa,
 } from './viagens/ModalReprogramarAdministrativa';
 import { useRegistrarChegada } from './viagens/useRegistrarChegada';
+import { reconciliarOperacaoGps } from './viagens/reconciliarOperacaoGps';
 import { usePermissao } from '../utils/permissoes';
 
 type FiltroStatusViagem =
@@ -546,6 +547,23 @@ function PainelViagens({
     else await viagensApi.finalizar(viagemFinalizar, kmFinal, evidenciaId);
     await carregarViagens();
     exibirFeedback(`Viagem #${viagemFinalizar.id} finalizada com sucesso.`);
+  };
+
+  const reconciliar = (registro: Viagem, fechar: () => void) => async (
+    contexto: Parameters<typeof reconciliarOperacaoGps>[1],
+    signal: AbortSignal,
+  ) => {
+    const resultado = await reconciliarOperacaoGps(registro, contexto, signal);
+    if (signal.aborted) return resultado;
+    setViagens((anteriores) =>
+      anteriores.flatMap((item) =>
+        chaveViagem(item) === chaveViagem(registro)
+          ? (resultado.registroAtual ? [resultado.registroAtual] : [])
+          : [item],
+      ),
+    );
+    if (resultado.status === 'CONCLUIDO' || resultado.status === 'OBSOLETO') fechar();
+    return resultado;
   };
 
   const handleConfirmarCancelamento = async () => {
@@ -1205,6 +1223,7 @@ function PainelViagens({
           viagem={viagemIniciar}
           onClose={() => setViagemIniciar(null)}
           onSalvar={handleIniciarViagem}
+          onReconciliarOperacao={reconciliar(viagemIniciar, () => setViagemIniciar(null))}
         />
       )}
 
@@ -1213,6 +1232,7 @@ function PainelViagens({
           viagem={viagemFinalizar}
           onClose={() => setViagemFinalizar(null)}
           onSalvar={handleFinalizarViagem}
+          onReconciliarOperacao={reconciliar(viagemFinalizar, () => setViagemFinalizar(null))}
         />
       )}
 
@@ -1221,6 +1241,7 @@ function PainelViagens({
           viagem={viagemChegada}
           onClose={() => setViagemChegada(null)}
           onConfirmar={confirmarChegadaComGps}
+          onReconciliarOperacao={reconciliar(viagemChegada, () => setViagemChegada(null))}
         />
       )}
 

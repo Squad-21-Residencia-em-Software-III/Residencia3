@@ -17,6 +17,7 @@ import { ModalChegadaLocalSvo } from './ModalChegadaLocalSvo';
 import { ModalExcecoesOdometro } from './ModalExcecoesOdometro';
 import { ModalFinalizarViagem } from './ModalFinalizarViagem';
 import { ModalIniciarViagem } from './ModalIniciarViagem';
+import type { ContextoReconciliacaoOperacao } from './useMarcoGps';
 import { SecaoDispensasGpsGestor } from './SecaoDispensasGpsGestor';
 
 vi.mock('../../contexts/AuthContext', () => ({
@@ -378,6 +379,110 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
     });
   });
 
+  it('ModalIniciarViagem reconhece saída já concluída e não repete a transição', async () => {
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+      versao: 1,
+      gpsObrigatorio: true,
+      deslocamentoId: null,
+      saidaFisicaRegistrada: false,
+      ordemReferenciaFinal: null,
+    });
+    const onSalvar = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'));
+    const onReconciliarOperacao = vi.fn(async (contexto: ContextoReconciliacaoOperacao) => ({
+      ...contexto,
+      status: 'CONCLUIDO' as const,
+    }));
+    render(
+      <ModalIniciarViagem
+        viagem={viagemAdm}
+        onClose={vi.fn()}
+        onSalvar={onSalvar}
+        onReconciliarOperacao={onReconciliarOperacao}
+      />,
+    );
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.change(screen.getByLabelText(/Odômetro de Saída/i), { target: { value: '48215' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
+    await screen.findByText(/A chave de reenvio não pode mais ser usada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar estado da operação/i }));
+
+    expect(await screen.findByText(/operação já foi concluída/i)).toBeInTheDocument();
+    expect(onSalvar).toHaveBeenCalledOnce();
+    expect(onReconciliarOperacao).toHaveBeenCalledOnce();
+  });
+
+  it('ModalChegadaLocalSvo só cria nova intenção após confirmar chegada pendente', async () => {
+    simularUsuario(motoristaSvo);
+    vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+      versao: 2,
+      gpsObrigatorio: true,
+      deslocamentoId: 77,
+      saidaFisicaRegistrada: true,
+      ordemReferenciaFinal: null,
+    });
+    const onConfirmar = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'))
+      .mockResolvedValueOnce(undefined);
+    const onReconciliarOperacao = vi.fn(async (contexto: ContextoReconciliacaoOperacao) => ({
+      ...contexto,
+      status: 'PENDENTE' as const,
+    }));
+    render(
+      <ModalChegadaLocalSvo
+        viagem={coletaSvo}
+        onClose={vi.fn()}
+        onConfirmar={onConfirmar}
+        onReconciliarOperacao={onReconciliarOperacao}
+      />,
+    );
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar chegada/i }));
+    await screen.findByText(/A chave de reenvio não pode mais ser usada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar estado da operação/i }));
+    await waitFor(() => expect(capturarPosicaoOperacional).toHaveBeenCalledTimes(2));
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Tentar novamente/i }));
+
+    await waitFor(() => expect(onConfirmar).toHaveBeenCalledTimes(2));
+    expect(onConfirmar.mock.calls[0]![1]?.deslocamentoId).toBe(77);
+    expect(onConfirmar.mock.calls[1]![1]?.deslocamentoId).toBe(77);
+    expect(onConfirmar.mock.calls[1]![1]?.chave).not.toBe(onConfirmar.mock.calls[0]![1]?.chave);
+  });
+
+  it('ModalFinalizarViagem atualiza contexto e evidencia após confirmar finalização pendente', async () => {
+    const onSalvar = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'))
+      .mockResolvedValueOnce(undefined);
+    const onReconciliarOperacao = vi.fn(async (contexto: ContextoReconciliacaoOperacao) => ({
+      ...contexto,
+      status: 'PENDENTE' as const,
+    }));
+    render(
+      <ModalFinalizarViagem
+        viagem={viagemAdm}
+        onClose={vi.fn()}
+        onSalvar={onSalvar}
+        onReconciliarOperacao={onReconciliarOperacao}
+      />,
+    );
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.change(screen.getByLabelText(/Odômetro Final/i), { target: { value: '48220' } });
+    fireEvent.click(screen.getByRole('button', { name: /Confirmar Chegada e Concluir/i }));
+    await screen.findByText(/A chave de reenvio não pode mais ser usada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar estado da operação/i }));
+    await waitFor(() => expect(capturarPosicaoOperacional).toHaveBeenCalledTimes(2));
+    await screen.findByText(/Localização GPS capturada/i);
+    fireEvent.click(screen.getByRole('button', { name: /Tentar novamente/i }));
+
+    await waitFor(() => expect(onSalvar).toHaveBeenCalledTimes(2));
+    expect(onSalvar.mock.calls[1]![2]?.chave).not.toBe(onSalvar.mock.calls[0]![2]?.chave);
+    expect(onSalvar.mock.calls[1]![2]?.versao).toBe(1);
+  });
+
   it('painel gerencial aprova/revoga dispensa GPS e revisa emergências GPS em aba dedicada', async () => {
     simularUsuario(gestorFrota);
     vi.mocked(marcoGpsApi.consultarDispensas).mockResolvedValue([
@@ -590,8 +695,19 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
       .fn()
       .mockRejectedValueOnce(new ApiError('Versão incompatível', 409, [], 'GPS_MARCO_CONFLITO'))
       .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'));
+    const onReconciliarOperacao = vi.fn(async (contexto: ContextoReconciliacaoOperacao) => ({
+      ...contexto,
+      status: 'INDETERMINADO' as const,
+    }));
 
-    render(<ModalIniciarViagem viagem={viagemAdm} onClose={vi.fn()} onSalvar={onSalvar} />);
+    render(
+      <ModalIniciarViagem
+        viagem={viagemAdm}
+        onClose={vi.fn()}
+        onSalvar={onSalvar}
+        onReconciliarOperacao={onReconciliarOperacao}
+      />,
+    );
     await screen.findByText(/Localização GPS capturada/i);
 
     fireEvent.change(screen.getByLabelText(/Odômetro de Saída/i), { target: { value: '48215' } });
@@ -665,10 +781,12 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
     const onSalvar = vi.fn().mockRejectedValue(
       new ApiError('Versão ou deslocamento incompatível', 409, [], 'GPS_MARCO_CONFLITO'),
     );
-    const onReconciliarOperacao = vi.fn().mockResolvedValue({
-      status: 'INDETERMINADO',
+    const onReconciliarOperacao = vi.fn(async (contexto: ContextoReconciliacaoOperacao) => ({
+      ...contexto,
+      versao: 3,
+      status: 'OBSOLETO' as const,
       deslocamentoId: 81,
-    });
+    }));
     render(
       <ModalFinalizarViagem
         viagem={coletaSvo}
@@ -701,7 +819,11 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
     const onSalvar = vi
       .fn()
       .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'));
-    const onReconciliarOperacao = vi.fn().mockResolvedValue({ status: 'CONCLUIDO', deslocamentoId: 80 });
+    const onReconciliarOperacao = vi.fn(async (contexto: ContextoReconciliacaoOperacao) => ({
+      ...contexto,
+      status: 'CONCLUIDO' as const,
+      deslocamentoId: 80,
+    }));
     render(
       <ModalFinalizarViagem
         viagem={coletaSvo}
@@ -735,7 +857,11 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
       .fn()
       .mockRejectedValueOnce(new ApiError('Conflito de reenvio', 409, [], 'GPS_REENVIO_CONFLITO'))
       .mockResolvedValueOnce(undefined);
-    const onReconciliarOperacao = vi.fn().mockResolvedValue({ status: 'PENDENTE', deslocamentoId: 80 });
+    const onReconciliarOperacao = vi.fn(async (contexto: ContextoReconciliacaoOperacao) => ({
+      ...contexto,
+      status: 'PENDENTE' as const,
+      deslocamentoId: 80,
+    }));
     render(
       <ModalFinalizarViagem
         viagem={coletaSvo}

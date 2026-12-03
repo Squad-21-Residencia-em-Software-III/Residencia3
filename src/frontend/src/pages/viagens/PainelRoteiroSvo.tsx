@@ -249,23 +249,33 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
               encerramento={{ ...encerramento, deslocamentoId: dados.deslocamentoId }}
               compacto={!gestor}
               onClose={() => setEncerrando(false)}
-              onReconciliarOperacao={async () => {
+              onReconciliarOperacao={async (contexto, signal) => {
                 const atual = await roteiroSvoApi.porOrdem(ordem.id);
+                if (signal.aborted) return { ...contexto, status: 'INDETERMINADO' };
                 consulta.recarregar();
-                if (!atual) return { status: 'INDETERMINADO' };
+                if (!atual) return { ...contexto, status: 'INDETERMINADO' };
                 if (atual.deslocamentoId !== dados.deslocamentoId) {
                   setEncerrando(false);
-                  return { status: 'INDETERMINADO', deslocamentoId: atual.deslocamentoId };
+                  return {
+                    ...contexto,
+                    versao: atual.versao,
+                    deslocamentoId: atual.deslocamentoId,
+                    status: 'OBSOLETO',
+                  };
                 }
-                if (atual.status === 'CONCLUIDO') setEncerrando(false);
+                if (atual.status === 'CONCLUIDO' || atual.status === 'CANCELADO') setEncerrando(false);
                 return {
+                  ...contexto,
+                  versao: atual.versao,
+                  deslocamentoId: atual.deslocamentoId,
                   status:
                     atual.status === 'CONCLUIDO'
                       ? 'CONCLUIDO'
-                      : atual.status === 'EM_CURSO'
-                        ? 'PENDENTE'
-                        : 'INDETERMINADO',
-                  deslocamentoId: atual.deslocamentoId,
+                      : atual.status === 'CANCELADO'
+                        ? 'OBSOLETO'
+                        : atual.status === 'EM_CURSO'
+                          ? 'PENDENTE'
+                          : 'INDETERMINADO',
                 };
               }}
               onSalvar={async (km, evidenciaId, marcoGps) => {

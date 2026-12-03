@@ -5,13 +5,14 @@ import { mensagemDeErro } from '../../services/api/http';
 import type { Viagem } from '../../types/viagem';
 import { CLASSES_ACOES_FOLHA } from './acoesFolha';
 import { SecaoMarcoGps } from './SecaoMarcoGps';
-import { useMarcoGps } from './useMarcoGps';
+import { useMarcoGps, type OpcoesUseMarcoGps } from './useMarcoGps';
 
 interface ModalChegadaLocalSvoProps {
   viagem: Viagem;
   compacto?: boolean;
   onClose: () => void;
   onConfirmar: (viagem: Viagem, marcoGps?: EntradaMarcoGps) => Promise<void>;
+  onReconciliarOperacao?: OpcoesUseMarcoGps['onReconciliarOperacao'];
 }
 
 /**
@@ -23,12 +24,18 @@ export function ModalChegadaLocalSvo({
   compacto = false,
   onClose,
   onConfirmar,
+  onReconciliarOperacao,
 }: ModalChegadaLocalSvoProps) {
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
   const envioEmCurso = useRef(false);
-  const gps = useMarcoGps({ viagem, etapa: 'CHEGADA' });
+  const gps = useMarcoGps({
+    viagem,
+    registro: viagem,
+    etapa: 'CHEGADA',
+    onReconciliarOperacao,
+  });
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
