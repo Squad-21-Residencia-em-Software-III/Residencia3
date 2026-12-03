@@ -16,10 +16,18 @@ import { possuiPermissaoInternaSvo } from '../middlewares/verificarAcessoPortalS
 import { authService, type SessaoEmitida } from '../services/authService';
 import { alterarSenhaSchema, loginSchema } from '../validators/authSchemas';
 
-// O access token vai no corpo; o refresh token só no cookie HttpOnly, nunca no JSON
-function responderSessao(res: Response, sessao: SessaoEmitida): void {
+const FORMATO_TOKEN_CSRF = /^[a-f0-9]{64}$/;
+
+// O access token vai no corpo; o refresh token só no cookie HttpOnly, nunca no JSON.
+// Em /refresh, preserva o token CSRF válido da mesma sessão para evitar corrida entre abas;
+// em /login e /senha (substituição de sessão), rotaciona para um novo token aleatório.
+function responderSessao(res: Response, sessao: SessaoEmitida, tokenCsrfPreservado?: string): void {
+  const tokenCsrf =
+    tokenCsrfPreservado && FORMATO_TOKEN_CSRF.test(tokenCsrfPreservado)
+      ? tokenCsrfPreservado
+      : randomBytes(32).toString('hex');
   res.cookie(COOKIE_REFRESH, sessao.refreshToken, opcoesCookieRefresh(sessao.sessaoExp));
-  res.cookie(nomeCookieCsrf(), randomBytes(32).toString('hex'), opcoesCookieCsrf(sessao.sessaoExp));
+  res.cookie(nomeCookieCsrf(), tokenCsrf, opcoesCookieCsrf(sessao.sessaoExp));
   res.json(sessao.resposta);
 }
 
@@ -35,7 +43,12 @@ export const authController = {
     if (typeof refreshToken !== 'string' || !refreshToken) {
       throw new AppError('Token inválido ou expirado', 401);
     }
-    responderSessao(res, await authService.renovarSessao(refreshToken));
+    const tokenCsrfAtual: unknown = req.cookies?.[nomeCookieCsrf()];
+    responderSessao(
+      res,
+      await authService.renovarSessao(refreshToken),
+      typeof tokenCsrfAtual === 'string' ? tokenCsrfAtual : undefined,
+    );
   },
 
   // Remove o cookie deste navegador. Não revoga cópias do token, que valem até expirar

@@ -83,20 +83,36 @@ export const tokenStorage = {
   },
 };
 
+export const TRAVA_COOKIE_AUTH = 'fsph-auth-cookie';
+
+/**
+ * Serializa operações que leem/atualizam os cookies de sessão e CSRF entre abas do navegador
+ * (login, logout, restauração no F5 e renovação silenciosa por 401).
+ */
+export function comTravaDeCookie<T>(acao: () => Promise<T>): Promise<T> {
+  if (typeof navigator === 'undefined' || typeof navigator.locks?.request !== 'function') {
+    return acao();
+  }
+  return navigator.locks.request(TRAVA_COOKIE_AUTH, acao);
+}
+
 let renovacaoEmAndamento: { revisao: number; resultado: Promise<boolean> } | null = null;
 
 async function renovarSessao(revisao: number): Promise<boolean> {
   try {
-    const resposta = await fetch(new URL(`${BASE_URL}/auth/refresh`, window.location.origin), {
-      method: 'POST',
-      headers: { Accept: 'application/json', ...cabecalhoCsrf() },
-      credentials: 'include',
+    return await comTravaDeCookie(async () => {
+      if (revisao !== revisaoSessao) return false;
+      const resposta = await fetch(new URL(`${BASE_URL}/auth/refresh`, window.location.origin), {
+        method: 'POST',
+        headers: { Accept: 'application/json', ...cabecalhoCsrf() },
+        credentials: 'include',
+      });
+      if (!resposta.ok) return false;
+      const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
+      if (!sessao?.token || revisao !== revisaoSessao) return false;
+      accessToken = sessao.token;
+      return true;
     });
-    if (!resposta.ok) return false;
-    const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
-    if (!sessao?.token || revisao !== revisaoSessao) return false;
-    accessToken = sessao.token;
-    return true;
   } catch {
     return false;
   }

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EVENTO_SESSAO_EXPIRADA,
+  TRAVA_COOKIE_AUTH,
   limparResiduosArmazenamento,
   request,
   tokenStorage,
@@ -96,6 +97,88 @@ describe('http: token em memória e silent refresh via cookie HttpOnly', () => {
     expect((chamadaRefresh[1] as { body?: string }).body).toBeUndefined();
     expect(autorizacao(fetchMock.mock.calls[2]!)).toBe('Bearer access-novo');
     expect(tokenStorage.get()).toBe('access-novo');
+  });
+
+  it('coordena a renovação silenciosa pela trava fsph-auth-cookie entre abas e lê o CSRF mais recente antes de enviar', async () => {
+    tokenStorage.set('access-expirado');
+    document.cookie = 'csrfToken=csrf-antigo; path=/; SameSite=Strict';
+
+    const locksOriginais = navigator.locks;
+    const nomesTrava: string[] = [];
+    let liberarOutraAba: () => void = () => undefined;
+    const outraAbaEmCurso = new Promise<void>((resolve) => {
+      liberarOutraAba = resolve;
+    });
+
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: vi.fn(async (nome: string, cb: () => Promise<unknown>) => {
+          nomesTrava.push(nome);
+          await outraAbaEmCurso;
+          return cb();
+        }),
+      },
+    });
+
+    try {
+      fetchMock
+        .mockResolvedValueOnce(resposta(401, { erro: 'Token inválido ou expirado' }))
+        .mockResolvedValueOnce(resposta(200, { token: 'access-novo' }))
+        .mockResolvedValueOnce(resposta(200, { ok: true }));
+
+      const pendente = request('GET', '/veiculos');
+
+      // Enquanto a outra aba segura a trava, o refresh ainda não foi disparado; ela atualiza o cookie CSRF e libera.
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      document.cookie = 'csrfToken=csrf-atualizado-outra-aba; path=/; SameSite=Strict';
+      liberarOutraAba();
+
+      await expect(pendente).resolves.toEqual({ ok: true });
+      expect(nomesTrava).toEqual([TRAVA_COOKIE_AUTH]);
+      const chamadaRefresh = fetchMock.mock.calls[1]!;
+      expect(String(chamadaRefresh[0])).toContain('/auth/refresh');
+      expect((chamadaRefresh[1] as { headers: Record<string, string> }).headers['X-CSRF-Token']).toBe(
+        'csrf-atualizado-outra-aba',
+      );
+    } finally {
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: locksOriginais });
+    }
+  });
+
+  it('não dispara /auth/refresh se a sessão mudar enquanto aguarda a trava fsph-auth-cookie', async () => {
+    tokenStorage.set('access-expirado');
+    const locksOriginais = navigator.locks;
+    let liberarOutraAba: () => void = () => undefined;
+    const outraAbaEmCurso = new Promise<void>((resolve) => {
+      liberarOutraAba = resolve;
+    });
+
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: vi.fn(async (_nome: string, cb: () => Promise<unknown>) => {
+          await outraAbaEmCurso;
+          return cb();
+        }),
+      },
+    });
+
+    try {
+      fetchMock.mockResolvedValueOnce(resposta(401, { erro: 'Token inválido ou expirado' }));
+      const pendente = request('GET', '/veiculos');
+      await Promise.resolve();
+      await Promise.resolve();
+      tokenStorage.clear();
+      liberarOutraAba();
+
+      await expect(pendente).rejects.toMatchObject({ status: 401 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: locksOriginais });
+    }
   });
 
   it('renova o token da fila e devolve o controle para revalidar sem repetir a mutação', async () => {

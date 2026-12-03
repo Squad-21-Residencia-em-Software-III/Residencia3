@@ -297,6 +297,51 @@ describe('Proteção contra CSRF nas rotas de sessão', () => {
     expect(logout.status).toBe(204);
   });
 
+  it('preserva o token CSRF válido durante /refresh na mesma sessão e rotaciona ao trocar sessão em /login e /senha', async () => {
+    const login1 = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', ORIGEM_FRONT)
+      .send({ email: 'g@exemplo.com', senha: 'Senha123' });
+    expect(login1.status).toBe(200);
+    const tokenInicial = /csrfToken=([a-f0-9]{64});/.exec(cookieCsrf(login1) ?? '')?.[1];
+    expect(tokenInicial).toMatch(/^[a-f0-9]{64}$/);
+
+    // Fluxo login → refresh (inclusive renovações sucessivas entre abas): mantém o mesmo token CSRF da sessão
+    const refresh1 = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', ORIGEM_FRONT)
+      .set('Cookie', `refreshToken=${REFRESH}; csrfToken=${tokenInicial}`)
+      .set('X-CSRF-Token', tokenInicial!);
+    expect(refresh1.status).toBe(200);
+    expect(cookieCsrf(refresh1)).toContain(`csrfToken=${tokenInicial};`);
+
+    // Sessão legada sem cookie CSRF ainda consegue renovar e recebe um token CSRF novo de 64 hex
+    const refreshLegado = await request(app)
+      .post('/api/auth/refresh')
+      .set('Origin', ORIGEM_FRONT)
+      .set('Cookie', `refreshToken=${REFRESH}`);
+    expect(refreshLegado.status).toBe(200);
+    expect(cookieCsrf(refreshLegado)).toMatch(/csrfToken=[a-f0-9]{64};/);
+
+    // Substituição de sessão em /login e /senha rotaciona o token CSRF
+    const login2 = await request(app)
+      .post('/api/auth/login')
+      .set('Origin', ORIGEM_FRONT)
+      .send({ email: 'g@exemplo.com', senha: 'Senha123' });
+    const tokenLogin2 = /csrfToken=([a-f0-9]{64});/.exec(cookieCsrf(login2) ?? '')?.[1];
+    expect(tokenLogin2).toMatch(/^[a-f0-9]{64}$/);
+    expect(tokenLogin2).not.toBe(tokenInicial);
+
+    const senha = await request(app)
+      .patch('/api/auth/senha')
+      .set('Origin', ORIGEM_FRONT)
+      .set('Authorization', 'Bearer access.atual.token')
+      .send({ senhaAtual: 'Senha123', novaSenha: 'NovaSenha123' });
+    const tokenSenha = /csrfToken=([a-f0-9]{64});/.exec(cookieCsrf(senha) ?? '')?.[1];
+    expect(tokenSenha).toMatch(/^[a-f0-9]{64}$/);
+    expect(tokenSenha).not.toBe(tokenLogin2);
+  });
+
   it.each(rotas)('%s %s rejeita cabeçalhos ausentes mesmo com cookie', async (metodo, rota) => {
     const res = await request(app)[metodo](rota).set('Cookie', `refreshToken=${REFRESH}`).set('Authorization', 'Bearer token').send({});
     expect(res.status).toBe(403);
