@@ -101,6 +101,17 @@ try {
   const contexto = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ['geolocation'],
     geolocation: { latitude: -10.915, longitude: -37.07, accuracy: 5 } });
   const pagina = await contexto.newPage();
+  if (process.env.PARADAS_BROWSER_GPS_REGULAR === '1') {
+    await pagina.addInitScript(() => {
+      const posicao = () => ({
+        timestamp: Date.now(),
+        coords: { latitude: -10.915, longitude: -37.07, accuracy: 5 },
+      });
+      navigator.geolocation.watchPosition = (ok) => setInterval(() => ok(posicao()), 7500);
+      navigator.geolocation.clearWatch = (id) => clearInterval(id);
+      navigator.geolocation.getCurrentPosition = (ok) => setTimeout(() => ok(posicao()), 0);
+    });
+  }
   const avaliacoes = {};
   pagina.on('response', async (r) => {
     if (!r.url().endsWith(`/paradas/${parada.id}/avaliar-permanencia`)) return;
@@ -153,7 +164,6 @@ try {
   assert.equal(avaliacoes.CRITERIOS_NAO_ATENDIDOS, antesDeRetomar);
   assert.equal((await admin('solicitacoes_viagem_paradas').where({ id: parada.id }).first()).estado, 'PENDENTE');
   liberarEnvio();
-  await pagina.unroute(lotes);
   console.log('Servidor rejeitou a cadeia anterior ao prazo; retomada ficou pendente com sincronização retida.');
   await pagina.getByText('Parada confirmada pelo servidor após avaliação automática.').waitFor({ timeout: 540_000 });
   const final = await admin('solicitacoes_viagem_paradas').where({ id: parada.id }).first();
