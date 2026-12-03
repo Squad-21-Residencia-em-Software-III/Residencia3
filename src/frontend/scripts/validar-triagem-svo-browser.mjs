@@ -132,7 +132,12 @@ try {
   await painel.getByRole('button', { name: 'Consultar detalhes externos' }).click();
   await painel.getByText('PESSOA_FISICA').waitFor();
   await interna.setViewportSize({ width: 320, height: 800 });
-  await painel.getByRole('button', { name: 'Registrar conferência manual' }).click();
+  const axe = createRequire(join(dist, '..', 'package.json'))('axe-core');
+  await interna.addScriptTag({ content: axe.source });
+  const violacoes = await interna.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'))).violations.map(v => v.id));
+  assert.deepEqual(violacoes, [], 'A inspeção automatizada do painel encontrou violações');
+  await painel.getByRole('button', { name: 'Registrar conferência manual' }).focus();
+  await painel.getByRole('button', { name: 'Registrar conferência manual' }).press('Enter');
   const verificacao = interna.waitForResponse(r => r.url().endsWith(`/solicitacoes-svo/${solicitacao.id}/verificacao-autenticidade`));
   await interna.getByRole('alertdialog').getByRole('button', { name: 'Confirmar', exact: true }).click();
   assert.equal((await verificacao).status(), 200);
@@ -148,7 +153,7 @@ try {
   assert.equal((await respLocal).status(), 200);
   await painel.getByText('Rua Sintetica Corrigida').waitFor();
   assert.equal((await admin('solicitacoes_svo').where({ id: solicitacao.id }).first()).local_ocorrencia, 'Rua Sintetica Corrigida');
-  registros.push('Triagem em 320px: consulta autorizada, conferência manual auditada e correção sem mapa por interface, HTTP 200 e persistência.');
+  registros.push('Triagem em 320px: axe-core sem violações no painel examinado; conferência acionada por teclado e auditada; correção sem mapa por interface, HTTP 200 e persistência.');
 
   await painel.getByRole('button', { name: 'Recusar', exact: true }).click();
   await painel.getByLabel(/justificativa da recusa/i).fill('Justificativa interna sintetica reservada');

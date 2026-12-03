@@ -29,9 +29,9 @@ interface DrawerTriagemSvoProps {
   onAtualizada: () => void;
 }
 
-function Campo({ rotulo, children }: { rotulo: string; children: ReactNode }) {
+function Campo({ rotulo, children, className }: { rotulo: string; children: ReactNode; className?: string }) {
   return (
-    <div>
+    <div className={className}>
       <dt className="text-xs font-semibold tracking-wide text-slate-500 uppercase">{rotulo}</dt>
       <dd className="mt-1 text-sm break-words whitespace-pre-line text-slate-800">{children}</dd>
     </div>
@@ -539,21 +539,13 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               </Campo>
               {detalhe.protocolo && <Campo rotulo="Protocolo">{detalhe.protocolo}</Campo>}
               <Campo rotulo="Registrada em">{formatarDataHora(detalhe.criado_em)}</Campo>
-              <div className="sm:col-span-2">
-                <Campo rotulo="Solicitante">{detalhe.dados_solicitante}</Campo>
-              </div>
-              <div className="sm:col-span-2">
-                <Campo rotulo="Local da ocorrência">{detalhe.local_ocorrencia}</Campo>
-              </div>
+              <Campo className="sm:col-span-2" rotulo="Solicitante">{detalhe.dados_solicitante}</Campo>
+              <Campo className="sm:col-span-2" rotulo="Local da ocorrência">{detalhe.local_ocorrencia}</Campo>
               {detalhe.destino && (
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Destino">{detalhe.destino}</Campo>
-                </div>
+                <Campo className="sm:col-span-2" rotulo="Destino">{detalhe.destino}</Campo>
               )}
               {detalhe.observacoes && (
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Observações">{detalhe.observacoes}</Campo>
-                </div>
+                <Campo className="sm:col-span-2" rotulo="Observações">{detalhe.observacoes}</Campo>
               )}
               <Campo rotulo="Registrada por">
                 {chamadoExterno && !detalhe.registrante_id
@@ -561,9 +553,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                   : usuario(detalhe.registrante_id)}
               </Campo>
               {detalhe.status === 'RECUSADA' && detalhe.motivo_recusa && (
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Justificativa da recusa">{detalhe.motivo_recusa}</Campo>
-                </div>
+                <Campo className="sm:col-span-2" rotulo="Justificativa da recusa">{detalhe.motivo_recusa}</Campo>
               )}
               {detalhe.confirmado_em && (
                 <>
