@@ -169,6 +169,7 @@ export function useMarcoGps({
   const auth = useAuthSeguro();
   const usuario = auth?.usuario ?? null;
   const versaoSessao = auth?.versaoSessao ?? 0;
+  const geracaoSessao = auth?.geracaoSessao ?? null;
   const [revisaoToken, setRevisaoToken] = useState(() => tokenStorage.revisao());
 
   useEffect(() => {
@@ -525,8 +526,11 @@ export function useMarcoGps({
         setPolitica(resultado);
         setErroPolitica(null);
         setInstanteRelogio(Date.now());
-        if (usuario?.id) {
-          void salvarPoliticaSessaoCache(usuario.id, tipoOperacao, viagemId, resultado);
+        if (usuario?.id && recursoAtivo('filaOffline')) {
+          void salvarPoliticaSessaoCache(usuario.id, tipoOperacao, viagemId, resultado, {
+            perfil: usuario.perfil,
+            geracaoSessao,
+          }).catch(() => undefined);
         }
 
         if (
@@ -641,8 +645,14 @@ export function useMarcoGps({
           usuario?.id !== undefined &&
           ((erro instanceof ApiError && erro.status === 0) ||
             (typeof navigator !== 'undefined' && !navigator.onLine));
-        if (semConexao) {
-          const emCache = await lerPoliticaSessaoCache(usuario.id, tipoOperacao, viagemId);
+        if (semConexao && recursoAtivo('filaOffline')) {
+          const emCache = await lerPoliticaSessaoCache(
+            usuario.id,
+            tipoOperacao,
+            viagemId,
+            Date.now(),
+            { perfil: usuario.perfil, geracaoSessao },
+          );
           if (
             ctrl.signal.aborted ||
             ctx !== contextoRef.current ||
@@ -995,19 +1005,27 @@ export function useMarcoGps({
     tipoOperacao,
   ]);
 
-  const obterMarcoParaFilaOffline = useCallback((): EntradaMarcoGps | undefined => {
-    const base = obterMarcoParaEnvio();
-    if (!base) return undefined;
-    if (base.ocorridoEm) return base;
-    const comHorario: EntradaMarcoGps = {
-      ...base,
-      ocorridoEm: new Date().toISOString(),
-    };
-    if (tentativaCongeladaRef.current?.chave === base.chave) {
+  const obterMarcoParaFilaOffline = useCallback(
+    (
+      origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE' = 'OFFLINE_DIRETO',
+    ): EntradaMarcoGps | undefined => {
+      // Se já existe uma tentativa congelada (ex.: tentativa online cujo transporte falhou),
+      // preserva exatamente o mesmo payload/hash sem acrescentar `ocorridoEm` retroativamente.
+      if (tentativaCongeladaRef.current) {
+        return tentativaCongeladaRef.current.entrada;
+      }
+      const base = obterMarcoParaEnvio();
+      if (!base) return undefined;
+      if (origem === 'FALLBACK_REDE' || base.ocorridoEm) return base;
+      const comHorario: EntradaMarcoGps = {
+        ...base,
+        ocorridoEm: new Date().toISOString(),
+      };
       tentativaCongeladaRef.current = { chave: base.chave, entrada: comHorario };
-    }
-    return comHorario;
-  }, [obterMarcoParaEnvio]);
+      return comHorario;
+    },
+    [obterMarcoParaEnvio],
+  );
 
   /**
    * Classifica o erro da transição:

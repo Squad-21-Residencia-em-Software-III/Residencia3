@@ -47,9 +47,9 @@ export function ModalChegadaLocalSvo({
     onReconciliarOperacao,
   });
 
-  const enfileirarOffline = async () => {
-    if (!fila) return;
-    const marcoGps = gps.obterMarcoParaFilaOffline();
+  const enfileirarOffline = async (origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE') => {
+    if (!fila?.ativo) return;
+    const marcoGps = gps.obterMarcoParaFilaOffline(origem);
     const idItem = marcoGps?.chave ?? gerarUuidFila();
     const registroRef: RegistroReferenciaOffline = {
       id: viagem.id,
@@ -65,6 +65,7 @@ export function ModalChegadaLocalSvo({
       chaveDeduplicacao: chaveDedup,
       resumo: `Chegada ao local — Coleta SVO #${viagem.id}`,
       ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+      jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
       payload: {
         tipo: 'CHEGADA_LOCAL_SVO',
         dados: { viagem: registroRef, marcoGps },
@@ -88,8 +89,8 @@ export function ModalChegadaLocalSvo({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
-      if (fila && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarOffline();
+      if (fila?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enfileirarOffline('OFFLINE_DIRETO');
         envioEmCurso.current = false;
         setSalvando(false);
         return;
@@ -99,9 +100,9 @@ export function ModalChegadaLocalSvo({
       onClose();
     } catch (error) {
       const semRede = error instanceof ApiError && error.status === 0;
-      if (semRede && fila) {
+      if (semRede && fila?.ativo) {
         try {
-          await enfileirarOffline();
+          await enfileirarOffline('FALLBACK_REDE');
           envioEmCurso.current = false;
           setSalvando(false);
           return;

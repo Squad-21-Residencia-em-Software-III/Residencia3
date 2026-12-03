@@ -103,9 +103,9 @@ function FormularioFinalizarViagem({
     onReconciliarOperacao,
   });
 
-  const enfileirarOffline = async () => {
-    if (!fila) return;
-    const marcoGps = gps.obterMarcoParaFilaOffline();
+  const enfileirarOffline = async (origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE') => {
+    if (!fila?.ativo) return;
+    const marcoGps = gps.obterMarcoParaFilaOffline(origem);
     const idItem = marcoGps?.chave ?? gerarUuidFila();
     const fotoInfo = !somenteOrdem
       ? foto.prepararFotoParaFilaOffline()
@@ -121,6 +121,26 @@ function FormularioFinalizarViagem({
 
     if (fotoInfo.tipo === 'JA_ENVIADA') {
       evidenciaId = fotoInfo.evidenciaId;
+      if (foto.arquivo) {
+        fotoPendente = {
+          midiaId: idItem,
+          fase: 'CHEGADA',
+          viagemReferenciaId: referenciaFoto.id,
+          tipoOperacao: referenciaFoto.tipo_operacao,
+          nomeArquivo: foto.arquivo.name || 'odometro-chegada.jpg',
+          mimeType: foto.arquivo.type || 'image/jpeg',
+          tamanhoBytes: foto.arquivo.size,
+          chaveIdempotenciaFoto: gerarUuidFila(),
+          evidenciaIdObtido: fotoInfo.evidenciaId,
+          evidenciaExpiraEm: new Date(Date.now() + 25 * 60 * 1000).toISOString(),
+          tentativasReenvioFoto: 0,
+        };
+        arquivoFoto = {
+          blob: foto.arquivo,
+          nomeArquivo: fotoPendente.nomeArquivo,
+          mimeType: fotoPendente.mimeType,
+        };
+      }
     } else if (fotoInfo.tipo === 'PENDENTE_UPLOAD') {
       fotoPendente = {
         midiaId: idItem,
@@ -158,6 +178,7 @@ function FormularioFinalizarViagem({
         chaveDeduplicacao: chaveDedup,
         resumo: `Encerramento físico — Deslocamento SVO #${encerramento.deslocamentoId}`,
         ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+        jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
         payload: {
           tipo: 'FINALIZAR_DESLOCAMENTO_SVO',
           dados: {
@@ -187,6 +208,7 @@ function FormularioFinalizarViagem({
             ? `Finalização da coleta SVO #${viagem.id}`
             : `Finalização da viagem #${viagem.id}`,
         ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+        jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
         payload: {
           tipo: 'FINALIZAR_VIAGEM',
           dados: {
@@ -258,8 +280,8 @@ function FormularioFinalizarViagem({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
-      if (fila && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarOffline();
+      if (fila?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enfileirarOffline('OFFLINE_DIRETO');
         envioEmCurso.current = false;
         setSalvando(false);
         return;
@@ -273,9 +295,9 @@ function FormularioFinalizarViagem({
       if (somenteOrdem) onEntregue?.();
     } catch (error) {
       const semRede = error instanceof ApiError && error.status === 0;
-      if (semRede && fila) {
+      if (semRede && fila?.ativo) {
         try {
-          await enfileirarOffline();
+          await enfileirarOffline('FALLBACK_REDE');
           envioEmCurso.current = false;
           setSalvando(false);
           return;

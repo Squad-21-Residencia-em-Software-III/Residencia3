@@ -1,9 +1,13 @@
 import { marcoGpsApi } from '../../services/api/marcoGpsApi';
+import { roteiroSvoApi } from '../../services/api/roteiroSvoApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Viagem } from '../../types/viagem';
 import type { ContextoReconciliacaoOperacao, EstadoReconciliacaoOperacao } from './useMarcoGps';
 
-function transicaoConcluida(etapa: ContextoReconciliacaoOperacao['etapa'], status: Viagem['status']) {
+function transicaoConcluida(
+  etapa: ContextoReconciliacaoOperacao['etapa'],
+  status: Viagem['status'],
+) {
   if (etapa === 'SAIDA') return status !== 'AGENDADA' && status !== 'CANCELADA';
   if (etapa === 'CHEGADA') return status === 'NO_LOCAL' || status === 'CONCLUIDA';
   return status === 'CONCLUIDA';
@@ -54,7 +58,8 @@ export async function reconciliarOperacaoGps(
   ) {
     return { ...identidade, ...(atual && { registroAtual: atual }), status: 'OBSOLETO' };
   }
-  if (atual.status === 'CANCELADA') return { ...identidade, registroAtual: atual, status: 'OBSOLETO' };
+  if (atual.status === 'CANCELADA')
+    return { ...identidade, registroAtual: atual, status: 'OBSOLETO' };
   if (transicaoConcluida(contexto.etapa, atual.status)) {
     return { ...identidade, registroAtual: atual, status: 'CONCLUIDO' };
   }
@@ -72,4 +77,74 @@ export async function reconciliarOperacaoGps(
     return { ...identidade, registroAtual: atual, status: 'OBSOLETO' };
   }
   return { ...identidade, registroAtual: atual, status: 'INDETERMINADO' };
+}
+
+export interface ContextoReconciliacaoDeslocamentoSvo {
+  deslocamentoId: number;
+  ordemReferenciaId: number;
+  versaoEsperada?: number;
+  registro: Pick<Viagem, 'id' | 'tipo_operacao' | 'solicitacao_id' | 'veiculo_id' | 'motorista_id'>;
+}
+
+/**
+ * Reconciliação canônica específica do encerramento físico de um deslocamento SVO:
+ * consulta `roteiroSvoApi.porOrdem`, `viagensApi.listar` e `marcoGpsApi.consultarPolitica`.
+ * Nunca conclui o encerramento apenas porque a ordem de referência está `CONCLUIDA`.
+ */
+export async function reconciliarDeslocamentoSvo(
+  contexto: ContextoReconciliacaoDeslocamentoSvo,
+  signal: AbortSignal,
+): Promise<EstadoReconciliacaoOperacao> {
+  const [roteiro, viagens, politica] = await Promise.all([
+    roteiroSvoApi.porOrdem(contexto.ordemReferenciaId, signal),
+    viagensApi.listar(signal),
+    marcoGpsApi.consultarPolitica('SVO', contexto.ordemReferenciaId, signal),
+  ]);
+  const atual = viagens.find(
+    (item) => item.id === contexto.ordemReferenciaId && item.tipo_operacao === 'SVO',
+  );
+  const identidade = {
+    operacao: 'SVO' as const,
+    registroId: contexto.ordemReferenciaId,
+    etapa: 'FINAL' as const,
+    versao: roteiro?.versao ?? politica.versao,
+    deslocamentoId: roteiro?.deslocamentoId ?? politica.deslocamentoId,
+    ...(atual && { registroAtual: atual }),
+  };
+
+  if (
+    !roteiro ||
+    roteiro.deslocamentoId !== contexto.deslocamentoId ||
+    roteiro.status === 'CANCELADO'
+  ) {
+    return { ...identidade, status: 'OBSOLETO' };
+  }
+  if (
+    !atual ||
+    atual.solicitacao_id !== contexto.registro.solicitacao_id ||
+    atual.veiculo_id !== contexto.registro.veiculo_id ||
+    atual.motorista_id !== contexto.registro.motorista_id ||
+    atual.status === 'CANCELADA'
+  ) {
+    return { ...identidade, status: 'OBSOLETO' };
+  }
+  if (roteiro.status === 'CONCLUIDO') {
+    return { ...identidade, status: 'CONCLUIDO' };
+  }
+  if (roteiro.status === 'EM_CURSO') {
+    if (contexto.versaoEsperada !== undefined && roteiro.versao !== contexto.versaoEsperada) {
+      return { ...identidade, status: 'OBSOLETO' };
+    }
+    if (
+      roteiro.encerramento &&
+      roteiro.encerramento.ordemReferenciaId !== contexto.ordemReferenciaId
+    ) {
+      return { ...identidade, status: 'OBSOLETO' };
+    }
+    return { ...identidade, status: 'PENDENTE' };
+  }
+  if (roteiro.status === 'PLANEJADO') {
+    return { ...identidade, status: 'OBSOLETO' };
+  }
+  return { ...identidade, status: 'INDETERMINADO' };
 }

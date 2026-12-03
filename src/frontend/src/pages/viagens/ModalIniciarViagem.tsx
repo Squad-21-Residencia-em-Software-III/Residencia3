@@ -57,9 +57,12 @@ export function ModalIniciarViagem({
     onReconciliarOperacao,
   });
 
-  const enfileirarOffline = async (kmInicialNum: number): Promise<boolean> => {
-    if (!fila) return false;
-    const marcoGps = gps.obterMarcoParaFilaOffline();
+  const enfileirarOffline = async (
+    kmInicialNum: number,
+    origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE',
+  ): Promise<boolean> => {
+    if (!fila?.ativo) return false;
+    const marcoGps = gps.obterMarcoParaFilaOffline(origem);
     const idItem = marcoGps?.chave ?? gerarUuidFila();
     const fotoInfo = foto.prepararFotoParaFilaOffline();
     if (foto.fotoExigida && fotoInfo.tipo === 'AUSENTE') {
@@ -73,6 +76,26 @@ export function ModalIniciarViagem({
 
     if (fotoInfo.tipo === 'JA_ENVIADA') {
       evidenciaId = fotoInfo.evidenciaId;
+      if (foto.arquivo) {
+        fotoPendente = {
+          midiaId: idItem,
+          fase: 'SAIDA',
+          viagemReferenciaId: viagem.id,
+          tipoOperacao: viagem.tipo_operacao,
+          nomeArquivo: foto.arquivo.name || 'odometro-saida.jpg',
+          mimeType: foto.arquivo.type || 'image/jpeg',
+          tamanhoBytes: foto.arquivo.size,
+          chaveIdempotenciaFoto: gerarUuidFila(),
+          evidenciaIdObtido: fotoInfo.evidenciaId,
+          evidenciaExpiraEm: new Date(Date.now() + 25 * 60 * 1000).toISOString(),
+          tentativasReenvioFoto: 0,
+        };
+        arquivoFoto = {
+          blob: foto.arquivo,
+          nomeArquivo: fotoPendente.nomeArquivo,
+          mimeType: fotoPendente.mimeType,
+        };
+      }
     } else if (fotoInfo.tipo === 'PENDENTE_UPLOAD') {
       fotoPendente = {
         midiaId: idItem,
@@ -116,6 +139,7 @@ export function ModalIniciarViagem({
           ? `Saída da coleta SVO #${viagem.id}`
           : `Saída da viagem #${viagem.id}`,
       ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
+      jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
       payload: {
         tipo: 'INICIAR_VIAGEM',
         dados: {
@@ -169,8 +193,8 @@ export function ModalIniciarViagem({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
-      if (fila && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarOffline(kmInicialNum);
+      if (fila?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enfileirarOffline(kmInicialNum, 'OFFLINE_DIRETO');
         envioEmCurso.current = false;
         setSalvando(false);
         return;
@@ -183,9 +207,9 @@ export function ModalIniciarViagem({
       onClose();
     } catch (error) {
       const semRede = error instanceof ApiError && error.status === 0;
-      if (semRede && fila) {
+      if (semRede && fila?.ativo) {
         try {
-          await enfileirarOffline(kmInicialNum);
+          await enfileirarOffline(kmInicialNum, 'FALLBACK_REDE');
           envioEmCurso.current = false;
           setSalvando(false);
           return;
