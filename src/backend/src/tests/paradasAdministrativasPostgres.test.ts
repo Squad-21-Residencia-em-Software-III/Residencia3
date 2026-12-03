@@ -221,6 +221,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     latitude: number,
     longitude: number,
     offsetsMs: number[] = [65_000, 50_000, 35_000, 20_000, 5_000],
+    precisao = 5,
   ) {
     const [lote] = await db('lotes_percurso_gps').insert({
       viagem_frota_id: viagemId,
@@ -239,7 +240,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
         tipo: 'PONTO',
         latitude,
         longitude,
-        precisao_metros: 5,
+        precisao_metros: precisao,
         capturado_em: capturadoEm,
         lote_id: lote.id,
         geracao,
@@ -247,6 +248,18 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
       })),
     );
     return { loteId: lote.id as number, geracao, timestamps };
+  }
+
+  // A apresentação precisa de ponto válido; a fixture é removida antes dos cenários temporais seguintes.
+  async function solicitarComAproximacao(viagemId: number, paradaId: number, motorista: { id: number; token: string }, latitude: number, longitude: number) {
+    const { loteId } = await inserirAmostrasContinuas(viagemId, motorista.id, latitude, longitude, [0]);
+    const { versao_roteiro } = await db('solicitacoes_viagem as s').join('viagens_frota as v', 'v.solicitacao_id', 's.id')
+      .where('v.id', viagemId).first('s.versao_roteiro');
+    const resposta = await request(app).post(`/api/viagens/administrativas/${viagemId}/paradas/${paradaId}/solicitar-confirmacao`)
+      .set('Authorization', motorista.token).send({ versaoRoteiro: versao_roteiro }).expect(201);
+    await owner('pontos_percurso_gps').where({ lote_id: loteId }).del();
+    await owner('lotes_percurso_gps').where({ id: loteId }).del();
+    return resposta;
   }
 
   it('valida decisão manual REALIZADA com checkpoint SCRUM-288, retry idempotente estrito, NAO_REALIZADA com sinal operacional e rollback atômico', async () => {
@@ -355,6 +368,58 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     ).rejects.toThrow();
   });
 
+  it('SCRUM-286 exige ponto real recente e preciso antes da apresentação, sem confirmar pela aproximação', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true', CAPTURA_PERIODICA_GPS_ATIVA: 'true',
+      CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'true', PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS: 'true' });
+    env.confirmacaoAutomaticaParadas = carregarParametrosConfirmacaoParadas({ CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '20000',
+      CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '15', CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS: '25000', CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS: '5000' });
+    const { motoristaUser, outroMotorista, viagem, p1, p2 } = await criarViagemComDuasParadas();
+    const base = `/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}`;
+    const consulta = () => request(app).get(`${base}/proximidade`).set('Authorization', motoristaUser.token);
+    const solicitar = () => request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', motoristaUser.token).send({ versaoRoteiro: 1 });
+    expect((await consulta().expect(200)).body).toMatchObject({ proximidade: false, apresentado: false });
+    await solicitar().expect(409).expect(({ body }) => expect(body.codigo).toBe('PARADA_PROXIMIDADE_NAO_COMPROVADA'));
+    await request(app).get(`${base}/proximidade`).set('Authorization', outroMotorista.token).expect(403);
+    await request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', outroMotorista.token).send({ versaoRoteiro: 1 }).expect(403);
+    await inserirAmostrasContinuas(viagem.id, outroMotorista.id, -10.915, -37.07, [0]);
+    expect((await consulta().expect(200)).body.proximidade).toBe(false);
+    await inserirAmostrasContinuas(viagem.id, motoristaUser.id, -10.92, -37.065, [0]);
+    expect((await consulta().expect(200)).body.proximidade).toBe(false);
+    await inserirAmostrasContinuas(viagem.id, motoristaUser.id, -10.915, -37.07, [0], 16);
+    expect((await consulta().expect(200)).body.proximidade).toBe(false);
+    await inserirAmostrasContinuas(viagem.id, motoristaUser.id, -10.915, -37.07, [0]);
+    expect((await consulta().expect(200)).body).toMatchObject({ paradaId: p1.id, versaoRoteiro: 1, proximidade: true, apresentado: false });
+    await request(app).get(`/api/viagens/administrativas/${viagem.id}/paradas/${p2.id}/proximidade`).set('Authorization', motoristaUser.token)
+      .expect(200).expect(({ body }) => expect(body.proximidade).toBe(false));
+    await request(app).post(`${base}/solicitar-confirmacao`).set('Authorization', motoristaUser.token)
+      .send({ versaoRoteiro: 2 }).expect(409).expect(({ body }) => expect(body.codigo).toBe('PARADA_ESTADO_DESATUALIZADO'));
+    const [aba1, aba2] = await Promise.all([solicitar(), solicitar()]);
+    expect([aba1.status, aba2.status]).toEqual([201, 201]);
+    expect(aba1.body.id).toBe(aba2.body.id);
+    expect(await db('pedidos_confirmacao_parada_adm').where({ viagem_frota_id: viagem.id, parada_id: p1.id })).toHaveLength(1);
+    expect((await consulta().expect(200)).body.apresentado).toBe(true);
+    const resultado = await request(app).post(`${base}/avaliar-permanencia`).set('Authorization', motoristaUser.token).send({}).expect(200);
+    expect(resultado.body).toEqual({ confirmada: false, motivo: 'CRITERIOS_NAO_ATENDIDOS' });
+    expect((await db('solicitacoes_viagem_paradas').where({ id: p1.id }).first()).estado).toBe('PENDENTE');
+    expect(await db('checkpoints_gps').where({ viagem_frota_id: viagem.id, parada_id: p1.id })).toHaveLength(0);
+  });
+
+  it('SCRUM-286 recupera apresentação após perda da resposta sem criar outro pedido', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true', CAPTURA_PERIODICA_GPS_ATIVA: 'true',
+      CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'true', PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS: 'true' });
+    env.confirmacaoAutomaticaParadas = carregarParametrosConfirmacaoParadas({ CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '20000',
+      CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '15', CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS: '25000' });
+    const { motoristaUser, viagem, p1 } = await criarViagemComDuasParadas();
+    const resposta = await solicitarComAproximacao(viagem.id, p1.id, motoristaUser, -10.915, -37.07);
+    const consulta = await request(app).get(`/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/proximidade`)
+      .set('Authorization', motoristaUser.token).expect(200);
+    expect(consulta.body).toMatchObject({ apresentado: true, proximidade: false });
+    const repeticao = await request(app).post(`/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/solicitar-confirmacao`)
+      .set('Authorization', motoristaUser.token).send({ versaoRoteiro: 1 }).expect(201);
+    expect(repeticao.body.id).toBe(resposta.body.id);
+    expect(await db('pedidos_confirmacao_parada_adm').where({ viagem_frota_id: viagem.id, parada_id: p1.id })).toHaveLength(1);
+  });
+
   it('rejeita limiares enviados pelo cliente, falha fechado sem config, exige apresentação verificável, autoria persistida, lacunas e regras SCRUM-288 no automático', async () => {
     const { gestor, motoristaUser, outroMotorista, viagem, sol, p1 } = await criarViagemComDuasParadas();
     const urlAvaliar = `/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/avaliar-permanencia`;
@@ -401,7 +466,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     expect(semApresentacao.body).toEqual({ confirmada: false, motivo: 'PEDIDO_NAO_APRESENTADO' });
 
     // Motorista confirma apresentação (mesma linha, carimba apresentado_em/sessao_apresentacao imutáveis).
-    const apresentado = await request(app).post(urlSolicitar).set('Authorization', motoristaUser.token).expect(201);
+    const apresentado = await request(app).post(urlSolicitar).set('Authorization', motoristaUser.token).send({ versaoRoteiro: 1 }).expect(201);
     expect(apresentado.body.id).toBe(pedidoGestor.body.id);
     expect(apresentado.body.apresentado_em).not.toBeNull();
 
@@ -480,10 +545,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     const { gestor, motoristaUser, viagem, sol, p1, p2 } = await criarViagemComDuasParadas();
 
     // 1. Abre pedido em v1.
-    const pedidoV1 = await request(app)
-      .post(`/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/solicitar-confirmacao`)
-      .set('Authorization', motoristaUser.token)
-      .expect(201);
+    const pedidoV1 = await solicitarComAproximacao(viagem.id, p1.id, motoristaUser, -10.915, -37.07);
     expect(pedidoV1.body.versao_roteiro).toBe(1);
 
     // 2. Publica v2 preservando p1 e p2 pendentes.
@@ -511,10 +573,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     expect(obsoleto.body).toEqual({ confirmada: false, motivo: 'PEDIDO_DESATUALIZADO' });
 
     // Novo solicitar-confirmacao em v2 invalida v1 (preservando histórico) e cria pedido v2.
-    const pedidoV2 = await request(app)
-      .post(`/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/solicitar-confirmacao`)
-      .set('Authorization', motoristaUser.token)
-      .expect(201);
+    const pedidoV2 = await solicitarComAproximacao(viagem.id, p1.id, motoristaUser, -10.915, -37.07);
     expect(pedidoV2.body.id).not.toBe(pedidoV1.body.id);
     expect(pedidoV2.body.versao_roteiro).toBe(2);
     const v1Persistido = await db('pedidos_confirmacao_parada_adm').where({ id: pedidoV1.body.id }).first();
@@ -551,10 +610,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     expect(reciboAuto).toBeDefined();
 
     // 4. Corrida REAL manual x automática em p2 (ambos prontos para confirmar simultaneamente após 6 min + 1 min contínuo).
-    const pedidoP2 = await request(app)
-      .post(`/api/viagens/administrativas/${viagem.id}/paradas/${p2.id}/solicitar-confirmacao`)
-      .set('Authorization', motoristaUser.token)
-      .expect(201);
+    const pedidoP2 = await solicitarComAproximacao(viagem.id, p2.id, motoristaUser, -10.92, -37.065);
     await owner.transaction(async (trx) => {
       await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm DISABLE TRIGGER USER');
       await trx('pedidos_confirmacao_parada_adm')
@@ -649,11 +705,10 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     });
 
     const { motoristaUser, viagem, sol, p1, p2 } = await criarViagemComDuasParadas();
-    const urlSolicitar = (pid: number) => `/api/viagens/administrativas/${viagem.id}/paradas/${pid}/solicitar-confirmacao`;
     const urlAvaliar = (pid: number) => `/api/viagens/administrativas/${viagem.id}/paradas/${pid}/avaliar-permanencia`;
     const urlDecidir = (pid: number) => `/api/viagens/administrativas/${viagem.id}/paradas/${pid}/decidir`;
 
-    const pedidoP1 = await request(app).post(urlSolicitar(p1.id)).set('Authorization', motoristaUser.token).expect(201);
+    const pedidoP1 = await solicitarComAproximacao(viagem.id, p1.id, motoristaUser, -10.915, -37.07);
     await retrocederLinhaDoTempoFixture(viagem.id, sol.id, 1, pedidoP1.body.id, 6);
 
     const { rows: [{ agora }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
@@ -751,7 +806,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
         });
       await trx.raw('ALTER TABLE checkpoints_gps ENABLE TRIGGER USER');
     });
-    const pedidoP2 = await request(app).post(urlSolicitar(p2.id)).set('Authorization', motoristaUser.token).expect(201);
+    const pedidoP2 = await solicitarComAproximacao(viagem.id, p2.id, motoristaUser, -10.92, -37.065);
     await owner.transaction(async (trx) => {
       await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm DISABLE TRIGGER USER');
       await trx('pedidos_confirmacao_parada_adm')
@@ -799,6 +854,12 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     ]);
     const resRecomp = await request(app).post(urlAvaliar(p2.id)).set('Authorization', motoristaUser.token).send({}).expect(200);
     expect(resRecomp.body).toMatchObject({ confirmada: true, paradaId: p2.id, estado: 'REALIZADA', origemDecisao: 'AUTOMATICA' });
+    const roteiroReaberto = await request(app).get(`/api/solicitacoes-viagem/${sol.id}/roteiro`)
+      .set('Authorization', motoristaUser.token).expect(200);
+    expect(roteiroReaberto.body.paradas).toEqual([
+      expect.objectContaining({ id: p1.id, origemDecisao: 'MANUAL' }),
+      expect.objectContaining({ id: p2.id, origemDecisao: 'AUTOMATICA' }),
+    ]);
   });
 
   it('revalida sessão de apresentação no disparo por gestor e motorista (revogação de senha/versão, expiração, troca de sessão, reatribuição e preservação do GPS)', async () => {
@@ -817,10 +878,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
 
     // Caso 1: Revogação por mudança de senha (versao_sessao incrementada) -> gestor NÃO confirma, zero checkpoint/recibo, GPS intacto.
     const cRevogada = await criarViagemComDuasParadas();
-    const pedRev = await request(app)
-      .post(`/api/viagens/administrativas/${cRevogada.viagem.id}/paradas/${cRevogada.p1.id}/solicitar-confirmacao`)
-      .set('Authorization', cRevogada.motoristaUser.token)
-      .expect(201);
+    const pedRev = await solicitarComAproximacao(cRevogada.viagem.id, cRevogada.p1.id, cRevogada.motoristaUser, -10.915, -37.07);
     await retrocederLinhaDoTempoFixture(cRevogada.viagem.id, cRevogada.sol.id, 1, pedRev.body.id, 6);
     await inserirAmostrasContinuas(cRevogada.viagem.id, cRevogada.motoristaUser.id, -10.915, -37.07);
     const pontosAntesRev = await db('pontos_percurso_gps').where({ viagem_frota_id: cRevogada.viagem.id });
@@ -844,10 +902,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
 
     // Caso 2: Sessão de apresentação expirada -> gestor NÃO confirma, zero checkpoint/recibo, GPS intacto.
     const cExpirada = await criarViagemComDuasParadas();
-    const pedExp = await request(app)
-      .post(`/api/viagens/administrativas/${cExpirada.viagem.id}/paradas/${cExpirada.p1.id}/solicitar-confirmacao`)
-      .set('Authorization', cExpirada.motoristaUser.token)
-      .expect(201);
+    const pedExp = await solicitarComAproximacao(cExpirada.viagem.id, cExpirada.p1.id, cExpirada.motoristaUser, -10.915, -37.07);
     await retrocederLinhaDoTempoFixture(cExpirada.viagem.id, cExpirada.sol.id, 1, pedExp.body.id, 6);
     await owner.transaction(async (trx) => {
       await trx.raw('ALTER TABLE pedidos_confirmacao_parada_adm DISABLE TRIGGER USER');
@@ -871,10 +926,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     // Caso 3: Troca de sessão do motorista (novo LOGIN ou outra sessão ativa) -> tanto motorista com nova sessão quanto gestor são bloqueados;
     //         mas decisão manual com a nova sessão válida continua disponível.
     const cTroca = await criarViagemComDuasParadas();
-    const pedTroca = await request(app)
-      .post(`/api/viagens/administrativas/${cTroca.viagem.id}/paradas/${cTroca.p1.id}/solicitar-confirmacao`)
-      .set('Authorization', cTroca.motoristaUser.token)
-      .expect(201);
+    const pedTroca = await solicitarComAproximacao(cTroca.viagem.id, cTroca.p1.id, cTroca.motoristaUser, -10.915, -37.07);
     await retrocederLinhaDoTempoFixture(cTroca.viagem.id, cTroca.sol.id, 1, pedTroca.body.id, 6);
     await inserirAmostrasContinuas(cTroca.viagem.id, cTroca.motoristaUser.id, -10.915, -37.07);
 
@@ -929,10 +981,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
 
     // Caso 4: Motorista não mais atribuído à viagem -> gestor NÃO confirma, zero checkpoint/recibo, GPS intacto.
     const cReatrib = await criarViagemComDuasParadas();
-    const pedReatrib = await request(app)
-      .post(`/api/viagens/administrativas/${cReatrib.viagem.id}/paradas/${cReatrib.p1.id}/solicitar-confirmacao`)
-      .set('Authorization', cReatrib.motoristaUser.token)
-      .expect(201);
+    const pedReatrib = await solicitarComAproximacao(cReatrib.viagem.id, cReatrib.p1.id, cReatrib.motoristaUser, -10.915, -37.07);
     await retrocederLinhaDoTempoFixture(cReatrib.viagem.id, cReatrib.sol.id, 1, pedReatrib.body.id, 6);
     await inserirAmostrasContinuas(cReatrib.viagem.id, cReatrib.motoristaUser.id, -10.915, -37.07);
     const [novoMotorista] = await db('motoristas').insert({
@@ -957,10 +1006,7 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
 
     // Caso 5: Corrida entre disparo automático por GESTOR autorizado (apresentação válida) e decisão MANUAL do motorista.
     const cCorrida = await criarViagemComDuasParadas();
-    const pedCorrida = await request(app)
-      .post(`/api/viagens/administrativas/${cCorrida.viagem.id}/paradas/${cCorrida.p1.id}/solicitar-confirmacao`)
-      .set('Authorization', cCorrida.motoristaUser.token)
-      .expect(201);
+    const pedCorrida = await solicitarComAproximacao(cCorrida.viagem.id, cCorrida.p1.id, cCorrida.motoristaUser, -10.915, -37.07);
     await retrocederLinhaDoTempoFixture(cCorrida.viagem.id, cCorrida.sol.id, 1, pedCorrida.body.id, 6);
     await inserirAmostrasContinuas(cCorrida.viagem.id, cCorrida.motoristaUser.id, -10.915, -37.07);
     const { rows: [{ agora: agoraCorrida }] } = await db.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');

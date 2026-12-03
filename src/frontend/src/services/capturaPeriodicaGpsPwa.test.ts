@@ -61,11 +61,14 @@ describe('Controlador PWA, geolocalização e visibilidade simuladas', () => {
     await Promise.resolve();
     expect(pwa.geo.watchPosition).toHaveBeenCalledTimes(1);
     pwa.gps(1);
+    const [alvo, geracao, pontoAnterior] = pwa.emitir.mock.calls[0]!;
+    expect(pwa.controlador.confirmouPonto(alvo, geracao, pontoAnterior)).toBe(true);
     pwa.visibilidade('hidden');
     expect(pwa.geo.clearWatch).toHaveBeenCalledWith(1);
     pwa.avancar(15_000);
     pwa.gps(1);
     pwa.visibilidade('visible');
+    expect(pwa.controlador.confirmouPonto(alvo, geracao, pontoAnterior)).toBe(false);
     expect(pwa.geo.watchPosition).toHaveBeenCalledTimes(1);
     await Promise.resolve();
     expect(pwa.obterContexto).toHaveBeenCalledTimes(2);
@@ -76,6 +79,9 @@ describe('Controlador PWA, geolocalização e visibilidade simuladas', () => {
       ['PONTO', 1], ['LACUNA', 2], ['PONTO', 3],
     ]);
     expect(pwa.emitir.mock.calls[1]![2]).toMatchObject({ motivo: 'PWA_SUSPENSO' });
+    expect(pwa.controlador.confirmouPonto(alvo, geracao, pontoAnterior)).toBe(false);
+    expect(pwa.controlador.confirmouPonto(alvo, geracao, pwa.emitir.mock.calls[1]![2])).toBe(false);
+    expect(pwa.controlador.confirmouPonto(alvo, geracao, pwa.emitir.mock.calls[2]![2])).toBe(true);
     pwa.controlador.parar();
     pwa.visibilidade('hidden');
     pwa.visibilidade('visible');
