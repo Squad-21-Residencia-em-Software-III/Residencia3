@@ -1,35 +1,60 @@
 import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal } from '../../components/ui';
+import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
 import type { Viagem } from '../../types/viagem';
 import { cn } from '../../utils/cn';
 import { CLASSES_ACOES_FOLHA } from './acoesFolha';
 import { ERRO_LIMITE_ODOMETRO, KM_ODOMETRO_MAXIMO } from './limiteOdometro';
+import { SecaoMarcoGps } from './SecaoMarcoGps';
 import { SituacaoFotoOdometro } from './SituacaoFotoOdometro';
 import { mensagemFalhaTransicao, useFotoOdometro } from './useFotoOdometro';
+import { useMarcoGps, type OpcoesUseMarcoGps } from './useMarcoGps';
 
 interface ModalIniciarViagemProps {
   viagem: Viagem;
   onClose: () => void;
-  /** `evidenciaId`: foto da saída já enviada (SCRUM-205), quando `fotosOdometro` está ligado. */
-  onSalvar: (kmInicial: number, evidenciaId?: string) => Promise<void>;
+  /** `evidenciaId`: foto da saída já enviada; `marcoGps`: localização ou exceção de GPS do marco. */
+  onSalvar: (kmInicial: number, evidenciaId?: string, marcoGps?: EntradaMarcoGps) => Promise<void>;
   /** Motorista no celular: folha inferior, dados essenciais e botões maiores. */
   compacto?: boolean;
   /** Km atual do veículo, só como referência do valor mínimo. */
   kmReferencia?: number;
+  onReconciliarOperacao?: OpcoesUseMarcoGps['onReconciliarOperacao'];
 }
 
-export function ModalIniciarViagem({ viagem, onClose, onSalvar, compacto = false, kmReferencia }: ModalIniciarViagemProps) {
+export function ModalIniciarViagem({
+  viagem,
+  onClose,
+  onSalvar,
+  compacto = false,
+  kmReferencia,
+  onReconciliarOperacao,
+}: ModalIniciarViagemProps) {
   const [kmInicial, setKmInicial] = useState<string>('');
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
   const [falhaAoSalvar, setFalhaAoSalvar] = useState(false);
   const envioEmCurso = useRef(false);
   const foto = useFotoOdometro(viagem, 'SAIDA');
+  const gps = useMarcoGps({
+    viagem,
+    registro: viagem,
+    etapa: 'SAIDA',
+    excecaoFotoId: foto.pedido?.id,
+    onReconciliarOperacao,
+  });
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (envioEmCurso.current || foto.consultando || foto.validandoArquivo) return;
+    if (
+      envioEmCurso.current ||
+      foto.consultando ||
+      foto.validandoArquivo ||
+      gps.bloqueadoPorEstado
+    ) {
+      return;
+    }
     setErro('');
     setFalhaAoSalvar(false);
 
@@ -46,16 +71,24 @@ export function ModalIniciarViagem({ viagem, onClose, onSalvar, compacto = false
       setErro('Tire ou carregue a foto do odômetro na saída.');
       return;
     }
+    const erroGps = gps.validarProntoParaEnvio();
+    if (erroGps) {
+      setErro(erroGps);
+      return;
+    }
 
     envioEmCurso.current = true;
     setSalvando(true);
     try {
       const evidenciaId = await foto.obterEvidenciaId();
-      if (evidenciaId) await onSalvar(kmInicialNum, evidenciaId);
+      const marcoGps = gps.obterMarcoParaEnvio();
+      if (marcoGps) await onSalvar(kmInicialNum, evidenciaId, marcoGps);
+      else if (evidenciaId) await onSalvar(kmInicialNum, evidenciaId);
       else await onSalvar(kmInicialNum);
       onClose();
     } catch (error) {
       foto.tratarErroTransicao(error);
+      gps.tratarErroTransicao(error);
       setErro(mensagemFalhaTransicao(error, 'saída'));
       setFalhaAoSalvar(true);
       envioEmCurso.current = false;
@@ -81,7 +114,8 @@ export function ModalIniciarViagem({ viagem, onClose, onSalvar, compacto = false
 
         <div className="mb-4 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-[0.8125rem]">
           <div className="font-bold text-slate-900">
-            {compacto && !viagem.origem ? '' : `${viagem.origem ?? '—'} → `}{viagem.destino ?? '—'}
+            {compacto && !viagem.origem ? '' : `${viagem.origem ?? '—'} → `}
+            {viagem.destino ?? '—'}
           </div>
           <div className="mt-0.5 text-xs text-slate-500">
             Veículo:{' '}
@@ -101,7 +135,10 @@ export function ModalIniciarViagem({ viagem, onClose, onSalvar, compacto = false
           label="Odômetro de Saída (Km Inicial) *"
           type="number"
           inputMode="numeric"
-          className={cn('min-h-11 text-base md:text-sm', compacto && 'min-h-13 text-xl font-bold md:text-xl')}
+          className={cn(
+            'min-h-11 text-base md:text-sm',
+            compacto && 'min-h-13 text-xl font-bold md:text-xl',
+          )}
           placeholder={kmReferencia ? `Último km: ${kmReferencia}` : 'Ex: 35000'}
           value={kmInicial}
           readOnly={salvando}
@@ -112,6 +149,12 @@ export function ModalIniciarViagem({ viagem, onClose, onSalvar, compacto = false
         />
 
         <SituacaoFotoOdometro fase="SAIDA" foto={foto} disabled={salvando} />
+
+        <SecaoMarcoGps
+          gps={gps}
+          disabled={salvando}
+          excecaoFotoVinculada={Boolean(foto.pedido?.id)}
+        />
 
         {foto.enviando && (
           <p role="status" className="mb-3 text-xs font-semibold text-primary">
@@ -137,11 +180,17 @@ export function ModalIniciarViagem({ viagem, onClose, onSalvar, compacto = false
           )}
           <Button
             type="submit"
-            disabled={foto.consultando || foto.validandoArquivo}
+            disabled={foto.consultando || foto.validandoArquivo || gps.bloqueadoPorEstado}
             aria-disabled={salvando || undefined}
             className="aria-disabled:cursor-not-allowed aria-disabled:opacity-60"
           >
-            {salvando ? (foto.enviando ? 'Enviando foto...' : 'Iniciando...') : falhaAoSalvar ? 'Tentar novamente' : 'Confirmar Saída'}
+            {salvando
+              ? foto.enviando
+                ? 'Enviando foto...'
+                : 'Iniciando...'
+              : falhaAoSalvar
+                ? 'Tentar novamente'
+                : 'Confirmar Saída'}
           </Button>
         </div>
       </form>

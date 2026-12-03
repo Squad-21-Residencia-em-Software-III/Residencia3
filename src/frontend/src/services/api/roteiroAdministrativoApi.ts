@@ -24,6 +24,7 @@ export interface ParadaRoteiroAdm extends LocalRoteiroAdm {
   estado: EstadoParadaAdm
   decididoEm: string | null
   justificativaDecisao: string | null
+  origemDecisao?: 'MANUAL' | 'AUTOMATICA' | null
 }
 
 export interface RoteiroAdministrativo {
@@ -143,6 +144,7 @@ export function normalizarRoteiroAdministrativo(dados: unknown): RoteiroAdminist
       estado,
       decididoEm: isoOuNulo(p.decididoEm),
       justificativaDecisao: textoOuNulo(p.justificativaDecisao),
+      origemDecisao: p.origemDecisao === 'MANUAL' || p.origemDecisao === 'AUTOMATICA' ? p.origemDecisao : null,
     }
   })
   paradas.sort((a, b) => a.ordem - b.ordem)

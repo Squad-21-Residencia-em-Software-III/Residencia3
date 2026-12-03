@@ -16,6 +16,8 @@ vi.mock('../contexts/AuthContext', () => ({
   }),
 }));
 
+vi.mock('./TriagemSvoPage', () => ({ default: () => <input aria-label="Rascunho de triagem" /> }));
+
 vi.mock('../services/api/solicitacoesApi', () => ({
   solicitacoesApi: { listar: vi.fn(), listarMinhas: vi.fn(), criar: vi.fn() },
 }));
@@ -60,6 +62,17 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.getAllByText('Carla Solicitante').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Nova Solicitação/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Analisar' })).not.toBeInTheDocument();
+  });
+
+  it('descarta o painel de triagem ao trocar de operação', async () => {
+    sessao.perfil = 'GESTOR_SVO';
+    api.listarMinhas.mockResolvedValue([]);
+    abrir();
+    await userEvent.type(screen.getByLabelText('Rascunho de triagem'), 'dados sintéticos');
+    await userEvent.click(screen.getByRole('tab', { name: 'Administrativo' }));
+    expect(screen.queryByLabelText('Rascunho de triagem')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('tab', { name: 'SVO' }));
+    expect(screen.getByLabelText('Rascunho de triagem')).toHaveValue('');
   });
 
   it('Gestor SVO acompanha só as próprias solicitações e pode solicitar, sem analisar nem agendar', async () => {

@@ -49,6 +49,14 @@ export interface OrdemSvo {
 /** GET /solicitacoes-svo/:id: a solicitação com a ordem ativa, quando houver. */
 export interface SolicitacaoSvoDetalhada extends SolicitacaoSvo {
   analise_iniciada_em?: string | null;
+  possivel_duplicidade?: boolean;
+  pedido_cancelamento?: {
+    cancelamento_status: 'PENDENTE' | 'ACEITO' | 'NEGADO';
+    cancelamento_motivo: string | null;
+    cancelamento_solicitado_em: string | null;
+    cancelamento_justificativa_decisao: string | null;
+    cancelamento_mensagem_publica: string | null;
+  };
   ordem: OrdemSvo | null;
 }
 

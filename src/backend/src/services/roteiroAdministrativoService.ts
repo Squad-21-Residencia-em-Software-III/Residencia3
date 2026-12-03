@@ -313,6 +313,7 @@ function formatarRoteiroDto(
   solicitacao: SolicitacaoRoteiroRow,
   paradas: ParadaRoteiroAdministrativo[],
   viagem?: ViagemRoteiroRow,
+  origens?: ReadonlyMap<number, 'MANUAL' | 'AUTOMATICA' | null>,
 ) {
   return {
     solicitacaoId: solicitacao.id,
@@ -350,6 +351,7 @@ function formatarRoteiroDto(
       decididoEm: p.decidido_em,
       decididoPor: p.decidido_por,
       justificativaDecisao: p.justificativa_decisao,
+      origemDecisao: origens?.get(p.id) ?? null,
     })),
   };
 }
@@ -399,7 +401,12 @@ export const roteiroAdministrativoService = {
       }
 
       const paradas = await roteiroAdministrativoModel.listarParadasPorSolicitacao(solicitacaoId, trx);
-      return formatarRoteiroDto(solicitacao, paradas, viagem);
+      const decididas = paradas.filter(p => p.estado !== 'PENDENTE').map(p => p.id);
+      const decisoes = viagem && decididas.length > 0 ? await trx('pedidos_confirmacao_parada_adm')
+        .where({ viagem_frota_id: viagem.id }).whereNotNull('respondido_em').whereNull('invalidado_em')
+        .whereIn('parada_id', decididas)
+        .select<{ parada_id: number; origem_decisao: 'MANUAL' | 'AUTOMATICA' | null }[]>('parada_id', 'origem_decisao') : [];
+      return formatarRoteiroDto(solicitacao, paradas, viagem, new Map(decisoes.map(d => [d.parada_id, d.origem_decisao])));
     });
   },
 

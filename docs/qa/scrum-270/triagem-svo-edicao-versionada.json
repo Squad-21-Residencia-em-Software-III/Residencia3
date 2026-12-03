@@ -1,0 +1,8 @@
+{
+  "browser": "158.0.8127.89",
+  "role": "frotas_app_qa_svo_externo",
+  "cenarios": [
+    "Portal: cadastro sintético por interface em 320px, sem transbordamento inicial, e HTTP 201.",
+    "Triagem em 320px: editor abriu o endereço mais recente do portal. Nova correção concorrente recebeu 409 e o gestor abriu uma nova edição. A conferência histórica permaneceu na auditoria. A nova localização foi corrigida sem mapa, com atualização de número e referência."
+  ]
+}

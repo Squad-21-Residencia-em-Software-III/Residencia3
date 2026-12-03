@@ -4,7 +4,10 @@ import { Link } from 'react-router-dom';
 import { CalendarClock, CheckCircle2 } from 'lucide-react';
 import { Alert, Badge, Button, ConfirmDialog, Drawer, IdBadge, Textarea } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
-import { solicitacoesSvoApi } from '../../services/api/solicitacoesSvoApi';
+import { SeletorLocalMapa, type PendenciaSeletorLocal } from '../../components/mapas/SeletorLocalMapa';
+import type { CoordenadaMapa } from '../../types/mapa';
+import { useAuth } from '../../contexts/AuthContext';
+import { solicitacoesSvoApi, type ComponentesLocalTriagem } from '../../services/api/solicitacoesSvoApi';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import type { SolicitacaoSvoDetalhada } from '../../types/solicitacaoSvo';
 import {
@@ -26,9 +29,9 @@ interface DrawerTriagemSvoProps {
   onAtualizada: () => void;
 }
 
-function Campo({ rotulo, children }: { rotulo: string; children: ReactNode }) {
+function Campo({ rotulo, children, className }: { rotulo: string; children: ReactNode; className?: string }) {
   return (
-    <div>
+    <div className={className}>
       <dt className="text-xs font-semibold tracking-wide text-slate-500 uppercase">{rotulo}</dt>
       <dd className="mt-1 text-sm break-words whitespace-pre-line text-slate-800">{children}</dd>
     </div>
@@ -40,6 +43,7 @@ const usuario = (id?: number | null) => (id ? `Usuário #${id}` : 'Não informad
 /** Análise, confirmação e recusa justificada de uma solicitação SVO (BL27 / RF20, RF21). */
 export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: DrawerTriagemSvoProps) {
   const { pode } = usePermissao();
+  const { usuario: usuarioAtual, versaoSessao } = useAuth();
   const podeAnalisar = pode('triagemSvo.analisar');
   // Recusa SVO depende do endpoint da SCRUM-178
   const podeRecusar = podeAnalisar && recursoAtivo('recusaSvo');
@@ -53,16 +57,60 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [confirmadaAgora, setConfirmadaAgora] = useState(false);
   const [modoRecusa, setModoRecusa] = useState(false);
   const [motivo, setMotivo] = useState('');
+  const [motivoPublico, setMotivoPublico] = useState('');
+  const [erroMotivoPublico, setErroMotivoPublico] = useState<string | null>(null);
+  const [confirmarRecusa, setConfirmarRecusa] = useState(false);
   const [erroMotivo, setErroMotivo] = useState<string | null>(null);
   const [erroRecusa, setErroRecusa] = useState<string | null>(null);
   const [recusadaAgora, setRecusadaAgora] = useState(false);
   const [iniciandoAnalise, setIniciandoAnalise] = useState(false);
   const [erroAnalise, setErroAnalise] = useState<string | null>(null);
+  const [acessoNegado, setAcessoNegado] = useState(false);
+  const [decisaoCancelamento, setDecisaoCancelamento] = useState<'ACEITO' | 'NEGADO' | null>(null);
+  const [justificativaCancelamento, setJustificativaCancelamento] = useState('');
+  const [mensagemCancelamento, setMensagemCancelamento] = useState('');
+  const [erroCancelamento, setErroCancelamento] = useState<string | null>(null);
+  const [dadosExternos, setDadosExternos] = useState<Awaited<ReturnType<typeof solicitacoesSvoApi.detalhesExternos>> | null>(null);
+  const [erroExterno, setErroExterno] = useState<string | null>(null);
+  const [edicao, setEdicao] = useState<(ComponentesLocalTriagem & { versao: number }) | null>(null);
+  const [local, setLocal] = useState('');
+  const [coordenadas, setCoordenadas] = useState<CoordenadaMapa | null>(null);
+  const [pendenciaMapa, setPendenciaMapa] = useState<PendenciaSeletorLocal>({ processando: false, coordenadasPendentes: false });
+  const [confirmacaoExterna, setConfirmacaoExterna] = useState<'LOCAL' | 'AUTENTICIDADE' | null>(null);
+
 
   // Só a resposta da solicitação aberta por último é aplicada
   const ultimaConsulta = useRef(0);
   const ultimaAcao = useRef(0);
   const acaoAtiva = useRef(false);
+
+  const invalidarAcesso = useCallback((error: unknown) => {
+    if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) return false;
+    ++ultimaConsulta.current;
+    ++ultimaAcao.current;
+    acaoAtiva.current = false;
+    setDetalhe(null);
+    setDadosExternos(null);
+    setLocal('');
+    setCoordenadas(null);
+    setEdicao(null);
+    setConfirmacaoExterna(null);
+
+    setMotivo('');
+    setMotivoPublico('');
+    setJustificativaCancelamento('');
+    setMensagemCancelamento('');
+    setModoRecusa(false);
+    setDialogoAberto(false);
+    setConfirmarRecusa(false);
+    setDecisaoCancelamento(null);
+    setEnviando(false);
+    setIniciandoAnalise(false);
+    setCarregando(false);
+    setAcessoNegado(true);
+    setErroCarga(mensagemDeErro(error));
+    return true;
+  }, []);
 
   const carregar = useCallback(async (id: number) => {
     const consulta = ++ultimaConsulta.current;
@@ -73,17 +121,31 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       if (consulta === ultimaConsulta.current) setDetalhe(resposta);
     } catch (error) {
       if (consulta !== ultimaConsulta.current) return;
+      if (invalidarAcesso(error)) return;
       setDetalhe(null);
       setErroCarga(mensagemDeErro(error));
     } finally {
       if (consulta === ultimaConsulta.current) setCarregando(false);
     }
-  }, []);
+  }, [invalidarAcesso]);
 
   useLayoutEffect(() => {
     acaoAtiva.current = false;
     setIniciandoAnalise(false);
     setErroAnalise(null);
+    setAcessoNegado(false);
+    setDecisaoCancelamento(null);
+    setJustificativaCancelamento('');
+    setMensagemCancelamento('');
+    setErroCancelamento(null);
+    setDadosExternos(null);
+    setErroExterno(null);
+    setLocal('');
+    setCoordenadas(null);
+    setEdicao(null);
+    setConfirmacaoExterna(null);
+
+    setPendenciaMapa({ processando: false, coordenadasPendentes: false });
     setDetalhe(null);
     setErroCarga(null);
     setErroConfirmacao(null);
@@ -91,16 +153,19 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setDialogoAberto(false);
     setModoRecusa(false);
     setMotivo('');
+    setMotivoPublico('');
+    setErroMotivoPublico(null);
+    setConfirmarRecusa(false);
     setErroMotivo(null);
     setErroRecusa(null);
     setRecusadaAgora(false);
     setEnviando(false);
-    if (solicitacaoId !== null) void carregar(solicitacaoId);
+    if (solicitacaoId !== null && podeAnalisar) void carregar(solicitacaoId);
     return () => {
       ++ultimaConsulta.current;
       ++ultimaAcao.current;
     };
-  }, [solicitacaoId, carregar]);
+  }, [solicitacaoId, carregar, podeAnalisar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
 
   async function confirmar() {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;
@@ -116,13 +181,14 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       if (confirmacao !== ultimaAcao.current) return;
 
       // A ordem exibida é sempre a devolvida pela API
-      setDetalhe({ ...solicitacao, ordem, analise_iniciada_em: detalhe.analise_iniciada_em });
+      setDetalhe({ ...detalhe, ...solicitacao, ordem });
       setConfirmadaAgora(true);
       setErroAnalise(null);
       onAtualizada();
     } catch (error) {
       if (confirmacao !== ultimaAcao.current) return;
 
+      if (invalidarAcesso(error)) return;
       setErroConfirmacao(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) {
         void carregar(id);
@@ -158,6 +224,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       setDetalhe({ ...detalhe, analise_iniciada_em: resposta.analise_iniciada_em });
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
+      if (invalidarAcesso(error)) return;
       setErroAnalise(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) void carregar(id);
     } finally {
@@ -166,6 +233,31 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         setIniciandoAnalise(false);
       }
     }
+  }
+
+  function prepararRecusa() {
+    const erro = erroDaJustificativa(motivo, MAX_JUSTIFICATIVA_RECUSA_SVO);
+    if (erro) {
+      setErroMotivo(erro);
+      document.getElementById('motivo-recusa-svo')?.focus();
+      return;
+    }
+    if (chamadoExterno) {
+      const publico = motivoPublico.trim();
+      const comparar = (valor: string) => valor.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('pt-BR');
+      const erroPublico = publico.length < 5 || publico.length > 500
+        ? 'Informe uma justificativa pública entre 5 e 500 caracteres.'
+        : /[\u0000-\u001f\u007f]/.test(publico)
+          ? 'A justificativa pública contém caracteres inválidos.'
+          : comparar(publico) === comparar(motivo)
+            ? 'A justificativa pública deve ser diferente da interna.' : null;
+      if (erroPublico) {
+        setErroMotivoPublico(erroPublico);
+        document.getElementById('motivo-recusa-publico-svo')?.focus();
+        return;
+      }
+    }
+    setConfirmarRecusa(true);
   }
 
   async function recusar() {
@@ -184,24 +276,128 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setErroRecusa(null);
 
     try {
-      await solicitacoesSvoApi.recusar(id, motivo.trim());
+      if (chamadoExterno) await solicitacoesSvoApi.recusar(id, motivo.trim(), motivoPublico.trim());
+      else await solicitacoesSvoApi.recusar(id, motivo.trim());
       if (acao !== ultimaAcao.current) return;
       // Status e motivo exibidos são os gravados pelo servidor
       setModoRecusa(false);
       setMotivo('');
+      setMotivoPublico('');
       setRecusadaAgora(true);
       setErroAnalise(null);
       onAtualizada();
       void carregar(id);
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
+      if (invalidarAcesso(error)) return;
       setErroRecusa(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
         setEnviando(false);
+        setConfirmarRecusa(false);
       }
+    }
+  }
+
+  function iniciarEdicao(snapshot: NonNullable<typeof dadosExternos>) {
+    const { versao_dados, local_ocorrencia, local_lat, local_lng,
+      numero_imovel, sem_numero_imovel, complemento_ocorrencia, ponto_referencia } = snapshot;
+    setLocal(local_ocorrencia);
+    setCoordenadas(local_lat != null && local_lng != null ? { latitude: local_lat, longitude: local_lng } : null);
+    setEdicao({ versao: versao_dados, numero_imovel, sem_numero_imovel, complemento_ocorrencia, ponto_referencia });
+    setErroExterno(null);
+  }
+
+  async function executarExterno(tipo: 'DETALHES' | 'LOCAL' | 'AUTENTICIDADE') {
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !chamadoExterno || acaoAtiva.current) return;
+    if (tipo !== 'DETALHES' && (!podeConfirmar || !dadosExternos)) return;
+    if (tipo === 'LOCAL' && (!edicao || !local.trim() || pendenciaMapa.processando || pendenciaMapa.coordenadasPendentes)) {
+      setErroExterno('Informe o endereço e conclua a seleção das coordenadas antes de continuar.');
+      setConfirmacaoExterna(null);
+      return;
+    }
+    const id = detalhe.id;
+    const acao = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    setErroExterno(null);
+    try {
+      if (tipo === 'DETALHES') {
+        const resposta = await solicitacoesSvoApi.detalhesExternos(id);
+        if (acao === ultimaAcao.current) setDadosExternos(resposta);
+      } else if (tipo === 'LOCAL' && edicao) {
+        const resposta = await solicitacoesSvoApi.corrigirLocal(id, { ...edicao, local_ocorrencia: local.trim(), coordenadas, numero_imovel: edicao.sem_numero_imovel ? null : edicao.numero_imovel?.trim() || null, complemento_ocorrencia: edicao.complemento_ocorrencia?.trim() || null, ponto_referencia: edicao.ponto_referencia?.trim() || null });
+        if (acao !== ultimaAcao.current) return;
+        if (resposta.solicitacao_id !== id || resposta.versao_dados !== edicao.versao + 1) throw new Error('Resposta inesperada. Consulte a solicitação novamente.');
+        setDadosExternos(null);
+        setEdicao(null);
+        onAtualizada();
+        void carregar(id);
+      } else if (tipo === 'AUTENTICIDADE' && dadosExternos) {
+        const resposta = await solicitacoesSvoApi.registrarVerificacao(id, dadosExternos.versao_dados);
+        if (acao !== ultimaAcao.current) return;
+        if (resposta.solicitacao_id !== id || resposta.registrada !== true || resposta.versao !== dadosExternos.versao_dados) throw new Error('O servidor não confirmou o registro da verificação.');
+        setDadosExternos({ ...dadosExternos, versao_conferida: resposta.versao });
+      }
+    } catch (error) {
+      if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
+      setErroExterno(mensagemDeErro(error));
+      if (error instanceof ApiError && error.status === 409) {
+        setDadosExternos(null);
+        setEdicao(null);
+        void carregar(id);
+        try {
+          const atualizado = await solicitacoesSvoApi.detalhesExternos(id);
+          if (acao === ultimaAcao.current) {
+            setDadosExternos(atualizado);
+            setErroExterno('Dados atualizados. Confira a versão atual antes de decidir novamente.');
+          }
+        } catch (falha) {
+          if (acao === ultimaAcao.current && !invalidarAcesso(falha)) setErroExterno(mensagemDeErro(falha));
+        }
+      }
+    } finally {
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+        setConfirmacaoExterna(null);
+      }
+    }
+  }
+
+  async function decidirPedido() {
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !decisaoCancelamento || acaoAtiva.current || detalhe.pedido_cancelamento?.cancelamento_status !== 'PENDENTE') return;
+    const interna = justificativaCancelamento.trim();
+    const publica = mensagemCancelamento.trim();
+    const textoValido = (texto: string) => texto.length >= 5 && texto.length <= 500 && !/[\u0000-\u001f\u007f]/.test(texto);
+    if (!textoValido(interna) || (publica && (!textoValido(publica) || publica === interna))) {
+      setErroCancelamento('Informe justificativa interna válida e, se desejar, mensagem pública distinta, ambas com 5 a 500 caracteres e sem caracteres de controle.');
+      setDecisaoCancelamento(null);
+      return;
+    }
+    const id = detalhe.id;
+    const acao = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    setErroCancelamento(null);
+    try {
+      const resposta = await solicitacoesSvoApi.decidirCancelamento(id, { decisao: decisaoCancelamento, justificativa_interna: interna, ...(publica ? { mensagem_publica: publica } : {}) });
+      if (acao !== ultimaAcao.current) return;
+      if (resposta.solicitacao_id !== id || resposta.cancelamento_status !== decisaoCancelamento) throw new Error('Resposta de decisão inválida. Consulte o estado atual.');
+      setDecisaoCancelamento(null);
+      setJustificativaCancelamento('');
+      setMensagemCancelamento('');
+      onAtualizada();
+      void carregar(id);
+    } catch (error) {
+      if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
+      setDecisaoCancelamento(null);
+      setErroCancelamento(mensagemDeErro(error));
+      if (error instanceof ApiError && error.status === 409) void carregar(id);
+    } finally {
+      if (acao === ultimaAcao.current) { acaoAtiva.current = false; setEnviando(false); }
     }
   }
 
@@ -254,7 +450,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
           <Alert tone="danger">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>{erroCarga}</span>
-              {solicitacaoId !== null && (
+              {solicitacaoId !== null && !acessoNegado && (
                 <Button variant="outline" size="sm" onClick={() => void carregar(solicitacaoId)}>
                   Tentar novamente
                 </Button>
@@ -297,6 +493,84 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               </Alert>
             )}
 
+            {chamadoExterno && podeAnalisar && (
+              <section aria-labelledby="dados-externos-svo" className="rounded-lg border border-divider p-4 space-y-3">
+                <h3 id="dados-externos-svo" className="text-sm font-bold">Detalhes externos</h3>
+                <p className="text-sm">Os detalhes são consultados somente quando necessários à análise.</p>
+                {erroExterno && <Alert tone="danger">{erroExterno}</Alert>}
+                {!dadosExternos ? <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => void executarExterno('DETALHES')}>Consultar detalhes externos</Button> : (
+                  <>
+                    <dl className="grid gap-3 sm:grid-cols-2">
+                      <Campo rotulo="Tipo de solicitante">{dadosExternos.tipo_solicitante}</Campo>
+                      {dadosExternos.nome_instituicao && <Campo rotulo="Instituição">{dadosExternos.nome_instituicao}</Campo>}
+                      <Campo rotulo="Data da ocorrência">{formatarDataHora(dadosExternos.data_hora_ocorrencia)}</Campo>
+                      <Campo rotulo="Número">{dadosExternos.sem_numero_imovel ? 'Sem número' : dadosExternos.numero_imovel || 'Não informado'}</Campo>
+                      {dadosExternos.complemento_ocorrencia && <Campo rotulo="Complemento">{dadosExternos.complemento_ocorrencia}</Campo>}
+                      {dadosExternos.ponto_referencia && <Campo rotulo="Referência">{dadosExternos.ponto_referencia}</Campo>}
+                    </dl>
+                    {podeConfirmar && <>
+                      <p className="text-sm">A verificação de autenticidade é uma conferência manual do gestor; não consulta bases externas.</p>
+                      {dadosExternos.versao_conferida === dadosExternos.versao_dados ? <p role="status">Conferência manual registrada. Versão {dadosExternos.versao_conferida}.</p> : <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => setConfirmacaoExterna('AUTENTICIDADE')}>Registrar conferência manual</Button>}
+                      {!edicao ? <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => { iniciarEdicao(dadosExternos); }}>Corrigir endereço</Button> : <div className="space-y-3">
+                        <SeletorLocalMapa chaveRegistro={detalhe.id} label="Local da ocorrência" valor={local} coordenadas={coordenadas} onChange={(valor, ponto) => { setLocal(valor); setCoordenadas(ponto); }} onPendenciaChange={setPendenciaMapa} operacao="SVO" maxLength={255} desabilitado={ocupado} obrigatorio />
+                        <fieldset disabled={ocupado} className="space-y-2">
+                          <legend className="text-sm">Revise os componentes do endereço</legend>
+                          <label className="block text-sm">
+                            Número do imóvel
+                            <input className="block w-full rounded border p-2" maxLength={30}
+                              disabled={edicao.sem_numero_imovel} value={edicao.numero_imovel ?? ''}
+                              onChange={e => setEdicao({ ...edicao, numero_imovel: e.target.value })} />
+                          </label>
+                          <label className="block text-sm">
+                            <input type="checkbox" checked={edicao.sem_numero_imovel}
+                              onChange={e => setEdicao({ ...edicao, sem_numero_imovel: e.target.checked })} /> Imóvel sem número
+                          </label>
+                          <label className="block text-sm">
+                            Complemento
+                            <input className="block w-full rounded border p-2" maxLength={120}
+                              value={edicao.complemento_ocorrencia ?? ''}
+                              onChange={e => setEdicao({ ...edicao, complemento_ocorrencia: e.target.value })} />
+                          </label>
+                          <label className="block text-sm">
+                            Ponto de referência
+                            <input className="block w-full rounded border p-2" maxLength={255}
+                              value={edicao.ponto_referencia ?? ''}
+                              onChange={e => setEdicao({ ...edicao, ponto_referencia: e.target.value })} />
+                          </label>
+                        </fieldset>
+                        <p className="text-sm">O endereço pode ser informado sem mapa. A alteração é registrada e as coordenadas são opcionais.</p>
+                        <Button size="sm" disabled={ocupado || pendenciaMapa.processando || pendenciaMapa.coordenadasPendentes} onClick={() => setConfirmacaoExterna('LOCAL')}>Salvar endereço</Button>
+                        <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => setEdicao(null)}>Cancelar edição</Button>
+                      </div>}
+                    </>}
+                  </>
+                )}
+              </section>
+            )}
+            {chamadoExterno && detalhe.possivel_duplicidade && (
+              <Alert tone="warning" title="Possível duplicidade">Existe uma possível duplicidade. Confira os dados antes de decidir; este aviso não bloqueia a solicitação.</Alert>
+            )}
+            {chamadoExterno && detalhe.pedido_cancelamento && (
+              <section aria-labelledby="pedido-cancelamento-svo" className="rounded-lg border border-divider p-4">
+                <h3 id="pedido-cancelamento-svo" className="text-sm font-bold">Pedido de cancelamento: {detalhe.pedido_cancelamento.cancelamento_status}</h3>
+                <p className="mt-2 text-sm">O pedido não cancela o atendimento automaticamente.</p>
+                {detalhe.pedido_cancelamento.cancelamento_motivo && <p className="mt-2 text-sm">Motivo: {detalhe.pedido_cancelamento.cancelamento_motivo}</p>}
+                {detalhe.pedido_cancelamento.cancelamento_solicitado_em && <p className="text-sm">Solicitado em {formatarDataHora(detalhe.pedido_cancelamento.cancelamento_solicitado_em)}</p>}
+                {detalhe.pedido_cancelamento.cancelamento_status === 'PENDENTE' && podeAnalisar && (
+                  <div className="mt-3 grid gap-3">
+                    <Textarea id="cancelamento-justificativa" label="Justificativa interna *" value={justificativaCancelamento} onChange={e => setJustificativaCancelamento(e.target.value)} maxLength={500} disabled={ocupado} />
+                    <Textarea id="cancelamento-publico" label="Mensagem pública (opcional)" descricao="Visível ao solicitante: não inclua dados pessoais, de saúde ou informações restritas." value={mensagemCancelamento} onChange={e => setMensagemCancelamento(e.target.value)} maxLength={500} disabled={ocupado} />
+                    {erroCancelamento && <p role="alert" className="text-sm text-rose-700">{erroCancelamento}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="danger-outline" disabled={ocupado || modoRecusa || dialogoAberto} onClick={() => setDecisaoCancelamento('ACEITO')}>Aceitar cancelamento</Button>
+                      <Button size="sm" variant="outline" disabled={ocupado || modoRecusa || dialogoAberto} onClick={() => setDecisaoCancelamento('NEGADO')}>Recusar cancelamento</Button>
+                    </div>
+                  </div>
+                )}
+                {detalhe.pedido_cancelamento.cancelamento_justificativa_decisao && <p className="mt-2 text-sm">Justificativa interna: {detalhe.pedido_cancelamento.cancelamento_justificativa_decisao}</p>}
+                {detalhe.pedido_cancelamento.cancelamento_mensagem_publica && <p className="mt-2 text-sm">Mensagem pública: {detalhe.pedido_cancelamento.cancelamento_mensagem_publica}</p>}
+              </section>
+            )}
             <dl className="grid gap-4 sm:grid-cols-2">
               <Campo rotulo="Status">
                 <Badge tone={toneStatusSolicitacao(detalhe.status)}>
@@ -308,21 +582,13 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               </Campo>
               {detalhe.protocolo && <Campo rotulo="Protocolo">{detalhe.protocolo}</Campo>}
               <Campo rotulo="Registrada em">{formatarDataHora(detalhe.criado_em)}</Campo>
-              <div className="sm:col-span-2">
-                <Campo rotulo="Solicitante">{detalhe.dados_solicitante}</Campo>
-              </div>
-              <div className="sm:col-span-2">
-                <Campo rotulo="Local da ocorrência">{detalhe.local_ocorrencia}</Campo>
-              </div>
+              <Campo className="sm:col-span-2" rotulo="Solicitante">{detalhe.dados_solicitante}</Campo>
+              <Campo className="sm:col-span-2" rotulo="Local da ocorrência">{dadosExternos?.local_ocorrencia ?? detalhe.local_ocorrencia}</Campo>
               {detalhe.destino && (
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Destino">{detalhe.destino}</Campo>
-                </div>
+                <Campo className="sm:col-span-2" rotulo="Destino">{detalhe.destino}</Campo>
               )}
               {detalhe.observacoes && (
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Observações">{detalhe.observacoes}</Campo>
-                </div>
+                <Campo className="sm:col-span-2" rotulo="Observações">{detalhe.observacoes}</Campo>
               )}
               <Campo rotulo="Registrada por">
                 {chamadoExterno && !detalhe.registrante_id
@@ -330,9 +596,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                   : usuario(detalhe.registrante_id)}
               </Campo>
               {detalhe.status === 'RECUSADA' && detalhe.motivo_recusa && (
-                <div className="sm:col-span-2">
-                  <Campo rotulo="Justificativa da recusa">{detalhe.motivo_recusa}</Campo>
-                </div>
+                <Campo className="sm:col-span-2" rotulo="Justificativa da recusa">{detalhe.motivo_recusa}</Campo>
               )}
               {detalhe.confirmado_em && (
                 <>
@@ -400,6 +664,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                 <h3 id="recusa-svo" className="mb-3 text-sm font-bold text-slate-900">
                   Recusar solicitação
                 </h3>
+                <p className="mb-2 text-sm">A justificativa interna é restrita à equipe de gestão.</p>
                 <Textarea
                   id="motivo-recusa-svo"
                   label={`Justificativa da recusa * (máx. ${MAX_JUSTIFICATIVA_RECUSA_SVO} caracteres):`}
@@ -425,6 +690,16 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                     {erroMotivo}
                   </p>
                 )}
+                {chamadoExterno && (
+                  <div className="mt-3">
+                    <p className="mb-2 text-sm">A justificativa pública será exibida ao solicitante. Não inclua dados pessoais, de saúde ou informações administrativas restritas.</p>
+                    <Textarea id="motivo-recusa-publico-svo" label="Justificativa pública * (5 a 500 caracteres):"
+                      value={motivoPublico} onChange={(e) => { setMotivoPublico(e.target.value); setErroMotivoPublico(null); }}
+                      required maxLength={500} disabled={ocupado} aria-invalid={Boolean(erroMotivoPublico)}
+                      aria-describedby={erroMotivoPublico ? 'motivo-recusa-publico-erro' : undefined} />
+                    {erroMotivoPublico && <p id="motivo-recusa-publico-erro" role="alert" className="text-xs font-semibold text-rose-700">{erroMotivoPublico}</p>}
+                  </div>
+                )}
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[0.6875rem] text-slate-500">
                     {motivo.length}/{MAX_JUSTIFICATIVA_RECUSA_SVO} caracteres
@@ -444,7 +719,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                     <Button
                       size="sm"
                       variant="danger"
-                      onClick={() => void recusar()}
+                      onClick={prepararRecusa}
                       disabled={ocupado}
                     >
                       {enviando ? 'Recusando...' : 'Confirmar recusa'}
@@ -457,6 +732,36 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         )}
       </Drawer>
 
+      <ConfirmDialog
+        isOpen={confirmacaoExterna !== null}
+        onClose={() => !ocupado && setConfirmacaoExterna(null)}
+        onConfirm={() => executarExterno(confirmacaoExterna === 'LOCAL' ? 'LOCAL' : 'AUTENTICIDADE')}
+        title={confirmacaoExterna === 'LOCAL' ? 'Confirmar correção do endereço?' : 'Registrar conferência manual?'}
+        description={confirmacaoExterna === 'LOCAL' && edicao
+          ? `Confirme os dados do endereço: ${local.trim()}. Número: ${edicao.sem_numero_imovel ? 'sem número' : edicao.numero_imovel?.trim() || 'não informado'}. Complemento: ${edicao.complemento_ocorrencia?.trim() || 'não informado'}. Referência: ${edicao.ponto_referencia?.trim() || 'não informada'}.`
+          : 'Você confirma que realizou a conferência manual dos dados? O registro não representa validação automática.'}
+        confirmLabel="Confirmar"
+        isLoading={enviando}
+      />
+      <ConfirmDialog
+        isOpen={decisaoCancelamento !== null}
+        onClose={() => !ocupado && setDecisaoCancelamento(null)}
+        onConfirm={decidirPedido}
+        title={decisaoCancelamento === 'ACEITO' ? 'Aceitar pedido de cancelamento?' : 'Recusar pedido de cancelamento?'}
+        description="A decisão será registrada pelo servidor."
+        confirmLabel="Confirmar decisão"
+        isLoading={enviando}
+      />
+      <ConfirmDialog
+        isOpen={confirmarRecusa}
+        onClose={() => !ocupado && setConfirmarRecusa(false)}
+        onConfirm={recusar}
+        variant="danger"
+        title="Confirmar recusa da solicitação"
+        description="Confirma a recusa desta solicitação?"
+        confirmLabel="Confirmar recusa"
+        isLoading={enviando}
+      />
       <ConfirmDialog
         isOpen={dialogoAberto}
         onClose={() => !ocupado && setDialogoAberto(false)}

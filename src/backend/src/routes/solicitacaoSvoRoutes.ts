@@ -1,4 +1,7 @@
 import { Router } from 'express';
+import { triagemExternaSvoService, verificacaoTriagemSchema } from '../services/triagemExternaSvoService';
+import { idParamSchema } from '../validators/comuns';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { cancelamentoExternoSvoController } from '../controllers/cancelamentoExternoSvoController';
 import { PERFIS } from '../constants/perfis';
 import { acompanhamentoExternoSvoController } from '../controllers/acompanhamentoExternoSvoController';
@@ -19,6 +22,19 @@ solicitacaoSvoRoutes.use(autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO), exi
 
 solicitacaoSvoRoutes.get('/', solicitacaoSvoController.listar);
 solicitacaoSvoRoutes.get('/:id', solicitacaoSvoController.buscarPorId);
+solicitacaoSvoRoutes.get('/:id/detalhes-externos', async (req, res) => {
+  const { id } = idParamSchema.parse(req.params);
+  res.set('Cache-Control', 'private, no-store').json(await triagemExternaSvoService.detalhes(id, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
+});
+solicitacaoSvoRoutes.post('/:id/verificacao-autenticidade', async (req, res) => {
+  const { id } = idParamSchema.parse(req.params);
+  const { versao } = verificacaoTriagemSchema.parse(req.body);
+  res.json(await triagemExternaSvoService.registrarVerificacao(id, versao, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
+});
+solicitacaoSvoRoutes.patch('/:id/local-triagem', async (req, res) => {
+  const { id } = idParamSchema.parse(req.params);
+  res.json(await triagemExternaSvoService.corrigirLocal(id, req.body, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
+});
 solicitacaoSvoRoutes.post('/', solicitacaoSvoController.registrar);
 // Início verificável de análise na triagem de solicitação externa (SCRUM-266 / SCRUM-270)
 solicitacaoSvoRoutes.patch('/:id/iniciar-analise', solicitacaoSvoController.iniciarAnalise);

@@ -5,6 +5,7 @@ import { idParamSchema } from '../validators/comuns';
 import { aprovarDispensaGpsSchema, decisaoGpsSchema, excecaoGpsService, pedidoDispensaGpsSchema } from '../services/excecaoGpsService';
 import {
   avaliarPermanenciaParadaBodySchema,
+  solicitarConfirmacaoParadaBodySchema,
   paradaAdministrativaService,
 } from '../services/paradaAdministrativaService';
 import { revisaoEmergenciaGpsService } from '../services/revisaoEmergenciaGpsService';
@@ -51,9 +52,14 @@ export function registrarRotasGps(router: Router, operadores: RequestHandler,
 
   // Decisões manuais e permanência automática nas paradas administrativas (SCRUM-285)
   const paradaParams = idParamSchema.extend({ paradaId: z.coerce.number().int().positive().max(2_147_483_647) });
+  router.get('/administrativas/:id/paradas/:paradaId/proximidade', operadores, async (req, res) => {
+    const { id, paradaId } = paradaParams.parse(req.params);
+    res.set('Cache-Control', 'private, no-store').json(await paradaAdministrativaService.consultarProximidade(id, paradaId, autor(req)));
+  });
   router.post('/administrativas/:id/paradas/:paradaId/solicitar-confirmacao', operadores, async (req, res) => {
     const { id, paradaId } = paradaParams.parse(req.params);
-    res.status(201).json(await paradaAdministrativaService.solicitarConfirmacao(id, paradaId, autor(req)));
+    const { versaoRoteiro } = solicitarConfirmacaoParadaBodySchema.parse(req.body ?? {});
+    res.status(201).json(await paradaAdministrativaService.solicitarConfirmacao(id, paradaId, autor(req), versaoRoteiro));
   });
   router.post('/administrativas/:id/paradas/:paradaId/decidir', operadores, async (req, res) => {
     const { id, paradaId } = paradaParams.parse(req.params);

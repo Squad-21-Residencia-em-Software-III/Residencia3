@@ -90,8 +90,8 @@ export default function SolicitacoesPage() {
       <div hidden={ativa !== 'ADMINISTRATIVA'} className="animate-tab-fade">
         <SolicitacoesAdministrativas />
       </div>
-      {pode('triagemSvo.acessar') && (
-        <div hidden={ativa !== 'SVO'} className="animate-tab-fade">
+      {pode('triagemSvo.acessar') && ativa === 'SVO' && (
+        <div className="animate-tab-fade">
           <TriagemSvoPage />
         </div>
       )}

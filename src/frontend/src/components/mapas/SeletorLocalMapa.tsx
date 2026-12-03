@@ -38,6 +38,12 @@ import {
 import { MapaBase } from './MapaBase';
 
 export type ExibicaoMapa = 'expansivel' | 'aberto';
+export type ExibicaoCoordenadas = 'recolhidas' | 'abertas';
+
+/** Texto que é só o rótulo "latitude, longitude" gerado pelo próprio seletor. */
+const MAX_CANDIDATOS_PONTO = 3;
+type EnderecoComPonto = EnderecoMapa & { coordenadas: CoordenadaMapa };
+const ROTULO_SO_COORDENADAS = /^[+-]?\d+(?:\.\d+)?, [+-]?\d+(?:\.\d+)?$/;
 
 /** Estado do seletor que o formulário pai precisa conhecer antes de salvar (SCRUM-279). */
 export interface PendenciaSeletorLocal {
@@ -69,6 +75,12 @@ export interface SeletorLocalMapaProps {
    * `expansivel`: mapa recolhido por padrão sob botão "Abrir mapa" (Triagem, Solicitações, Agendamentos).
    */
   exibicaoMapa?: ExibicaoMapa;
+  /**
+   * `recolhidas`: latitude e longitude ficam sob "Informar coordenadas manualmente" (formulários operacionais).
+   * `abertas`: campos visíveis desde o início (Gestão de Unidades, onde a coordenada oficial é conferida).
+   * Default: `abertas` com `preservarLocalizacaoInstitucional`, senão `recolhidas`.
+   */
+  exibicaoCoordenadas?: ExibicaoCoordenadas;
   /** Default: `true` no modo interno e `false` no `modoPublico`. */
   exibirAtalhosUnidades?: boolean;
   /** Default: `true`. */
@@ -164,6 +176,7 @@ export function SeletorLocalMapa({
   operacao = 'ADM',
   modoPublico = false,
   exibicaoMapa = 'expansivel',
+  exibicaoCoordenadas,
   exibirAtalhosUnidades,
   exibirBotaoGps = true,
   preservarTextoSemEndereco = false,
@@ -195,6 +208,21 @@ export function SeletorLocalMapa({
   const [buscandoUnidade, setBuscandoUnidade] = useState<UnidadeInstitucional | null>(null);
   const [buscandoGps, setBuscandoGps] = useState(false);
   const [buscandoReverso, setBuscandoReverso] = useState(false);
+  const [coordenadasAbertas, setCoordenadasAbertas] = useState(
+    (exibicaoCoordenadas ?? (preservarLocalizacaoInstitucional ? 'abertas' : 'recolhidas')) === 'abertas',
+  );
+  /**
+   * Ponto confirmado mantendo o texto digitado ("LACEN - portão dos fundos"): guarda o endereço que o
+   * mapa achou nesse ponto (ou null, quando não deu para conferir) para mostrar o que vai para a rota.
+   */
+  const [pontoComTextoMantido, setPontoComTextoMantido] = useState<{ endereco: EnderecoMapa | null } | null>(null);
+  /** Lugares achados para o texto ao sair do campo. São só propostas: nada é gravado sem a pessoa escolher. */
+  const [candidatosPonto, setCandidatosPonto] = useState<EnderecoComPonto[] | null>(null);
+  const textoEditadoRef = useRef(false);
+  /** Debounce agendado ou busca de sugestões em andamento para o texto atual. */
+  const buscaTextoPendenteRef = useRef(false);
+  /** A pessoa saiu do campo com a busca pendente: mostrar os candidatos quando ela responder. */
+  const aguardandoCandidatosRef = useRef(false);
   const [sugestoes, setSugestoes] = useState<EnderecoMapa[]>([]);
   const [dropdownAberto, setDropdownAberto] = useState(false);
   const [indiceAtivo, setIndiceAtivo] = useState(-1);
@@ -237,6 +265,7 @@ export function SeletorLocalMapa({
   onPendenciaRef.current = onPendenciaChange;
 
   const processando = buscandoReverso || buscandoGps;
+  const idRegiaoCoordenadas = `${inputId}-coordenadas`;
   const coordenadasPendentes = (() => {
     if (!coordenadasDigitadas) return false;
     const lat = coordenadasDigitadas.latitude.trim();
@@ -260,6 +289,8 @@ export function SeletorLocalMapa({
     window.clearTimeout(debounceRef.current);
     abortRef.current?.abort();
     abortRef.current = null;
+    buscaTextoPendenteRef.current = false;
+    aguardandoCandidatosRef.current = false;
   }, []);
 
   const iniciarIntencao = useCallback((manterDigitadas = false) => {
@@ -272,7 +303,12 @@ export function SeletorLocalMapa({
     setDropdownAberto(false);
     setIndiceAtivo(-1);
     setAviso(null);
-    if (!manterDigitadas) setCoordenadasDigitadas(null);
+    setCandidatosPonto(null);
+    // Digitar novas coordenadas não apaga o resumo do ponto que ainda está valendo.
+    if (!manterDigitadas) {
+      setCoordenadasDigitadas(null);
+      setPontoComTextoMantido(null);
+    }
     setErroCoordenadas(null);
     return intencaoRef.current;
   }, [invalidarIntencao]);
@@ -286,12 +322,18 @@ export function SeletorLocalMapa({
     if (exibicaoMapa === 'aberto') setMapaExpandido(true);
   }, [exibicaoMapa]);
 
+  // Sem mapa (WebGL indisponível), as coordenadas digitadas são o caminho para marcar o ponto.
+  useEffect(() => {
+    if (mapaIndisponivel) setCoordenadasAbertas(true);
+  }, [mapaIndisponivel]);
+
   useLayoutEffect(() => {
     const emissao = ultimaEmissao.current;
     ultimaEmissao.current = null;
     if (emissao && emissao.chaveRegistro === chaveRegistro && emissao.valor === valor &&
         emissao.coordenadas?.latitude === latitude &&
         emissao.coordenadas?.longitude === longitude) return;
+    textoEditadoRef.current = false;
     iniciarIntencao();
     const ponto = latitude !== undefined && longitude !== undefined ? { latitude, longitude } : null;
     setCentroControlado(ponto ? { ...ponto, zoom: ZOOM_SELECAO } : null);
@@ -332,6 +374,9 @@ export function SeletorLocalMapa({
         ? coordenadaForaDeSergipe(coords)
         : determinarForaDeSergipe({ ...endereco, coordenadas: coords });
 
+      textoEditadoRef.current = false;
+      setPontoComTextoMantido(null);
+      setCandidatosPonto(null);
       setDropdownAberto(false);
       setSugestoes([]);
       setIndiceAtivo(-1);
@@ -362,11 +407,44 @@ export function SeletorLocalMapa({
     [publicarMudanca, onSelecaoConfirmada, preservarLocalizacaoInstitucional, coordenadas],
   );
 
+  const mostrarCandidatos = useCallback((resultados: EnderecoMapa[]) => {
+    aguardandoCandidatosRef.current = false;
+    textoEditadoRef.current = false;
+    const candidatos: EnderecoComPonto[] = [];
+    for (const item of resultados) {
+      if (!item.coordenadas) continue;
+      const ponto = {
+        latitude: arredondarCoordenada(item.coordenadas.latitude),
+        longitude: arredondarCoordenada(item.coordenadas.longitude),
+      };
+      if (candidatos.some((c) => coordenadasIguais(c.coordenadas, ponto))) continue;
+      candidatos.push({ ...item, coordenadas: ponto });
+      if (candidatos.length === MAX_CANDIDATOS_PONTO) break;
+    }
+    if (candidatos.length === 0) {
+      setCandidatosPonto(null);
+      setAviso({
+        tom: 'info',
+        texto: 'Não encontramos este endereço no mapa. Você pode seguir só com o texto, escolher uma sugestão, abrir o mapa ou informar as coordenadas.',
+      });
+      return;
+    }
+    setCandidatosPonto(candidatos);
+    setAviso({
+      tom: 'info',
+      texto: candidatos.length === 1
+        ? 'Encontramos um lugar para este texto. Confira e escolha abaixo se quer usá-lo; nada foi gravado ainda.'
+        : `Encontramos ${candidatos.length} lugares para este texto. Escolha abaixo qual usar; nada foi gravado ainda.`,
+    });
+  }, []);
+
   const executarBusca = useCallback(
     async (entrada: string, sequencia: number) => {
       if (sequencia !== intencaoRef.current) return;
       const cep = extrairCepValido(entrada);
       if (!cep && (modoPublico || !consultaTextoValidaParaBusca(entrada))) {
+        buscaTextoPendenteRef.current = false;
+        aguardandoCandidatosRef.current = false;
         setSugestoes([]);
         setDropdownAberto(false);
         setBuscando(false);
@@ -390,8 +468,17 @@ export function SeletorLocalMapa({
         if (sequencia !== intencaoRef.current) return;
 
         setSugestoes(resposta.resultados);
-        setDropdownAberto(resposta.resultados.length > 0 && document.activeElement === enderecoRef.current);
+        const comFoco = document.activeElement === enderecoRef.current;
+        setDropdownAberto(resposta.resultados.length > 0 && comFoco);
         setIndiceAtivo(resposta.resultados.length > 0 ? 0 : -1);
+        if (aguardandoCandidatosRef.current) {
+          aguardandoCandidatosRef.current = false;
+          // Voltou ao campo: a lista de sugestões aberta já resolve; senão, mostra as propostas.
+          if (!comFoco) {
+            mostrarCandidatos(resposta.resultados);
+            return;
+          }
+        }
 
         if (resposta.degradado && resposta.resultados.length > 0) {
           setAviso({
@@ -409,21 +496,24 @@ export function SeletorLocalMapa({
         }
       } catch (erroCapturado) {
         if (sequencia !== intencaoRef.current) return;
+        aguardandoCandidatosRef.current = false;
         const avisoErro = mensagemErroBusca(erroCapturado);
         if (avisoErro) setAviso(avisoErro);
         setSugestoes([]);
         setDropdownAberto(false);
       } finally {
         if (sequencia === intencaoRef.current) {
+          buscaTextoPendenteRef.current = false;
           setBuscando(false);
         }
       }
     },
-    [modoPublico, operacao],
+    [modoPublico, operacao, mostrarCandidatos],
   );
 
   const handleTextoChange = (textoBruto: string) => {
     const sequencia = iniciarIntencao();
+    textoEditadoRef.current = true;
     const novoTexto = aplicarMascaraCepSeAplicavel(textoBruto);
     setCentroControlado(null);
     setForaDeSergipe(false);
@@ -433,9 +523,54 @@ export function SeletorLocalMapa({
     if (!mapasAtivos || desabilitado) return;
     const cep = extrairCepValido(novoTexto);
     if (!cep && (modoPublico || !consultaTextoValidaParaBusca(novoTexto))) return;
+    buscaTextoPendenteRef.current = true;
     debounceRef.current = window.setTimeout(() => {
       void executarBusca(novoTexto, sequencia);
     }, DEBOUNCE_BUSCA_MS);
+  };
+
+  /**
+   * Texto digitado sem escolher sugestão: ao sair do campo, oferece os lugares que a busca de sugestões
+   * achou para esse texto. Nada é gravado: a pessoa escolhe um ou segue só com o texto. Não faz consulta
+   * própria; se a busca ainda está no debounce ou em andamento, espera a resposta dela.
+   * Só depois de edição (nunca ao apenas passar pelo campo), fora do portal público, da edição
+   * institucional e de CEP (o CEP já abre sugestões).
+   */
+  const oferecerPontoPeloTexto = () => {
+    if (!textoEditadoRef.current) return;
+    const texto = valorRef.current.trim();
+    if (!mapasAtivos || desabilitado || modoPublico || coordenadas || preservarLocalizacaoInstitucional ||
+        preservarTextoRef.current || !texto || extrairCepValido(texto) || !consultaTextoValidaParaBusca(texto)) {
+      textoEditadoRef.current = false;
+      return;
+    }
+    if (buscaTextoPendenteRef.current) {
+      aguardandoCandidatosRef.current = true;
+      return;
+    }
+    mostrarCandidatos(sugestoes);
+  };
+
+  /** Usa o ponto proposto e mantém o texto que a pessoa escreveu. */
+  const usarCandidatoMantendoTexto = (candidato: EnderecoComPonto) => {
+    if (desabilitado) return;
+    iniciarIntencao();
+    textoEditadoRef.current = false;
+    const ponto = candidato.coordenadas;
+    const fora = determinarForaDeSergipe(candidato);
+    setForaDeSergipe(fora === true);
+    setConfirmouForaDeSergipe(false);
+    setCentroControlado({ ...ponto, zoom: ZOOM_SELECAO });
+    publicarMudanca(valorRef.current, ponto);
+    onSelecaoConfirmada?.({ endereco: valorRef.current, coordenadas: ponto, foraDeSergipe: fora, origem: 'busca' });
+    setPontoComTextoMantido({ endereco: candidato });
+    setAviso({ tom: 'info', texto: 'Ponto escolhido. O texto digitado foi mantido.' });
+  };
+
+  const usarEndereco = (escolhido: EnderecoMapa) => {
+    if (desabilitado) return;
+    iniciarIntencao();
+    confirmarSelecao(escolhido, 'busca');
   };
 
   const handleKeyDown = (evento: KeyboardEvent<HTMLInputElement>) => {
@@ -475,10 +610,15 @@ export function SeletorLocalMapa({
     async (pontoBruto: CoordenadaMapa, origem: 'mapa' | 'gps' | 'manual', digitadas?: CoordenadasDigitadas) => {
       if (desabilitado || !mapasAtivos) return;
       const sequencia = iniciarIntencao(digitadas !== undefined);
+      textoEditadoRef.current = false;
       const ponto: CoordenadaMapa = {
         latitude: arredondarCoordenada(pontoBruto.latitude),
         longitude: arredondarCoordenada(pontoBruto.longitude),
       };
+      // Coordenadas digitadas não apagam o nome que a pessoa escreveu ("LACEN", "Portão 2"...).
+      // O endereço encontrado no ponto é oferecido ao lado, com "Usar este endereço".
+      const textoAtual = valorRef.current.trim();
+      const manterTexto = origem === 'manual' && textoAtual !== '' && !ROTULO_SO_COORDENADAS.test(textoAtual);
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -501,16 +641,25 @@ export function SeletorLocalMapa({
         if (sequencia !== intencaoRef.current) return;
 
         const primeiro = resposta.resultados[0];
-        if (primeiro && !preservarLocalizacaoInstitucional) {
+        if (primeiro && !preservarLocalizacaoInstitucional && !manterTexto) {
           confirmarSelecao({ ...primeiro, coordenadas: ponto }, origem);
           return;
         }
 
         const fora = coordenadaForaDeSergipe(ponto);
         // Edição institucional: nunca transformar coordenadas em "endereço" oficial
-        const textoMantido = preservarTextoRef.current || preservarLocalizacaoInstitucional
+        const textoMantido = preservarTextoRef.current || preservarLocalizacaoInstitucional || manterTexto
           ? valorRef.current
           : [ponto.latitude, ponto.longitude].join(', ');
+        if (manterTexto && primeiro && formatarEnderecoMapa(primeiro)) {
+          setForaDeSergipe(fora);
+          setConfirmouForaDeSergipe(false);
+          publicarMudanca(textoMantido, ponto);
+          onSelecaoConfirmada?.({ endereco: textoMantido, coordenadas: ponto, foraDeSergipe: fora, origem });
+          setPontoComTextoMantido({ endereco: { ...primeiro, coordenadas: ponto } });
+          setAviso({ tom: 'info', texto: 'Ponto definido pelas coordenadas. O texto digitado foi mantido.' });
+          return;
+        }
         setForaDeSergipe(fora);
         setConfirmouForaDeSergipe(false);
         publicarMudanca(textoMantido, ponto);
@@ -520,9 +669,12 @@ export function SeletorLocalMapa({
           foraDeSergipe: fora,
           origem,
         });
+        if (manterTexto) setPontoComTextoMantido({ endereco: null });
         setAviso({
           tom: 'info',
-          texto: 'Ponto definido. Complete ou ajuste o endereço manualmente se necessário.',
+          texto: manterTexto
+            ? 'Ponto definido pelas coordenadas. O texto digitado foi mantido; o mapa não achou um endereço para este ponto.'
+            : 'Ponto definido. Complete ou ajuste o endereço manualmente se necessário.',
         });
       } catch (erroCapturado) {
         if (sequencia !== intencaoRef.current) return;
@@ -531,7 +683,7 @@ export function SeletorLocalMapa({
 
         const fora = coordenadaForaDeSergipe(ponto);
         // Edição institucional: nunca transformar coordenadas em "endereço" oficial
-        const textoMantido = preservarTextoRef.current || preservarLocalizacaoInstitucional
+        const textoMantido = preservarTextoRef.current || preservarLocalizacaoInstitucional || manterTexto
           ? valorRef.current
           : [ponto.latitude, ponto.longitude].join(', ');
         setForaDeSergipe(fora);
@@ -543,10 +695,12 @@ export function SeletorLocalMapa({
           foraDeSergipe: fora,
           origem,
         });
+        if (manterTexto) setPontoComTextoMantido({ endereco: null });
         setAviso({
           tom: 'info',
-          texto:
-            'Ponto definido, mas não foi possível obter o endereço automaticamente. Informe o endereço manualmente.',
+          texto: manterTexto
+            ? 'Ponto definido pelas coordenadas. O texto digitado foi mantido; não foi possível consultar o endereço deste ponto.'
+            : 'Ponto definido, mas não foi possível obter o endereço automaticamente. Informe o endereço manualmente.',
         });
       } finally {
         if (sequencia === intencaoRef.current) {
@@ -561,6 +715,7 @@ export function SeletorLocalMapa({
   const handleSelecionarUnidade = async (unidade: UnidadeInstitucional) => {
     if (desabilitado || !mostrarAtalhos) return;
     const sequencia = iniciarIntencao();
+    textoEditadoRef.current = false;
     const definicao = UNIDADES_INSTITUCIONAIS.find((item) => item.codigo === unidade);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -658,6 +813,7 @@ export function SeletorLocalMapa({
   const handleLimparCoordenadas = () => {
     if (desabilitado) return;
     iniciarIntencao();
+    textoEditadoRef.current = false;
     setCentroControlado(null);
     setForaDeSergipe(false);
     setConfirmouForaDeSergipe(false);
@@ -708,6 +864,14 @@ export function SeletorLocalMapa({
             Ponto definido
           </span>
         )}
+        {!coordenadas && mapasAtivos && valor.trim() !== '' && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900"
+            data-testid="seletor-local-badge-sem-ponto"
+          >
+            Sem ponto no mapa
+          </span>
+        )}
       </div>
 
       {/* Campo de busca único (CEP ou endereço) + ações */}
@@ -737,6 +901,7 @@ export function SeletorLocalMapa({
             onBlur={() => {
               setDropdownAberto(false);
               setIndiceAtivo(-1);
+              oferecerPontoPeloTexto();
             }}
             placeholder={placeholderEfetivo}
             disabled={desabilitado}
@@ -850,7 +1015,33 @@ export function SeletorLocalMapa({
       </div>
 
       {mapasAtivos && (
-        <fieldset className="min-w-0 rounded-md border border-border p-3" disabled={desabilitado}>
+        <div className="flex flex-wrap items-center gap-x-2">
+          <button
+            type="button"
+            aria-expanded={coordenadasAbertas}
+            aria-controls={idRegiaoCoordenadas}
+            onClick={() => {
+              if (coordenadasAbertas && coordenadasDigitadas) {
+                // Fechar é desistir da digitação: o ponto confirmado continua como estava.
+                iniciarIntencao();
+              }
+              setCoordenadasAbertas((aberto) => !aberto);
+            }}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-md px-1 text-sm font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            {coordenadasAbertas ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+            Informar coordenadas manualmente
+          </button>
+          {coordenadas && !coordenadasAbertas && (
+            <span className="text-xs whitespace-nowrap text-slate-500">
+              ({coordenadas.latitude}, {coordenadas.longitude})
+            </span>
+          )}
+        </div>
+      )}
+
+      {mapasAtivos && coordenadasAbertas && (
+        <fieldset id={idRegiaoCoordenadas} className="min-w-0 rounded-md border border-border p-3" disabled={desabilitado}>
           <legend className="px-1 text-sm font-semibold text-text-secondary">Coordenadas opcionais</legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {(['latitude', 'longitude'] as const).map((campo) => (
@@ -981,6 +1172,103 @@ export function SeletorLocalMapa({
         {aviso?.texto}
       </p>
 
+      {/* Propostas do texto digitado: só viram ponto se a pessoa escolher */}
+      {candidatosPonto && !coordenadas && (
+        <div
+          role="group"
+          aria-label="Lugares encontrados para o texto digitado"
+          className="flex flex-col gap-2 rounded-md border border-border bg-surface-alt px-3 py-2 text-xs text-text-secondary"
+          data-testid="seletor-local-candidatos-ponto"
+        >
+          <p className="font-semibold text-text-strong">
+            {candidatosPonto.length === 1 ? 'É este o lugar?' : 'Qual destes é o lugar?'}
+          </p>
+          <ul className="flex flex-col gap-2">
+            {candidatosPonto.map((candidato) => {
+              const texto = formatarEnderecoMapa(candidato) || [candidato.coordenadas.latitude, candidato.coordenadas.longitude].join(', ');
+              return (
+                <li key={`${candidato.coordenadas.latitude},${candidato.coordenadas.longitude}`} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{texto}</span>
+                  <span className="flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => usarCandidatoMantendoTexto(candidato)}
+                      disabled={desabilitado}
+                      aria-label={`Usar este ponto e manter meu texto: ${texto}`}
+                      className="min-h-[36px] rounded-md border border-border-strong bg-surface px-2.5 font-semibold text-text-strong hover:border-primary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+                    >
+                      Usar este ponto e manter meu texto
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => usarEndereco(candidato)}
+                      disabled={desabilitado}
+                      aria-label={`Usar este endereço: ${texto}`}
+                      className="min-h-[36px] rounded-md px-2 font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+                    >
+                      Usar este endereço
+                    </button>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            onClick={() => { setCandidatosPonto(null); setAviso(null); }}
+            className="self-start min-h-[36px] rounded-md px-1 text-text-secondary hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            Nenhum destes, seguir sem ponto
+          </button>
+        </div>
+      )}
+
+      {/* Texto mantido: deixa claro qual ponto vai para a rota e o que o mapa achou nele */}
+      {coordenadas && pontoComTextoMantido && (
+        <div
+          className="flex flex-col gap-1.5 rounded-md border border-border bg-surface-alt px-3 py-2 text-xs text-text-secondary"
+          data-testid="seletor-local-resumo-ponto"
+        >
+          <p>
+            Ponto usado na rota: <strong className="font-semibold text-text-strong">{coordenadas.latitude}, {coordenadas.longitude}</strong>
+          </p>
+          <p>
+            {pontoComTextoMantido.endereco && formatarEnderecoMapa(pontoComTextoMantido.endereco)
+              ? <>Endereço neste ponto: <strong className="font-semibold">{formatarEnderecoMapa(pontoComTextoMantido.endereco)}</strong></>
+              : 'Não foi possível conferir o endereço deste ponto. Confira no mapa ou nas coordenadas.'}
+          </p>
+          <span className="flex flex-wrap gap-1.5">
+            {pontoComTextoMantido.endereco && formatarEnderecoMapa(pontoComTextoMantido.endereco) && (
+              <button
+                type="button"
+                onClick={() => usarEndereco(pontoComTextoMantido.endereco!)}
+                disabled={desabilitado}
+                className="min-h-[36px] rounded-md border border-border-strong bg-surface px-2.5 font-semibold text-text-strong hover:border-primary/50 hover:text-primary focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+              >
+                Usar este endereço
+              </button>
+            )}
+            {!coordenadasAbertas && (
+              <button
+                type="button"
+                onClick={() => setCoordenadasAbertas(true)}
+                className="min-h-[36px] rounded-md px-2 font-semibold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                Ajustar coordenadas
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLimparCoordenadas}
+              disabled={desabilitado}
+              className="min-h-[36px] rounded-md px-2 text-text-secondary hover:underline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+            >
+              Remover ponto
+            </button>
+          </span>
+        </div>
+      )}
+
       {dica && !erro && <p id={inputId + '-dica'} className="text-xs text-slate-500">{dica}</p>}
       {erro && (
         <p id={inputId + '-erro'} role="alert" className="text-xs font-medium text-danger">
@@ -1034,7 +1322,7 @@ export function SeletorLocalMapa({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
             <span>
               {mapaIndisponivel ? 'Informe o endereço no campo de texto ou preencha as coordenadas.'
-                : 'Use os campos de coordenadas, clique no mapa ou arraste o marcador para ajustar o ponto.'}
+                : 'Clique no mapa ou arraste o marcador para ajustar o ponto.'}
             </span>
           </div>
         </div>
