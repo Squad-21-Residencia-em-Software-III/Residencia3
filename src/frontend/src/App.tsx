@@ -2,11 +2,13 @@ import type { ReactNode } from 'react';
 import { BrowserRouter, useLocation } from 'react-router-dom';
 import { AcessibilidadeProvider } from './contexts/AcessibilidadeContext';
 import { AuthProvider } from './contexts/AuthContext';
+import { FilaOfflineProvider } from './contexts/FilaOfflineContext';
 import { NotificacoesProvider } from './contexts/NotificacoesContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { BridgeNotificacoesSw } from './components/notificacoes/BridgeNotificacoesSw';
 import { ToastNotificacao } from './components/notificacoes/ToastNotificacao';
 import { BannerOffline } from './components/pwa/BannerOffline';
+import { BarraFilaOffline } from './components/pwa/BarraFilaOffline';
 import { PromptAtualizacaoPwa } from './components/pwa/PromptAtualizacaoPwa';
 import { BotaoAcessibilidade } from './components/acessibilidade/BotaoAcessibilidade';
 import { SaltoConteudo } from './components/acessibilidade/SaltoConteudo';
@@ -23,17 +25,20 @@ export default function App() {
     <BrowserRouter>
       <ErrorBoundary>
         <SessaoPorRota>
-          <NotificacoesProvider>
-            <BannerOffline />
-            <AcessibilidadeProvider>
-              <AcoesPublicasContext.Provider value={acoesPublicas}>
-                <AppRoutes />
-              </AcoesPublicasContext.Provider>
-            </AcessibilidadeProvider>
-            <BridgeNotificacoesSw />
-            <ToastNotificacao />
-            <PromptAtualizacaoPwa />
-          </NotificacoesProvider>
+          <FilaOfflineProvider>
+            <NotificacoesProvider>
+              <BannerOffline />
+              <BarraFilaOffline />
+              <AcessibilidadeProvider>
+                <AcoesPublicasContext.Provider value={acoesPublicas}>
+                  <AppRoutes />
+                </AcoesPublicasContext.Provider>
+              </AcessibilidadeProvider>
+              <BridgeNotificacoesSw />
+              <ToastNotificacao />
+              <PromptAtualizacaoPwa />
+            </NotificacoesProvider>
+          </FilaOfflineProvider>
         </SessaoPorRota>
       </ErrorBoundary>
     </BrowserRouter>

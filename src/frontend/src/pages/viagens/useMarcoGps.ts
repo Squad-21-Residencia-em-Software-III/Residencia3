@@ -20,6 +20,10 @@ import {
   type FalhaGpsOperacional,
   type PosicaoGpsOperacional,
 } from '../../utils/geolocalizacaoOperacional';
+import {
+  lerPoliticaSessaoCache,
+  salvarPoliticaSessaoCache,
+} from '../../services/offline/filaOfflineDb';
 import { reconciliarOperacaoGps } from './reconciliarOperacaoGps';
 
 export type EtapaOperacionalModal = 'SAIDA' | 'CHEGADA' | 'ENTREGA' | 'FINAL';
@@ -165,6 +169,7 @@ export function useMarcoGps({
   const auth = useAuthSeguro();
   const usuario = auth?.usuario ?? null;
   const versaoSessao = auth?.versaoSessao ?? 0;
+  const geracaoSessao = auth?.geracaoSessao ?? null;
   const [revisaoToken, setRevisaoToken] = useState(() => tokenStorage.revisao());
 
   useEffect(() => {
@@ -176,6 +181,7 @@ export function useMarcoGps({
   const viagemId = viagem.id;
   const tipoOperacao = viagem.tipo_operacao;
   const flagGpsAtiva = habilitado && recursoAtivo('gpsObrigatorio');
+  const consultarContextoFila = habilitado && recursoAtivo('filaOffline');
   const emergenciaPermitida = flagGpsAtiva && recursoAtivo('emergenciaGps');
 
   const ehMotorista =
@@ -486,7 +492,7 @@ export function useMarcoGps({
 
   const consultarPolitica = useCallback(
     async (opcoes?: { reconciliandoConflito?: boolean }) => {
-      if (!flagGpsAtiva) {
+      if (!flagGpsAtiva && !consultarContextoFila) {
         setConsultandoPolitica(false);
         setPolitica(null);
         setErroPolitica(null);
@@ -521,6 +527,13 @@ export function useMarcoGps({
         setPolitica(resultado);
         setErroPolitica(null);
         setInstanteRelogio(Date.now());
+        if (usuario?.id && recursoAtivo('filaOffline') && auth?.sessaoFilaVigente?.()) {
+          void salvarPoliticaSessaoCache(usuario.id, tipoOperacao, viagemId, resultado, {
+            perfil: usuario.perfil,
+            geracaoSessao,
+            autorizado: auth.sessaoFilaVigente,
+          }).catch(() => undefined);
+        }
 
         if (
           tipoOperacao === 'SVO' &&
@@ -605,7 +618,7 @@ export function useMarcoGps({
           return;
         }
 
-        if (resultado.gpsObrigatorio && ehMotorista) {
+        if (flagGpsAtiva && resultado.gpsObrigatorio && ehMotorista) {
           const alvoResolvido = montarAlvoMarcoGps(
             { id: viagemId, tipo_operacao: tipoOperacao },
             etapa,
@@ -628,6 +641,36 @@ export function useMarcoGps({
         if (ehErroAutorizacao(erro)) {
           perderAutorizacao(erro);
           return;
+        }
+        const semConexao =
+          !reconciliandoConflito &&
+          usuario?.id !== undefined &&
+          ((erro instanceof ApiError && erro.status === 0) ||
+            (typeof navigator !== 'undefined' && !navigator.onLine));
+        if (semConexao && recursoAtivo('filaOffline')) {
+          const emCache = auth?.sessaoFilaVigente?.()
+            ? await lerPoliticaSessaoCache(usuario.id, tipoOperacao, viagemId, Date.now(), {
+                perfil: usuario.perfil,
+                geracaoSessao,
+              })
+            : null;
+          if (
+            ctrl.signal.aborted ||
+            ctx !== contextoRef.current ||
+            gen !== geracaoRef.current ||
+            opId !== operacaoPoliticaIdRef.current
+          ) {
+            return;
+          }
+          if (emCache && auth?.sessaoFilaVigente?.()) {
+            setPolitica(emCache);
+            setErroPolitica(null);
+            setInstanteRelogio(Date.now());
+            if (flagGpsAtiva && emCache.gpsObrigatorio && ehMotorista) {
+              void capturarLocalizacao();
+            }
+            return;
+          }
         }
         setPolitica(null);
         if (reconciliandoConflito) {
@@ -710,7 +753,7 @@ export function useMarcoGps({
     };
     // `consultarPolitica` usa `posicao` apenas na reconciliação de conflito; o reset de contexto não depende de `posicao`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cancelarOperacoesEmCurso, contexto, flagGpsAtiva]);
+  }, [cancelarOperacoesEmCurso, contexto, flagGpsAtiva, consultarContextoFila]);
 
   const solicitarDispensa = useCallback(async () => {
     if (!alvo || !ehMotorista || enviandoDispensa || acessoRevogado) return;
@@ -963,6 +1006,28 @@ export function useMarcoGps({
     tipoOperacao,
   ]);
 
+  const obterMarcoParaFilaOffline = useCallback(
+    (
+      origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE' = 'OFFLINE_DIRETO',
+    ): EntradaMarcoGps | undefined => {
+      // Se já existe uma tentativa congelada (ex.: tentativa online cujo transporte falhou),
+      // preserva exatamente o mesmo payload/hash sem acrescentar `ocorridoEm` retroativamente.
+      if (tentativaCongeladaRef.current) {
+        return tentativaCongeladaRef.current.entrada;
+      }
+      const base = obterMarcoParaEnvio();
+      if (!base) return undefined;
+      if (origem === 'FALLBACK_REDE' || base.ocorridoEm) return base;
+      const comHorario: EntradaMarcoGps = {
+        ...base,
+        ocorridoEm: new Date().toISOString(),
+      };
+      tentativaCongeladaRef.current = { chave: base.chave, entrada: comHorario };
+      return comHorario;
+    },
+    [obterMarcoParaEnvio],
+  );
+
   /**
    * Classifica o erro da transição:
    * - 401/403: invalida autorização, limpa estado protegido e impede reenvio com evidência antiga.
@@ -994,11 +1059,7 @@ export function useMarcoGps({
         : registro
           ? await reconciliarOperacaoGps(registro, contexto, ctrl.signal)
           : undefined;
-      if (
-        ctrl.signal.aborted ||
-        ctx !== contextoRef.current ||
-        gen !== geracaoRef.current
-      ) return;
+      if (ctrl.signal.aborted || ctx !== contextoRef.current || gen !== geracaoRef.current) return;
 
       const identidadeCorreta =
         resultado?.operacao === contexto.operacao &&
@@ -1012,7 +1073,8 @@ export function useMarcoGps({
           reconciliando: false,
           encerrado: true,
           reenvioIndeterminado: true,
-          mensagem: 'A consulta não confirmou a identidade e a etapa da operação. A tentativa permanece bloqueada.',
+          mensagem:
+            'A consulta não confirmou a identidade e a etapa da operação. A tentativa permanece bloqueada.',
         });
         return;
       }
@@ -1025,7 +1087,8 @@ export function useMarcoGps({
         setConflitoMarco({
           reconciliando: false,
           encerrado: true,
-          mensagem: 'A operação foi cancelada, alterada ou deixou de corresponder a este modal. Feche esta ação e atualize a tela.',
+          mensagem:
+            'A operação foi cancelada, alterada ou deixou de corresponder a este modal. Feche esta ação e atualize a tela.',
         });
         return;
       }
@@ -1037,15 +1100,13 @@ export function useMarcoGps({
         setConflitoMarco({
           reconciliando: false,
           encerrado: true,
-          mensagem: 'A operação já foi concluída no servidor. O estado da tela foi atualizado; não reenvie esta ação.',
+          mensagem:
+            'A operação já foi concluída no servidor. O estado da tela foi atualizado; não reenvie esta ação.',
         });
         return;
       }
 
-      if (
-        resultado.status === 'PENDENTE' &&
-        resultado.deslocamentoId === contexto.deslocamentoId
-      ) {
+      if (resultado.status === 'PENDENTE' && resultado.deslocamentoId === contexto.deslocamentoId) {
         tentativaCongeladaRef.current = null;
         setPosicao(null);
         setFalhaGps(null);
@@ -1061,8 +1122,7 @@ export function useMarcoGps({
         encerrado: true,
         reenvioIndeterminado: true,
         mensagem:
-          resultado.status === 'PENDENTE' ||
-          resultado.deslocamentoId !== contexto.deslocamentoId
+          resultado.status === 'PENDENTE' || resultado.deslocamentoId !== contexto.deslocamentoId
             ? 'O deslocamento atual mudou. Feche este modal e abra uma nova ação para o deslocamento correto.'
             : 'Não foi possível confirmar o resultado da operação. A tentativa está bloqueada; atualize o estado antes de qualquer novo envio.',
       });
@@ -1072,7 +1132,8 @@ export function useMarcoGps({
         ctx !== contextoRef.current ||
         gen !== geracaoRef.current ||
         (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
-      ) return;
+      )
+        return;
       if (ehErroAutorizacao(erro)) {
         perderAutorizacao(erro);
         return;
@@ -1084,12 +1145,7 @@ export function useMarcoGps({
         mensagem: `${mensagemDeErro(erro)} A tentativa está bloqueada; atualize o estado antes de qualquer novo envio.`,
       });
     }
-  }, [
-    contextoReconciliacao,
-    consultarPolitica,
-    perderAutorizacao,
-    registro,
-  ]);
+  }, [contextoReconciliacao, consultarPolitica, perderAutorizacao, registro]);
 
   const tratarErroTransicao = useCallback(
     (erro: unknown) => {
@@ -1116,7 +1172,8 @@ export function useMarcoGps({
           reconciliando: false,
           encerrado: true,
           reenvioIndeterminado: true,
-          mensagem: 'A chave de reenvio não pode mais ser usada. Verifique o estado da operação antes de tentar novamente.',
+          mensagem:
+            'A chave de reenvio não pode mais ser usada. Verifique o estado da operação antes de tentar novamente.',
         });
         return;
       }
@@ -1204,6 +1261,7 @@ export function useMarcoGps({
     alterarMotivoEmergencia,
     validarProntoParaEnvio,
     obterMarcoParaEnvio,
+    obterMarcoParaFilaOffline,
     tratarErroTransicao,
     reconciliarReenvio,
     prontoParaConfirmar,

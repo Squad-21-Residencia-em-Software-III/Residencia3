@@ -48,6 +48,17 @@ export function limparResiduosArmazenamento(): void {
 // Higiene inicial ao carregar a aplicação
 limparResiduosArmazenamento();
 
+const sinaisFila = new WeakSet<AbortSignal>();
+
+export function semReenvioAutomatico(signal: AbortSignal): AbortSignal {
+  sinaisFila.add(signal);
+  return signal;
+}
+
+export function reenvioAutomaticoPermitido(signal?: AbortSignal): boolean {
+  return !signal || !sinaisFila.has(signal);
+}
+
 const ouvintesDaSessao = new Set<() => void>();
 
 export const tokenStorage = {
@@ -136,6 +147,7 @@ export function mensagemDeErro(erro: unknown): string {
 
 /** `codigo` do ApiError quando a requisição foi cancelada pelo próprio usuário. */
 export const CODIGO_CANCELADO = 'REQUISICAO_CANCELADA';
+export const CODIGO_SESSAO_RENOVADA = 'SESSAO_RENOVADA_REVALIDAR';
 /** `codigo` do ApiError quando a conta autenticada foi desativada no servidor (SCRUM-272). */
 export const CODIGO_USUARIO_INATIVO = 'USUARIO_INATIVO';
 
@@ -354,8 +366,16 @@ async function executar<T>(
         tokenStorage.clear();
         window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
       } else if (resposta.status === 401) {
-        const renovou = podeRenovar && (await renovarUmaVez(revisao));
+        const renovou = podeRenovar && !opcoes.signal?.aborted && (await renovarUmaVez(revisao));
         if (renovou && revisao === revisaoSessao) {
+          if (!reenvioAutomaticoPermitido(opcoes.signal)) {
+            throw new ApiError(
+              'Sessão renovada. A fila vai revalidar a operação antes de enviar.',
+              0,
+              [],
+              CODIGO_SESSAO_RENOVADA,
+            );
+          }
           return executar<T>(metodo, caminho, opcoes, false);
         }
         if (revisao === revisaoSessao) {

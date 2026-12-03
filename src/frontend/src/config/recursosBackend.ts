@@ -11,9 +11,15 @@ const recursosOperacionais = {
   multiplasParadas: flagAtiva(env.VITE_MULTIPLAS_PARADAS_ATIVAS, env.VITE_FASE3_MULTIPLAS_PARADAS),
   mapasSvo: flagAtiva(env.VITE_MAPAS_SVO_ATIVOS, env.VITE_FASE3_MAPAS_SVO),
   portalSvo: flagAtiva(env.VITE_PORTAL_SVO_ATIVO, env.VITE_FASE3_PORTAL_SVO),
-  acompanhamentoExterno: flagAtiva(env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO, env.VITE_FASE3_ACOMPANHAMENTO_EXTERNO),
+  acompanhamentoExterno: flagAtiva(
+    env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO,
+    env.VITE_FASE3_ACOMPANHAMENTO_EXTERNO,
+  ),
   gpsObrigatorio: flagAtiva(env.VITE_GPS_OBRIGATORIO_ATIVO, env.VITE_FASE3_GPS_OBRIGATORIO),
-  capturaPeriodica: flagAtiva(env.VITE_CAPTURA_PERIODICA_GPS_ATIVA, env.VITE_FASE3_CAPTURA_PERIODICA),
+  capturaPeriodica: flagAtiva(
+    env.VITE_CAPTURA_PERIODICA_GPS_ATIVA,
+    env.VITE_FASE3_CAPTURA_PERIODICA,
+  ),
 };
 
 /**
@@ -22,8 +28,12 @@ const recursosOperacionais = {
  */
 export const RECURSOS_BACKEND = {
   ...recursosOperacionais,
-  emergenciaGps: recursosOperacionais.gpsObrigatorio && flagAtiva(env.VITE_EMERGENCIA_GPS_ATIVA, env.VITE_FASE3_EMERGENCIA_GPS),
-  confirmacaoAutomatica: recursosOperacionais.multiplasParadas && recursosOperacionais.capturaPeriodica &&
+  emergenciaGps:
+    recursosOperacionais.gpsObrigatorio &&
+    flagAtiva(env.VITE_EMERGENCIA_GPS_ATIVA, env.VITE_FASE3_EMERGENCIA_GPS),
+  confirmacaoAutomatica:
+    recursosOperacionais.multiplasParadas &&
+    recursosOperacionais.capturaPeriodica &&
     flagAtiva(env.VITE_CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA, env.VITE_FASE3_CONFIRMACAO_AUTOMATICA),
 
   /** SCRUM-178: recusa de solicitações SVO. */
@@ -66,6 +76,11 @@ export const RECURSOS_BACKEND = {
    */
   webPush: import.meta.env.VITE_WEB_PUSH_ATIVO === 'true',
 
+  /**
+   * Fila local protegida em IndexedDB e sincronização automática na reconexão (PWA).
+   * Desligada por padrão até homologação física e autorização institucional.
+   */
+  filaOffline: import.meta.env.VITE_FILA_OFFLINE_ATIVA === 'true',
 };
 
 export type RecursoBackend = keyof typeof RECURSOS_BACKEND;

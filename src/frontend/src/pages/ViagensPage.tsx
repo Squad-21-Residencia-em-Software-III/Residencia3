@@ -21,6 +21,7 @@ import {
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
 import { ApiError, mensagemDeErro } from '../services/api/http';
 import { recursoAtivo } from '../config/recursosBackend';
+import { useFilaOfflineOpcional } from '../contexts/FilaOfflineContext';
 import { evidenciasOdometroApi } from '../services/api/evidenciasOdometroApi';
 import { motoristasApi } from '../services/api/motoristasApi';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
@@ -336,6 +337,16 @@ function PainelViagens({
     carregarViagens();
   }, [carregarViagens]);
 
+  const filaOffline = useFilaOfflineOpcional();
+  useEffect(() => {
+    if (!filaOffline) return;
+    return filaOffline.aoSincronizarItem((evento) => {
+      if (evento.tipo !== 'LOTE_PERCURSO_GPS') {
+        void carregarViagens();
+      }
+    });
+  }, [carregarViagens, filaOffline]);
+
   const carregarPendentes = useCallback(async () => {
     if (!podeAlocarSvo) return;
     setCarregandoPendentes(true);
@@ -547,22 +558,23 @@ function PainelViagens({
     exibirFeedback(`Viagem #${viagemFinalizar.id} finalizada com sucesso.`);
   };
 
-  const reconciliar = (registro: Viagem, fechar: () => void) => async (
-    contexto: Parameters<typeof reconciliarOperacaoGps>[1],
-    signal: AbortSignal,
-  ) => {
-    const resultado = await reconciliarOperacaoGps(registro, contexto, signal);
-    if (signal.aborted) return resultado;
-    setViagens((anteriores) =>
-      anteriores.flatMap((item) =>
-        chaveViagem(item) === chaveViagem(registro)
-          ? (resultado.registroAtual ? [resultado.registroAtual] : [])
-          : [item],
-      ),
-    );
-    if (resultado.status === 'CONCLUIDO' || resultado.status === 'OBSOLETO') fechar();
-    return resultado;
-  };
+  const reconciliar =
+    (registro: Viagem, fechar: () => void) =>
+    async (contexto: Parameters<typeof reconciliarOperacaoGps>[1], signal: AbortSignal) => {
+      const resultado = await reconciliarOperacaoGps(registro, contexto, signal);
+      if (signal.aborted) return resultado;
+      setViagens((anteriores) =>
+        anteriores.flatMap((item) =>
+          chaveViagem(item) === chaveViagem(registro)
+            ? resultado.registroAtual
+              ? [resultado.registroAtual]
+              : []
+            : [item],
+        ),
+      );
+      if (resultado.status === 'CONCLUIDO' || resultado.status === 'OBSOLETO') fechar();
+      return resultado;
+    };
 
   const handleConfirmarCancelamento = async () => {
     if (!viagemCancelar) return;
