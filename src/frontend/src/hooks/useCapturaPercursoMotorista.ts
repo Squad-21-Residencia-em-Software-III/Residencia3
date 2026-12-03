@@ -17,6 +17,11 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
     const sessaoValida = () => tokenStorage.revisao() === revisao && tokenStorage.get() !== null;
     const entrega = criarEntregaPercursoGps({
       sessaoValida, aoFalhar, aoPerderAcesso: () => { void captura.current?.revalidar(); },
+      aoReceber: (operacao, viagemId) => {
+        if (operacao === 'ADMINISTRATIVA' && recursoAtivo('confirmacaoAutomatica')) {
+          window.dispatchEvent(new CustomEvent('fsph:gps-lote-confirmado', { detail: { viagemId } }));
+        }
+      },
     });
     const controlador = criarControladorCapturaPeriodicaPwa({
       obterContexto: percursoGpsApi.consultarCaptura,

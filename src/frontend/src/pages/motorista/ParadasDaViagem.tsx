@@ -21,6 +21,7 @@ import {
 import type { Viagem } from '../../types/viagem';
 import { BOTAO_GRANDE } from './comuns';
 import { NavegacaoExterna } from './NavegacaoExterna';
+import { useConfirmacaoAutomaticaParada } from './useConfirmacaoAutomaticaParada';
 
 // Paradas da viagem administrativa em andamento, na área do motorista (SCRUM-286, APIs da 281, 285 e 288).
 // - A próxima parada pendente tem navegação e as decisões: "Cheguei" (com a localização do aparelho, em duas
@@ -30,7 +31,7 @@ import { NavegacaoExterna } from './NavegacaoExterna';
 // - Uma decisão sem confirmação fica pendente, com a mesma chave e o mesmo conteúdo, presa à viagem, à
 //   parada, à versão e à conta. Nada é anunciado como registrado sem um recibo coerente do servidor.
 // - Ao voltar para o aplicativo (Waze, Maps), recuperar o foco ou a conexão, o roteiro é consultado de novo.
-// - A confirmação automática por permanência (SCRUM-291) não está aqui: segue desligada até ser liberada.
+// - A confirmação automática depende da flag e da decisão canônica do servidor.
 
 const LIMITE_MOTIVO = 500;
 
@@ -172,15 +173,27 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     };
   }, [carregar]);
 
-  if (contexto !== contextoRenderizado) return null;
-  if (desligado || (roteiro && confirmado && roteiro.paradas.length === 0)) return null;
-
   const paradas = roteiro?.paradas ?? [];
   const indiceProxima = paradas.findIndex((p) => p.estado === 'PENDENTE');
   const proxima: ParadaRoteiroAdm | undefined = paradas[indiceProxima];
   const decididas = paradas.filter((p) => p.estado !== 'PENDENTE').length;
   const ocupado = fase !== 'ocioso' || carregando;
   const podeAgir = Boolean(roteiro && confirmado && proxima && !pendente && !carregando);
+  const automatica = useConfirmacaoAutomaticaParada({
+    ativa: recursoAtivo('confirmacaoAutomatica') && contexto === contextoRenderizado && Boolean(usuario?.perfil === 'MOTORISTA_FROTA' && viagem.tipo_operacao === 'ADMINISTRATIVA' && confirmado && proxima && !pendente && !desligado && viagem.status === 'EM_ANDAMENTO'),
+    contexto, viagemId: viagem.id, paradaId: proxima?.id ?? null, versao: roteiro?.versaoRoteiro ?? null,
+    aoPerderAcesso: perderAcesso,
+    aoAtualizar: (confirmadaAutomaticamente) => {
+      if (confirmadaAutomaticamente) {
+        setPendente(null);
+        setAviso({ tom: 'success', texto: 'Parada confirmada pelo servidor após avaliação automática.' });
+      }
+      void carregar();
+    },
+  });
+
+  if (contexto !== contextoRenderizado) return null;
+  if (desligado || (roteiro && confirmado && roteiro.paradas.length === 0)) return null;
 
   /** Executa uma ação com a trava; devolve false se outra ação está em curso ou a tela mudou. */
   async function comTrava(acao: (vale: () => boolean) => Promise<void>) {
@@ -394,6 +407,12 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
         )}
 
         {aviso && <Alert tone={aviso.tom}>{aviso.texto}</Alert>}
+        {automatica.erro && <Alert tone="warning">{automatica.erro}</Alert>}
+        {automatica.estado !== 'oculto' && proxima && (
+          <Alert tone="info" title={`Confirme a passagem pela parada ${indiceProxima + 1}`}>
+            {automatica.estado === 'apresentar' ? 'Registrando a solicitação de confirmação…' : 'Solicitação pendente. Você pode confirmar a chegada ou informar que não passou pela parada.'}
+          </Alert>
+        )}
 
         {pendente && (
           <Button type="button" className={BOTAO_GRANDE} disabled={ocupado || !confirmado} onClick={() => void reenviar()}>

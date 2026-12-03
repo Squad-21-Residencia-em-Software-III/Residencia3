@@ -15,6 +15,20 @@ const RECIBO_NAO = { paradaId: 32, estado: 'NAO_REALIZADA', origemDecisao: 'MANU
 describe('paradasAdministrativasApi (contrato da SCRUM-285)', () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it('consulta proximidade, registra apresentação e só aceita confirmação automática coerente', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(resposta({ paradaId: 32, versaoRoteiro: 3, proximidade: true, apresentado: false, vigente: true }))
+      .mockResolvedValueOnce(resposta({ viagem_frota_id: 40, parada_id: 32, versao_roteiro: 3, apresentado_em: '2026-12-01T13:00:00.000Z', respondido_em: null, invalidado_em: null }))
+      .mockResolvedValueOnce(resposta({ confirmada: true, paradaId: 32, estado: 'REALIZADA', origemDecisao: 'AUTOMATICA', checkpointId: 9 }))
+      .mockResolvedValueOnce(resposta({ confirmada: true, paradaId: 33, estado: 'REALIZADA', origemDecisao: 'AUTOMATICA', checkpointId: 9 }));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await paradasAdministrativasApi.consultarProximidade(40, 32, 3)).toEqual({ proximidade: true, apresentado: false, vigente: true });
+    await paradasAdministrativasApi.solicitarConfirmacao(40, 32, 3);
+    expect(await paradasAdministrativasApi.avaliarPermanencia(40, 32)).toEqual({ confirmada: true });
+    await expect(paradasAdministrativasApi.avaliarPermanencia(40, 32)).rejects.toThrow('Resposta inesperada');
+    expect(JSON.parse(fetchMock.mock.calls[2]![1].body)).toEqual({});
+  });
+
   it('REALIZADA leva a evidência GPS no formato da 288', async () => {
     const fetchMock = vi.fn().mockResolvedValue(resposta(RECIBO_REALIZADA));
     vi.stubGlobal('fetch', fetchMock);

@@ -17,7 +17,7 @@ vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
 }));
 vi.mock('../../services/api/paradasAdministrativasApi', async (original) => ({
   ...(await original<typeof import('../../services/api/paradasAdministrativasApi')>()),
-  paradasAdministrativasApi: { decidir: vi.fn(), consultarDispensas: vi.fn(), pedirDispensa: vi.fn() },
+  paradasAdministrativasApi: { decidir: vi.fn(), consultarDispensas: vi.fn(), pedirDispensa: vi.fn(), consultarProximidade: vi.fn(), solicitarConfirmacao: vi.fn(), avaliarPermanencia: vi.fn() },
   capturarPosicaoAtual: vi.fn(),
 }));
 
@@ -52,6 +52,9 @@ describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
     auth.versaoSessao = 1;
     vi.mocked(recursoAtivo).mockReturnValue(true);
     vi.mocked(roteiroAdministrativoApi.consultar).mockReset().mockResolvedValue(roteiro(['REALIZADA', 'PENDENTE', 'PENDENTE']));
+    vi.mocked(paradasAdministrativasApi.consultarProximidade).mockReset().mockResolvedValue({ proximidade: false, apresentado: false, vigente: true });
+    vi.mocked(paradasAdministrativasApi.solicitarConfirmacao).mockReset().mockResolvedValue(undefined);
+    vi.mocked(paradasAdministrativasApi.avaliarPermanencia).mockReset().mockResolvedValue({ confirmada: false, motivo: 'CRITERIOS_NAO_ATENDIDOS' });
     vi.mocked(paradasAdministrativasApi.decidir).mockReset();
     vi.mocked(paradasAdministrativasApi.consultarDispensas).mockReset();
     vi.mocked(paradasAdministrativasApi.pedirDispensa).mockReset();
@@ -87,6 +90,54 @@ describe('Paradas da viagem na área do motorista (SCRUM-286)', () => {
     expect(entrada.chaveIdempotencia).toMatch(/^[0-9a-f-]{36}$/);
     expect(await screen.findByText('Parada 2 registrada como realizada.')).toBeInTheDocument();
     expect(await screen.findByText('2 de 3 registradas')).toBeInTheDocument();
+  });
+
+  it('só registra apresentação após mostrar o aviso e só avalia após recibo de GPS', async () => {
+    vi.mocked(paradasAdministrativasApi.consultarProximidade)
+      .mockResolvedValueOnce({ proximidade: true, apresentado: false, vigente: true })
+      .mockResolvedValue({ proximidade: true, apresentado: true, vigente: true });
+    vi.mocked(paradasAdministrativasApi.solicitarConfirmacao).mockImplementation(async () => {
+      expect(screen.getByText(/Registrando a solicitação de confirmação/)).toBeInTheDocument();
+    });
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    expect(await screen.findByText(/Solicitação pendente/)).toBeInTheDocument();
+    expect(paradasAdministrativasApi.avaliarPermanencia).not.toHaveBeenCalled();
+    act(() => window.dispatchEvent(new CustomEvent('fsph:gps-lote-confirmado', { detail: { viagemId: 40 } })));
+    await waitFor(() => expect(paradasAdministrativasApi.avaliarPermanencia).toHaveBeenCalledWith(40, 32, expect.any(AbortSignal)));
+    expect(screen.getByRole('button', { name: /Cheguei na parada 2/ })).toBeInTheDocument();
+  });
+
+  it('com a flag automática desligada não consulta ou avalia proximidade', async () => {
+    vi.mocked(recursoAtivo).mockImplementation((nome) => nome !== 'confirmacaoAutomatica');
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    await screen.findByRole('button', { name: /Cheguei na parada 2/ });
+    act(() => window.dispatchEvent(new CustomEvent('fsph:gps-lote-confirmado', { detail: { viagemId: 40 } })));
+    expect(paradasAdministrativasApi.consultarProximidade).not.toHaveBeenCalled();
+    expect(paradasAdministrativasApi.avaliarPermanencia).not.toHaveBeenCalled();
+  });
+
+  it('revalida a decisão canônica quando o servidor confirma automaticamente', async () => {
+    vi.mocked(paradasAdministrativasApi.consultarProximidade).mockResolvedValue({ proximidade: true, apresentado: true, vigente: true });
+    vi.mocked(paradasAdministrativasApi.avaliarPermanencia).mockResolvedValue({ confirmada: true });
+    vi.mocked(roteiroAdministrativoApi.consultar).mockResolvedValueOnce(roteiro(['REALIZADA', 'PENDENTE', 'PENDENTE']))
+      .mockResolvedValue(roteiro(['REALIZADA', 'REALIZADA', 'PENDENTE']));
+    render(<ParadasDaViagem viagem={VIAGEM} />);
+    expect(await screen.findByText('Parada confirmada pelo servidor após avaliação automática.')).toBeInTheDocument();
+    expect(await screen.findByText('2 de 3 registradas')).toBeInTheDocument();
+    expect(paradasAdministrativasApi.solicitarConfirmacao).not.toHaveBeenCalled();
+  });
+
+  it('não aplica consulta tardia da sessão anterior', async () => {
+    let responder: (valor: { proximidade: boolean; apresentado: boolean; vigente: boolean }) => void = () => {};
+    vi.mocked(paradasAdministrativasApi.consultarProximidade).mockImplementationOnce(() => new Promise(resolve => { responder = resolve; }));
+    const { rerender } = render(<ParadasDaViagem viagem={VIAGEM} />);
+    await waitFor(() => expect(paradasAdministrativasApi.consultarProximidade).toHaveBeenCalled());
+    auth.id = 9;
+    auth.versaoSessao = 2;
+    rerender(<ParadasDaViagem viagem={VIAGEM} />);
+    await act(async () => responder({ proximidade: true, apresentado: false, vigente: true }));
+    expect(paradasAdministrativasApi.solicitarConfirmacao).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Registrando a solicitação de confirmação/)).not.toBeInTheDocument();
   });
 
   it('origem da decisão vem do recibo (confirmação automática aparece como tal)', async () => {

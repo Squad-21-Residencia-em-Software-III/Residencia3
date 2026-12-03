@@ -51,8 +51,13 @@ export function registrarRotasGps(router: Router, operadores: RequestHandler,
 
   // Decisões manuais e permanência automática nas paradas administrativas (SCRUM-285)
   const paradaParams = idParamSchema.extend({ paradaId: z.coerce.number().int().positive().max(2_147_483_647) });
+  router.get('/administrativas/:id/paradas/:paradaId/proximidade', operadores, async (req, res) => {
+    const { id, paradaId } = paradaParams.parse(req.params);
+    res.set('Cache-Control', 'private, no-store').json(await paradaAdministrativaService.consultarProximidade(id, paradaId, autor(req)));
+  });
   router.post('/administrativas/:id/paradas/:paradaId/solicitar-confirmacao', operadores, async (req, res) => {
     const { id, paradaId } = paradaParams.parse(req.params);
+    avaliarPermanenciaParadaBodySchema.parse(req.body ?? {});
     res.status(201).json(await paradaAdministrativaService.solicitarConfirmacao(id, paradaId, autor(req)));
   });
   router.post('/administrativas/:id/paradas/:paradaId/decidir', operadores, async (req, res) => {

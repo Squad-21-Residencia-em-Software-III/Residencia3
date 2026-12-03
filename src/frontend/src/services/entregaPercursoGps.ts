@@ -13,6 +13,7 @@ export function criarEntregaPercursoGps(deps: {
   sessaoValida: () => boolean;
   aoFalhar: (mensagem: string) => void;
   aoPerderAcesso: () => void;
+  aoReceber?: (operacao: 'ADMINISTRATIVA' | 'SVO', viagemId: number) => void;
 }) {
   const fila: Pendente[] = [];
   const envio = new AbortController();
@@ -53,6 +54,7 @@ export function criarEntregaPercursoGps(deps: {
           if (recebido.chaveLote !== item.lote.chaveLote) throw new Error('Confirmação de lote incompatível.');
           fila.shift();
           limiteInformado = false;
+          deps.aoReceber?.(item.lote.operacao, item.lote.viagemId);
         } catch (erro) {
           if (envio.signal.aborted || !deps.sessaoValida()) return;
           if (erro instanceof ApiError && [400, 401, 403, 404, 409, 413, 422].includes(erro.status)) {

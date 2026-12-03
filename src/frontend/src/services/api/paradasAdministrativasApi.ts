@@ -112,6 +112,30 @@ const marcoDaParada = (viagemId: number, paradaId: number, versao: number) =>
   ({ operacao: 'ADMINISTRATIVA', viagemId, etapa: 'PARADA', paradaId, versao }) as const;
 
 export const paradasAdministrativasApi = {
+  async consultarProximidade(viagemId: number, paradaId: number, versaoRoteiro: number, signal?: AbortSignal) {
+    const bruto = await request<unknown>('GET', `/viagens/administrativas/${viagemId}/paradas/${paradaId}/proximidade`, { cache: 'no-store', signal });
+    if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) throw inesperada();
+    const r = bruto as Record<string, unknown>;
+    if (r.paradaId !== paradaId || typeof r.proximidade !== 'boolean' || typeof r.apresentado !== 'boolean' || typeof r.vigente !== 'boolean') throw inesperada();
+    if (r.versaoRoteiro !== versaoRoteiro) throw new ApiError('O roteiro foi atualizado.', 409, [], 'PARADA_ESTADO_DESATUALIZADO');
+    return { proximidade: r.proximidade, apresentado: r.apresentado, vigente: r.vigente };
+  },
+  async solicitarConfirmacao(viagemId: number, paradaId: number, versaoRoteiro: number, signal?: AbortSignal) {
+    const bruto = await request<unknown>('POST', `/viagens/administrativas/${viagemId}/paradas/${paradaId}/solicitar-confirmacao`, { body: {}, cache: 'no-store', signal });
+    if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) throw inesperada();
+    const r = bruto as Record<string, unknown>;
+    if (r.viagem_frota_id !== viagemId || r.parada_id !== paradaId || r.versao_roteiro !== versaoRoteiro ||
+        typeof r.apresentado_em !== 'string' || !Number.isFinite(Date.parse(r.apresentado_em)) || r.respondido_em != null || r.invalidado_em != null) throw inesperada();
+  },
+  async avaliarPermanencia(viagemId: number, paradaId: number, signal?: AbortSignal) {
+    const bruto = await request<unknown>('POST', `/viagens/administrativas/${viagemId}/paradas/${paradaId}/avaliar-permanencia`, { body: {}, cache: 'no-store', signal });
+    if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) throw inesperada();
+    const r = bruto as Record<string, unknown>;
+    if (r.confirmada === false && typeof r.motivo === 'string') return { confirmada: false as const, motivo: r.motivo };
+    if (r.confirmada !== true || r.paradaId !== paradaId || r.estado !== 'REALIZADA' || r.origemDecisao !== 'AUTOMATICA' ||
+        typeof r.checkpointId !== 'number' || !Number.isSafeInteger(r.checkpointId) || r.checkpointId <= 0) throw inesperada();
+    return { confirmada: true as const };
+  },
   async decidir(
     viagemId: number,
     paradaId: number,
