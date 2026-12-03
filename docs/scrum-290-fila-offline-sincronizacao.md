@@ -1,78 +1,33 @@
-# SCRUM-290 — Fila Local Protegida e Sincronização Automática na Reconexão (PWA)
+# SCRUM-290 — Fila de operações no PWA
 
-## 1. Resumo Arquitetural
+## Ordem causal e percurso
 
-A fila operacional offline foi implementada exclusivamente no frontend (`src/frontend/src/**`), sem alterações em backend, migrations, `package.json`, `vite.config.ts` ou `src/frontend/src/sw.ts`, preservando a autoridade transacional, idempotência e isolamento de conta do servidor.
+Com `VITE_FILA_OFFLINE_ATIVA=true`, saída, chegada SVO, decisão manual de parada, lotes GPS, entrega de ordem e encerramento passam pela mesma fila, inclusive com conexão. O servidor continua sendo a autoridade sobre confirmação, estado e ocupação do veículo. A flag permanece desligada por padrão e o modo legado mantém o caminho direto. Pendências de uma ativação anterior continuam sujeitas a TTL e limpeza.
 
-### Controle independente de rollout (Feature Flag)
-- **Chave:** `VITE_FILA_OFFLINE_ATIVA` (`RECURSOS_BACKEND.filaOffline`, padrão `false`), documentada em `docs/configuracao-recursos-operacionais.md`.
-- **Quando desligada (`false`):** modais (`ModalIniciarViagem`, `ModalChegadaLocalSvo`, `ModalFinalizarViagem`), `ParadasDaViagem` e `useCapturaPercursoMotorista` preservam integralmente o fluxo online anterior (nenhum novo enfileiramento e nenhum replay automático). Eventuais resíduos de uma ativação anterior continuam sujeitos à varredura de TTL (24 h), limpeza no logout e descarte manual observável na interface.
-- **Quando ligada (`true`):** ativa enfileiramento local protegido, sincronização automática na reconexão e produtor unificado de lotes periódicos de percurso GPS.
+O IndexedDB atribui sequência à inserção. Os grupos são `ADMINISTRATIVA:<viagemId>`, `SVO:ORDEM:<ordemId>` e `SVO:DESLOCAMENTO:<deslocamentoId>`. Uma ação de ordem pode declarar dependência do deslocamento. Antecedentes pendentes, em backoff, em atenção ou expirados bloqueiam seus dependentes. Uma falha posterior permite executar os antecedentes válidos. Quando o usuário descarta um item, as ações dependentes já armazenadas passam a exigir revisão explícita.
 
----
+Cada amostra GPS real é gravada progressivamente. O produtor pode acrescentar amostras do mesmo alvo, sessão e geração a um lote aberto até atingir seu prazo ou limite. Uma ação operacional sela seus lotes antecedentes na mesma transação de inserção. Antes de inserir, a aba aguarda gravações locais já iniciadas. O motor é o único remetente dos lotes persistidos, que conservam a chave, a geração e o conteúdo após a selagem.
 
-## 2. Armazenamento Protegido (IndexedDB `fsph-fila-operacional` v2)
+## Revalidação e recibos
 
-| Object Store | Conteúdo | Isolamento / Cotas / Limpeza |
-| :--- | :--- | :--- |
-| `itens` | Ações operacionais (`INICIAR_VIAGEM`, `CHEGADA_LOCAL_SVO`, `DECIDIR_PARADA_ADM`, `FINALIZAR_VIAGEM`, `FINALIZAR_DESLOCAMENTO_SVO`) e lotes `LOTE_PERCURSO_GPS`. | Vinculado a `(contaId, perfil, geracaoSessao)`. Cotas: `50` ações, `50` lotes, `5 MB` de metadados. |
-| `midias_offline` | `Blob` das fotos do odômetro (Opção B — envio em 2 etapas). | Cota rígida `5 fotos / 25 MB`. Removido deterministicamente em `2xx`, descarte, expiração 24 h ou logout/troca de conta. |
-| `politicas_sessao` | Cache auxiliar de política GPS para abertura de modais offline. | Vinculado a `(contaId, perfil, geracaoSessao)`. Limite de `100` entradas e TTL de 24 h. |
-| `controle_trava` | Lease transacional entre abas (`lease_sincronizacao`) e indicador verificável de limpeza pendente (`limpeza_pendente`). | Garante exclusão mútua quando Web Locks não está disponível e evita sucesso falso de limpeza no logout. |
+Antes de uploads, renovação de foto, transições, paradas e lotes, o motor revalida a conta e o perfil, o estado e o vínculo canônicos, além da versão disponível, do TTL e da posse da trava. O PATCH após o upload passa por nova revalidação. A solicitação mantém a identidade, a versão, o horário e o conteúdo originais. A renovação de fotografia persiste a chave nova antes da transmissão e reutiliza essa chave se a resposta se perder.
 
-### Política de Degradação e Falhas de Armazenamento
-- **`INDEXEDDB`:** modo padrão persistente.
-- **`MEMORIA_TEMPORARIA`:** ativado **apenas** quando `indexedDB` é indisponível desde a inicialização do processo, com aviso explícito no painel de que os registros não sobrevivem ao fechamento/reload.
-- **`ERRO_PERSISTENCIA`:** se o banco já foi aberto/persistido e ocorre falha posterior de leitura, gravação, quota (`QuotaExceededError`) ou limpeza, **nunca** troca silenciosamente a fonte de verdade para mapa vazio; exibe erro observável, bloqueia avanço causal e registra `limpezaPendente` quando uma limpeza falha.
+O estado atual sozinho não comprova uma intenção. O servidor comprova a operação pela resposta à mutação ou pelo recibo do reenvio idempotente do mesmo conteúdo. Uma ordem SVO concluída é tratada separadamente do encerramento físico. Uma resposta incerta sem possibilidade de confirmação segura exige revisão e mantém a evidência local até a limpeza aplicável. O backoff respeita `Retry-After`. Conflitos ficam visíveis. Uma renovação válida do token volta à revalidação da fila antes do reenvio. Autorização negada pausa a sincronização.
 
----
+## Sessão, múltiplas abas e privacidade
 
-## 3. Motor Causal, Proprietário Único de Percurso e Revalidação Prévia
+A fila exige sessão autenticada e hidratação concluída para a mesma conta, perfil e geração compartilhada. Logout invalida a geração e cancela operações locais. A reautenticação da mesma conta pode recuperar pendências elegíveis após nova validação. Recibos vinculados pelo backend à sessão original podem exigir revisão manual. O token fica em memória. Após recarregar offline, dados protegidos dependem de reconexão e validação da sessão. Ações durante uma interrupção dependem do contexto já disponível. A entrega SVO exige o roteiro para identificar o tipo de transição.
 
-### Proprietário único do percurso GPS
-- Com `filaOffline = true`, `entregaPercursoGps.ts` atua exclusivamente como **produtor serializado** de lotes selados para o IndexedDB, sem enviar diretamente para `percursoGpsApi.enviarLote`.
-- `motorFilaOffline.ts` é o **único proprietário** do envio de ações operacionais e lotes `LOTE_PERCURSO_GPS`, respeitando ordem causal por `grupoCausal` inequívoco (`ADMINISTRATIVA:<viagemId>`, `SVO:DESLOCAMENTO:<deslocamentoId>` ou `SVO:ORDEM:<ordemId>`).
-- O evento `fsph:lote-percurso-sincronizado` (que habilita `fsph:gps-percurso-reconciliado` da SCRUM-286) só é disparado após recibo válido (`recebido.chaveLote === lote.chaveLote`) **e** confirmação no IndexedDB de que o grupo causal inteiro está drenado (sem pendentes, lacunas retidas, falhas definitivas ou expirados).
+O motor usa Web Locks quando disponível. Com IndexedDB, cada execução também usa uma lease própria de 30 s, renovada a cada 10 s. A perda de posse invalida a execução, cancela a requisição quando possível e impede gravação tardia. Requisições que já chegaram ao servidor continuam sujeitas à autorização transacional e à idempotência. Sem coordenação compartilhada, o envio automático para.
 
-### Revalidação canônica obrigatória antes de cada etapa
-Antes de cada upload de foto (Etapa 1) e de cada mutação operacional (Etapa 2, parada ou lote), inclusive após backoff ou renovação de evidência:
-- **Viagens/SVO (`SAIDA`, `CHEGADA`, `ENTREGA`, `FINAL`):** `reconciliarOperacaoGps` valida vínculo (solicitação, veículo, motorista), deslocamento, status e versão congelada (nunca atualiza a versão no payload).
-- **Encerramento físico SVO (`FINALIZAR_DESLOCAMENTO_SVO`):** `reconciliarDeslocamentoSvo` consulta `roteiroSvoApi.porOrdem` + `viagensApi.listar` + `marcoGpsApi.consultarPolitica`. Ordem de referência `CONCLUIDA` com deslocamento `EM_CURSO` **não** conclui nem remove a pendência; só reconcilia como `CONCLUIDO` quando `roteiro.deslocamentoId === dados.deslocamentoId && roteiro.status === 'CONCLUIDO'`.
-- **Paradas administrativas (`DECIDIR_PARADA_ADM`):** consulta `roteiroAdministrativoApi.consultar` e valida `viagemId`, `versaoRoteiro`, existência e posição da parada.
-- **Lotes de percurso (`LOTE_PERCURSO_GPS`):** consulta `percursoGpsApi.consultarCaptura` e valida `operacao`, `viagemId` e `sessao`.
+O banco dedicado `fsph-fila-operacional` mantém itens, fotos separadas, políticas de sessão e controle da sincronização. Limites: 50 ações, 50 lotes, 5 MB de metadados, 5 fotos com até 25 MB no total e 100 políticas. Uma falha de armazenamento sinaliza a lacuna e tenta persistir um aviso mínimo, sem fabricar evidência. Se nem esse aviso couber, o bloqueio depende da aba em execução. O modo temporário avisa sobre perda em reload. O prazo de 24 h parte da ocorrência ou da criação, conforme o item. A varredura sanitiza o registro e remove a foto em transação. Cópias anteriores não restauram o conteúdo. A limpeza ocorre na retomada quando o PWA esteve suspenso.
 
-### Payload idempotente congelado e Opção B (foto do odômetro)
-- Quando há tentativa online cujo transporte falha (`status === 0`), o `marco_gps` congelado é preservado **byte-a-byte** (sem acrescentar `ocorridoEm` retroativamente à mesma chave, evitando `409 GPS_REENVIO_CONFLITO` no hash SHA-256 do servidor).
-- Quando a foto do odômetro já estava enviada e o `PATCH` falhou por rede, o `Blob` permanece salvo em `midias_offline` para permitir renovação controlada caso a evidência provisória de 30 min expire (`422 EVIDENCIA_EXPIRADA`, limitado a `MAX_REENVIOS_FOTO_EXPIRADA = 2`, preservando `marco_gps.chave` e `ocorridoEm`).
-- Contratos sem chave idempotente no servidor (ex.: `PATCH` de viagem com GPS desligado) que já tiveram transmissão incerta (`jaTransmitidoComIncerteza = true`) não sofrem retry automático cego: entram em `REQUER_ATENCAO` para decisão explícita após revalidação.
+A avaliação automática exige recibo GPS, amostra atual da geração de captura e fila relevante drenada, sem perda local ou decisão manual concorrente. O servidor mantém cinco minutos sem resposta, um minuto de permanência comprovada e raio de até 100 metros. Uma perda de rede pode coexistir com GPS real. A captura depende da tela operacional ativa. Suspensão, bloqueio de tela e encerramento do PWA podem interrompê-la. Rotas estimadas não comprovam percurso. O service worker mantém a política de rede anterior.
 
-### Exclusão mútua entre abas e descarte atômico
-- `comTravaDeSincronizacao` utiliza `navigator.locks.request` (sem reexecutar a callback fora da trava quando a própria callback lança erro) com fallback para lease transacional em `controle_trava` (TTL 30 s, renovação 10 s); se nenhuma camada puder garantir exclusividade, bloqueia a sincronização automática.
-- `descartarItemAtomico` verifica sob trava e transação IDB se o item pertence à conta/perfil ativo e não está em `SINCRONIZANDO` (`ITEM_EM_TRANSMISSAO`).
-- Itens órfãos encontrados em `SINCRONIZANDO` após queda/reload são retomados com `jaTransmitidoComIncerteza = true` e revalidados antes de qualquer reenvio.
+## Validação
 
-### TTL de 24 h global e sanitização LGPD
-- `varrerExpiracaoFilaOffline` roda na abertura/retomada (inclusive offline), a cada 60 s enquanto o PWA está ativo e entre etapas.
-- Aplica-se a **todos** os estados, `midias_offline`, `politicas_sessao` e `LOTE_PERCURSO_GPS`. Ao vencer, remove o `Blob` e substitui o payload por `EXPIRADO_SANITIZADO` (eliminando coordenadas, justificativas, amostras e evidências), mantendo apenas metadados mínimos de aviso e preservando o bloqueio causal dos dependentes.
-- **Limitação natural de navegadores:** com o navegador completamente fechado, nenhum código JavaScript executa no segundo exato do vencimento; a varredura ocorre obrigatoriamente **antes** de hidratar, expor ou enviar ao reabrir o aplicativo.
-
----
-
-## 4. Comportamento Real Após Reload Offline
-
-- A autenticação do sistema utiliza cookie `HttpOnly` validado por `POST /api/auth/refresh` (sem tokens nem credenciais persistidas em `localStorage`/IndexedDB).
-- Consequentemente, se o motorista recarregar a página (`F5`) **sem conexão**, `AuthContext` não cria sessão fictícia e o `FilaOfflineProvider` **não** expõe registros para sessão desconhecida. Os registros permanecem preservados e isolados no IndexedDB (sujeitos ao TTL de 24 h) e voltam a aparecer/sincronizar automaticamente assim que a sessão for confirmada com rede.
-- Em `ParadasDaViagem`, enquanto existir uma decisão manual pendente na fila para a próxima parada, a confirmação automática local fica pausada para evitar conflito visual, respeitando sempre a decisão canônica do servidor na reconciliação.
-
----
-
-## 5. Validação e Limitações
-
-| Verificação | Ambiente | Resultado |
-| :--- | :--- | :--- |
-| `cd src/frontend && npm test` | Vitest + jsdom (mocks de API/IDB em memória) | **Aprovado — 134/134 arquivos, 1.449/1.449 testes** (inclui regressões de causalidade, revalidação prévia, SVO, Opção B, idempotência, TTL sanitizado, locks, descarte atômico e flag `filaOffline`) |
-| `cd src/frontend && npm run build` | TypeScript (`tsc -b`) + Vite + Service Worker (`dist/sw.js`) | **Aprovado (`exit 0`)** |
-| `npx prettier --check` | Arquivos tocados no frontend | **Aprovado** |
-| `git diff --check` | Repositório Git | **Aprovado (sem erros de whitespace)** |
-| Validação em Chromium real (2 abas + IndexedDB real) | Pendente de Playwright no ambiente local (não instalado no workspace) | **Não executado localmente** (coberto por testes unitários/componente e disponível para execução em pipeline com Playwright) |
-| Validação em aparelhos físicos Android/iOS (perda real de rede, GPS real e segundo plano) | Dispositivo físico | **Não executado** — pendente de homologação física e autorização institucional antes de ativar `VITE_FILA_OFFLINE_ATIVA=true` em produção |
+- Vitest em `src/frontend`. Os testes direcionados cobrem modo legado, causalidade, recibos, chave da foto após reload, alocação alterada durante upload, logout, quota, TTL e renovação do token sem repetir o PATCH.
+- `npx --no-install tsc -b --pretty false`, `npm run build`, Prettier nos arquivos alterados e `git diff --check` concluídos.
+- Chromium real com duas abas e IndexedDB: Web Locks, retomada após expiração da lease, cancelamento e rejeição do proprietário anterior, TTL irreversível e selagem de lote na outra aba antes da finalização. O teste de navegador simulou o HTTP.
+- PostgreSQL 18 descartável: 23 testes HTTP de marcos e foto da SCRUM-288, paradas administrativas, roteiro SVO e ingestão GPS com dados sintéticos.
+- Android e iOS físicos: **não executado**. Homologação física, autorização institucional e ativação controlada permanecem pendentes.

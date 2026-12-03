@@ -8,8 +8,16 @@ import type {
 } from '../../pages/viagens/useMarcoGps';
 import type { Perfil } from '../../types/usuario';
 import type { Viagem } from '../../types/viagem';
+import { authApi } from '../api/authApi';
 import { evidenciasOdometroApi } from '../api/evidenciasOdometroApi';
-import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../api/http';
+import {
+  ApiError,
+  CODIGO_CANCELADO,
+  CODIGO_SESSAO_RENOVADA,
+  mensagemDeErro,
+  semReenvioAutomatico,
+  tokenStorage,
+} from '../api/http';
 import { paradasAdministrativasApi } from '../api/paradasAdministrativasApi';
 import { percursoGpsApi, type LotePercursoGps } from '../api/percursoGpsApi';
 import { roteiroAdministrativoApi } from '../api/roteiroAdministrativoApi';
@@ -18,12 +26,13 @@ import {
   adquirirLeaseSincronizacao,
   atualizarItemNaFila,
   executarLimpezaPendenteSeHouver,
+  filaEmModoMemoria,
+  type PosseFila,
   liberarLeaseSincronizacao,
   listarItensDaConta,
   obterEpocaGravacaoFila,
   obterMidiaOffline,
   removerItemEMidiaDaFila,
-  removerMidiaOffline,
   renovarLeaseSincronizacao,
   varrerExpiracaoFilaOffline,
 } from './filaOfflineDb';
@@ -34,7 +43,6 @@ import {
   calcularBackoffMs,
   extrairFotoPendente,
   gerarUuidFila,
-  sanitizarItemExpirado,
   type EstadoMotorFilaOffline,
   type EtapaSyncAtiva,
   type EventoItemSincronizado,
@@ -161,13 +169,15 @@ function temIdempotenciaComprovada(item: ItemFilaOffline): boolean {
   }
 }
 
-function versaoCongeladaDoItem(item: ItemFilaOffline): number | undefined {
+function versaoCongeladaDoItem(item: ItemFilaOffline): number | null | undefined {
   switch (item.payload.tipo) {
     case 'INICIAR_VIAGEM':
     case 'CHEGADA_LOCAL_SVO':
     case 'FINALIZAR_VIAGEM':
     case 'FINALIZAR_DESLOCAMENTO_SVO':
-      return item.payload.dados.marcoGps?.versao ?? undefined;
+      return item.payload.dados.marcoGps
+        ? item.payload.dados.marcoGps.versao
+        : item.payload.dados.viagem.versaoOperacao;
     default:
       return undefined;
   }
@@ -186,7 +196,7 @@ function contextoReconciliacaoDoItem(
           registroId: viagem.id,
           etapa: 'SAIDA',
           versao: marcoGps?.versao ?? null,
-          deslocamentoId: marcoGps?.deslocamentoId ?? null,
+          deslocamentoId: marcoGps?.deslocamentoId ?? viagem.deslocamentoId ?? null,
         },
       };
     }
@@ -199,7 +209,7 @@ function contextoReconciliacaoDoItem(
           registroId: viagem.id,
           etapa: 'CHEGADA',
           versao: marcoGps?.versao ?? null,
-          deslocamentoId: marcoGps?.deslocamentoId ?? null,
+          deslocamentoId: marcoGps?.deslocamentoId ?? viagem.deslocamentoId ?? null,
         },
       };
     }
@@ -212,7 +222,7 @@ function contextoReconciliacaoDoItem(
           registroId: viagem.id,
           etapa: somenteOrdem ? 'ENTREGA' : 'FINAL',
           versao: marcoGps?.versao ?? null,
-          deslocamentoId: marcoGps?.deslocamentoId ?? null,
+          deslocamentoId: marcoGps?.deslocamentoId ?? viagem.deslocamentoId ?? null,
         },
       };
     }
@@ -224,69 +234,54 @@ function contextoReconciliacaoDoItem(
 export type ResultadoTrava<T> =
   { executou: true; resultado: T } | { executou: false; motivo: 'OCUPADA' | 'TRAVA_INDISPONIVEL' };
 
-const ID_ABA_LOCAL = `aba_${gerarUuidFila()}`;
-
-/**
- * Executa uma seção crítica com exclusão mútua real entre abas.
- * - Camada 1: Web Locks (`navigator.locks.request`), sem NUNCA reexecutar a callback fora da trava
- *   quando o erro foi lançado pela própria callback.
- * - Camada 2: Lease transacional no IndexedDB (`controle_trava`) com renovação periódica.
- * - Se nenhuma camada conseguir garantir exclusividade, bloqueia a execução sem rodar sem trava.
- */
 export async function comTravaDeSincronizacao<T>(
-  acao: () => Promise<T>,
+  acao: (posse: PosseFila | undefined, signal: AbortSignal) => Promise<T>,
   agora: () => number = Date.now,
 ): Promise<ResultadoTrava<T>> {
-  const locks =
-    typeof navigator !== 'undefined' && 'locks' in navigator
-      ? (navigator as Navigator & { locks?: LockManager }).locks
-      : undefined;
+  const controle = new AbortController();
+  const semTrava = { executou: false, motivo: 'TRAVA_INDISPONIVEL' } as const;
+  const ocupada = { executou: false, motivo: 'OCUPADA' } as const;
 
-  if (locks && typeof locks.request === 'function') {
-    let erroDaCallback: unknown = undefined;
-    let houveErroDaCallback = false;
-    let executou = false;
-    let resultado!: T;
-    let falhaDaApiDeLocks = false;
+  async function comLease(webLock: boolean): Promise<ResultadoTrava<T>> {
+    if (webLock && filaEmModoMemoria()) {
+      return { executou: true, resultado: await acao(undefined, controle.signal) };
+    }
 
+    const donoId = gerarUuidFila();
     try {
-      await locks.request(NOME_LOCK_SINCRONIZACAO, { ifAvailable: true }, async (lock) => {
-        if (!lock) return;
-        executou = true;
-        try {
-          resultado = await acao();
-        } catch (erro) {
-          houveErroDaCallback = true;
-          erroDaCallback = erro;
-        }
-      });
+      if (!(await adquirirLeaseSincronizacao(donoId, LEASE_TTL_MS, agora()))) return ocupada;
     } catch {
-      falhaDaApiDeLocks = true;
+      return semTrava;
     }
-
-    if (houveErroDaCallback) {
-      throw erroDaCallback;
-    }
-    if (!falhaDaApiDeLocks) {
-      return executou ? { executou: true, resultado } : { executou: false, motivo: 'OCUPADA' };
+    const renovar = async () => {
+      try {
+        if (await renovarLeaseSincronizacao(donoId, LEASE_TTL_MS, agora)) return;
+      } catch {
+        // A execução anterior perdeu a capacidade de comprovar sua posse.
+      }
+      controle.abort();
+    };
+    const timer = setInterval(() => void renovar(), LEASE_RENOVACAO_MS);
+    try {
+      const resultado = await acao({ donoId, agora }, controle.signal);
+      return controle.signal.aborted ? ocupada : { executou: true, resultado };
+    } finally {
+      clearInterval(timer);
+      await liberarLeaseSincronizacao(donoId);
     }
   }
 
-  // Fallback transacional em IndexedDB quando Web Locks está ausente ou bloqueado.
-  const adquiriu = await adquirirLeaseSincronizacao(ID_ABA_LOCAL, LEASE_TTL_MS, agora());
-  if (!adquiriu) {
-    return { executou: false, motivo: 'OCUPADA' };
-  }
-  const renovador = setInterval(() => {
-    void renovarLeaseSincronizacao(ID_ABA_LOCAL, LEASE_TTL_MS, agora());
-  }, LEASE_RENOVACAO_MS);
-
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (!locks?.request) return comLease(false);
+  let entrou = false;
   try {
-    const resultado = await acao();
-    return { executou: true, resultado };
-  } finally {
-    clearInterval(renovador);
-    await liberarLeaseSincronizacao(ID_ABA_LOCAL);
+    return await locks.request(NOME_LOCK_SINCRONIZACAO, { ifAvailable: true }, async (lock) => {
+      entrou = true;
+      return lock ? comLease(true) : ocupada;
+    });
+  } catch (erro) {
+    if (entrou) throw erro;
+    return comLease(false);
   }
 }
 
@@ -295,7 +290,7 @@ export type ResultadoProcessamentoItem =
 
 type DecisaoPreValidacao =
   | { status: 'PENDENTE' }
-  | { status: 'CONCLUIDO' }
+  | { status: 'TRANSICAO_JA_OCORREU'; motivo: string }
   | { status: 'OBSOLETO'; motivo: string }
   | { status: 'INDETERMINADO'; motivo: string };
 
@@ -303,6 +298,15 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
   const agora = deps.agora ?? Date.now;
   let controleAtivo: AbortController | null = null;
   let rodando = false;
+  let solicitadoDuranteExecucao = false;
+  let revisaoPausada: number | undefined;
+  let perdeuPosse = false;
+  let posse: PosseFila | undefined;
+
+  const gravar = (item: ItemFilaOffline, epoca: number) =>
+    atualizarItemNaFila(item, epoca, posse, agora(), () =>
+      Boolean(controleAtivo && !controleAtivo.signal.aborted && deps.sessaoValida()),
+    );
 
   const emitirProgresso = (progresso: ProgressoSincronizacaoFila) => {
     deps.aoMudarProgresso?.(progresso);
@@ -350,12 +354,17 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
           {
             deslocamentoId: d.deslocamentoId,
             ordemReferenciaId: d.ordemReferenciaId,
-            versaoEsperada: d.marcoGps?.versao ?? undefined,
+            versaoEsperada: d.versao ?? d.marcoGps?.versao ?? undefined,
             registro: d.viagem,
           },
           signal,
         );
-        if (rec.status === 'CONCLUIDO') return { status: 'CONCLUIDO' };
+        if (rec.status === 'CONCLUIDO') {
+          return {
+            status: 'TRANSICAO_JA_OCORREU',
+            motivo: 'O servidor registra a transição, mas ainda falta o recibo desta intenção.',
+          };
+        }
         if (rec.status === 'PENDENTE') return { status: 'PENDENTE' };
         if (rec.status === 'OBSOLETO') {
           return {
@@ -382,7 +391,12 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
           info.contexto,
           signal,
         );
-        if (rec.status === 'CONCLUIDO') return { status: 'CONCLUIDO' };
+        if (rec.status === 'CONCLUIDO') {
+          return {
+            status: 'TRANSICAO_JA_OCORREU',
+            motivo: 'O servidor registra a transição, mas ainda falta o recibo desta intenção.',
+          };
+        }
         if (rec.status === 'OBSOLETO') {
           return {
             status: 'OBSOLETO',
@@ -392,11 +406,7 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
         }
         if (rec.status === 'PENDENTE') {
           const versaoCongelada = versaoCongeladaDoItem(item);
-          if (
-            versaoCongelada !== undefined &&
-            rec.versao !== null &&
-            rec.versao !== versaoCongelada
-          ) {
+          if (versaoCongelada !== undefined && rec.versao !== versaoCongelada) {
             return {
               status: 'OBSOLETO',
               motivo:
@@ -413,18 +423,25 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
 
       case 'DECIDIR_PARADA_ADM': {
         const d = item.payload.dados;
-        const roteiro = await roteiroAdministrativoApi.consultar(d.solicitacaoId, signal);
+        const [roteiro, viagens] = await Promise.all([
+          roteiroAdministrativoApi.consultar(d.solicitacaoId, signal),
+          viagensApi.listar(signal),
+        ]);
+        const atual = viagens.find(
+          (viagem) => viagem.id === d.viagemId && viagem.tipo_operacao === 'ADMINISTRATIVA',
+        );
+        if (
+          !atual ||
+          atual.solicitacao_id !== d.solicitacaoId ||
+          (d.motoristaId !== undefined && atual.motorista_id !== d.motoristaId) ||
+          (d.veiculoId !== undefined && atual.veiculo_id !== d.veiculoId)
+        ) {
+          return { status: 'OBSOLETO', motivo: 'A atribuição da viagem administrativa mudou.' };
+        }
         if (roteiro.viagemId !== d.viagemId) {
           return {
             status: 'OBSOLETO',
             motivo: 'O roteiro retornado pelo servidor não corresponde mais a esta viagem.',
-          };
-        }
-        if (roteiro.versaoRoteiro !== d.versaoRoteiro) {
-          return {
-            status: 'OBSOLETO',
-            motivo:
-              'A versão do roteiro administrativo mudou no servidor antes da sincronização da parada.',
           };
         }
         const parada = roteiro.paradas.find((p) => p.id === d.paradaId);
@@ -436,13 +453,25 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
         }
         if (parada.estado !== 'PENDENTE') {
           if (parada.estado === d.decisao.decisao) {
-            return { status: 'CONCLUIDO' };
+            return {
+              status: 'TRANSICAO_JA_OCORREU',
+              motivo: 'A parada já foi decidida e ainda falta o recibo desta intenção.',
+            };
           }
           return {
             status: 'OBSOLETO',
             motivo: `A parada #${d.numeroParada} já foi encerrada no servidor como ${parada.estado}.`,
           };
         }
+        if (roteiro.versaoRoteiro !== d.versaoRoteiro) {
+          return {
+            status: 'OBSOLETO',
+            motivo:
+              'A versão do roteiro administrativo mudou no servidor antes da sincronização da parada.',
+          };
+        }
+        if (atual.status !== 'EM_ANDAMENTO')
+          return { status: 'OBSOLETO', motivo: 'A viagem administrativa não está em andamento.' };
         const proximaPendente = roteiro.paradas.find((p) => p.estado === 'PENDENTE');
         if (proximaPendente && proximaPendente.id !== d.paradaId) {
           return {
@@ -481,97 +510,57 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
 
   async function garantirFotoEvidencia(
     item: ItemFilaOffline,
-    contaAtiva: { contaId: number; perfil: Perfil; geracaoSessao?: string | null },
-    revisaoToken: number,
-    epocaInicial: number,
+    foto: FotoOdometroNaFila,
+    contaAtiva: { contaId: number; perfil: Perfil },
     signal: AbortSignal,
-    forcarNovoUpload = false,
-  ): Promise<
-    { itemAtualizado: ItemFilaOffline; evidenciaId: string } | { falha: ResultadoProcessamentoItem }
-  > {
-    const foto = extrairFotoPendente(item);
-    if (!foto) {
-      const jaExistente =
-        item.payload.tipo === 'INICIAR_VIAGEM' ||
-        item.payload.tipo === 'FINALIZAR_VIAGEM' ||
-        item.payload.tipo === 'FINALIZAR_DESLOCAMENTO_SVO'
-          ? item.payload.dados.evidenciaId
-          : undefined;
-      return { itemAtualizado: item, evidenciaId: jaExistente ?? '' };
-    }
-
-    if (!forcarNovoUpload && evidenciaAindaValida(foto, agora())) {
-      return { itemAtualizado: item, evidenciaId: foto.evidenciaIdObtido! };
-    }
-
-    if (forcarNovoUpload && foto.tentativasReenvioFoto >= MAX_REENVIOS_FOTO_EXPIRADA) {
-      const atualizado: ItemFilaOffline = {
-        ...item,
-        status: 'REQUER_ATENCAO',
-        proximoEnvioEm: null,
-        ultimoErro: {
-          codigo: 'LIMITE_REENVIO_FOTO',
-          mensagem:
-            'A foto do odômetro expirou repetidamente antes da conclusão da transição. Revise ou descarte este registro.',
-        },
-      };
-      await atualizarItemNaFila(atualizado, epocaInicial);
-      return { falha: 'ATENCAO' };
-    }
-
+    forcarNovoUpload: boolean,
+    preparar: (item: ItemFilaOffline) => Promise<void>,
+    atualizar: (item: ItemFilaOffline) => Promise<void>,
+  ): Promise<void> {
     const midia = await obterMidiaOffline(foto.midiaId, contaAtiva.contaId, contaAtiva.perfil);
-    if (!midia) {
-      const atualizado: ItemFilaOffline = {
-        ...item,
-        status: 'REQUER_ATENCAO',
-        proximoEnvioEm: null,
-        ultimoErro: {
-          codigo: 'MIDIA_AUSENTE',
-          mensagem:
-            'A foto do odômetro armazenada localmente não está mais disponível. Descarte e registre novamente.',
-        },
+    if (!midia)
+      throw new ApiError(
+        'A foto armazenada localmente não está mais disponível.',
+        422,
+        [],
+        'MIDIA_AUSENTE',
+      );
+
+    if (forcarNovoUpload || foto.evidenciaIdObtido) {
+      if (foto.tentativasReenvioFoto >= MAX_REENVIOS_FOTO_EXPIRADA) {
+        throw new ApiError(
+          'A foto expirou repetidamente. Revise o registro.',
+          422,
+          [],
+          'LIMITE_REENVIO_FOTO',
+        );
+      }
+      foto = {
+        ...foto,
+        chaveIdempotenciaFoto: gerarUuidFila(),
+        evidenciaIdObtido: null,
+        evidenciaExpiraEm: null,
+        tentativasReenvioFoto: foto.tentativasReenvioFoto + 1,
       };
-      await atualizarItemNaFila(atualizado, epocaInicial);
-      return { falha: 'ATENCAO' };
+      item = atualizarFotoPendenteNoItem(item, foto);
+      await atualizar(item);
     }
-
-    emitirProgresso({
-      estado: 'SINCRONIZANDO',
-      itemAtualId: item.id,
-      etapaAtiva: 'UPLOAD_FOTO',
-      proximoEnvioEm: null,
-    });
-
+    await preparar(item);
     const arquivo = new File([midia.blob], foto.nomeArquivo, { type: foto.mimeType });
-    const chaveUpload =
-      forcarNovoUpload || foto.evidenciaIdObtido ? gerarUuidFila() : foto.chaveIdempotenciaFoto;
-
     const resposta = await evidenciasOdometroApi.enviar(
       { id: foto.viagemReferenciaId, tipo_operacao: foto.tipoOperacao },
       foto.fase,
       arquivo,
-      { chaveIdempotencia: chaveUpload, signal },
+      { chaveIdempotencia: foto.chaveIdempotenciaFoto, signal },
     );
-
-    if (!contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal)) {
-      return { falha: 'CANCELADO' };
-    }
-    if (!resposta.id) {
-      throw new Error('Resposta inválida ao enviar foto do odômetro.');
-    }
-
-    const fotoAtualizada: FotoOdometroNaFila = {
-      ...foto,
-      chaveIdempotenciaFoto: chaveUpload,
-      evidenciaIdObtido: resposta.id,
-      evidenciaExpiraEm: resposta.expira_em,
-      tentativasReenvioFoto: forcarNovoUpload
-        ? foto.tentativasReenvioFoto + 1
-        : foto.tentativasReenvioFoto,
-    };
-    const itemAtualizado = atualizarFotoPendenteNoItem(item, fotoAtualizada);
-    await atualizarItemNaFila(itemAtualizado, epocaInicial);
-    return { itemAtualizado, evidenciaId: resposta.id };
+    if (!resposta.id) throw new ApiError('Resposta inválida ao enviar foto do odômetro.', 502);
+    await atualizar(
+      atualizarFotoPendenteNoItem(item, {
+        ...foto,
+        evidenciaIdObtido: resposta.id,
+        evidenciaExpiraEm: resposta.expira_em,
+      }),
+    );
   }
 
   async function executarTransmissao(
@@ -579,6 +568,19 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
     evidenciaIdResolvido: string | undefined,
     signal: AbortSignal,
   ): Promise<void> {
+    function reciboMarcoValido(resposta: object, temMarco: boolean): boolean {
+      if (!temMarco) return true;
+      if (!('marcoGps' in resposta)) return false;
+      const recibo = resposta.marcoGps as {
+        confirmadoEm?: string;
+        checkpointId?: number | null;
+      } | null;
+      return Boolean(
+        recibo &&
+        Number.isFinite(Date.parse(recibo.confirmadoEm ?? '')) &&
+        (recibo.checkpointId === null || Number.isSafeInteger(recibo.checkpointId)),
+      );
+    }
     switch (item.payload.tipo) {
       case 'INICIAR_VIAGEM': {
         const d = item.payload.dados;
@@ -589,16 +591,24 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
           d.marcoGps,
           signal,
         );
-        if (!recibo || recibo.id !== d.viagem.id) {
-          throw new Error('Recibo de saída incompatível com a viagem.');
+        if (
+          !recibo ||
+          recibo.id !== d.viagem.id ||
+          !reciboMarcoValido(recibo, Boolean(d.marcoGps))
+        ) {
+          throw new ApiError('Recibo de saída incompatível com a viagem.', 502);
         }
         return;
       }
       case 'CHEGADA_LOCAL_SVO': {
         const d = item.payload.dados;
         const recibo = await viagensApi.registrarChegadaLocalSvo(d.viagem.id, d.marcoGps, signal);
-        if (!recibo || recibo.id !== d.viagem.id) {
-          throw new Error('Recibo de chegada SVO incompatível com a ordem.');
+        if (
+          !recibo ||
+          recibo.id !== d.viagem.id ||
+          !reciboMarcoValido(recibo, Boolean(d.marcoGps))
+        ) {
+          throw new ApiError('Recibo de chegada SVO incompatível com a ordem.', 502);
         }
         return;
       }
@@ -614,8 +624,8 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
           },
           signal,
         );
-        if (!recibo || recibo.paradaId !== d.paradaId) {
-          throw new Error('Recibo de parada incompatível com a parada enviada.');
+        if (!recibo || recibo.paradaId !== d.paradaId || recibo.origemDecisao !== 'MANUAL') {
+          throw new ApiError('Recibo de parada incompatível com a parada enviada.', 502);
         }
         return;
       }
@@ -628,8 +638,12 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
           d.marcoGps,
           signal,
         );
-        if (!recibo || recibo.id !== d.viagem.id) {
-          throw new Error('Recibo de finalização incompatível com a viagem.');
+        if (
+          !recibo ||
+          recibo.id !== d.viagem.id ||
+          !reciboMarcoValido(recibo, Boolean(d.marcoGps))
+        ) {
+          throw new ApiError('Recibo de finalização incompatível com a viagem.', 502);
         }
         return;
       }
@@ -645,9 +659,13 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
         if (
           !recibo ||
           recibo.deslocamentoId !== d.deslocamentoId ||
-          recibo.status !== 'CONCLUIDO'
+          recibo.status !== 'CONCLUIDO' ||
+          !reciboMarcoValido(recibo, Boolean(d.marcoGps))
         ) {
-          throw new Error('Recibo de encerramento físico incompatível com o deslocamento SVO.');
+          throw new ApiError(
+            'Recibo de encerramento físico incompatível com o deslocamento SVO.',
+            502,
+          );
         }
         return;
       }
@@ -655,7 +673,7 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
         const d = item.payload.dados;
         const recebido = await percursoGpsApi.enviarLote(d.lote, signal);
         if (!recebido || recebido.chaveLote !== d.lote.chaveLote) {
-          throw new Error('Confirmação de lote de percurso incompatível.');
+          throw new ApiError('Confirmação de lote de percurso incompatível.', 502);
         }
         return;
       }
@@ -667,9 +685,15 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
   async function concluirItem(
     item: ItemFilaOffline,
     contaAtiva: { contaId: number; perfil: Perfil; geracaoSessao?: string | null },
-  ): Promise<void> {
+    epoca: number,
+  ): Promise<boolean> {
     const foto = extrairFotoPendente(item);
-    await removerItemEMidiaDaFila(item.id, foto?.midiaId);
+    if (
+      !(await removerItemEMidiaDaFila(item.id, foto?.midiaId, epoca, posse, agora(), () =>
+        Boolean(controleAtivo && !controleAtivo.signal.aborted && deps.sessaoValida()),
+      ))
+    )
+      return false;
     deps.aoSincronizarItem?.({
       id: item.id,
       tipo: item.tipo,
@@ -692,355 +716,182 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
         });
       }
     }
-  }
-
-  async function marcarExpirado(item: ItemFilaOffline, epocaInicial: number): Promise<void> {
-    const foto = extrairFotoPendente(item);
-    if (foto) {
-      await removerMidiaOffline(foto.midiaId);
-    }
-    await atualizarItemNaFila(sanitizarItemExpirado(item), epocaInicial);
-  }
-
-  async function marcarAtencao(
-    item: ItemFilaOffline,
-    erro: { status?: number; codigo?: string; mensagem: string },
-    epocaInicial: number,
-  ): Promise<void> {
-    await atualizarItemNaFila(
-      {
-        ...item,
-        status: 'REQUER_ATENCAO',
-        proximoEnvioEm: null,
-        ultimoErro: erro,
-      },
-      epocaInicial,
-    );
+    return true;
   }
 
   async function processarItem(
-    itemInicial: ItemFilaOffline,
+    inicial: ItemFilaOffline,
     contaAtiva: { contaId: number; perfil: Perfil; geracaoSessao?: string | null },
     revisaoToken: number,
-    epocaInicial: number,
+    epoca: number,
     signal: AbortSignal,
   ): Promise<ResultadoProcessamentoItem> {
-    if (!contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal)) {
-      return 'CANCELADO';
-    }
-
-    if (agora() > itemInicial.expiraEm) {
-      await marcarExpirado(itemInicial, epocaInicial);
-      return 'EXPIRADO';
-    }
-
-    let item: ItemFilaOffline = {
-      ...itemInicial,
-      status: 'SINCRONIZANDO',
-      proximoEnvioEm: null,
+    let item = inicial;
+    const valido = () => contextoAindaValido(contaAtiva, revisaoToken, epoca, signal);
+    const cancelado = () => new ApiError('Execução invalidada.', 0, [], CODIGO_CANCELADO);
+    const atualizar = async (novo: ItemFilaOffline) => {
+      if (!valido() || !(await gravar(novo, epoca))) throw cancelado();
+      item = novo;
     };
-    const gravouInicio = await atualizarItemNaFila(item, epocaInicial);
-    if (!gravouInicio) return 'CANCELADO';
-    deps.aoAtualizarLista?.();
+    const confirmarPosse = async () => {
+      if (posse) {
+        try {
+          perdeuPosse = !(await renovarLeaseSincronizacao(posse.donoId, LEASE_TTL_MS, agora));
+        } catch {
+          perdeuPosse = true;
+        }
+        if (perdeuPosse) throw cancelado();
+      }
+      if (!valido() || agora() >= item.expiraEm) throw cancelado();
+    };
+    const validar = async (permitirRecibo: boolean) => {
+      const [decisao, usuario] = await Promise.all([
+        revalidarAntesDeEnviar(item, signal),
+        authApi.me(signal),
+      ]);
+      if (
+        usuario.id !== contaAtiva.contaId ||
+        usuario.perfil !== contaAtiva.perfil ||
+        usuario.ativo === false
+      ) {
+        throw new ApiError('A conta ou o perfil mudou antes do envio.', 403);
+      }
+      if (decisao.status === 'PENDENTE') return;
+      if (permitirRecibo && decisao.status === 'TRANSICAO_JA_OCORREU') return;
+      throw new ApiError(
+        decisao.motivo,
+        409,
+        [],
+        decisao.status === 'OBSOLETO' ? 'OPERACAO_OBSOLETA' : 'ESTADO_INDETERMINADO',
+      );
+    };
 
-    // 1) Revalidação canônica obrigatória ANTES de qualquer upload ou mutação
     try {
-      const decisao = await revalidarAntesDeEnviar(item, signal);
-      if (!contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal)) {
-        await atualizarItemNaFila({ ...item, status: 'PENDENTE' }, epocaInicial).catch(
-          () => undefined,
-        );
-        return 'CANCELADO';
-      }
-      if (decisao.status === 'CONCLUIDO') {
-        await concluirItem(item, contaAtiva);
-        return 'SINCRONIZADO';
-      }
-      if (decisao.status === 'OBSOLETO') {
-        await marcarAtencao(
-          item,
-          { codigo: 'OPERACAO_OBSOLETA', mensagem: decisao.motivo },
-          epocaInicial,
-        );
-        return 'ATENCAO';
-      }
-      if (decisao.status === 'INDETERMINADO') {
-        await marcarAtencao(
-          item,
-          { codigo: 'ESTADO_INDETERMINADO', mensagem: decisao.motivo },
-          epocaInicial,
-        );
-        return 'ATENCAO';
-      }
-      // Se reautenticou em nova sessão e a revalidação canônica confirmou elegibilidade, libera a flag.
-      if (item.requerRevalidacaoSessao) {
-        item = { ...item, requerRevalidacaoSessao: false };
-        await atualizarItemNaFila(item, epocaInicial);
-      }
-    } catch (erroPre) {
-      if (
-        !contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal) ||
-        (erroPre instanceof ApiError && erroPre.codigo === CODIGO_CANCELADO)
-      ) {
-        return 'CANCELADO';
-      }
-      if (erroDeAutenticacao(erroPre)) {
-        await atualizarItemNaFila(
-          {
-            ...item,
-            status: 'PENDENTE',
-            proximoEnvioEm: null,
-            ultimoErro: {
-              status: (erroPre as ApiError).status,
-              codigo: (erroPre as ApiError).codigo,
-              mensagem: 'Sessão expirada ou sem autorização. Entre novamente para sincronizar.',
-            },
-          },
-          epocaInicial,
-        );
-        return 'PAUSADO_SESSAO';
-      }
-      if (
-        erroPre instanceof ApiError &&
-        erroPre.status === 404 &&
-        erroPre.codigo === 'RECURSO_DESATIVADO'
-      ) {
-        await marcarAtencao(
-          item,
-          {
-            status: 404,
-            codigo: 'RECURSO_DESATIVADO',
-            mensagem: 'Este recurso operacional está desativado no servidor.',
-          },
-          epocaInicial,
-        );
-        return 'ATENCAO';
-      }
-      if (erroDeRedeOuTransitorio(erroPre)) {
-        const tentativas = item.tentativas + 1;
-        const esperaMs = calcularBackoffMs(
-          tentativas,
-          erroPre instanceof ApiError ? erroPre.retryAfterSegundos : undefined,
-        );
-        await atualizarItemNaFila(
-          {
-            ...item,
-            status: 'PENDENTE',
-            tentativas,
-            proximoEnvioEm: agora() + esperaMs,
-            ultimoErro: {
-              status: erroPre instanceof ApiError ? erroPre.status : 0,
-              codigo: erroPre instanceof ApiError ? erroPre.codigo : undefined,
-              mensagem:
-                'Não foi possível revalidar o estado atual no servidor. Nova tentativa agendada.',
-            },
-          },
-          epocaInicial,
-        );
-        return 'BACKOFF';
-      }
-      await marcarAtencao(
-        item,
-        {
-          status: erroPre instanceof ApiError ? erroPre.status : undefined,
-          codigo: erroPre instanceof ApiError ? erroPre.codigo : undefined,
-          mensagem: mensagemDeErro(erroPre),
-        },
-        epocaInicial,
-      );
-      return 'ATENCAO';
-    }
-
-    // 2) Proteção contra retry cego de contrato sem idempotência comprovada após transmissão incerta
-    if (item.jaTransmitidoComIncerteza && !temIdempotenciaComprovada(item)) {
-      await marcarAtencao(
-        item,
-        {
-          codigo: 'REENVIO_SEM_IDEMPOTENCIA',
-          mensagem:
-            'Houve uma tentativa anterior sem confirmação de resposta e esta ação não possui chave de idempotência no servidor. Confira a viagem antes de decidir se deve registrar novamente ou descartar.',
-        },
-        epocaInicial,
-      );
-      return 'ATENCAO';
-    }
-
-    let tentativasPasso2 = 0;
-    let forcarReenvioFoto = false;
-
-    while (tentativasPasso2 <= MAX_REENVIOS_FOTO_EXPIRADA) {
-      if (!contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal)) {
-        return 'CANCELADO';
-      }
-      // Revalida TTL também entre etapas (Etapa 1 → Etapa 2).
-      if (agora() > item.expiraEm) {
-        await marcarExpirado(item, epocaInicial);
-        return 'EXPIRADO';
-      }
-
-      try {
-        // Passo 1 (Opção B): garantir evidencia_id da foto do odômetro quando aplicável
-        let evidenciaId: string | undefined;
-        if (extrairFotoPendente(item)) {
-          const resultadoFoto = await garantirFotoEvidencia(
-            item,
-            contaAtiva,
-            revisaoToken,
-            epocaInicial,
-            signal,
-            forcarReenvioFoto,
+      await atualizar({
+        ...item,
+        status: 'SINCRONIZANDO',
+        proximoEnvioEm: null,
+        loteAbertoAte: undefined,
+      });
+      deps.aoAtualizarLista?.();
+      let renovarFoto = false;
+      for (let tentativa = 0; tentativa <= MAX_REENVIOS_FOTO_EXPIRADA; tentativa += 1) {
+        const incerta = item.jaTransmitidoComIncerteza;
+        if (incerta && (!temIdempotenciaComprovada(item) || item.requerRevalidacaoSessao)) {
+          throw new ApiError(
+            'A resposta anterior é incerta e esta operação não aceita reenvio idempotente.',
+            409,
+            [],
+            'REENVIO_SEM_IDEMPOTENCIA',
           );
-          if ('falha' in resultadoFoto) {
-            return resultadoFoto.falha;
-          }
-          item = resultadoFoto.itemAtualizado;
-          evidenciaId = resultadoFoto.evidenciaId;
-          forcarReenvioFoto = false;
-
-          // Revalida TTL após upload antes de executar Etapa 2
-          if (agora() > item.expiraEm) {
-            await marcarExpirado(item, epocaInicial);
-            return 'EXPIRADO';
-          }
+        }
+        const foto = extrairFotoPendente(item);
+        if (!incerta && foto && (renovarFoto || !evidenciaAindaValida(foto, agora()))) {
+          emitirProgresso({
+            estado: 'SINCRONIZANDO',
+            itemAtualId: item.id,
+            etapaAtiva: 'UPLOAD_FOTO',
+            proximoEnvioEm: null,
+          });
+          await garantirFotoEvidencia(
+            item,
+            foto,
+            contaAtiva,
+            signal,
+            renovarFoto,
+            async () => {
+              await validar(false);
+              await confirmarPosse();
+            },
+            atualizar,
+          );
         }
 
-        // Passo 2: executar mutação operacional mantendo exatamente o payload congelado
+        // O indicador deve sobreviver a reload ou cancelamento depois do envio.
+        await validar(Boolean(incerta));
+        await atualizar({
+          ...item,
+          jaTransmitidoComIncerteza: true,
+          requerRevalidacaoSessao: false,
+        });
+        await confirmarPosse();
         emitirProgresso({
           estado: 'SINCRONIZANDO',
           itemAtualId: item.id,
           etapaAtiva: 'ENVIO_OPERACIONAL',
           proximoEnvioEm: null,
         });
-
-        await executarTransmissao(item, evidenciaId, signal);
-
-        if (!contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal)) {
-          return 'CANCELADO';
-        }
-
-        await concluirItem(item, contaAtiva);
-        return 'SINCRONIZADO';
-      } catch (erro) {
-        if (
-          !contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal) ||
-          (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
-        ) {
-          return 'CANCELADO';
-        }
-
-        if (erroDeAutenticacao(erro)) {
-          await atualizarItemNaFila(
-            {
-              ...item,
-              status: 'PENDENTE',
-              proximoEnvioEm: null,
-              ultimoErro: {
-                status: (erro as ApiError).status,
-                codigo: (erro as ApiError).codigo,
-                mensagem: 'Sessão expirada ou sem autorização. Entre novamente para sincronizar.',
-              },
-            },
-            epocaInicial,
+        try {
+          await executarTransmissao(
+            item,
+            extrairFotoPendente(item)?.evidenciaIdObtido ?? undefined,
+            signal,
           );
-          return 'PAUSADO_SESSAO';
-        }
-
-        // Foto provisória expirada (30 min): reenvia apenas a foto preservando marco_gps e ocorridoEm
-        if (erroEvidenciaExpirada(erro) && extrairFotoPendente(item)) {
-          tentativasPasso2 += 1;
-          if (tentativasPasso2 <= MAX_REENVIOS_FOTO_EXPIRADA) {
-            // Revalida contexto operacional antes de renovar a evidência
-            const recAntesFoto = await revalidarAntesDeEnviar(item, signal);
-            if (recAntesFoto.status === 'CONCLUIDO') {
-              await concluirItem(item, contaAtiva);
-              return 'SINCRONIZADO';
-            }
-            if (recAntesFoto.status !== 'PENDENTE') {
-              await marcarAtencao(
-                item,
-                { codigo: 'OPERACAO_OBSOLETA', mensagem: recAntesFoto.motivo },
-                epocaInicial,
-              );
-              return 'ATENCAO';
-            }
-            forcarReenvioFoto = true;
+        } catch (erro) {
+          if (!incerta && erro instanceof ApiError && erro.codigo === CODIGO_SESSAO_RENOVADA) {
+            await atualizar({ ...item, jaTransmitidoComIncerteza: false });
+          }
+          if (
+            !incerta &&
+            erroEvidenciaExpirada(erro) &&
+            extrairFotoPendente(item) &&
+            tentativa < MAX_REENVIOS_FOTO_EXPIRADA
+          ) {
+            await atualizar({ ...item, jaTransmitidoComIncerteza: false });
+            renovarFoto = true;
             continue;
           }
+          throw erro;
         }
 
-        // Conflito 409: reconciliar com o estado canônico do servidor
-        if (erro instanceof ApiError && erro.status === 409) {
-          try {
-            const rec = await revalidarAntesDeEnviar(item, signal);
-            if (!contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, signal)) {
-              return 'CANCELADO';
-            }
-            if (rec.status === 'CONCLUIDO') {
-              await concluirItem(item, contaAtiva);
-              return 'SINCRONIZADO';
-            }
-          } catch {
-            /* Se a reconciliação também falhar, exibe o conflito para revisão explícita. */
-          }
-          await marcarAtencao(
-            item,
-            {
-              status: 409,
-              codigo: erro.codigo,
-              mensagem: mensagemDeErro(erro),
-            },
-            epocaInicial,
-          );
-          return 'ATENCAO';
-        }
-
-        // Falha transitória (rede / 408 / 429 / 5xx): backoff exponencial + marca incerteza
-        if (erroDeRedeOuTransitorio(erro)) {
-          const tentativas = item.tentativas + 1;
-          const esperaMs = calcularBackoffMs(
-            tentativas,
-            erro instanceof ApiError ? erro.retryAfterSegundos : undefined,
-          );
-          await atualizarItemNaFila(
-            {
-              ...item,
-              status: 'PENDENTE',
-              tentativas,
-              jaTransmitidoComIncerteza: true,
-              proximoEnvioEm: agora() + esperaMs,
-              ultimoErro: {
-                status: erro instanceof ApiError ? erro.status : 0,
-                codigo: erro instanceof ApiError ? erro.codigo : undefined,
-                mensagem:
-                  erro instanceof ApiError && erro.status === 429
-                    ? 'Servidor solicitou aguardar antes de reenviar.'
-                    : 'Sem confirmação do servidor. Nova tentativa agendada automaticamente.',
-              },
-            },
-            epocaInicial,
-          );
-          return 'BACKOFF';
-        }
-
-        // Falha definitiva (400 / 404 / 413 / 422): exige ação explícita do usuário
-        await marcarAtencao(
-          item,
-          {
-            status: erro instanceof ApiError ? erro.status : undefined,
-            codigo: erro instanceof ApiError ? erro.codigo : undefined,
-            mensagem: mensagemDeErro(erro),
-          },
-          epocaInicial,
-        );
-        return 'ATENCAO';
+        if (!valido() || !(await concluirItem(item, contaAtiva, epoca))) return 'CANCELADO';
+        return 'SINCRONIZADO';
       }
+    } catch (erro) {
+      if (
+        !valido() ||
+        agora() >= item.expiraEm ||
+        (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO)
+      )
+        return 'CANCELADO';
+      const auth = erroDeAutenticacao(erro);
+      const transitorio = erroDeRedeOuTransitorio(erro);
+      const tentativas = item.tentativas + Number(transitorio);
+      const ultimoErro = {
+        status: erro instanceof ApiError ? erro.status : undefined,
+        codigo: erro instanceof ApiError ? erro.codigo : undefined,
+        mensagem: mensagemDeErro(erro),
+      };
+      if (
+        !(await gravar(
+          {
+            ...item,
+            status: auth || transitorio ? 'PENDENTE' : 'REQUER_ATENCAO',
+            tentativas,
+            proximoEnvioEm: transitorio
+              ? agora() +
+                calcularBackoffMs(
+                  tentativas,
+                  erro instanceof ApiError ? erro.retryAfterSegundos : undefined,
+                )
+              : null,
+            ultimoErro,
+          },
+          epoca,
+        ))
+      )
+        return 'CANCELADO';
+      return auth ? 'PAUSADO_SESSAO' : transitorio ? 'BACKOFF' : 'ATENCAO';
     }
-
     return 'ATENCAO';
   }
 
   async function sincronizar(): Promise<void> {
-    if (rodando) return;
+    if (rodando) {
+      solicitadoDuranteExecucao = true;
+      return;
+    }
+    if (revisaoPausada === tokenStorage.revisao()) return;
     const contaAtiva = deps.obterContaAtiva();
     if (!contaAtiva || !deps.sessaoValida()) return;
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -1054,13 +905,19 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
     }
 
     rodando = true;
+    perdeuPosse = false;
     const controle = new AbortController();
+    semReenvioAutomatico(controle.signal);
     controleAtivo = controle;
     const revisaoToken = tokenStorage.revisao();
     const epocaInicial = obterEpocaGravacaoFila();
 
     try {
-      const execucao = await comTravaDeSincronizacao(async () => {
+      const execucao = await comTravaDeSincronizacao(async (posseAtual, sinalTrava) => {
+        posse = posseAtual;
+        if (sinalTrava.aborted) return;
+        sinalTrava.addEventListener('abort', () => controle.abort(), { once: true });
+        if (!contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, controle.signal)) return;
         await executarLimpezaPendenteSeHouver();
         await varrerExpiracaoFilaOffline(agora());
 
@@ -1068,44 +925,35 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
         const iniciais = await listarItensDaConta(contaAtiva.contaId, contaAtiva.perfil);
         for (const item of iniciais) {
           if (item.status === 'SINCRONIZANDO') {
-            await atualizarItemNaFila(
-              { ...item, status: 'PENDENTE', jaTransmitidoComIncerteza: true },
+            await gravar(
+              {
+                ...item,
+                status: 'PENDENTE',
+                jaTransmitidoComIncerteza: item.jaTransmitidoComIncerteza ?? true,
+              },
               epocaInicial,
             );
           }
         }
 
-        const gruposBloqueados = new Set<string>();
         let pausadoPorSessao = false;
+        const primeiras = (itens: ItemFilaOffline[]) => {
+          const grupos = new Set<string>();
+          return itens.filter((item) => {
+            const chaves = [item.grupoCausal, ...(item.gruposAntecedentes ?? [])];
+            const bloqueado = chaves.some((chave) => grupos.has(chave));
+            for (const chave of chaves) grupos.add(chave);
+            return !bloqueado && item.status === 'PENDENTE';
+          });
+        };
 
         while (contextoAindaValido(contaAtiva, revisaoToken, epocaInicial, controle.signal)) {
           if (typeof navigator !== 'undefined' && !navigator.onLine) break;
           await varrerExpiracaoFilaOffline(agora());
-
           const todos = await listarItensDaConta(contaAtiva.contaId, contaAtiva.perfil);
-          const agoraMs = agora();
-
-          // Qualquer antecedente REQUER_ATENCAO ou EXPIRADO bloqueia dependentes do mesmo grupo causal
-          for (const item of todos) {
-            if (item.status === 'REQUER_ATENCAO' || item.status === 'EXPIRADO') {
-              gruposBloqueados.add(item.grupoCausal);
-            }
-          }
-
-          let candidato: ItemFilaOffline | undefined;
-          for (const item of todos) {
-            if (gruposBloqueados.has(item.grupoCausal)) continue;
-            if (item.status !== 'PENDENTE') {
-              gruposBloqueados.add(item.grupoCausal);
-              continue;
-            }
-            if (item.proximoEnvioEm !== null && item.proximoEnvioEm > agoraMs) {
-              gruposBloqueados.add(item.grupoCausal);
-              continue;
-            }
-            candidato = item;
-            break;
-          }
+          const candidato = primeiras(todos).find(
+            (item) => Math.max(item.proximoEnvioEm ?? 0, item.loteAbertoAte ?? 0) <= agora(),
+          );
 
           if (!candidato) break;
 
@@ -1120,19 +968,20 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
 
           if (resultado === 'CANCELADO') break;
           if (resultado === 'PAUSADO_SESSAO') {
+            revisaoPausada = revisaoToken;
             pausadoPorSessao = true;
             break;
           }
-          if (resultado === 'BACKOFF' || resultado === 'ATENCAO' || resultado === 'EXPIRADO') {
-            gruposBloqueados.add(candidato.grupoCausal);
-          }
         }
 
+        await varrerExpiracaoFilaOffline(agora());
+        if (controle.signal.aborted) return;
         const finais = await listarItensDaConta(contaAtiva.contaId, contaAtiva.perfil);
-        const pendentes = finais.filter((i) => i.status === 'PENDENTE');
+        const pendentes = primeiras(finais);
         const proximo = pendentes.reduce<number | null>((menor, item) => {
-          if (item.proximoEnvioEm === null) return menor;
-          return menor === null ? item.proximoEnvioEm : Math.min(menor, item.proximoEnvioEm);
+          const prazo = Math.max(item.proximoEnvioEm ?? 0, item.loteAbertoAte ?? 0);
+          if (!prazo) return menor;
+          return menor === null ? prazo : Math.min(menor, prazo);
         }, null);
 
         if (pausadoPorSessao) {
@@ -1175,6 +1024,20 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
         notificarMudancaFilaEntreAbas('SINCRONIZACAO_CONCLUIDA', contaAtiva.contaId);
       }, agora);
 
+      if (
+        (perdeuPosse || (!execucao.executou && execucao.motivo === 'OCUPADA')) &&
+        deps.sessaoValida()
+      ) {
+        const itens = await listarItensDaConta(contaAtiva.contaId, contaAtiva.perfil);
+        if (itens.some((item) => item.status === 'PENDENTE' || item.status === 'SINCRONIZANDO')) {
+          emitirProgresso({
+            estado: 'AGUARDANDO_BACKOFF',
+            itemAtualId: null,
+            etapaAtiva: null,
+            proximoEnvioEm: agora() + LEASE_RENOVACAO_MS,
+          });
+        }
+      }
       if (!execucao.executou && execucao.motivo === 'TRAVA_INDISPONIVEL') {
         emitirProgresso({
           estado: 'SOMENTE_ATENCAO',
@@ -1185,11 +1048,25 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
             'Não foi possível garantir exclusividade entre abas para sincronização automática.',
         });
       }
+    } catch (erro) {
+      if (!controle.signal.aborted)
+        emitirProgresso({
+          estado: 'SOMENTE_ATENCAO',
+          itemAtualId: null,
+          etapaAtiva: null,
+          proximoEnvioEm: null,
+          erroTrava: mensagemDeErro(erro),
+        });
     } finally {
+      posse = undefined;
       if (controleAtivo === controle) {
         controleAtivo = null;
       }
       rodando = false;
+      if (solicitadoDuranteExecucao) {
+        solicitadoDuranteExecucao = false;
+        void sincronizar();
+      }
     }
   }
 

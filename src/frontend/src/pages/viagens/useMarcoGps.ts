@@ -181,6 +181,7 @@ export function useMarcoGps({
   const viagemId = viagem.id;
   const tipoOperacao = viagem.tipo_operacao;
   const flagGpsAtiva = habilitado && recursoAtivo('gpsObrigatorio');
+  const consultarContextoFila = habilitado && recursoAtivo('filaOffline');
   const emergenciaPermitida = flagGpsAtiva && recursoAtivo('emergenciaGps');
 
   const ehMotorista =
@@ -491,7 +492,7 @@ export function useMarcoGps({
 
   const consultarPolitica = useCallback(
     async (opcoes?: { reconciliandoConflito?: boolean }) => {
-      if (!flagGpsAtiva) {
+      if (!flagGpsAtiva && !consultarContextoFila) {
         setConsultandoPolitica(false);
         setPolitica(null);
         setErroPolitica(null);
@@ -526,10 +527,11 @@ export function useMarcoGps({
         setPolitica(resultado);
         setErroPolitica(null);
         setInstanteRelogio(Date.now());
-        if (usuario?.id && recursoAtivo('filaOffline')) {
+        if (usuario?.id && recursoAtivo('filaOffline') && auth?.sessaoFilaVigente?.()) {
           void salvarPoliticaSessaoCache(usuario.id, tipoOperacao, viagemId, resultado, {
             perfil: usuario.perfil,
             geracaoSessao,
+            autorizado: auth.sessaoFilaVigente,
           }).catch(() => undefined);
         }
 
@@ -616,7 +618,7 @@ export function useMarcoGps({
           return;
         }
 
-        if (resultado.gpsObrigatorio && ehMotorista) {
+        if (flagGpsAtiva && resultado.gpsObrigatorio && ehMotorista) {
           const alvoResolvido = montarAlvoMarcoGps(
             { id: viagemId, tipo_operacao: tipoOperacao },
             etapa,
@@ -646,13 +648,12 @@ export function useMarcoGps({
           ((erro instanceof ApiError && erro.status === 0) ||
             (typeof navigator !== 'undefined' && !navigator.onLine));
         if (semConexao && recursoAtivo('filaOffline')) {
-          const emCache = await lerPoliticaSessaoCache(
-            usuario.id,
-            tipoOperacao,
-            viagemId,
-            Date.now(),
-            { perfil: usuario.perfil, geracaoSessao },
-          );
+          const emCache = auth?.sessaoFilaVigente?.()
+            ? await lerPoliticaSessaoCache(usuario.id, tipoOperacao, viagemId, Date.now(), {
+                perfil: usuario.perfil,
+                geracaoSessao,
+              })
+            : null;
           if (
             ctrl.signal.aborted ||
             ctx !== contextoRef.current ||
@@ -661,11 +662,11 @@ export function useMarcoGps({
           ) {
             return;
           }
-          if (emCache) {
+          if (emCache && auth?.sessaoFilaVigente?.()) {
             setPolitica(emCache);
             setErroPolitica(null);
             setInstanteRelogio(Date.now());
-            if (emCache.gpsObrigatorio && ehMotorista) {
+            if (flagGpsAtiva && emCache.gpsObrigatorio && ehMotorista) {
               void capturarLocalizacao();
             }
             return;
@@ -752,7 +753,7 @@ export function useMarcoGps({
     };
     // `consultarPolitica` usa `posicao` apenas na reconciliação de conflito; o reset de contexto não depende de `posicao`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cancelarOperacoesEmCurso, contexto, flagGpsAtiva]);
+  }, [cancelarOperacoesEmCurso, contexto, flagGpsAtiva, consultarContextoFila]);
 
   const solicitarDispensa = useCallback(async () => {
     if (!alvo || !ehMotorista || enviandoDispensa || acessoRevogado) return;

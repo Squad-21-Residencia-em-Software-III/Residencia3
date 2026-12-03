@@ -3,10 +3,10 @@ import { PERFIS } from '../../types/usuario';
 import {
   ErroFilaOffline,
   adquirirLeaseSincronizacao,
+  atualizarItemNaFila,
   descartarItemAtomico,
   invalidarGravacoesFilaAnteriores,
   lerPoliticaSessaoCache,
-  liberarLeaseSincronizacao,
   limparFilaOffline,
   listarItensDaConta,
   obterCotaDaConta,
@@ -224,12 +224,17 @@ describe('filaOfflineDb (isolamento, TTL sanitizado, cotas, descarte atômico e 
     ).toBeNull();
   });
 
-  it('garante exclusão mútua via lease transacional e aplica cotas de fotos e duplicidade', async () => {
-    expect(await adquirirLeaseSincronizacao('aba-1', 30_000, 1000)).toBe(true);
-    expect(await adquirirLeaseSincronizacao('aba-2', 30_000, 5000)).toBe(false);
-    // Após TTL expirar, aba-2 recupera automaticamente
-    expect(await adquirirLeaseSincronizacao('aba-2', 30_000, 40_000)).toBe(true);
-    await liberarLeaseSincronizacao('aba-2');
+  it('não restaura conteúdo a partir de cópia mantida por uma execução anterior à varredura TTL', async () => {
+    const item = await salvarItemNaFila(criarItemTeste());
+    await varrerExpiracaoFilaOffline(item.expiraEm);
+    expect(await atualizarItemNaFila({ ...item, status: 'SINCRONIZANDO' })).toBe(false);
+    expect(await listarItensDaConta(item.contaId)).toMatchObject([
+      { status: 'EXPIRADO', payload: { tipo: 'EXPIRADO_SANITIZADO' } },
+    ]);
+  });
+
+  it('recusa lease em memória e aplica cotas de fotos e duplicidade', async () => {
+    await expect(adquirirLeaseSincronizacao('aba-1', 30_000, 1000)).rejects.toThrow('IndexedDB');
 
     const blobPequeno = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' });
     for (let i = 1; i <= LIMITE_FOTOS_OFFLINE; i += 1) {

@@ -68,6 +68,8 @@ export interface FotoOdometroNaFila {
 }
 
 export interface RegistroReferenciaOffline {
+  deslocamentoId?: number | null;
+  versaoOperacao?: number | null;
   id: number;
   tipo_operacao: TipoOperacaoViagem;
   solicitacao_id: number;
@@ -92,6 +94,8 @@ export interface PayloadChegadaLocalSvoOffline {
 export interface PayloadDecidirParadaAdmOffline {
   viagemId: number;
   solicitacaoId: number;
+  motoristaId?: number;
+  veiculoId?: number;
   paradaId: number;
   numeroParada: number;
   versaoRoteiro: number;
@@ -111,6 +115,7 @@ export interface PayloadFinalizarViagemOffline {
 export interface PayloadFinalizarDeslocamentoSvoOffline {
   deslocamentoId: number;
   ordemReferenciaId: number;
+  versao?: number;
   viagem: RegistroReferenciaOffline;
   kmFinal: number;
   evidenciaId?: string;
@@ -147,6 +152,8 @@ export interface ItemFilaOffline {
   geracaoSessao?: string | null;
   /** Agrupa ações causalmente dependentes (mesma viagem ou deslocamento). */
   grupoCausal: string;
+  gruposAntecedentes?: string[];
+  loteAbertoAte?: number;
   /** Chave de deduplicação para evitar enfileirar duas vezes o mesmo marco operacional. */
   chaveDeduplicacao: string;
   tipo: TipoItemFilaOffline;
@@ -239,6 +246,7 @@ export function sanitizarItemExpirado(
   return {
     ...item,
     status: 'EXPIRADO',
+    loteAbertoAte: undefined,
     proximoEnvioEm: null,
     payload: {
       tipo: 'EXPIRADO_SANITIZADO',

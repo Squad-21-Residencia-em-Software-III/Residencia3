@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, Modal } from '../../components/ui';
 import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
-import { ApiError, mensagemDeErro } from '../../services/api/http';
+import { mensagemDeErro } from '../../services/api/http';
 import {
   gerarUuidFila,
   grupoCausalDaViagem,
@@ -47,9 +47,13 @@ export function ModalChegadaLocalSvo({
     onReconciliarOperacao,
   });
 
-  const enfileirarOffline = async (origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE') => {
+  const enfileirarOffline = async () => {
     if (!fila?.ativo) return;
-    const marcoGps = gps.obterMarcoParaFilaOffline(origem);
+    if (!gps.politica)
+      throw new Error(
+        'Confirme o vínculo do deslocamento SVO com o servidor antes de registrar a chegada.',
+      );
+    const marcoGps = gps.obterMarcoParaFilaOffline();
     const idItem = marcoGps?.chave ?? gerarUuidFila();
     const registroRef: RegistroReferenciaOffline = {
       id: viagem.id,
@@ -58,14 +62,18 @@ export function ModalChegadaLocalSvo({
       veiculo_id: viagem.veiculo_id,
       motorista_id: viagem.motorista_id,
       status: viagem.status,
+      deslocamentoId: gps.politica?.deslocamentoId,
+      versaoOperacao: gps.politica?.versao,
     };
     await fila.enfileirar({
       id: idItem,
-      grupoCausal: grupoCausalDaViagem('SVO', viagem.id, gps.politica?.deslocamentoId),
+      grupoCausal: grupoCausalDaViagem('SVO', viagem.id),
+      gruposAntecedentes: gps.politica?.deslocamentoId
+        ? [grupoCausalDaViagem('SVO', viagem.id, gps.politica.deslocamentoId)]
+        : undefined,
       chaveDeduplicacao: chaveDedup,
       resumo: `Chegada ao local — Coleta SVO #${viagem.id}`,
       ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
-      jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
       payload: {
         tipo: 'CHEGADA_LOCAL_SVO',
         dados: { viagem: registroRef, marcoGps },
@@ -89,8 +97,8 @@ export function ModalChegadaLocalSvo({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
-      if (fila?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarOffline('OFFLINE_DIRETO');
+      if (fila?.ativo) {
+        await enfileirarOffline();
         envioEmCurso.current = false;
         setSalvando(false);
         return;
@@ -99,25 +107,6 @@ export function ModalChegadaLocalSvo({
       await onConfirmar(viagem, marcoGps);
       onClose();
     } catch (error) {
-      const semRede = error instanceof ApiError && error.status === 0;
-      if (semRede && fila?.ativo) {
-        try {
-          await enfileirarOffline('FALLBACK_REDE');
-          envioEmCurso.current = false;
-          setSalvando(false);
-          return;
-        } catch (erroFila) {
-          setErro(
-            erroFila instanceof Error
-              ? erroFila.message
-              : 'Não foi possível salvar na fila offline.',
-          );
-          setFalhaAoSalvar(true);
-          envioEmCurso.current = false;
-          setSalvando(false);
-          return;
-        }
-      }
       gps.tratarErroTransicao(error);
       setErro(mensagemDeErro(error));
       setFalhaAoSalvar(true);

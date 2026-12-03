@@ -1,3 +1,4 @@
+import type { LotePercursoGps } from '../api/percursoGpsApi';
 import type { PoliticaMarcoGps } from '../api/marcoGpsApi';
 import type { Perfil } from '../../types/usuario';
 import type { TipoOperacaoViagem } from '../../types/viagem';
@@ -74,7 +75,6 @@ let limpezaPendenteEmMemoria: { geracaoAlvo: string | null; criadoEm: number } |
 const memoriaItens = new Map<string, ItemFilaOffline>();
 const memoriaMidias = new Map<string, MidiaOfflineRegistro>();
 const memoriaPoliticas = new Map<string, PoliticaSessaoCache>();
-let memoriaLease: RegistroLease | null = null;
 
 function ehQuotaError(erro: unknown): boolean {
   if (!erro || typeof erro !== 'object') return false;
@@ -170,7 +170,6 @@ export function resetarEstadoInternoFilaDbParaTeste(forcarMemoria = false): void
   memoriaItens.clear();
   memoriaMidias.clear();
   memoriaPoliticas.clear();
-  memoriaLease = null;
 }
 
 function usarMemoria(): boolean {
@@ -459,12 +458,108 @@ export async function obterCotaDaConta(
   }
 }
 
+function selarAntecedentes(
+  item: ItemFilaOffline,
+  existentes: ItemFilaOffline[],
+  gravar: (item: ItemFilaOffline) => void,
+) {
+  if (item.tipo === 'LOTE_PERCURSO_GPS') return;
+  const grupos = [item.grupoCausal, ...(item.gruposAntecedentes ?? [])];
+  for (const anterior of existentes) {
+    if (
+      anterior.perfil === item.perfil &&
+      anterior.loteAbertoAte &&
+      grupos.includes(anterior.grupoCausal)
+    ) {
+      gravar({ ...anterior, loteAbertoAte: undefined });
+    }
+  }
+}
+
+export async function atualizarLoteAberto(
+  id: string,
+  amostra: LotePercursoGps['amostras'][number] | undefined,
+  autorizado: () => boolean,
+  limite: number,
+): Promise<boolean> {
+  const atualizar = (
+    item: ItemFilaOffline | undefined,
+    gravar: (novo: ItemFilaOffline) => void,
+  ) => {
+    if (
+      !autorizado() ||
+      item?.payload.tipo !== 'LOTE_PERCURSO_GPS' ||
+      !item.loteAbertoAte ||
+      item.expiraEm <= Date.now() ||
+      item.status !== 'PENDENTE'
+    )
+      return false;
+    const { lote } = item.payload.dados;
+    if (amostra && (item.loteAbertoAte <= Date.now() || lote.amostras.length >= limite))
+      return false;
+    const amostras = amostra ? [...lote.amostras, amostra] : lote.amostras;
+    gravar({
+      ...item,
+      loteAbertoAte: amostra && amostras.length < limite ? item.loteAbertoAte : undefined,
+      payload: { tipo: 'LOTE_PERCURSO_GPS', dados: { lote: { ...lote, amostras } } },
+    });
+    return true;
+  };
+  if (usarMemoria()) return atualizar(memoriaItens.get(id), (novo) => memoriaItens.set(id, novo));
+  const db = await abrirBanco();
+  return executarTrx(db, STORE_ITENS, 'readwrite', async (trx) => {
+    const store = trx.objectStore(STORE_ITENS);
+    const item = (await lerRequisicao(store.get(id))) as ItemFilaOffline | undefined;
+    return atualizar(item, (novo) => store.put(novo));
+  });
+}
+
+export async function registrarFalhaPersistenciaGps(
+  item: ItemFilaOffline,
+  autorizado: () => boolean,
+) {
+  const lacuna = {
+    ...sanitizarItemExpirado(
+      item,
+      'Parte do percurso não foi gravada. Revise a lacuna antes de prosseguir.',
+    ),
+    id: 'perda:' + [item.contaId, item.perfil, item.grupoCausal].join(':'),
+    resumo: 'Falha ao guardar percurso',
+    status: 'REQUER_ATENCAO' as const,
+    ultimoErro: {
+      codigo: 'GPS_NAO_PERSISTIDO',
+      mensagem: 'Há uma lacuna de percurso por falha de armazenamento.',
+    },
+  };
+  const criar = (itens: ItemFilaOffline[], gravar: (novo: ItemFilaOffline) => void) => {
+    if (!autorizado() || itens.some((i) => i.id === lacuna.id)) return;
+    const sequencia = itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
+    gravar({ ...lacuna, sequencia });
+  };
+  if (usarMemoria()) {
+    criar(Array.from(memoriaItens.values()), (novo) => memoriaItens.set(novo.id, novo));
+    return;
+  }
+  const db = await abrirBanco();
+  await executarTrx(db, STORE_ITENS, 'readwrite', async (trx) => {
+    const store = trx.objectStore(STORE_ITENS);
+    const itens = (await lerRequisicao(
+      store.index('contaId').getAll(item.contaId),
+    )) as ItemFilaOffline[];
+    criar(itens, (novo) => store.add(novo));
+  });
+}
+
 export async function salvarItemNaFila(
   item: ItemFilaOffline,
   arquivoFoto?: { blob: Blob; nomeArquivo: string; mimeType: string },
   epocaEsperada?: number,
+  sessaoVigente?: () => boolean,
 ): Promise<ItemFilaOffline> {
-  if (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal) {
+  if (
+    sessaoVigente?.() === false ||
+    (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal)
+  ) {
     throw new ErroFilaOffline(
       'Sessão alterada antes de gravar o registro na fila offline.',
       'OPERACAO_INVALIDADA',
@@ -487,7 +582,10 @@ export async function salvarItemNaFila(
       : undefined;
 
   const gravarEmMemoria = () => {
-    if (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal) {
+    if (
+      sessaoVigente?.() === false ||
+      (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal)
+    ) {
       throw new ErroFilaOffline(
         'Sessão alterada antes de gravar o registro na fila offline.',
         'OPERACAO_INVALIDADA',
@@ -501,6 +599,9 @@ export async function salvarItemNaFila(
     validarCotaAntesDeInserir(existentes, midias, politicas, item, registroMidia?.blob);
     const proximaSeq = existentes.reduce((max, atual) => Math.max(max, atual.sequencia), 0) + 1;
     const salvo: ItemFilaOffline = { ...item, sequencia: proximaSeq };
+    if (memoriaItens.has(salvo.id))
+      throw new ErroFilaOffline('Esta intenção já está registrada.', 'OPERACAO_INVALIDADA');
+    selarAntecedentes(item, existentes, (anterior) => memoriaItens.set(anterior.id, anterior));
     memoriaItens.set(salvo.id, salvo);
     if (registroMidia) memoriaMidias.set(registroMidia.midiaId, registroMidia);
     return salvo;
@@ -517,7 +618,10 @@ export async function salvarItemNaFila(
       [STORE_ITENS, STORE_MIDIAS, STORE_POLITICAS],
       'readwrite',
       async (trx) => {
-        if (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal) {
+        if (
+          sessaoVigente?.() === false ||
+          (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal)
+        ) {
           throw new ErroFilaOffline(
             'Sessão alterada durante a gravação na fila offline.',
             'OPERACAO_INVALIDADA',
@@ -545,7 +649,14 @@ export async function salvarItemNaFila(
         const proximaSeq =
           listaExistentes.reduce((max, atual) => Math.max(max, atual.sequencia), 0) + 1;
         const salvo: ItemFilaOffline = { ...item, sequencia: proximaSeq };
-        storeItens.put(salvo);
+        if (
+          sessaoVigente?.() === false ||
+          (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal)
+        ) {
+          throw new ErroFilaOffline('Sessão alterada durante a gravação.', 'OPERACAO_INVALIDADA');
+        }
+        selarAntecedentes(item, listaExistentes, (anterior) => storeItens.put(anterior));
+        storeItens.add(salvo);
         if (registroMidia) storeMidias.put(registroMidia);
         return salvo;
       },
@@ -559,28 +670,62 @@ export async function salvarItemNaFila(
   }
 }
 
+export interface PosseFila {
+  donoId: string;
+  agora: () => number;
+}
+
+async function possuiLease(trx: IDBTransaction, posse: PosseFila): Promise<boolean> {
+  const atual = (await lerRequisicao(trx.objectStore(STORE_CONTROLE).get(CHAVE_LEASE))) as
+    RegistroLease | undefined;
+  return atual?.donoId === posse.donoId && atual.expiraEm > posse.agora();
+}
+
 export async function atualizarItemNaFila(
   item: ItemFilaOffline,
   epocaEsperada?: number,
+  posse?: PosseFila,
+  agora = Date.now(),
+  autorizado = () => true,
 ): Promise<boolean> {
-  if (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal) {
-    return false;
-  }
+  const podeAtualizar = (atual: ItemFilaOffline | undefined) =>
+    atual &&
+    atual.status !== 'EXPIRADO' &&
+    autorizado() &&
+    (epocaEsperada === undefined || epocaEsperada === epocaGravacaoLocal);
   if (usarMemoria()) {
-    if (!memoriaItens.has(item.id)) return false;
+    const atual = memoriaItens.get(item.id);
+    if (posse || !podeAtualizar(atual) || !atual) return false;
+    if (agora >= atual.expiraEm) {
+      const foto = extrairFotoPendente(atual);
+      if (foto) memoriaMidias.delete(foto.midiaId);
+      memoriaItens.set(atual.id, sanitizarItemExpirado(atual));
+      return false;
+    }
     memoriaItens.set(item.id, item);
     return true;
   }
   try {
     const db = await abrirBanco();
-    return await executarTrx(db, STORE_ITENS, 'readwrite', async (trx) => {
-      if (epocaEsperada !== undefined && epocaEsperada !== epocaGravacaoLocal) return false;
-      const store = trx.objectStore(STORE_ITENS);
-      const existente = await lerRequisicao(store.get(item.id));
-      if (!existente) return false;
-      store.put(item);
-      return true;
-    });
+    return await executarTrx(
+      db,
+      [STORE_ITENS, STORE_MIDIAS, STORE_CONTROLE],
+      'readwrite',
+      async (trx) => {
+        const store = trx.objectStore(STORE_ITENS);
+        const atual = (await lerRequisicao(store.get(item.id))) as ItemFilaOffline | undefined;
+        if (posse && !(await possuiLease(trx, posse))) return false;
+        if (!podeAtualizar(atual) || !atual) return false;
+        if ((posse?.agora() ?? agora) >= atual.expiraEm) {
+          const foto = extrairFotoPendente(atual);
+          if (foto) trx.objectStore(STORE_MIDIAS).delete(foto.midiaId);
+          store.put(sanitizarItemExpirado(atual));
+          return false;
+        }
+        store.put(item);
+        return true;
+      },
+    );
   } catch (erro) {
     throw classificarErroIdb(erro, 'atualizar o estado do registro');
   }
@@ -628,33 +773,81 @@ export async function removerMidiaOffline(midiaId: string): Promise<void> {
   }
 }
 
-export async function removerItemEMidiaDaFila(id: string, midiaId?: string): Promise<void> {
+export async function removerItemEMidiaDaFila(
+  id: string,
+  midiaId?: string,
+  epocaEsperada?: number,
+  posse?: PosseFila,
+  agora = Date.now(),
+  autorizado = () => true,
+): Promise<boolean> {
+  const podeRemover = (item?: ItemFilaOffline) =>
+    item &&
+    item.status !== 'EXPIRADO' &&
+    autorizado() &&
+    item.expiraEm > (posse?.agora() ?? agora) &&
+    (epocaEsperada === undefined || epocaEsperada === epocaGravacaoLocal);
   if (usarMemoria()) {
+    if (posse || !podeRemover(memoriaItens.get(id))) return false;
     memoriaItens.delete(id);
     if (midiaId) memoriaMidias.delete(midiaId);
-    return;
+    return true;
   }
   try {
     const db = await abrirBanco();
-    await executarTrx(db, [STORE_ITENS, STORE_MIDIAS], 'readwrite', (trx) => {
-      trx.objectStore(STORE_ITENS).delete(id);
-      if (midiaId) trx.objectStore(STORE_MIDIAS).delete(midiaId);
-    });
-    memoriaItens.delete(id);
-    if (midiaId) memoriaMidias.delete(midiaId);
+    return await executarTrx(
+      db,
+      [STORE_ITENS, STORE_MIDIAS, STORE_CONTROLE],
+      'readwrite',
+      async (trx) => {
+        const itens = trx.objectStore(STORE_ITENS);
+        const atual = (await lerRequisicao(itens.get(id))) as ItemFilaOffline | undefined;
+        if (posse && !(await possuiLease(trx, posse))) return false;
+        if (!podeRemover(atual)) return false;
+        itens.delete(id);
+        if (midiaId) trx.objectStore(STORE_MIDIAS).delete(midiaId);
+        return true;
+      },
+    );
   } catch (erro) {
-    throw classificarErroIdb(erro, 'remover o registro da fila');
+    throw classificarErroIdb(erro, 'remover o registro sincronizado');
   }
 }
 
-/**
- * Descarte atômico verificado diretamente no armazenamento persistido:
- * recusa descartar se o item não pertencer à conta/perfil ou estiver em transmissão (`SINCRONIZANDO`).
- */
 export async function descartarItemAtomico(
   id: string,
   contexto: ContextoContaFila,
 ): Promise<boolean> {
+  const invalidarDependentes = (
+    anterior: ItemFilaOffline,
+    itens: ItemFilaOffline[],
+    gravar: (i: ItemFilaOffline) => void,
+  ) => {
+    const grupos = new Set([anterior.grupoCausal, ...(anterior.gruposAntecedentes ?? [])]);
+    for (const item of ordenarItens(itens)) {
+      if (
+        item.contaId !== anterior.contaId ||
+        item.perfil !== anterior.perfil ||
+        item.sequencia <= anterior.sequencia
+      )
+        continue;
+      const chaves = [item.grupoCausal, ...(item.gruposAntecedentes ?? [])];
+      if (!chaves.some((grupo) => grupos.has(grupo))) continue;
+      chaves.forEach((grupo) => grupos.add(grupo));
+      if (item.status === 'EXPIRADO') continue;
+      gravar({
+        ...item,
+        status: 'REQUER_ATENCAO',
+        proximoEnvioEm: null,
+        loteAbertoAte: undefined,
+        ultimoErro: {
+          codigo: 'ANTECEDENTE_DESCARTADO',
+          mensagem:
+            'Um registro anterior foi descartado. Revise a operação no servidor antes de registrá-la novamente.',
+        },
+      });
+    }
+  };
   if (usarMemoria()) {
     const existente = memoriaItens.get(id);
     if (!existente) return false;
@@ -668,6 +861,9 @@ export async function descartarItemAtomico(
       );
     }
     const foto = extrairFotoPendente(existente);
+    invalidarDependentes(existente, Array.from(memoriaItens.values()), (i) =>
+      memoriaItens.set(i.id, i),
+    );
     memoriaItens.delete(id);
     if (foto) memoriaMidias.delete(foto.midiaId);
     return true;
@@ -690,6 +886,10 @@ export async function descartarItemAtomico(
         );
       }
       const foto = extrairFotoPendente(existente);
+      const itens = (await lerRequisicao(
+        storeItens.index('contaId').getAll(existente.contaId),
+      )) as ItemFilaOffline[];
+      invalidarDependentes(existente, itens, (i) => storeItens.put(i));
       storeItens.delete(id);
       if (foto) storeMidias.delete(foto.midiaId);
       return true;
@@ -811,25 +1011,30 @@ export async function purgarContasDiferentes(
   contaIdAtiva: number,
   perfilAtivo?: Perfil,
   geracaoSessaoAtiva?: string | null,
+  autorizado = () => true,
 ): Promise<void> {
   const pertenceAoContexto = (reg: { contaId: number; perfil?: Perfil }) =>
     reg.contaId === contaIdAtiva &&
     (perfilAtivo === undefined || reg.perfil === undefined || reg.perfil === perfilAtivo);
 
+  if (!autorizado()) return;
   if (usarMemoria()) {
     for (const [k, v] of memoriaItens) {
       if (!pertenceAoContexto(v)) {
         memoriaItens.delete(k);
-      } else if (
-        geracaoSessaoAtiva &&
-        v.geracaoSessao &&
-        v.geracaoSessao !== geracaoSessaoAtiva &&
-        !v.requerRevalidacaoSessao
-      ) {
-        memoriaItens.set(k, { ...v, requerRevalidacaoSessao: true });
+      } else if (geracaoSessaoAtiva && v.geracaoSessao && v.geracaoSessao !== geracaoSessaoAtiva) {
+        memoriaItens.set(k, {
+          ...v,
+          geracaoSessao: geracaoSessaoAtiva,
+          requerRevalidacaoSessao: true,
+        });
       }
     }
-    for (const [k, v] of memoriaMidias) if (!pertenceAoContexto(v)) memoriaMidias.delete(k);
+    for (const [k, v] of memoriaMidias) {
+      if (!pertenceAoContexto(v)) memoriaMidias.delete(k);
+      else if (geracaoSessaoAtiva && v.geracaoSessao !== geracaoSessaoAtiva)
+        memoriaMidias.set(k, { ...v, geracaoSessao: geracaoSessaoAtiva });
+    }
     for (const [k, v] of memoriaPoliticas) {
       if (
         !pertenceAoContexto(v) ||
@@ -857,20 +1062,26 @@ export async function purgarContasDiferentes(
           lerRequisicao(storeMidias.getAll()),
           lerRequisicao(storePoliticas.getAll()),
         ]);
+        if (!autorizado()) return;
         for (const item of todosItens as ItemFilaOffline[]) {
           if (!pertenceAoContexto(item)) {
             storeItens.delete(item.id);
           } else if (
             geracaoSessaoAtiva &&
             item.geracaoSessao &&
-            item.geracaoSessao !== geracaoSessaoAtiva &&
-            !item.requerRevalidacaoSessao
+            item.geracaoSessao !== geracaoSessaoAtiva
           ) {
-            storeItens.put({ ...item, requerRevalidacaoSessao: true });
+            storeItens.put({
+              ...item,
+              geracaoSessao: geracaoSessaoAtiva,
+              requerRevalidacaoSessao: true,
+            });
           }
         }
         for (const midia of todasMidias as MidiaOfflineRegistro[]) {
           if (!pertenceAoContexto(midia)) storeMidias.delete(midia.midiaId);
+          else if (geracaoSessaoAtiva && midia.geracaoSessao !== geracaoSessaoAtiva)
+            storeMidias.put({ ...midia, geracaoSessao: geracaoSessaoAtiva });
         }
         for (const pol of todasPoliticas as PoliticaSessaoCache[]) {
           if (
@@ -912,7 +1123,7 @@ export async function varrerExpiracaoFilaOffline(
     const midiasAtivas = new Set<string>();
     for (const [id, item] of memoriaItens) {
       const foto = extrairFotoPendente(item);
-      if (agora > item.expiraEm) {
+      if (agora >= item.expiraEm) {
         if (item.payload.tipo !== 'EXPIRADO_SANITIZADO' || item.status !== 'EXPIRADO') {
           memoriaItens.set(id, sanitizarItemExpirado(item));
           resultado.itensExpirados += 1;
@@ -959,7 +1170,7 @@ export async function varrerExpiracaoFilaOffline(
         const midiasParaRemover = new Set<string>();
         for (const item of todosItens as ItemFilaOffline[]) {
           const foto = extrairFotoPendente(item);
-          if (agora > item.expiraEm) {
+          if (agora >= item.expiraEm) {
             if (item.payload.tipo !== 'EXPIRADO_SANITIZADO' || item.status !== 'EXPIRADO') {
               storeItens.put(sanitizarItemExpirado(item));
               resultado.itensExpirados += 1;
@@ -999,58 +1210,37 @@ export async function adquirirLeaseSincronizacao(
   ttlMs = 30_000,
   agora = Date.now(),
 ): Promise<boolean> {
-  if (usarMemoria()) {
-    if (memoriaLease && memoriaLease.donoId !== donoId && memoriaLease.expiraEm > agora) {
-      return false;
-    }
-    memoriaLease = { chave: CHAVE_LEASE, donoId, expiraEm: agora + ttlMs };
+  if (usarMemoria()) throw new Error('IndexedDB indisponível para coordenar as abas.');
+  const db = await abrirBanco();
+  return executarTrx(db, STORE_CONTROLE, 'readwrite', async (trx) => {
+    const store = trx.objectStore(STORE_CONTROLE);
+    const atual = (await lerRequisicao(store.get(CHAVE_LEASE))) as RegistroLease | undefined;
+    if (atual && atual.expiraEm > agora) return false;
+    store.put({ chave: CHAVE_LEASE, donoId, expiraEm: agora + ttlMs } satisfies RegistroLease);
     return true;
-  }
-  try {
-    const db = await abrirBanco();
-    return await executarTrx(db, STORE_CONTROLE, 'readwrite', async (trx) => {
-      const store = trx.objectStore(STORE_CONTROLE);
-      const atual = (await lerRequisicao(store.get(CHAVE_LEASE))) as RegistroLease | undefined;
-      if (atual && atual.donoId !== donoId && atual.expiraEm > agora) {
-        return false;
-      }
-      store.put({ chave: CHAVE_LEASE, donoId, expiraEm: agora + ttlMs } satisfies RegistroLease);
-      return true;
-    });
-  } catch {
-    return false;
-  }
+  });
 }
 
 export async function renovarLeaseSincronizacao(
   donoId: string,
   ttlMs = 30_000,
-  agora = Date.now(),
+  agora = Date.now,
 ): Promise<boolean> {
-  if (usarMemoria()) {
-    if (!memoriaLease || memoriaLease.donoId !== donoId) return false;
-    memoriaLease = { chave: CHAVE_LEASE, donoId, expiraEm: agora + ttlMs };
+  if (usarMemoria()) return false;
+  const db = await abrirBanco();
+  return executarTrx(db, STORE_CONTROLE, 'readwrite', async (trx) => {
+    if (!(await possuiLease(trx, { donoId, agora }))) return false;
+    trx.objectStore(STORE_CONTROLE).put({
+      chave: CHAVE_LEASE,
+      donoId,
+      expiraEm: agora() + ttlMs,
+    } satisfies RegistroLease);
     return true;
-  }
-  try {
-    const db = await abrirBanco();
-    return await executarTrx(db, STORE_CONTROLE, 'readwrite', async (trx) => {
-      const store = trx.objectStore(STORE_CONTROLE);
-      const atual = (await lerRequisicao(store.get(CHAVE_LEASE))) as RegistroLease | undefined;
-      if (!atual || atual.donoId !== donoId) return false;
-      store.put({ chave: CHAVE_LEASE, donoId, expiraEm: agora + ttlMs } satisfies RegistroLease);
-      return true;
-    });
-  } catch {
-    return false;
-  }
+  });
 }
 
 export async function liberarLeaseSincronizacao(donoId: string): Promise<void> {
-  if (usarMemoria()) {
-    if (memoriaLease?.donoId === donoId) memoriaLease = null;
-    return;
-  }
+  if (usarMemoria()) return;
   try {
     const db = await abrirBanco();
     await executarTrx(db, STORE_CONTROLE, 'readwrite', async (trx) => {
@@ -1068,8 +1258,14 @@ export async function salvarPoliticaSessaoCache(
   operacao: TipoOperacaoViagem,
   registroId: number,
   politica: PoliticaMarcoGps,
-  opcoes?: { perfil?: Perfil; geracaoSessao?: string | null; epocaEsperada?: number },
+  opcoes?: {
+    perfil?: Perfil;
+    geracaoSessao?: string | null;
+    epocaEsperada?: number;
+    autorizado?: () => boolean;
+  },
 ): Promise<void> {
+  if (opcoes?.autorizado?.() === false) return;
   if (opcoes?.epocaEsperada !== undefined && opcoes.epocaEsperada !== epocaGravacaoLocal) {
     return;
   }
@@ -1111,7 +1307,7 @@ export async function salvarPoliticaSessaoCache(
         const maisAntiga = [...existentes].sort((a, b) => a.atualizadoEm - b.atualizadoEm)[0];
         if (maisAntiga) store.delete(maisAntiga.chave);
       }
-      store.put(entrada);
+      if (opcoes?.autorizado?.() !== false) store.put(entrada);
     });
   } catch (erro) {
     // Política em cache é auxiliar; não corrompe a fila, mas não troca silenciosamente para mapa vazio.

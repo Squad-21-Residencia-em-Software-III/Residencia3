@@ -5,6 +5,8 @@ import { useFilaOfflineOpcional } from '../contexts/FilaOfflineContext';
 import { ApiError, tokenStorage } from '../services/api/http';
 import { percursoGpsApi } from '../services/api/percursoGpsApi';
 import { criarControladorCapturaPeriodicaPwa } from '../services/capturaPeriodicaGpsPwa';
+import { listarItensDaConta } from '../services/offline/filaOfflineDb';
+import { grupoCausalDaViagem } from '../services/offline/filaOfflineTipos';
 import { criarEntregaPercursoGps } from '../services/entregaPercursoGps';
 import {
   EVENTO_LOTE_PERCURSO_SINCRONIZADO,
@@ -12,7 +14,7 @@ import {
 } from '../services/offline/motorFilaOffline';
 
 export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void) {
-  const { usuario, versaoSessao, geracaoSessao } = useAuth();
+  const { usuario, versaoSessao, geracaoSessao, sessaoFilaVigente } = useAuth();
   const filaOffline = useFilaOfflineOpcional();
   const sincronizarFilaRef = useRef<(() => Promise<void>) | undefined>(undefined);
   sincronizarFilaRef.current = filaOffline?.sincronizarAgora;
@@ -25,12 +27,17 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
   useEffect(() => {
     if (!motoristaId || !perfilMotorista || !recursoAtivo('capturaPeriodica')) return;
     const revisao = tokenStorage.revisao();
-    const sessaoValida = () => tokenStorage.revisao() === revisao && tokenStorage.get() !== null;
+    const sessaoValida = () =>
+      tokenStorage.revisao() === revisao &&
+      tokenStorage.get() !== null &&
+      (!filaOfflineAtiva || sessaoFilaVigente?.() !== false);
 
     const entrega = criarEntregaPercursoGps(
       filaOfflineAtiva
         ? {
-            sessaoValida,
+            sessaoValida: () =>
+              tokenStorage.get() !== null &&
+              (sessaoFilaVigente?.() ?? tokenStorage.revisao() === revisao),
             aoFalhar,
             aoPerderAcesso: () => {
               void captura.current?.revalidar();
@@ -85,12 +92,20 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
       }
       if (!sessaoValida()) return;
       const { lote } = detalhe;
-      const reconciliado = () =>
-        sessaoValida() && controlador.confirmouPonto(lote, lote.geracao, lote.amostras.at(-1));
+      const confirmadoLocal = () =>
+        sessaoValida() &&
+        entrega.drenado() &&
+        controlador.confirmouPonto(lote, lote.geracao, lote.amostras.at(-1));
+      const reconciliado = async () => {
+        if (!confirmadoLocal()) return false;
+        const itens = await listarItensDaConta(motoristaId, perfilMotorista);
+        const grupo = grupoCausalDaViagem('ADMINISTRATIVA', lote.viagemId);
+        return confirmadoLocal() && !itens.some((item) => item.grupoCausal === grupo);
+      };
       if (
         lote.operacao === 'ADMINISTRATIVA' &&
         recursoAtivo('confirmacaoAutomatica') &&
-        reconciliado()
+        confirmadoLocal()
       ) {
         window.dispatchEvent(
           new CustomEvent('fsph:gps-percurso-reconciliado', {
@@ -101,7 +116,10 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
     };
 
     const sincronizar = () => {
-      void entrega.sincronizar();
+      void entrega.sincronizar().catch((erro: unknown) => {
+        if (sessaoValida())
+          aoFalhar(erro instanceof Error ? erro.message : 'Falha ao guardar o percurso.');
+      });
     };
     const encerrar = () => {
       controlador.parar();
@@ -128,7 +146,15 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
       }
       captura.current = null;
     };
-  }, [motoristaId, perfilMotorista, versaoSessao, geracaoSessao, filaOfflineAtiva, aoFalhar]);
+  }, [
+    motoristaId,
+    perfilMotorista,
+    versaoSessao,
+    geracaoSessao,
+    filaOfflineAtiva,
+    aoFalhar,
+    sessaoFilaVigente,
+  ]);
 
   return captura;
 }

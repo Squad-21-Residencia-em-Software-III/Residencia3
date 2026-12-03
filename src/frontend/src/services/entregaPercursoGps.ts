@@ -1,7 +1,12 @@
 import { ApiError } from './api/http';
 import { percursoGpsApi, type LotePercursoGps } from './api/percursoGpsApi';
 import type { AmostraPwa, ContextoCapturaPwa } from './capturaPeriodicaGpsPwa';
-import { obterEpocaGravacaoFila, salvarItemNaFila } from './offline/filaOfflineDb';
+import {
+  obterEpocaGravacaoFila,
+  salvarItemNaFila,
+  atualizarLoteAberto,
+  registrarFalhaPersistenciaGps,
+} from './offline/filaOfflineDb';
 import {
   TTL_FILA_OFFLINE_MS,
   grupoCausalDaViagem,
@@ -49,131 +54,170 @@ export function criarEntregaPercursoGps(deps: {
       deps as Required<Pick<typeof deps, 'persistencia'>> & typeof deps,
     );
   }
-  return criarTransporteEmMemoria(deps);
+  return { ...criarTransporteEmMemoria(deps), drenado: () => true };
+}
+
+const produtoresAtivos = new Set<{
+  contaId: number;
+  perfil: Perfil;
+  drenar: (grupos: string[]) => Promise<void>;
+}>();
+
+export async function drenarPersistenciaPercurso(
+  contaId: number,
+  perfil: Perfil,
+  grupos: string[],
+) {
+  await Promise.all(
+    Array.from(produtoresAtivos)
+      .filter((produtor) => produtor.contaId === contaId && produtor.perfil === perfil)
+      .map((produtor) => produtor.drenar(grupos)),
+  );
 }
 
 function criarProdutorPersistido(deps: {
   sessaoValida: () => boolean;
   aoFalhar: (mensagem: string) => void;
-  aoPerderAcesso: () => void;
   persistencia: PersistenciaLotesPercurso;
 }) {
   const { contaId, perfil, geracaoSessao, aoPersistirLote } = deps.persistencia;
   const epocaInicial = obterEpocaGravacaoFila();
   let encerrado = false;
-  let loteAberto: LotePercursoGps | null = null;
-  let temporizador: ReturnType<typeof setTimeout> | undefined;
   let cadeiaPersistencia: Promise<void> = Promise.resolve();
-  let limiteInformado = false;
-
-  function enfileirarPersistenciaSerial(lote: LotePercursoGps): Promise<void> {
-    if (lote.amostras.length === 0) return Promise.resolve();
-    const inicio = inicioDoLoteMs(lote);
-    const registro: ItemFilaOffline = {
-      id: lote.chaveLote,
-      sequencia: 0,
-      contaId,
-      perfil,
-      geracaoSessao: geracaoSessao ?? null,
-      grupoCausal: grupoCausalDaViagem(
-        lote.operacao,
-        lote.viagemId,
-        lote.operacao === 'SVO' ? lote.viagemId : null,
-      ),
-      chaveDeduplicacao: `LOTE:${lote.chaveLote}`,
-      tipo: 'LOTE_PERCURSO_GPS',
-      resumo: `Lote de percurso (${lote.amostras.length} amostras)`,
-      payload: { tipo: 'LOTE_PERCURSO_GPS', dados: { lote } },
-      ocorridoEm: new Date(inicio).toISOString(),
-      criadoEm: Date.now(),
-      expiraEm: inicio + JANELA_OFFLINE_MS,
-      status: 'PENDENTE',
-      tentativas: 0,
-      proximoEnvioEm: null,
-      ultimoErro: null,
-    };
-
-    cadeiaPersistencia = cadeiaPersistencia
-      .then(async () => {
-        if (encerrado || !deps.sessaoValida()) return;
-        await salvarItemNaFila(registro, undefined, epocaInicial);
-        limiteInformado = false;
-        notificarMudancaFilaEntreAbas('ATUALIZADA', contaId);
-        aoPersistirLote?.();
-      })
-      .catch((erro: unknown) => {
-        if (encerrado || !deps.sessaoValida()) return;
-        const msg =
-          erro instanceof Error
-            ? erro.message
-            : 'Não foi possível persistir o lote de percurso na fila offline.';
-        if (!limiteInformado) {
-          deps.aoFalhar(msg);
-          limiteInformado = true;
-        }
-      });
-    return cadeiaPersistencia;
+  let pendentes = 0;
+  let aberto: { id: string; grupo: string; geracao: string; sessao: string } | undefined;
+  const autorizado = () => deps.sessaoValida() && epocaInicial === obterEpocaGravacaoFila();
+  async function selarAberto() {
+    const anterior = aberto;
+    if (!anterior) return;
+    await atualizarLoteAberto(anterior.id, undefined, autorizado, AMOSTRAS_POR_LOTE);
+    if (aberto === anterior) aberto = undefined;
   }
+  const falhas = new Map<string, string>();
+  const perdasPersistidas = new Set<string>();
+  const produtor = {
+    contaId,
+    perfil,
+    async drenar(grupos: string[]) {
+      await cadeiaPersistencia;
+      if (!autorizado()) {
+        produtoresAtivos.delete(produtor);
+        return;
+      }
+      for (const grupo of grupos) {
+        const falha = falhas.get(grupo);
+        if (falha && !perdasPersistidas.has(grupo)) throw new Error(falha);
+      }
+      if (aberto && grupos.includes(aberto.grupo)) await selarAberto();
+    },
+  };
+  produtoresAtivos.add(produtor);
 
-  function selarEPersistirAtual(): Promise<void> {
-    clearTimeout(temporizador);
-    temporizador = undefined;
-    if (!loteAberto || loteAberto.amostras.length === 0) return cadeiaPersistencia;
-    const selado = loteAberto;
-    loteAberto = null;
-    return enfileirarPersistenciaSerial(selado);
-  }
-
-  function agendarSelagem(ms: number) {
-    if (temporizador !== undefined || encerrado) return;
-    temporizador = setTimeout(() => {
-      temporizador = undefined;
-      void selarEPersistirAtual();
-    }, ms);
+  function registrarFalha(grupo: string, erro: unknown) {
+    if (!deps.sessaoValida()) return;
+    const detalhe = erro instanceof Error ? ' ' + erro.message : '';
+    const mensagem = 'Parte do percurso não pôde ser guardada. Há uma lacuna de GPS.' + detalhe;
+    if (!falhas.has(grupo)) deps.aoFalhar(mensagem);
+    falhas.set(grupo, mensagem);
   }
 
   return {
     adicionar(contexto: ContextoCapturaPwa, geracao: string, amostra: AmostraPwa) {
       if (encerrado || !deps.sessaoValida()) return;
-      if (
-        loteAberto &&
-        (loteAberto.geracao !== geracao ||
-          loteAberto.operacao !== contexto.operacao ||
-          loteAberto.viagemId !== contexto.viagemId ||
-          loteAberto.sessao !== contexto.sessao)
-      ) {
-        void selarEPersistirAtual();
-      }
-      if (!loteAberto) {
-        loteAberto = {
-          operacao: contexto.operacao,
-          viagemId: contexto.viagemId,
-          sessao: contexto.sessao,
-          chaveLote: crypto.randomUUID(),
-          geracao,
-          amostras: [],
-        };
-      }
-      loteAberto.amostras.push(amostra);
-      if (
-        loteAberto.amostras.length >= AMOSTRAS_POR_LOTE ||
-        (typeof navigator !== 'undefined' && !navigator.onLine)
-      ) {
-        void selarEPersistirAtual();
+      const grupo = grupoCausalDaViagem(
+        contexto.operacao,
+        contexto.viagemId,
+        contexto.operacao === 'SVO' ? contexto.viagemId : null,
+      );
+      const lote: LotePercursoGps = {
+        operacao: contexto.operacao,
+        viagemId: contexto.viagemId,
+        sessao: contexto.sessao,
+        chaveLote: crypto.randomUUID(),
+        geracao,
+        amostras: [amostra],
+      };
+      const inicio = inicioDoLoteMs(lote);
+      const registro: ItemFilaOffline = {
+        id: lote.chaveLote,
+        sequencia: 0,
+        contaId,
+        perfil,
+        geracaoSessao: geracaoSessao ?? null,
+        grupoCausal: grupo,
+        chaveDeduplicacao: 'LOTE:' + lote.chaveLote,
+        tipo: 'LOTE_PERCURSO_GPS',
+        resumo: 'Lote de percurso',
+        loteAbertoAte: Date.now() + Math.min(60_000, contexto.parametros.intervaloSegundos * 2000),
+        payload: { tipo: 'LOTE_PERCURSO_GPS', dados: { lote } },
+        ocorridoEm: new Date(inicio).toISOString(),
+        criadoEm: Date.now(),
+        expiraEm: inicio + JANELA_OFFLINE_MS,
+        status: 'PENDENTE',
+        tentativas: 0,
+        proximoEnvioEm: null,
+        ultimoErro: null,
+      };
+      const informarPerda = async (erro: unknown) => {
+        const jaInformada = falhas.has(grupo);
+        registrarFalha(grupo, erro);
+        if (!jaInformada && autorizado()) {
+          await registrarFalhaPersistenciaGps(registro, autorizado).then(
+            () => perdasPersistidas.add(grupo),
+            () => undefined,
+          );
+          notificarMudancaFilaEntreAbas('ATUALIZADA', contaId);
+          aoPersistirLote?.();
+        }
+      };
+      if (pendentes >= AMOSTRAS_POR_LOTE) {
+        void informarPerda(undefined);
         return;
       }
-      agendarSelagem(Math.min(60_000, contexto.parametros.intervaloSegundos * 2000));
+      pendentes += 1;
+      cadeiaPersistencia = cadeiaPersistencia
+        .then(async () => {
+          if (!autorizado()) return;
+          if (
+            aberto &&
+            aberto.grupo === grupo &&
+            aberto.geracao === geracao &&
+            aberto.sessao === contexto.sessao &&
+            (await atualizarLoteAberto(aberto.id, amostra, autorizado, AMOSTRAS_POR_LOTE))
+          ) {
+            aoPersistirLote?.();
+            return;
+          }
+          await selarAberto();
+          await salvarItemNaFila(registro, undefined, epocaInicial, autorizado);
+          aberto = { id: lote.chaveLote, grupo, geracao, sessao: contexto.sessao };
+          notificarMudancaFilaEntreAbas('ATUALIZADA', contaId);
+          aoPersistirLote?.();
+        })
+        .catch(informarPerda)
+        .finally(() => {
+          pendentes -= 1;
+        });
     },
     async sincronizar() {
-      if (encerrado || !deps.sessaoValida()) return;
-      await selarEPersistirAtual();
-      aoPersistirLote?.();
+      await cadeiaPersistencia;
+      await selarAberto();
+      if (autorizado()) aoPersistirLote?.();
+    },
+    drenado() {
+      return pendentes === 0 && falhas.size === 0;
     },
     encerrar() {
       encerrado = true;
-      clearTimeout(temporizador);
-      temporizador = undefined;
-      loteAberto = null;
+      void cadeiaPersistencia
+        .then(selarAberto)
+        .catch((erro: unknown) => {
+          if (aberto) registrarFalha(aberto.grupo, erro);
+        })
+        .finally(() => {
+          if (falhas.size === perdasPersistidas.size || !deps.sessaoValida())
+            produtoresAtivos.delete(produtor);
+        });
     },
   };
 }

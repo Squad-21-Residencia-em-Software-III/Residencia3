@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal } from '../../components/ui';
 import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
-import { ApiError } from '../../services/api/http';
 import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
 import {
   gerarUuidFila,
@@ -57,12 +56,14 @@ export function ModalIniciarViagem({
     onReconciliarOperacao,
   });
 
-  const enfileirarOffline = async (
-    kmInicialNum: number,
-    origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE',
-  ): Promise<boolean> => {
+  const enfileirarOffline = async (kmInicialNum: number): Promise<boolean> => {
     if (!fila?.ativo) return false;
-    const marcoGps = gps.obterMarcoParaFilaOffline(origem);
+    if (viagem.tipo_operacao === 'SVO' && !gps.politica) {
+      throw new Error(
+        'Confirme o vínculo do deslocamento SVO com o servidor antes de registrar a saída.',
+      );
+    }
+    const marcoGps = gps.obterMarcoParaFilaOffline();
     const idItem = marcoGps?.chave ?? gerarUuidFila();
     const fotoInfo = foto.prepararFotoParaFilaOffline();
     if (foto.fotoExigida && fotoInfo.tipo === 'AUSENTE') {
@@ -124,6 +125,8 @@ export function ModalIniciarViagem({
       veiculo_id: viagem.veiculo_id,
       motorista_id: viagem.motorista_id,
       status: viagem.status,
+      deslocamentoId: gps.politica?.deslocamentoId,
+      versaoOperacao: gps.politica?.versao,
     };
 
     await fila.enfileirar({
@@ -133,13 +136,15 @@ export function ModalIniciarViagem({
         viagem.id,
         gps.politica?.deslocamentoId,
       ),
+      gruposAntecedentes: gps.politica?.deslocamentoId
+        ? [grupoCausalDaViagem('SVO', viagem.id)]
+        : undefined,
       chaveDeduplicacao: chaveDedup,
       resumo:
         viagem.tipo_operacao === 'SVO'
           ? `Saída da coleta SVO #${viagem.id}`
           : `Saída da viagem #${viagem.id}`,
       ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
-      jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
       payload: {
         tipo: 'INICIAR_VIAGEM',
         dados: {
@@ -193,8 +198,8 @@ export function ModalIniciarViagem({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
-      if (fila?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarOffline(kmInicialNum, 'OFFLINE_DIRETO');
+      if (fila?.ativo) {
+        await enfileirarOffline(kmInicialNum);
         envioEmCurso.current = false;
         setSalvando(false);
         return;
@@ -206,25 +211,6 @@ export function ModalIniciarViagem({
       else await onSalvar(kmInicialNum);
       onClose();
     } catch (error) {
-      const semRede = error instanceof ApiError && error.status === 0;
-      if (semRede && fila?.ativo) {
-        try {
-          await enfileirarOffline(kmInicialNum, 'FALLBACK_REDE');
-          envioEmCurso.current = false;
-          setSalvando(false);
-          return;
-        } catch (erroFila) {
-          setErro(
-            erroFila instanceof Error
-              ? erroFila.message
-              : 'Não foi possível salvar na fila offline.',
-          );
-          setFalhaAoSalvar(true);
-          envioEmCurso.current = false;
-          setSalvando(false);
-          return;
-        }
-      }
       foto.tratarErroTransicao(error);
       gps.tratarErroTransicao(error);
       setErro(mensagemFalhaTransicao(error, 'saída'));

@@ -121,7 +121,8 @@ export async function reconciliarDeslocamentoSvo(
   }
   if (
     !atual ||
-    atual.solicitacao_id !== contexto.registro.solicitacao_id ||
+    (contexto.registro.id === contexto.ordemReferenciaId &&
+      atual.solicitacao_id !== contexto.registro.solicitacao_id) ||
     atual.veiculo_id !== contexto.registro.veiculo_id ||
     atual.motorista_id !== contexto.registro.motorista_id ||
     atual.status === 'CANCELADA'
@@ -135,10 +136,7 @@ export async function reconciliarDeslocamentoSvo(
     if (contexto.versaoEsperada !== undefined && roteiro.versao !== contexto.versaoEsperada) {
       return { ...identidade, status: 'OBSOLETO' };
     }
-    if (
-      roteiro.encerramento &&
-      roteiro.encerramento.ordemReferenciaId !== contexto.ordemReferenciaId
-    ) {
+    if (roteiro.encerramento?.ordemReferenciaId !== contexto.ordemReferenciaId) {
       return { ...identidade, status: 'OBSOLETO' };
     }
     return { ...identidade, status: 'PENDENTE' };

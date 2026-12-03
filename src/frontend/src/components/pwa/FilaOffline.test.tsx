@@ -1,9 +1,12 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useFilaOffline } from '../../contexts/FilaOfflineContext';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { useAuth } from '../../contexts/AuthContext';
 import { FilaOfflineProvider } from '../../contexts/FilaOfflineContext';
-import { tokenStorage } from '../../services/api/http';
+import { ApiError, tokenStorage } from '../../services/api/http';
+import { authApi } from '../../services/api/authApi';
+import { marcoGpsApi } from '../../services/api/marcoGpsApi';
 import {
   listarItensDaConta,
   resetarEstadoInternoFilaDbParaTeste,
@@ -18,6 +21,11 @@ import { BarraFilaOffline } from './BarraFilaOffline';
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: vi.fn(),
 }));
+
+function FilaPronta() {
+  const fila = useFilaOffline();
+  return fila.sessaoPronta?.() ? <span>Fila pronta para teste</span> : null;
+}
 
 const recursosOriginais = { ...RECURSOS_BACKEND };
 
@@ -48,6 +56,15 @@ const viagemAdm = {
 describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.stubGlobal(
+      'navigator',
+      Object.assign(Object.create(navigator), {
+        locks: {
+          request: async (_nome: string, _opcoes: object, callback: (lock: object) => unknown) =>
+            callback({}),
+        },
+      }),
+    );
     resetarEstadoInternoFilaDbParaTeste(true);
     Object.assign(RECURSOS_BACKEND, recursosOriginais, {
       fotosOdometro: false,
@@ -56,6 +73,14 @@ describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () =
       filaOffline: true,
     });
     tokenStorage.set('token-ui-teste');
+    vi.spyOn(marcoGpsApi, 'consultarPolitica').mockResolvedValue({
+      versao: null,
+      gpsObrigatorio: false,
+      deslocamentoId: null,
+      saidaFisicaRegistrada: false,
+      ordemReferenciaFinal: null,
+    });
+    vi.spyOn(authApi, 'me').mockRejectedValue(new ApiError('Rede sintética indisponível', 0));
     vi.mocked(useAuth).mockReturnValue({
       usuario: motoristaFrota,
       versaoSessao: 1,
@@ -69,54 +94,70 @@ describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () =
   });
 
   afterEach(() => {
+    tokenStorage.clear();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     Object.assign(RECURSOS_BACKEND, recursosOriginais);
     Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
   });
 
-  it('salva saída na fila offline quando sem conexão, exibe BarraFilaOffline e permite descartar com confirmação inline', async () => {
-    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
-    const onSalvar = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(
-      <FilaOfflineProvider>
-        <BarraFilaOffline />
-        <ModalIniciarViagem
-          viagem={viagemAdm}
-          onClose={() =>
-            rerender(
-              <FilaOfflineProvider>
-                <BarraFilaOffline />
-              </FilaOfflineProvider>,
-            )
-          }
-          onSalvar={onSalvar}
-        />
-      </FilaOfflineProvider>,
-    );
+  it.each([false, true])(
+    'registra saída na fila e nunca usa o PATCH direto com online=%s',
+    async (online) => {
+      Object.defineProperty(navigator, 'onLine', { value: online, configurable: true });
+      const onSalvar = vi.fn().mockResolvedValue(undefined);
+      const { rerender } = render(
+        <FilaOfflineProvider>
+          <BarraFilaOffline />
+          <FilaPronta />
+          <ModalIniciarViagem
+            viagem={viagemAdm}
+            onClose={() =>
+              rerender(
+                <FilaOfflineProvider>
+                  <BarraFilaOffline />
+                </FilaOfflineProvider>,
+              )
+            }
+            onSalvar={onSalvar}
+          />
+        </FilaOfflineProvider>,
+      );
 
-    fireEvent.change(screen.getByLabelText(/Odômetro de Saída/i), { target: { value: '48210' } });
-    fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
+      await screen.findByText('Fila pronta para teste');
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /Confirmar Saída/i })).toBeEnabled(),
+      );
+      fireEvent.change(screen.getByLabelText(/Odômetro de Saída/i), { target: { value: '48210' } });
+      fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
 
-    // Nunca chama onSalvar online nem anuncia confirmação do servidor
-    expect(await screen.findByText(/Salvo na fila offline/i)).toBeInTheDocument();
-    expect(onSalvar).not.toHaveBeenCalled();
+      // Nunca chama onSalvar online nem anuncia confirmação do servidor
+      expect(await screen.findByText(/Salvo na fila offline/i)).toBeInTheDocument();
+      expect(onSalvar).not.toHaveBeenCalled();
 
-    // BarraFilaOffline exibe a contagem e o atalho do modal abre o PainelFilaOffline
-    expect(screen.getByText(/1 registro aguardando conexão/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Ver fila offline/i }));
+      if (online) {
+        expect(await listarItensDaConta(10)).toMatchObject([{ tipo: 'INICIAR_VIAGEM' }]);
+        return;
+      }
 
-    expect(
-      await screen.findByRole('dialog', { name: /Fila de sincronização offline/i }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Saída da viagem #148/i)).toBeInTheDocument();
+      // BarraFilaOffline exibe a contagem e o atalho do modal abre o PainelFilaOffline
+      expect(screen.getByText(/1 registro aguardando conexão/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Ver fila offline/i }));
 
-    // Descarte exige confirmação inline
-    fireEvent.click(screen.getByRole('button', { name: /Descartar/i }));
-    expect(screen.getByText(/Confirmar descarte/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Sim, descartar/i }));
+      expect(
+        await screen.findByRole('dialog', { name: /Fila de sincronização offline/i }),
+      ).toBeInTheDocument();
+      expect(screen.getByText(/Saída da viagem #148/i)).toBeInTheDocument();
 
-    await waitFor(async () => expect(await listarItensDaConta(10)).toEqual([]));
-    expect(await screen.findByText(/Nenhum registro pendente/i)).toBeInTheDocument();
-  });
+      // Descarte exige confirmação inline
+      fireEvent.click(screen.getByRole('button', { name: /Descartar/i }));
+      expect(screen.getByText(/Confirmar descarte/i)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Sim, descartar/i }));
+
+      await waitFor(async () => expect(await listarItensDaConta(10)).toEqual([]));
+      expect(await screen.findByText(/Nenhum registro pendente/i)).toBeInTheDocument();
+    },
+  );
 
   it('exibe alerta de atenção na BarraFilaOffline e botão de limpar expirados no painel', async () => {
     const agora = Date.now();

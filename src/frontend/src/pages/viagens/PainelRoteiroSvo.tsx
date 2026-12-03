@@ -246,7 +246,11 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
                 origem: dados.roteiro.origem.endereco,
                 destino: retorno.endereco,
               }}
-              encerramento={{ ...encerramento, deslocamentoId: dados.deslocamentoId }}
+              encerramento={{
+                ...encerramento,
+                deslocamentoId: dados.deslocamentoId,
+                versao: dados.versao,
+              }}
               compacto={!gestor}
               onClose={() => setEncerrando(false)}
               onReconciliarOperacao={async (contexto, signal) => {
@@ -263,7 +267,8 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
                     status: 'OBSOLETO',
                   };
                 }
-                if (atual.status === 'CONCLUIDO' || atual.status === 'CANCELADO') setEncerrando(false);
+                if (atual.status === 'CONCLUIDO' || atual.status === 'CANCELADO')
+                  setEncerrando(false);
                 return {
                   ...contexto,
                   versao: atual.versao,

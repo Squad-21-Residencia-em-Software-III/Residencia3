@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { ChevronRight, CircleDot, Clock, Flag, MapPin, Play } from 'lucide-react';
 import { Badge, Button, Card, PlacaMercosul, type BadgeTone } from '../../components/ui';
+import { useRoteiroSvoPorOrdem } from '../../hooks/useRoteiroSvoPorOrdem';
 import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import { grupoCausalDaViagem } from '../../services/offline/filaOfflineTipos';
 import {
@@ -46,8 +47,18 @@ interface CartaoViagemProps {
 export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViagemProps) {
   const { isSvo, podeExecutar, saidaBloqueada, chegadasPendentes } = painel;
   const filaOffline = useFilaOfflineOpcional();
+  const temPendenciasSvo =
+    filaOffline?.ativo &&
+    isSvo &&
+    filaOffline.itens.some((item) => item.grupoCausal.startsWith('SVO:DESLOCAMENTO:'));
+  const { dados: roteiro } = useRoteiroSvoPorOrdem(temPendenciasSvo ? v.id : undefined);
   const temPendenciaOffline =
-    filaOffline?.possuiPendenciaNoGrupo(grupoCausalDaViagem(v.tipo_operacao, v.id)) ?? false;
+    filaOffline?.ativo &&
+    (filaOffline.possuiPendenciaNoGrupo(grupoCausalDaViagem(v.tipo_operacao, v.id)) ||
+      (roteiro &&
+        filaOffline.possuiPendenciaNoGrupo(
+          grupoCausalDaViagem('SVO', v.id, roteiro.deslocamentoId),
+        )));
   const emCurso = viagemEmCurso(v.status);
   const registrandoChegada = chegadasPendentes.has(v.id);
   const aguardaChegada = isSvo && v.status === 'EM_ANDAMENTO';
@@ -91,6 +102,9 @@ export function CartaoViagem({ viagem: v, painel, completo = false }: CartaoViag
             <span className="flex flex-wrap items-center gap-1.5">
               <Badge tone={TOM_STATUS[v.status]}>{rotuloStatusViagem(v)}</Badge>
               {temPendenciaOffline && <Badge tone="warning">Sincronização pendente</Badge>}
+              {!temPendenciaOffline && temPendenciasSvo && !roteiro && (
+                <Badge tone="warning">Ver pendências de deslocamento SVO</Badge>
+              )}
             </span>
             {quando && (
               <span className="flex items-center gap-1.5 font-sans text-sm font-semibold text-text-strong">

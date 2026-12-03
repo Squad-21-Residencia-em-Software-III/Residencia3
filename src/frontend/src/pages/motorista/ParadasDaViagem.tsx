@@ -221,6 +221,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
   const ocupado = fase !== 'ocioso' || carregando;
   const podeAgir = Boolean(roteiro && confirmado && proxima && !pendente && !carregando);
   const automatica = useConfirmacaoAutomaticaParada({
+    filaAtiva: filaOffline?.ativo === true,
     ativa:
       recursoAtivo('confirmacaoAutomatica') &&
       contexto === contextoRenderizado &&
@@ -287,7 +288,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     }
     setFase('enviando');
     setAviso(null);
-    const enfileirarParadaOffline = async (jaTransmitidoComIncerteza: boolean) => {
+    const enfileirarParadaOffline = async () => {
       if (!filaOffline?.ativo) return false;
       const chaveDedup = `PARADA:${viagem.id}:${tentativa.paradaId}`;
       const decisaoPayload: DecisaoParada =
@@ -303,12 +304,13 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
           tentativa.decisao === 'REALIZADA' && tentativa.evidencia.origem === 'GPS'
             ? tentativa.evidencia.gps.capturadoEm
             : new Date().toISOString(),
-        jaTransmitidoComIncerteza,
         payload: {
           tipo: 'DECIDIR_PARADA_ADM',
           dados: {
             viagemId: viagem.id,
             solicitacaoId: viagem.solicitacao_id,
+            motoristaId: viagem.motorista_id,
+            veiculoId: viagem.veiculo_id,
             paradaId: tentativa.paradaId,
             numeroParada: tentativa.numero,
             versaoRoteiro: tentativa.versaoRoteiro,
@@ -330,8 +332,8 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     };
 
     try {
-      if (filaOffline?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarParadaOffline(false);
+      if (filaOffline?.ativo) {
+        await enfileirarParadaOffline();
         return;
       }
       const recibo = await paradasAdministrativasApi.decidir(
@@ -368,22 +370,6 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     } catch (erro) {
       if (!vale()) return;
       if (perderAcesso(erro)) return;
-      if (filaOffline?.ativo && erro instanceof ApiError && erro.status === 0) {
-        try {
-          await enfileirarParadaOffline(true);
-          return;
-        } catch (erroFila) {
-          setPendente(tentativa);
-          setAviso({
-            tom: 'warning',
-            texto:
-              erroFila instanceof Error
-                ? erroFila.message
-                : 'Sem confirmação do servidor: não foi possível salvar na fila offline.',
-          });
-          return;
-        }
-      }
       if (resultadoIncerto(erro)) {
         setPendente(tentativa);
         setAviso({

@@ -7,7 +7,13 @@ import type {
   ReprogramarViagemAdministrativaInput,
   Viagem,
 } from '../../types/viagem';
-import { ApiError, CODIGO_CANCELADO, request } from './http';
+import {
+  ApiError,
+  CODIGO_CANCELADO,
+  reenvioAutomaticoPermitido,
+  request,
+  semReenvioAutomatico,
+} from './http';
 import type { EntradaMarcoGps } from './marcoGpsApi';
 
 // Viagens administrativas e ordens SVO têm ids independentes: o tipo indica a tabela no backend
@@ -201,6 +207,7 @@ export const viagensApi = {
       signal && typeof AbortSignal.any === 'function'
         ? AbortSignal.any([signal, timeoutSignal])
         : (signal ?? timeoutSignal);
+    if (!reenvioAutomaticoPermitido(signal)) semReenvioAutomatico(sinalCombinado);
     try {
       return await request<Viagem>('PATCH', `/viagens/ordens-svo/${ordemId}/chegar-local`, {
         ...(marcoGps ? { body: { marco_gps: marcoGps } } : {}),

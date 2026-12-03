@@ -4,7 +4,6 @@ import type { ChangeEvent, FormEvent } from 'react';
 import { Check } from 'lucide-react';
 import { Alert, Button, Input, Modal } from '../../components/ui';
 import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
-import { ApiError } from '../../services/api/http';
 import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
 import {
   gerarUuidFila,
@@ -31,6 +30,7 @@ interface ModalFinalizarViagemProps {
   onReconciliarOperacao?: OpcoesUseMarcoGps['onReconciliarOperacao'];
   encerramento?: {
     deslocamentoId: number;
+    versao?: number;
     ordemReferenciaId: number;
     kmInicial: number;
     kmMinimo: number;
@@ -59,7 +59,13 @@ export function ModalFinalizarViagem(props: ModalFinalizarViagemProps) {
       </Modal>
     );
   }
-  return <FormularioFinalizarViagem {...props} somenteOrdem={Boolean(consulta.dados)} />;
+  return (
+    <FormularioFinalizarViagem
+      {...props}
+      somenteOrdem={Boolean(consulta.dados)}
+      deslocamentoDaOrdem={consulta.dados?.deslocamentoId}
+    />
+  );
 }
 
 function FormularioFinalizarViagem({
@@ -68,10 +74,11 @@ function FormularioFinalizarViagem({
   onSalvar,
   compacto = false,
   somenteOrdem,
+  deslocamentoDaOrdem,
   encerramento,
   onEntregue,
   onReconciliarOperacao,
-}: ModalFinalizarViagemProps & { somenteOrdem: boolean }) {
+}: ModalFinalizarViagemProps & { somenteOrdem: boolean; deslocamentoDaOrdem?: number }) {
   const deslocamentoId = encerramento?.deslocamentoId;
   const kmInicial = encerramento?.kmInicial ?? viagem.km_inicial ?? 0;
   const minimo = encerramento?.kmMinimo ?? kmInicial;
@@ -103,9 +110,9 @@ function FormularioFinalizarViagem({
     onReconciliarOperacao,
   });
 
-  const enfileirarOffline = async (origem: 'OFFLINE_DIRETO' | 'FALLBACK_REDE') => {
+  const enfileirarOffline = async () => {
     if (!fila?.ativo) return;
-    const marcoGps = gps.obterMarcoParaFilaOffline(origem);
+    const marcoGps = gps.obterMarcoParaFilaOffline();
     const idItem = marcoGps?.chave ?? gerarUuidFila();
     const fotoInfo = !somenteOrdem
       ? foto.prepararFotoParaFilaOffline()
@@ -169,21 +176,24 @@ function FormularioFinalizarViagem({
       veiculo_id: viagem.veiculo_id,
       motorista_id: viagem.motorista_id,
       status: viagem.status,
+      deslocamentoId: deslocamentoDaOrdem ?? gps.politica?.deslocamentoId,
+      versaoOperacao: gps.politica?.versao,
     };
 
     if (encerramento) {
       await fila.enfileirar({
         id: idItem,
         grupoCausal: grupoCausalDaViagem('SVO', viagem.id, encerramento.deslocamentoId),
+        gruposAntecedentes: [grupoCausalDaViagem('SVO', encerramento.ordemReferenciaId)],
         chaveDeduplicacao: chaveDedup,
         resumo: `Encerramento físico — Deslocamento SVO #${encerramento.deslocamentoId}`,
         ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
-        jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
         payload: {
           tipo: 'FINALIZAR_DESLOCAMENTO_SVO',
           dados: {
             deslocamentoId: encerramento.deslocamentoId,
             ordemReferenciaId: encerramento.ordemReferenciaId,
+            versao: encerramento.versao ?? gps.politica?.versao ?? undefined,
             viagem: registroRef,
             kmFinal: kmFinalNum,
             evidenciaId,
@@ -199,8 +209,11 @@ function FormularioFinalizarViagem({
         grupoCausal: grupoCausalDaViagem(
           viagem.tipo_operacao,
           viagem.id,
-          deslocamentoId ?? gps.politica?.deslocamentoId,
+          somenteOrdem ? null : gps.politica?.deslocamentoId,
         ),
+        gruposAntecedentes: deslocamentoDaOrdem
+          ? [grupoCausalDaViagem('SVO', viagem.id, deslocamentoDaOrdem)]
+          : undefined,
         chaveDeduplicacao: chaveDedup,
         resumo: somenteOrdem
           ? `Entrega da coleta SVO #${viagem.id}`
@@ -208,7 +221,6 @@ function FormularioFinalizarViagem({
             ? `Finalização da coleta SVO #${viagem.id}`
             : `Finalização da viagem #${viagem.id}`,
         ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
-        jaTransmitidoComIncerteza: origem === 'FALLBACK_REDE',
         payload: {
           tipo: 'FINALIZAR_VIAGEM',
           dados: {
@@ -280,8 +292,8 @@ function FormularioFinalizarViagem({
     envioEmCurso.current = true;
     setSalvando(true);
     try {
-      if (fila?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarOffline('OFFLINE_DIRETO');
+      if (fila?.ativo) {
+        await enfileirarOffline();
         envioEmCurso.current = false;
         setSalvando(false);
         return;
@@ -294,25 +306,6 @@ function FormularioFinalizarViagem({
       onClose();
       if (somenteOrdem) onEntregue?.();
     } catch (error) {
-      const semRede = error instanceof ApiError && error.status === 0;
-      if (semRede && fila?.ativo) {
-        try {
-          await enfileirarOffline('FALLBACK_REDE');
-          envioEmCurso.current = false;
-          setSalvando(false);
-          return;
-        } catch (erroFila) {
-          setErro(
-            erroFila instanceof Error
-              ? erroFila.message
-              : 'Não foi possível salvar na fila offline.',
-          );
-          setFalhaAoSalvar(true);
-          envioEmCurso.current = false;
-          setSalvando(false);
-          return;
-        }
-      }
       foto.tratarErroTransicao(error);
       gps.tratarErroTransicao(error);
       setErro(mensagemFalhaTransicao(error, 'chegada'));
@@ -348,8 +341,8 @@ function FormularioFinalizarViagem({
           <Alert tone="warning" className="mb-4" title="Salvo na fila offline">
             <div className="space-y-2">
               <p>
-                Este encerramento ainda não foi confirmado pelo servidor. Ele foi salvo com
-                segurança no aparelho e será enviado automaticamente ao reconectar.
+                O encerramento foi registrado na fila deste aparelho e aguarda confirmação do
+                servidor.
               </p>
               {fila && (
                 <Button

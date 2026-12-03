@@ -9,11 +9,13 @@ import {
   type ReactNode,
 } from 'react';
 import { recursoAtivo } from '../config/recursosBackend';
+import { drenarPersistenciaPercurso } from '../services/entregaPercursoGps';
 import { tokenStorage } from '../services/api/http';
 import {
   descartarItemAtomico,
   executarLimpezaPendenteSeHouver,
   filaEmModoMemoria,
+  existeLimpezaPendente,
   listarItensDaConta,
   obterCotaDaConta,
   obterEpocaGravacaoFila,
@@ -49,6 +51,7 @@ import type { Perfil } from '../types/usuario';
 import { useAuth } from './AuthContext';
 
 const INTERVALO_VARREDURA_TTL_MS = 60_000;
+const ITENS_VAZIOS: ItemFilaOffline[] = [];
 
 const COTA_VAZIA: ResumoCotaFilaOffline = {
   acoesOperacionais: 0,
@@ -64,6 +67,7 @@ const COTA_VAZIA: ResumoCotaFilaOffline = {
 export interface EntradaEnfileirarItem {
   id?: string;
   grupoCausal: string;
+  gruposAntecedentes?: string[];
   chaveDeduplicacao: string;
   resumo: string;
   payload: PayloadItemFilaOffline;
@@ -75,6 +79,7 @@ export interface EntradaEnfileirarItem {
 export interface FilaOfflineContextValue {
   /** True quando a flag independente `filaOffline` (`VITE_FILA_OFFLINE_ATIVA`) está ligada. */
   ativo: boolean;
+  sessaoPronta?: () => boolean;
   itens: ItemFilaOffline[];
   cota: ResumoCotaFilaOffline;
   estadoMotor: EstadoMotorFilaOffline;
@@ -108,13 +113,14 @@ interface ContextoAtivo {
 }
 
 export function FilaOfflineProvider({ children }: { children: ReactNode }) {
-  const { usuario, versaoSessao, geracaoSessao } = useAuth();
+  const { usuario, versaoSessao, geracaoSessao, carregando, sessaoFilaVigente } = useAuth();
   const ativo = recursoAtivo('filaOffline');
   const contaId = usuario?.id ?? null;
   const perfil = usuario?.perfil ?? null;
   const geracao = geracaoSessao ?? null;
 
-  const [itens, setItens] = useState<ItemFilaOffline[]>([]);
+  const [listaPersistida, setItens] = useState<ItemFilaOffline[]>([]);
+  const [identidadeHidratada, hidratar] = useState<string | null>(null);
   const [cota, setCota] = useState<ResumoCotaFilaOffline>(COTA_VAZIA);
   const [armazenamentoDegradado, setArmazenamentoDegradado] = useState(false);
   const [modoArmazenamento, setModoArmazenamento] = useState<ModoArmazenamentoFila>(() =>
@@ -131,10 +137,19 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
 
   const contextoRef = useRef<ContextoAtivo | null>(null);
   contextoRef.current =
-    contaId !== null && perfil !== null
+    contaId !== null &&
+    perfil !== null &&
+    !carregando &&
+    (sessaoFilaVigente?.() ?? tokenStorage.get() !== null)
       ? { contaId, perfil, versaoSessao, geracaoSessao: geracao }
       : null;
 
+  const identidade = contextoRef.current
+    ? [contaId, perfil, versaoSessao, geracao].join(':')
+    : null;
+  const prontidaoRef = useRef<(() => boolean) | null>(null);
+  const sessaoPronta = useCallback(() => prontidaoRef.current?.() === true, []);
+  const itens = identidade && identidade === identidadeHidratada ? listaPersistida : ITENS_VAZIOS;
   const geracaoEfeitoRef = useRef(0);
   const ouvintesSyncRef = useRef(new Set<(evento: EventoItemSincronizado) => void>());
   const timerBackoffRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -154,7 +169,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
         listarItensDaConta(ctx.contaId, ctx.perfil),
         obterCotaDaConta(ctx.contaId, ctx.perfil),
       ]);
-      if (geracaoEfeitoRef.current !== gen) return;
+      if (geracaoEfeitoRef.current !== gen || !sessaoPronta()) return;
       setItens(lista);
       setCota(cotaAtual);
       setArmazenamentoDegradado(filaEmModoMemoria());
@@ -170,7 +185,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
           : 'Não foi possível ler o armazenamento local protegido.',
       );
     }
-  }, []);
+  }, [sessaoPronta]);
 
   const motor = useMemo(
     () =>
@@ -181,7 +196,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
             ? { contaId: ctx.contaId, perfil: ctx.perfil, geracaoSessao: ctx.geracaoSessao }
             : null;
         },
-        sessaoValida: () => contextoRef.current !== null && tokenStorage.get() !== null,
+        sessaoValida: () => recursoAtivo('filaOffline') && sessaoPronta(),
         aoMudarProgresso: (novo) => {
           setProgresso(novo);
           if (novo.erroTrava) {
@@ -192,7 +207,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
             timerBackoffRef.current = null;
           }
           if (novo.estado === 'AGUARDANDO_BACKOFF' && novo.proximoEnvioEm !== null) {
-            const atraso = Math.max(500, novo.proximoEnvioEm - Date.now());
+            const atraso = Math.min(60_000, Math.max(500, novo.proximoEnvioEm - Date.now()));
             timerBackoffRef.current = setTimeout(() => {
               timerBackoffRef.current = null;
               if (recursoAtivo('filaOffline')) {
@@ -214,19 +229,22 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
           void recarregar();
         },
       }),
-    [recarregar],
+    [recarregar, sessaoPronta],
   );
 
   // Isolamento por conta/perfil/sessão, limpeza pendente, varredura TTL e hidratação inicial.
   useEffect(() => {
     const gen = ++geracaoEfeitoRef.current;
+    prontidaoRef.current = null;
+    hidratar(null);
+    setItens([]);
     motor.cancelar();
     if (timerBackoffRef.current) {
       clearTimeout(timerBackoffRef.current);
       timerBackoffRef.current = null;
     }
 
-    if (contaId === null || perfil === null) {
+    if (contaId === null || perfil === null || !identidade) {
       setItens([]);
       setCota(COTA_VAZIA);
       setPainelAberto(false);
@@ -250,11 +268,25 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
       try {
         await executarLimpezaPendenteSeHouver();
         if (cancelado || geracaoEfeitoRef.current !== gen) return;
-        await purgarContasDiferentes(contaId, perfil, geracao);
+        await purgarContasDiferentes(
+          contaId,
+          perfil,
+          geracao,
+          () => !cancelado && (sessaoFilaVigente?.() ?? tokenStorage.get() !== null),
+        );
         if (cancelado || geracaoEfeitoRef.current !== gen) return;
         await varrerExpiracaoFilaOffline();
         if (cancelado || geracaoEfeitoRef.current !== gen) return;
+        const revisao = tokenStorage.revisao();
+        prontidaoRef.current = () =>
+          !cancelado &&
+          geracaoEfeitoRef.current === gen &&
+          revisao === tokenStorage.revisao() &&
+          !existeLimpezaPendente() &&
+          (sessaoFilaVigente?.() ?? tokenStorage.get() !== null);
+        if (!sessaoPronta()) return;
         await recarregar();
+        if (sessaoPronta()) hidratar(identidade);
         if (cancelado || geracaoEfeitoRef.current !== gen) return;
         if (ativo && typeof navigator !== 'undefined' && navigator.onLine) {
           void motor.sincronizar();
@@ -280,6 +312,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
 
     return () => {
       cancelado = true;
+      prontidaoRef.current = null;
       clearInterval(timerTtl);
       motor.cancelar();
       if (timerBackoffRef.current) {
@@ -287,7 +320,18 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
         timerBackoffRef.current = null;
       }
     };
-  }, [ativo, contaId, perfil, versaoSessao, geracao, motor, recarregar]);
+  }, [
+    ativo,
+    contaId,
+    perfil,
+    versaoSessao,
+    geracao,
+    identidade,
+    motor,
+    recarregar,
+    sessaoFilaVigente,
+    sessaoPronta,
+  ]);
 
   // Gatilhos de rede, visibilidade, foco, renovação de token e comunicação entre abas.
   useEffect(() => {
@@ -343,12 +387,17 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
           const msg = evento.data;
           if (!msg) return;
           if (msg.tipo === 'LIMPA') {
-            motor.cancelar();
+            if (!sessaoPronta()) {
+              prontidaoRef.current = null;
+              hidratar(null);
+              motor.cancelar();
+            }
             void recarregar();
             return;
           }
           if (msg.contaId === undefined || msg.contaId === contaId) {
             void recarregar();
+            if (msg.tipo === 'ATUALIZADA' && sessaoPronta()) void tentarSincronizar();
           }
         });
       } catch {
@@ -364,7 +413,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
       pararToken();
       canal?.close();
     };
-  }, [ativo, contaId, perfil, versaoSessao, geracao, motor, recarregar]);
+  }, [ativo, contaId, perfil, versaoSessao, geracao, motor, recarregar, sessaoPronta]);
 
   const enfileirar = useCallback(
     async (entrada: EntradaEnfileirarItem): Promise<ItemFilaOffline> => {
@@ -372,9 +421,11 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
         throw new Error('A fila offline está desativada nesta configuração.');
       }
       const ctx = contextoRef.current;
-      if (!ctx) {
-        throw new Error('Sessão encerrada: faça login novamente para registrar esta operação.');
-      }
+      if (!ctx) throw new Error('Entre novamente para registrar esta operação.');
+      if (!sessaoPronta())
+        throw new Error(
+          'A fila está preparando o armazenamento da sessão. Tente novamente em instantes.',
+        );
       const epoca = obterEpocaGravacaoFila();
       const agoraMs = Date.now();
       const item: ItemFilaOffline = {
@@ -384,6 +435,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
         perfil: ctx.perfil,
         geracaoSessao: ctx.geracaoSessao,
         grupoCausal: entrada.grupoCausal,
+        gruposAntecedentes: entrada.gruposAntecedentes,
         chaveDeduplicacao: entrada.chaveDeduplicacao,
         tipo:
           entrada.payload.tipo === 'EXPIRADO_SANITIZADO'
@@ -393,14 +445,24 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
         payload: entrada.payload,
         ocorridoEm: entrada.ocorridoEm ?? new Date(agoraMs).toISOString(),
         criadoEm: agoraMs,
-        expiraEm: agoraMs + TTL_FILA_OFFLINE_MS,
+        expiraEm:
+          Math.min(agoraMs, Date.parse(entrada.ocorridoEm ?? '') || agoraMs) + TTL_FILA_OFFLINE_MS,
         status: 'PENDENTE',
         tentativas: 0,
         proximoEnvioEm: null,
         ultimoErro: null,
         jaTransmitidoComIncerteza: entrada.jaTransmitidoComIncerteza ?? false,
       };
-      const salvo = await salvarItemNaFila(item, entrada.arquivoFoto, epoca);
+      await drenarPersistenciaPercurso(ctx.contaId, ctx.perfil, [
+        item.grupoCausal,
+        ...(item.gruposAntecedentes ?? []),
+      ]);
+      const salvo = await salvarItemNaFila(
+        item,
+        entrada.arquivoFoto,
+        epoca,
+        () => sessaoPronta() && epoca === obterEpocaGravacaoFila(),
+      );
       notificarMudancaFilaEntreAbas('ATUALIZADA', ctx.contaId);
       await recarregar();
       if (typeof navigator !== 'undefined' && navigator.onLine && tokenStorage.get() !== null) {
@@ -408,7 +470,7 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
       }
       return salvo;
     },
-    [ativo, motor, recarregar],
+    [ativo, motor, recarregar, sessaoPronta],
   );
 
   const sincronizarAgora = useCallback(async () => {
@@ -420,8 +482,9 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
   const descartarItem = useCallback(
     async (id: string) => {
       const ctx = contextoRef.current;
-      if (!ctx) return;
+      if (!ctx || !sessaoPronta()) return;
       const exec = await comTravaDeSincronizacao(async () => {
+        if (!sessaoPronta()) return;
         await descartarItemAtomico(id, {
           contaId: ctx.contaId,
           perfil: ctx.perfil,
@@ -436,32 +499,43 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
       notificarMudancaFilaEntreAbas('ATUALIZADA', ctx.contaId);
       await recarregar();
     },
-    [recarregar],
+    [recarregar, sessaoPronta],
   );
 
   const limparExpirados = useCallback(async () => {
     const ctx = contextoRef.current;
-    if (!ctx) return;
-    await comTravaDeSincronizacao(async () => {
-      await varrerExpiracaoFilaOffline();
-      const atuais = await listarItensDaConta(ctx.contaId, ctx.perfil);
-      for (const item of atuais) {
-        if (item.status === 'EXPIRADO') {
-          await descartarItemAtomico(item.id, {
-            contaId: ctx.contaId,
-            perfil: ctx.perfil,
-            geracaoSessao: ctx.geracaoSessao,
-          }).catch(() => undefined);
+    if (!ctx || !sessaoPronta()) return;
+    try {
+      const resultado = await comTravaDeSincronizacao(async () => {
+        await varrerExpiracaoFilaOffline();
+        const atuais = await listarItensDaConta(ctx.contaId, ctx.perfil);
+        for (const item of atuais) {
+          if (item.status === 'EXPIRADO' && sessaoPronta()) {
+            await descartarItemAtomico(item.id, {
+              contaId: ctx.contaId,
+              perfil: ctx.perfil,
+              geracaoSessao: ctx.geracaoSessao,
+            });
+          }
         }
-      }
-    });
+      });
+      if (!resultado.executou)
+        throw new Error('Não foi possível obter exclusividade para limpar os registros expirados.');
+    } catch (erro) {
+      setErroArmazenamento(
+        erro instanceof Error ? erro.message : 'A limpeza dos registros expirados falhou.',
+      );
+      return;
+    }
     notificarMudancaFilaEntreAbas('ATUALIZADA', ctx.contaId);
     await recarregar();
-  }, [recarregar]);
+  }, [recarregar, sessaoPronta]);
 
   const possuiPendenciaNoGrupo = useCallback(
     (grupoCausal: string) =>
-      itens.some((i) => i.grupoCausal === grupoCausal && i.status !== 'EXPIRADO'),
+      itens.some(
+        (i) => i.grupoCausal === grupoCausal || i.gruposAntecedentes?.includes(grupoCausal),
+      ),
     [itens],
   );
 
@@ -494,11 +568,14 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
   const value = useMemo<FilaOfflineContextValue>(
     () => ({
       ativo,
+      sessaoPronta,
       itens,
-      cota,
+      cota: identidade === identidadeHidratada && identidade ? cota : COTA_VAZIA,
       estadoMotor: progresso.estado,
-      etapaSyncAtiva: progresso.etapaAtiva,
-      itemSincronizandoId: progresso.itemAtualId,
+      etapaSyncAtiva:
+        identidade && identidade === identidadeHidratada ? progresso.etapaAtiva : null,
+      itemSincronizandoId:
+        identidade && identidade === identidadeHidratada ? progresso.itemAtualId : null,
       contagemPendentes,
       contagemAtencao,
       contagemExpirados,
@@ -518,6 +595,9 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
     }),
     [
       ativo,
+      sessaoPronta,
+      identidade,
+      identidadeHidratada,
       itens,
       cota,
       progresso,

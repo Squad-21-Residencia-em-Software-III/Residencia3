@@ -1,3 +1,4 @@
+import { recursoAtivo } from '../config/recursosBackend';
 import {
   createContext,
   useCallback,
@@ -161,6 +162,7 @@ interface AuthContextValue {
   versaoSessao: number;
   /** Identificador opaco da geração da sessão ativa (nunca token ou credencial). */
   geracaoSessao?: string | null;
+  sessaoFilaVigente?: () => boolean;
   /** true enquanto a sessão (cookie HttpOnly) está sendo verificada via silent refresh. */
   carregando: boolean;
   /** Preenchido quando uma sessão previamente iniciada falha ao ser verificada em rota pública. */
@@ -390,6 +392,12 @@ export function AuthProvider({
 
   const login = useCallback(async (email: string, senha: string) => {
     const geracao = ++geracaoAuth.current;
+    if (recursoAtivo('filaOffline')) {
+      invalidarGravacoesFilaAnteriores();
+      tokenStorage.clear();
+      setUsuario(null);
+      setGeracaoSessao(null);
+    }
     const garantirAtual = () => {
       if (geracaoAuth.current !== geracao) throw new Error('A sessão foi encerrada.');
     };
@@ -459,11 +467,32 @@ export function AuthProvider({
     limparSessaoLocalAba();
   }, [limparSessaoLocalAba]);
 
+  const revisaoConfirmada = tokenStorage.revisao();
+  const sessaoFilaVigente = useCallback(() => {
+    if (
+      !usuario ||
+      carregando ||
+      !geracaoSessao ||
+      !tokenStorage.get() ||
+      tokenStorage.revisao() !== revisaoConfirmada
+    )
+      return false;
+    try {
+      return (
+        localStorage.getItem(CHAVE_SESSAO_CONHECIDA) === geracaoSessao &&
+        !localStorage.getItem(CHAVE_LOGOUT)
+      );
+    } catch {
+      return false;
+    }
+  }, [usuario, geracaoSessao, carregando, revisaoConfirmada]);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       usuario,
       versaoSessao,
       geracaoSessao,
+      sessaoFilaVigente,
       carregando,
       falhaVerificacaoSessao,
       retentarVerificacaoSessao,
@@ -476,6 +505,7 @@ export function AuthProvider({
       usuario,
       versaoSessao,
       geracaoSessao,
+      sessaoFilaVigente,
       carregando,
       falhaVerificacaoSessao,
       retentarVerificacaoSessao,
