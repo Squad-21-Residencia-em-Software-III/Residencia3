@@ -117,3 +117,7 @@ cancelamento da ordem aguardando alocação. Listagem e paginação ficam em
 A triagem solicita justificativas interna e pública distintas para chamados externos. A pública é exibida ao solicitante e não deve conter dados pessoais, de saúde ou informações administrativas restritas. A recusa interna continua enviando apenas o motivo interno. A confirmação exige ação explícita e o backend permanece responsável pela validação e persistência.
 
 A cobertura de interface usa mocks; a comprovação do fluxo completo no portal, detalhes externos, duplicidade, autenticidade, correção de localização e decisão de cancelamento ainda é necessária antes de considerar a SCRUM-270 concluída ou retomar a homologação integrada da SCRUM-273.
+
+O detalhe de triagem também apresenta o indicador de possível duplicidade como aviso não bloqueante e permite ao gestor decidir pedidos de cancelamento pelo contrato existente. A decisão exige justificativa interna, confirmação explícita e, quando informada, mensagem pública distinta. O pedido isolado não cancela a operação. Respostas 401/403 das ações e da consulta descartam os dados e rascunhos do painel.
+
+Ainda faltam contrato e integração específicos de detalhes protegidos, verificação de autenticidade e correção administrativa de localização: as rotas de triagem disponíveis em `solicitacaoSvoRoutes.ts` não oferecem essas operações; a correção pública existente exige credencial externa. Não considerar a tarefa concluída sem implementar e validar esses fluxos e sua autorização.

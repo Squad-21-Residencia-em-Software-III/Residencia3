@@ -24,6 +24,7 @@ vi.mock('../services/api/solicitacoesSvoApi', () => ({
     confirmar: vi.fn(),
     recusar: vi.fn(),
     iniciarAnalise: vi.fn(),
+    decidirCancelamento: vi.fn(),
   },
 }));
 
@@ -315,6 +316,37 @@ describe('TriagemSvoPage', () => {
       within(painel).getByRole('button', { name: 'Confirmar e gerar ordem' }),
     ).toBeEnabled();
     expect(onAtualizada).not.toHaveBeenCalled();
+  });
+
+  it('avisa sobre duplicidade sem bloquear e decide pedido de cancelamento pelo servidor', async () => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    api.listar.mockResolvedValue(lista([externo]));
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null, possivel_duplicidade: true,
+      pedido_cancelamento: { cancelamento_status: 'PENDENTE', cancelamento_motivo: 'Pedido sintético', cancelamento_solicitado_em: null, cancelamento_justificativa_decisao: null, cancelamento_mensagem_publica: null } });
+    api.decidirCancelamento.mockResolvedValue({ solicitacao_id: 5, cancelamento_status: 'ACEITO', versao_dados: 2 });
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    expect(await within(painel).findByText(/Possível duplicidade/)).toBeInTheDocument();
+    expect(within(painel).getByRole('button', { name: 'Confirmar e gerar ordem' })).toBeEnabled();
+    expect(within(painel).getByText(/não cancela o atendimento automaticamente/)).toBeInTheDocument();
+    await userEvent.type(within(painel).getByLabelText('Justificativa interna *'), 'Decisão interna');
+    await userEvent.click(within(painel).getByRole('button', { name: 'Aceitar cancelamento' }));
+    expect(api.decidirCancelamento).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar decisão' }));
+    expect(api.decidirCancelamento).toHaveBeenCalledWith(5, { decisao: 'ACEITO', justificativa_interna: 'Decisão interna' });
+  });
+
+  it('limpa o detalhe quando a confirmação perde autorização', async () => {
+    api.listar.mockResolvedValue(lista([solicitacao(5)]));
+    api.buscarPorId.mockResolvedValue({ ...solicitacao(5), ordem: null });
+    api.confirmar.mockRejectedValue(new ApiError('Acesso revogado', 403));
+    render(<TriagemSvoPage />);
+    const painel = await abrirSolicitacao(5);
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Confirmar e gerar ordem' }));
+    await userEvent.click(within(screen.getByRole('dialog', { name: 'Confirmar solicitação SVO' })).getByRole('button', { name: 'Confirmar' }));
+    expect(await within(painel).findByText('Acesso revogado')).toBeInTheDocument();
+    expect(within(painel).queryByText('Familiar 5 - (79) 99999-0000')).not.toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
   });
 
   it('solicitação que não está em triagem não pode ser confirmada', async () => {

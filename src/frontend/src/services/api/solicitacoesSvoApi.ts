@@ -65,6 +65,11 @@ export const solicitacoesSvoApi = {
   iniciarAnalise: (id: number) =>
     request<InicioAnaliseSvo>('PATCH', `/solicitacoes-svo/${id}/iniciar-analise`),
 
+  decidirCancelamento: (id: number, dados: { decisao: 'ACEITO' | 'NEGADO'; justificativa_interna: string; mensagem_publica?: string }) =>
+    request<{ solicitacao_id: number; cancelamento_status: 'ACEITO' | 'NEGADO'; versao_dados: number }>(
+      'PATCH', `/solicitacoes-svo/${id}/pedido-cancelamento/decidir`, { body: dados },
+    ),
+
   /**
    * Recusa a solicitação em triagem com justificativa obrigatória (SCRUM-178). Só é chamado
    * com `RECURSOS_BACKEND.recusaSvo` ligado; a tela recarrega o detalhe depois da resposta.

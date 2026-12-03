@@ -63,11 +63,38 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [recusadaAgora, setRecusadaAgora] = useState(false);
   const [iniciandoAnalise, setIniciandoAnalise] = useState(false);
   const [erroAnalise, setErroAnalise] = useState<string | null>(null);
+  const [acessoNegado, setAcessoNegado] = useState(false);
+  const [decisaoCancelamento, setDecisaoCancelamento] = useState<'ACEITO' | 'NEGADO' | null>(null);
+  const [justificativaCancelamento, setJustificativaCancelamento] = useState('');
+  const [mensagemCancelamento, setMensagemCancelamento] = useState('');
+  const [erroCancelamento, setErroCancelamento] = useState<string | null>(null);
 
   // Só a resposta da solicitação aberta por último é aplicada
   const ultimaConsulta = useRef(0);
   const ultimaAcao = useRef(0);
   const acaoAtiva = useRef(false);
+
+  const invalidarAcesso = useCallback((error: unknown) => {
+    if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) return false;
+    ++ultimaConsulta.current;
+    ++ultimaAcao.current;
+    acaoAtiva.current = false;
+    setDetalhe(null);
+    setMotivo('');
+    setMotivoPublico('');
+    setJustificativaCancelamento('');
+    setMensagemCancelamento('');
+    setModoRecusa(false);
+    setDialogoAberto(false);
+    setConfirmarRecusa(false);
+    setDecisaoCancelamento(null);
+    setEnviando(false);
+    setIniciandoAnalise(false);
+    setCarregando(false);
+    setAcessoNegado(true);
+    setErroCarga(mensagemDeErro(error));
+    return true;
+  }, []);
 
   const carregar = useCallback(async (id: number) => {
     const consulta = ++ultimaConsulta.current;
@@ -78,17 +105,23 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       if (consulta === ultimaConsulta.current) setDetalhe(resposta);
     } catch (error) {
       if (consulta !== ultimaConsulta.current) return;
+      if (invalidarAcesso(error)) return;
       setDetalhe(null);
       setErroCarga(mensagemDeErro(error));
     } finally {
       if (consulta === ultimaConsulta.current) setCarregando(false);
     }
-  }, []);
+  }, [invalidarAcesso]);
 
   useLayoutEffect(() => {
     acaoAtiva.current = false;
     setIniciandoAnalise(false);
     setErroAnalise(null);
+    setAcessoNegado(false);
+    setDecisaoCancelamento(null);
+    setJustificativaCancelamento('');
+    setMensagemCancelamento('');
+    setErroCancelamento(null);
     setDetalhe(null);
     setErroCarga(null);
     setErroConfirmacao(null);
@@ -131,6 +164,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (confirmacao !== ultimaAcao.current) return;
 
+      if (invalidarAcesso(error)) return;
       setErroConfirmacao(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) {
         void carregar(id);
@@ -166,6 +200,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       setDetalhe({ ...detalhe, analise_iniciada_em: resposta.analise_iniciada_em });
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
+      if (invalidarAcesso(error)) return;
       setErroAnalise(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409) void carregar(id);
     } finally {
@@ -230,20 +265,49 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       void carregar(id);
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
+      if (invalidarAcesso(error)) return;
       setErroRecusa(mensagemDeErro(error));
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-        setMotivo('');
-        setMotivoPublico('');
-        setModoRecusa(false);
-        setDetalhe(null);
-        setErroCarga(mensagemDeErro(error));
-      } else if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && error.status === 409) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
         setEnviando(false);
         setConfirmarRecusa(false);
       }
+    }
+  }
+
+  async function decidirPedido() {
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !decisaoCancelamento || acaoAtiva.current || detalhe.pedido_cancelamento?.cancelamento_status !== 'PENDENTE') return;
+    const interna = justificativaCancelamento.trim();
+    const publica = mensagemCancelamento.trim();
+    const textoValido = (texto: string) => texto.length >= 5 && texto.length <= 500 && !/[\u0000-\u001f\u007f]/.test(texto);
+    if (!textoValido(interna) || (publica && (!textoValido(publica) || publica === interna))) {
+      setErroCancelamento('Informe justificativa interna válida e, se desejar, mensagem pública distinta, ambas com 5 a 500 caracteres e sem caracteres de controle.');
+      setDecisaoCancelamento(null);
+      return;
+    }
+    const id = detalhe.id;
+    const acao = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    setErroCancelamento(null);
+    try {
+      const resposta = await solicitacoesSvoApi.decidirCancelamento(id, { decisao: decisaoCancelamento, justificativa_interna: interna, ...(publica ? { mensagem_publica: publica } : {}) });
+      if (acao !== ultimaAcao.current) return;
+      if (resposta.solicitacao_id !== id || resposta.cancelamento_status !== decisaoCancelamento) throw new Error('Resposta de decisão inválida. Consulte o estado atual.');
+      setDecisaoCancelamento(null);
+      setJustificativaCancelamento('');
+      setMensagemCancelamento('');
+      onAtualizada();
+      void carregar(id);
+    } catch (error) {
+      if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
+      setDecisaoCancelamento(null);
+      setErroCancelamento(mensagemDeErro(error));
+      if (error instanceof ApiError && error.status === 409) void carregar(id);
+    } finally {
+      if (acao === ultimaAcao.current) { acaoAtiva.current = false; setEnviando(false); }
     }
   }
 
@@ -296,7 +360,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
           <Alert tone="danger">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>{erroCarga}</span>
-              {solicitacaoId !== null && (
+              {solicitacaoId !== null && !acessoNegado && (
                 <Button variant="outline" size="sm" onClick={() => void carregar(solicitacaoId)}>
                   Tentar novamente
                 </Button>
@@ -339,6 +403,30 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
               </Alert>
             )}
 
+            {chamadoExterno && detalhe.possivel_duplicidade && (
+              <Alert tone="warning" title="Possível duplicidade">Existe uma possível duplicidade. Confira os dados antes de decidir; este aviso não bloqueia a solicitação.</Alert>
+            )}
+            {chamadoExterno && detalhe.pedido_cancelamento && (
+              <section aria-labelledby="pedido-cancelamento-svo" className="rounded-lg border border-divider p-4">
+                <h3 id="pedido-cancelamento-svo" className="text-sm font-bold">Pedido de cancelamento: {detalhe.pedido_cancelamento.cancelamento_status}</h3>
+                <p className="mt-2 text-sm">O pedido não cancela o atendimento automaticamente.</p>
+                {detalhe.pedido_cancelamento.cancelamento_motivo && <p className="mt-2 text-sm">Motivo: {detalhe.pedido_cancelamento.cancelamento_motivo}</p>}
+                {detalhe.pedido_cancelamento.cancelamento_solicitado_em && <p className="text-sm">Solicitado em {formatarDataHora(detalhe.pedido_cancelamento.cancelamento_solicitado_em)}</p>}
+                {detalhe.pedido_cancelamento.cancelamento_status === 'PENDENTE' && podeAnalisar && (
+                  <div className="mt-3 grid gap-3">
+                    <Textarea id="cancelamento-justificativa" label="Justificativa interna *" value={justificativaCancelamento} onChange={e => setJustificativaCancelamento(e.target.value)} maxLength={500} disabled={ocupado} />
+                    <Textarea id="cancelamento-publico" label="Mensagem pública (opcional)" descricao="Visível ao solicitante: não inclua dados pessoais, de saúde ou informações restritas." value={mensagemCancelamento} onChange={e => setMensagemCancelamento(e.target.value)} maxLength={500} disabled={ocupado} />
+                    {erroCancelamento && <p role="alert" className="text-sm text-rose-700">{erroCancelamento}</p>}
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="danger-outline" disabled={ocupado || modoRecusa || dialogoAberto} onClick={() => setDecisaoCancelamento('ACEITO')}>Aceitar cancelamento</Button>
+                      <Button size="sm" variant="outline" disabled={ocupado || modoRecusa || dialogoAberto} onClick={() => setDecisaoCancelamento('NEGADO')}>Recusar cancelamento</Button>
+                    </div>
+                  </div>
+                )}
+                {detalhe.pedido_cancelamento.cancelamento_justificativa_decisao && <p className="mt-2 text-sm">Justificativa interna: {detalhe.pedido_cancelamento.cancelamento_justificativa_decisao}</p>}
+                {detalhe.pedido_cancelamento.cancelamento_mensagem_publica && <p className="mt-2 text-sm">Mensagem pública: {detalhe.pedido_cancelamento.cancelamento_mensagem_publica}</p>}
+              </section>
+            )}
             <dl className="grid gap-4 sm:grid-cols-2">
               <Campo rotulo="Status">
                 <Badge tone={toneStatusSolicitacao(detalhe.status)}>
@@ -510,6 +598,15 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         )}
       </Drawer>
 
+      <ConfirmDialog
+        isOpen={decisaoCancelamento !== null}
+        onClose={() => !ocupado && setDecisaoCancelamento(null)}
+        onConfirm={decidirPedido}
+        title={decisaoCancelamento === 'ACEITO' ? 'Aceitar pedido de cancelamento?' : 'Recusar pedido de cancelamento?'}
+        description="A decisão será registrada pelo servidor."
+        confirmLabel="Confirmar decisão"
+        isLoading={enviando}
+      />
       <ConfirmDialog
         isOpen={confirmarRecusa}
         onClose={() => !ocupado && setConfirmarRecusa(false)}
