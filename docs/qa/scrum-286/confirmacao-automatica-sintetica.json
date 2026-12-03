@@ -1,0 +1,22 @@
+{
+  "browser": "158.0.8127.89",
+  "role": "frotas_app_qa_svo_externo",
+  "geolocalizacao": "emulada",
+  "esperaSemResposta": "pelo menos 5 minutos reais",
+  "pontos": 38,
+  "checkpoints": 1,
+  "decisao": "AUTOMATICA",
+  "resultado": "REALIZADA",
+  "avaliacoes": {
+    "CRITERIOS_NAO_ATENDIDOS": 12,
+    "CONFIRMADA": 1
+  },
+  "sha_aplicacao": "f9d7bab2ec39fb162fec85e137e12f62fdf3fc8f",
+  "ambiente": "PostgreSQL 18 descartável, role restrita, triggers ativos; Chromium headless com geolocalização emulada",
+  "parametros_sinteticos": {
+    "intervalo_captura_segundos": 10,
+    "intervalo_maximo_ms": 20000,
+    "precisao_maxima_metros": 15,
+    "frescor_maximo_ms": 25000
+  }
+}

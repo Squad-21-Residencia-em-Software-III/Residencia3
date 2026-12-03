@@ -72,3 +72,10 @@ Rodada antes (01/12, `8d0ddc6` + `5acefbe`): "Não passei" com motivo gravou NAO
 - Roteiro com 8 paradas e retorno no navegador real.
 
 O registro da apresentação pelo motorista envia `versaoRoteiro`; o servidor compara a versão sob bloqueio e responde 409 se ela tiver mudado desde a apresentação. A consulta de proximidade é sem cache e não inicia o prazo. Parâmetros usados em testes locais são sintéticos e não representam homologação institucional.
+
+
+### Evidência integrada em ambiente isolado
+
+No SHA de aplicação `f9d7bab2ec39fb162fec85e137e12f62fdf3fc8f`, Chromium headless 158 com geolocalização emulada, PostgreSQL 18 descartável, role restrita e triggers ativos, `src/frontend/scripts/validar-paradas-automaticas-browser.mjs` registrou a apresentação do pedido depois do recebimento de GPS, preservou a parada pendente enquanto os critérios não foram atendidos e confirmou automaticamente após pelo menos cinco minutos sem resposta e uma cadeia contínua de pelo menos um minuto. Houve uma decisão e um checkpoint; a evidência sanitizada está em `docs/qa/scrum-286/confirmacao-automatica-sintetica.json`. Parâmetros do ensaio eram sintéticos, com flags ligadas apenas no ambiente isolado.
+
+Uma tentativa anterior terminou por timeout após uma lacuna de sinal emulado: a última cadeia observada tinha apenas 56 segundos, e a parada continuou pendente. O prazo do roteiro foi ampliado para permitir recuperação após lacunas; a regra de permanência não foi relaxada. Não houve validação de GPS físico ou aparelhos Android/iOS.
