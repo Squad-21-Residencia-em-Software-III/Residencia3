@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { ApiError } from '../../services/api/http';
 import type { EvidenciaOdometro, EvidenciasDaViagem } from '../../types/evidenciaOdometro';
@@ -68,31 +67,28 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  RECURSOS_BACKEND.fotosOdometro = false;
   vi.unstubAllGlobals();
 });
 
-describe('ModalIniciarViagem sem o back das fotos (interruptor desligado)', () => {
-  it('não pede foto, não chama a API de evidências e envia só o km', async () => {
+describe('ModalIniciarViagem sem armazenamento de fotos', () => {
+  it('consulta disponibilidade e envia só o km quando a foto está indisponível', async () => {
+    api.consultar.mockResolvedValue({ ...situacao(), fotos_disponiveis: false, fotos_obrigatorias: false });
     const { onSalvar, onClose } = abrir();
     expect(screen.queryByText(/Tirar foto agora/)).not.toBeInTheDocument();
 
     informarKm('35000');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Confirmar Saída/ })).toBeEnabled());
     confirmar();
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onSalvar).toHaveBeenCalledWith(35000);
     expect(onSalvar.mock.calls[0]).toHaveLength(1);
-    expect(api.consultar).not.toHaveBeenCalled();
+    expect(api.consultar).toHaveBeenCalled();
     expect(api.enviar).not.toHaveBeenCalled();
   });
 });
 
 describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
-  beforeEach(() => {
-    RECURSOS_BACKEND.fotosOdometro = true;
-  });
-
   it('oferece câmera e galeria separadas e exige a foto', async () => {
     const { onSalvar } = abrir();
     expect(await screen.findByRole('button', { name: /Tirar foto agora/ })).toBeInTheDocument();
@@ -388,7 +384,6 @@ describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
 
 describe('ModalFinalizarViagem com foto do odômetro (SCRUM-206)', () => {
   beforeEach(() => {
-    RECURSOS_BACKEND.fotosOdometro = true;
     api.enviar.mockResolvedValue({ id: 'ev-c', fase: 'CHEGADA', expira_em: '' });
   });
 
@@ -430,11 +425,12 @@ describe('ModalFinalizarViagem com foto do odômetro (SCRUM-206)', () => {
     expect(onSalvar).toHaveBeenCalledWith(1120, 'ev-c');
   });
 
-  it('sem o interruptor, finaliza como antes', async () => {
-    RECURSOS_BACKEND.fotosOdometro = false;
+  it('finaliza sem foto quando o armazenamento está indisponível', async () => {
+    api.consultar.mockResolvedValue({ ...situacao(), fotos_disponiveis: false, fotos_obrigatorias: false });
     const onSalvar = vi.fn().mockResolvedValue(undefined);
     render(<ModalFinalizarViagem viagem={viagem} onClose={vi.fn()} onSalvar={onSalvar} />);
     fireEvent.change(screen.getByLabelText(/Odômetro Final/), { target: { value: '1120' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Confirmar Chegada/ })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Chegada/ }));
     await waitFor(() => expect(onSalvar).toHaveBeenCalledWith(1120));
     expect(screen.queryByText(/Tirar foto agora/)).not.toBeInTheDocument();

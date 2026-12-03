@@ -115,7 +115,7 @@ async function enviar(
 export const correcaoExternaApi = {
   /** Mesma consulta da SCRUM-267, incluindo as ações quando presentes. */
   consultar: async (protocolo: string, credencial: string, signal?: AbortSignal) => {
-    const consulta = await solicitacaoExternaApi.consultar(protocolo, credencial, signal, true)
+    const consulta = await solicitacaoExternaApi.consultar(protocolo, credencial, signal)
     if (!mesmoProtocolo(protocolo, consulta.protocolo)) throw inesperada()
     return consulta
   },

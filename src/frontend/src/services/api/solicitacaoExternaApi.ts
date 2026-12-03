@@ -165,13 +165,13 @@ function normalizarAcoes(b: Record<string, unknown>): AcoesPublicas | undefined 
  * Valida a resposta do backend (nomes em snake_case) e converte para os nomes usados na tela,
  * devolvendo só os campos públicos. Resposta fora do contrato vira erro de servidor (502).
  */
-export function normalizarConsulta(dados: unknown, incluirAcoes = true): ConsultaPublica {
+export function normalizarConsulta(dados: unknown): ConsultaPublica {
   if (typeof dados !== 'object' || dados === null || Array.isArray(dados))
     throw respostaInesperada();
   const bruto = dados as Record<string, unknown>;
   const estado = ESTADOS_PUBLICOS.find((candidato) => candidato === bruto.status);
   if (!estado) throw respostaInesperada();
-  const acoes = incluirAcoes ? normalizarAcoes(bruto) : undefined
+  const acoes = normalizarAcoes(bruto)
   if (acoes) {
     if ((acoes.podeCorrigir && estado !== 'EM_ANALISE') ||
         (acoes.podePedirCancelamento && (
@@ -263,11 +263,10 @@ export const solicitacaoExternaApi = {
     protocolo: string,
     credencial: string,
     signal?: AbortSignal,
-    incluirAcoes = false,
   ): Promise<ConsultaPublica> => {
     // Mock só em desenvolvimento e só com `VITE_SOLICITACAO_EXTERNA_MOCK=true`. A condição fica escrita aqui,
     // sem função no meio, para o build de produção descartar este trecho e não incluir o mock no pacote.
-    if (!incluirAcoes && import.meta.env.DEV && import.meta.env.VITE_SOLICITACAO_EXTERNA_MOCK === 'true') {
+    if (import.meta.env.DEV && import.meta.env.VITE_SOLICITACAO_EXTERNA_MOCK === 'true') {
       const { consultarMock } = await import('./solicitacaoExternaMock');
       return consultarMock(protocolo, credencial, signal);
     }
@@ -276,6 +275,6 @@ export const solicitacaoExternaApi = {
       publico: true,
       signal,
     });
-    return normalizarConsulta(dados, incluirAcoes)
+    return normalizarConsulta(dados)
   },
 };

@@ -64,6 +64,12 @@ function daquiA(horas: number) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
+async function preencherPeriodo() {
+  fireEvent.change(screen.getByLabelText(/Início previsto/), { target: { value: daquiA(24) } });
+  fireEvent.change(screen.getByLabelText(/Término previsto/), { target: { value: daquiA(25) } });
+  await waitFor(() => expect(screen.getByRole('combobox', { name: /Motorista/ })).toHaveValue('5'));
+}
+
 describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -78,7 +84,6 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   });
 
   afterEach(() => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = false;
     RECURSOS_BACKEND.mapasSvo = false;
   });
 
@@ -90,18 +95,23 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
     expect(screen.queryByRole('option', { name: /Beto Frota/ })).not.toBeInTheDocument();
   });
 
-  it('sem o agendamento temporal do backend, aloca para atendimento imediato', async () => {
+  it('exige o período previsto para agendar', async () => {
     api.agendarColetaSvo.mockResolvedValue({} as never);
     const { onAgendada, onClose } = abrir();
 
-    expect(screen.queryByLabelText(/Início previsto/)).not.toBeInTheDocument();
-    expect(screen.getByText('A coleta será alocada para atendimento imediato.')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Início previsto/)).toBeRequired();
+    await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
+    expect(screen.getByText('Informe o início e o término previstos da coleta.')).toBeInTheDocument();
+    expect(api.agendarColetaSvo).not.toHaveBeenCalled();
+    await preencherPeriodo();
     await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
 
     expect(api.agendarColetaSvo).toHaveBeenCalledWith({
       solicitacao_id: 31,
       veiculo_id: 2,
       motorista_id: 5,
+      inicio_previsto: expect.any(String),
+      fim_previsto: expect.any(String),
     });
     await waitFor(() => expect(onAgendada).toHaveBeenCalled());
     expect(onClose).toHaveBeenCalled();
@@ -110,6 +120,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   it('envia a equipe opcional escolhida', async () => {
     api.agendarColetaSvo.mockResolvedValue({} as never);
     abrir();
+    await preencherPeriodo();
     await userEvent.selectOptions(await screen.findByLabelText('Equipe SVO (opcional)'), '12');
     await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Maria' })).toBeEnabled());
     await userEvent.click(screen.getByRole('checkbox', { name: 'Maria' }));
@@ -119,6 +130,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
 
   it('impede agendamento com equipe sem integrante designado', async () => {
     abrir();
+    await preencherPeriodo();
     await userEvent.selectOptions(await screen.findByLabelText('Equipe SVO (opcional)'), '12');
     await screen.findByRole('checkbox', { name: 'Maria' });
     await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
@@ -129,6 +141,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   it('orienta a cadastrar a lotação antes de agendar uma coleta com equipe', async () => {
     render(<ModalAgendarColetaSvo ordem={ordem} veiculos={[{ ...veiculos[1], lotacao_cabine: null }]}
       motoristas={motoristas} onClose={vi.fn()} onAgendada={vi.fn()} />);
+    await preencherPeriodo();
     await userEvent.selectOptions(await screen.findByLabelText('Equipe SVO (opcional)'), '12');
     expect(screen.getByText(/Cadastre a lotação da cabine/)).toBeInTheDocument();
     expect(await screen.findByRole('checkbox', { name: 'Maria' })).toBeDisabled();
@@ -139,6 +152,7 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
   it('não permite selecionar integrante em cabine de um lugar', async () => {
     render(<ModalAgendarColetaSvo ordem={ordem} veiculos={[{ ...veiculos[1], lotacao_cabine: 1 }]} motoristas={motoristas}
       onClose={vi.fn()} onAgendada={vi.fn()} />);
+    await preencherPeriodo();
     await userEvent.selectOptions(await screen.findByLabelText('Equipe SVO (opcional)'), '12');
     expect(await screen.findByRole('checkbox', { name: 'Maria' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
@@ -149,16 +163,13 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
     vi.mocked(equipesSvoApi.listarDisponiveis).mockRejectedValueOnce(new Error('indisponível'));
     api.agendarColetaSvo.mockResolvedValue({} as never);
     abrir();
+    await preencherPeriodo();
     expect(await screen.findByText(/ainda pode alocar a ordem sem equipe/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Agendar coleta' }));
     expect(api.agendarColetaSvo.mock.calls[0][0]).not.toHaveProperty('equipe_id');
   });
 
   describe('com o agendamento temporal (SCRUM-182)', () => {
-    beforeEach(() => {
-      RECURSOS_BACKEND.agendamentoTemporalSvo = true;
-    });
-
     it('permite consultar um veículo ocupado agora para um período futuro', async () => {
       vi.mocked(veiculosApi.listarOcupacaoSvo).mockResolvedValueOnce([{
         id: 2, placa: 'SVO2B22', modelo: 'Rabecão', status: 'EM_USO',
@@ -405,7 +416,6 @@ describe('ModalAgendarColetaSvo (SCRUM-172)', () => {
     });
   });
   it('agenda uma ordem adicional no roteiro existente, preservando versão, sequência e destinos', async () => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = true;
     RECURSOS_BACKEND.mapasSvo = true;
     vi.mocked(roteiroSvoApi.sede).mockResolvedValue({ endereco: 'Sede', coordenadas: null });
     vi.mocked(roteiroSvoApi.porOrdem).mockResolvedValue({

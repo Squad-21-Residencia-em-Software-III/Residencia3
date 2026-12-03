@@ -26,17 +26,7 @@ export const RECURSOS_BACKEND = {
   confirmacaoAutomatica: recursosOperacionais.multiplasParadas && recursosOperacionais.capturaPeriodica &&
     flagAtiva(env.VITE_CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA, env.VITE_FASE3_CONFIRMACAO_AUTOMATICA),
 
-  /**
-   * SCRUM-178: `PATCH /solicitacoes-svo/:id/recusar` com `{ motivo_recusa }` e status RECUSADA.
-   * Serviço: `solicitacoesSvoApi.recusar`.
-   */
-  /**
-   * SCRUM-269: correção de contato e local e pedido de cancelamento no portal público. Depende das rotas
-   * da SCRUM-268 (contrato proposto em docs/scrum-269-correcao-cancelamento.md) e do acompanhamento externo.
-   * Desligado, a tela de acompanhamento continua só consultando. Serviço: `correcaoExternaApi`.
-   */
-  correcaoExternaSvo: recursosOperacionais.acompanhamentoExterno &&
-    flagAtiva(env.VITE_CORRECAO_EXTERNA_SVO_ATIVA, env.VITE_FASE3_CORRECAO_EXTERNA),
+  /** SCRUM-178: recusa de solicitações SVO. */
   recusaSvo: true,
 
   /**
@@ -64,13 +54,6 @@ export const RECURSOS_BACKEND = {
   lotacaoCabine: true,
 
   /**
-   * SCRUM-176 (banco) + SCRUM-182 (back): agendamento da coleta com `inicio_previsto` e
-   * `fim_previsto`, bloqueio de sobreposição (409) e confirmação de intervalo menor que 20 min.
-   * Serviço: `viagensApi.agendarColetaSvo`.
-   */
-  agendamentoTemporalSvo: import.meta.env.VITE_AGENDA_SVO_ATIVA === 'true',
-
-  /**
    * SCRUM-182: `GET /viagens/ordens-svo/pendentes`, ordens AGUARDANDO_ALOCACAO paginadas.
    * Desligado, a lista verifica o estado real da ordem no detalhe de cada solicitação confirmada. Serviço: `viagensApi.listarOrdensPendentesSvo`.
    */
@@ -83,21 +66,6 @@ export const RECURSOS_BACKEND = {
    */
   webPush: import.meta.env.VITE_WEB_PUSH_ATIVO === 'true',
 
-  /**
-   * SCRUM-203: fotos do odômetro na saída e na chegada. Depende do back (SCRUM-208/209), do banco
-   * (SCRUM-210) e do armazenamento privado (SCRUM-211), conforme docs/scrum-203-contrato-backend.md.
-   * Desligado, iniciar e finalizar funcionam como antes, sem foto e sem `evidencia_id`.
-   * Serviço: `evidenciasOdometroApi`.
-   */
-  fotosOdometro: import.meta.env.VITE_FOTOS_ODOMETRO_ATIVAS === 'true',
-
-  /**
-   * SCRUM-227: Central de Notificações In-App (sino, dropdown, leitura e polling econômico).
-   * Depende dos endpoints do backend (SCRUM-226) e da tabela `notificacoes` (SCRUM-225), conforme
-   * docs/contrato-notificacoes-in-app.md. Desligado, nenhuma chamada `/api/notificacoes/*` é feita.
-   * Serviço: `notificacoesApi`.
-   */
-  notificacoesInApp: import.meta.env.VITE_NOTIFICACOES_IN_APP_ATIVAS === 'true',
 };
 
 export type RecursoBackend = keyof typeof RECURSOS_BACKEND;

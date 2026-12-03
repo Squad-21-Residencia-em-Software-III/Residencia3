@@ -995,7 +995,7 @@ export default function SolicitarSvoPage() {
                   >
                     <Input
                       id={idCampo('nomeInstituicao')}
-                    {...atributosErroCampo('nomeInstituicao')}
+                      {...atributosErroCampo('nomeInstituicao')}
                       required
                       value={estado.nomeInstituicao}
                       maxLength={LIMITES_FORMULARIO_EXTERNO.nomeInstituicao.max}

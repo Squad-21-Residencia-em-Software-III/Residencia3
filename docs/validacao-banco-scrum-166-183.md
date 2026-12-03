@@ -73,7 +73,7 @@ O método `down`:
 ### 5.1. Tratamento Operacional de Ordens Legadas Sem Período
 Ordens criadas antes da `SCRUM-176` que permaneçam em status ativo (`ALOCADA` ou `EM_DESLOCAMENTO`) com `inicio_previsto IS NULL` e `fim_previsto IS NULL` acionam a trava de segurança de `validarAgendaSvo` (`409 CONFLITO_AGENDA`) caso uma nova coleta tente reservar o mesmo recurso:
 
-| Ordem (Exemplo Fictício) | `status` | Recurso Vinculado (Exemplo) | `inicio_previsto` / `fim_previsto` | Tratamento Operacional Antes de Ativar `VITE_AGENDA_SVO_ATIVA=true` |
+| Ordem (Exemplo Fictício) | `status` | Recurso Vinculado (Exemplo) | `inicio_previsto` / `fim_previsto` | Tratamento Operacional Antes de Publicar a agenda no frontend |
 | :---: | :--- | :--- | :---: | :--- |
 | `<ordem_legada_A>` | `ALOCADA` | `veiculo_id = <V1>`, `motorista_id = <M1>` | `NULL` / `NULL` | Reprogramar atribuindo período válido (`PATCH /api/viagens/ordens-svo/:id/reprogramar`) ou concluir/cancelar se for massa antiga de homologação. |
 | `<ordem_pendente_B>` | `AGUARDANDO_ALOCACAO` | `NULL` | `NULL` / `NULL` | Estado normal de fila pendente; receberá período no momento da alocação. |
@@ -83,7 +83,7 @@ Ordens criadas antes da `SCRUM-176` que permaneçam em status ativo (`ALOCADA` o
 2. Aplicar a migration com a credencial administrativa (`npm run migrate`) e validar o estado da role da aplicação (`npm run db:provisionar-app-user`).
 3. Executar o script de verificação isolada (`node scripts/validar-migration-alertas-svo-e-material-sensivel.cjs`).
 4. Implantar o backend atualizado e reconciliar eventuais ordens legadas de homologação em estado `ALOCADA` sem período.
-5. Habilitar `VITE_AGENDA_SVO_ATIVA=true` no build do frontend somente após a conclusão dos passos acima.
+5. Publicar o build do frontend somente após a conclusão dos passos acima.
 
 ---
 

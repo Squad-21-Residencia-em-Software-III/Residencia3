@@ -21,7 +21,7 @@ Comportamento comum aos dois:
 - **Sigilo:** a credencial fica só na memória da tela e vai no corpo, nunca na URL nem em storage. A chamada é pública: sem token, sem cookies, sem cache.
 - **Acessibilidade:** as ações ficam fora da região viva do resultado, para o leitor de tela não repetir o cartão a cada mudança.
 
-Chave: `VITE_CORRECAO_EXTERNA_SVO_ATIVA` (`correcaoExternaSvo`), que só vale com o acompanhamento externo ligado. Desligada, a tela continua só consultando, igual a antes.
+A correção e o pedido de cancelamento ficam disponíveis no acompanhamento externo quando a API devolve as ações autorizadas para o protocolo.
 
 ## Contrato da SCRUM-268 (back, PR #271)
 
@@ -78,7 +78,7 @@ O back da 268 entrou na develop pelo PR #271 e segue este contrato. Se mudar, o 
 
 A tela bloqueia consulta concorrente durante a escrita e aguarda a revalidação após conflito. Em caso de resultado incerto, a repetição manual usa o payload, a versão e a chave originais em memória. A atualização manual pode recuperar a leitura quando a revalidação falha. Trocar o protocolo ou a credencial descarta a tentativa e invalida respostas tardias.
 
-Campos em branco são omitidos. A semântica de remoção explícita e a transição persistida entre imóvel numerado e sem número precisam ser confirmadas pela SCRUM-268. A resposta de escrita precisa identificar o mesmo protocolo e trazer ações completas, versão avançada e, para cancelamento, o pedido registrado. A flag permanece desligada até validar as rotas, a política de replay e a projeção pública por HTTP real.
+Campos em branco são omitidos. A semântica de remoção explícita e a transição persistida entre imóvel numerado e sem número precisam ser confirmadas pela SCRUM-268. A resposta de escrita precisa identificar o mesmo protocolo e trazer ações completas, versão avançada e, para cancelamento, o pedido registrado.
 
 ## Conferência com o back da 268 (PR #271)
 

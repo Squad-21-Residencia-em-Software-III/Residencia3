@@ -14,6 +14,13 @@ import type { SolicitacaoViagem } from '../types/solicitacao';
 import type { Viagem } from '../types/viagem';
 import ViagensPage from './ViagensPage';
 
+beforeEach(() => {
+  vi.mocked(evidenciasOdometroApi.configuracao).mockResolvedValue({ fotos_disponiveis: false, excecoes_disponiveis: false });
+});
+vi.mock('../services/api/evidenciasOdometroApi', () => ({
+  evidenciasOdometroApi: { configuracao: vi.fn(), consultar: vi.fn() },
+}));
+
 vi.mock('../services/api/viagensApi', () => ({
   viagensApi: {
     listar: vi.fn(),
@@ -75,7 +82,6 @@ function abrir(url = '/viagens') {
 describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    RECURSOS_BACKEND.agendamentoTemporalSvo = true;
     sessao.perfil = 'ADMINISTRADOR';
     api.listarAlertasSvo.mockResolvedValue([]);
     // Viagem administrativa e ordem SVO com o mesmo id: cada uma só na sua aba
@@ -99,24 +105,21 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
 
   afterEach(() => {
     RECURSOS_BACKEND.minhasViagensAdministrativas = false;
-    RECURSOS_BACKEND.agendamentoTemporalSvo = false;
   });
 
-  it('desativa operações de coleta e consulta de alertas quando a flag está desligada', async () => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = false;
+  it('oferece agendamento e consulta alertas sem configuração de lançamento', async () => {
     abrir('/viagens?aba=svo');
-    expect(await screen.findByText(/operações de coleta SVO estão desabilitadas/)).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: /Agendar coleta/ })).toBeDisabled();
-    expect(api.listarAlertasSvo).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: /Agendar coleta/ })).toBeEnabled();
+    expect(api.listarAlertasSvo).toHaveBeenCalled();
   });
 
-  it.each(['AGENDADA', 'EM_ANDAMENTO'] as const)('não oferece ações no drawer SVO %s com agenda desativada', async (status) => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = false;
+  it.each([['AGENDADA', true], ['EM_ANDAMENTO', false]] as const)('respeita a disponibilidade de cancelar no drawer SVO %s', async (status, cancelavel) => {
     api.listar.mockResolvedValue([{ ...viagem(7, 'SVO', 'Rua das Flores'), status }]);
     abrir('/viagens?aba=svo');
     await userEvent.click(await screen.findByText('Rua das Flores'));
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).queryByRole('button', { name: /Iniciar viagem|Finalizar viagem|Cancelar viagem/ })).not.toBeInTheDocument();
+    expect(Boolean(within(drawer).queryByRole('button', { name: 'Cancelar viagem' }))).toBe(cancelavel);
+    expect(within(drawer).queryByRole('button', { name: /Iniciar viagem|Finalizar viagem/ })).not.toBeInTheDocument();
   });
 
   it('restaura a busca e o status da própria operação ao voltar à aba', async () => {
@@ -294,17 +297,12 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
     vi.clearAllMocks();
     api.listar.mockReset();
     api.registrarChegadaLocalSvo.mockReset();
-    RECURSOS_BACKEND.agendamentoTemporalSvo = true;
     sessao.perfil = 'ADMINISTRADOR';
     api.listarAlertasSvo.mockResolvedValue([]);
     api.listarOrdensPendentesSvo.mockResolvedValue([]);
     vi.mocked(veiculosApi.listar).mockResolvedValue([]);
     vi.mocked(veiculosApi.listarOcupacaoSvo).mockResolvedValue([]);
     vi.mocked(motoristasApi.listar).mockResolvedValue([]);
-  });
-
-  afterEach(() => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = false;
   });
 
   it.each([
@@ -578,11 +576,11 @@ describe('ViagensPage: fotos do odômetro no detalhe (SCRUM-207)', () => {
   });
 
   afterEach(() => {
-    RECURSOS_BACKEND.fotosOdometro = false;
     sessao.perfil = 'ADMINISTRADOR';
   });
 
-  it('desligado, o detalhe não oferece as fotos', async () => {
+  it('o detalhe não oferece fotos quando o armazenamento está indisponível', async () => {
+    vi.mocked(evidenciasOdometroApi.configuracao).mockResolvedValue({ fotos_disponiveis: false, excecoes_disponiveis: false });
     abrir();
     fireEvent.click(await screen.findByTitle('Ver detalhes da viagem'));
     expect(await screen.findByText('Viagem #7')).toBeInTheDocument();
@@ -590,7 +588,6 @@ describe('ViagensPage: fotos do odômetro no detalhe (SCRUM-207)', () => {
   });
 
   it('Gestor de Frota abre as fotos da viagem administrativa', async () => {
-    RECURSOS_BACKEND.fotosOdometro = true;
     abrir();
     fireEvent.click(await screen.findByTitle('Ver detalhes da viagem'));
     fireEvent.click(await screen.findByRole('button', { name: /Fotos do odômetro/ }));

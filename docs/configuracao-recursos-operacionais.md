@@ -35,6 +35,14 @@ O backend carrega as flags no início do processo. O frontend usa as nove chaves
 - Portal manual, acompanhamento externo e mapas têm flags independentes. A emergência exige GPS obrigatório e autorização. A confirmação automática exige múltiplas paradas, captura periódica e parâmetros homologados. Cada categoria de retenção exige inventário, simulação e autorização próprios.
 - O servidor aplica as permissões e valida a disponibilidade por operação. Rotas bloqueadas mantêm o retorno `404 RECURSO_DESATIVADO`. Viagens em andamento continuam utilizando a política registrada na saída.
 
+## Recursos disponíveis por padrão
+
+- A agenda temporal e as operações de coleta SVO usam a API autenticada. Valide a versão do schema e da API antes de publicar o frontend.
+- Fotos de odômetro e exceções seguem a disponibilidade informada pela API. No Render, configure o armazenamento privado, a cota e as políticas de obrigatoriedade e exceção conforme o [guia de odômetro](operacao-odometro-e-agenda-svo.md).
+- A central de notificações fica disponível para usuários autenticados. No Render, defina `NOTIFICACOES_ATIVAS=true` após validar as migrations e a role de publicação. Use `false` para suspender novas publicações. Web Push tem seu próprio controle no Vercel e depende das chaves VAPID e do consentimento.
+- As ações de correção e pedido de cancelamento seguem a disponibilidade do acompanhamento externo e o estado e a credencial da solicitação. As duas chaves de exposição pública continuam independentes e exigem aceite institucional.
+- Mapas e geocodificação dependem da aprovação de privacidade e dos provedores. Os controles de GPS, retenção e confirmação automática mantêm as pré-condições operacionais.
+
 ## Transição por ambiente
 
 1. No desenvolvimento e no Docker Compose, aplique a tabela ao `.env` do backend e aos arquivos `.env*` usados pelo Vite. Para instalações novas, use as chaves atuais dos exemplos.

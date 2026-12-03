@@ -11,7 +11,7 @@ import { downloadBlob, request } from './http';
 type ReferenciaViagem = Pick<Viagem, 'id' | 'tipo_operacao'>;
 
 /**
- * Fotos do odômetro (SCRUM-203). Só é usado com o interruptor `fotosOdometro` ligado.
+ * Fotos do odômetro (SCRUM-203).
  * Contrato: docs/scrum-203-contrato-backend.md.
  */
 export const evidenciasOdometroApi = {

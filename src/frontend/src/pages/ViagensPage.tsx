@@ -194,10 +194,8 @@ function PainelViagens({
   const location = useLocation();
   const { pode, podeNaFrota } = usePermissao();
   const isSvo = operacao === 'SVO';
-  const agendaSvoAtiva = recursoAtivo('agendamentoTemporalSvo');
   // Fotos do odômetro (SCRUM-203): cada gestor só na própria operação; o Administrador nas duas
   const podeConsultarOdometro =
-    recursoAtivo('fotosOdometro') &&
     !somenteProprias &&
     podeNaFrota('evidenciasOdometro.ver', operacao);
   const [configuracaoOdometro, setConfiguracaoOdometro] = useState<Awaited<
@@ -230,7 +228,7 @@ function PainelViagens({
   // só o Motorista SVO executa; gestores e Administrador acompanham sem as ações operacionais.
   const podeExecutar =
     !somenteProprias && (isSvo ? pode('viagens.executarSvo') : pode('viagens.executar'));
-  const podeRegistrarChegada = isSvo && agendaSvoAtiva && podeExecutar;
+  const podeRegistrarChegada = isSvo && podeExecutar;
   const [viagens, setViagens] = useState<Viagem[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
@@ -312,7 +310,7 @@ function PainelViagens({
   };
 
   const carregarViagens = useCallback(async () => {
-    if (podeAlocarSvo && agendaSvoAtiva) {
+    if (podeAlocarSvo) {
       try {
         setAlertasSvo(await viagensApi.listarAlertasSvo());
         setErroAlertas(null);
@@ -332,7 +330,7 @@ function PainelViagens({
     } finally {
       setCarregando(false);
     }
-  }, [operacao, somenteProprias, podeAlocarSvo, agendaSvoAtiva]);
+  }, [operacao, somenteProprias, podeAlocarSvo]);
 
   useEffect(() => {
     carregarViagens();
@@ -360,11 +358,11 @@ function PainelViagens({
   const solicitacaoSvoDoAtalho: number | undefined = location.state?.agendarSolicitacaoSvoId;
   const [atalhoUsado, setAtalhoUsado] = useState(false);
   useEffect(() => {
-    if (!agendaSvoAtiva || atalhoUsado || !solicitacaoSvoDoAtalho || carregandoPendentes) return;
+    if (atalhoUsado || !solicitacaoSvoDoAtalho || carregandoPendentes) return;
     const ordem = pendentes.find((p) => p.solicitacao_id === solicitacaoSvoDoAtalho);
     if (ordem) setOrdemAgendar(ordem);
     setAtalhoUsado(true);
-  }, [agendaSvoAtiva, atalhoUsado, solicitacaoSvoDoAtalho, carregandoPendentes, pendentes]);
+  }, [atalhoUsado, solicitacaoSvoDoAtalho, carregandoPendentes, pendentes]);
 
   // Veículos e motoristas buscados a cada abertura, para refletir os status atuais
   useEffect(() => {
@@ -589,11 +587,6 @@ function PainelViagens({
 
   return (
     <div className="grid w-full min-w-0 gap-5">
-      {isSvo && !agendaSvoAtiva && (
-        <Alert tone="info">
-          A agenda temporal e as operações de coleta SVO estão desabilitadas neste ambiente.
-        </Alert>
-      )}
       {erroAlertas && (
         <Alert tone="warning">Não foi possível atualizar os alertas SVO: {erroAlertas}</Alert>
       )}
@@ -691,7 +684,6 @@ function PainelViagens({
                     <td className="text-right whitespace-nowrap">
                       <Button
                         size="sm"
-                        disabled={!agendaSvoAtiva}
                         onClick={() => setOrdemAgendar(o)}
                       >
                         <CalendarClock size={13} className="mr-1" /> Agendar coleta
@@ -983,7 +975,7 @@ function PainelViagens({
                     )}
                     <td>
                       <Badge tone={obterBadgeToneStatus(v.status)}>{rotuloStatusViagem(v)}</Badge>
-                      {isSvo && agendaSvoAtiva && v.status === 'AGENDADA' && v.inicio_previsto && (
+                      {isSvo && v.status === 'AGENDADA' && v.inicio_previsto && (
                         <span className="block text-xs text-slate-500">
                           {v.liberada_em ? 'Liberada para saída' : 'Aguardando liberação'}
                         </span>
@@ -1005,7 +997,7 @@ function PainelViagens({
                                 Reprogramar
                               </Button>
                             )}
-                            {podeAlocarSvo && agendaSvoAtiva && (
+                            {podeAlocarSvo && (
                               <Button
                                 variant="outline"
                                 size="sm"
@@ -1024,7 +1016,7 @@ function PainelViagens({
                                 Reagendar coleta
                               </Button>
                             )}
-                            {podeExecutar && (!isSvo || agendaSvoAtiva) && (
+                            {podeExecutar && (
                               <Button
                                 variant="primary"
                                 size="sm"
@@ -1037,7 +1029,7 @@ function PainelViagens({
                                 <Play size={13} className="mr-1" /> Iniciar
                               </Button>
                             )}
-                            {podeCancelar && (!isSvo || agendaSvoAtiva) && (
+                            {podeCancelar && (
                               <Button
                                 variant="danger-outline"
                                 size="sm"
@@ -1070,7 +1062,7 @@ function PainelViagens({
                                 : 'Cheguei ao local'}
                             </Button>
                           )}
-                        {viagemEmCurso(v.status) && podeExecutar && (!isSvo || agendaSvoAtiva) && (
+                        {viagemEmCurso(v.status) && podeExecutar && (
                           <Button
                             variant="primary"
                             size="sm"
@@ -1178,7 +1170,7 @@ function PainelViagens({
         mensagemSucesso={mensagemSucesso}
         mensagemErro={mensagemErro}
         onIniciar={
-          podeExecutar && (!isSvo || agendaSvoAtiva)
+          podeExecutar
             ? (v) => {
                 setChaveDetalhes(null);
                 setViagemIniciar(v);
@@ -1186,7 +1178,7 @@ function PainelViagens({
             : undefined
         }
         onFinalizar={
-          podeExecutar && (!isSvo || agendaSvoAtiva)
+          podeExecutar
             ? (v) => {
                 setChaveDetalhes(null);
                 setViagemFinalizar(v);
@@ -1194,7 +1186,7 @@ function PainelViagens({
             : undefined
         }
         onCancelar={
-          podeCancelar && (!isSvo || agendaSvoAtiva)
+          podeCancelar
             ? (v) => {
                 setChaveDetalhes(null);
                 setViagemCancelar(v);

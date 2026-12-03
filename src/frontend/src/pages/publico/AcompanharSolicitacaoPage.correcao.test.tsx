@@ -8,7 +8,6 @@ import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi'
 import { ApiError } from '../../services/api/http'
 
 // SCRUM-269 com a chave ligada: a página usa a consulta com ações e mostra correção e cancelamento.
-vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: (r: string) => r === 'correcaoExternaSvo' }))
 vi.mock('../../services/api/solicitacaoExternaApi', async (original) => ({
   ...(await original<typeof import('../../services/api/solicitacaoExternaApi')>()),
   solicitacaoExternaApi: { consultar: vi.fn() },

@@ -452,9 +452,9 @@ Em Solicitações, Administrador entra em Administrativo e Gestor SVO entra em S
 
 O cadastro interno SVO envia somente `dados_solicitante`, `local_ocorrencia` e `material_sensivel` para `POST /api/solicitacoes-svo`. O servidor define registrante e status. Após resposta de sucesso, a tela mostra o ID retornado e atualiza a fila em triagem. Confirmação e recusa reutilizam o drawer existente; a ordem mostrada é a resposta do servidor. O link para Viagens abre SVO.
 
-Em Viagens, o Gestor SVO consulta as viagens administrativas que solicitou em `GET /api/viagens/minhas`. A fila SVO usa `GET /api/viagens/ordens-svo/pendentes` com paginação. O agendamento temporal, a reprogramação, os conflitos por recurso e a confirmação de intervalo reduzido usam o contrato [SCRUM-166](scrum-166-contrato-backend.md) após habilitar `VITE_AGENDA_SVO_ATIVA=true`. A capacidade de corpos SVO e a lotação da cabine são campos independentes. A lotação inclui o motorista.
+Em Viagens, o Gestor SVO consulta as viagens administrativas que solicitou em `GET /api/viagens/minhas`. A fila SVO usa `GET /api/viagens/ordens-svo/pendentes` com paginação. O agendamento temporal, a reprogramação, os conflitos por recurso e a confirmação de intervalo reduzido usam o contrato [SCRUM-166](scrum-166-contrato-backend.md). A capacidade de corpos SVO e a lotação da cabine são campos independentes. A lotação inclui o motorista.
 
-Em **Viagens**, a configuração do backend determina a disponibilidade de foto, a obrigatoriedade e a fila **Pedidos sem foto**. O build precisa de `VITE_FOTOS_ODOMETRO_ATIVAS=true`. Consulte o [guia de ativação e retenção](operacao-odometro-e-agenda-svo.md).
+Em **Viagens**, a configuração do backend determina a disponibilidade de foto, a obrigatoriedade e a fila **Pedidos sem foto**. Consulte o [guia de ativação e retenção](operacao-odometro-e-agenda-svo.md).
 
 
 O campo legado `material_sensivel` é mantido pelo contrato SVO para compatibilidade. A interface SVO trata toda coleta como sensível e a opção de marcar material sensível está no fluxo administrativo. A Fase 2 usa 17 eventos: A1–A10, S1 e S3–S8. [Eventos e canais](notificacoes-fase2.md)
