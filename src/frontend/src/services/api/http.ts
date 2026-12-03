@@ -84,6 +84,7 @@ export const tokenStorage = {
 };
 
 export const TRAVA_COOKIE_AUTH = 'fsph-auth-cookie';
+export const TIMEOUT_REFRESH_MS = 10_000;
 
 /**
  * Serializa operações que leem/atualizam os cookies de sessão e CSRF entre abas do navegador
@@ -102,16 +103,23 @@ async function renovarSessao(revisao: number): Promise<boolean> {
   try {
     return await comTravaDeCookie(async () => {
       if (revisao !== revisaoSessao) return false;
-      const resposta = await fetch(new URL(`${BASE_URL}/auth/refresh`, window.location.origin), {
-        method: 'POST',
-        headers: { Accept: 'application/json', ...cabecalhoCsrf() },
-        credentials: 'include',
-      });
-      if (!resposta.ok) return false;
-      const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
-      if (!sessao?.token || revisao !== revisaoSessao) return false;
-      accessToken = sessao.token;
-      return true;
+      const controle = new AbortController();
+      const temporizador = setTimeout(() => controle.abort(), TIMEOUT_REFRESH_MS);
+      try {
+        const resposta = await fetch(new URL(`${BASE_URL}/auth/refresh`, window.location.origin), {
+          method: 'POST',
+          headers: { Accept: 'application/json', ...cabecalhoCsrf() },
+          credentials: 'include',
+          signal: controle.signal,
+        });
+        if (!resposta.ok) return false;
+        const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
+        if (!sessao?.token || revisao !== revisaoSessao) return false;
+        accessToken = sessao.token;
+        return true;
+      } finally {
+        clearTimeout(temporizador);
+      }
     });
   } catch {
     return false;

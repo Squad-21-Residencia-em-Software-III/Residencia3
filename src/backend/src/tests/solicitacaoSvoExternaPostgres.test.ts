@@ -1296,7 +1296,7 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
   });
 
   it('flag desligada bloqueia sem gravar nada', async () => {
-    env.recursosOperacionais = carregarRecursosOperacionais({});
+    env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'false' });
     const antes = await contarExternas();
     const resposta = await enviar(corpo(), tentativa());
     expect(resposta.status).toBe(404);

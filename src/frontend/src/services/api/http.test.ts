@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EVENTO_SESSAO_EXPIRADA,
+  TIMEOUT_REFRESH_MS,
   TRAVA_COOKIE_AUTH,
   limparResiduosArmazenamento,
   request,
@@ -178,6 +179,49 @@ describe('http: token em memória e silent refresh via cookie HttpOnly', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(navigator, 'locks', { configurable: true, value: locksOriginais });
+    }
+  });
+
+  it('aborta /auth/refresh após TIMEOUT_REFRESH_MS e libera a trava fsph-auth-cookie sem loop', async () => {
+    vi.useFakeTimers();
+    tokenStorage.set('access-expirado');
+    let travaLiberada = false;
+    const locksOriginais = navigator.locks;
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {
+        request: vi.fn(async (_nome: string, cb: () => Promise<unknown>) => {
+          try {
+            return await cb();
+          } finally {
+            travaLiberada = true;
+          }
+        }),
+      },
+    });
+
+    try {
+      fetchMock
+        .mockResolvedValueOnce(resposta(401, { erro: 'Token inválido ou expirado' }))
+        .mockImplementationOnce(
+          (_url: URL, init?: { signal?: AbortSignal }) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+            }),
+        );
+
+      const pendente = request('GET', '/veiculos');
+      const capturado = pendente.catch((erro: unknown) => erro);
+
+      await vi.advanceTimersByTimeAsync(TIMEOUT_REFRESH_MS + 50);
+
+      await expect(capturado).resolves.toMatchObject({ status: 401 });
+      expect(travaLiberada).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(tokenStorage.get()).toBeNull();
+    } finally {
+      Object.defineProperty(navigator, 'locks', { configurable: true, value: locksOriginais });
+      vi.useRealTimers();
     }
   });
 

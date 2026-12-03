@@ -20,10 +20,11 @@ const recursosOperacionais = {
     true,
   ),
   mapasSvo: flagAtiva(env.VITE_MAPAS_SVO_ATIVOS, env.VITE_FASE3_MAPAS_SVO, true),
-  portalSvo: flagAtiva(env.VITE_PORTAL_SVO_ATIVO, env.VITE_FASE3_PORTAL_SVO),
+  portalSvo: flagAtiva(env.VITE_PORTAL_SVO_ATIVO, env.VITE_FASE3_PORTAL_SVO, true),
   acompanhamentoExterno: flagAtiva(
     env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO,
     env.VITE_FASE3_ACOMPANHAMENTO_EXTERNO,
+    true,
   ),
   gpsObrigatorio: flagAtiva(env.VITE_GPS_OBRIGATORIO_ATIVO, env.VITE_FASE3_GPS_OBRIGATORIO),
   capturaPeriodica: flagAtiva(

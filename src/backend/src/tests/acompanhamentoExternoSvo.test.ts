@@ -382,6 +382,7 @@ describe('SCRUM-266 — Credenciais e API segura de acompanhamento externo SVO',
           JWT_SECRET: 'segredo_jwt_producao_muito_forte_e_aleatorio_32chars',
           CORS_ORIGIN: 'https://fsph.exemplo.gov.br',
           TRUST_PROXY: '1',
+          AVISO_PRIVACIDADE_SVO_VERSOES: '2026-11-v1',
           ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
         });
       expect(envSemSegredoProd).toThrow(/CREDENCIAL_EXTERNA_SVO_SECRET/);
@@ -393,6 +394,7 @@ describe('SCRUM-266 — Credenciais e API segura de acompanhamento externo SVO',
         CREDENCIAL_EXTERNA_SVO_KEY_VERSION: '2',
         CREDENCIAL_EXTERNA_SVO_PREVIOUS_SECRETS:
           '1:chave_dedicada_svo_versao_1_anterior_muito_forte',
+        AVISO_PRIVACIDADE_SVO_VERSOES: '2026-11-v1',
         CORS_ORIGIN: 'https://fsph.exemplo.gov.br',
         TRUST_PROXY: '1',
         ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',

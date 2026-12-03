@@ -64,6 +64,8 @@ const RECURSOS_ATIVOS_POR_PADRAO: ReadonlySet<VariavelOperacional> = new Set([
   VARIAVEIS_RECURSOS_OPERACIONAIS.mapasInternos,
   VARIAVEIS_RECURSOS_OPERACIONAIS.multiplasParadas,
   VARIAVEIS_RECURSOS_OPERACIONAIS.mapasSvo,
+  VARIAVEIS_RECURSOS_OPERACIONAIS.portalSvo,
+  VARIAVEIS_RECURSOS_OPERACIONAIS.acompanhamentoExterno,
 ]);
 
 export function carregarRecursosOperacionais(origem: Record<string, string | undefined>) {

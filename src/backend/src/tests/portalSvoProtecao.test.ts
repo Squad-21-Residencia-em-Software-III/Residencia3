@@ -45,7 +45,7 @@ it('mantém o mapa público desligado e as rotas internas autenticadas', async (
   });
   await request(app).get(PUBLICO + '/buscar?cep=49000-000').expect(404).expect('Cache-Control', 'private, no-store');
   await request(app).get('/api/mapas/buscar?cep=49000-000').expect(401);
-  env.recursosOperacionais = carregarRecursosOperacionais({});
+  env.recursosOperacionais = carregarRecursosOperacionais({ PORTAL_SVO_ATIVO: 'false' });
   await request(app).post(FORMULARIO).send({}).expect(404).expect('Cache-Control', 'private, no-store');
 });
 

@@ -9,13 +9,13 @@ const recursosOriginais = env.recursosOperacionais;
 afterEach(() => { env.recursosOperacionais = recursosOriginais; });
 
 describe('Configuração dos recursos operacionais', () => {
-  it('ativa mapas e múltiplas paradas por padrão, mantém demais desligadas e respeita kill switch e valor inválido', () => {
+  it('ativa mapas, múltiplas paradas, portal SVO e acompanhamento por padrão, mantém demais desligadas e respeita kill switch e valor inválido', () => {
     expect(carregarRecursosOperacionais({ NODE_ENV: 'production' }).flags).toEqual({
       mapasInternos: true,
       multiplasParadas: true,
       mapasSvo: true,
-      portalSvo: false,
-      acompanhamentoExterno: false,
+      portalSvo: true,
+      acompanhamentoExterno: true,
       gpsObrigatorio: false,
       emergenciaGps: false,
       capturaPeriodica: false,
@@ -28,7 +28,15 @@ describe('Configuração dos recursos operacionais', () => {
       MAPAS_INTERNOS_ATIVOS: 'false',
       MULTIPLAS_PARADAS_ATIVAS: 'false',
       MAPAS_SVO_ATIVOS: 'false',
-    }).flags).toMatchObject({ mapasInternos: false, multiplasParadas: false, mapasSvo: false });
+      PORTAL_SVO_ATIVO: 'false',
+      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false',
+    }).flags).toMatchObject({
+      mapasInternos: false,
+      multiplasParadas: false,
+      mapasSvo: false,
+      portalSvo: false,
+      acompanhamentoExterno: false,
+    });
     const { flags, diagnostico } = carregarRecursosOperacionais({
       PORTAL_SVO_ATIVO: 'true', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true', MAPAS_INTERNOS_ATIVOS: 'sim', MAPAS_SVO_ATIVOS: 'false',
     });
@@ -37,7 +45,9 @@ describe('Configuração dos recursos operacionais', () => {
   });
 
   it.each([
-    [undefined, undefined, false],
+    [undefined, undefined, true],
+    ['false', undefined, false],
+    [undefined, 'false', false],
     [undefined, 'true', true],
     ['true', undefined, true],
     ['true', 'true', true],
