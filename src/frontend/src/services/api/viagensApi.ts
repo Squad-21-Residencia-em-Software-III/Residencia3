@@ -184,19 +184,31 @@ export const viagensApi = {
     km_inicial: number,
     evidenciaId?: string,
     marcoGps?: EntradaMarcoGps,
+    signal?: AbortSignal,
   ) =>
     request<Viagem>('PATCH', `/viagens/${id}/iniciar`, {
       body: { tipo_operacao, km_inicial, ...comEvidencia(evidenciaId), ...comMarcoGps(marcoGps) },
+      signal,
     }),
 
-  registrarChegadaLocalSvo: async (ordemId: number, marcoGps?: EntradaMarcoGps) => {
+  registrarChegadaLocalSvo: async (
+    ordemId: number,
+    marcoGps?: EntradaMarcoGps,
+    signal?: AbortSignal,
+  ) => {
+    const timeoutSignal = AbortSignal.timeout(30_000);
+    const sinalCombinado =
+      signal && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([signal, timeoutSignal])
+        : (signal ?? timeoutSignal);
     try {
       return await request<Viagem>('PATCH', `/viagens/ordens-svo/${ordemId}/chegar-local`, {
         ...(marcoGps ? { body: { marco_gps: marcoGps } } : {}),
-        signal: AbortSignal.timeout(30_000),
+        signal: sinalCombinado,
       });
     } catch (error) {
       if (error instanceof ApiError && error.codigo === CODIGO_CANCELADO) {
+        if (signal?.aborted) throw error;
         throw new ApiError('O servidor demorou a responder. Tente novamente.', 0);
       }
       throw error;
@@ -209,9 +221,11 @@ export const viagensApi = {
     km_final: number,
     evidenciaId?: string,
     marcoGps?: EntradaMarcoGps,
+    signal?: AbortSignal,
   ) =>
     request<Viagem>('PATCH', `/viagens/${id}/finalizar`, {
       body: { tipo_operacao, km_final, ...comEvidencia(evidenciaId), ...comMarcoGps(marcoGps) },
+      signal,
     }),
 
   finalizarDeslocamentoSvo: (
@@ -219,12 +233,14 @@ export const viagensApi = {
     km_final: number,
     evidenciaId?: string,
     marcoGps?: EntradaMarcoGps,
+    signal?: AbortSignal,
   ) =>
     request<{ deslocamentoId: number; status: 'CONCLUIDO' }>(
       'PATCH',
       `/viagens/deslocamentos-svo/${id}/finalizar`,
       {
         body: { km_final, ...comEvidencia(evidenciaId), ...comMarcoGps(marcoGps) },
+        signal,
       },
     ),
 

@@ -19,7 +19,10 @@ import {
 import type { Perfil, Usuario } from '../types/usuario';
 import { CHAVE_CLIQUE_PUSH } from '../sw/logicaPushSw';
 import { suspenderApresentacao } from '../sw/estadoPush';
-import { limparFilaOffline } from '../services/offline/filaOfflineDb';
+import {
+  invalidarGravacoesFilaAnteriores,
+  limparFilaOffline,
+} from '../services/offline/filaOfflineDb';
 import { notificarMudancaFilaEntreAbas } from '../services/offline/motorFilaOffline';
 import { comLimite, invalidarOperacoesPush } from '../utils/operacoesPush';
 import { ehRotaPublicaAnonima, ehRotaPublicaComSessaoConhecida } from '../utils/rotasPublicas';
@@ -156,6 +159,8 @@ async function concluirLogout(marcadorEsperado?: string) {
 interface AuthContextValue {
   usuario: Usuario | null;
   versaoSessao: number;
+  /** Identificador opaco da geração da sessão ativa (nunca token ou credencial). */
+  geracaoSessao?: string | null;
   /** true enquanto a sessão (cookie HttpOnly) está sendo verificada via silent refresh. */
   carregando: boolean;
   /** Preenchido quando uma sessão previamente iniciada falha ao ser verificada em rota pública. */
@@ -187,6 +192,7 @@ export function AuthProvider({
 }) {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const [versaoSessao, avancarSessao] = useState(0);
+  const [geracaoSessao, setGeracaoSessao] = useState<string | null>(null);
   const [falhaVerificacaoSessao, setFalhaVerificacaoSessao] =
     useState<FalhaVerificacaoSessao | null>(null);
   const [restauracaoPendente, setRestauracaoPendente] = useState(true);
@@ -241,6 +247,7 @@ export function AuthProvider({
       .then((resultado) => {
         if (!atual() || !resultado || logoutPendente()) return;
         geracaoObservadaRef.current = resultado.geracaoConfirmada;
+        setGeracaoSessao(resultado.geracaoConfirmada);
         setIgnorarSessaoNestaAba(false);
         setFalhaVerificacaoSessao(null);
         tokenStorage.set(resultado.sessao.token);
@@ -301,8 +308,10 @@ export function AuthProvider({
   const limparSessaoLocalAba = useCallback(() => {
     geracaoAuth.current += 1;
     geracaoObservadaRef.current = null;
+    setGeracaoSessao(null);
     avancarSessao((versao) => versao + 1);
     invalidarOperacoesPush();
+    invalidarGravacoesFilaAnteriores();
     tokenStorage.clear();
     setRestauracaoPendente(false);
     setFalhaVerificacaoSessao(null);
@@ -395,6 +404,7 @@ export function AuthProvider({
     });
     garantirAtual();
     geracaoObservadaRef.current = novaGeracao;
+    setGeracaoSessao(novaGeracao);
     setIgnorarSessaoNestaAba(false);
     avancarSessao((versao) => versao + 1);
     invalidarOperacoesPush();
@@ -419,8 +429,9 @@ export function AuthProvider({
     marcarLogout(marcadorLogout);
     invalidarIndicadorCompartilhado(geracaoSaindo);
     void encerrarPushAoSair(tokenSaindo);
+    invalidarGravacoesFilaAnteriores();
     notificarMudancaFilaEntreAbas('LIMPA');
-    void limparFilaOffline().catch(() => undefined);
+    void limparFilaOffline(undefined, geracaoSaindo).catch(() => undefined);
     limparSessaoLocalAba();
     try {
       sessionStorage.removeItem(CHAVE_CLIQUE_PUSH);
@@ -452,6 +463,7 @@ export function AuthProvider({
     () => ({
       usuario,
       versaoSessao,
+      geracaoSessao,
       carregando,
       falhaVerificacaoSessao,
       retentarVerificacaoSessao,
@@ -463,6 +475,7 @@ export function AuthProvider({
     [
       usuario,
       versaoSessao,
+      geracaoSessao,
       carregando,
       falhaVerificacaoSessao,
       retentarVerificacaoSessao,
