@@ -769,6 +769,10 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
       await admin('gestores_unidades').where({ usuario_id: semAssociacao.id }).delete();
       await request(app).get(`${base}/detalhes-externos`).set('Authorization', semAssociacao.token).expect(403);
       await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', semAssociacao.token).send({}).expect(403);
+      const revogado = await conta(admin, 'GESTOR_SVO');
+      await admin('usuarios').where({ id: revogado.id }).increment('versao_sessao', 1);
+      await request(app).get(`${base}/detalhes-externos`).set('Authorization', revogado.token).expect(401);
+      await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', revogado.token).send({}).expect(401);
       const detalhes = await request(app).get(`${base}/detalhes-externos`).set('Authorization', gestorSvo.token).expect(200);
       expect(detalhes.headers['cache-control']).toContain('no-store');
       expect(detalhes.body).toMatchObject({ tipo_solicitante: 'PESSOA_FISICA', numero_imovel: '10' });

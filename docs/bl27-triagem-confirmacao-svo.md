@@ -122,7 +122,7 @@ O detalhe de triagem também apresenta o indicador de possível duplicidade como
 
 A triagem consulta sob demanda `GET /solicitacoes-svo/:id/detalhes-externos` com projeção mínima e sem cache; documentos, dados médicos, credenciais e contatos não integram essa resposta. A conferência manual é registrada pelo gestor em `POST /:id/verificacao-autenticidade`, com auditoria, sem consulta automática a bases externas. A correção de endereço usa `PATCH /:id/local-triagem`, com versão, bloqueio transacional e auditoria. O endereço operacional em `solicitacoes_svo.local_ocorrencia` continua canônico; coordenadas opcionais são gravadas conjuntamente ou invalidadas.
 
-Os novos endpoints seguem a autorização e associação SVO das rotas existentes. A prova HTTP em PostgreSQL 18 descartável com role restrita cobre negação por perfil, dados minimizados, auditoria e duas correções concorrentes. A revisão independente continua necessária; não se trata de homologação institucional.
+Os novos endpoints revalidam sessão, perfil e associação SVO dentro da transação, mantendo bloqueios de leitura até o commit. A prova HTTP em PostgreSQL 18 descartável com role restrita cobre negação por perfil, dados minimizados, auditoria e duas correções concorrentes. A revisão independente continua necessária; não se trata de homologação institucional.
 
 
 ### Evidência integrada da triagem externa

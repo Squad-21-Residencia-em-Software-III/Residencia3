@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { triagemExternaSvoService } from '../services/triagemExternaSvoService';
 import { idParamSchema } from '../validators/comuns';
 import { confirmarSolicitacaoSvoSchema } from '../validators/solicitacaoSvoSchemas';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { cancelamentoExternoSvoController } from '../controllers/cancelamentoExternoSvoController';
 import { PERFIS } from '../constants/perfis';
 import { acompanhamentoExternoSvoController } from '../controllers/acompanhamentoExternoSvoController';
@@ -25,16 +25,16 @@ solicitacaoSvoRoutes.get('/', solicitacaoSvoController.listar);
 solicitacaoSvoRoutes.get('/:id', solicitacaoSvoController.buscarPorId);
 solicitacaoSvoRoutes.get('/:id/detalhes-externos', async (req, res) => {
   const { id } = idParamSchema.parse(req.params);
-  res.set('Cache-Control', 'private, no-store').json(await triagemExternaSvoService.detalhes(id, usuarioAutenticado(req)));
+  res.set('Cache-Control', 'private, no-store').json(await triagemExternaSvoService.detalhes(id, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
 });
 solicitacaoSvoRoutes.post('/:id/verificacao-autenticidade', async (req, res) => {
   const { id } = idParamSchema.parse(req.params);
   confirmarSolicitacaoSvoSchema.parse(req.body ?? {});
-  res.json(await triagemExternaSvoService.registrarVerificacao(id, usuarioAutenticado(req)));
+  res.json(await triagemExternaSvoService.registrarVerificacao(id, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
 });
 solicitacaoSvoRoutes.patch('/:id/local-triagem', async (req, res) => {
   const { id } = idParamSchema.parse(req.params);
-  res.json(await triagemExternaSvoService.corrigirLocal(id, req.body, usuarioAutenticado(req)));
+  res.json(await triagemExternaSvoService.corrigirLocal(id, req.body, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
 });
 solicitacaoSvoRoutes.post('/', solicitacaoSvoController.registrar);
 // Início verificável de análise na triagem de solicitação externa (SCRUM-266 / SCRUM-270)
