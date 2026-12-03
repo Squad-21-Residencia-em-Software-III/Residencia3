@@ -17,17 +17,19 @@ export function BarraFilaOffline() {
   if (!usuario || !fila) return null;
 
   const {
+    ativo,
     itens,
     estadoMotor,
     etapaSyncAtiva,
     contagemPendentes,
     contagemAtencao,
     contagemExpirados,
+    erroArmazenamento,
     abrirPainel,
     sincronizarAgora,
   } = fila;
 
-  if (itens.length === 0 && estadoMotor !== 'SINCRONIZANDO') {
+  if (itens.length === 0 && estadoMotor !== 'SINCRONIZANDO' && !erroArmazenamento) {
     return <PainelFilaOffline />;
   }
 
@@ -38,7 +40,17 @@ export function BarraFilaOffline() {
   let texto = `${contagemPendentes} ${contagemPendentes === 1 ? 'registro aguardando conexão' : 'registros aguardando conexão'} na fila offline.`;
   let rotuloBotao = `Ver fila (${itens.length})`;
 
-  if (estadoMotor === 'SINCRONIZANDO') {
+  if (!ativo) {
+    classe = 'border-amber-300 bg-warning-bg text-warning';
+    icone = <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />;
+    texto = `Fila offline desativada para novos envios (${itens.length} registro${itens.length === 1 ? '' : 's'} pendente${itens.length === 1 ? '' : 's'} para revisão ou descarte).`;
+    rotuloBotao = `Revisar fila (${itens.length})`;
+  } else if (erroArmazenamento && itens.length === 0) {
+    classe = 'border-danger/35 bg-danger-soft text-danger-strong';
+    icone = <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />;
+    texto = erroArmazenamento;
+    rotuloBotao = 'Ver detalhes';
+  } else if (estadoMotor === 'SINCRONIZANDO') {
     classe = 'border-info/35 bg-primary-soft text-info';
     icone = <Loader2 size={14} className="shrink-0 animate-spin" aria-hidden="true" />;
     texto =
@@ -75,7 +87,7 @@ export function BarraFilaOffline() {
           <span>{texto}</span>
         </span>
         <div className="flex items-center gap-1.5">
-          {online && contagemPendentes > 0 && estadoMotor !== 'SINCRONIZANDO' && (
+          {ativo && online && contagemPendentes > 0 && estadoMotor !== 'SINCRONIZANDO' && (
             <Button
               type="button"
               variant="outline"

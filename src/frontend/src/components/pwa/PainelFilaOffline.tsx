@@ -63,6 +63,7 @@ export function PainelFilaOffline() {
   const { usuario } = useAuth();
   const online = useOnlineStatus();
   const {
+    ativo,
     itens,
     cota,
     estadoMotor,
@@ -70,6 +71,7 @@ export function PainelFilaOffline() {
     itemSincronizandoId,
     contagemExpirados,
     armazenamentoDegradado,
+    erroArmazenamento,
     painelAberto,
     fecharPainel,
     sincronizarAgora,
@@ -79,16 +81,20 @@ export function PainelFilaOffline() {
 
   const [confirmandoId, setConfirmandoId] = useState<string | null>(null);
   const [processandoId, setProcessandoId] = useState<string | null>(null);
+  const [erroAcao, setErroAcao] = useState<string | null>(null);
 
   if (!painelAberto) return null;
 
   const sincronizando = estadoMotor === 'SINCRONIZANDO';
 
   const confirmarDescarte = async (id: string) => {
+    setErroAcao(null);
     setProcessandoId(id);
     try {
       await descartarItem(id);
       setConfirmandoId(null);
+    } catch (erro) {
+      setErroAcao(erro instanceof Error ? erro.message : 'Não foi possível descartar este item.');
     } finally {
       setProcessandoId(null);
     }
@@ -122,12 +128,27 @@ export function PainelFilaOffline() {
           </div>
         </div>
 
+        {!ativo && (
+          <Alert tone="warning" title="Fila offline desativada nesta configuração">
+            Novos enfileiramentos e reenvios automáticos estão desligados. Os registros abaixo
+            permanecem apenas para consulta ou descarte seguro (respeitando a validade de 24 h).
+          </Alert>
+        )}
+
         {armazenamentoDegradado && (
           <Alert tone="warning" title="Armazenamento persistente indisponível">
             O navegador bloqueou o banco local (IndexedDB). As pendências estão mantidas apenas
             enquanto esta aba permanecer aberta.
           </Alert>
         )}
+
+        {erroArmazenamento && (
+          <Alert tone="danger" title="Atenção ao armazenamento local">
+            {erroArmazenamento}
+          </Alert>
+        )}
+
+        {erroAcao && <Alert tone="danger">{erroAcao}</Alert>}
 
         {estadoMotor === 'PAUSADO_SESSAO' && (
           <Alert tone="warning" title="Sincronização pausada por sessão">
@@ -261,7 +282,7 @@ export function PainelFilaOffline() {
             <Button type="button" variant="ghost" size="sm" onClick={fecharPainel}>
               Fechar
             </Button>
-            {itens.some((i) => i.status === 'PENDENTE') && (
+            {ativo && itens.some((i) => i.status === 'PENDENTE') && (
               <Button
                 type="button"
                 size="sm"
@@ -278,6 +299,10 @@ export function PainelFilaOffline() {
             )}
           </div>
         </div>
+        <p className="m-0 text-[0.72rem] text-text-muted">
+          Se o aplicativo for recarregado sem internet, os registros permanecem protegidos no
+          dispositivo e voltam a aparecer após a confirmação da sua sessão com conexão.
+        </p>
       </div>
     </Modal>
   );

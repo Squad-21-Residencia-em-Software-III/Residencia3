@@ -11,9 +11,15 @@ const recursosOperacionais = {
   multiplasParadas: flagAtiva(env.VITE_MULTIPLAS_PARADAS_ATIVAS, env.VITE_FASE3_MULTIPLAS_PARADAS),
   mapasSvo: flagAtiva(env.VITE_MAPAS_SVO_ATIVOS, env.VITE_FASE3_MAPAS_SVO),
   portalSvo: flagAtiva(env.VITE_PORTAL_SVO_ATIVO, env.VITE_FASE3_PORTAL_SVO),
-  acompanhamentoExterno: flagAtiva(env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO, env.VITE_FASE3_ACOMPANHAMENTO_EXTERNO),
+  acompanhamentoExterno: flagAtiva(
+    env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO,
+    env.VITE_FASE3_ACOMPANHAMENTO_EXTERNO,
+  ),
   gpsObrigatorio: flagAtiva(env.VITE_GPS_OBRIGATORIO_ATIVO, env.VITE_FASE3_GPS_OBRIGATORIO),
-  capturaPeriodica: flagAtiva(env.VITE_CAPTURA_PERIODICA_GPS_ATIVA, env.VITE_FASE3_CAPTURA_PERIODICA),
+  capturaPeriodica: flagAtiva(
+    env.VITE_CAPTURA_PERIODICA_GPS_ATIVA,
+    env.VITE_FASE3_CAPTURA_PERIODICA,
+  ),
 };
 
 /**
@@ -22,8 +28,12 @@ const recursosOperacionais = {
  */
 export const RECURSOS_BACKEND = {
   ...recursosOperacionais,
-  emergenciaGps: recursosOperacionais.gpsObrigatorio && flagAtiva(env.VITE_EMERGENCIA_GPS_ATIVA, env.VITE_FASE3_EMERGENCIA_GPS),
-  confirmacaoAutomatica: recursosOperacionais.multiplasParadas && recursosOperacionais.capturaPeriodica &&
+  emergenciaGps:
+    recursosOperacionais.gpsObrigatorio &&
+    flagAtiva(env.VITE_EMERGENCIA_GPS_ATIVA, env.VITE_FASE3_EMERGENCIA_GPS),
+  confirmacaoAutomatica:
+    recursosOperacionais.multiplasParadas &&
+    recursosOperacionais.capturaPeriodica &&
     flagAtiva(env.VITE_CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA, env.VITE_FASE3_CONFIRMACAO_AUTOMATICA),
 
   /**
@@ -35,7 +45,8 @@ export const RECURSOS_BACKEND = {
    * da SCRUM-268 (contrato proposto em docs/scrum-269-correcao-cancelamento.md) e do acompanhamento externo.
    * Desligado, a tela de acompanhamento continua só consultando. Serviço: `correcaoExternaApi`.
    */
-  correcaoExternaSvo: recursosOperacionais.acompanhamentoExterno &&
+  correcaoExternaSvo:
+    recursosOperacionais.acompanhamentoExterno &&
     flagAtiva(env.VITE_CORRECAO_EXTERNA_SVO_ATIVA, env.VITE_FASE3_CORRECAO_EXTERNA),
   recusaSvo: true,
 
@@ -98,6 +109,13 @@ export const RECURSOS_BACKEND = {
    * Serviço: `notificacoesApi`.
    */
   notificacoesInApp: import.meta.env.VITE_NOTIFICACOES_IN_APP_ATIVAS === 'true',
+
+  /**
+   * Fila local protegida em IndexedDB e sincronização automática na reconexão (PWA).
+   * Desligada por padrão até homologação física e autorização institucional; quando desligada,
+   * modais, paradas e captura periódica preservam integralmente o fluxo online anterior.
+   */
+  filaOffline: import.meta.env.VITE_FILA_OFFLINE_ATIVA === 'true',
 };
 
 export type RecursoBackend = keyof typeof RECURSOS_BACKEND;

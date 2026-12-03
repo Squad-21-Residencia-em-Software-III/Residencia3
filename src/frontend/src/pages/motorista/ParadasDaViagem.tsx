@@ -230,6 +230,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
         confirmado &&
         proxima &&
         !pendente &&
+        !pendenciaOfflineProxima &&
         !desligado &&
         viagem.status === 'EM_ANDAMENTO',
       ),
@@ -286,8 +287,8 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     }
     setFase('enviando');
     setAviso(null);
-    const enfileirarParadaOffline = async () => {
-      if (!filaOffline) return false;
+    const enfileirarParadaOffline = async (jaTransmitidoComIncerteza: boolean) => {
+      if (!filaOffline?.ativo) return false;
       const chaveDedup = `PARADA:${viagem.id}:${tentativa.paradaId}`;
       const decisaoPayload: DecisaoParada =
         tentativa.decisao === 'REALIZADA'
@@ -302,6 +303,7 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
           tentativa.decisao === 'REALIZADA' && tentativa.evidencia.origem === 'GPS'
             ? tentativa.evidencia.gps.capturadoEm
             : new Date().toISOString(),
+        jaTransmitidoComIncerteza,
         payload: {
           tipo: 'DECIDIR_PARADA_ADM',
           dados: {
@@ -328,8 +330,8 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     };
 
     try {
-      if (filaOffline && typeof navigator !== 'undefined' && !navigator.onLine) {
-        await enfileirarParadaOffline();
+      if (filaOffline?.ativo && typeof navigator !== 'undefined' && !navigator.onLine) {
+        await enfileirarParadaOffline(false);
         return;
       }
       const recibo = await paradasAdministrativasApi.decidir(
@@ -366,9 +368,9 @@ export function ParadasDaViagem({ viagem }: { viagem: Viagem }) {
     } catch (erro) {
       if (!vale()) return;
       if (perderAcesso(erro)) return;
-      if (filaOffline && erro instanceof ApiError && erro.status === 0) {
+      if (filaOffline?.ativo && erro instanceof ApiError && erro.status === 0) {
         try {
-          await enfileirarParadaOffline();
+          await enfileirarParadaOffline(true);
           return;
         } catch (erroFila) {
           setPendente(tentativa);
