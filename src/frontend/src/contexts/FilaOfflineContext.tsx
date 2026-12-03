@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from 'react';
 import { recursoAtivo } from '../config/recursosBackend';
-import { drenarPersistenciaPercurso } from '../services/entregaPercursoGps';
 import { tokenStorage } from '../services/api/http';
 import {
   descartarItemAtomico,
@@ -196,7 +195,10 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
             ? { contaId: ctx.contaId, perfil: ctx.perfil, geracaoSessao: ctx.geracaoSessao }
             : null;
         },
-        sessaoValida: () => recursoAtivo('filaOffline') && sessaoPronta(),
+        sessaoValida: () =>
+          recursoAtivo('filaOffline') &&
+          sessaoPronta() &&
+          !(recursoAtivo('capturaPeriodica') && filaEmModoMemoria()),
         aoMudarProgresso: (novo) => {
           setProgresso(novo);
           if (novo.erroTrava) {
@@ -453,10 +455,11 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
         ultimoErro: null,
         jaTransmitidoComIncerteza: entrada.jaTransmitidoComIncerteza ?? false,
       };
-      await drenarPersistenciaPercurso(ctx.contaId, ctx.perfil, [
-        item.grupoCausal,
-        ...(item.gruposAntecedentes ?? []),
-      ]);
+      if (recursoAtivo('capturaPeriodica') && filaEmModoMemoria()) {
+        throw new Error(
+          'O armazenamento compartilhado da fila está indisponível. O envio está suspenso para preservar a ordem do percurso.',
+        );
+      }
       const salvo = await salvarItemNaFila(
         item,
         entrada.arquivoFoto,
@@ -479,22 +482,46 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
     await recarregar();
   }, [ativo, motor, recarregar]);
 
-  const descartarItem = useCallback(
-    async (id: string) => {
+  const removerRegistros = useCallback(
+    async (id?: string) => {
       const ctx = contextoRef.current;
-      if (!ctx || !sessaoPronta()) return;
-      const exec = await comTravaDeSincronizacao(async () => {
-        if (!sessaoPronta()) return;
-        await descartarItemAtomico(id, {
-          contaId: ctx.contaId,
-          perfil: ctx.perfil,
-          geracaoSessao: ctx.geracaoSessao,
-        });
-      });
-      if (!exec.executou) {
-        throw new Error(
-          'A fila está sendo sincronizada em outra aba no momento. Aguarde concluir para descartar.',
+      if (!ctx || !sessaoPronta()) throw new Error('A sessão da fila mudou.');
+      const epoca = obterEpocaGravacaoFila();
+      const revisao = tokenStorage.revisao();
+      const sessaoValida = () => {
+        const atual = contextoRef.current;
+        return (
+          sessaoPronta() &&
+          tokenStorage.revisao() === revisao &&
+          atual?.contaId === ctx.contaId &&
+          atual.perfil === ctx.perfil &&
+          atual.geracaoSessao === ctx.geracaoSessao &&
+          atual.versaoSessao === ctx.versaoSessao
         );
+      };
+      const cancelamento = new AbortController();
+      const pararAoMudarSessao = tokenStorage.aoMudar(() => cancelamento.abort());
+      const execucao = await comTravaDeSincronizacao(async (posse, signal) => {
+        if (!sessaoValida() || signal.aborted) return false;
+        signal.addEventListener('abort', () => cancelamento.abort(), { once: true });
+        const controle = {
+          epoca,
+          posse,
+          signal: cancelamento.signal,
+          sessaoValida,
+          somenteExpirado: id === undefined,
+        };
+        if (id !== undefined) return descartarItemAtomico(id, ctx, controle);
+
+        const itens = await listarItensDaConta(ctx.contaId, ctx.perfil);
+        for (const item of itens) {
+          if (item.status === 'EXPIRADO' && !(await descartarItemAtomico(item.id, ctx, controle)))
+            return false;
+        }
+        return sessaoValida() && !cancelamento.signal.aborted;
+      }).finally(pararAoMudarSessao);
+      if (!execucao.executou || !execucao.resultado) {
+        throw new Error('A exclusão não foi concluída. Verifique a sessão e tente novamente.');
       }
       notificarMudancaFilaEntreAbas('ATUALIZADA', ctx.contaId);
       await recarregar();
@@ -502,34 +529,17 @@ export function FilaOfflineProvider({ children }: { children: ReactNode }) {
     [recarregar, sessaoPronta],
   );
 
+  const descartarItem = useCallback((id: string) => removerRegistros(id), [removerRegistros]);
+
   const limparExpirados = useCallback(async () => {
-    const ctx = contextoRef.current;
-    if (!ctx || !sessaoPronta()) return;
     try {
-      const resultado = await comTravaDeSincronizacao(async () => {
-        await varrerExpiracaoFilaOffline();
-        const atuais = await listarItensDaConta(ctx.contaId, ctx.perfil);
-        for (const item of atuais) {
-          if (item.status === 'EXPIRADO' && sessaoPronta()) {
-            await descartarItemAtomico(item.id, {
-              contaId: ctx.contaId,
-              perfil: ctx.perfil,
-              geracaoSessao: ctx.geracaoSessao,
-            });
-          }
-        }
-      });
-      if (!resultado.executou)
-        throw new Error('Não foi possível obter exclusividade para limpar os registros expirados.');
+      await removerRegistros();
     } catch (erro) {
       setErroArmazenamento(
         erro instanceof Error ? erro.message : 'A limpeza dos registros expirados falhou.',
       );
-      return;
     }
-    notificarMudancaFilaEntreAbas('ATUALIZADA', ctx.contaId);
-    await recarregar();
-  }, [recarregar, sessaoPronta]);
+  }, [removerRegistros]);
 
   const possuiPendenciaNoGrupo = useCallback(
     (grupoCausal: string) =>

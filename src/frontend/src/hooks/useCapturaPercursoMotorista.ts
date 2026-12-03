@@ -23,9 +23,13 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
     usuario && ['MOTORISTA_FROTA', 'MOTORISTA_SVO'].includes(usuario.perfil) ? usuario.id : null;
   const perfilMotorista = motoristaId ? usuario!.perfil : null;
   const filaOfflineAtiva = recursoAtivo('filaOffline');
+  const capturaPronta =
+    !filaOfflineAtiva ||
+    (filaOffline?.sessaoPronta?.() === true && filaOffline.modoArmazenamento === 'INDEXEDDB');
 
   useEffect(() => {
-    if (!motoristaId || !perfilMotorista || !recursoAtivo('capturaPeriodica')) return;
+    if (!motoristaId || !perfilMotorista || !capturaPronta || !recursoAtivo('capturaPeriodica'))
+      return;
     const revisao = tokenStorage.revisao();
     const sessaoValida = () =>
       tokenStorage.revisao() === revisao &&
@@ -152,6 +156,7 @@ export function useCapturaPercursoMotorista(aoFalhar: (mensagem: string) => void
     versaoSessao,
     geracaoSessao,
     filaOfflineAtiva,
+    capturaPronta,
     aoFalhar,
     sessaoFilaVigente,
   ]);

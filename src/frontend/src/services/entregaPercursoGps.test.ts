@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { criarEntregaPercursoGps, drenarPersistenciaPercurso } from './entregaPercursoGps';
+import { criarEntregaPercursoGps } from './entregaPercursoGps';
 import { percursoGpsApi, type RecebimentoLoteGps } from './api/percursoGpsApi';
 
 import {
@@ -80,7 +80,7 @@ describe('entrega periódica de percurso', () => {
       entrega.adicionar(contexto, 'geracao-1', ponto);
       if (cenario === 'logout') valida = false;
       entrega.encerrar();
-      await drenarPersistenciaPercurso(contaId, perfil, [grupoCausal]);
+      await entrega.sincronizar();
       const itens = (await listarItensDaConta(contaId)).filter(
         (item) => item.grupoCausal === grupoCausal,
       );
@@ -91,7 +91,7 @@ describe('entrega periódica de percurso', () => {
           { status: 'REQUER_ATENCAO', payload: { tipo: 'EXPIRADO_SANITIZADO' } },
         ]);
       } else if (cenario === 'logout') {
-        expect(itens).toEqual([]);
+        expect(itens.every((item) => item.payload.tipo !== 'LOTE_PERCURSO_GPS')).toBe(true);
       } else {
         expect(itens).toMatchObject([
           { loteAbertoAte: undefined, payload: { dados: { lote: { amostras: [ponto] } } } },

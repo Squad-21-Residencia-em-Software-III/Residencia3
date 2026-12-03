@@ -952,7 +952,9 @@ export function criarMotorFilaOffline(deps: DependenciasMotorFila) {
           await varrerExpiracaoFilaOffline(agora());
           const todos = await listarItensDaConta(contaAtiva.contaId, contaAtiva.perfil);
           const candidato = primeiras(todos).find(
-            (item) => Math.max(item.proximoEnvioEm ?? 0, item.loteAbertoAte ?? 0) <= agora(),
+            (item) =>
+              item.reservaGpsAte === undefined &&
+              Math.max(item.proximoEnvioEm ?? 0, item.loteAbertoAte ?? 0) <= agora(),
           );
 
           if (!candidato) break;

@@ -5,6 +5,8 @@ import {
   adquirirLeaseSincronizacao,
   atualizarItemNaFila,
   descartarItemAtomico,
+  concluirGravacaoGps,
+  reservarGravacaoGps,
   invalidarGravacoesFilaAnteriores,
   lerPoliticaSessaoCache,
   limparFilaOffline,
@@ -146,11 +148,92 @@ describe('filaOfflineDb (isolamento, TTL sanitizado, cotas, descarte atômico e 
       criarItemTeste({ id: 'em-envio', status: 'SINCRONIZANDO' }),
     );
     await expect(
-      descartarItemAtomico(ativo.id, {
-        contaId: 10,
-        perfil: PERFIS.MOTORISTA_FROTA,
-      }),
+      descartarItemAtomico(
+        ativo.id,
+        {
+          contaId: 10,
+          perfil: PERFIS.MOTORISTA_FROTA,
+          geracaoSessao: ativo.geracaoSessao,
+        },
+        {
+          epoca: obterEpocaGravacaoFila(),
+          signal: new AbortController().signal,
+          sessaoValida: () => true,
+        },
+      ),
     ).rejects.toMatchObject({ codigo: 'ITEM_EM_TRANSMISSAO' });
+  });
+
+  it.each([false, true])(
+    'reserva o antecedente antes de a outra operação gravar e resolve abandono=%s',
+    async (abandonada) => {
+      const gps = criarItemTeste({
+        tipo: 'LOTE_PERCURSO_GPS',
+        loteAbertoAte: Date.now() + 30_000,
+        payload: {
+          tipo: 'LOTE_PERCURSO_GPS',
+          dados: {
+            lote: {
+              operacao: 'ADMINISTRATIVA',
+              viagemId: 100,
+              chaveLote: 'chave-gps',
+              sessao: 'sessao-gps',
+              geracao: 'captura',
+              amostras: [
+                {
+                  tipo: 'PONTO',
+                  sequencia: 1,
+                  coordenadas: { latitude: 1, longitude: 2 },
+                  precisaoMetros: 3,
+                  capturadoEm: new Date().toISOString(),
+                },
+              ],
+            },
+          },
+        },
+      });
+      expect(await reservarGravacaoGps(gps, () => true)).toBe(true);
+      const finalizacao = await salvarItemNaFila(criarItemTeste({ tipo: 'FINALIZAR_VIAGEM' }));
+      const [reserva] = await listarItensDaConta(gps.contaId);
+      expect(reserva).toMatchObject({ id: gps.id, payload: { tipo: 'EXPIRADO_SANITIZADO' } });
+      expect(reserva!.sequencia).toBeLessThan(finalizacao.sequencia);
+
+      if (abandonada) await varrerExpiracaoFilaOffline(reserva!.reservaGpsAte);
+      const resultado = await concluirGravacaoGps(gps, undefined, () => true, 50);
+      const [antecedente] = await listarItensDaConta(gps.contaId);
+      expect(antecedente?.sequencia).toBe(reserva!.sequencia);
+      if (abandonada) {
+        expect(resultado).toBeUndefined();
+        expect(antecedente).toMatchObject({
+          status: 'REQUER_ATENCAO',
+          ultimoErro: { codigo: 'GPS_NAO_PERSISTIDO' },
+        });
+      } else {
+        expect(resultado).toBe('');
+        expect(antecedente).toMatchObject({ loteAbertoAte: undefined, payload: gps.payload });
+      }
+    },
+  );
+
+  it('rejeita descarte de geração anterior, cancelado ou com época inválida e preserva o TTL', async () => {
+    const item = await salvarItemNaFila(criarItemTeste());
+    const controle = {
+      epoca: obterEpocaGravacaoFila(),
+      signal: new AbortController().signal,
+      sessaoValida: () => true,
+    };
+    expect(
+      await descartarItemAtomico(item.id, { ...item, geracaoSessao: 'anterior' }, controle),
+    ).toBe(false);
+    expect(
+      await descartarItemAtomico(item.id, item, { ...controle, signal: AbortSignal.abort() }),
+    ).toBe(false);
+    invalidarGravacoesFilaAnteriores();
+    expect(await descartarItemAtomico(item.id, item, controle)).toBe(false);
+    await varrerExpiracaoFilaOffline(item.expiraEm);
+    expect(await listarItensDaConta(item.contaId)).toMatchObject([
+      { id: item.id, status: 'EXPIRADO' },
+    ]);
   });
 
   it('varre TTL de 24 h em todos os estados, sanitiza dados sensíveis e remove Blobs/políticas vencidos', async () => {

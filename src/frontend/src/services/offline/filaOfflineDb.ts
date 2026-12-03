@@ -1,4 +1,3 @@
-import type { LotePercursoGps } from '../api/percursoGpsApi';
 import type { PoliticaMarcoGps } from '../api/marcoGpsApi';
 import type { Perfil } from '../../types/usuario';
 import type { TipoOperacaoViagem } from '../../types/viagem';
@@ -65,6 +64,7 @@ interface RegistroLimpezaPendente {
 }
 
 let conexaoPromessa: Promise<IDBDatabase> | undefined;
+let conexaoAtiva: IDBDatabase | undefined;
 let modoArmazenamento: ModoArmazenamentoFila =
   typeof globalThis.indexedDB === 'undefined' ? 'MEMORIA_TEMPORARIA' : 'INDEXEDDB';
 let bancoJaPersistido = false;
@@ -91,6 +91,8 @@ function classificarErroIdb(erro: unknown, acao: string): ErroFilaOffline {
     );
   }
   modoArmazenamento = 'ERRO_PERSISTENCIA';
+  conexaoAtiva?.close();
+  conexaoAtiva = undefined;
   conexaoPromessa = undefined;
   return new ErroFilaOffline(
     `Falha ao ${acao} no armazenamento local protegido.`,
@@ -158,6 +160,8 @@ export function invalidarGravacoesFilaAnteriores(): number {
 
 /** Apenas para testes: reinicia estado de conexão, flags e mapas em memória. */
 export function resetarEstadoInternoFilaDbParaTeste(forcarMemoria = false): void {
+  conexaoAtiva?.close();
+  conexaoAtiva = undefined;
   conexaoPromessa = undefined;
   bancoJaPersistido = false;
   epocaGravacaoLocal = 0;
@@ -209,10 +213,12 @@ function abrirBanco(): Promise<IDBDatabase> {
       };
       req.onsuccess = () => {
         const db = req.result;
+        conexaoAtiva = db;
         bancoJaPersistido = true;
         modoArmazenamento = 'INDEXEDDB';
         db.onversionchange = () => {
           db.close();
+          conexaoAtiva = undefined;
           conexaoPromessa = undefined;
         };
         resolve(db);
@@ -305,6 +311,7 @@ function calcularCota(
   let acoesOperacionais = 0;
   let lotesPercurso = 0;
   for (const item of itens) {
+    if (item.reservaGpsAte !== undefined) continue;
     if (item.tipo === 'LOTE_PERCURSO_GPS') lotesPercurso += 1;
     else acoesOperacionais += 1;
   }
@@ -476,12 +483,7 @@ function selarAntecedentes(
   }
 }
 
-export async function atualizarLoteAberto(
-  id: string,
-  amostra: LotePercursoGps['amostras'][number] | undefined,
-  autorizado: () => boolean,
-  limite: number,
-): Promise<boolean> {
+export async function selarLoteAberto(id: string, autorizado: () => boolean): Promise<boolean> {
   const atualizar = (
     item: ItemFilaOffline | undefined,
     gravar: (novo: ItemFilaOffline) => void,
@@ -494,15 +496,7 @@ export async function atualizarLoteAberto(
       item.status !== 'PENDENTE'
     )
       return false;
-    const { lote } = item.payload.dados;
-    if (amostra && (item.loteAbertoAte <= Date.now() || lote.amostras.length >= limite))
-      return false;
-    const amostras = amostra ? [...lote.amostras, amostra] : lote.amostras;
-    gravar({
-      ...item,
-      loteAbertoAte: amostra && amostras.length < limite ? item.loteAbertoAte : undefined,
-      payload: { tipo: 'LOTE_PERCURSO_GPS', dados: { lote: { ...lote, amostras } } },
-    });
+    gravar({ ...item, loteAbertoAte: undefined });
     return true;
   };
   if (usarMemoria()) return atualizar(memoriaItens.get(id), (novo) => memoriaItens.set(id, novo));
@@ -514,39 +508,203 @@ export async function atualizarLoteAberto(
   });
 }
 
+const PRAZO_RESERVA_GPS_MS = 30_000;
+
+function lacunaPorFalhaGps(item: ItemFilaOffline): ItemFilaOffline {
+  const mensagem = 'Parte do percurso não foi gravada. Revise a lacuna antes de prosseguir.';
+  return {
+    ...sanitizarItemExpirado(item, mensagem),
+    resumo: 'Falha ao guardar percurso',
+    status: 'REQUER_ATENCAO',
+    ultimoErro: { codigo: 'GPS_NAO_PERSISTIDO', mensagem },
+  };
+}
+
+type EscritaGps<T> = (
+  itens: ItemFilaOffline[],
+  politicas: PoliticaSessaoCache[],
+  gravar: (item: ItemFilaOffline) => void,
+  remover: (id: string) => void,
+) => T;
+
+async function escreverGps<T>(contaId: number, acao: EscritaGps<T>): Promise<T> {
+  if (usarMemoria()) {
+    return acao(
+      Array.from(memoriaItens.values()).filter((item) => item.contaId === contaId),
+      Array.from(memoriaPoliticas.values()).filter((politica) => politica.contaId === contaId),
+      (item) => memoriaItens.set(item.id, item),
+      (id) => memoriaItens.delete(id),
+    );
+  }
+  const db = conexaoAtiva ?? (await abrirBanco());
+  return executarTrx(db, [STORE_ITENS, STORE_POLITICAS], 'readwrite', async (trx) => {
+    const store = trx.objectStore(STORE_ITENS);
+    const [itens, politicas] = await Promise.all([
+      lerRequisicao(store.index('contaId').getAll(contaId)) as Promise<ItemFilaOffline[]>,
+      lerRequisicao(trx.objectStore(STORE_POLITICAS).index('contaId').getAll(contaId)) as Promise<
+        PoliticaSessaoCache[]
+      >,
+    ]);
+    return acao(
+      itens,
+      politicas,
+      (item) => store.put(item),
+      (id) => store.delete(id),
+    );
+  });
+}
+
+function sequenciaGps(itens: ItemFilaOffline[]): number {
+  return itens.reduce((max, item) => Math.max(max, item.sequencia), 0) + 1;
+}
+
+export function reservarGravacaoGps(item: ItemFilaOffline, autorizado: () => boolean) {
+  const prazo = Date.now() + PRAZO_RESERVA_GPS_MS;
+  return escreverGps(item.contaId, (itens, politicas, gravar) => {
+    if (!autorizado()) return false;
+    const lacuna = { ...lacunaPorFalhaGps(item), sequencia: sequenciaGps(itens) };
+    const reserva: ItemFilaOffline = {
+      ...lacuna,
+      resumo: 'Amostra GPS aguardando gravação',
+      status: 'PENDENTE',
+      reservaGpsAte: prazo,
+      proximoEnvioEm: prazo,
+      ultimoErro: null,
+    };
+    if (
+      itens.filter((anterior) => anterior.reservaGpsAte !== undefined).length >=
+        LIMITE_LOTES_PERCURSO ||
+      estimarBytesObjeto(itens) + estimarBytesObjeto(politicas) + estimarBytesObjeto(reserva) >
+        LIMITE_BYTES_METADADOS_OFFLINE
+    ) {
+      if (
+        !itens.some(
+          (anterior) =>
+            anterior.perfil === item.perfil &&
+            anterior.grupoCausal === item.grupoCausal &&
+            anterior.ultimoErro?.codigo === 'GPS_NAO_PERSISTIDO',
+        )
+      )
+        gravar(lacuna);
+      return false;
+    }
+    gravar(reserva);
+    return true;
+  });
+}
+
+export function concluirGravacaoGps(
+  item: ItemFilaOffline,
+  loteAbertoId: string | undefined,
+  autorizado: () => boolean,
+  limite: number,
+): Promise<string | undefined> {
+  return escreverGps(item.contaId, (itens, politicas, gravar, remover) => {
+    const reserva = itens.find((anterior) => anterior.id === item.id);
+    const agora = Date.now();
+    if (
+      !autorizado() ||
+      !reserva ||
+      reserva.status !== 'PENDENTE' ||
+      reserva.perfil !== item.perfil ||
+      reserva.grupoCausal !== item.grupoCausal ||
+      reserva.reservaGpsAte === undefined ||
+      (reserva.geracaoSessao ?? null) !== (item.geracaoSessao ?? null) ||
+      item.payload.tipo !== 'LOTE_PERCURSO_GPS'
+    )
+      return;
+    if (reserva.reservaGpsAte <= agora || reserva.expiraEm <= agora) {
+      gravar(
+        reserva.expiraEm <= agora ? sanitizarItemExpirado(reserva) : lacunaPorFalhaGps(reserva),
+      );
+      return;
+    }
+
+    const grupo = ordenarItens(itens).filter(
+      (anterior) =>
+        anterior.perfil === item.perfil &&
+        (anterior.grupoCausal === item.grupoCausal ||
+          anterior.gruposAntecedentes?.includes(item.grupoCausal)),
+    );
+    const anterior = grupo.filter((registro) => registro.sequencia < reserva.sequencia).at(-1);
+    const posterior = grupo.some(
+      (registro) => registro.tipo !== 'LOTE_PERCURSO_GPS' && registro.sequencia > reserva.sequencia,
+    );
+    const lote = item.payload.dados.lote;
+    let loteGravado = {
+      ...item,
+      sequencia: reserva.sequencia,
+      loteAbertoAte: posterior ? undefined : item.loteAbertoAte,
+    };
+    if (
+      anterior &&
+      anterior.id === loteAbertoId &&
+      anterior.status === 'PENDENTE' &&
+      anterior.loteAbertoAte &&
+      anterior.loteAbertoAte > agora &&
+      anterior.expiraEm > agora &&
+      anterior.payload.tipo === 'LOTE_PERCURSO_GPS'
+    ) {
+      const existente = anterior.payload.dados.lote;
+      if (
+        existente.geracao === lote.geracao &&
+        existente.sessao === lote.sessao &&
+        existente.amostras.length < limite
+      ) {
+        const amostras = [...existente.amostras, ...lote.amostras];
+        loteGravado = {
+          ...anterior,
+          loteAbertoAte:
+            !posterior && amostras.length < limite ? anterior.loteAbertoAte : undefined,
+          payload: { tipo: 'LOTE_PERCURSO_GPS', dados: { lote: { ...existente, amostras } } },
+        };
+      }
+    }
+    try {
+      validarCotaAntesDeInserir(
+        itens.filter((registro) => registro.id !== reserva.id && registro.id !== loteGravado.id),
+        [],
+        politicas,
+        loteGravado,
+      );
+    } catch {
+      const perdaAnterior = grupo.some(
+        (registro) =>
+          registro.sequencia < reserva.sequencia &&
+          registro.grupoCausal === reserva.grupoCausal &&
+          registro.geracaoSessao === reserva.geracaoSessao &&
+          registro.ultimoErro?.codigo === 'GPS_NAO_PERSISTIDO',
+      );
+      if (perdaAnterior) remover(reserva.id);
+      else gravar(lacunaPorFalhaGps(reserva));
+      return;
+    }
+    gravar(loteGravado);
+    if (loteGravado.id !== reserva.id) remover(reserva.id);
+    return loteGravado.loteAbertoAte ? loteGravado.id : '';
+  });
+}
+
 export async function registrarFalhaPersistenciaGps(
   item: ItemFilaOffline,
   autorizado: () => boolean,
 ) {
-  const lacuna = {
-    ...sanitizarItemExpirado(
-      item,
-      'Parte do percurso não foi gravada. Revise a lacuna antes de prosseguir.',
-    ),
-    id: 'perda:' + [item.contaId, item.perfil, item.grupoCausal].join(':'),
-    resumo: 'Falha ao guardar percurso',
-    status: 'REQUER_ATENCAO' as const,
-    ultimoErro: {
-      codigo: 'GPS_NAO_PERSISTIDO',
-      mensagem: 'Há uma lacuna de percurso por falha de armazenamento.',
-    },
-  };
-  const criar = (itens: ItemFilaOffline[], gravar: (novo: ItemFilaOffline) => void) => {
-    if (!autorizado() || itens.some((i) => i.id === lacuna.id)) return;
-    const sequencia = itens.reduce((max, i) => Math.max(max, i.sequencia), 0) + 1;
-    gravar({ ...lacuna, sequencia });
-  };
-  if (usarMemoria()) {
-    criar(Array.from(memoriaItens.values()), (novo) => memoriaItens.set(novo.id, novo));
-    return;
-  }
-  const db = await abrirBanco();
-  await executarTrx(db, STORE_ITENS, 'readwrite', async (trx) => {
-    const store = trx.objectStore(STORE_ITENS);
-    const itens = (await lerRequisicao(
-      store.index('contaId').getAll(item.contaId),
-    )) as ItemFilaOffline[];
-    criar(itens, (novo) => store.add(novo));
+  return escreverGps(item.contaId, (itens, _, gravar) => {
+    if (!autorizado()) return;
+    const reserva = itens.find((anterior) => anterior.id === item.id);
+    if (reserva?.reservaGpsAte !== undefined && reserva.geracaoSessao === item.geracaoSessao) {
+      gravar(lacunaPorFalhaGps(reserva));
+    } else if (
+      !reserva &&
+      !itens.some(
+        (anterior) =>
+          anterior.perfil === item.perfil &&
+          anterior.grupoCausal === item.grupoCausal &&
+          anterior.ultimoErro?.codigo === 'GPS_NAO_PERSISTIDO',
+      )
+    ) {
+      gravar({ ...lacunaPorFalhaGps(item), sequencia: sequenciaGps(itens) });
+    }
   });
 }
 
@@ -814,32 +972,45 @@ export async function removerItemEMidiaDaFila(
   }
 }
 
+export interface ControleDescarte {
+  epoca: number;
+  posse?: PosseFila;
+  signal: AbortSignal;
+  sessaoValida: () => boolean;
+  somenteExpirado?: boolean;
+}
+
 export async function descartarItemAtomico(
   id: string,
   contexto: ContextoContaFila,
+  controle: ControleDescarte,
 ): Promise<boolean> {
-  const invalidarDependentes = (
-    anterior: ItemFilaOffline,
-    itens: ItemFilaOffline[],
-    gravar: (i: ItemFilaOffline) => void,
-  ) => {
+  const autorizado = () =>
+    !controle.signal.aborted && controle.epoca === epocaGravacaoLocal && controle.sessaoValida();
+  const pertence = (registro: Pick<ItemFilaOffline, 'contaId' | 'perfil' | 'geracaoSessao'>) =>
+    registro.contaId === contexto.contaId &&
+    registro.perfil === contexto.perfil &&
+    (registro.geracaoSessao ?? null) === (contexto.geracaoSessao ?? null);
+  const alteracoes = (anterior: ItemFilaOffline, itens: ItemFilaOffline[]) => {
     const grupos = new Set([anterior.grupoCausal, ...(anterior.gruposAntecedentes ?? [])]);
+    const dependentes: ItemFilaOffline[] = [];
     for (const item of ordenarItens(itens)) {
-      if (
-        item.contaId !== anterior.contaId ||
-        item.perfil !== anterior.perfil ||
-        item.sequencia <= anterior.sequencia
-      )
-        continue;
+      if (!pertence(item) || item.sequencia <= anterior.sequencia) continue;
       const chaves = [item.grupoCausal, ...(item.gruposAntecedentes ?? [])];
       if (!chaves.some((grupo) => grupos.has(grupo))) continue;
       chaves.forEach((grupo) => grupos.add(grupo));
       if (item.status === 'EXPIRADO') continue;
-      gravar({
+      if (item.status === 'SINCRONIZANDO')
+        throw new ErroFilaOffline(
+          'Um registro dependente está sendo transmitido.',
+          'ITEM_EM_TRANSMISSAO',
+        );
+      dependentes.push({
         ...item,
         status: 'REQUER_ATENCAO',
         proximoEnvioEm: null,
         loteAbertoAte: undefined,
+        reservaGpsAte: undefined,
         ultimoErro: {
           codigo: 'ANTECEDENTE_DESCARTADO',
           mensagem:
@@ -847,23 +1018,30 @@ export async function descartarItemAtomico(
         },
       });
     }
+    return dependentes;
   };
-  if (usarMemoria()) {
-    const existente = memoriaItens.get(id);
-    if (!existente) return false;
-    if (existente.contaId !== contexto.contaId || existente.perfil !== contexto.perfil) {
-      return false;
-    }
-    if (existente.status === 'SINCRONIZANDO') {
+  const elegivel = (item: ItemFilaOffline | undefined): item is ItemFilaOffline => {
+    if (!autorizado() || !item || !pertence(item)) return false;
+    if (controle.somenteExpirado && item.status !== 'EXPIRADO') return false;
+    if (item.status === 'SINCRONIZANDO' || item.reservaGpsAte !== undefined) {
       throw new ErroFilaOffline(
-        'Este registro está sendo enviado ao servidor agora e não pode ser descartado durante a transmissão.',
+        'Aguarde a gravação ou transmissão deste registro.',
         'ITEM_EM_TRANSMISSAO',
       );
     }
+    return true;
+  };
+  const validarFoto = (midia: MidiaOfflineRegistro | undefined) =>
+    !midia || (midia.perfil !== undefined && pertence({ ...midia, perfil: midia.perfil }));
+
+  if (!autorizado()) return false;
+  if (usarMemoria()) {
+    const existente = memoriaItens.get(id);
+    if (controle.posse || !elegivel(existente)) return false;
     const foto = extrairFotoPendente(existente);
-    invalidarDependentes(existente, Array.from(memoriaItens.values()), (i) =>
-      memoriaItens.set(i.id, i),
-    );
+    if (foto && !validarFoto(memoriaMidias.get(foto.midiaId))) return false;
+    for (const item of alteracoes(existente, Array.from(memoriaItens.values())))
+      memoriaItens.set(item.id, item);
     memoriaItens.delete(id);
     if (foto) memoriaMidias.delete(foto.midiaId);
     return true;
@@ -871,29 +1049,45 @@ export async function descartarItemAtomico(
 
   try {
     const db = await abrirBanco();
-    return await executarTrx(db, [STORE_ITENS, STORE_MIDIAS], 'readwrite', async (trx) => {
-      const storeItens = trx.objectStore(STORE_ITENS);
-      const storeMidias = trx.objectStore(STORE_MIDIAS);
-      const existente = (await lerRequisicao(storeItens.get(id))) as ItemFilaOffline | undefined;
-      if (!existente) return false;
-      if (existente.contaId !== contexto.contaId || existente.perfil !== contexto.perfil) {
-        return false;
-      }
-      if (existente.status === 'SINCRONIZANDO') {
-        throw new ErroFilaOffline(
-          'Este registro está sendo enviado ao servidor agora e não pode ser descartado durante a transmissão.',
-          'ITEM_EM_TRANSMISSAO',
-        );
-      }
-      const foto = extrairFotoPendente(existente);
-      const itens = (await lerRequisicao(
-        storeItens.index('contaId').getAll(existente.contaId),
-      )) as ItemFilaOffline[];
-      invalidarDependentes(existente, itens, (i) => storeItens.put(i));
-      storeItens.delete(id);
-      if (foto) storeMidias.delete(foto.midiaId);
-      return true;
-    });
+    return await executarTrx(
+      db,
+      [STORE_ITENS, STORE_MIDIAS, STORE_CONTROLE],
+      'readwrite',
+      async (trx) => {
+        if (!autorizado()) return false;
+        const cancelar = () => {
+          try {
+            trx.abort();
+          } catch {
+            // A transação já foi encerrada.
+          }
+        };
+        const desinscrever = () => controle.signal.removeEventListener('abort', cancelar);
+        controle.signal.addEventListener('abort', cancelar, { once: true });
+        trx.addEventListener('complete', desinscrever, { once: true });
+        trx.addEventListener('abort', desinscrever, { once: true });
+        const storeItens = trx.objectStore(STORE_ITENS);
+        const storeMidias = trx.objectStore(STORE_MIDIAS);
+        const existente = (await lerRequisicao(storeItens.get(id))) as ItemFilaOffline | undefined;
+        if (!elegivel(existente)) return false;
+        const foto = extrairFotoPendente(existente);
+        const itens = (await lerRequisicao(
+          storeItens.index('contaId').getAll(contexto.contaId),
+        )) as ItemFilaOffline[];
+        const midia = foto
+          ? ((await lerRequisicao(storeMidias.get(foto.midiaId))) as
+              MidiaOfflineRegistro | undefined)
+          : undefined;
+        if (!validarFoto(midia)) return false;
+        const dependentes = alteracoes(existente, itens);
+        if (!controle.posse || !(await possuiLease(trx, controle.posse)) || !autorizado())
+          return false;
+        for (const item of dependentes) storeItens.put(item);
+        storeItens.delete(id);
+        if (foto) storeMidias.delete(foto.midiaId);
+        return true;
+      },
+    );
   } catch (erro) {
     if (erro instanceof ErroFilaOffline) throw erro;
     throw classificarErroIdb(erro, 'descartar o registro');
@@ -970,6 +1164,8 @@ export async function limparFilaOffline(
     registrarLimpezaPendenteLocal(geracaoAlvo ?? null);
     if (erro instanceof ErroFilaOffline) throw erro;
     modoArmazenamento = 'ERRO_PERSISTENCIA';
+    conexaoAtiva?.close();
+    conexaoAtiva = undefined;
     conexaoPromessa = undefined;
     throw new ErroFilaOffline(
       'Não foi possível confirmar a limpeza do armazenamento local ao encerrar a sessão.',
@@ -1022,9 +1218,9 @@ export async function purgarContasDiferentes(
     for (const [k, v] of memoriaItens) {
       if (!pertenceAoContexto(v)) {
         memoriaItens.delete(k);
-      } else if (geracaoSessaoAtiva && v.geracaoSessao && v.geracaoSessao !== geracaoSessaoAtiva) {
+      } else if (geracaoSessaoAtiva && v.geracaoSessao !== geracaoSessaoAtiva) {
         memoriaItens.set(k, {
-          ...v,
+          ...(v.reservaGpsAte !== undefined ? lacunaPorFalhaGps(v) : v),
           geracaoSessao: geracaoSessaoAtiva,
           requerRevalidacaoSessao: true,
         });
@@ -1066,13 +1262,9 @@ export async function purgarContasDiferentes(
         for (const item of todosItens as ItemFilaOffline[]) {
           if (!pertenceAoContexto(item)) {
             storeItens.delete(item.id);
-          } else if (
-            geracaoSessaoAtiva &&
-            item.geracaoSessao &&
-            item.geracaoSessao !== geracaoSessaoAtiva
-          ) {
+          } else if (geracaoSessaoAtiva && item.geracaoSessao !== geracaoSessaoAtiva) {
             storeItens.put({
-              ...item,
+              ...(item.reservaGpsAte !== undefined ? lacunaPorFalhaGps(item) : item),
               geracaoSessao: geracaoSessaoAtiva,
               requerRevalidacaoSessao: true,
             });
@@ -1131,6 +1323,8 @@ export async function varrerExpiracaoFilaOffline(
         if (foto && memoriaMidias.delete(foto.midiaId)) {
           resultado.midiasRemovidas += 1;
         }
+      } else if (item.reservaGpsAte !== undefined && agora >= item.reservaGpsAte) {
+        memoriaItens.set(id, lacunaPorFalhaGps(item));
       } else if (foto) {
         midiasAtivas.add(foto.midiaId);
       }
@@ -1176,6 +1370,8 @@ export async function varrerExpiracaoFilaOffline(
               resultado.itensExpirados += 1;
             }
             if (foto) midiasParaRemover.add(foto.midiaId);
+          } else if (item.reservaGpsAte !== undefined && agora >= item.reservaGpsAte) {
+            storeItens.put(lacunaPorFalhaGps(item));
           } else if (foto) {
             midiasAtivas.add(foto.midiaId);
           }

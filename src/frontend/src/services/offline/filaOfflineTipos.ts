@@ -154,6 +154,7 @@ export interface ItemFilaOffline {
   grupoCausal: string;
   gruposAntecedentes?: string[];
   loteAbertoAte?: number;
+  reservaGpsAte?: number;
   /** Chave de deduplicação para evitar enfileirar duas vezes o mesmo marco operacional. */
   chaveDeduplicacao: string;
   tipo: TipoItemFilaOffline;
@@ -247,6 +248,7 @@ export function sanitizarItemExpirado(
     ...item,
     status: 'EXPIRADO',
     loteAbertoAte: undefined,
+    reservaGpsAte: undefined,
     proximoEnvioEm: null,
     payload: {
       tipo: 'EXPIRADO_SANITIZADO',
