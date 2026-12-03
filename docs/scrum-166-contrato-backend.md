@@ -2,7 +2,7 @@
 
 Este documento descreve os contratos da SCRUM-166: consultas próprias, ordens pendentes, agenda temporal, alertas e liberação de coletas.
 
-As integrações são controladas em `recursosBackend.ts`. A agenda SVO fica desativada por padrão; `VITE_AGENDA_SVO_ATIVA=true` só pode ser configurado no build após a atualização e a validação do banco pela equipe responsável.
+A agenda temporal está disponível por padrão. A equipe responsável deve validar o schema e a API compatível no ambiente de destino antes da publicação do frontend.
 
 Os contratos de agendamento descritos abaixo correspondem à implementação desta branch e exigem a migration de estado e alertas revisada pela frente DB.
 

@@ -10,7 +10,6 @@ Referências: [SCRUM-229](scrum-229-publicacao-e-fila.md) (fila), [SCRUM-237](sc
 |---|---|---|---|
 | Render | `NOTIFICACOES_ATIVAS` | `true`: as operações publicam avisos. A API só sobe com as tabelas das SCRUM-225 e 228 | `false`: nada é publicado. Os avisos já criados continuam no banco |
 | Render | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | As três juntas, com `NOTIFICACOES_ATIVAS=true`, ligam o envio. Só uma ou duas: a API não sobe | Apagar as três: rotas de assinatura respondem `503`, a fila não envia, a central continua. **Guardar o par antes** (veja abaixo) |
-| Vercel | `VITE_NOTIFICACOES_IN_APP_ATIVAS` | `true`: sino, central e contador | `false` e novo deploy |
 | Vercel | `VITE_WEB_PUSH_ATIVO` | `true`: oferece ligar os alertas nas preferências | `false` e novo deploy. Os aparelhos já assinados param de receber se o Render também desligar |
 | GitHub (variável) | `FSPH_EXPIRACAO_AVISOS_ATIVOS` | `true`: a rotina de expiração publica o A4 | `false` |
 | GitHub (variável) | `FSPH_API_URL` | URL pública da API, para acordá-la depois do A4 (veja abaixo) | Vazia: não acorda |
@@ -35,10 +34,10 @@ Cada etapa só começa quando a anterior estiver estável por pelo menos um dia 
 
 1. Render: `NOTIFICACOES_ATIVAS=true`. Novo deploy.
 2. Conferir no log da partida: `{"evento":"PUSH_DESLIGADO","notificacoes_ativas":true}`.
-3. Vercel: `VITE_NOTIFICACOES_IN_APP_ATIVAS=true`. Novo deploy.
+3. Publicar o frontend após validar a API e o schema.
 4. Conferir: o sino aparece, e `GET /api/notificacoes/metricas` (Administrador) mostra `avisos.criados_na_janela` subindo com o uso.
 
-**Desfazer:** `VITE_NOTIFICACOES_IN_APP_ATIVAS=false` esconde o sino sem perder nada. `NOTIFICACOES_ATIVAS=false` para de publicar.
+Para suspender novas publicações, defina `NOTIFICACOES_ATIVAS=false` no Render. A central mantém acesso aos avisos já persistidos.
 
 ### 2. Alertas no aparelho
 

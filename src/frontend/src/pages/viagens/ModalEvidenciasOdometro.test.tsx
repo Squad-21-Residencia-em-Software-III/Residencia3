@@ -1,7 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import AuditoriaPage from '../AuditoriaPage';
 import { auditoriaApi } from '../../services/api/auditoriaApi';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
@@ -11,7 +10,7 @@ import { podeEditarFrota, perfilPode } from '../../utils/permissoes';
 import { ModalEvidenciasOdometro } from './ModalEvidenciasOdometro';
 
 vi.mock('../../services/api/evidenciasOdometroApi', () => ({
-  evidenciasOdometroApi: { enviar: vi.fn(), consultar: vi.fn(), arquivo: vi.fn() },
+  evidenciasOdometroApi: { configuracao: vi.fn().mockResolvedValue({ fotos_disponiveis: false, excecoes_disponiveis: false }), enviar: vi.fn(), consultar: vi.fn(), arquivo: vi.fn() },
 }));
 vi.mock('../../services/api/auditoriaApi', () => ({ auditoriaApi: { listar: vi.fn() } }));
 vi.mock('../../services/api/relatoriosApi', () => ({ salvarBlobNoNavegador: vi.fn() }));
@@ -32,10 +31,6 @@ beforeEach(() => {
   URL.createObjectURL = vi.fn(() => 'blob:foto');
   URL.revokeObjectURL = vi.fn();
   api.arquivo.mockResolvedValue({ blob: new Blob(['x'], { type: 'image/jpeg' }), filename: 'saida.jpg' });
-});
-
-afterEach(() => {
-  RECURSOS_BACKEND.fotosOdometro = false;
 });
 
 describe('ModalEvidenciasOdometro (SCRUM-207)', () => {
@@ -110,7 +105,7 @@ describe('AuditoriaPage: fotos a partir dos registros de saída e chegada', () =
     paginacao: { pagina: 1, limite: 20, total: 3, totalPaginas: 1 },
   };
 
-  it('desligado, a tabela fica como antes', async () => {
+  it('a tabela omite a comprovação se a API informa que as fotos estão indisponíveis', async () => {
     vi.mocked(auditoriaApi.listar).mockResolvedValue(registros as never);
     render(<AuditoriaPage />);
     await screen.findByText('LOGIN_SUCESSO');
@@ -118,9 +113,9 @@ describe('AuditoriaPage: fotos a partir dos registros de saída e chegada', () =
     expect(screen.queryByRole('button', { name: /Ver fotos/ })).not.toBeInTheDocument();
   });
 
-  it('ligado, só saídas e chegadas têm "Ver fotos", abrindo a viagem do tipo certo', async () => {
-    RECURSOS_BACKEND.fotosOdometro = true;
+  it('com fotos disponíveis, só saídas e chegadas têm "Ver fotos", abrindo a viagem do tipo certo', async () => {
     vi.mocked(auditoriaApi.listar).mockResolvedValue(registros as never);
+    api.configuracao.mockResolvedValueOnce({ fotos_disponiveis: true, excecoes_disponiveis: false });
     api.consultar.mockResolvedValue(dados({}, {}));
     render(<AuditoriaPage />);
     await screen.findByText('LOGIN_SUCESSO');

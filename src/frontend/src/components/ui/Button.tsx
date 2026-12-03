@@ -13,7 +13,7 @@ const buttonVariants = cva(
           'border border-border-strong bg-surface text-text-strong hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary',
         danger: 'bg-danger text-white hover:bg-danger-strong',
         'danger-outline':
-          'border border-danger bg-surface text-danger hover:border-danger-strong hover:bg-danger-soft hover:text-danger-strong',
+          'border border-danger bg-surface text-danger-strong hover:border-danger-strong hover:bg-danger-soft hover:text-danger-strong',
       },
       size: {
         md: 'rounded-lg px-5 py-2.5 text-sm',

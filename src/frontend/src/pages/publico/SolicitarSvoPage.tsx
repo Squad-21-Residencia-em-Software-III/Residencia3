@@ -112,6 +112,16 @@ export default function SolicitarSvoPage() {
   const tentativaPendenteRef = useRef<TentativaEnvioImutavel | null>(null);
 
   const idCampo = (campo: CampoFormularioExterno) => `${idBase}-${campo}`;
+  const atributosErroCampo = (campo: CampoFormularioExterno, temDescricao = false) => {
+    const id = idCampo(campo);
+    const descricoes = [temDescricao ? `${id}-descricao` : undefined, erros[campo] ? `${id}-erro` : undefined]
+      .filter(Boolean)
+      .join(' ');
+    return {
+      'aria-invalid': erros[campo] ? true : undefined,
+      'aria-describedby': descricoes || undefined,
+    };
+  };
 
   function definirTentativaPendente(proxima: TentativaEnvioImutavel | null) {
     tentativaPendenteRef.current = proxima;
@@ -985,6 +995,7 @@ export default function SolicitarSvoPage() {
                   >
                     <Input
                       id={idCampo('nomeInstituicao')}
+                      {...atributosErroCampo('nomeInstituicao')}
                       required
                       value={estado.nomeInstituicao}
                       maxLength={LIMITES_FORMULARIO_EXTERNO.nomeInstituicao.max}
@@ -1001,6 +1012,7 @@ export default function SolicitarSvoPage() {
                 >
                   <Input
                     id={idCampo('nomeSolicitante')}
+                    {...atributosErroCampo('nomeSolicitante')}
                     required
                     autoComplete="name"
                     value={estado.nomeSolicitante}
@@ -1018,6 +1030,7 @@ export default function SolicitarSvoPage() {
                   >
                     <Input
                       id={idCampo('cpfSolicitante')}
+                      {...atributosErroCampo('cpfSolicitante')}
                       required
                       inputMode="numeric"
                       value={estado.cpfSolicitante}
@@ -1036,6 +1049,7 @@ export default function SolicitarSvoPage() {
                   >
                     <Input
                       id={idCampo('telefoneSolicitante')}
+                      {...atributosErroCampo('telefoneSolicitante')}
                       required
                       type="tel"
                       inputMode="tel"
@@ -1057,6 +1071,7 @@ export default function SolicitarSvoPage() {
                 >
                   <Input
                     id={idCampo('emailSolicitante')}
+                    {...atributosErroCampo('emailSolicitante')}
                     required
                     type="email"
                     autoComplete="email"
@@ -1101,6 +1116,7 @@ export default function SolicitarSvoPage() {
                   >
                     <Input
                       id={idCampo('nomeFalecido')}
+                      {...atributosErroCampo('nomeFalecido')}
                       required
                       value={estado.nomeFalecido}
                       maxLength={LIMITES_FORMULARIO_EXTERNO.nomeFalecido.max}
@@ -1116,6 +1132,7 @@ export default function SolicitarSvoPage() {
                   >
                     <Input
                       id={idCampo('documentoFalecido')}
+                      {...atributosErroCampo('documentoFalecido')}
                       value={estado.documentoFalecido}
                       maxLength={LIMITES_FORMULARIO_EXTERNO.documentoFalecido.max}
                       placeholder="CPF, RG ou prontuário"
@@ -1165,6 +1182,7 @@ export default function SolicitarSvoPage() {
                       >
                         <Input
                           id={idCampo('numeroImovel')}
+                          {...atributosErroCampo('numeroImovel')}
                           required={!estado.semNumeroImovel}
                           value={estado.numeroImovel}
                           disabled={estado.semNumeroImovel}
@@ -1189,6 +1207,7 @@ export default function SolicitarSvoPage() {
                     >
                       <Input
                         id={idCampo('complementoOcorrencia')}
+                        {...atributosErroCampo('complementoOcorrencia')}
                         value={estado.complementoOcorrencia}
                         maxLength={LIMITES_FORMULARIO_EXTERNO.complemento.max}
                         placeholder="Apto, bloco, casa dos fundos"
@@ -1204,6 +1223,7 @@ export default function SolicitarSvoPage() {
                   >
                     <Input
                       id={idCampo('pontoReferencia')}
+                      {...atributosErroCampo('pontoReferencia')}
                       value={estado.pontoReferencia}
                       maxLength={LIMITES_FORMULARIO_EXTERNO.pontoReferencia.max}
                       placeholder="Próximo à praça, escola ou posto de saúde"
@@ -1248,6 +1268,7 @@ export default function SolicitarSvoPage() {
                 >
                   <Input
                     id={idCampo('dataHoraOcorrencia')}
+                    {...atributosErroCampo('dataHoraOcorrencia', true)}
                     required
                     type="datetime-local"
                     max={dataHoraMaximaLocal()}
@@ -1263,6 +1284,7 @@ export default function SolicitarSvoPage() {
                 >
                   <Textarea
                     id={idCampo('descricaoOcorrencia')}
+                    {...atributosErroCampo('descricaoOcorrencia')}
                     required
                     rows={4}
                     maxLength={LIMITES_FORMULARIO_EXTERNO.descricao.max}
@@ -1279,6 +1301,7 @@ export default function SolicitarSvoPage() {
                 >
                   <Textarea
                     id={idCampo('informacoesMedicas')}
+                    {...atributosErroCampo('informacoesMedicas')}
                     rows={3}
                     maxLength={LIMITES_FORMULARIO_EXTERNO.informacoesMedicas.max}
                     value={estado.informacoesMedicas}
@@ -1305,13 +1328,14 @@ export default function SolicitarSvoPage() {
                 <div>
                   <Checkbox
                     id={idCampo('cienciaAvisoPrivacidade')}
+                    {...atributosErroCampo('cienciaAvisoPrivacidade')}
                     checked={estado.cienciaAvisoPrivacidade}
                     onChange={(e) => atualizarCampo('cienciaAvisoPrivacidade', e.target.checked)}
                   >
                     {`Declaro ciência do Aviso de Privacidade (${VERSAO_AVISO_PRIVACIDADE}) da FSPH sobre o tratamento dos dados informados para triagem e atendimento do SVO.`}
                   </Checkbox>
                   {erros.cienciaAvisoPrivacidade && (
-                    <p role="alert" className="mt-1.5 text-xs font-medium text-danger">
+                    <p id={`${idCampo('cienciaAvisoPrivacidade')}-erro`} role="alert" className="mt-1.5 text-xs font-medium text-danger">
                       {erros.cienciaAvisoPrivacidade}
                     </p>
                   )}

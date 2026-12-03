@@ -122,8 +122,7 @@ self.addEventListener('message', (event) => {
   tratarMensagemSw(event.data, () => event.waitUntil(self.skipWaiting()));
 });
 
-const PUSH_NO_BUILD = import.meta.env.VITE_WEB_PUSH_ATIVO === 'true' &&
-  import.meta.env.VITE_NOTIFICACOES_IN_APP_ATIVAS === 'true';
+const PUSH_NO_BUILD = import.meta.env.VITE_WEB_PUSH_ATIVO === 'true';
 
 async function limparApresentacao() {
   await limparAppBadge();

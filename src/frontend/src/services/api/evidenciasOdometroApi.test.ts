@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { ApiError, CODIGO_CANCELADO, request, tokenStorage } from './http';
 import { evidenciasOdometroApi } from './evidenciasOdometroApi';
 import { viagensApi } from './viagensApi';
@@ -23,7 +22,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  RECURSOS_BACKEND.fotosOdometro = false;
 });
 
 describe('http: envio de arquivo e cancelamento (SCRUM-203)', () => {
@@ -81,16 +79,15 @@ describe('evidenciasOdometroApi', () => {
 });
 
 describe('viagensApi: evidência na transição só com o interruptor ligado', () => {
-  it('desligado, iniciar e finalizar não enviam evidencia_id', async () => {
+  it('sem foto, iniciar e finalizar omitem evidencia_id', async () => {
     fetchMock.mockResolvedValue(resposta(200, {}));
-    await viagensApi.iniciar(viagem, 100, 'ev-1');
-    await viagensApi.finalizar(viagem, 150, 'ev-2');
+    await viagensApi.iniciar(viagem, 100);
+    await viagensApi.finalizar(viagem, 150);
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ tipo_operacao: 'SVO', km_inicial: 100 });
     expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ tipo_operacao: 'SVO', km_final: 150 });
   });
 
-  it('ligado, envia o id da foto junto com o km', async () => {
-    RECURSOS_BACKEND.fotosOdometro = true;
+  it('envia o id da foto junto com o km', async () => {
     fetchMock.mockResolvedValue(resposta(200, {}));
     await viagensApi.iniciar(viagem, 100, 'ev-1');
     await viagensApi.finalizar(viagem, 150, 'ev-2');

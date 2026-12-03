@@ -147,11 +147,17 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     Object.assign(RECURSOS_BACKEND, recursosOriginais, {
-      fotosOdometro: false,
       gpsObrigatorio: true,
       emergenciaGps: false,
     });
     simularUsuario(motoristaFrota);
+    const semFoto = { situacao: 'PENDENTE' } as const;
+    vi.mocked(evidenciasOdometroApi.consultar).mockResolvedValue({
+      tipo_operacao: 'ADMINISTRATIVA', viagem_id: viagemAdm.id, veiculo_placa: 'ABC1D23', motorista_nome: 'Motorista',
+      saida: { ...semFoto, fase: 'SAIDA', id: null, km: null, registrada_em: null, autor_nome: null, compartilhada: false, excecao: null, pode_baixar: false },
+      chegada: { ...semFoto, fase: 'CHEGADA', id: null, km: null, registrada_em: null, autor_nome: null, compartilhada: false, excecao: null, pode_baixar: false },
+      fotos_disponiveis: false, fotos_obrigatorias: false,
+    });
     vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
       versao: 1,
       gpsObrigatorio: true,
@@ -178,6 +184,7 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
     render(<ModalIniciarViagem viagem={viagemAdm} onClose={vi.fn()} onSalvar={onSalvar} />);
 
     fireEvent.change(screen.getByLabelText(/Odômetro de Saída/), { target: { value: '48210' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Confirmar Saída/ })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/ }));
 
     await waitFor(() => expect(onSalvar).toHaveBeenCalledWith(48210));

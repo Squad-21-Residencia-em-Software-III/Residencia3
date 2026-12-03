@@ -44,9 +44,8 @@ export function useViagensMotorista() {
   const { pode, abasDeViagens } = usePermissao();
   const operacao = abasDeViagens()[0];
   const isSvo = operacao === 'SVO';
-  const agendaSvoAtiva = recursoAtivo('agendamentoTemporalSvo');
   const podeExecutar = isSvo
-    ? agendaSvoAtiva && pode('viagens.executarSvo')
+    ? pode('viagens.executarSvo')
     : pode('viagens.executar');
 
   const [viagens, setViagens] = useState<Viagem[]>([]);
@@ -187,7 +186,6 @@ export function useViagensMotorista() {
 
   return {
     isSvo,
-    coletasDesabilitadas: isSvo && !agendaSvoAtiva,
     podeExecutar,
     // Na frota administrativa o motorista faz uma viagem por vez; no SVO, as ordens seguem juntas
     saidaBloqueada: !isSvo && grupos.agora.length > 0,

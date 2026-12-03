@@ -11,12 +11,11 @@ import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { equipesSvoApi, type IntegranteSvo } from '../../services/api/equipesSvoApi';
 import { motoristasApi } from '../../services/api/motoristasApi';
 import type { EquipeSvo } from '../../types/equipeSvo';
-import { periodoConsultaEquipes } from '../../utils/periodoEquipesSvo';
 import { SeletorEquipeSvo } from './SeletorEquipeSvo';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Motorista, StatusMotorista } from '../../types/motorista';
-import { AGUARDANDO_CNH_NO_PERIODO, motivoImpedimentoCnh } from '../../utils/situacaoCnh';
+import { AGUARDANDO_CNH_NO_PERIODO } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, Veiculo } from '../../types/veiculo';
 import {
   CODIGO_CONFIRMAR_INTERVALO,
@@ -25,7 +24,7 @@ import {
   type OrdemPendenteSvo,
   type Viagem,
 } from '../../types/viagem';
-import { motivoBloqueioSvo, OcupacaoVeiculoSvoPainel, rotuloOcupacao } from './OcupacaoVeiculoSvo';
+import { OcupacaoVeiculoSvoPainel, rotuloOcupacao } from './OcupacaoVeiculoSvo';
 
 interface ModalAgendarColetaSvoProps {
   ordem: OrdemPendenteSvo;
@@ -73,9 +72,7 @@ function conflitosDoErro(error: ApiError): ConflitoIntervaloSvo[] {
 
 /**
  * Agendar coleta de uma ordem SVO aguardando alocação (SCRUM-172), em Viagens > SVO.
- * Com o agendamento temporal do backend (SCRUM-182): período previsto, bloqueio de sobreposição
- * e segunda confirmação quando a folga para outra reserva for menor que 20 minutos. Antes dele,
- * aloca veículo e motorista para atendimento imediato, como a API atual faz.
+ * Usa o período previsto, o bloqueio de sobreposição e a confirmação de intervalos reduzidos (SCRUM-182).
  */
 export function ModalAgendarColetaSvo({
   ordem,
@@ -87,8 +84,7 @@ export function ModalAgendarColetaSvo({
   viagemReprogramar,
   viagensSvo = [],
 }: ModalAgendarColetaSvoProps) {
-  const comPeriodo = recursoAtivo('agendamentoTemporalSvo');
-  const comRoteiro = comPeriodo && recursoAtivo('mapasSvo') && ordem.ordem_id !== null;
+  const comRoteiro = recursoAtivo('mapasSvo') && ordem.ordem_id !== null;
   const veiculosSvo = veiculos.filter((v) => v.tipo_frota === 'SVO' && v.status !== 'MANUTENCAO');
   const motoristasSvo = motoristas.filter(
     (m) => m.tipo_motorista === 'SVO' && !MOTORISTA_BLOQUEADO.includes(m.status),
@@ -106,13 +102,12 @@ export function ModalAgendarColetaSvo({
   const [erroCnhNoPeriodo, setErroCnhNoPeriodo] = useState<{ chave: string; mensagem: string } | null>(null);
   const [revisaoCnhNoPeriodo, setRevisaoCnhNoPeriodo] = useState(0);
   const periodoValido = inicio && fim && new Date(inicio) < new Date(fim);
-  const chaveConsultaCnh = JSON.stringify([comPeriodo, inicio, fim, revisaoCnhNoPeriodo,
+  const chaveConsultaCnh = JSON.stringify([inicio, fim, revisaoCnhNoPeriodo,
     motoristasSvo.map((m) => [m.id, m.status, m.validade_cnh])]);
   const impedimentosCnh = cnhNoPeriodo?.chave === chaveConsultaCnh ? cnhNoPeriodo.impedimentos : null;
   const erroConsultaCnh = erroCnhNoPeriodo?.chave === chaveConsultaCnh ? erroCnhNoPeriodo.mensagem : null;
-  const consultandoCnh = Boolean(comPeriodo && periodoValido && !impedimentosCnh && !erroConsultaCnh);
+  const consultandoCnh = Boolean(periodoValido && !impedimentosCnh && !erroConsultaCnh);
   const impedimentoMotorista = (m: Motorista) => {
-    if (!comPeriodo) return motivoImpedimentoCnh(m);
     if (!periodoValido) return 'Informe um período válido.';
     if (erroConsultaCnh) return 'Consulta de elegibilidade indisponível.';
     if (!impedimentosCnh) return AGUARDANDO_CNH_NO_PERIODO;
@@ -167,7 +162,7 @@ export function ModalAgendarColetaSvo({
   const [tokenConfirmacao, setTokenConfirmacao] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!comPeriodo || !periodoValido) return;
+    if (!periodoValido) return;
     setCnhNoPeriodo(null);
     setErroCnhNoPeriodo(null);
     const controle = new AbortController();
@@ -184,7 +179,7 @@ export function ModalAgendarColetaSvo({
         if (!controle.signal.aborted) setErroCnhNoPeriodo({ chave: chaveConsultaCnh, mensagem: mensagemDeErro(erro) });
       });
     return () => controle.abort();
-  }, [comPeriodo, periodoValido, fim, chaveConsultaCnh]);
+  }, [periodoValido, fim, chaveConsultaCnh]);
 
   useEffect(() => {
     let ativo = true;
@@ -201,19 +196,19 @@ export function ModalAgendarColetaSvo({
     let ativo = true;
     setEquipes([]);
     setErroEquipes(null);
-    if (comPeriodo && (!inicio || !fim || new Date(fim) <= new Date(inicio))) {
+    if (!periodoValido) {
       setCarregandoEquipes(false);
       return () => { ativo = false; };
     }
-    const periodo = comPeriodo ? { inicio: paraIso(inicio), fim: paraIso(fim),
-      ...(viagemReprogramar ? { ignorar_ordem_id: viagemReprogramar.id } : {}) } : periodoConsultaEquipes();
+    const periodo = { inicio: paraIso(inicio), fim: paraIso(fim),
+      ...(viagemReprogramar ? { ignorar_ordem_id: viagemReprogramar.id } : {}) };
     setCarregandoEquipes(true);
     equipesSvoApi.listarDisponiveis(periodo)
       .then((resposta) => { if (ativo) setEquipes(resposta.equipes); })
       .catch((error) => { if (ativo) setErroEquipes(mensagemDeErro(error)); })
       .finally(() => { if (ativo) setCarregandoEquipes(false); });
     return () => { ativo = false; };
-  }, [comPeriodo, inicio, fim, viagemReprogramar, revisaoEquipes]);
+  }, [inicio, fim, viagemReprogramar, revisaoEquipes]);
 
   const ocupacaoDoVeiculo = ocupacoes.find((o) => String(o.id) === veiculoId);
   const lotacaoCabine = veiculosSvo.find((v) => String(v.id) === veiculoId)?.lotacao_cabine;
@@ -251,14 +246,13 @@ export function ModalAgendarColetaSvo({
   }, [equipeId]);
   useEffect(() => {
     let ativo = true; setDisponibilidade(null); setErroDisponibilidade(null);
-    if (!equipeId || (comPeriodo && (!inicio || !fim || new Date(fim) <= new Date(inicio)))) return () => { ativo = false; };
-    const periodo = comPeriodo ? { inicio: paraIso(inicio), fim: paraIso(fim), ...(viagemReprogramar ? { ignorar_ordem_id: viagemReprogramar.id } : {}) } : periodoConsultaEquipes();
+    if (!equipeId || !periodoValido) return () => { ativo = false; };
+    const periodo = { inicio: paraIso(inicio), fim: paraIso(fim), ...(viagemReprogramar ? { ignorar_ordem_id: viagemReprogramar.id } : {}) };
     equipesSvoApi.disponibilidadeIntegrantes(Number(equipeId), periodo)
       .then((dados) => { if (ativo) setDisponibilidade(Object.fromEntries(dados.map((i) => [i.id, i.disponivel]))); })
       .catch((e) => { if (ativo) setErroDisponibilidade(mensagemDeErro(e)); });
     return () => { ativo = false; };
-  }, [equipeId, comPeriodo, inicio, fim, viagemReprogramar]);
-  const bloqueio = !comPeriodo && ocupacaoDoVeiculo ? motivoBloqueioSvo(ocupacaoDoVeiculo) : null;
+  }, [equipeId, inicio, fim, viagemReprogramar]);
 
   // Qualquer mudança invalida a confirmação anterior: o servidor precisa validar de novo
   const alterar = (setter: (valor: string) => void) => (valor: string) => {
@@ -321,14 +315,11 @@ export function ModalAgendarColetaSvo({
       return 'O deslocamento compartilhado usa outro veículo ou motorista. Verifique os recursos selecionados.';
     }
     if (aguardandoDesignacoes) return erroDesignacoes ?? 'Aguarde o carregamento das designações atuais.';
-    if (comPeriodo) {
-      if (!inicio || !fim) return 'Informe o início e o término previstos da coleta.';
-      if (!periodoValido) return 'O término previsto deve ser depois do início.';
-      if (new Date(inicio) < new Date(Date.now() - 60_000)) return 'O início previsto não pode estar no passado.';
-    }
+    if (!inicio || !fim) return 'Informe o início e o término previstos da coleta.';
+    if (!periodoValido) return 'O término previsto deve ser depois do início.';
+    if (new Date(inicio) < new Date(Date.now() - 60_000)) return 'O início previsto não pode estar no passado.';
     if (impedimentoSelecionado) return impedimentoSelecionado;
     if (!veiculosSvo.some((v) => String(v.id) === veiculoId) || !motoristasSvo.some((m) => String(m.id) === motoristaId)) return 'Selecione o veículo e o motorista da coleta.';
-    if (bloqueio) return bloqueio;
     if (equipeId && lotacaoCabine == null) return CABINE_NAO_CADASTRADA;
     if (equipeId && !equipes.some((e) => String(e.id) === equipeId)) return 'A equipe selecionada não está mais disponível.';
     if (equipeId && (carregandoIntegrantes || erroIntegrantes)) return 'Não foi possível confirmar os integrantes da equipe.';
@@ -361,14 +352,10 @@ export function ModalAgendarColetaSvo({
         ? { capacidade_utilizada: viagemReprogramar.capacidade_utilizada } : {}),
       ...(equipeId ? { equipe_id: Number(equipeId) } : {}),
       ...(equipeId ? { integrantes_ids: selecionados } : {}),
-      ...(comPeriodo
-        ? {
-            inicio_previsto: paraIso(inicio),
-            fim_previsto: paraIso(fim),
-            ...(confirmarIntervalo && tokenConfirmacao
-              ? { confirmar_intervalo_reduzido: true, token_confirmacao: tokenConfirmacao } : {}),
-          }
-        : {}),
+      inicio_previsto: paraIso(inicio),
+      fim_previsto: paraIso(fim),
+      ...(confirmarIntervalo && tokenConfirmacao
+        ? { confirmar_intervalo_reduzido: true, token_confirmacao: tokenConfirmacao } : {}),
     };
 
     envioEmCurso.current = true;
@@ -383,7 +370,6 @@ export function ModalAgendarColetaSvo({
       envioEmCurso.current = false;
       setSalvando(false);
       if (
-        comPeriodo &&
         error instanceof ApiError &&
         error.codigo === CODIGO_CONFIRMAR_INTERVALO
       ) {
@@ -432,39 +418,33 @@ export function ModalAgendarColetaSvo({
           <p className="mt-1 text-slate-600">{ordem.local_ocorrencia}</p>
         </div>
 
-        {comPeriodo ? (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Input
-              label="Início previsto *"
-              type="datetime-local"
-              value={inicio}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                setCnhNoPeriodo(null);
-                setErroCnhNoPeriodo(null);
-                alterar(setInicio)(e.target.value);
-              }}
-              required
-            />
-            <Input
-              label="Término previsto *"
-              type="datetime-local"
-              value={fim}
-              min={inicio || undefined}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                setCnhNoPeriodo(null);
-                setErroCnhNoPeriodo(null);
-                alterar(setFim)(e.target.value);
-              }}
-              required
-            />
-          </div>
-        ) : (
-          <Alert tone="info" className="mb-3.5">
-            A coleta será alocada para atendimento imediato.
-          </Alert>
-        )}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Input
+            label="Início previsto *"
+            type="datetime-local"
+            value={inicio}
+            onChange={(e: ChangeEvent<HTMLInputElement>) => {
+              setCnhNoPeriodo(null);
+              setErroCnhNoPeriodo(null);
+              alterar(setInicio)(e.target.value);
+            }}
+            required
+          />
+          <Input
+            label="Término previsto *"
+            type="datetime-local"
+            value={fim}
+            min={inicio || undefined}
+            onChange={(e: ChangeEvent<HTMLInputElement>) => {
+              setCnhNoPeriodo(null);
+              setErroCnhNoPeriodo(null);
+              alterar(setFim)(e.target.value);
+            }}
+            required
+          />
+        </div>
 
-        {comPeriodo && <Alert tone="info" className="mb-3.5">A ocupação exibida é atual. A disponibilidade para o período escolhido será validada pelo servidor ao agendar.</Alert>}
+        <Alert tone="info" className="mb-3.5">A ocupação exibida é atual. A disponibilidade para o período escolhido será validada pelo servidor ao agendar.</Alert>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Select
             label="Veículo SVO *"
@@ -510,7 +490,7 @@ export function ModalAgendarColetaSvo({
           </Alert>
         )}
         {erroConsultaCnh && <Alert tone="warning" className="mb-3.5">Não foi possível consultar a elegibilidade: {erroConsultaCnh}</Alert>}
-        {comPeriodo && periodoValido && (
+        {periodoValido && (
           <div className="mb-3.5 flex flex-wrap items-center gap-2">
             {consultandoCnh && <p role="status">Consultando elegibilidade da CNH…</p>}
             <Button type="button" variant="outline" disabled={salvando || consultandoCnh}
@@ -556,7 +536,7 @@ export function ModalAgendarColetaSvo({
             Não foi possível carregar a ocupação dos veículos: {erroOcupacao}
           </Alert>
         )}
-        {ocupacaoDoVeiculo && <OcupacaoVeiculoSvoPainel veiculo={ocupacaoDoVeiculo} apenasInformativo={comPeriodo} />}
+        {ocupacaoDoVeiculo && <OcupacaoVeiculoSvoPainel veiculo={ocupacaoDoVeiculo} apenasInformativo />}
 
         {conflitos && (
           <div
@@ -683,8 +663,8 @@ export function ModalAgendarColetaSvo({
               {salvando ? 'Agendando...' : 'Confirmar agendamento'}
             </Button>
           ) : (
-            <Button type="submit" disabled={salvando || aguardandoDesignacoes || Boolean(bloqueio) || veiculosSvo.length === 0 ||
-              motoristasSvo.length === 0 || ((!comPeriodo || Boolean(periodoValido)) && !motoristaId)}>
+            <Button type="submit" disabled={salvando || aguardandoDesignacoes || veiculosSvo.length === 0 ||
+              motoristasSvo.length === 0 || (Boolean(periodoValido) && !motoristaId)}>
               {salvando ? 'Agendando...' : viagemReprogramar ? 'Reagendar coleta' : 'Agendar coleta'}
             </Button>
           )}

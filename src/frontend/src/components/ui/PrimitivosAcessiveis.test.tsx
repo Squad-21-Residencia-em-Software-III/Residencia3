@@ -5,6 +5,7 @@ import { Badge } from './Badge';
 import { Input, Select, Textarea } from './Form';
 import { TableFilterCollapse } from './Table';
 import { MetricCard } from './MetricCard';
+import { Button } from './Button';
 import userEvent from '@testing-library/user-event';
 
 // SCRUM-306 e SCRUM-307: campos, alertas, selos de status e filtros recolhidos.
@@ -83,6 +84,13 @@ describe('Badge', () => {
     });
     expect(new Set(formas).size).toBe(tons.length);
   });
+});
+
+it('texto do botão de ação destrutiva mantém contraste forte em fundo claro', () => {
+  render(<Button variant="danger-outline">Pedir cancelamento</Button>);
+  const botao = screen.getByRole('button', { name: 'Pedir cancelamento' });
+  expect(botao).toHaveClass('text-danger-strong');
+  expect(botao).not.toHaveClass('text-danger');
 });
 
 describe('TableFilterCollapse', () => {

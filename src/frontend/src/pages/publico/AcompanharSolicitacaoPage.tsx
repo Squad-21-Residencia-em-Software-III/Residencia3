@@ -5,10 +5,8 @@ import { Alert, Badge, Button, Card, Field, Input } from '../../components/ui'
 import type { BadgeTone } from '../../components/ui'
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { ApiError, CODIGO_CANCELADO } from '../../services/api/http'
-import { solicitacaoExternaApi } from '../../services/api/solicitacaoExternaApi'
 import type { ConsultaPublica, EstadoPublico } from '../../services/api/solicitacaoExternaApi'
 import { correcaoExternaApi, mesmoProtocolo } from '../../services/api/correcaoExternaApi'
-import { recursoAtivo } from '../../config/recursosBackend'
 import { comPrazoAcompanhamento, esperaAposLimite, ESPERA_PADRAO_SEGUNDOS } from './requisicaoAcompanhamento'
 import { AcoesSolicitacaoExterna } from './AcoesSolicitacaoExterna'
 
@@ -88,8 +86,6 @@ export default function AcompanharSolicitacaoPage() {
   const [gravando, setGravando] = useState(false)
   const [precisaRevalidar, setPrecisaRevalidar] = useState(false)
   const [resultado, setResultado] = useState<ConsultaPublica | null>(null)
-  // SCRUM-269: correção e pedido de cancelamento, só com as rotas da SCRUM-268 publicadas.
-  const correcaoAtiva = recursoAtivo('correcaoExternaSvo')
   const [falha, setFalha] = useState<Falha | null>(null)
   const [esperaSegundos, setEsperaSegundos] = useState(0)
   const faltaProtocolo = falha?.tipo === 'preenchimento' && !protocolo.trim()
@@ -200,10 +196,9 @@ export default function AcompanharSolicitacaoPage() {
     const vigente = () => numeroAtualRef.current === contexto && controleRef.current === controle
 
     try {
-      const api = correcaoAtiva ? correcaoExternaApi : solicitacaoExternaApi
-      const consulta: ConsultaPublica = await comPrazoAcompanhamento(controle, () => api.consultar(protocoloLimpo, segredo, controle.signal))
+      const consulta: ConsultaPublica = await comPrazoAcompanhamento(controle, () => correcaoExternaApi.consultar(protocoloLimpo, segredo, controle.signal))
       if (!vigente()) return false
-      if (correcaoAtiva && !mesmoProtocolo(protocoloLimpo, consulta.protocolo)) {
+      if (!mesmoProtocolo(protocoloLimpo, consulta.protocolo)) {
         throw new ApiError('Resposta pública inválida.', 502)
       }
       if (consulta.acoes && resultado?.acoes && consulta.acoes.versao < resultado.acoes.versao) {
@@ -359,7 +354,7 @@ export default function AcompanharSolicitacaoPage() {
         </div>
 
         {/* Fora da região viva: o formulário não deve fazer o leitor repetir o resultado a cada mudança. */}
-        {correcaoAtiva && resultado?.acoes && (
+        {resultado?.acoes && (
           <AcoesSolicitacaoExterna
             key={contexto}
             consulta={{ ...resultado, acoes: resultado.acoes }}

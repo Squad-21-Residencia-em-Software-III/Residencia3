@@ -40,11 +40,10 @@ const viagem: Viagem = {
 };
 
 describe('Roteiro compartilhado nas ações de viagem', () => {
-  const flagsOriginais = { mapasSvo: RECURSOS_BACKEND.mapasSvo, fotosOdometro: RECURSOS_BACKEND.fotosOdometro };
+  const flagsOriginais = { mapasSvo: RECURSOS_BACKEND.mapasSvo };
   beforeEach(() => {
     vi.resetAllMocks();
     RECURSOS_BACKEND.mapasSvo = true;
-    RECURSOS_BACKEND.fotosOdometro = false;
     api.porOrdem.mockResolvedValue(roteiro);
     api.correcoes.mockResolvedValue([]);
     api.versoes.mockResolvedValue([]);
@@ -95,7 +94,6 @@ describe('Roteiro compartilhado nas ações de viagem', () => {
 
   it('encerra após cancelamentos sem mapas, usa a referência do servidor e preserva os dados após falha', async () => {
     RECURSOS_BACKEND.mapasSvo = false;
-    RECURSOS_BACKEND.fotosOdometro = true;
     consultarEvidencia.mockResolvedValue({
       tipo_operacao: 'SVO', viagem_id: 1, motorista_nome: null, veiculo_placa: null,
       saida: { id: null, fase: 'SAIDA', situacao: 'SEM_REGISTRO', km: null, registrada_em: null,
@@ -134,7 +132,6 @@ describe('Roteiro compartilhado nas ações de viagem', () => {
   });
 
   it('registra a entrega da ordem sem solicitar foto de encerramento físico', async () => {
-    RECURSOS_BACKEND.fotosOdometro = true;
     const onSalvar = vi.fn().mockResolvedValue(undefined);
     const onEntregue = vi.fn();
     render(<ModalFinalizarViagem viagem={viagem} onClose={vi.fn()} onSalvar={onSalvar} onEntregue={onEntregue} />);

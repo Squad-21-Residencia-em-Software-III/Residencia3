@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Camera, RefreshCw } from 'lucide-react';
 import { Alert, Button, Card, Pagination, Table } from '../components/ui';
-import { recursoAtivo } from '../config/recursosBackend';
 import { auditoriaApi } from '../services/api/auditoriaApi';
+import { evidenciasOdometroApi } from '../services/api/evidenciasOdometroApi';
 import { ApiError, mensagemDeErro } from '../services/api/http';
 import type { RegistroAuditoria } from '../types/auditoria';
 import { LABELS_MODULO_AUDITORIA } from '../types/auditoria';
@@ -37,8 +37,18 @@ export default function AuditoriaPage() {
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState<{ mensagem: string; podeTentarDeNovo: boolean } | null>(null);
   const [fotosDe, setFotosDe] = useState<ReferenciaEvidencias | null>(null);
-  const comFotos = recursoAtivo('fotosOdometro');
+
+  const [comFotos, setComFotos] = useState(false);
   const colunas = comFotos ? 5 : 4;
+
+  useEffect(() => {
+    let ativo = true;
+    void evidenciasOdometroApi.configuracao().then(
+      ({ fotos_disponiveis }) => { if (ativo) setComFotos(fotos_disponiveis); },
+      () => { if (ativo) setComFotos(false); },
+    );
+    return () => { ativo = false; };
+  }, []);
 
   // Só a resposta da última consulta é aplicada (troca rápida de página)
   const ultimaConsulta = useRef(0);

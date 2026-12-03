@@ -17,7 +17,6 @@ describe('viagensApi (SCRUM-171/172)', () => {
   });
 
   afterEach(() => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = false;
     RECURSOS_BACKEND.ordensPendentesSvo = false;
   });
 
@@ -73,7 +72,7 @@ describe('viagensApi (SCRUM-171/172)', () => {
     });
   });
 
-  it('sem o agendamento temporal, não envia campos que o servidor ignoraria', async () => {
+  it('envia o período previsto mesmo sem confirmação de intervalo', async () => {
     req.mockResolvedValue({});
     await viagensApi.agendarColetaSvo({
       solicitacao_id: 31,
@@ -84,12 +83,14 @@ describe('viagensApi (SCRUM-171/172)', () => {
     });
 
     expect(req).toHaveBeenCalledWith('POST', '/viagens', {
-      body: { tipo_operacao: 'SVO', solicitacao_id: 31, veiculo_id: 2, motorista_id: 5 },
+      body: {
+        tipo_operacao: 'SVO', solicitacao_id: 31, veiculo_id: 2, motorista_id: 5,
+        inicio_previsto: '2026-11-17T17:00:00.000Z', fim_previsto: '2026-11-17T19:00:00.000Z',
+      },
     });
   });
 
   it('com o agendamento temporal, envia período e confirmação', async () => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = true;
     req.mockResolvedValue({});
     await viagensApi.agendarColetaSvo({
       solicitacao_id: 31,

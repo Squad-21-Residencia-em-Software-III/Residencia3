@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { recursoAtivo } from '../../config/recursosBackend';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { ApiError, CODIGO_CANCELADO, mensagemDeErro } from '../../services/api/http';
 import {
@@ -26,7 +25,7 @@ export function useFotoOdometro(
   fase: FaseOdometro,
   habilitada = true,
 ) {
-  const ativo = habilitada && recursoAtivo('fotosOdometro');
+  const ativo = habilitada;
   const [evidencia, setEvidencia] = useState<EvidenciaOdometro | null>(null);
   const [fotoDisponivel, setFotoDisponivel] = useState(false);
   const [obrigatoria, setObrigatoria] = useState(false);

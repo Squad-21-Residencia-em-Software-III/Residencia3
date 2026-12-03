@@ -25,7 +25,7 @@ interface Paginada<T> {
 }
 
 const comEvidencia = (evidenciaId?: string) =>
-  recursoAtivo('fotosOdometro') && evidenciaId ? { evidencia_id: evidenciaId } : {};
+  evidenciaId ? { evidencia_id: evidenciaId } : {};
 
 const comMarcoGps = (marcoGps?: EntradaMarcoGps) => (marcoGps ? { marco_gps: marcoGps } : {});
 
@@ -148,21 +148,9 @@ export const viagensApi = {
    * `confirmar_intervalo_reduzido: true` só depois da ciência do gestor. Sobreposição real volta
    * 409 com outro código e não tem como forçar.
    */
-  agendarColetaSvo: ({
-    inicio_previsto,
-    fim_previsto,
-    confirmar_intervalo_reduzido,
-    token_confirmacao,
-    ...recursos
-  }: AgendamentoColetaSvoInput) =>
+  agendarColetaSvo: (dados: AgendamentoColetaSvoInput) =>
     request<Viagem>('POST', '/viagens', {
-      body: {
-        tipo_operacao: 'SVO',
-        ...recursos,
-        ...(recursoAtivo('agendamentoTemporalSvo')
-          ? { inicio_previsto, fim_previsto, confirmar_intervalo_reduzido, token_confirmacao }
-          : {}),
-      },
+      body: { tipo_operacao: 'SVO', ...dados },
     }),
 
   reprogramarColetaSvo: (id: number, dados: AgendamentoColetaSvoInput) =>

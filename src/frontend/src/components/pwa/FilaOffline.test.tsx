@@ -6,6 +6,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { FilaOfflineProvider } from '../../contexts/FilaOfflineContext';
 import { ApiError, tokenStorage } from '../../services/api/http';
 import { authApi } from '../../services/api/authApi';
+import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { marcoGpsApi } from '../../services/api/marcoGpsApi';
 import {
   listarItensDaConta,
@@ -67,12 +68,31 @@ describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () =
     );
     resetarEstadoInternoFilaDbParaTeste(true);
     Object.assign(RECURSOS_BACKEND, recursosOriginais, {
-      fotosOdometro: false,
       gpsObrigatorio: false,
       emergenciaGps: false,
       filaOffline: true,
     });
     tokenStorage.set('token-ui-teste');
+    const semEvidencia = {
+      id: null,
+      situacao: 'PENDENTE',
+      km: null,
+      registrada_em: null,
+      autor_nome: null,
+      compartilhada: false,
+      excecao: null,
+      pode_baixar: false,
+    } as const;
+    vi.spyOn(evidenciasOdometroApi, 'consultar').mockResolvedValue({
+      tipo_operacao: 'ADMINISTRATIVA',
+      viagem_id: viagemAdm.id,
+      veiculo_placa: viagemAdm.veiculo_placa,
+      motorista_nome: viagemAdm.motorista_nome,
+      saida: { ...semEvidencia, fase: 'SAIDA' },
+      chegada: { ...semEvidencia, fase: 'CHEGADA' },
+      fotos_disponiveis: false,
+      fotos_obrigatorias: false,
+    });
     vi.spyOn(marcoGpsApi, 'consultarPolitica').mockResolvedValue({
       versao: null,
       gpsObrigatorio: false,
@@ -219,6 +239,9 @@ describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () =
       </FilaOfflineProvider>,
     );
 
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Confirmar Saída/i })).toBeEnabled(),
+    );
     fireEvent.change(screen.getByLabelText(/Odômetro de Saída/i), { target: { value: '48210' } });
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Saída/i }));
 
