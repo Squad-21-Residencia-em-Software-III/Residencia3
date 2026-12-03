@@ -1,6 +1,6 @@
 # SCRUM-203: contrato das fotos do odômetro (front → back, banco e DevOps)
 
-O frontend expõe os controles com `VITE_FOTOS_ODOMETRO_ATIVAS=true`. A API informa a disponibilidade e obrigatoriedade das fotos e a disponibilidade de exceções. A configuração tem [implantação coordenada](operacao-odometro-e-agenda-svo.md).
+A API informa a disponibilidade e obrigatoriedade das fotos e a disponibilidade de exceções. A configuração tem [implantação coordenada](operacao-odometro-e-agenda-svo.md).
 
 Regras de negócio: decisões do líder de 18/11/2026 na SCRUM-203.
 
@@ -148,7 +148,7 @@ O front não depende da modelagem interna, só do contrato acima. Pontos que o c
 
 1. Validar as migrations SCRUM-210, SCRUM-211 e SCRUM-203 e as permissões de banco em homologação.
 2. Configurar o PostgreSQL privado e as flags do backend conforme o [guia operacional](operacao-odometro-e-agenda-svo.md).
-3. Gerar o frontend com `VITE_FOTOS_ODOMETRO_ATIVAS=true`.
+3. Gerar o frontend contra a API do mesmo ambiente.
 4. Testar no celular (Android/Chrome e iOS/Safari):
    - câmera, galeria e prévia;
    - erro de rede;

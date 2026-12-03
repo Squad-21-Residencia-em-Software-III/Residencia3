@@ -123,6 +123,8 @@ node scripts/restaurar-backup-db.cjs ../../backups/<nome-do-arquivo>.backup.enc
 7. Remove o schema temporário ao final (`DROP SCHEMA ... CASCADE`), mantendo o banco limpo (para manter o schema para inspeção manual, adicione a flag `--manter-schema`).
 
 ### 5.4. Cenário C — Recuperação Pontual no Console do Provedor (Neon PITR)
+Com retenção geográfica ou do portal SVO ativada, siga a [recuperação da seção 7](#7-recuperação-com-retenção-geográfica-e-do-portal-svo) antes de restaurar ou liberar qualquer endpoint.
+
 Em caso de corrupção ou exclusão acidental ocorrida nas últimas 24 horas:
 1. Acesse o painel do projeto no **Neon Console** (`console.neon.tech`).
 2. Navegue até **Branches** → selecione a branch principal (`main`) → clique em **Restore**.
@@ -165,3 +167,18 @@ A validação prática completa de geração de backup criptografado e restaura�
 | 15 | `ordens_svo` | 1 / 1 | `e3ffbcef92affbc72c63bc4246e6a6539c5cb723729f718b441374e1112b5987` | Íntegro |
 | 16 | `solicitacoes_viagem` | 3 / 3 | `ce55e6b3250af4ce83ddc19994d6da90996adcd55e3b8866e5081ba9282fae99` | Íntegro |
 | 17 | `viagens_frota` | 2 / 2 | `4ecd3f16f0f989108961d5fe72df08f36a4c1ead2609aa394b469db6769ed726` | Íntegro |
+
+## 7. Recuperação com retenção geográfica e do portal SVO
+
+O workflow diário publica a cerca criptografada `retencao-fase3-cerca` em GitHub Actions antes de abrir a janela no PostgreSQL. A abertura exige reler e conferir o artefato. A janela autoriza lotes apenas para aquela execução e expira em 20 minutos. Ao fechar, uma transação bloqueia novos lotes e exporta a fotografia dos descartes realmente confirmados. O workflow publica o resultado em `retencao-fase3-selado`, vinculado à cerca pela rodada e pelo SHA-256. Os dois arquivos usam a criptografia autenticada do backup e contêm apenas identificadores e metadados necessários.
+
+Se o job parar entre a abertura e o selo, a cerca continua visível fora do banco. O sistema exige uma execução nova do workflow. Com a fonte original preservada e a rodada convergente, essa execução sela os lotes confirmados até ali sem descartar novos registros. A aplicação pode retomar na rodada seguinte. Se houve restauração da origem, divergência, expiração ou perda do diário e dos registros de execução, suspenda a retenção. Uma cerca sem selo e sem a fonte original preservada impede confirmar quais lotes foram efetivamente executados. Mantenha o destino isolado nessa condição. Evite reverter a origem em seu próprio endpoint enquanto houver janela pendente.
+
+Artefatos ficam por 90 dias em GitHub Actions. Mantenha as janelas de backups recuperáveis dentro da cobertura do armazenamento independente. Preserve a chave por todo o período e restrinja exclusão de execuções e artefatos. Para restaurações que excedam essa janela, preserve também os artefatos autenticados e evidências de cobertura em armazenamento separado conforme a política de backup. O verificador automático exige a evidência corrente no GitHub. A perda dos registros independentes requer reconciliação antes de qualquer liberação.
+
+1. Suspenda o job, revogue suas autorizações na origem e preserve a ramificação de origem antes de restaurar. Confirme que as proteções legais vigentes estão registradas no destino ou na documentação operacional de recuperação, inclusive as posteriores ao último selo. Mantenha o destino desconectado da aplicação e dos jobs enquanto houver divergência de proteção.
+2. Baixe `diario.backup.enc` do artefato `retencao-fase3-selado` mais recente. No banco isolado e distinto `fsph_restore_...`, execute `npm run db:retencao-fase3:recuperar -- preparar /local/restrito/diario.backup.enc`. Configure `RETENCAO_DIARIO_REPOSITORIO`, `RETENCAO_DIARIO_CHAVE` e o GitHub CLI com acesso de leitura a Actions. O comando verifica a última janela no GitHub, rejeita arquivo antigo, ausente ou divergente e restringe a reaplicação aos IDs do selo.
+3. Autorize as políticas no destino isolado e reaplique na ordem intermediários, checkpoints e externa. A política externa trata primeiro os alvos cadastrais individuais e depois o resíduo do roteiro registrado no selo. Repita os lotes e mantenha as proteções que bloquearem a reaplicação até resolução formal.
+4. Execute `npm run db:retencao-fase3:recuperar -- concluir /local/restrito/diario.backup.enc`. O comando verifica novamente a cobertura externa, confirma que todos os alvos do diário foram reaplicados, recupera os marcadores e ajusta as sequências. A liberação depende dessa verificação e da confirmação operacional das proteções. O comando administrativo `exportar` continua disponível para diagnóstico da origem, sem gerar um selo de cobertura.
+
+As regras de retenção dos backups existentes continuam aplicáveis. Arquivos exportados a terceiros exigem tratamento pelo responsável com seus destinatários.

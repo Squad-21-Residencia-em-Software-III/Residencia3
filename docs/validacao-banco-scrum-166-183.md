@@ -73,7 +73,7 @@ O método `down`:
 ### 5.1. Tratamento Operacional de Ordens Legadas Sem Período
 Ordens criadas antes da `SCRUM-176` que permaneçam em status ativo (`ALOCADA` ou `EM_DESLOCAMENTO`) com `inicio_previsto IS NULL` e `fim_previsto IS NULL` acionam a trava de segurança de `validarAgendaSvo` (`409 CONFLITO_AGENDA`) caso uma nova coleta tente reservar o mesmo recurso:
 
-| Ordem (Exemplo Fictício) | `status` | Recurso Vinculado (Exemplo) | `inicio_previsto` / `fim_previsto` | Tratamento Operacional Antes de Ativar `VITE_AGENDA_SVO_ATIVA=true` |
+| Ordem (Exemplo Fictício) | `status` | Recurso Vinculado (Exemplo) | `inicio_previsto` / `fim_previsto` | Tratamento Operacional Antes de Publicar a agenda no frontend |
 | :---: | :--- | :--- | :---: | :--- |
 | `<ordem_legada_A>` | `ALOCADA` | `veiculo_id = <V1>`, `motorista_id = <M1>` | `NULL` / `NULL` | Reprogramar atribuindo período válido (`PATCH /api/viagens/ordens-svo/:id/reprogramar`) ou concluir/cancelar se for massa antiga de homologação. |
 | `<ordem_pendente_B>` | `AGUARDANDO_ALOCACAO` | `NULL` | `NULL` / `NULL` | Estado normal de fila pendente; receberá período no momento da alocação. |
@@ -81,9 +81,9 @@ Ordens criadas antes da `SCRUM-176` que permaneçam em status ativo (`ALOCADA` o
 ### 5.2. Sequência de Implantação por Ambiente
 1. Gerar backup criptografado pré-mudança (`npm run db:backup` em `src/backend`).
 2. Aplicar a migration com a credencial administrativa (`npm run migrate`) e validar o estado da role da aplicação (`npm run db:provisionar-app-user`).
-3. Executar o script de verificação isolada (`node scripts/validar-migration-scrum183.cjs`).
+3. Executar o script de verificação isolada (`node scripts/validar-migration-alertas-svo-e-material-sensivel.cjs`).
 4. Implantar o backend atualizado e reconciliar eventuais ordens legadas de homologação em estado `ALOCADA` sem período.
-5. Habilitar `VITE_AGENDA_SVO_ATIVA=true` no build do frontend somente após a conclusão dos passos acima.
+5. Publicar o build do frontend somente após a conclusão dos passos acima.
 
 ---
 
@@ -93,11 +93,11 @@ Os testes abaixo podem ser reproduzidos em qualquer ambiente configurado executa
 
 ```bash
 cd src/backend
-node scripts/validar-migration-scrum183.cjs
-npx vitest run src/tests/scrum183MigrationEPrivilegios.test.ts
+node scripts/validar-migration-alertas-svo-e-material-sensivel.cjs
+npx vitest run src/tests/alertasSvoEMaterialSensivelMigration.test.ts
 ```
 
-### Resultado da Validação Automatizada em Schema Isolado (`validar-migration-scrum183.cjs`)
+### Resultado da Validação Automatizada em Schema Isolado (`validar-migration-alertas-svo-e-material-sensivel.cjs`)
 - **Item 1 — Bloqueio de estrutura preexistente incompatível no `up`:** Coluna `liberada_em` preexistente com tipo divergente (`TEXT`) é rejeitada com erro explícito `Estrutura incompativel`.
 - **Item 2 — Aplicação limpa (`up`) e preservação de registros:** Registros prévios em `ordens_svo` e `solicitacoes_viagem` preservados intactos (`liberada_em = null`, `material_sensivel = false`).
 - **Item 3 — Constraints e `EXPLAIN`:**

@@ -1,8 +1,6 @@
 exports.seed = async function(knex) {
   if (process.env.NODE_ENV === 'production') return;
 
-  await knex.raw('TRUNCATE TABLE fornecedores, equipes_svo, gestores_unidades RESTART IDENTITY CASCADE');
-
   const usuarios = await knex('usuarios').select('id', 'email');
   const veiculos = await knex('veiculos').select('id', 'placa');
   const motoristas = await knex('motoristas').select('id', 'numero_cnh');

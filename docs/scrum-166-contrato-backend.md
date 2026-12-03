@@ -2,7 +2,7 @@
 
 Este documento descreve os contratos da SCRUM-166: consultas próprias, ordens pendentes, agenda temporal, alertas e liberação de coletas.
 
-As integrações são controladas em `recursosBackend.ts`. A agenda SVO fica desativada por padrão; `VITE_AGENDA_SVO_ATIVA=true` só pode ser configurado no build após a atualização e a validação do banco pela equipe responsável.
+A agenda temporal está disponível por padrão. A equipe responsável deve validar o schema e a API compatível no ambiente de destino antes da publicação do frontend.
 
 Os contratos de agendamento descritos abaixo correspondem à implementação desta branch e exigem a migration de estado e alertas revisada pela frente DB.
 
@@ -228,6 +228,6 @@ Para demonstrar em ambiente autorizado, registrar evidência, resultado observad
 4. Gestor SVO acessa Administrativo e veículos. Esperado: apenas solicitações e viagens próprias, sem gestão administrativa e sem campos sensíveis. Observado: isolamento de dois usuários verificado no PostgreSQL isolado; homologação do ambiente da equipe pendente.
 5. Testar 0, 10, 19, 20 e 30 minutos, sobreposição, todos os recursos, concorrência e fuso America/Maceio; testar atraso, conclusão real e prioridade. Esperado: conflito bloqueado, exceção curta revalidada, recursos ocupados até conclusão e nenhuma saída fictícia. Observado: regras de intervalo em testes unitários; concorrência de reserva, 10/20 minutos, atraso e conclusão simultânea em PostgreSQL isolado.
 
-Para repetir a suíte de banco, crie e migre **somente** um banco descartável local chamado `fsph_scrum166_teste`, escutando em `127.0.0.1:55432`. Configure as variáveis `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, credenciais locais, `POSTGRES_SSL=false`, `JWT_SECRET` de teste e `SCRUM166_POSTGRES_TESTS=1`, depois execute `npx vitest run src/tests/agendaSvoPostgres.test.ts`. Em uma porta local alternativa, configure `POSTGRES_SVO_TEST_PORT` com o mesmo valor de `POSTGRES_PORT`. O teste verifica host, porta e nome do banco antes de inserir dados; não deve ser executado apontando para Neon ou banco compartilhado.
+Para repetir a suíte de banco, crie e migre **somente** um banco descartável local chamado `fsph_agenda_svo_teste`, escutando em `127.0.0.1:55432`. Configure as variáveis `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, credenciais locais, `POSTGRES_SSL=false`, `JWT_SECRET` de teste e `AGENDA_SVO_POSTGRES_TESTS=1`, depois execute `npx vitest run src/tests/agendaSvoPostgres.test.ts`. Em uma porta local alternativa, configure `POSTGRES_SVO_TEST_PORT` com o mesmo valor de `POSTGRES_PORT`. O teste verifica host, porta e nome do banco antes de inserir dados; não deve ser executado apontando para Neon ou banco compartilhado.
 
 Testes simulados não substituem testes autenticados de API, banco ou interface de homologação. Revisão independente de QA e aprovação de merge permanecem necessárias.

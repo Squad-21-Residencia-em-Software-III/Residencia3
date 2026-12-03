@@ -1,7 +1,9 @@
+import { versoesAvisoPrivacidadeSvo } from './avisoPrivacidadeSvo';
 import { createECDH } from 'node:crypto';
 import { isIP } from 'node:net';
 import path from 'node:path';
 import dotenv from 'dotenv';
+import { carregarRecursosOperacionais } from './recursosOperacionais';
 
 dotenv.config({ path: path.resolve(__dirname, '../../../../.env'), quiet: true });
 
@@ -286,6 +288,132 @@ function configuracaoWebPush(origem: Origem) {
 
 export type ConfiguracaoWebPush = NonNullable<ReturnType<typeof configuracaoWebPush>['webPush']>;
 
+// Credenciais externas SVO (SCRUM-266): segredo e versionamento proprios, desacoplados do JWT_SECRET.
+const SEGREDO_DEV_CREDENCIAL_EXTERNA_SVO =
+  'fsph-svo-credencial-externa-desenvolvimento-local-nao-usar-em-producao-v1';
+
+function parsearSegredosAnterioresCredencialSvo(
+  valor: string | undefined,
+  versaoAtual: number
+): Readonly<Record<number, string>> {
+  if (!valor || valor.trim() === '') return Object.freeze({});
+  const mapa: Record<number, string> = {};
+  for (const entrada of valor.split(',').map((item) => item.trim()).filter(Boolean)) {
+    const idx = entrada.indexOf(':');
+    if (idx <= 0) {
+      throw new Error(
+        'CREDENCIAL_EXTERNA_SVO_PREVIOUS_SECRETS deve seguir o formato versao:segredo separados por vírgula'
+      );
+    }
+    const versaoTexto = entrada.slice(0, idx).trim();
+    const segredo = entrada.slice(idx + 1).trim();
+    if (!/^\d+$/.test(versaoTexto)) {
+      throw new Error('CREDENCIAL_EXTERNA_SVO_PREVIOUS_SECRETS deve usar versões numéricas inteiras >= 1');
+    }
+    const versao = Number(versaoTexto);
+    if (!Number.isSafeInteger(versao) || versao < 1 || versao > 1000 ||
+        versao === versaoAtual || Object.hasOwn(mapa, versao)) {
+      throw new Error(
+        'CREDENCIAL_EXTERNA_SVO_PREVIOUS_SECRETS deve conter versões únicas entre 1 e 1000, distintas da versão atual'
+      );
+    }
+    mapa[versao] = validarSegredo(segredo, `CREDENCIAL_EXTERNA_SVO_PREVIOUS_SECRETS[${versao}]`);
+  }
+  return Object.freeze(mapa);
+}
+
+function configuracaoCredencialExternaSvo(
+  origem: Origem,
+  producao: boolean,
+  recursos: ReturnType<typeof carregarRecursosOperacionais>['flags']
+) {
+  const versaoAtual = inteiroNaFaixa(
+    'CREDENCIAL_EXTERNA_SVO_KEY_VERSION',
+    origem.CREDENCIAL_EXTERNA_SVO_KEY_VERSION,
+    1,
+    1,
+    1000
+  );
+  const segredoInformado = segredoOpcional(origem, 'CREDENCIAL_EXTERNA_SVO_SECRET');
+  const recursoPublicoAtivo = recursos.portalSvo || recursos.acompanhamentoExterno;
+  if (producao && recursoPublicoAtivo && !segredoInformado) {
+    throw new Error(
+      'CREDENCIAL_EXTERNA_SVO_SECRET é obrigatória em produção quando PORTAL_SVO_ATIVO ou ACOMPANHAMENTO_EXTERNO_SVO_ATIVO está ativo'
+    );
+  }
+  const segredoAtual = segredoInformado ?? SEGREDO_DEV_CREDENCIAL_EXTERNA_SVO;
+  const segredosAnteriores = parsearSegredosAnterioresCredencialSvo(
+    origem.CREDENCIAL_EXTERNA_SVO_PREVIOUS_SECRETS,
+    versaoAtual
+  );
+  const chaves = [segredoAtual, ...Object.values(segredosAnteriores)];
+  if (producao && recursoPublicoAtivo &&
+      chaves.some((segredo) => segredo === SEGREDO_DEV_CREDENCIAL_EXTERNA_SVO || segredo === origem.JWT_SECRET?.trim())) {
+    throw new Error('As chaves de credencial SVO em produção devem ser dedicadas e independentes do JWT');
+  }
+  return Object.freeze({
+    versaoAtual,
+    segredoAtual,
+    segredosAnteriores,
+  });
+}
+
+export interface ParametrosConfirmacaoAutomaticaServidor {
+  readonly intervaloMaximoMs: number;
+  readonly precisaoMaximaMetros: number;
+  readonly frescorMaximoMs: number;
+  readonly toleranciaRelogioMs: number;
+}
+
+/**
+ * Lê parâmetros homologados de confirmação automática exclusivamente da configuração do servidor (C03 / SCRUM-285).
+ * Falha fechado (retorna null) se qualquer parâmetro obrigatório estiver ausente ou fora dos limites seguros.
+ */
+export function carregarParametrosConfirmacaoParadas(
+  origem: Origem,
+): ParametrosConfirmacaoAutomaticaServidor | null {
+  const lerInteiroEstrito = (nome: string, min: number, max: number): number | null => {
+    const bruto = origem[nome]?.trim();
+    if (!bruto || !/^\d+$/.test(bruto)) return null;
+    const numero = Number(bruto);
+    if (!Number.isSafeInteger(numero) || numero < min || numero > max) return null;
+    return numero;
+  };
+
+  const lerNumeroEstrito = (nome: string, min: number, max: number): number | null => {
+    const bruto = origem[nome]?.trim();
+    if (!bruto || !/^\d+(\.\d+)?$/.test(bruto)) return null;
+    const numero = Number(bruto);
+    if (!Number.isFinite(numero) || numero < min || numero > max) return null;
+    return numero;
+  };
+
+  const intervaloMaximoMs = lerInteiroEstrito('CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS', 1_000, 59_999);
+  const precisaoMaximaMetros = lerNumeroEstrito('CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS', 1, 100);
+  if (intervaloMaximoMs === null || precisaoMaximaMetros === null) {
+    return null;
+  }
+
+  const frescorBruto = origem.CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS?.trim();
+  const frescorMaximoMs = frescorBruto
+    ? lerInteiroEstrito('CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS', 1_000, 60_000)
+    : intervaloMaximoMs;
+  if (frescorMaximoMs === null) return null;
+
+  const toleranciaBruta = origem.CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS?.trim();
+  const toleranciaRelogioMs = toleranciaBruta
+    ? lerInteiroEstrito('CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS', 0, 10_000)
+    : 5_000;
+  if (toleranciaRelogioMs === null) return null;
+
+  return Object.freeze({
+    intervaloMaximoMs,
+    precisaoMaximaMetros,
+    frescorMaximoMs,
+    toleranciaRelogioMs,
+  });
+}
+
 export function carregarEnv(origem: Origem = process.env) {
   const nodeEnv = origem.NODE_ENV ?? 'development';
   const producao = nodeEnv === 'production';
@@ -299,6 +427,13 @@ export function carregarEnv(origem: Origem = process.env) {
   );
   if (jwtRefreshExpiraEmSegundos <= jwtExpiraEmSegundos) {
     throw new Error('JWT_REFRESH_EXPIRES_IN deve ser maior que JWT_EXPIRES_IN');
+  }
+
+  const requestTimeoutMs = inteiroNaFaixa('REQUEST_TIMEOUT_MS', origem.REQUEST_TIMEOUT_MS, 15000, 1000, 120000);
+  const maximoMapasMs = Math.min(12000, requestTimeoutMs - 500);
+  const recursosOperacionais = carregarRecursosOperacionais(origem);
+  if (producao && recursosOperacionais.flags.portalSvo && !versoesAvisoPrivacidadeSvo(origem)) {
+    throw new Error('AVISO_PRIVACIDADE_SVO_VERSOES é obrigatória quando o cadastro público está ativo em produção');
   }
 
   return {
@@ -322,9 +457,22 @@ export function carregarEnv(origem: Origem = process.env) {
     rateLimitEscritaPorMin: inteiroNaFaixa('RATE_LIMIT_ESCRITA_POR_MIN', origem.RATE_LIMIT_ESCRITA_POR_MIN, 60, 5, 5000),
     rateLimitPesadasPorMin: inteiroNaFaixa('RATE_LIMIT_PESADAS_POR_MIN', origem.RATE_LIMIT_PESADAS_POR_MIN, 30, 1, 1000),
     maxRequisicoesSimultaneas: inteiroNaFaixa('MAX_REQUISICOES_SIMULTANEAS', origem.MAX_REQUISICOES_SIMULTANEAS, 50, 1, 1000),
-    requestTimeoutMs: inteiroNaFaixa('REQUEST_TIMEOUT_MS', origem.REQUEST_TIMEOUT_MS, 15000, 1000, 120000),
+    requestTimeoutMs,
+    mapas: {
+      entradas: inteiroNaFaixa('MAPAS_CACHE_ENTRADAS', origem.MAPAS_CACHE_ENTRADAS, 750, 500, 1000),
+      orcamentoMs: inteiroNaFaixa(
+        'MAPAS_ORCAMENTO_MS', origem.MAPAS_ORCAMENTO_MS, Math.min(10500, maximoMapasMs), 200, maximoMapasMs,
+      ),
+    },
     ...configuracaoEvidenciasOdometro(origem, nodeEnv),
     ...configuracaoWebPush(origem),
+    recursosOperacionais,
+    confirmacaoAutomaticaParadas: carregarParametrosConfirmacaoParadas(origem),
+    credencialExternaSvo: configuracaoCredencialExternaSvo(
+      origem,
+      producao,
+      recursosOperacionais.flags
+    ),
   };
 }
 

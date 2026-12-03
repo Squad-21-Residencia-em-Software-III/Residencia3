@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { recursoAtivo } from '../../config/recursosBackend';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { ApiError, CODIGO_CANCELADO, mensagemDeErro } from '../../services/api/http';
 import {
@@ -21,8 +20,12 @@ import { novaChaveIdempotencia, validarFotoOdometro } from '../../utils/fotoOdom
  * (deslocamento SVO compartilhado) ou que o gestor autorizou a transição sem foto.
  * A API é a autoridade quando a configuração não pôde ser consultada.
  */
-export function useFotoOdometro(viagem: Pick<Viagem, 'id' | 'tipo_operacao'>, fase: FaseOdometro) {
-  const ativo = recursoAtivo('fotosOdometro');
+export function useFotoOdometro(
+  viagem: Pick<Viagem, 'id' | 'tipo_operacao'>,
+  fase: FaseOdometro,
+  habilitada = true,
+) {
+  const ativo = habilitada;
   const [evidencia, setEvidencia] = useState<EvidenciaOdometro | null>(null);
   const [fotoDisponivel, setFotoDisponivel] = useState(false);
   const [obrigatoria, setObrigatoria] = useState(false);
@@ -72,7 +75,8 @@ export function useFotoOdometro(viagem: Pick<Viagem, 'id' | 'tipo_operacao'>, fa
 
   const fotoDispensada =
     evidencia?.situacao === 'REGISTRADA' || evidencia?.situacao === 'EXCECAO_AUTORIZADA';
-  const fotoExigida = ativo && fotoDisponivel && obrigatoria && !fotoDispensada && pedido?.status !== 'APROVADA';
+  const fotoExigida =
+    ativo && fotoDisponivel && obrigatoria && !fotoDispensada && pedido?.status !== 'APROVADA';
 
   const solicitarExcecao = async (motivo: string) => {
     setPedido(await evidenciasOdometroApi.solicitarExcecao(viagem, fase, motivo));
@@ -100,7 +104,9 @@ export function useFotoOdometro(viagem: Pick<Viagem, 'id' | 'tipo_operacao'>, fa
     if (!ativo || !fotoDisponivel || fotoDispensada) return undefined;
     if (!arquivo) {
       if (!fotoExigida) return undefined;
-      throw new Error(`Tire ou carregue a foto do odômetro na ${LABELS_FASE_ODOMETRO[fase].toLowerCase()}.`);
+      throw new Error(
+        `Tire ou carregue a foto do odômetro na ${LABELS_FASE_ODOMETRO[fase].toLowerCase()}.`,
+      );
     }
     if (enviada.current?.arquivo === arquivo) return enviada.current.id;
 
@@ -120,10 +126,37 @@ export function useFotoOdometro(viagem: Pick<Viagem, 'id' | 'tipo_operacao'>, fa
     }
   };
 
+  /** Prepara a foto atual para persistência na fila offline (Opção B) sem iniciar upload imediato. */
+  const prepararFotoParaFilaOffline = ():
+    | { tipo: 'NAO_APLICAVEL' }
+    | { tipo: 'AUSENTE' }
+    | { tipo: 'JA_ENVIADA'; evidenciaId: string }
+    | {
+        tipo: 'PENDENTE_UPLOAD';
+        arquivo: File;
+        chaveIdempotenciaFoto: string;
+        fase: FaseOdometro;
+      } => {
+    if (!ativo || !fotoDisponivel || fotoDispensada) return { tipo: 'NAO_APLICAVEL' };
+    if (!arquivo) return { tipo: 'AUSENTE' };
+    if (enviada.current?.arquivo === arquivo) {
+      return { tipo: 'JA_ENVIADA', evidenciaId: enviada.current.id };
+    }
+    return {
+      tipo: 'PENDENTE_UPLOAD',
+      arquivo,
+      chaveIdempotenciaFoto: chave.current,
+      fase,
+    };
+  };
+
   /** Erro da transição: se a foto não vale mais, a próxima tentativa envia de novo. */
   const tratarErroTransicao = (erro: unknown) => {
     if (erro instanceof ApiError && erro.codigo === 'EVIDENCIA_OBRIGATORIA') void consultar();
-    if (erro instanceof ApiError && (CODIGOS_REENVIAR_FOTO as readonly string[]).includes(erro.codigo ?? '')) {
+    if (
+      erro instanceof ApiError &&
+      (CODIGOS_REENVIAR_FOTO as readonly string[]).includes(erro.codigo ?? '')
+    ) {
       enviada.current = null;
       chave.current = novaChaveIdempotencia();
     }
@@ -147,6 +180,7 @@ export function useFotoOdometro(viagem: Pick<Viagem, 'id' | 'tipo_operacao'>, fa
     enviando,
     cancelarEnvio: () => envio.current?.abort(),
     obterEvidenciaId,
+    prepararFotoParaFilaOffline,
     tratarErroTransicao,
   };
 }

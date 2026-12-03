@@ -51,6 +51,15 @@ export interface NovaSolicitacaoApiInput {
   finalidade: string;
   data_saida_desejada: string;
   data_chegada_desejada?: string;
+  /** SCRUM-281/282: só com a chave `multiplasParadas`. Latitude e longitude vão juntas. */
+  origem_lat?: number;
+  origem_lng?: number;
+  destino_lat?: number;
+  destino_lng?: number;
+  roteiro?: {
+    paradas: { endereco: string; coordenadas: { latitude: number; longitude: number } | null }[];
+    retornarOrigem: boolean;
+  };
 }
 
 /** Resposta de GET /solicitacoes-viagem/:id/disponibilidade. */
@@ -59,6 +68,17 @@ export interface DisponibilidadeSolicitacao {
   periodo?: { inicio: string; fim: string };
   veiculos_disponiveis: VeiculoDisponivel[];
   motoristas_disponiveis: { id: number }[];
+  /** Último dia civil (Brasília) do período, usado na validade da CNH (SCRUM-309). */
+  ultimo_dia?: string;
+  /** Livres no período, mas fora pela CNH; o motivo vem pronto do backend. */
+  motoristas_impedidos?: MotoristaImpedido[];
+}
+
+export interface MotoristaImpedido {
+  id: number;
+  nome: string | null;
+  motivo: 'CNH_VENCIDA_NO_PERIODO';
+  mensagem: string;
 }
 
 /** Veículo livre no período, como devolvido pela API de disponibilidade. */

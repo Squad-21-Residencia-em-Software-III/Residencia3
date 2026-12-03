@@ -1,4 +1,7 @@
+import { marcoGpsSchema } from '../services/checkpointGps';
+import { revisaoRoteiroAdministrativoSchema } from '../services/roteiroAdministrativo';
 import { z } from 'zod';
+import { roteiroAgendamentoSvoSchema } from './roteiroSvoSchemas';
 
 // Viagens administrativas, coletas SVO e veículos guardam o odômetro em colunas INTEGER.
 const KM_ODOMETRO_MAXIMO = 2_147_483_647;
@@ -34,11 +37,13 @@ export const criarViagemSchema = z.discriminatedUnion(
     z.object({
       tipo_operacao: z.literal('ADMINISTRATIVA'),
       ...recursosViagem,
+      roteiro_administrativo: revisaoRoteiroAdministrativoSchema.optional(),
     }),
     z.object({
       tipo_operacao: z.literal('SVO'),
       ...recursosViagem,
       equipe_id: idSchema('equipe_id').nullish(),
+      roteiro_svo: roteiroAgendamentoSvoSchema.optional(),
       integrantes_ids: z.array(idSchema('integrante')).max(100).optional(),
       inicio_previsto: z.iso.datetime({ offset: true }),
       fim_previsto: z.iso.datetime({ offset: true }),
@@ -71,12 +76,14 @@ const evidenciaIdSchema = z
 export const iniciarViagemSchema = z.object({
   ...tipoDaViagem,
   km_inicial: kmSchema('km_inicial'),
+  marco_gps: marcoGpsSchema.optional(),
   evidencia_id: evidenciaIdSchema,
 });
 
 export const finalizarViagemSchema = z.object({
   ...tipoDaViagem,
   km_final: kmSchema('km_final'),
+  marco_gps: marcoGpsSchema.optional(),
   evidencia_id: evidenciaIdSchema,
 });
 

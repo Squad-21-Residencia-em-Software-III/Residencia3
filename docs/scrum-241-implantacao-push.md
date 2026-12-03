@@ -10,7 +10,6 @@ Referências: [SCRUM-229](scrum-229-publicacao-e-fila.md) (fila), [SCRUM-237](sc
 |---|---|---|---|
 | Render | `NOTIFICACOES_ATIVAS` | `true`: as operações publicam avisos. A API só sobe com as tabelas das SCRUM-225 e 228 | `false`: nada é publicado. Os avisos já criados continuam no banco |
 | Render | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | As três juntas, com `NOTIFICACOES_ATIVAS=true`, ligam o envio. Só uma ou duas: a API não sobe | Apagar as três: rotas de assinatura respondem `503`, a fila não envia, a central continua. **Guardar o par antes** (veja abaixo) |
-| Vercel | `VITE_NOTIFICACOES_IN_APP_ATIVAS` | `true`: sino, central e contador | `false` e novo deploy |
 | Vercel | `VITE_WEB_PUSH_ATIVO` | `true`: oferece ligar os alertas nas preferências | `false` e novo deploy. Os aparelhos já assinados param de receber se o Render também desligar |
 | GitHub (variável) | `FSPH_EXPIRACAO_AVISOS_ATIVOS` | `true`: a rotina de expiração publica o A4 | `false` |
 | GitHub (variável) | `FSPH_API_URL` | URL pública da API, para acordá-la depois do A4 (veja abaixo) | Vazia: não acorda |
@@ -35,10 +34,10 @@ Cada etapa só começa quando a anterior estiver estável por pelo menos um dia 
 
 1. Render: `NOTIFICACOES_ATIVAS=true`. Novo deploy.
 2. Conferir no log da partida: `{"evento":"PUSH_DESLIGADO","notificacoes_ativas":true}`.
-3. Vercel: `VITE_NOTIFICACOES_IN_APP_ATIVAS=true`. Novo deploy.
+3. Publicar o frontend após validar a API e o schema.
 4. Conferir: o sino aparece, e `GET /api/notificacoes/metricas` (Administrador) mostra `avisos.criados_na_janela` subindo com o uso.
 
-**Desfazer:** `VITE_NOTIFICACOES_IN_APP_ATIVAS=false` esconde o sino sem perder nada. `NOTIFICACOES_ATIVAS=false` para de publicar.
+Para suspender novas publicações, defina `NOTIFICACOES_ATIVAS=false` no Render. A central mantém acesso aos avisos já persistidos.
 
 ### 2. Alertas no aparelho
 
@@ -98,7 +97,7 @@ Os serviços de push (Google, Mozilla, Microsoft e Apple) não cobram. O custo �
 `src/backend/src/tests/desempenhoNotificacoesPostgres.test.ts`, fora do CI porque gera ~270 mil linhas. Para repetir, num banco novo depois de `npm run migrate`:
 
 ```bash
-SCRUM241_DESEMPENHO=1 SCRUM241_RELATORIO=relatorio.json npx vitest run src/tests/desempenhoNotificacoesPostgres.test.ts
+NOTIFICACOES_TESTE_DESEMPENHO=1 NOTIFICACOES_RELATORIO_DESEMPENHO=relatorio.json npx vitest run src/tests/desempenhoNotificacoesPostgres.test.ts
 ```
 
 - **Massa:** 50 pessoas, 167 mil avisos espalhados por 90 dias (uma pessoa com 20 mil; 3 em 4 lidos), 100 mil itens na fila e 150 aparelhos. Tabelas analisadas (`ANALYZE`) antes de medir.
@@ -191,7 +190,7 @@ Linhas JSON com códigos fixos, sem dado pessoal:
 
 ## Testes
 
-- `metricasNotificacoesPostgres.test.ts`: totais da fila, dos aparelhos e dos avisos pela rota real, janela de 24 h, motivo fora da lista virando `OUTRO` (texto livre e código inventado), nenhum dado pessoal na resposta, `no-store` e acesso só do Administrador. Roda no CI com `SCRUM241_POSTGRES_TESTS=1`.
+- `metricasNotificacoesPostgres.test.ts`: totais da fila, dos aparelhos e dos avisos pela rota real, janela de 24 h, motivo fora da lista virando `OUTRO` (texto livre e código inventado), nenhum dado pessoal na resposta, `no-store` e acesso só do Administrador. Roda no CI com `METRICAS_NOTIFICACOES_POSTGRES_TESTS=1`.
 - `metricasNotificacoes.test.ts`: a lista de motivos aceitos e os valores que viram `OUTRO`.
 - `desempenhoNotificacoesPostgres.test.ts`: a medição acima, fora do CI.
 - `matrizAcesso.test.ts`: a rota para todos os perfis.

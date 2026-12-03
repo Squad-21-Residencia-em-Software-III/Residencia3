@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { ApiError } from '../../services/api/http';
 import type { EvidenciaOdometro, EvidenciasDaViagem } from '../../types/evidenciaOdometro';
 import type { Viagem } from '../../types/viagem';
+import { CampoFotoOdometro } from './CampoFotoOdometro';
 import { ModalFinalizarViagem } from './ModalFinalizarViagem';
 import { ModalIniciarViagem } from './ModalIniciarViagem';
 
@@ -14,6 +14,7 @@ vi.mock('../../services/api/evidenciasOdometroApi', () => ({
 }));
 
 const api = vi.mocked(evidenciasOdometroApi);
+let indicePrevia = 0;
 
 const viagem = {
   id: 7,
@@ -58,38 +59,36 @@ const tentarNovamente = () => fireEvent.click(screen.getByRole('button', { name:
 
 beforeEach(() => {
   vi.clearAllMocks();
-  URL.createObjectURL = vi.fn(() => 'blob:previa');
+  indicePrevia = 0;
+  URL.createObjectURL = vi.fn(() => `blob:previa-${++indicePrevia}`);
   URL.revokeObjectURL = vi.fn();
   api.consultar.mockResolvedValue(situacao());
   api.enviar.mockResolvedValue({ id: 'ev-1', fase: 'SAIDA', expira_em: '2026-11-18T12:00:00Z' });
 });
 
 afterEach(() => {
-  RECURSOS_BACKEND.fotosOdometro = false;
   vi.unstubAllGlobals();
 });
 
-describe('ModalIniciarViagem sem o back das fotos (interruptor desligado)', () => {
-  it('não pede foto, não chama a API de evidências e envia só o km', async () => {
+describe('ModalIniciarViagem sem armazenamento de fotos', () => {
+  it('consulta disponibilidade e envia só o km quando a foto está indisponível', async () => {
+    api.consultar.mockResolvedValue({ ...situacao(), fotos_disponiveis: false, fotos_obrigatorias: false });
     const { onSalvar, onClose } = abrir();
     expect(screen.queryByText(/Tirar foto agora/)).not.toBeInTheDocument();
 
     informarKm('35000');
+    await waitFor(() => expect(screen.getByRole('button', { name: /Confirmar Saída/ })).toBeEnabled());
     confirmar();
 
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onSalvar).toHaveBeenCalledWith(35000);
     expect(onSalvar.mock.calls[0]).toHaveLength(1);
-    expect(api.consultar).not.toHaveBeenCalled();
+    expect(api.consultar).toHaveBeenCalled();
     expect(api.enviar).not.toHaveBeenCalled();
   });
 });
 
 describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
-  beforeEach(() => {
-    RECURSOS_BACKEND.fotosOdometro = true;
-  });
-
   it('oferece câmera e galeria separadas e exige a foto', async () => {
     const { onSalvar } = abrir();
     expect(await screen.findByRole('button', { name: /Tirar foto agora/ })).toBeInTheDocument();
@@ -150,17 +149,27 @@ describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
     const substituta = new File([fotoJpeg()], 'substituta.jpg', { type: 'image/jpeg' });
     const camera = screen.getByTestId('foto-camera-SAIDA');
     const abrirCamera = vi.spyOn(camera, 'click');
-    fireEvent.click(screen.getByRole('button', { name: 'Tirar outra foto' }));
+    const botaoCamera = screen.getByRole('button', { name: 'Tirar outra foto' });
+    botaoCamera.focus();
+    fireEvent.click(botaoCamera);
     expect(abrirCamera).toHaveBeenCalledTimes(1);
     fireEvent.change(camera, { target: { files: [substituta] } });
 
     expect(screen.getByText('Verificando a foto...')).toBeVisible();
+    expect(botaoCamera).toHaveFocus();
+    expect(botaoCamera).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(botaoCamera);
+    expect(abrirCamera).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: /Confirmar Saída/ })).toBeDisabled();
     fireEvent.submit(screen.getByLabelText(/Odômetro de Saída/).closest('form')!);
     expect(api.enviar).not.toHaveBeenCalled();
 
     await screen.findByText('Foto selecionada: substituta.jpg');
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa');
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa-1'));
+    expect(screen.getByAltText(/Prévia da foto do odômetro/)).toHaveAttribute(
+      'src',
+      'blob:previa-2',
+    );
     confirmar();
     await waitFor(() => expect(onSalvar).toHaveBeenCalled());
     expect(api.enviar).toHaveBeenCalledWith(viagem, 'SAIDA', substituta, expect.anything());
@@ -173,24 +182,47 @@ describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
     informarKm('35000');
     fireEvent.click(screen.getByRole('button', { name: 'Remover foto' }));
 
+    expect(screen.getByRole('button', { name: 'Carregar foto' })).toHaveFocus();
+    expect(screen.getByText('Foto removida.')).toHaveAttribute('role', 'status');
     expect(screen.queryByAltText(/Prévia/)).not.toBeInTheDocument();
-    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa');
+    await waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa-1'));
     expect(screen.getByLabelText(/Odômetro de Saída/)).toHaveValue(35000);
     confirmar();
     expect(screen.getByText(/Tire ou carregue a foto/)).toBeInTheDocument();
     expect(onSalvar).not.toHaveBeenCalled();
   });
 
+  it('revoga a URL temporária da prévia ao desmontar o campo', () => {
+    const { unmount } = render(
+      <CampoFotoOdometro
+        fase="SAIDA"
+        arquivo={fotoJpeg()}
+        erro={null}
+        validando={false}
+        onChange={vi.fn().mockResolvedValue(undefined)}
+        obrigatoria
+      />,
+    );
+
+    expect(screen.getByAltText(/Prévia da foto do odômetro/)).toHaveAttribute(
+      'src',
+      'blob:previa-1',
+    );
+    unmount();
+
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:previa-1');
+  });
+
   it('ajusta o diálogo quando o teclado reduz a área visual', () => {
-    const viewport = Object.assign(new EventTarget(), { height: 640, offsetTop: 0 });
+    const viewport = Object.assign(new EventTarget(), { height: 640, width: 390, offsetTop: 0, offsetLeft: 0 });
     vi.stubGlobal('visualViewport', viewport);
     abrir();
     const fundo = screen.getByRole('dialog').parentElement;
     expect(fundo).toHaveStyle({ height: '640px', top: '0px' });
 
-    Object.assign(viewport, { height: 290, offsetTop: 80 });
+    Object.assign(viewport, { height: 290, width: 320, offsetTop: 80, offsetLeft: 32 });
     viewport.dispatchEvent(new Event('resize'));
-    expect(fundo).toHaveStyle({ height: '290px', top: '80px' });
+    expect(fundo).toHaveStyle({ height: '290px', width: '320px', top: '80px', left: '32px' });
   });
 
   it('falha na transição: mantém km e foto e não reenvia a mesma foto', async () => {
@@ -243,9 +275,11 @@ describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
     await screen.findByRole('button', { name: /Carregar foto/ });
     await escolherFoto();
     informarKm('35000');
+    screen.getByRole('button', { name: /Confirmar Saída/ }).focus();
     confirmar();
 
     expect(await screen.findByText(/A saída não foi confirmada/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Tentar novamente' })).toHaveFocus();
     expect(onSalvar).not.toHaveBeenCalled();
     expect(screen.getByLabelText(/Odômetro de Saída/)).toHaveValue(35000);
     expect(screen.getByAltText(/Prévia/)).toBeInTheDocument();
@@ -350,7 +384,6 @@ describe('ModalIniciarViagem com foto do odômetro (SCRUM-205/214)', () => {
 
 describe('ModalFinalizarViagem com foto do odômetro (SCRUM-206)', () => {
   beforeEach(() => {
-    RECURSOS_BACKEND.fotosOdometro = true;
     api.enviar.mockResolvedValue({ id: 'ev-c', fase: 'CHEGADA', expira_em: '' });
   });
 
@@ -392,11 +425,12 @@ describe('ModalFinalizarViagem com foto do odômetro (SCRUM-206)', () => {
     expect(onSalvar).toHaveBeenCalledWith(1120, 'ev-c');
   });
 
-  it('sem o interruptor, finaliza como antes', async () => {
-    RECURSOS_BACKEND.fotosOdometro = false;
+  it('finaliza sem foto quando o armazenamento está indisponível', async () => {
+    api.consultar.mockResolvedValue({ ...situacao(), fotos_disponiveis: false, fotos_obrigatorias: false });
     const onSalvar = vi.fn().mockResolvedValue(undefined);
     render(<ModalFinalizarViagem viagem={viagem} onClose={vi.fn()} onSalvar={onSalvar} />);
     fireEvent.change(screen.getByLabelText(/Odômetro Final/), { target: { value: '1120' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: /Confirmar Chegada/ })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: /Confirmar Chegada/ }));
     await waitFor(() => expect(onSalvar).toHaveBeenCalledWith(1120));
     expect(screen.queryByText(/Tirar foto agora/)).not.toBeInTheDocument();

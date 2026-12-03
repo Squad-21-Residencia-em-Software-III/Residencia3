@@ -8,11 +8,23 @@ export type StatusSolicitacaoSvo =
 export type StatusOrdemSvo =
   'AGUARDANDO_ALOCACAO' | 'ALOCADA' | 'EM_DESLOCAMENTO' | 'NO_LOCAL' | 'CONCLUIDA' | 'CANCELADA';
 
-export interface SolicitacaoSvo {
-  id: number;
-  registrante_id: number;
-  dados_solicitante: string;
+export type CanalOrigemSolicitacaoSvo = 'INTERNA' | 'EXTERNA';
+
+export interface LocalizacoesSolicitacaoSvo {
   local_ocorrencia: string;
+  local_lat?: number | null;
+  local_lng?: number | null;
+  destino?: string | null;
+  destino_lat?: number | null;
+  destino_lng?: number | null;
+}
+
+export interface SolicitacaoSvo extends LocalizacoesSolicitacaoSvo {
+  id: number;
+  registrante_id: number | null;
+  canal_origem?: CanalOrigemSolicitacaoSvo;
+  protocolo?: string | null;
+  dados_solicitante: string;
   material_sensivel: boolean;
   status: StatusSolicitacaoSvo;
   observacoes?: string | null;
@@ -36,6 +48,15 @@ export interface OrdemSvo {
 
 /** GET /solicitacoes-svo/:id: a solicitação com a ordem ativa, quando houver. */
 export interface SolicitacaoSvoDetalhada extends SolicitacaoSvo {
+  analise_iniciada_em?: string | null;
+  possivel_duplicidade?: boolean;
+  pedido_cancelamento?: {
+    cancelamento_status: 'PENDENTE' | 'ACEITO' | 'NEGADO';
+    cancelamento_motivo: string | null;
+    cancelamento_solicitado_em: string | null;
+    cancelamento_justificativa_decisao: string | null;
+    cancelamento_mensagem_publica: string | null;
+  };
   ordem: OrdemSvo | null;
 }
 
@@ -55,6 +76,21 @@ export interface ConfirmacaoSvo {
   solicitacao: SolicitacaoSvo;
   ordem: OrdemSvo;
 }
+
+/** PATCH /solicitacoes-svo/:id/iniciar-analise (SCRUM-266): só solicitações externas em triagem. */
+export interface InicioAnaliseSvo {
+  solicitacao: SolicitacaoSvo;
+  analise_iniciada_em: string | null;
+}
+
+/** Registros antigos não trazem `canal_origem`: foram feitos pela equipe, ou seja, INTERNA. */
+export const canalDaSolicitacaoSvo = (s: Pick<SolicitacaoSvo, 'canal_origem'>): CanalOrigemSolicitacaoSvo =>
+  s.canal_origem === 'EXTERNA' ? 'EXTERNA' : 'INTERNA';
+
+export const LABELS_CANAL_ORIGEM_SVO: Record<CanalOrigemSolicitacaoSvo, string> = {
+  INTERNA: 'Interna',
+  EXTERNA: 'Externa',
+};
 
 export const LABELS_STATUS_SOLICITACAO_SVO: Record<StatusSolicitacaoSvo, string> = {
   EM_TRIAGEM: 'Aguardando análise',

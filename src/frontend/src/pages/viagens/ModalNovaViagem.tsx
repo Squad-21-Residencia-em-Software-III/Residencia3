@@ -1,20 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useRef, useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Modal, Select } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { equipesSvoApi } from '../../services/api/equipesSvoApi';
+import { solicitacoesApi } from '../../services/api/solicitacoesApi';
 import { solicitacoesSvoApi } from '../../services/api/solicitacoesSvoApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import type { EquipeSvo } from '../../types/equipeSvo';
 import type { SolicitacaoSvo } from '../../types/solicitacaoSvo';
 import type { Motorista, StatusMotorista } from '../../types/motorista';
+import { AGUARDANDO_CNH_NO_PERIODO, impedimentoNoPeriodoAdministrativo, motivoImpedimentoCnh } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, StatusVeiculo, Veiculo } from '../../types/veiculo';
-import type { SolicitacaoViagem } from '../../types/solicitacao';
+import type { DisponibilidadeSolicitacao, SolicitacaoViagem } from '../../types/solicitacao';
 import { operacoesAgendaveis } from '../../utils/permissoes';
 import { periodoConsultaEquipes } from '../../utils/periodoEquipesSvo';
 import type { NovaViagemInput, TipoOperacaoViagem } from '../../types/viagem';
 import { motivoBloqueioSvo, OcupacaoVeiculoSvoPainel, rotuloOcupacao } from './OcupacaoVeiculoSvo';
+import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
+import { SecaoRoteiroAdministrativo } from '../solicitacoes/SecaoRoteiroAdministrativo';
 import { SeletorEquipeSvo } from './SeletorEquipeSvo';
 
 interface ModalNovaViagemProps {
@@ -69,7 +73,6 @@ export function ModalNovaViagem({
         m.tipo_motorista === (tipo === 'SVO' ? 'SVO' : 'FROTA') &&
         !MOTORISTA_BLOQUEADO.includes(m.status),
     );
-
   const solicitacaoInicial =
     solicitacoesAprovadas.find((s) => s.id === solicitacaoIdInicial) ?? solicitacoesAprovadas[0];
 
@@ -81,12 +84,14 @@ export function ModalNovaViagem({
     const primeiro = veiculosDoTipo(tipoInicial)[0];
     return primeiro ? String(primeiro.id) : '';
   });
-  const [motoristaId, setMotoristaId] = useState<string>(() => {
-    const primeiro = motoristasDoTipo(tipoInicial)[0];
-    return primeiro ? String(primeiro.id) : '';
-  });
+  const [motoristaEscolhido, setMotoristaEscolhido] = useState<string | null>(null);
+  const [disponibilidadeAdm, setDisponibilidadeAdm] = useState<{ chave: string; dados: DisponibilidadeSolicitacao } | null>(null);
+  const [erroDisponibilidadeAdm, setErroDisponibilidadeAdm] = useState<{ chave: string; mensagem: string } | null>(null);
+  const [revisaoDisponibilidadeAdm, setRevisaoDisponibilidadeAdm] = useState(0);
   const [erro, setErro] = useState<string>('');
   const [salvando, setSalvando] = useState(false);
+  const envioAtivo = useRef(false);
+  const fechar = () => { if (!envioAtivo.current) onClose(); };
   const [ocupacoes, setOcupacoes] = useState<OcupacaoVeiculoSvo[]>([]);
   const [erroOcupacao, setErroOcupacao] = useState<string | null>(null);
   const [carregandoOcupacao, setCarregandoOcupacao] = useState(tipoInicial === 'SVO');
@@ -100,9 +105,40 @@ export function ModalNovaViagem({
   const [erroEquipes, setErroEquipes] = useState<string | null>(null);
   const [carregandoEquipes, setCarregandoEquipes] = useState(tipoInicial === 'SVO');
 
+  // Origem e destino depois de uma revisão do roteiro feita aqui mesmo, para a lista não ficar desatualizada
+  const [trajetoRevisado, setTrajetoRevisado] = useState<Record<number, { origem: string; destino: string }>>({});
+
   const veiculosFiltrados = veiculosDoTipo(tipoOperacao);
   const motoristasFiltrados = motoristasDoTipo(tipoOperacao);
   const isSvo = tipoOperacao === 'SVO';
+  const solicitacaoSelecionada = solicitacoesAprovadas.find((s) => String(s.id) === solicitacaoId);
+  const chaveConsultaAdm = JSON.stringify([isSvo, solicitacaoId, revisaoDisponibilidadeAdm,
+    solicitacaoSelecionada?.data_saida_desejada, solicitacaoSelecionada?.data_chegada_desejada,
+    solicitacaoSelecionada?.inicio_planejado, solicitacaoSelecionada?.fim_planejado,
+    motoristasFiltrados.map((m) => [m.id, m.status, m.validade_cnh])]);
+  const disponibilidadeAtual = disponibilidadeAdm?.chave === chaveConsultaAdm ? disponibilidadeAdm.dados : null;
+  const erroConsultaAdm = erroDisponibilidadeAdm?.chave === chaveConsultaAdm ? erroDisponibilidadeAdm.mensagem : null;
+  const consultandoAdm = !isSvo && Boolean(solicitacaoId) && !disponibilidadeAtual && !erroConsultaAdm;
+  const impedimentoMotorista = (m: Motorista) => isSvo || !solicitacaoId
+    ? motivoImpedimentoCnh(m)
+    : disponibilidadeAtual
+      ? impedimentoNoPeriodoAdministrativo(disponibilidadeAtual, m.id)
+      : erroConsultaAdm ? 'Consulta de disponibilidade indisponível.' : AGUARDANDO_CNH_NO_PERIODO;
+  const motoristaSelecionado = motoristaEscolhido === null
+    ? motoristasFiltrados.find((m) => !impedimentoMotorista(m))
+    : motoristasFiltrados.find((m) => String(m.id) === motoristaEscolhido);
+  const impedimentoSelecionado = motoristaSelecionado && impedimentoMotorista(motoristaSelecionado);
+  const motoristaId = motoristaSelecionado && !impedimentoSelecionado ? String(motoristaSelecionado.id) : '';
+  useEffect(() => {
+    if (isSvo || !solicitacaoId) return;
+    let vigente = true;
+    setDisponibilidadeAdm(null);
+    setErroDisponibilidadeAdm(null);
+    solicitacoesApi.consultarDisponibilidade(Number(solicitacaoId))
+      .then((dados) => { if (vigente) setDisponibilidadeAdm({ chave: chaveConsultaAdm, dados }); })
+      .catch((erro) => { if (vigente) setErroDisponibilidadeAdm({ chave: chaveConsultaAdm, mensagem: mensagemDeErro(erro) }); });
+    return () => { vigente = false; };
+  }, [isSvo, solicitacaoId, chaveConsultaAdm]);
   const ocupacaoDoVeiculo = ocupacoes.find((o) => String(o.id) === veiculoId);
   const ocupacaoPorId = (id: number) => ocupacoes.find((o) => o.id === id);
   const bloqueioSvo = isSvo && ocupacaoDoVeiculo ? motivoBloqueioSvo(ocupacaoDoVeiculo) : null;
@@ -213,13 +249,15 @@ export function ModalNovaViagem({
       setCarregandoEquipes(true);
     }
     const veiculo = veiculosDoTipo(novoTipo)[0];
-    const motorista = motoristasDoTipo(novoTipo)[0];
     setVeiculoId(veiculo ? String(veiculo.id) : '');
-    setMotoristaId(motorista ? String(motorista.id) : '');
+    setMotoristaEscolhido(null);
+    setDisponibilidadeAdm(null);
+    setErroDisponibilidadeAdm(null);
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (envioAtivo.current) return;
     setErro('');
 
     if (bloqueioSvo) {
@@ -233,14 +271,15 @@ export function ModalNovaViagem({
     }
 
     if (!podeSalvar) {
-      setErro(
+      setErro(impedimentoSelecionado ?? (
         isSvo
           ? 'Selecione a solicitação SVO, o veículo e o motorista.'
-          : 'Selecione a solicitação, o veículo e o motorista.',
-      );
+          : 'Selecione a solicitação, o veículo e o motorista.'
+      ));
       return;
     }
 
+    envioAtivo.current = true;
     setSalvando(true);
     try {
       await onSalvar({
@@ -254,20 +293,21 @@ export function ModalNovaViagem({
     } catch (error) {
       if (error instanceof ApiError && error.codigo === 'SOLICITACAO_EXPIRADA') setSolicitacaoId('');
       setErro(mensagemDeErro(error));
+      envioAtivo.current = false;
       setSalvando(false);
     }
   };
 
   if (!autorizado) {
     return (
-      <Modal title="Agendar Viagem" onClose={onClose} telaInteira>
+      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
         <Alert tone="warning">Seu perfil não tem permissão para agendar viagens.</Alert>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Agendar Viagem" onClose={onClose} telaInteira>
+    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -324,15 +364,38 @@ export function ModalNovaViagem({
             <Select
               label="Solicitação Vinculada *"
               value={solicitacaoId}
-              onChange={(e: ChangeEvent<HTMLSelectElement>) => setSolicitacaoId(e.target.value)}
+              onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+                setSolicitacaoId(e.target.value);
+                setDisponibilidadeAdm(null);
+                setErroDisponibilidadeAdm(null);
+              }}
             >
               <option value="" disabled>Selecione uma solicitação</option>
               {solicitacoesAprovadas.map((s) => (
                 <option key={s.id} value={s.id}>
-                  #{s.id} — {s.solicitante_nome} ({s.origem} → {s.destino})
+                  #{s.id} — {s.solicitante_nome} ({trajetoRevisado[s.id]?.origem ?? s.origem} → {trajetoRevisado[s.id]?.destino ?? s.destino})
                 </option>
               ))}
             </Select>
+            {/* SCRUM-282: o roteiro vigente aparece antes de agendar; a viagem usa a versão atual (o servidor grava qual) */}
+            {solicitacaoSelecionada && editorParadasDisponivel() && (
+              <div className="mt-3">
+                <SecaoRoteiroAdministrativo
+                  key={solicitacaoSelecionada.id}
+                  solicitacaoId={solicitacaoSelecionada.id}
+                  statusSolicitacao={solicitacaoSelecionada.status}
+                  podeRevisar
+                  onRevisado={(roteiro) => {
+                    setTrajetoRevisado((atual) => ({
+                      ...atual,
+                      [roteiro.solicitacaoId]: { origem: roteiro.origem.endereco, destino: roteiro.destino.endereco },
+                    }));
+                    // A disponibilidade é consultada de novo com o roteiro novo
+                    setRevisaoDisponibilidadeAdm((v) => v + 1);
+                  }}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -359,19 +422,36 @@ export function ModalNovaViagem({
           <Select
             label="Motorista Responsável *"
             value={motoristaId}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => setMotoristaId(e.target.value)}
+            onChange={(e: ChangeEvent<HTMLSelectElement>) => setMotoristaEscolhido(e.target.value)}
             required
           >
-            {motoristasFiltrados.length === 0 && (
-              <option value="">Nenhum motorista disponível</option>
-            )}
-            {motoristasFiltrados.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.nome} (CNH {m.categoria_cnh}){sufixoStatus(m.status)}
-              </option>
-            ))}
+            <option value="">{motoristasFiltrados.length === 0 ? 'Nenhum motorista disponível' : 'Selecione um motorista'}</option>
+            {motoristasFiltrados.map((m) => {
+              const impedimento = impedimentoMotorista(m);
+              return (
+                <option key={m.id} value={m.id} disabled={Boolean(impedimento)}>
+                  {m.nome} (CNH {m.categoria_cnh}){impedimento ? ` — ${impedimento}` : sufixoStatus(m.status)}
+                </option>
+              );
+            })}
           </Select>
         </div>
+
+        {!isSvo && erroConsultaAdm && (
+          <Alert tone="warning" className="mt-3.5">Não foi possível consultar a disponibilidade: {erroConsultaAdm}</Alert>
+        )}
+        {!isSvo && disponibilidadeAtual && impedimentoSelecionado && (
+          <Alert tone="warning" className="mt-3.5">{impedimentoSelecionado}</Alert>
+        )}
+        {!isSvo && solicitacaoId && (
+          <div className="mt-3.5 flex flex-wrap items-center gap-2">
+            {consultandoAdm && <p role="status">Consultando disponibilidade…</p>}
+            <Button type="button" variant="outline" disabled={salvando || consultandoAdm}
+              onClick={() => setRevisaoDisponibilidadeAdm((v) => v + 1)}>
+              {erroConsultaAdm ? 'Tentar novamente' : 'Atualizar disponibilidade'}
+            </Button>
+          </div>
+        )}
 
         {isSvo && !carregandoOcupacao && erroOcupacao && (
           <Alert tone="warning" className="mt-3.5">
@@ -398,8 +478,8 @@ export function ModalNovaViagem({
           />
         )}
 
-        <div className="mt-4 flex flex-col-reverse justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={onClose}>
+        <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
+          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
             Cancelar
           </Button>
           <Button type="submit" disabled={!podeSalvar || salvando || Boolean(bloqueioSvo)}>

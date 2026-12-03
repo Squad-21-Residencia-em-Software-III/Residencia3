@@ -2,17 +2,9 @@
 
 Este documento registra o contrato integrado entre o frontend (`src/frontend/src/services/api/notificacoesApi.ts` e `src/frontend/src/contexts/NotificacoesContext.tsx`) e os endpoints do backend (`SCRUM-226` / PR `#206`) sobre a tabela `notificacoes` (`SCRUM-225`).
 
-## Feature Flags
+## Configuração
 
-O frontend mantém duas flags independentes em `src/frontend/src/config/recursosBackend.ts` e `src/frontend/.env.example`:
-
-```env
-VITE_NOTIFICACOES_IN_APP_ATIVAS=false
-VITE_WEB_PUSH_ATIVO=false
-```
-
-- Com `VITE_NOTIFICACOES_IN_APP_ATIVAS=false`, nenhuma chamada `/api/notificacoes/*` é disparada.
-- Com `VITE_WEB_PUSH_ATIVO=false`, a faixa contextual de ativação de Web Push (`SCRUM-238`) não é exibida no sino.
+A central está disponível por padrão para sessões autenticadas. `NOTIFICACOES_ATIVAS=false` no backend suspende novas publicações e preserva a consulta de avisos existentes. `VITE_WEB_PUSH_ATIVO` continua controlando a oferta de Web Push, que também exige VAPID no backend e consentimento do usuário.
 
 ---
 

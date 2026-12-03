@@ -56,7 +56,7 @@ function deduplicarPorId(lista: NotificacaoInApp[]): NotificacaoInApp[] {
 
 interface NotificacoesProviderProps {
   children: ReactNode;
-  /** Permite sobrescrever a feature flag em testes automatizados. */
+  /** Permite simular a central indisponível em testes automatizados. */
   ativoOverride?: boolean;
 }
 
@@ -65,7 +65,7 @@ export function NotificacoesProvider({ children, ativoOverride }: NotificacoesPr
   const idUsuario = usuario?.id ?? null;
   const sessao = useMemo(() => ({ id: idUsuario, versao: versaoSessao }), [idUsuario, versaoSessao]);
   const online = useOnlineStatus();
-  const recursoHabilitado = ativoOverride ?? recursoAtivo('notificacoesInApp');
+  const recursoHabilitado = ativoOverride ?? true;
 
   const [itens, setItens] = useState<NotificacaoInApp[]>([]);
   const [naoLidas, setNaoLidas] = useState(0);

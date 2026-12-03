@@ -119,18 +119,20 @@ Triagem de pedidos para o Serviço de Verificação de Óbitos.
 | Coluna | Tipo | Restrições / Notas | Descrição |
 | :--- | :--- | :--- | :--- |
 | `id` | Integer / Serial | PRIMARY KEY | Identificador do pedido de SVO. |
-| `registrante_id` | Integer | FOREIGN KEY, NOT NULL | Utilizador que registou a ocorrência (RESTRICT). |
-| `dados_solicitante` | Text | NOT NULL | Informação de quem contactou a instituição. |
-| `local_ocorrencia` | Varchar(255) | NOT NULL | Morada do incidente. |
+| `registrante_id` | Integer | FOREIGN KEY, NULLABLE | Utilizador interno que registou a ocorrência (`usuarios.id`, `ON DELETE RESTRICT`). Obrigatório (`NOT NULL`) quando `canal_origem = 'INTERNA'`; obrigatoriamente `NULL` quando `canal_origem = 'EXTERNA'` (SCRUM-263). |
+| `canal_origem` | Varchar(20) | NOT NULL, DEFAULT 'INTERNA' | Canal de origem do chamado (`INTERNA` ou `EXTERNA`, `chk_solicitacoes_svo_canal_origem`, SCRUM-263). |
+| `protocolo` | Varchar(64) | NULLABLE, UNIQUE | Protocolo público opaco emitido apenas para solicitações externas (`uq_solicitacoes_svo_protocolo`; nulo em solicitações internas, SCRUM-263). |
+| `dados_solicitante` | Text | NOT NULL | Informação resumida de quem contactou a instituição para a fila de triagem. |
+| `local_ocorrencia` | Varchar(255) | NOT NULL | Morada do incidente (reaproveitado pelas solicitações internas e externas sem duplicar texto operacional). |
 | `observacoes` | Text | NULLABLE | Dados complementares da ocorrência e causa/contexto do óbito para triagem (RF20). |
 | `material_sensivel` | Boolean | NOT NULL, DEFAULT false | Exige protocolos específicos de transporte. |
 | `status` | Varchar(30) | NOT NULL, DEFAULT 'EM_TRIAGEM' | CHECK: `EM_TRIAGEM`, `CONFIRMADA`, `EM_ANDAMENTO`, `CONCLUIDA`, `RECUSADA`, `CANCELADA`. |
-| `motivo_recusa` | Text | NULLABLE | Justificativa quando a solicitação é recusada na triagem (ex.: encaminhamento ao IML). |
+| `motivo_recusa` | Text | NULLABLE | Justificativa interna quando a solicitação é recusada na triagem (ex.: encaminhamento ao IML). |
 | `criado_em` | Timestamptz | NOT NULL, DEFAULT now() | Data e hora do registo do chamado para ordenação da fila e cálculo de SLA. |
 | `confirmado_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que realizou a última confirmação (RESTRICT). Nulo em dados legados e limpo quando a solicitação volta à triagem. |
 | `confirmado_em` | Timestamptz | NULLABLE | Horário da última confirmação, definido pelo banco. Nulo em dados legados e limpo quando a solicitação volta à triagem. |
 
-Veja o [contrato BL27](bl27-triagem-confirmacao-svo.md) para confirmação e geração automática da ordem.
+Veja o [contrato BL27](bl27-triagem-confirmacao-svo.md) para confirmação e geração automática da ordem e o [contrato SCRUM-263](scrum-263-solicitacoes-externas-svo.md) para solicitações externas e dados protegidos.
 
 ## 11. Tabela: `escalas_svo`
 Planeamento de horários das equipas SVO.
@@ -158,6 +160,49 @@ Armazena o registo de infrações de trânsito vinculadas aos veículos e motori
 | `valor` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `descricao` | Text | NULLABLE | Detalhes adicionais. |
 | `pontos` | Integer | NOT NULL | CHECK: `>= 0`. |
+| `versao_vinculo` | Integer | NOT NULL, DEFAULT 1, CHECK: `>= 1` | Controle otimista da decisão de vínculo com o motorista; sobe a cada decisão ou mudança de contexto sem histórico (SCRUM-312). |
+| `versao_identificacao` | Integer | NOT NULL, DEFAULT 1, CHECK: `>= 1` | Versão dos identificadores (órgão, auto, placa/veículo). A trigger `trg_multas_versao_identificacao` a define como 1 no cadastro e a incrementa quando algum identificador muda; a aplicação não escolhe o valor. Conferências de versão anterior passam a constar como identificação alterada. |
+
+### 12.1 Tabela: `multas_vinculos_historico`
+Histórico imutável das decisões de vínculo entre multa e motorista (BL25/RN17). Nunca é alterado: cada decisão gera um novo registo. A multa com histórico não pode ser excluída (FK RESTRICT).
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | Integer / Identity | PRIMARY KEY | Identificador do registo. |
+| `multa_id` | Integer | FOREIGN KEY, NOT NULL | Multa decidida (RESTRICT). |
+| `motorista_anterior_id` | Integer | FOREIGN KEY, NULLABLE | Vínculo antes da decisão (RESTRICT). |
+| `motorista_novo_id` | Integer | FOREIGN KEY, NULLABLE | Vínculo depois da decisão (RESTRICT). |
+| `tipo_decisao` | Varchar(20) | NOT NULL | CHECK: `VINCULO`, `CORRECAO`, `REMOCAO`, `SEM_VINCULO`, coerente com anterior/novo. |
+| `origem_evidencia` | Varchar(30) | NOT NULL | CHECK: `VIAGEM_ADMINISTRATIVA`, `ORDEM_SVO`, `DESLOCAMENTO_SVO`, `MANUAL`. |
+| `evidencia_id` | Integer | NULLABLE | Registro efetivo que sustenta o vínculo; nulo quando `MANUAL`. |
+| `motivo` | Text | NULLABLE | 1 a 500 caracteres; obrigatório em correção, remoção e decisão `MANUAL`. |
+| `veiculo_id` / `instante_infracao` | Integer / Timestamptz | NOT NULL | Veículo (FK RESTRICT) e instante da infração no momento da decisão. |
+| `evidencia_inicio` / `evidencia_fim` | Timestamptz | NULLABLE | Janela efetiva capturada para a decisão. Em janela aberta, o fim permanece nulo e há motivo. |
+| `versao_anterior` / `versao_nova` | Integer | NOT NULL | Versão anterior positiva, avanço unitário e uma linha por multa e versão nova. |
+| `autor_id` | Integer | FOREIGN KEY, NOT NULL | Usuário que decidiu (RESTRICT). |
+| `decidido_em` | Timestamptz | NOT NULL, DEFAULT now | Momento da decisão. |
+
+### 12.2 Tabela: `multas_conferencias`
+Histórico imutável das conferências da multa em fontes oficiais autorizadas (acompanhamento por órgão). É uma dimensão separada de `status_pagamento`: a conferência não altera o pagamento interno e o pagamento interno não gera situação externa. A multa com conferência não pode ser excluída (FK RESTRICT).
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | Integer / Identity | PRIMARY KEY | Identificador da conferência. |
+| `multa_id` | Integer | FOREIGN KEY, NOT NULL | Multa conferida (RESTRICT). |
+| `fonte` | Varchar(40) | NOT NULL | CHECK: `DER_MG`, `PORTAL_MG`, `ORGAO_AUTUADOR`. |
+| `canal` | Varchar(20) | NOT NULL, DEFAULT 'MANUAL' | CHECK: somente `MANUAL` enquanto nenhuma integração oficial for aprovada. |
+| `resultado` | Varchar(30) | NOT NULL | CHECK: `CORRESPONDENTE`, `DIVERGENTE`, `SEM_CORRESPONDENCIA`, `FONTE_INDISPONIVEL`, `FORA_DA_COMPETENCIA`. |
+| `situacao_fonte` | Varchar(30) | NULLABLE | Situação exibida pela fonte (`EM_ABERTO`, `QUITADA`, `SUSPENSA_OU_EM_RECURSO`, `BAIXADA_OU_CANCELADA`, `NAO_EXIBIDA`). Obrigatória só quando o registro foi localizado (`CORRESPONDENTE` ou `DIVERGENTE`). |
+| `consultado_em` | Timestamptz | NOT NULL | Momento da consulta na fonte. Não anterior à infração nem posterior ao registro (tolerância de 5 minutos). |
+| `registrado_em` | Timestamptz | NOT NULL, DEFAULT now | Momento do registro no sistema. |
+| `referencia` | Varchar(120) | NULLABLE | Referência mínima (protocolo ou código da consulta). Sem CPF, CNH ou Renavam. |
+| `observacao` | Text | NULLABLE | 1 a 500 caracteres; obrigatória em `DIVERGENTE`. |
+| `orgao_autuador_conferido` | Varchar(255) | NULLABLE | Órgão autuador da multa no momento da conferência. |
+| `chave_idempotencia` | UUID | UNIQUE com autor, nullable no legado | Identifica a intenção de registro. |
+| `hash_requisicao` | Varchar(64) | Nullable no legado | Resumo SHA-256 do conteúdo normalizado para detectar conflitos. |
+| `auto_conferido`, `placa_conferida`, `veiculo_conferido_id` | Texto, texto, Integer | Nullable no legado | Snapshot canônico gravado na inserção; nulo em registros anteriores sem snapshot. |
+| `versao_identificacao` | Integer | NOT NULL | Versão dos identificadores conferida. Precisa ser a versão vigente no registro (trigger diferida `multas_conferencias_estado`). |
+| `autor_id` | Integer | FOREIGN KEY, NOT NULL | Usuário autenticado que conferiu (RESTRICT). |
 
 ## 13. Tabela: `abastecimentos`
 Controlo de consumo de combustível da frota.
@@ -358,5 +403,86 @@ Restrições e índices adicionais:
 - `uq_evidencias_odometro_storage_key`: `UNIQUE (storage_key) WHERE storage_key IS NOT NULL`.
 - `idx_evidencias_odometro_retencao_pendente`: índice parcial em `(retencao_ate) WHERE modalidade = 'FOTO' AND status = 'ATIVA' AND preservacao_legal = false AND retencao_ate IS NOT NULL`.
 - `idx_evidencias_odometro_operacao_criado`: índice em `(tipo_operacao, criado_em DESC, id DESC)`.
+
+## 24. Tabela: `solicitacoes_svo_dados_externos`
+Estrutura protegida 1:1 para dados pessoais, institucionais, clínicos, localização detalhada, pedido de cancelamento, justificativa pública de recusa e metadados de retenção das solicitações externas do portal público SVO (SCRUM-263), segregada do DTO operacional geral e da trilha de auditoria.
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `solicitacao_id` | Integer | PRIMARY KEY, FOREIGN KEY | Solicitação SVO associada (`solicitacoes_svo.id`, `ON DELETE RESTRICT`, obrigatoriamente com `canal_origem = 'EXTERNA'`). |
+| `nome_solicitante` | Varchar(150) | NULLABLE | Nome do cidadão ou representante da instituição solicitante (obrigatório enquanto não anonimizado/expurgado). |
+| `telefone_solicitante` | Varchar(30) | NULLABLE | Telefone de contato do solicitante (`^[0-9+() -]{8,30}$`, editável apenas enquanto em análise). |
+| `email_solicitante` | Varchar(255) | NULLABLE | Correio eletrónico de contato do solicitante (editável apenas enquanto em análise). |
+| `cpf_solicitante` | Char(11) | NULLABLE | CPF do solicitante com 11 dígitos numéricos (`^[0-9]{11}$`, proibidas sequências repetidas; imutável para `frotas_app`). |
+| `tipo_solicitante` | Varchar(20) | NOT NULL | CHECK: `PESSOA_FISICA`, `INSTITUICAO` (`chk_solicitacoes_svo_dados_externos_tipo_instituicao`). |
+| `nome_instituicao` | Varchar(180) | NULLABLE | Nome da instituição solicitante (obrigatório quando `INSTITUICAO`; nulo quando `PESSOA_FISICA`). |
+| `nome_falecido` | Varchar(150) | NULLABLE | Nome da pessoa falecida (imutável para `frotas_app`; nulo apenas após anonimização/expurgo de retenção). |
+| `documento_falecido` | Varchar(60) | NULLABLE | Documento opcional do falecido. |
+| `numero_imovel` | Varchar(30) | NULLABLE | Número do imóvel quando `sem_numero_imovel = false` (`chk_solicitacoes_svo_dados_externos_numero_imovel`). |
+| `sem_numero_imovel` | Boolean | NOT NULL, DEFAULT false | Indica que o local da ocorrência não possui numeração predial (`numero_imovel IS NULL`). |
+| `complemento_ocorrencia` | Varchar(120) | NULLABLE | Complemento opcional do endereço. |
+| `ponto_referencia` | Varchar(255) | NULLABLE | Ponto de referência opcional para localização da equipe. |
+| `latitude_ocorrencia` | Double Precision | NULLABLE | Latitude opcional em par finito com `longitude_ocorrencia` (`[-90, 90]`, `chk_solicitacoes_svo_dados_externos_coordenadas`). |
+| `longitude_ocorrencia` | Double Precision | NULLABLE | Longitude opcional em par finito com `latitude_ocorrencia` (`[-180, 180]`, `chk_solicitacoes_svo_dados_externos_coordenadas`). |
+| `fora_area_cobertura` | Boolean | NOT NULL, DEFAULT false | Sinaliza ocorrência registrada fora de Sergipe sujeita a análise operacional. |
+| `descricao_ocorrencia` | Varchar(2000) | NULLABLE | Relato circunstanciado da ocorrência. |
+| `data_hora_ocorrencia` | Timestamptz | NULLABLE | Horário obrigatório enquanto os dados externos forem mantidos. Removido no tratamento autorizado. |
+| `informacoes_medicas` | Varchar(2000) | NULLABLE | Informações médicas opcionais para triagem clínica. |
+| `ciencia_aviso_privacidade` | Boolean | NOT NULL | Ciência obrigatória (`true`) do aviso de privacidade no envio (`chk_solicitacoes_svo_dados_externos_aviso_privacidade`). |
+| `versao_aviso_privacidade` | Varchar(40) | NOT NULL | Versão do aviso de privacidade apresentada ao solicitante. |
+| `ciencia_registrada_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante do registro da ciência do aviso. |
+| `motivo_recusa_publico` | Varchar(500) | NULLABLE | Justificativa pública específica exibida no portal quando a solicitação não é acolhida (separada de `solicitacoes_svo.motivo_recusa`). |
+| `analise_iniciada_em` | Timestamptz | NULLABLE | Marco operacional verificável de início de análise na triagem (`RECEBIDA` → `EM_ANALISE`, `SCRUM-266` / `SCRUM-270`). |
+| `analise_iniciada_por` | Integer | NULLABLE, FOREIGN KEY | Gestor/admin que iniciou a análise na triagem (`usuarios.id`, `ON DELETE RESTRICT`). |
+| `cancelamento_solicitado_em` | Timestamptz | NULLABLE | Instante em que o solicitante externo pediu cancelamento no portal. |
+| `cancelamento_motivo` | Varchar(500) | NULLABLE | Motivo informado pelo solicitante no pedido de cancelamento. |
+| `cancelamento_status` | Varchar(20) | NULLABLE | CHECK: `NULL`, `PENDENTE`, `ACEITO`, `NEGADO` (`chk_solicitacoes_svo_dados_externos_cancelamento`). |
+| `cancelamento_decidido_por` | Integer | NULLABLE, FOREIGN KEY | Gestor/admin que decidiu o pedido de cancelamento (`usuarios.id`, `ON DELETE RESTRICT`). |
+| `cancelamento_decidido_em` | Timestamptz | NULLABLE | Instante da decisão operacional sobre o pedido de cancelamento. |
+| `cancelamento_justificativa_decisao` | Varchar(500) | NULLABLE | Justificativa interna da decisão do gestor sobre o pedido de cancelamento (nunca exposta no portal público). |
+| `cancelamento_mensagem_publica` | Varchar(500) | NULLABLE | Mensagem pública autorizada sobre a decisão de cancelamento (`SCRUM-266`), exibida separada da justificativa interna. |
+| `versao_dados` | Integer | NOT NULL, DEFAULT 1 | Controle de concorrência otimista (`CHECK: >= 1`) para edições externas durante a análise. |
+| `encerrado_operacional_em` | Timestamptz | NULLABLE | Marco de encerramento operacional para contagem da janela pública de 30 dias e retenção de 12 meses. |
+| `consulta_publica_expira_em` | Timestamptz | GENERATED, NULLABLE | Limite público calculado em UTC como 30 dias após o encerramento operacional. |
+| `retencao_ate` | Timestamptz | NULLABLE | Prazo mínimo de retenção dos dados externos (`>= encerrado_operacional_em + interval '12 months'`). |
+| `preservacao_legal` | Boolean | NOT NULL, DEFAULT false | Bloqueia anonimização/expurgo quando houver exigência legal ou auditoria (`chk_solicitacoes_svo_dados_externos_preservacao`). |
+| `preservacao_motivo` | Text | NULLABLE | Motivo obrigatório quando `preservacao_legal = true`. |
+| `anonimizado_em` | Timestamptz | NULLABLE | Instante em que os campos pessoais sensíveis foram anonimizados preservando o histórico operacional. |
+| `expurgado_em` | Timestamptz | NULLABLE | Instante do expurgo controlado pela rotina de retenção (`>= retencao_ate`). |
+| `expurgado_por` | Integer | NULLABLE, FOREIGN KEY | Usuário/processo responsável pelo expurgo (`usuarios.id`, `ON DELETE RESTRICT`). |
+| `expurgo_motivo` | Varchar(100) | NULLABLE | Política/motivo registrado no expurgo. |
+| `criado_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante de criação do registro protegido. |
+| `atualizado_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante da última atualização permitida (`>= criado_em`). |
+
+## 25. Tabela: `solicitacoes_svo_credenciais_externas`
+Armazena o digest protegido da credencial secreta de acompanhamento externo e os metadados de idempotência da tentativa de criação (SCRUM-263 / SCRUM-264 / SCRUM-266), sem jamais persistir o segredo em texto claro.
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `solicitacao_id` | Integer | PRIMARY KEY, FOREIGN KEY | Solicitação externa associada (`solicitacoes_svo.id`, `ON DELETE RESTRICT`). |
+| `segredo_digest` | Char(64) | NOT NULL | Digest hexadecimal (`^[0-9a-f]{64}$`) da credencial secreta de alta entropia (imutável para `frotas_app`). |
+| `algoritmo_digest` | Varchar(30) | NOT NULL, DEFAULT 'SHA-256' | CHECK: `SHA-256`, `HMAC-SHA-256` (`chk_solicitacoes_svo_credenciais_digest`). |
+| `versao_credencial` | Integer | NOT NULL, DEFAULT 1 | Versão do esquema da credencial (`CHECK: >= 1`). |
+| `chave_idempotencia_criacao` | Varchar(120) | NOT NULL, UNIQUE | Chave de idempotência da tentativa de criação (`uq_solicitacoes_svo_credenciais_idempotencia`). |
+| `payload_criacao_digest` | Char(64) | NOT NULL | Digest SHA-256 do payload normalizado de criação para detectar reuso de chave com conteúdo divergente. |
+| `prova_tentativa_digest` | Char(64) | NULLABLE | Digest opcional da prova de posse da tentativa para replay autenticado quando a resposta inicial é perdida. |
+| `emitida_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante de emissão da credencial. |
+| `revogada_em` | Timestamptz | NULLABLE | Instante de revogação explícita da credencial (`>= emitida_em`). |
+| `revogada_motivo` | Varchar(120) | NULLABLE | Motivo obrigatório quando `revogada_em IS NOT NULL`. |
+| `ultimo_acesso_em` | Timestamptz | NULLABLE | Último acesso autenticado com sucesso pela credencial. |
+| `atualizado_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Última atualização de ciclo de vida da credencial. |
+
+## 26. Tabela: `solicitacoes_svo_recuperacoes_tentativa`
+Armazena exclusivamente o envelope cifrado autenticado (`AES-256-GCM`) de curta duração (máximo de 15 minutos) para recuperação autenticada de comprovante após perda de resposta HTTP na criação externa (`SCRUM-264` / `SCRUM-266`), condicionado à existência de `prova_tentativa_digest` na credencial.
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `solicitacao_id` | Integer | PRIMARY KEY, FOREIGN KEY | Credencial associada (`solicitacoes_svo_credenciais_externas.solicitacao_id`, `ON DELETE RESTRICT`). |
+| `envelope_cifrado` | Text | NOT NULL | Envelope cifrado em `AES-256-GCM` vinculado a `chave_idempotencia_criacao`, `prova_tentativa` e `payload_criacao_digest` (jamais segredo em texto claro). |
+| `versao_chave` | Integer | NOT NULL, DEFAULT 1 | Versão da chave dedicada (`CREDENCIAL_EXTERNA_SVO_KEY_VERSION`) usada na cifragem (`CHECK: >= 1`). |
+| `criado_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante de geração do envelope temporário. |
+| `expira_em` | Timestamptz | NOT NULL | Limite estrito da janela de recuperação (`expira_em > criado_em` e `<= criado_em + interval '15 minutes'`). |
+| `descartada_em` | Timestamptz | NULLABLE | Preenchido no descarte explícito (revogação/expiração) para invalidar o envelope antes do prazo final. |
+
 
 

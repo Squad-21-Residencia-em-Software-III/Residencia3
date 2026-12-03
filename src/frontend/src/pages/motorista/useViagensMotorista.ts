@@ -1,21 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { SetStateAction } from 'react';
 import { recursoAtivo } from '../../config/recursosBackend';
+import { useFilaOfflineOpcional } from '../../contexts/FilaOfflineContext';
 import { useMarcarReferenciaLida } from '../../contexts/NotificacoesContext';
+import { useCapturaPercursoMotorista } from '../../hooks/useCapturaPercursoMotorista';
 import { mensagemDeErro } from '../../services/api/http';
+import type { EntradaMarcoGps } from '../../services/api/marcoGpsApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Veiculo } from '../../types/veiculo';
 import { chaveViagem, viagemEmCurso, type Viagem } from '../../types/viagem';
 import { usePermissao } from '../../utils/permissoes';
 import { useRegistrarChegada } from '../viagens/useRegistrarChegada';
+import { reconciliarOperacaoGps } from '../viagens/reconciliarOperacaoGps';
+import type {
+  ContextoReconciliacaoOperacao,
+  EstadoReconciliacaoOperacao,
+} from '../viagens/useMarcoGps';
 import { useAviso } from './useAviso';
 
 const instante = (iso?: string | null) => (iso ? new Date(iso).getTime() : null);
 
 /** Agendadas: a mais próxima primeiro; sem horário previsto, no fim. */
 function porPartida(a: Viagem, b: Viagem) {
-  return (instante(a.inicio_previsto) ?? Infinity) - (instante(b.inicio_previsto) ?? Infinity) || a.id - b.id;
+  return (
+    (instante(a.inicio_previsto) ?? Infinity) - (instante(b.inicio_previsto) ?? Infinity) ||
+    a.id - b.id
+  );
 }
 
 /** Histórico: a mais recente primeiro. */
@@ -33,9 +44,8 @@ export function useViagensMotorista() {
   const { pode, abasDeViagens } = usePermissao();
   const operacao = abasDeViagens()[0];
   const isSvo = operacao === 'SVO';
-  const agendaSvoAtiva = recursoAtivo('agendamentoTemporalSvo');
   const podeExecutar = isSvo
-    ? agendaSvoAtiva && pode('viagens.executarSvo')
+    ? pode('viagens.executarSvo')
     : pode('viagens.executar');
 
   const [viagens, setViagens] = useState<Viagem[]>([]);
@@ -44,8 +54,11 @@ export function useViagensMotorista() {
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [iniciando, setIniciando] = useState<Viagem | null>(null);
   const [finalizando, setFinalizando] = useState<Viagem | null>(null);
+  const [chegando, setChegando] = useState<Viagem | null>(null);
   const [chaveDetalhes, setChaveDetalhes] = useState<string | null>(null);
   const { aviso, avisar, fecharAviso } = useAviso();
+  const avisarFalhaDeCaptura = useCallback((texto: string) => avisar(texto, true), [avisar]);
+  const captura = useCapturaPercursoMotorista(avisarFalhaDeCaptura);
   // Ordem das consultas: com a rede lenta, uma resposta antiga não pode desfazer o que já está na tela
   const ultimaConsulta = useRef(0);
   const consultaNaTela = useRef(0);
@@ -76,6 +89,16 @@ export function useViagensMotorista() {
     return () => document.removeEventListener('visibilitychange', aoVoltar);
   }, [recarregar]);
 
+  const filaOffline = useFilaOfflineOpcional();
+  useEffect(() => {
+    if (!filaOffline) return;
+    return filaOffline.aoSincronizarItem((evento) => {
+      if (evento.tipo !== 'LOTE_PERCURSO_GPS') {
+        void recarregar();
+      }
+    });
+  }, [filaOffline, recarregar]);
+
   const aplicarChegada = (alteracao: SetStateAction<Viagem[]>) => {
     // Consultas já enviadas podem ser anteriores à chegada: são descartadas e refeitas
     const haviaConsulta = ultimaConsulta.current > consultaNaTela.current;
@@ -84,33 +107,75 @@ export function useViagensMotorista() {
     if (haviaConsulta) void recarregar();
   };
 
-  const { chegadasPendentes, registrarChegada } = useRegistrarChegada({
+  const {
+    chegadasPendentes,
+    registrarChegada: registrarChegadaDireta,
+    confirmarChegadaComGps,
+  } = useRegistrarChegada({
     habilitado: isSvo && podeExecutar,
     setViagens: aplicarChegada,
     exibirFeedback: avisar,
   });
 
+  const registrarChegada = async (viagem: Viagem) => {
+    if (recursoAtivo('gpsObrigatorio')) {
+      setChegando(viagem);
+      return;
+    }
+    await registrarChegadaDireta(viagem);
+  };
+
   const grupos = useMemo(
     () => ({
       agora: viagens.filter((v) => viagemEmCurso(v.status)).sort(porPartida),
       proximas: viagens.filter((v) => v.status === 'AGENDADA').sort(porPartida),
-      historico: viagens.filter((v) => v.status === 'CONCLUIDA' || v.status === 'CANCELADA').sort(porRecente),
+      historico: viagens
+        .filter((v) => v.status === 'CONCLUIDA' || v.status === 'CANCELADA')
+        .sort(porRecente),
     }),
     [viagens],
   );
 
-  const salvarInicio = async (km: number, evidenciaId?: string) => {
+  const salvarInicio = async (km: number, evidenciaId?: string, marcoGps?: EntradaMarcoGps) => {
     if (!iniciando) return;
-    await viagensApi.iniciar(iniciando, km, evidenciaId);
+    if (marcoGps) await viagensApi.iniciar(iniciando, km, evidenciaId, marcoGps);
+    else await viagensApi.iniciar(iniciando, km, evidenciaId);
+    void captura.current?.revalidar();
     await recarregar();
     avisar(isSvo ? 'Coleta iniciada.' : 'Viagem iniciada.');
   };
 
-  const salvarFim = async (km: number, evidenciaId?: string) => {
+  const salvarFim = async (km: number, evidenciaId?: string, marcoGps?: EntradaMarcoGps) => {
     if (!finalizando) return;
-    await viagensApi.finalizar(finalizando, km, evidenciaId);
+    if (marcoGps) await viagensApi.finalizar(finalizando, km, evidenciaId, marcoGps);
+    else await viagensApi.finalizar(finalizando, km, evidenciaId);
+    captura.current?.parar();
+    captura.current?.iniciar();
     await recarregar();
     avisar(isSvo ? 'Coleta finalizada.' : 'Viagem finalizada.');
+  };
+
+  const reconciliarOperacao = async (
+    registro: Viagem,
+    contexto: ContextoReconciliacaoOperacao,
+    signal: AbortSignal,
+  ): Promise<EstadoReconciliacaoOperacao> => {
+    const resultado = await reconciliarOperacaoGps(registro, contexto, signal);
+    if (signal.aborted) return resultado;
+    const haviaConsulta = ultimaConsulta.current > consultaNaTela.current;
+    consultaNaTela.current = ++ultimaConsulta.current;
+    const chave = chaveViagem(registro);
+    setViagens((lista) =>
+      lista.flatMap((item) =>
+        chaveViagem(item) === chave
+          ? resultado.registroAtual
+            ? [resultado.registroAtual]
+            : []
+          : [item],
+      ),
+    );
+    if (haviaConsulta) void recarregar();
+    return resultado;
   };
 
   const detalhes = viagens.find((v) => chaveViagem(v) === chaveDetalhes) ?? null;
@@ -121,11 +186,11 @@ export function useViagensMotorista() {
 
   return {
     isSvo,
-    coletasDesabilitadas: isSvo && !agendaSvoAtiva,
     podeExecutar,
     // Na frota administrativa o motorista faz uma viagem por vez; no SVO, as ordens seguem juntas
     saidaBloqueada: !isSvo && grupos.agora.length > 0,
     grupos,
+    viagens,
     carregando,
     erroCarga,
     recarregar,
@@ -136,9 +201,13 @@ export function useViagensMotorista() {
     iniciando,
     setIniciando,
     salvarInicio,
+    reconciliarOperacao,
     finalizando,
     setFinalizando,
     salvarFim,
+    chegando,
+    setChegando,
+    confirmarChegadaComGps,
     kmDoVeiculo: (id: number) => veiculos.find((v) => v.id === id)?.km_atual,
     detalhes,
     abrirDetalhes: (v: Viagem) => setChaveDetalhes(chaveViagem(v)),

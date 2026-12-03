@@ -6,7 +6,14 @@ import { ExpirationPlugin } from 'workbox-expiration';
 import { cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute } from 'workbox-precaching';
 import type { PrecacheEntry } from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
-import { CacheFirst, NetworkOnly } from 'workbox-strategies';
+import { CacheFirst, NetworkOnly, StaleWhileRevalidate } from 'workbox-strategies';
+import {
+  CACHE_MAPA_ESTILOS,
+  CACHE_MAPA_RECURSOS,
+  ORCAMENTO_CACHE_MAPAS,
+  ehRequisicaoEstiloMapa,
+  ehRequisicaoRecursoMapa,
+} from './sw/cacheMapasSw';
 import {
   extrairPayloadPush,
   lerReferenciaPush,
@@ -35,6 +42,11 @@ registerRoute(
 
 // Segurança / LGPD: nunca armazenar respostas autenticadas da API em cache.
 registerRoute(({ url }) => url.pathname.startsWith('/api/'), new NetworkOnly());
+registerRoute(
+  ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/api/solicitacoes-svo/externas/'),
+  new NetworkOnly(),
+  'POST',
+);
 
 // Fontes Google (mesma política de cache da Fase 1).
 registerRoute(
@@ -59,6 +71,38 @@ registerRoute(
   }),
 );
 
+// Cartografia gratuita OpenFreeMap (orçamento conjunto de 250 entradas / 7 dias).
+// Nunca inclui `/api/*` nem origens de terceiros fora de `https://tiles.openfreemap.org`.
+registerRoute(
+  ({ url, request }) => ehRequisicaoEstiloMapa(url, request.method),
+  new StaleWhileRevalidate({
+    cacheName: CACHE_MAPA_ESTILOS,
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: ORCAMENTO_CACHE_MAPAS.maxEntradasEstilo,
+        maxAgeSeconds: ORCAMENTO_CACHE_MAPAS.maxIdadeSegundos,
+        purgeOnQuotaError: ORCAMENTO_CACHE_MAPAS.limparAoExcederCota,
+      }),
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+    ],
+  }),
+);
+
+registerRoute(
+  ({ url, request }) => ehRequisicaoRecursoMapa(url, request.method),
+  new CacheFirst({
+    cacheName: CACHE_MAPA_RECURSOS,
+    plugins: [
+      new ExpirationPlugin({
+        maxEntries: ORCAMENTO_CACHE_MAPAS.maxEntradasRecursos,
+        maxAgeSeconds: ORCAMENTO_CACHE_MAPAS.maxIdadeSegundos,
+        purgeOnQuotaError: ORCAMENTO_CACHE_MAPAS.limparAoExcederCota,
+      }),
+      new CacheableResponsePlugin({ statuses: [0, 200] }),
+    ],
+  }),
+);
+
 
 // O cliente Workbox só pede esta transição após confirmação explícita.
 self.addEventListener('message', (event) => {
@@ -78,8 +122,7 @@ self.addEventListener('message', (event) => {
   tratarMensagemSw(event.data, () => event.waitUntil(self.skipWaiting()));
 });
 
-const PUSH_NO_BUILD = import.meta.env.VITE_WEB_PUSH_ATIVO === 'true' &&
-  import.meta.env.VITE_NOTIFICACOES_IN_APP_ATIVAS === 'true';
+const PUSH_NO_BUILD = import.meta.env.VITE_WEB_PUSH_ATIVO === 'true';
 
 async function limparApresentacao() {
   await limparAppBadge();

@@ -7,12 +7,13 @@ RF21 e RN09.
 
 ## Endpoints
 
-Exigem token JWT e perfil `GESTOR_SVO` ou `ADMINISTRADOR`.
+Exigem token JWT e perfil `GESTOR_SVO` ou `ADMINISTRADOR`. Gestores precisam estar associados à unidade SVO.
 
 | Método | Rota | Resposta |
 |---|---|---|
 | GET | `/api/solicitacoes-svo` | `200`, `{ dados, paginacao }` |
-| GET | `/api/solicitacoes-svo/:id` | `200`, campos da solicitação + `ordem` (ordem ativa ou `null`) |
+| GET | `/api/solicitacoes-svo/:id` | `200`, campos da solicitação + `ordem` (ordem ativa ou `null`) e `analise_iniciada_em` (`null` quando ausente) |
+| PATCH | `/api/solicitacoes-svo/:id/iniciar-analise` | `200`, `{ solicitacao, analise_iniciada_em }` |
 | PATCH | `/api/solicitacoes-svo/:id/confirmar` | `201` na geração; `200` na repetição; `{ solicitacao, ordem }` |
 | PATCH | `/api/solicitacoes-svo/:id/recusar` | `200`, `{ solicitacao }` com `status: "RECUSADA"` e `motivo_recusa` |
 
@@ -20,6 +21,20 @@ A listagem aceita `status`, `pagina` (padrão 1) e `limite` (padrão 20, máximo
 100). O detalhe inclui dados do solicitante, local da ocorrência, indicador de
 material sensível e `motivo_recusa` (quando recusada). A confirmação aceita
 corpo ausente ou `{}` e rejeita campos adicionais.
+
+## Início da análise de chamado externo
+
+O primeiro PATCH válido registra o marco em transação. Repetir enquanto o chamado
+estiver em triagem devolve o mesmo horário. Chamado interno, fora de triagem ou
+sem registro complementar retorna `409`. O detalhe consulta somente o horário
+nesse registro e a fila continua usando a projeção operacional sem os dados
+protegidos do portal.
+
+A integração SCRUM-270 ainda depende de contratos de detalhe externo sob demanda,
+duplicidade revisável, alteração de endereço, autenticação da ocorrência, pedido
+e decisão de cancelamento e publicação de justificativa pública distinta. O
+seletor da SCRUM-277 está disponível para compor o fluxo de endereço quando
+houver uma operação persistente de correção autorizada.
 
 ## Recusa da solicitação (RF20)
 
@@ -97,3 +112,21 @@ obrigatória, concorrência entre recusa e confirmação, estados incompatíveis
 validação de entrada, permissões, alocação sem geração de outra ordem e
 cancelamento da ordem aguardando alocação. Listagem e paginação ficam em
 `solicitacaoSvoRoutes.test.ts` (BL26).
+### Recusa externa — correção parcial SCRUM-270 / SCRUM-273
+
+A triagem solicita justificativas interna e pública distintas para chamados externos. A pública é exibida ao solicitante e não deve conter dados pessoais, de saúde ou informações administrativas restritas. A recusa interna continua enviando apenas o motivo interno. A confirmação exige ação explícita e o backend permanece responsável pela validação e persistência.
+
+A cobertura de interface usa mocks; a comprovação do fluxo completo no portal, detalhes externos, duplicidade, autenticidade, correção de localização e decisão de cancelamento ainda é necessária antes de considerar a SCRUM-270 concluída ou retomar a homologação integrada da SCRUM-273.
+
+O detalhe de triagem também apresenta o indicador de possível duplicidade como aviso não bloqueante e permite ao gestor decidir pedidos de cancelamento pelo contrato existente. A decisão exige justificativa interna, confirmação explícita e, quando informada, mensagem pública distinta. O pedido isolado não cancela a operação. Respostas 401/403 das ações e da consulta descartam os dados e rascunhos do painel.
+
+A triagem consulta sob demanda `GET /solicitacoes-svo/:id/detalhes-externos` com projeção mínima e sem cache; documentos, dados médicos, credenciais e contatos não integram essa resposta. A conferência manual é registrada pelo gestor em `POST /:id/verificacao-autenticidade`, com auditoria, sem consulta automática a bases externas. A correção de endereço usa `PATCH /:id/local-triagem`, com versão, bloqueio transacional e auditoria. O endereço operacional em `solicitacoes_svo.local_ocorrencia` continua canônico; coordenadas opcionais são gravadas conjuntamente ou invalidadas.
+
+Os novos endpoints revalidam sessão, perfil e associação SVO dentro da transação, mantendo bloqueios de leitura até o commit. A prova HTTP em PostgreSQL 18 descartável com role restrita cobre negação por perfil, dados minimizados, auditoria e duas correções concorrentes. A revisão independente continua necessária; não se trata de homologação institucional.
+
+
+### Evidência integrada da triagem externa
+
+No SHA de aplicação `d90cb878873b463960dc053fe5ad2e9f8c059404`, Chromium headless 158 e PostgreSQL 18 descartável com role restrita, o roteiro `src/frontend/scripts/validar-triagem-svo-browser.mjs` criou solicitações sintéticas pelo portal, registrou conferência manual auditada, corrigiu endereço sem mapa, recusou uma solicitação com duas justificativas e confirmou que somente a justificativa pública aparece no acompanhamento. Também pediu cancelamento pelo portal, verificou que não há cancelamento automático, aceitou o pedido pela triagem e conferiu o acompanhamento. Uma confirmação pela interface concorrente com outro gestor retornou a mesma ordem e uma única linha persistida. O portal inicial e o painel de triagem em 320×800 não apresentaram transbordamento horizontal; o axe-core não reportou violações no painel examinado, e a conferência foi acionada por teclado. Isso não equivale a auditoria completa de acessibilidade. Detalhes sanitizados: `docs/qa/scrum-270/triagem-svo-sintetica.json`.
+
+Ainda são necessárias revisão independente, revalidação da SCRUM-273 e comprovação de tecnologia assistiva e aparelhos físicos quando exigidos.

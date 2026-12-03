@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { cn } from '../../utils/cn';
 
@@ -13,7 +13,7 @@ const buttonVariants = cva(
           'border border-border-strong bg-surface text-text-strong hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary',
         danger: 'bg-danger text-white hover:bg-danger-strong',
         'danger-outline':
-          'border border-danger bg-surface text-danger hover:border-danger-strong hover:bg-danger-soft hover:text-danger-strong',
+          'border border-danger bg-surface text-danger-strong hover:border-danger-strong hover:bg-danger-soft hover:text-danger-strong',
       },
       size: {
         md: 'rounded-lg px-5 py-2.5 text-sm',
@@ -27,7 +27,7 @@ const buttonVariants = cva(
   },
 );
 
-export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> &
+export type ButtonProps = ComponentPropsWithRef<'button'> &
   VariantProps<typeof buttonVariants> & {
     children: ReactNode;
   };

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Alert, Badge, Button, Card, PageHeader } from '../components/ui';
+import { recursoAtivo } from '../config/recursosBackend';
+import { EtapasDesignacaoSvo } from './viagens/EtapasDesignacaoSvo';
+import { NavegacaoExterna } from './motorista/NavegacaoExterna';
 import { useMarcarReferenciaLida } from '../contexts/NotificacoesContext';
 import { mensagemDeErro, request } from '../services/api/http';
 import { toneStatusOrdem } from './triagemSvo/formatacao';
@@ -41,6 +44,10 @@ export default function MinhasColetasSvoPage() {
         </Button>
         {coletaAberta === c.id && <div>
         <p>Origem: {c.origem ?? 'Não informada'}</p>
+        <EtapasDesignacaoSvo key={c.id} ordemId={c.id} />
+        {recursoAtivo('mapasSvo') && (c.status === 'ALOCADA' || c.status === 'EM_DESLOCAMENTO') && (
+          <NavegacaoExterna destino={{ endereco: c.origem }} rotulo="Local da coleta" className="my-2 flex-wrap" />
+        )}
         <p>Veículo: {c.veiculo_modelo ?? 'Não informado'} {c.veiculo_placa ?? ''}</p>
         <p>Motorista: {c.motorista_nome ?? 'Não informado'}</p>
         <p>Prevista: {data(c.inicio_previsto)} a {data(c.fim_previsto)}</p>

@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router-dom';
-import { Alert, EmptyState } from '../../components/ui';
+import { EmptyState } from '../../components/ui';
 import { useAuth } from '../../contexts/AuthContext';
 import { Carregando, ErroDeCarga } from './comuns';
 import { dataPorExtenso } from './formatarQuando';
@@ -31,10 +31,6 @@ export default function MotoristaInicio() {
         </p>
         <p className="m-0 mt-0.5 text-sm text-neutral first-letter:uppercase">{dataPorExtenso()}</p>
       </div>
-
-      {painel.coletasDesabilitadas && (
-        <Alert tone="info">As operações de coleta SVO estão desabilitadas neste ambiente.</Alert>
-      )}
 
       {carregando ? (
         <Carregando texto="Carregando suas viagens..." />

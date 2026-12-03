@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Alert, Button, EmptyState } from '../../components/ui';
+import { Button, EmptyState } from '../../components/ui';
 import { chaveViagem } from '../../types/viagem';
 import { cn } from '../../utils/cn';
 import { CartaoViagem } from './CartaoViagem';
@@ -62,10 +62,6 @@ export default function MotoristaViagens() {
 
   return (
     <div ref={raiz} className="flex flex-1 flex-col gap-3">
-      {painel.coletasDesabilitadas && (
-        <Alert tone="info">As operações de coleta SVO estão desabilitadas neste ambiente.</Alert>
-      )}
-
       {aba !== 'historico' && lista.length > 0 ? (
         <>
           {erroCarga && <ErroDeCarga mensagem={erroCarga} onTentar={() => void painel.recarregar()} />}

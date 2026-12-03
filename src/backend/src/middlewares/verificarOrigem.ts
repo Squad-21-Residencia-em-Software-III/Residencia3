@@ -23,5 +23,10 @@ export function verificarOrigem(req: Request, res: Response, next: NextFunction)
     next(new AppError('Origem não autorizada', 403));
     return;
   }
+  const tokenCsrf = req.cookies?.['__Host-csrfToken'] ?? req.cookies?.csrfToken;
+  if (tokenCsrf !== undefined && tokenCsrf !== req.get('x-csrf-token')) {
+    next(new AppError('Token CSRF inválido', 403));
+    return;
+  }
   next();
 }

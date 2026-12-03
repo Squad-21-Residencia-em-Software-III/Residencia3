@@ -37,6 +37,16 @@ vi.mock('../services/unidadeService', () => ({ unidadeService: stubDeService() }
 vi.mock('../services/usuarioService', () => ({ usuarioService: stubDeService() }));
 vi.mock('../services/veiculoService', () => ({ veiculoService: stubDeService() }));
 vi.mock('../services/viagemService', () => ({ viagemService: stubDeService() }));
+vi.mock('../services/historicoGeograficoService', () => ({
+  historicoGeograficoService: {
+    consultar: async () => ({}),
+    exportar: async () => ({
+      nomeArquivo: 'historico-administrativa-1.csv',
+      contentType: 'text/csv; charset=utf-8',
+      conteudo: Buffer.from(''),
+    }),
+  },
+}));
 vi.mock('../services/pushService', () => ({ pushService: stubDeService() }));
 vi.mock('../services/metricasNotificacoes', () => ({ metricasNotificacoes: stubDeService() }));
 
@@ -100,6 +110,10 @@ const MATRIZ: Regra[] = [
   ['post', '/api/viagens/ordens-svo/1/reprogramar', [A, GS], true],
   ['patch', '/api/viagens/ordens-svo/1/chegar-local', [MS]],
   ['patch', '/api/viagens/administrativas/1/reprogramar', [A, GF]],
+  ['get', '/api/viagens/administrativas/1/historico-geografico', [A, GF, MF]],
+  ['get', '/api/viagens/administrativas/1/historico-geografico/exportacao', [A, GF]],
+  ['get', '/api/viagens/svo/1/historico-geografico', [A, GS, MS], true],
+  ['get', '/api/viagens/svo/1/historico-geografico/exportacao', [A, GS], true],
   ['get', '/api/viagens', [A, GF, GS, MF, MS], true],
   ['post', '/api/viagens', [A, GF, GS], true],
   ['patch', '/api/viagens/1/iniciar', [A, GF, GS, MF, MS], true],
@@ -108,6 +122,14 @@ const MATRIZ: Regra[] = [
 
   ['get', '/api/motoristas/me', TODOS],
   ['get', '/api/motoristas', [A, GF, GS], true],
+  // SCRUM-308: escrita de CNH (atrás de MOTORISTAS_ESCRITA_ATIVA; desligada responde 404 só aos permitidos)
+  ['get', '/api/motoristas/usuarios-elegiveis', [A, GF, GS], true],
+  ['get', '/api/motoristas/1', [A, GF, GS], true],
+  ['post', '/api/motoristas', [A, GF, GS], true],
+  ['patch', '/api/motoristas/1', [A, GF, GS], true],
+  // SCRUM-310: conferências da CNH (atrás de CONFERENCIA_CNH_ATIVA)
+  ['get', '/api/motoristas/1/conferencias', [A, GF, GS], true],
+  ['post', '/api/motoristas/1/conferencias', [A, GF, GS], true],
 
   ['get', '/api/unidades', [A, S, GF, GS, MF, MS]],
   ['get', '/api/unidades/gestores', [A]],

@@ -6,6 +6,8 @@ const { dbMock, criarChainMock } = vi.hoisted(() => {
       where: vi.fn(),
       whereIn: vi.fn(),
       leftJoin: vi.fn(),
+      joinRaw: vi.fn(),
+      as: vi.fn(),
       select: vi.fn(),
       from: vi.fn(),
       orderBy: vi.fn(),
@@ -16,6 +18,8 @@ const { dbMock, criarChainMock } = vi.hoisted(() => {
     chain.where.mockReturnValue(chain);
     chain.whereIn.mockReturnValue(chain);
     chain.leftJoin.mockReturnValue(chain);
+    chain.joinRaw.mockReturnValue(chain);
+    chain.as.mockReturnValue(chain);
     chain.select.mockReturnValue(chain);
     chain.from.mockReturnValue(chain);
     chain.orderBy.mockReturnValue(chain);
@@ -28,6 +32,7 @@ const { dbMock, criarChainMock } = vi.hoisted(() => {
   const dbMock: any = vi.fn();
   dbMock.select = vi.fn();
   dbMock.raw = vi.fn();
+  dbMock.from = vi.fn();
 
   return { dbMock, criarChainMock };
 });
@@ -97,24 +102,36 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
   });
 
   it('multaModel.listar aplica ordenação determinística (data_infracao DESC, id DESC) e limite máximo', async () => {
-    const chain = criarChainMock([]);
-    dbMock.mockReturnValueOnce(chain);
+    const base = criarChainMock([]);
+    const externa = criarChainMock([]);
+    dbMock.mockReturnValueOnce(base);
+    dbMock.from.mockReturnValueOnce(externa);
 
     await multaModel.listar();
 
-    expect(chain.orderBy).toHaveBeenNthCalledWith(1, 'data_infracao', 'desc');
-    expect(chain.orderBy).toHaveBeenNthCalledWith(2, 'id', 'desc');
-    expect(chain.limit).toHaveBeenCalledWith(LIMITE_MAXIMO_MULTAS);
+    expect(dbMock.from).toHaveBeenCalledWith(base);
+    expect(base.as).toHaveBeenCalledWith('m');
+    expect(externa.orderBy).toHaveBeenNthCalledWith(1, 'm.data_infracao', 'desc');
+    expect(externa.orderBy).toHaveBeenNthCalledWith(2, 'm.id', 'desc');
+    expect(externa.limit).toHaveBeenCalledWith(LIMITE_MAXIMO_MULTAS);
+
+    const teto = criarChainMock([]);
+    dbMock.mockReturnValueOnce(criarChainMock([]));
+    dbMock.from.mockReturnValueOnce(teto);
+    await multaModel.listar(5000);
+    expect(teto.limit).toHaveBeenCalledWith(LIMITE_MAXIMO_MULTAS);
   });
 
   it('multaModel restringe a consulta aos veículos administrativos quando solicitado', async () => {
     const multas = criarChainMock([]);
     const veiculos = criarChainMock([]);
+    const externa = criarChainMock([]);
     dbMock.mockReturnValueOnce(multas).mockReturnValueOnce(veiculos);
+    dbMock.from.mockReturnValueOnce(externa);
     await multaModel.listar(50, true);
     expect(veiculos.where).toHaveBeenCalledWith('tipo_frota', 'ADMINISTRATIVA');
-    expect(multas.whereIn).toHaveBeenCalledWith('veiculo_id', veiculos);
-    expect(multas.limit).toHaveBeenCalledWith(50);
+    expect(multas.whereIn).toHaveBeenCalledWith('multas.veiculo_id', veiculos);
+    expect(externa.limit).toHaveBeenCalledWith(50);
   });
 
   it('viagemModel.listar aplica limite explícito sobre a união de viagens administrativas e ordens SVO', async () => {
@@ -127,15 +144,19 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
     expect(chain.limit).toHaveBeenCalledWith(LIMITE_MAXIMO_VIAGENS);
   });
 
-  it('documentoModel.listarVencimentos parametriza LIMIT no SQL de vencimentos', async () => {
+  it('documentoModel.listarVencimentos parametriza a faixa de validade da CNH e o limite da consulta', async () => {
     dbMock.raw.mockResolvedValueOnce({ rows: [] });
 
-    await documentoModel.listarVencimentos();
+    await documentoModel.listarVencimentos('2026-11-28');
 
     expect(dbMock.raw).toHaveBeenCalledOnce();
-    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, number[]];
+    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, (string | number)[]];
+    expect(sql).toContain('CASE WHEN m.validade_cnh BETWEEN ?::date AND ?::date THEN m.validade_cnh END');
+    expect(sql).toContain('documentos.data_vencimento ASC, id ASC');
     expect(sql).toContain('LIMIT ?');
-    expect(bindings).toEqual([LIMITE_MAXIMO_DOCUMENTOS]);
+    // SCRUM-309: o dia de referência vem do backend (Brasília), não de CURRENT_DATE
+    expect(sql).not.toContain('CURRENT_DATE');
+    expect(bindings).toEqual(['2026-11-28', '2000-01-01', '2099-12-31', '2026-11-28', 30, LIMITE_MAXIMO_DOCUMENTOS]);
   });
 
   it('mantém integridade e respeita o teto de conexões simultâneas do pool sob rajada de carga (30 requisições / max=10)', async () => {
@@ -161,7 +182,8 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
       if (proximo) proximo();
     };
 
-    dbMock.mockImplementation(() => {
+    dbMock.mockImplementation(() => criarChainMock([]));
+    dbMock.from.mockImplementation(() => {
       const chain = criarChainMock([{ id: 1, valor: 195.23, status_pagamento: 'PENDENTE' }]);
       chain.limit.mockImplementation(async () => {
         await adquirirConexaoSimulada();

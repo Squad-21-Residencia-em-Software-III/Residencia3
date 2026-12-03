@@ -117,8 +117,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   telaDeCelular(true);
   sessao.perfil = 'MOTORISTA_FROTA';
-  RECURSOS_BACKEND.fotosOdometro = false;
-  RECURSOS_BACKEND.agendamentoTemporalSvo = true;
   api.listar.mockResolvedValue([]);
   vi.mocked(veiculosApi.listar).mockResolvedValue([veiculo(1)]);
   vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({ id: 9 } as never);
@@ -474,12 +472,10 @@ describe('Coletas SVO', () => {
     expect(await screen.findByText('Aguardando liberação')).toBeInTheDocument();
   });
 
-  it('sem a agenda SVO ativa, não oferece ações', async () => {
-    RECURSOS_BACKEND.agendamentoTemporalSvo = false;
+  it('oferece iniciar uma coleta legada sem período previsto', async () => {
     api.listar.mockResolvedValue([coleta(1)]);
     abrir('/inicio');
-    expect(await screen.findByText(/operações de coleta SVO estão desabilitadas/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Iniciar|Finalizar|Cheguei/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Iniciar coleta' })).toBeEnabled();
   });
 });
 

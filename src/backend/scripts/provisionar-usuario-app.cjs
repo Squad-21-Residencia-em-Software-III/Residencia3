@@ -1,6 +1,12 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../../../.env'), quiet: true });
 const knex = require('knex');
+const {
+  aplicarPrivilegiosSolicitacoesExternasSvo,
+  aplicarPrivilegiosAlteracoesExternasSvo,
+  DADOS,
+  ALTERACOES,
+} = require('../database/privilegiosSolicitacoesExternasSvo.cjs');const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
 const knexConfig = require('../knexfile');
 
 /**
@@ -85,6 +91,18 @@ function validarEstadoMinimoPrivilegio(estado, opcoes = {}) {
   if (estado.podeDeletarPreferenciasNotificacao) {
     violacoes.push(
       'role nao pode ter privilegio DELETE sobre a tabela preferencias_notificacao'
+    );
+  }
+
+  if (estado.podeDeletarDadosExternosSvo) {
+    violacoes.push(
+      'role nao pode ter privilegio DELETE sobre as tabelas protegidas de solicitacoes externas SVO (solicitacoes_svo_dados_externos, solicitacoes_svo_credenciais_externas, solicitacoes_svo_recuperacoes_tentativa)'
+    );
+  }
+
+  if (estado.podeAlterarConferenciasCnh) {
+    violacoes.push(
+      'role nao pode ter privilegio UPDATE ou DELETE sobre conferencias_cnh (historico de conferencias da CNH e so de acrescimo)'
     );
   }
 
@@ -198,8 +216,36 @@ async function inspecionarEstadoRole(conexao, appUser) {
          WHEN to_regclass('public.preferencias_notificacao') IS NOT NULL THEN
            has_table_privilege(?, 'public.preferencias_notificacao', 'DELETE')
          ELSE false
-       END AS pode_deletar_preferencias_notificacao`,
+       END AS pode_deletar_preferencias_notificacao,
+       CASE
+         WHEN to_regclass('public.solicitacoes_svo_dados_externos') IS NOT NULL THEN
+           has_table_privilege(?, 'public.solicitacoes_svo_dados_externos', 'DELETE')
+         ELSE false
+       END
+       OR
+       CASE
+         WHEN to_regclass('public.solicitacoes_svo_credenciais_externas') IS NOT NULL THEN
+           has_table_privilege(?, 'public.solicitacoes_svo_credenciais_externas', 'DELETE')
+         ELSE false
+       END
+       OR
+       CASE
+         WHEN to_regclass('public.solicitacoes_svo_recuperacoes_tentativa') IS NOT NULL THEN
+           has_table_privilege(?, 'public.solicitacoes_svo_recuperacoes_tentativa', 'DELETE')
+         ELSE false
+       END AS pode_deletar_dados_externos_svo,
+       CASE
+         WHEN to_regclass('public.conferencias_cnh') IS NOT NULL THEN
+           has_table_privilege(?, 'public.conferencias_cnh', 'UPDATE')
+           OR has_table_privilege(?, 'public.conferencias_cnh', 'DELETE')
+         ELSE false
+       END AS pode_alterar_conferencias_cnh`,
     [
+      appUser,
+      appUser,
+      appUser,
+      appUser,
+      appUser,
       appUser,
       appUser,
       appUser,
@@ -236,6 +282,8 @@ async function inspecionarEstadoRole(conexao, appUser) {
     podeDeletarNotificacoes: Boolean(privRows[0]?.pode_deletar_notificacoes),
     podeDeletarNotificacaoOutbox: Boolean(privRows[0]?.pode_deletar_notificacao_outbox),
     podeDeletarPreferenciasNotificacao: Boolean(privRows[0]?.pode_deletar_preferencias_notificacao),
+    podeDeletarDadosExternosSvo: Boolean(privRows[0]?.pode_deletar_dados_externos_svo),
+    podeAlterarConferenciasCnh: Boolean(privRows[0]?.pode_alterar_conferencias_cnh),
     privilegiosExcessivosTabelas: excessivosRows.map(
       (r) => `${r.table_name}:${r.privilege_type}`
     ),
@@ -369,6 +417,50 @@ async function provisionarUsuarioAplicacao() {
           IF to_regclass('public.preferencias_notificacao') IS NOT NULL THEN
             EXECUTE format('REVOKE DELETE ON TABLE public.preferencias_notificacao FROM %I', '${appUser}');
           END IF;
+          IF to_regclass('public.multas_vinculos_historico') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.multas_vinculos_historico FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.multas_conferencias') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.multas_conferencias FROM PUBLIC, %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.conferencias_cnh') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.conferencias_cnh FROM PUBLIC, %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.reprogramacoes_viagem_frota') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.reprogramacoes_viagem_frota FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.deslocamentos_svo_roteiro_versoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.deslocamentos_svo_roteiro_versoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.deslocamentos_svo_solicitacoes_correcao') IS NOT NULL THEN
+            EXECUTE format('REVOKE DELETE, TRUNCATE ON TABLE public.deslocamentos_svo_solicitacoes_correcao FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.solicitacoes_viagem_roteiro_versoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.solicitacoes_viagem_roteiro_versoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.solicitacoes_viagem_roteiro_paradas') IS NOT NULL THEN
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.solicitacoes_viagem_roteiro_paradas FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.viagens_frota_roteiro_usos') IS NOT NULL THEN
+            EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE public.viagens_frota_roteiro_usos FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.pedidos_confirmacao_parada_adm') IS NOT NULL THEN
+            EXECUTE format('REVOKE ALL ON TABLE public.pedidos_confirmacao_parada_adm FROM PUBLIC, %I', '${appUser}');
+            EXECUTE format('GRANT SELECT, INSERT ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
+            EXECUTE format('GRANT UPDATE (apresentado_em, apresentado_por, sessao_apresentacao, sessao_apresentacao_versao, sessao_apresentacao_expira_em, respondido_em, origem_decisao, chave_idempotencia, hash_decisao, invalidado_em, motivo_invalidacao) ON TABLE public.pedidos_confirmacao_parada_adm TO %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.checkpoints_gps') IS NOT NULL THEN
+            EXECUTE format('REVOKE DELETE ON TABLE public.checkpoints_gps FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.excecoes_gps_autorizacoes') IS NOT NULL THEN
+            EXECUTE format('REVOKE DELETE ON TABLE public.excecoes_gps_autorizacoes FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.pontos_percurso_gps') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE ON TABLE public.pontos_percurso_gps FROM %I', '${appUser}');
+          END IF;
+          IF to_regclass('public.auditorias_localizacao_unidade') IS NOT NULL THEN
+            EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON TABLE public.auditorias_localizacao_unidade FROM PUBLIC, %I', '${appUser}');
+          END IF;
         END $$;`
       );
 
@@ -393,6 +485,26 @@ async function provisionarUsuarioAplicacao() {
         'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ??',
         [appUser]
       );
+
+      if (await trx.schema.withSchema('public').hasTable(DADOS)) {
+        const corrigida = !(await trx.schema.withSchema('public').hasColumn(DADOS, 'endereco_ocorrencia'));
+        const { rows: [migracoes] } = await trx.raw("SELECT to_regclass('public.knex_migrations') AS tabela");
+        const acompanhamento = migracoes.tabela && await trx('public.knex_migrations')
+          .where({ name: '20261128100000_scrum_266_acompanhamento_e_recuperacao_svo.js' })
+          .first('id');
+        await aplicarPrivilegiosSolicitacoesExternasSvo(trx, 'public', appUser, corrigida, Boolean(acompanhamento));
+      }
+
+      await aplicarPrivilegiosGps(trx, appUser);
+
+      // SCRUM-268 — Proteção do histórico de alterações externas SVO
+      if (await trx.schema.withSchema('public').hasTable(ALTERACOES)) {
+        await aplicarPrivilegiosAlteracoesExternasSvo(
+          trx,
+          'public',
+        appUser,
+        );
+      }
 
       // Validacao obrigatoria dos atributos efetivos e privilegios antes de confirmar a transacao
       const estado = await inspecionarEstadoRole(trx, appUser);

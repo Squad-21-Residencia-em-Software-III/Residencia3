@@ -26,7 +26,12 @@ export const solicitacaoSvoController = {
 
   async buscarPorId(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
-    res.json(await solicitacaoSvoService.buscarPorId(id));
+    res.set('Cache-Control', 'private, no-store').json(await solicitacaoSvoService.buscarPorId(id));
+  },
+
+  async iniciarAnalise(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    res.status(200).json(await solicitacaoSvoService.iniciarAnalise(id, usuarioAutenticado(req)));
   },
 
   // 201 quando a ordem é gerada agora; 200 quando a confirmação já tinha sido feita
@@ -39,8 +44,8 @@ export const solicitacaoSvoController = {
 
   async recusar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
-    const { motivo_recusa } = recusarSolicitacaoSvoSchema.parse(req.body ?? {});
-    const resultado = await solicitacaoSvoService.recusar(id, motivo_recusa, usuarioAutenticado(req));
+    const { motivo_recusa, motivo_recusa_publico } = recusarSolicitacaoSvoSchema.parse(req.body ?? {});
+    const resultado = await solicitacaoSvoService.recusar(id, motivo_recusa, usuarioAutenticado(req), motivo_recusa_publico);
     res.status(200).json(resultado);
   },
 };

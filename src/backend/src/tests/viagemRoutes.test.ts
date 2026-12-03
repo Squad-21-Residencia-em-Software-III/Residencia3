@@ -337,6 +337,7 @@ describe('Rotas de viagens', () => {
       1000,
       expect.anything(),
       undefined,
+      undefined,
     );
   });
 
@@ -397,6 +398,7 @@ describe('Rotas de viagens', () => {
       5,
       1050,
       expect.anything(),
+      undefined,
       undefined,
     );
   });
@@ -461,6 +463,7 @@ describe('Rotas de viagens', () => {
         perfil: PERFIS.MOTORISTA_FROTA,
       }),
       undefined,
+      undefined,
     );
   });
 
@@ -487,6 +490,7 @@ describe('Rotas de viagens', () => {
         perfil: PERFIS.MOTORISTA_FROTA,
       }),
       undefined,
+      undefined,
     );
   });
 
@@ -512,6 +516,7 @@ describe('Rotas de viagens', () => {
         id: 3,
         perfil: PERFIS.MOTORISTA_SVO,
       }),
+      undefined,
       undefined,
     );
   });
@@ -565,7 +570,9 @@ describe('Rotas de viagens', () => {
         {
           id: 3,
           perfil: PERFIS.MOTORISTA_SVO,
+          tokenOperacional: 'token-teste',
         },
+        undefined,
       );
     });
 
