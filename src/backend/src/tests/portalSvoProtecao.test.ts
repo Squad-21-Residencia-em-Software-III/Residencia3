@@ -319,6 +319,7 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
 
   it('cobre ambos os caminhos de acompanhamento com a mesma cota e flag independente', async () => {
     const acompanhamento = FORMULARIO + '/acompanhamento';
+    env.recursosOperacionais = carregarRecursosOperacionais({ ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false' });
     await request(app).post(acompanhamento).send({}).expect(404);
     env.recursosOperacionais = carregarRecursosOperacionais({ ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true' });
     await db.raw(`INSERT INTO limites_portal_svo (expira_em, escopo, total)
