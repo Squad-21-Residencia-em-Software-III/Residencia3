@@ -1,6 +1,6 @@
 # SCRUM-273 — Relatório de homologação parcial
 
-**Parecer: BLOQUEADO POR DEPENDÊNCIA OU EVIDÊNCIA.** O ciclo completo em navegador, dispositivos, acessibilidade e integração interna não foi comprovado. As aprovações pontuais abaixo não autorizam aceite ou publicação. Reutilizar as evidências na [SCRUM-297](https://squad21.atlassian.net/browse/SCRUM-297) e submeter à revisão independente.
+**Parecer atualizado: REPROVADO.** A recusa externa pela triagem possui incompatibilidade funcional demonstrada; requisitos adicionais permanecem sem evidência. O ciclo completo em navegador, dispositivos, acessibilidade e integração interna não foi comprovado. As aprovações pontuais abaixo não autorizam aceite ou publicação. Reutilizar as evidências na [SCRUM-297](https://squad21.atlassian.net/browse/SCRUM-297) e submeter à revisão independente.
 
 ## Referências e ambiente
 
@@ -21,7 +21,7 @@
 
 ## Matriz, dependências e limitações
 
-A [matriz](matriz-cenarios.md) contém 18 cenários agregados: 10 Passou, 0 Falhou, 8 Não executado e 0 Fora de escopo. Não são os 1022 testes individuais. Não foi identificada falha de produto reproduzida e nenhuma correção foi efetuada. Ausência de falha encontrada não prova ausência de defeitos.
+A [matriz](matriz-cenarios.md) contém agora 19 cenários agregados: 10 Passou, 1 Falhou, 8 Não executado e 0 Fora de escopo. Não são os 1022 testes individuais. Na continuação foi identificada falha de integração na recusa externa; nenhuma correção de produto foi efetuada. Ausência de falha encontrada não prova ausência de defeitos.
 
 No Jira, SCRUM-263–268, 272, 277, 295, 296, 306 e 307 constavam Feito; SCRUM-269 em revisão (Vinicius Loboock); SCRUM-270 em andamento (Kaylan); SCRUM-271 em andamento (Gabriel de Arruda Cordeiro); SCRUM-304 em andamento (Yarllei Alves Lima). Status não comprova entrega integrada.
 
@@ -30,3 +30,17 @@ Faltam execução real do ciclo completo de interface e da triagem/agendamento, 
 ## Condições para conclusão
 
 Completar os cenários Não executado, verificar e corrigir falhas comprovadas com seus responsáveis e reexecutar regressões; inspecionar retenção e privacidade de acordo com decisões vigentes; registrar evidências sanitizadas, CI do SHA final e revisão independente. Pendências institucionais: campos, CPF, saúde, privacidade, elegibilidade, prazo de 24 h, território, canais, retenção, antirrobô e publicação. A ativação exige aprovação institucional separada.
+
+## Continuação em 02/12/2026
+
+A develop `82dadd0711ea8ce01d55f2eb0484958541b18d4a` foi integrada no commit de merge `22dfe4e3cd429702c16cd7b9a545d6c8725dd422`. Os dez commits adicionais tratam de multas, sem alterações diretas no portal; incluem três migrations e ajuste de privilégios de multas. O banco descartável recebeu as três migrations e a role restrita foi reprovisionada. Builds backend e frontend passaram. Regressão selecionada `solicitacaoSvoExternaPostgres.test.ts -t "a aplicação roda|sucesso:|rollback:"`: 3 passaram, 29 ignorados pelo filtro. `AuthContext.publico.test.tsx`: 15 passaram em jsdom.
+
+Chromium 158.0.8127.89, viewport emulado 320×800: fluxo sintético com endereço manual, cadastro HTTP 201, acompanhamento 200, início de análise por HTTP com gestor sintético, correção pela interface 200 e pedido de cancelamento pela interface 200. Os cabeçalhos das respostas públicas verificadas continham `no-store`; busca pontual no URL, localStorage e sessionStorage não encontrou o segredo. A evidência sanitizada de estados e cabeçalhos está em [chromium-portal.json](evidencias/chromium-portal.json); [captura do formulário vazio](evidencias/formulario-inicial-320.png). A inspeção não abrangeu todos os navegadores, caches, logs ou auditorias.
+
+Axe-core foi executado no Chromium nas telas reais inicial, erro, formulário preenchido, comprovante, acompanhamento, correção e cancelamento: nenhuma violação reportada nesses estados. O reflow inicial em 320 CSS px não apresentou rolagem horizontal. Isso não comprova medição manual de contraste, zoom 200%, todos os estados, teclado completo ou conformidade WCAG. Não houve aparelho físico ou leitor de tela real.
+
+O roteiro existente `src/frontend/scripts/homologar-acompanhamento-svo.mjs` percorreu estados reais, mas primeiro retornou HTTP 400 em recusa porque a fixture omitia a justificativa pública exigida. A fixture foi atualizada; as repetições seguintes pararam em 429 antes de completar o roteiro, mesmo após limpeza das cotas sintéticas entre rodadas. Suas etapas posteriores, inclusive zoom e inspeção completa de cache, não são consideradas aprovadas. Não foram alterados os limites de proteção.
+
+**Defeito de integração — QA3-06:** `DrawerTriagemSvo.tsx` chama `solicitacoesSvoApi.recusar` com um único motivo; a API frontend envia somente `motivo_recusa`. Para solicitação externa o backend exige `motivo_recusa_publico` distinto: a chamada equivalente retornou 400 no roteiro, impedindo recusa externa por essa interface. Responsável pela integração: SCRUM-270, Kaylan. A correção depende de complementar o fluxo visual de decisão e não foi assumida nesta homologação.
+
+Na inspeção local, `PublicLayout.tsx` e `SecaoAcessibilidade.tsx` não oferecem seleção de tema claro/escuro/automático; SCRUM-304 segue sob Yarllei Alves Lima. Persistência de tema e rascunho, telas sob os três temas, triagem e agendamento completos, retenção com fixtures controladas, análise integral de PWA/logs/auditoria e testes de tecnologia assistiva seguem pendentes. Buscas no repositório, diretórios locais do projeto e anexos não localizaram o DVP ou o documento das 88 decisões. Não se presume conteúdo ou aprovação institucional.

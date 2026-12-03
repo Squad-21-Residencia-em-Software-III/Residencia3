@@ -1,0 +1,98 @@
+{
+  "browser": "158.0.8127.89",
+  "viewport": "320x800",
+  "checks": [
+    {
+      "check": "reflow inicial 320",
+      "ok": true
+    },
+    {
+      "check": "cadastro por interface sem mapa",
+      "status": 201,
+      "cache": "no-store",
+      "keys": [
+        "protocolo",
+        "credencial",
+        "status",
+        "status_label",
+        "registrada_em"
+      ]
+    },
+    {
+      "check": "sucesso exibido apos resposta",
+      "ok": true
+    },
+    {
+      "check": "acompanhamento",
+      "status": 200,
+      "cache": "no-store, no-cache, must-revalidate, private, max-age=0",
+      "dtoKeys": [
+        "protocolo",
+        "status",
+        "status_label",
+        "mensagem_publica",
+        "registrada_em",
+        "atualizada_em",
+        "encerrada_em",
+        "consulta_disponivel_ate",
+        "versao_dados",
+        "versao",
+        "permite_editar_contato_local",
+        "pode_corrigir",
+        "pode_pedir_cancelamento",
+        "pedido_cancelamento",
+        "permite_solicitar_cancelamento",
+        "cancelamento"
+      ],
+      "publicStatus": "RECEBIDA"
+    },
+    {
+      "check": "url e storage sem segredo",
+      "ok": true
+    },
+    {
+      "check": "inicio analise HTTP por gestor sintetico",
+      "status": 200
+    },
+    {
+      "check": "correcao via navegador",
+      "status": 200,
+      "cache": "no-store, no-cache, must-revalidate, private, max-age=0"
+    },
+    {
+      "check": "pedido cancelamento via navegador",
+      "status": 200,
+      "cache": "no-store, no-cache, must-revalidate, private, max-age=0"
+    }
+  ],
+  "axe": [
+    {
+      "state": "formulario-inicial",
+      "violations": []
+    },
+    {
+      "state": "formulario-erros",
+      "violations": []
+    },
+    {
+      "state": "formulario-preenchido",
+      "violations": []
+    },
+    {
+      "state": "comprovante",
+      "violations": []
+    },
+    {
+      "state": "acompanhamento",
+      "violations": []
+    },
+    {
+      "state": "correcao",
+      "violations": []
+    },
+    {
+      "state": "cancelamento",
+      "violations": []
+    }
+  ]
+}

@@ -226,7 +226,7 @@ try {
   assert.equal(Date.parse(encerrada.consulta_disponivel_ate) - Date.parse(encerrada.encerrada_em), 30 * 86_400_000);
   await pagina.getByText(/Consulta disponível até/).waitFor();
 
-  await fluxo(recusada.id, 'recusar', { motivo_recusa: justificativaInterna });
+  await fluxo(recusada.id, 'recusar', { motivo_recusa: justificativaInterna, motivo_recusa_publico: 'Atendimento não acolhido após análise.' });
   await validarEstado(recusada, 'NAO_ACOLHIDA', 'Não acolhida');
   const ordemCancelada = await confirmar(cancelada.id);
   await api(`/api/viagens/${ordemCancelada.id}/cancelar`, {
