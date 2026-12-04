@@ -118,12 +118,12 @@ export default function MotoristaViagens() {
       <JanelasViagem
         painel={{
           ...painel,
-          salvarInicio: async (km, evidenciaId) => {
-            await painel.salvarInicio(km, evidenciaId);
+          salvarInicio: async (km, evidenciaId, marcoGps) => {
+            await painel.salvarInicio(km, evidenciaId, marcoGps);
             setEscolhida(null);
           },
-          salvarFim: async (km, evidenciaId) => {
-            await painel.salvarFim(km, evidenciaId);
+          salvarFim: async (km, evidenciaId, marcoGps) => {
+            await painel.salvarFim(km, evidenciaId, marcoGps);
             setEscolhida(null);
           },
         }}

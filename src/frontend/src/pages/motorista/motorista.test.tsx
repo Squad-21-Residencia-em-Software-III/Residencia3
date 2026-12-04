@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { AppRoutes } from '../../routes';
 import { abastecimentosApi } from '../../services/api/abastecimentosApi';
+import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { ApiError } from '../../services/api/http';
 import { marcoGpsApi } from '../../services/api/marcoGpsApi';
 import { motoristasApi } from '../../services/api/motoristasApi';
@@ -13,6 +14,7 @@ import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
 import type { Veiculo } from '../../types/veiculo';
 import type { Viagem } from '../../types/viagem';
+import { capturarPosicaoOperacional } from '../../utils/geolocalizacaoOperacional';
 import { formatarQuando, hojeLocal } from './formatarQuando';
 
 vi.mock('../../services/api/viagensApi', () => ({
@@ -42,6 +44,10 @@ vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
 vi.mock('../../services/api/marcoGpsApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/api/marcoGpsApi')>()),
   marcoGpsApi: { consultarPolitica: vi.fn(), consultarDispensas: vi.fn(), solicitarDispensa: vi.fn() },
+}));
+vi.mock('../../utils/geolocalizacaoOperacional', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/geolocalizacaoOperacional')>()),
+  capturarPosicaoOperacional: vi.fn(),
 }));
 vi.mock('../../services/api/roteiroSvoApi', () => ({
   roteiroSvoApi: {
@@ -156,6 +162,7 @@ beforeEach(() => {
     saidaFisicaRegistrada: false,
     ordemReferenciaFinal: null,
   });
+  vi.mocked(marcoGpsApi.consultarDispensas).mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -294,6 +301,126 @@ describe('Início e Viagens', () => {
     const detalhes = await screen.findByRole('dialog');
     await userEvent.click(within(detalhes).getByRole('button', { name: 'Iniciar' }));
     expect(await screen.findByRole('dialog', { name: 'Iniciar Viagem #2' })).toBeInTheDocument();
+  });
+
+  it('em /viagens, encaminha marcoGps na saída e na finalização sem foto e só limpa a seleção após sucesso', async () => {
+    expect(RECURSOS_BACKEND.gpsObrigatorio).toBe(true);
+    const posSaida = {
+      latitude: -10.911104,
+      longitude: -37.071682,
+      precisaoMetros: 12,
+      capturadoEm: '2026-12-04T15:00:00.000Z',
+    };
+    const posChegada = {
+      latitude: -10.92541,
+      longitude: -37.06123,
+      precisaoMetros: 18,
+      capturadoEm: '2026-12-04T16:10:00.000Z',
+    };
+    const semFoto = {
+      id: null,
+      situacao: 'PENDENTE' as const,
+      km: null,
+      registrada_em: null,
+      autor_nome: null,
+      compartilhada: false,
+      excecao: null,
+      pode_baixar: false,
+    };
+    const spyEvidencia = vi.spyOn(evidenciasOdometroApi, 'consultar').mockResolvedValue({
+      tipo_operacao: 'ADMINISTRATIVA',
+      viagem_id: 1,
+      veiculo_placa: 'ABC1D23',
+      motorista_nome: 'João Santos',
+      fotos_disponiveis: false,
+      fotos_obrigatorias: false,
+      saida: { ...semFoto, fase: 'SAIDA' },
+      chegada: { ...semFoto, fase: 'CHEGADA' },
+    });
+    vi.mocked(marcoGpsApi.consultarPolitica)
+      .mockResolvedValueOnce({
+        versao: 1,
+        gpsObrigatorio: true,
+        deslocamentoId: null,
+        saidaFisicaRegistrada: false,
+        ordemReferenciaFinal: null,
+      })
+      .mockResolvedValueOnce({
+        versao: 1,
+        gpsObrigatorio: true,
+        deslocamentoId: null,
+        saidaFisicaRegistrada: true,
+        ordemReferenciaFinal: null,
+      });
+    vi.mocked(capturarPosicaoOperacional)
+      .mockResolvedValueOnce(posSaida)
+      .mockResolvedValueOnce(posChegada);
+
+    const agendada = viagem(1, { status: 'AGENDADA' });
+    const emCurso = viagem(1, { status: 'EM_ANDAMENTO', km_inicial: 45010 });
+    api.listar
+      .mockResolvedValueOnce([agendada])
+      .mockResolvedValueOnce([emCurso])
+      .mockResolvedValueOnce([viagem(1, { status: 'CONCLUIDA', km_inicial: 45010, km_final: 45060 })]);
+    api.iniciar
+      .mockRejectedValueOnce(new ApiError('Erro temporário na saída.', 503))
+      .mockResolvedValueOnce(emCurso);
+    api.finalizar.mockResolvedValueOnce(
+      viagem(1, { status: 'CONCLUIDA', km_inicial: 45010, km_final: 45060 }),
+    );
+
+    try {
+      abrir('/viagens');
+      await userEvent.click(await screen.findByRole('button', { name: 'Próximas (1)' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Iniciar viagem' }));
+      expect(await screen.findByText(/Precisão 12 m/i)).toBeInTheDocument();
+      await userEvent.type(screen.getByPlaceholderText('Último km: 45000'), '45010');
+
+      const confirmarSaida = screen.getByRole('button', { name: 'Confirmar Saída' });
+      await waitFor(() => expect(confirmarSaida).toBeEnabled());
+      await userEvent.click(confirmarSaida);
+
+      // Falha do servidor preserva erro, modal e aba selecionada
+      expect(await screen.findByText('Erro temporário na saída.')).toBeInTheDocument();
+      expect(screen.getByRole('dialog', { name: 'Iniciar Viagem #1' })).toBeInTheDocument();
+
+      // Reenvio bem-sucedido entrega o 3º argumento (marcoGps) com evidenciaId undefined e volta ao filtro automático
+      await userEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+      await screen.findByText('Viagem iniciada.');
+      expect(api.iniciar).toHaveBeenLastCalledWith(
+        expect.objectContaining({ id: 1 }),
+        45010,
+        undefined,
+        expect.objectContaining({
+          chave: expect.any(String),
+          versao: 1,
+          evidencia: { origem: 'GPS', gps: posSaida },
+        }),
+      );
+
+      // Finalização na tela /viagens também preserva marcoGps sem foto
+      await userEvent.click(await screen.findByRole('button', { name: 'Finalizar viagem' }));
+      expect(await screen.findByText(/Precisão 18 m/i)).toBeInTheDocument();
+      await userEvent.type(screen.getByPlaceholderText('Maior que 45010'), '45060');
+
+      const confirmarChegada = screen.getByRole('button', { name: 'Confirmar chegada' });
+      await waitFor(() => expect(confirmarChegada).toBeEnabled());
+      await userEvent.click(confirmarChegada);
+
+      await screen.findByText('Viagem finalizada.');
+      expect(api.finalizar).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ id: 1 }),
+        45060,
+        undefined,
+        expect.objectContaining({
+          chave: expect.any(String),
+          versao: 1,
+          evidencia: { origem: 'GPS', gps: posChegada },
+        }),
+      );
+    } finally {
+      spyEvidencia.mockRestore();
+    }
   });
 
   it('com outra em andamento, os detalhes também não oferecem iniciar', async () => {
