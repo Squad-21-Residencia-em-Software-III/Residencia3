@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
+import { env } from '../config/env';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { authService } from '../services/authService';
@@ -71,11 +72,18 @@ describe('Rotas das fotos do odômetro (SCRUM-208/209)', () => {
   });
 
   it('sem armazenamento configurado, responde 503 antes de receber o arquivo', async () => {
+    const storageAnterior = env.evidenciasStorage;
+    env.evidenciasStorage = 'desativado';
     definirArmazenamentoEvidencias(undefined);
-    const resposta = await envio().attach('arquivo', JPEG, 'odo.jpg');
-    expect(resposta.status).toBe(503);
-    expect(resposta.body.erro).toContain('armazenamento não foi configurado');
-    expect(evidenciaOdometroService.enviar).not.toHaveBeenCalled();
+    try {
+      const resposta = await envio().attach('arquivo', JPEG, 'odo.jpg');
+      expect(resposta.status).toBe(503);
+      expect(resposta.body.erro).toContain('armazenamento não foi configurado');
+      expect(evidenciaOdometroService.enviar).not.toHaveBeenCalled();
+    } finally {
+      env.evidenciasStorage = storageAnterior;
+      definirArmazenamentoEvidencias(undefined);
+    }
   });
 
   it('recusa foto acima de 10 MB com 413', async () => {

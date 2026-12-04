@@ -116,7 +116,11 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
     solicitante = await conta(admin, 'SOLICITANTE');
   }, 60_000);
 
-  const rolesDoPortal = { PORTAL_SVO_ATIVO: 'true', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true' };
+  const rolesDoPortal = {
+    PORTAL_SVO_ATIVO: 'true',
+    ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
+    GPS_OBRIGATORIO_ATIVO: 'false',
+  };
 
   beforeEach(async () => {
     await db('limites_portal_svo').delete();

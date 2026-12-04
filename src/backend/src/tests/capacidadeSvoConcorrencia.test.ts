@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PERFIS } from '../constants/perfis';
+import { configNotificacoes } from '../config/notificacoes';
 
 // Banco em memória compartilhado pelas transações. `FOR UPDATE` em `veiculos` bloqueia a
 // linha até o fim da transação, como no PostgreSQL, permitindo reproduzir a edição da
@@ -234,6 +235,10 @@ vi.mock('../services/filaSvoService', () => ({ reavaliarFilaSvo: vi.fn() }));
 import { veiculoService } from '../services/veiculoService';
 import { viagemService } from '../services/viagemService';
 
+afterEach(() => {
+  configNotificacoes.ativas = notificacoesOriginais;
+});
+
 const gestorSvo = { id: 4, perfil: PERFIS.GESTOR_SVO };
 
 function pausa() {
@@ -267,7 +272,10 @@ const novaAlocacao = (capacidade = 2) =>
     gestorSvo
   );
 
+const notificacoesOriginais = configNotificacoes.ativas;
+
 beforeEach(() => {
+  configNotificacoes.ativas = false;
   banco.reiniciar();
   pausas.alocacao = undefined;
   pausas.edicao = undefined;

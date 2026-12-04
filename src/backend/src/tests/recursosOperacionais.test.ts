@@ -9,17 +9,17 @@ const recursosOriginais = env.recursosOperacionais;
 afterEach(() => { env.recursosOperacionais = recursosOriginais; });
 
 describe('Configuração dos recursos operacionais', () => {
-  it('ativa mapas, múltiplas paradas, portal SVO e acompanhamento por padrão, mantém demais desligadas e respeita kill switch e valor inválido', () => {
+  it('ativa recursos funcionais por padrão, mantém emergência/retenções desligadas e respeita kill switch e valor inválido', () => {
     expect(carregarRecursosOperacionais({ NODE_ENV: 'production' }).flags).toEqual({
       mapasInternos: true,
       multiplasParadas: true,
       mapasSvo: true,
       portalSvo: true,
       acompanhamentoExterno: true,
-      gpsObrigatorio: false,
+      gpsObrigatorio: true,
       emergenciaGps: false,
-      capturaPeriodica: false,
-      confirmacaoAutomatica: false,
+      capturaPeriodica: true,
+      confirmacaoAutomatica: true,
       retencaoGpsCheckpoints: false,
       retencaoGpsIntermediarios: false,
       retencaoExterna: false,
@@ -30,12 +30,18 @@ describe('Configuração dos recursos operacionais', () => {
       MAPAS_SVO_ATIVOS: 'false',
       PORTAL_SVO_ATIVO: 'false',
       ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false',
+      GPS_OBRIGATORIO_ATIVO: 'false',
+      CAPTURA_PERIODICA_GPS_ATIVA: 'false',
+      CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'false',
     }).flags).toMatchObject({
       mapasInternos: false,
       multiplasParadas: false,
       mapasSvo: false,
       portalSvo: false,
       acompanhamentoExterno: false,
+      gpsObrigatorio: false,
+      capturaPeriodica: false,
+      confirmacaoAutomatica: false,
     });
     const { flags, diagnostico } = carregarRecursosOperacionais({
       PORTAL_SVO_ATIVO: 'true', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true', MAPAS_INTERNOS_ATIVOS: 'sim', MAPAS_SVO_ATIVOS: 'false',
@@ -44,53 +50,48 @@ describe('Configuração dos recursos operacionais', () => {
     expect(diagnostico.invalidas).toEqual([VARIAVEIS_RECURSOS_OPERACIONAIS.mapasInternos]);
   });
 
-  it.each([
-    [undefined, undefined, true],
-    ['false', undefined, false],
-    [undefined, 'false', false],
-    [undefined, 'true', true],
-    ['true', undefined, true],
-    ['true', 'true', true],
-    ['false', 'true', false],
-    ['true', 'false', false],
-    ['', 'true', false],
-    ['true', 'sim', false],
-  ])('resolve portal com flag atual %s e legada %s', (atual, legado, ativo) => {
+  it('ignora aliases legados FASE3_* para que variáveis obsoletas não desativem nem ativem recursos', () => {
     const { flags, diagnostico } = carregarRecursosOperacionais({
-      PORTAL_SVO_ATIVO: atual, FASE3_PORTAL_SVO: legado,
-      ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'true',
-    });
-    expect(flags).toMatchObject({ portalSvo: ativo, acompanhamentoExterno: true });
-    const conflito = atual !== undefined && legado !== undefined && atual !== legado;
-    expect(diagnostico.conflitantes).toEqual(conflito ? ['PORTAL_SVO_ATIVO'] : []);
-    expect(diagnostico.invalidas).toEqual(legado === 'sim' ? ['FASE3_PORTAL_SVO'] : []);
-  });
-
-  it('preserva a retenção configurada pelas chaves legadas e bloqueia autorização conflitante', () => {
-    const legado = {
+      FASE3_MAPAS_INTERNOS: 'false',
+      FASE3_PORTAL_SVO: 'false',
+      FASE3_ACOMPANHAMENTO_EXTERNO: 'false',
+      FASE3_GPS_OBRIGATORIO: 'false',
       FASE3_RETENCAO_EXTERNA: 'true',
       FASE3_RETENCAO_EXTERNA_INVENTARIO_VALIDADO: 'true',
       FASE3_RETENCAO_EXTERNA_SIMULACAO_VALIDADA: 'true',
       FASE3_RETENCAO_EXTERNA_AUTORIZADA: 'true',
-    };
-    expect(carregarRecursosOperacionais(legado).flags.retencaoExterna).toBe(true);
-    const { flags, diagnostico } = carregarRecursosOperacionais({
-      ...legado, RETENCAO_SOLICITACOES_EXTERNAS_SVO_AUTORIZADA: 'false',
     });
-    expect(flags.retencaoExterna).toBe(false);
-    expect(diagnostico.bloqueadas).toContain('retencaoExterna');
-    expect(diagnostico.conflitantes).toEqual(['RETENCAO_SOLICITACOES_EXTERNAS_SVO_AUTORIZADA']);
+    expect(flags).toMatchObject({
+      mapasInternos: true,
+      portalSvo: true,
+      acompanhamentoExterno: true,
+      gpsObrigatorio: true,
+      retencaoExterna: false,
+    });
+    expect(diagnostico).toEqual({ invalidas: [], conflitantes: [], bloqueadas: [] });
   });
 
   it('exige todas as dependências da confirmação e da emergência', () => {
-    const pedido = { CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'true', EMERGENCIA_GPS_ATIVA: 'true' };
+    const bloqueadaEmergencia = carregarRecursosOperacionais({ EMERGENCIA_GPS_ATIVA: 'true' });
+    expect(bloqueadaEmergencia.diagnostico.bloqueadas).toEqual(['emergenciaGps']);
+    expect(bloqueadaEmergencia.flags.emergenciaGps).toBe(false);
+
+    const bloqueadaConfirmacao = carregarRecursosOperacionais({
+      CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'true',
+      PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS: 'false',
+    });
+    expect(bloqueadaConfirmacao.diagnostico.bloqueadas).toEqual(['confirmacaoAutomatica']);
+    expect(bloqueadaConfirmacao.flags.confirmacaoAutomatica).toBe(false);
+
     const preRequisitos = {
       MULTIPLAS_PARADAS_ATIVAS: 'true', CAPTURA_PERIODICA_GPS_ATIVA: 'true',
       PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS: 'true',
       GPS_OBRIGATORIO_ATIVO: 'true', EMERGENCIA_GPS_AUTORIZADA: 'true',
     };
-    expect(carregarRecursosOperacionais(pedido).diagnostico.bloqueadas).toEqual(['emergenciaGps', 'confirmacaoAutomatica']);
-    expect(carregarRecursosOperacionais({ ...pedido, ...preRequisitos }).flags).toMatchObject({ confirmacaoAutomatica: true, emergenciaGps: true });
+    const pedido = { CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'true', EMERGENCIA_GPS_ATIVA: 'true' };
+    expect(carregarRecursosOperacionais({ ...pedido, ...preRequisitos }).flags).toMatchObject({
+      confirmacaoAutomatica: true, emergenciaGps: true,
+    });
     for (const nome of Object.keys(preRequisitos)) {
       expect(carregarRecursosOperacionais({ ...pedido, ...preRequisitos, [nome]: 'false' }).diagnostico.bloqueadas).toHaveLength(1);
     }
@@ -135,9 +136,14 @@ describe('Configuração dos recursos operacionais', () => {
   });
 
   it('mantém a política de uma viagem admitida e usa as flags atuais para novas viagens', () => {
-    const antes = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'true', MULTIPLAS_PARADAS_ATIVAS: 'true' }).flags;
+    const antes = carregarRecursosOperacionais({
+      GPS_OBRIGATORIO_ATIVO: 'true',
+      MULTIPLAS_PARADAS_ATIVAS: 'true',
+      CAPTURA_PERIODICA_GPS_ATIVA: 'false',
+    }).flags;
     const politicaNaSaida = { ...politicaOperacionalViagem(antes, { estado: 'nova' }) };
     const depois = carregarRecursosOperacionais({
+      GPS_OBRIGATORIO_ATIVO: 'false',
       CAPTURA_PERIODICA_GPS_ATIVA: 'true',
       MULTIPLAS_PARADAS_ATIVAS: 'false',
     }).flags;

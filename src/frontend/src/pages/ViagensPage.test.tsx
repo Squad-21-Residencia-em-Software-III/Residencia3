@@ -286,6 +286,7 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
 });
 
 describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', () => {
+  const gpsOriginal = RECURSOS_BACKEND.gpsObrigatorio;
   const coleta = (status: Viagem['status']): Viagem => ({
     ...viagem(7, 'SVO', 'Rua das Flores, 10'),
     status,
@@ -295,6 +296,7 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
 
   beforeEach(() => {
     vi.clearAllMocks();
+    RECURSOS_BACKEND.gpsObrigatorio = false;
     api.listar.mockReset();
     api.registrarChegadaLocalSvo.mockReset();
     sessao.perfil = 'ADMINISTRADOR';
@@ -303,6 +305,10 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
     vi.mocked(veiculosApi.listar).mockResolvedValue([]);
     vi.mocked(veiculosApi.listarOcupacaoSvo).mockResolvedValue([]);
     vi.mocked(motoristasApi.listar).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    RECURSOS_BACKEND.gpsObrigatorio = gpsOriginal;
   });
 
   it.each([

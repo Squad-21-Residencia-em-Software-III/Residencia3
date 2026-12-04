@@ -516,6 +516,11 @@ export function AuthProvider({
 }
 
 // eslint-disable-next-line react-refresh/only-export-components
+export function useAuthOpcional(): AuthContextValue | null {
+  return useContext(AuthContext);
+}
+
+// eslint-disable-next-line react-refresh/only-export-components
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error('useAuth deve ser usado dentro de <AuthProvider>');

@@ -1,7 +1,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PERFIS } from '../constants/perfis';
+import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import type { ReservaSvo } from '../services/agendaSvoService';
 
 type Chamada = [metodo: string, argumentos: unknown[]];
@@ -426,8 +428,11 @@ const motoristaSvo = {
   perfil: PERFIS.MOTORISTA_SVO,
 };
 
+const recursosOriginais = env.recursosOperacionais;
+
 beforeEach(() => {
   configNotificacoes.ativas = true;
+  env.recursosOperacionais = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'false' });
   vi.clearAllMocks();
 
   ref.estado = {
@@ -503,6 +508,10 @@ beforeEach(() => {
       ? Promise.resolve(situacao(sql))
       : sql
   );
+});
+
+afterEach(() => {
+  env.recursosOperacionais = recursosOriginais;
 });
 
 describe('viagemService.listar', () => {

@@ -208,9 +208,19 @@ describe('permanência automática para parada administrativa (SCRUM-285 / C03)'
     expect(avaliarPermanenciaParada({ ...contexto, parada: { ...contexto.parada, versaoRoteiro: 5 } })).toBeNull();
   });
 
-  it('falha fechado na leitura de parâmetros do servidor quando ausentes ou fora de faixa', () => {
-    expect(carregarParametrosConfirmacaoParadas({})).toBeNull();
-    expect(carregarParametrosConfirmacaoParadas({ CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '15000' })).toBeNull();
+  it('usa padrões seguros sobrescrevíveis na leitura de parâmetros do servidor e falha fechado quando fora de faixa', () => {
+    expect(carregarParametrosConfirmacaoParadas({})).toEqual({
+      intervaloMaximoMs: 30_000,
+      precisaoMaximaMetros: 50,
+      frescorMaximoMs: 30_000,
+      toleranciaRelogioMs: 5_000,
+    });
+    expect(carregarParametrosConfirmacaoParadas({ CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '15000' })).toEqual({
+      intervaloMaximoMs: 15_000,
+      precisaoMaximaMetros: 50,
+      frescorMaximoMs: 15_000,
+      toleranciaRelogioMs: 5_000,
+    });
     expect(carregarParametrosConfirmacaoParadas({
       CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS: '60000',
       CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS: '15',

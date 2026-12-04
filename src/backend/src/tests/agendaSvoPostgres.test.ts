@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { auditoriaModel } from '../models/auditoriaModel';
 
 // Este arquivo só executa no banco descartável explicitamente identificado abaixo.
@@ -68,6 +69,7 @@ async function pendente(autorId: number) {
 }
 
 describe.skipIf(!habilitado)('Agenda SVO com PostgreSQL isolado e HTTP autenticado', () => {
+  const recursosOriginais = env.recursosOperacionais;
   beforeAll(async () => {
     const porta = process.env.POSTGRES_SVO_TEST_PORT ?? '55432';
     if (process.env.POSTGRES_HOST !== '127.0.0.1' || process.env.POSTGRES_PORT !== porta ||
@@ -76,8 +78,12 @@ describe.skipIf(!habilitado)('Agenda SVO com PostgreSQL isolado e HTTP autentica
     const ip = process.env.POSTGRES_TEST_CONTAINER_IP ?? '127.0.0.1';
     if (!/^(127\.|172\.(1[6-9]|2\d|3[01])\.|10\.|192\.168\.)/.test(ip)) throw new Error('IP de teste não privado');
     expect(resultado.rows[0]).toMatchObject({ db: 'fsph_agenda_svo_teste', endereco: `${ip}/32`, porta: Number(porta) });
+    env.recursosOperacionais = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'false' });
   });
-  afterAll(async () => { await db.destroy(); });
+  afterAll(async () => {
+    env.recursosOperacionais = recursosOriginais;
+    await db.destroy();
+  });
 
   it('serializa reservas concorrentes do mesmo recurso e mantém uma ordem pendente', async () => {
     const r = await recursos();

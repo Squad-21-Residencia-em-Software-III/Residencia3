@@ -122,7 +122,9 @@ self.addEventListener('message', (event) => {
   tratarMensagemSw(event.data, () => event.waitUntil(self.skipWaiting()));
 });
 
-const PUSH_NO_BUILD = import.meta.env.VITE_WEB_PUSH_ATIVO === 'true';
+const flagPushNoBuild = import.meta.env.VITE_WEB_PUSH_ATIVO;
+const PUSH_NO_BUILD =
+  flagPushNoBuild === undefined || flagPushNoBuild === '' ? true : flagPushNoBuild === 'true';
 
 async function limparApresentacao() {
   await limparAppBadge();

@@ -180,7 +180,7 @@ const DRIVERS_ARMAZENAMENTO_EVIDENCIAS = ['desativado', 'local', 'postgres'] as 
 export type DriverArmazenamentoEvidencias = (typeof DRIVERS_ARMAZENAMENTO_EVIDENCIAS)[number];
 
 function configuracaoEvidenciasOdometro(origem: Origem, nodeEnv: string) {
-  const valor = (origem.EVIDENCIAS_STORAGE ?? '').trim() || 'desativado';
+  const valor = (origem.EVIDENCIAS_STORAGE ?? '').trim() || 'postgres';
   if (!(DRIVERS_ARMAZENAMENTO_EVIDENCIAS as readonly string[]).includes(valor)) {
     throw new Error(`EVIDENCIAS_STORAGE deve ser um destes: ${DRIVERS_ARMAZENAMENTO_EVIDENCIAS.join(', ')}`);
   }
@@ -197,7 +197,8 @@ function configuracaoEvidenciasOdometro(origem: Origem, nodeEnv: string) {
   if (obrigatorias === 'true' && driver === 'desativado') {
     throw new Error('FOTOS_ODOMETRO_OBRIGATORIAS=true exige EVIDENCIAS_STORAGE configurado');
   }
-  const excecoes = (origem.EXCECOES_ODOMETRO_ATIVAS ?? '').trim() || 'false';
+  const excecoesInformado = (origem.EXCECOES_ODOMETRO_ATIVAS ?? '').trim();
+  const excecoes = excecoesInformado || (driver === 'desativado' ? 'false' : 'true');
   if (excecoes !== 'true' && excecoes !== 'false') {
     throw new Error('EXCECOES_ODOMETRO_ATIVAS deve ser true ou false');
   }
@@ -365,45 +366,68 @@ export interface ParametrosConfirmacaoAutomaticaServidor {
   readonly toleranciaRelogioMs: number;
 }
 
+export const CONFIRMACAO_PARADAS_PADRAO = Object.freeze({
+  intervaloMaximoMs: 30_000,
+  precisaoMaximaMetros: 50,
+  toleranciaRelogioMs: 5_000,
+});
+
 /**
- * Lê parâmetros homologados de confirmação automática exclusivamente da configuração do servidor (C03 / SCRUM-285).
- * Falha fechado (retorna null) se qualquer parâmetro obrigatório estiver ausente ou fora dos limites seguros.
+ * Lê parâmetros de confirmação automática exclusivamente da configuração do servidor (C03 / SCRUM-285).
+ * Usa padrões seguros sobrescrevíveis quando ausentes/vazios e falha fechado (retorna null) se algum
+ * parâmetro informado estiver fora dos limites seguros.
  */
 export function carregarParametrosConfirmacaoParadas(
   origem: Origem,
 ): ParametrosConfirmacaoAutomaticaServidor | null {
-  const lerInteiroEstrito = (nome: string, min: number, max: number): number | null => {
+  const lerInteiroEstrito = (nome: string, min: number, max: number, padrao?: number): number | null => {
     const bruto = origem[nome]?.trim();
-    if (!bruto || !/^\d+$/.test(bruto)) return null;
+    if (!bruto) return padrao ?? null;
+    if (!/^\d+$/.test(bruto)) return null;
     const numero = Number(bruto);
     if (!Number.isSafeInteger(numero) || numero < min || numero > max) return null;
     return numero;
   };
 
-  const lerNumeroEstrito = (nome: string, min: number, max: number): number | null => {
+  const lerNumeroEstrito = (nome: string, min: number, max: number, padrao?: number): number | null => {
     const bruto = origem[nome]?.trim();
-    if (!bruto || !/^\d+(\.\d+)?$/.test(bruto)) return null;
+    if (!bruto) return padrao ?? null;
+    if (!/^\d+(\.\d+)?$/.test(bruto)) return null;
     const numero = Number(bruto);
     if (!Number.isFinite(numero) || numero < min || numero > max) return null;
     return numero;
   };
 
-  const intervaloMaximoMs = lerInteiroEstrito('CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS', 1_000, 59_999);
-  const precisaoMaximaMetros = lerNumeroEstrito('CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS', 1, 100);
+  const intervaloMaximoMs = lerInteiroEstrito(
+    'CONFIRMACAO_PARADAS_INTERVALO_MAXIMO_MS',
+    1_000,
+    59_999,
+    CONFIRMACAO_PARADAS_PADRAO.intervaloMaximoMs,
+  );
+  const precisaoMaximaMetros = lerNumeroEstrito(
+    'CONFIRMACAO_PARADAS_PRECISAO_MAXIMA_METROS',
+    1,
+    100,
+    CONFIRMACAO_PARADAS_PADRAO.precisaoMaximaMetros,
+  );
   if (intervaloMaximoMs === null || precisaoMaximaMetros === null) {
     return null;
   }
 
-  const frescorBruto = origem.CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS?.trim();
-  const frescorMaximoMs = frescorBruto
-    ? lerInteiroEstrito('CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS', 1_000, 60_000)
-    : intervaloMaximoMs;
+  const frescorMaximoMs = lerInteiroEstrito(
+    'CONFIRMACAO_PARADAS_FRESCOR_MAXIMO_MS',
+    1_000,
+    60_000,
+    intervaloMaximoMs,
+  );
   if (frescorMaximoMs === null) return null;
 
-  const toleranciaBruta = origem.CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS?.trim();
-  const toleranciaRelogioMs = toleranciaBruta
-    ? lerInteiroEstrito('CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS', 0, 10_000)
-    : 5_000;
+  const toleranciaRelogioMs = lerInteiroEstrito(
+    'CONFIRMACAO_PARADAS_TOLERANCIA_RELOGIO_MS',
+    0,
+    10_000,
+    CONFIRMACAO_PARADAS_PADRAO.toleranciaRelogioMs,
+  );
   if (toleranciaRelogioMs === null) return null;
 
   return Object.freeze({

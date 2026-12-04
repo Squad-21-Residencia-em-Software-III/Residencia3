@@ -7,6 +7,7 @@ import { RECURSOS_BACKEND } from '../../config/recursosBackend';
 import { AppRoutes } from '../../routes';
 import { abastecimentosApi } from '../../services/api/abastecimentosApi';
 import { ApiError } from '../../services/api/http';
+import { marcoGpsApi } from '../../services/api/marcoGpsApi';
 import { motoristasApi } from '../../services/api/motoristasApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { viagensApi } from '../../services/api/viagensApi';
@@ -37,6 +38,10 @@ vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
     versoes: vi.fn(() => Promise.resolve([])),
     revisar: vi.fn(),
   },
+}));
+vi.mock('../../services/api/marcoGpsApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api/marcoGpsApi')>()),
+  marcoGpsApi: { consultarPolitica: vi.fn(), consultarDispensas: vi.fn(), solicitarDispensa: vi.fn() },
 }));
 vi.mock('../../services/api/roteiroSvoApi', () => ({
   roteiroSvoApi: {
@@ -144,6 +149,13 @@ beforeEach(() => {
   vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({ id: 9 } as never);
   vi.mocked(abastecimentosApi.listarTodos).mockResolvedValue([]);
   vi.mocked(abastecimentosApi.criar).mockResolvedValue({ id: 1 } as never);
+  vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+    versao: null,
+    gpsObrigatorio: false,
+    deslocamentoId: null,
+    saidaFisicaRegistrada: false,
+    ordemReferenciaFinal: null,
+  });
 });
 
 afterEach(() => {
@@ -416,6 +428,7 @@ describe('Início e Viagens', () => {
 describe('Coletas SVO', () => {
   beforeEach(() => {
     sessao.perfil = 'MOTORISTA_SVO';
+    RECURSOS_BACKEND.gpsObrigatorio = false;
   });
 
   it('a caminho, registra a chegada uma vez e passa a oferecer só finalizar', async () => {

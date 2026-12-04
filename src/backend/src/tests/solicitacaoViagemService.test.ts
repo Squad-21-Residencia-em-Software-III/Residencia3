@@ -1,5 +1,6 @@
 
 import { describe, it, expect, vi } from 'vitest';
+import { configNotificacoes } from '../config/notificacoes';
 import { solicitacaoViagemService } from '../services/solicitacaoViagemService';
 
 const { transaction } = vi.hoisted(() => ({ transaction: vi.fn() }));
@@ -71,10 +72,17 @@ describe('Solicitação administrativa - material sensível (SCRUM-195)', () => 
     const conexao = vi.fn((tabela: keyof typeof tabelas) => tabelas[tabela]);
     transaction.mockImplementationOnce(async (executar: (trx: typeof conexao) => Promise<unknown>) => executar(conexao));
 
-    const resultado = await solicitacaoViagemService.criar(
-      marcacao === undefined ? dados : { ...dados, material_sensivel: marcacao },
-      1,
-    );
+    const notificacoesOriginais = configNotificacoes.ativas;
+    configNotificacoes.ativas = false;
+    let resultado;
+    try {
+      resultado = await solicitacaoViagemService.criar(
+        marcacao === undefined ? dados : { ...dados, material_sensivel: marcacao },
+        1,
+      );
+    } finally {
+      configNotificacoes.ativas = notificacoesOriginais;
+    }
 
     expect(conexao).toHaveBeenCalledWith('solicitacoes_viagem');
     // Omitir a coluna para a opção desmarcada mantém a compatibilidade pré-migration.

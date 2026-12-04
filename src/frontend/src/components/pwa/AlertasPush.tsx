@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { BellRing } from 'lucide-react';
 import { Alert, Badge, Button, Checkbox, type BadgeTone } from '../ui';
-import { useAuth } from '../../contexts/AuthContext';
+import { useAuthOpcional } from '../../contexts/AuthContext';
 import { useAssinaturaPush, type SituacaoPush } from '../../hooks/useAssinaturaPush';
 import type { EstadoPermissao } from '../../hooks/usePermissoesDispositivo';
 import { usePreferenciasPush } from '../../hooks/usePreferenciasPush';
@@ -28,7 +28,7 @@ const SELO: Partial<Record<SituacaoPush, { rotulo: string; tom: BadgeTone }>> = 
 export function AlertasPush({
   online, iosSemInstalar, permissao, solicitarPermissao, toqueGrande = false,
 }: AlertasPushProps) {
-  const { usuario } = useAuth();
+  const usuario = useAuthOpcional()?.usuario ?? null;
   const push = useAssinaturaPush({ usuarioId: usuario?.id, online, permissao, solicitarPermissao });
   const { situacao } = push;
   const selo = SELO[situacao];

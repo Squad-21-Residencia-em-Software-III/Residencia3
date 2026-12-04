@@ -149,7 +149,10 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
   });
 
   it('valida 0/8/9 paradas, IDs alheios, autorização por unidade/perfil, provedor fora, aprovação/início, execução, concorrência com A6 e rollback atômico', async () => {
-    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true' });
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      MULTIPLAS_PARADAS_ATIVAS: 'true',
+      GPS_OBRIGATORIO_ATIVO: 'false',
+    });
     configNotificacoes.ativas = true;
     const osrmFora = vi.fn<typeof fetch>(async () => Response.json({ code: 'TooBig' }));
     vi.stubGlobal('fetch', osrmFora);
@@ -574,7 +577,10 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
   });
 
   it('serializa sem deadlock (40P01) corridas entre cancelarViagem e revisar/iniciar/reprogramar', async () => {
-    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true' });
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      MULTIPLAS_PARADAS_ATIVAS: 'true',
+      GPS_OBRIGATORIO_ATIVO: 'false',
+    });
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () => Response.json({ code: 'TooBig' })));
 
     const solicitante = await criarUsuario(PERFIS.SOLICITANTE);

@@ -70,6 +70,7 @@ describe('BarraFilaOffline, PainelFilaOffline e enfileiramento nos modais', () =
     Object.assign(RECURSOS_BACKEND, recursosOriginais, {
       gpsObrigatorio: false,
       emergenciaGps: false,
+      capturaPeriodica: false,
       filaOffline: true,
     });
     tokenStorage.set('token-ui-teste');

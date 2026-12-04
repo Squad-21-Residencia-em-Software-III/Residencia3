@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
 import { ApiError } from '../../services/api/http';
+import { marcoGpsApi } from '../../services/api/marcoGpsApi';
 import type { EvidenciaOdometro, EvidenciasDaViagem } from '../../types/evidenciaOdometro';
 import type { Viagem } from '../../types/viagem';
 import { CampoFotoOdometro } from './CampoFotoOdometro';
@@ -11,6 +12,10 @@ import { ModalIniciarViagem } from './ModalIniciarViagem';
 
 vi.mock('../../services/api/evidenciasOdometroApi', () => ({
   evidenciasOdometroApi: { enviar: vi.fn(), consultar: vi.fn(), arquivo: vi.fn(), solicitarExcecao: vi.fn() },
+}));
+vi.mock('../../services/api/marcoGpsApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/api/marcoGpsApi')>()),
+  marcoGpsApi: { consultarPolitica: vi.fn(), consultarDispensas: vi.fn(), solicitarDispensa: vi.fn() },
 }));
 
 const api = vi.mocked(evidenciasOdometroApi);
@@ -64,6 +69,13 @@ beforeEach(() => {
   URL.revokeObjectURL = vi.fn();
   api.consultar.mockResolvedValue(situacao());
   api.enviar.mockResolvedValue({ id: 'ev-1', fase: 'SAIDA', expira_em: '2026-11-18T12:00:00Z' });
+  vi.mocked(marcoGpsApi.consultarPolitica).mockResolvedValue({
+    versao: null,
+    gpsObrigatorio: false,
+    deslocamentoId: null,
+    saidaFisicaRegistrada: false,
+    ordemReferenciaFinal: null,
+  });
 });
 
 afterEach(() => {
