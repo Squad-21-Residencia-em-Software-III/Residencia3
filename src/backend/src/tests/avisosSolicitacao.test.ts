@@ -28,7 +28,7 @@ beforeEach(() => {
 afterEach(() => { configNotificacoes.ativas = false; });
 
 describe('Interruptor', () => {
-  it.each([[undefined, false], ['', false], [' ', false], ['false', false], ['true', true], [' true ', true]])(
+  it.each([[undefined, true], ['', true], [' ', true], ['false', false], ['true', true], [' true ', true]])(
     'NOTIFICACOES_ATIVAS=%s', (valor, ligado) => expect(notificacoesLigadas(valor)).toBe(ligado));
 
   it.each(['1', 'sim', 'TRUE'])('recusa %s', (valor) => {

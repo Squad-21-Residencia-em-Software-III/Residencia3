@@ -34,7 +34,7 @@ jobs:
       PORTAL_SVO_ATIVO: 'false'
       ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false'
       # Só ligar depois de conceder as permissões à role (docs/scrum-230-avisos-solicitacoes.md)
-      NOTIFICACOES_ATIVAS: ${{ vars.FSPH_EXPIRACAO_AVISOS_ATIVOS }}
+      NOTIFICACOES_ATIVAS: ${{ vars.FSPH_EXPIRACAO_AVISOS_ATIVOS || 'false' }}
     steps:
       - uses: actions/checkout@v7
         with:

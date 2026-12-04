@@ -426,7 +426,10 @@ describe.skipIf(!habilitado)('SCRUM-285 decisões manuais e permanência em para
     const urlSolicitar = `/api/viagens/administrativas/${viagem.id}/paradas/${p1.id}/solicitar-confirmacao`;
 
     // 1. Flag desligada -> 404 RECURSO_DESATIVADO.
-    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true' });
+    env.recursosOperacionais = carregarRecursosOperacionais({
+      MULTIPLAS_PARADAS_ATIVAS: 'true',
+      CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA: 'false',
+    });
     await request(app).post(urlAvaliar).set('Authorization', motoristaUser.token).send({}).expect(404);
 
     // 2. Flag ligada SEM parâmetros homologados configurados no servidor -> falha fechado (503).

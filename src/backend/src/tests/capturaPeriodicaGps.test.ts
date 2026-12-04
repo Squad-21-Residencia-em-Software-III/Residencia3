@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CAPTURA_PERIODICA_GPS_PADRAO, parametrosCapturaPeriodica } from '../config/capturaPeriodicaGps';
+import { env } from '../config/env';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { classificarSegmentosPercurso } from '../services/capturaPeriodicaGpsService';
 import { batchCapturaPeriodicaGpsSchema } from '../validators/capturaPeriodicaGpsSchemas';
 
@@ -64,5 +67,49 @@ describe('Representações históricas SCRUM-291', () => {
 
     expect(classificarSegmentosPercurso([ponto, seguinte])[0])
       .toMatchObject({ classificacao: 'LACUNA', motivo: 'CONTINUIDADE_INDETERMINADA' });
+  });
+});
+
+describe('Parâmetros da captura periódica de GPS', () => {
+  const chaves = [
+    'CAPTURA_PERIODICA_GPS_INTERVALO_SEGUNDOS',
+    'CAPTURA_PERIODICA_GPS_DESLOCAMENTO_METROS',
+    'CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS',
+    'CAPTURA_PERIODICA_GPS_PARAMETROS_HOMOLOGADOS',
+  ] as const;
+  const anteriores = Object.fromEntries(chaves.map((k) => [k, process.env[k]]));
+  const recursosOriginais = env.recursosOperacionais;
+
+  afterEach(() => {
+    env.recursosOperacionais = recursosOriginais;
+    for (const chave of chaves) {
+      if (anteriores[chave] === undefined) delete process.env[chave];
+      else process.env[chave] = anteriores[chave];
+    }
+  });
+
+  it('usa padrões seguros sobrescrevíveis e falha fechado quando desligado ou inválido', () => {
+    for (const chave of chaves) delete process.env[chave];
+    expect(parametrosCapturaPeriodica()).toEqual(CAPTURA_PERIODICA_GPS_PADRAO);
+
+    process.env.CAPTURA_PERIODICA_GPS_INTERVALO_SEGUNDOS = '45';
+    process.env.CAPTURA_PERIODICA_GPS_DESLOCAMENTO_METROS = '80';
+    process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = '180';
+    expect(parametrosCapturaPeriodica()).toEqual({
+      intervaloSegundos: 45,
+      deslocamentoMetros: 80,
+      continuidadeSegundos: 180,
+    });
+
+    process.env.CAPTURA_PERIODICA_GPS_INTERVALO_SEGUNDOS = '0';
+    expect(() => parametrosCapturaPeriodica()).toThrow('Captura periódica indisponível.');
+
+    process.env.CAPTURA_PERIODICA_GPS_INTERVALO_SEGUNDOS = '30';
+    process.env.CAPTURA_PERIODICA_GPS_PARAMETROS_HOMOLOGADOS = 'false';
+    expect(() => parametrosCapturaPeriodica()).toThrow('Captura periódica indisponível.');
+
+    delete process.env.CAPTURA_PERIODICA_GPS_PARAMETROS_HOMOLOGADOS;
+    env.recursosOperacionais = carregarRecursosOperacionais({ CAPTURA_PERIODICA_GPS_ATIVA: 'false' });
+    expect(() => parametrosCapturaPeriodica()).toThrow('Captura periódica indisponível.');
   });
 });

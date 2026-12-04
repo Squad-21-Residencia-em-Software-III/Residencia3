@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { configNotificacoes } from '../config/notificacoes';
 
 const { mockDb } = vi.hoisted(() => ({
   mockDb: {
@@ -80,8 +81,11 @@ const autenticarComo = (perfil: Perfil, id = 3) =>
     perfil,
   } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 
+const notificacoesOriginais = configNotificacoes.ativas;
+
 beforeEach(() => {
   vi.clearAllMocks();
+  configNotificacoes.ativas = false;
   mockDb.transaction.mockImplementation(async (callback: Function) => callback('trx'));
   vi.mocked(solicitacaoViagemModel.buscarParaAtualizar).mockResolvedValue(
     pendente as Awaited<ReturnType<typeof solicitacaoViagemModel.buscarParaAtualizar>>
@@ -95,6 +99,10 @@ beforeEach(() => {
       }) as Awaited<ReturnType<typeof solicitacaoViagemModel.atualizarStatus>>
   );
   autenticarComo(PERFIS.GESTOR_FROTA);
+});
+
+afterEach(() => {
+  configNotificacoes.ativas = notificacoesOriginais;
 });
 
 describe('solicitacaoViagemService.aprovar / recusar', () => {

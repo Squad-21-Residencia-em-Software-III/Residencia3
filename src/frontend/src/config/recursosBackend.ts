@@ -1,36 +1,18 @@
 const env = import.meta.env;
 
-// Compatibilidade temporária com os nomes documentados em docs/configuracao-recursos-operacionais.md.
-function flagAtiva(
-  atual: string | undefined,
-  legado: string | undefined,
-  padrao = false,
-): boolean {
-  if (atual !== undefined && legado !== undefined && atual !== legado) return false;
-  const efetivo = atual ?? legado;
-  if (efetivo === undefined || efetivo === '') return padrao;
-  return efetivo === 'true';
+function flagAtiva(valor: string | undefined, padrao = false): boolean {
+  if (valor === undefined || valor === '') return padrao;
+  return valor === 'true';
 }
 
 const recursosOperacionais = {
-  mapasInternos: flagAtiva(env.VITE_MAPAS_INTERNOS_ATIVOS, env.VITE_FASE3_MAPAS_INTERNOS, true),
-  multiplasParadas: flagAtiva(
-    env.VITE_MULTIPLAS_PARADAS_ATIVAS,
-    env.VITE_FASE3_MULTIPLAS_PARADAS,
-    true,
-  ),
-  mapasSvo: flagAtiva(env.VITE_MAPAS_SVO_ATIVOS, env.VITE_FASE3_MAPAS_SVO, true),
-  portalSvo: flagAtiva(env.VITE_PORTAL_SVO_ATIVO, env.VITE_FASE3_PORTAL_SVO, true),
-  acompanhamentoExterno: flagAtiva(
-    env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO,
-    env.VITE_FASE3_ACOMPANHAMENTO_EXTERNO,
-    true,
-  ),
-  gpsObrigatorio: flagAtiva(env.VITE_GPS_OBRIGATORIO_ATIVO, env.VITE_FASE3_GPS_OBRIGATORIO),
-  capturaPeriodica: flagAtiva(
-    env.VITE_CAPTURA_PERIODICA_GPS_ATIVA,
-    env.VITE_FASE3_CAPTURA_PERIODICA,
-  ),
+  mapasInternos: flagAtiva(env.VITE_MAPAS_INTERNOS_ATIVOS, true),
+  multiplasParadas: flagAtiva(env.VITE_MULTIPLAS_PARADAS_ATIVAS, true),
+  mapasSvo: flagAtiva(env.VITE_MAPAS_SVO_ATIVOS, true),
+  portalSvo: flagAtiva(env.VITE_PORTAL_SVO_ATIVO, true),
+  acompanhamentoExterno: flagAtiva(env.VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO, true),
+  gpsObrigatorio: flagAtiva(env.VITE_GPS_OBRIGATORIO_ATIVO, true),
+  capturaPeriodica: flagAtiva(env.VITE_CAPTURA_PERIODICA_GPS_ATIVA, true),
 };
 
 /**
@@ -40,27 +22,26 @@ const recursosOperacionais = {
 export const RECURSOS_BACKEND = {
   ...recursosOperacionais,
   emergenciaGps:
-    recursosOperacionais.gpsObrigatorio &&
-    flagAtiva(env.VITE_EMERGENCIA_GPS_ATIVA, env.VITE_FASE3_EMERGENCIA_GPS),
+    recursosOperacionais.gpsObrigatorio && flagAtiva(env.VITE_EMERGENCIA_GPS_ATIVA, false),
   confirmacaoAutomatica:
     recursosOperacionais.multiplasParadas &&
     recursosOperacionais.capturaPeriodica &&
-    flagAtiva(env.VITE_CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA, env.VITE_FASE3_CONFIRMACAO_AUTOMATICA),
+    flagAtiva(env.VITE_CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA, true),
 
   /** SCRUM-178: recusa de solicitações SVO. */
   recusaSvo: true,
 
   /**
-   * SCRUM-308: cadastro e edição de CNH na aba Motoristas (`POST`/`PATCH /motoristas`). Desligado até a
-   * confirmação institucional da matriz; ligue junto com MOTORISTAS_ESCRITA_ATIVA no backend.
+   * SCRUM-308: cadastro e edição de CNH na aba Motoristas (`POST`/`PATCH /motoristas`).
+   * Ativo por padrão com kill switch `false`; mantenha alinhado com MOTORISTAS_ESCRITA_ATIVA no backend.
    */
-  escritaMotoristas: env.VITE_MOTORISTAS_ESCRITA_ATIVA === 'true',
+  escritaMotoristas: flagAtiva(env.VITE_MOTORISTAS_ESCRITA_ATIVA, true),
 
   /**
-   * SCRUM-310: conferência manual da CNH (`GET|POST /motoristas/:id/conferencias`). Desligada até o
-   * aceite da FSPH; ligue junto com CONFERENCIA_CNH_ATIVA no backend.
+   * SCRUM-310: conferência manual da CNH (`GET|POST /motoristas/:id/conferencias`).
+   * Ativa por padrão com kill switch `false`; mantenha alinhada com CONFERENCIA_CNH_ATIVA no backend.
    */
-  conferenciaCnh: env.VITE_CONFERENCIA_CNH_ATIVA === 'true',
+  conferenciaCnh: flagAtiva(env.VITE_CONFERENCIA_CNH_ATIVA, true),
 
   /**
    * SCRUM-179: `GET /viagens/minhas`, viagens administrativas das solicitações do próprio usuário
@@ -82,16 +63,16 @@ export const RECURSOS_BACKEND = {
 
   /**
    * SCRUM-238: alertas no aparelho (Web Push). Depende do banco (SCRUM-236), do back (SCRUM-237) e
-   * do service worker (SCRUM-239), conforme docs/scrum-238-contrato-push.md. Desligado, as
-   * preferências do aplicativo ficam como antes. Serviço: `notificacoesPushApi`.
+   * do service worker (SCRUM-239), conforme docs/scrum-238-contrato-push.md. Ativo por padrão no build
+   * com kill switch `false`; a entrega real depende também de `VAPID_*` configuradas no backend.
    */
-  webPush: import.meta.env.VITE_WEB_PUSH_ATIVO === 'true',
+  webPush: flagAtiva(env.VITE_WEB_PUSH_ATIVO, true),
 
   /**
    * Fila local protegida em IndexedDB e sincronização automática na reconexão (PWA).
-   * Desligada por padrão até homologação física e autorização institucional.
+   * Ativa por padrão com kill switch `false`.
    */
-  filaOffline: import.meta.env.VITE_FILA_OFFLINE_ATIVA === 'true',
+  filaOffline: flagAtiva(env.VITE_FILA_OFFLINE_ATIVA, true),
 };
 
 export type RecursoBackend = keyof typeof RECURSOS_BACKEND;

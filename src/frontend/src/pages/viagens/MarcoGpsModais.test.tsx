@@ -180,6 +180,7 @@ describe('GPS obrigatório e exceções nos modais operacionais', () => {
 
   it('com flag gpsObrigatorio desligada não consulta política nem captura GPS', async () => {
     RECURSOS_BACKEND.gpsObrigatorio = false;
+    RECURSOS_BACKEND.filaOffline = false;
     const onSalvar = vi.fn().mockResolvedValue(undefined);
     render(<ModalIniciarViagem viagem={viagemAdm} onClose={vi.fn()} onSalvar={onSalvar} />);
 

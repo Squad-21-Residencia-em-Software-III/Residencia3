@@ -5,11 +5,12 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import sharp from 'sharp';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
 import { configNotificacoes } from '../config/notificacoes';
 import { db } from '../config/database';
 import { env } from '../config/env';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { armazenamentoEvidencias, definirArmazenamentoEvidencias } from '../services/armazenamentoEvidencias';
 import { TABELA_ARQUIVOS_ODOMETRO } from '../services/armazenamentoEvidenciasPostgres';
 import { normalizarFotoOdometro } from '../services/imagemEvidencias';
@@ -107,9 +108,18 @@ describe.skipIf(!habilitado)('SCRUM-208/209 com PostgreSQL isolado e HTTP autent
     definirArmazenamentoEvidencias(undefined);
   });
 
+  const recursosSemGps = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'false' });
+
+  beforeEach(() => {
+    env.recursosOperacionais = recursosSemGps;
+    configNotificacoes.ativas = false;
+    env.fotosOdometroObrigatorias = false;
+    env.excecoesOdometroAtivas = false;
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
-    env.recursosOperacionais = recursosOriginais;
+    env.recursosOperacionais = recursosSemGps;
     configNotificacoes.ativas = false;
     env.fotosOdometroObrigatorias = false;
     env.excecoesOdometroAtivas = false;
@@ -119,6 +129,7 @@ describe.skipIf(!habilitado)('SCRUM-208/209 com PostgreSQL isolado e HTTP autent
 
   afterAll(async () => {
     definirArmazenamentoEvidencias(undefined);
+    env.recursosOperacionais = recursosOriginais;
     env.evidenciasStorage = driverOriginal;
     await db.destroy();
   });
@@ -153,7 +164,7 @@ describe.skipIf(!habilitado)('SCRUM-208/209 com PostgreSQL isolado e HTTP autent
     expect(ponto).toMatchObject({ id: respostas[0]!.body.marcoGps.checkpointId, autor_id: condutor.id, baixa_precisao: true });
     expect(ponto.capturado_em.toISOString()).toBe(evidencia.gps.capturadoEm);
     expect(ponto.recebido_em.getTime()).toBeGreaterThan(ponto.capturado_em.getTime());
-    env.recursosOperacionais = recursosOriginais;
+    env.recursosOperacionais = recursosSemGps;
     env.fotosOdometroObrigatorias = false;
     expect((await transicao(condutor.token, 'finalizar', viagem.id, { km_final: 1020 })).body.codigo).toBe('GPS_OBRIGATORIO');
     const gestor = await usuario('ADMINISTRADOR');

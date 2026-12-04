@@ -6,6 +6,7 @@ import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { processarFilaPush, type EnviadorPush } from '../services/filaPush';
 import {
   EVENTO_SVO_S6, EVENTO_SVO_S7, EVENTO_SVO_S8_DECISAO, EVENTO_SVO_S8_PEDIDO,
@@ -130,13 +131,16 @@ describe.skipIf(!habilitado)('SCRUM-235 · avisos SVO S6, S7 e S8 em PostgreSQL 
     inativo = await conta('GESTOR_SVO', { ativo: false });
     gestorFrota = await conta('GESTOR_FROTA');
   });
+  const recursosOriginais = env.recursosOperacionais;
   beforeEach(async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'false' });
     configNotificacoes.ativas = true;
     env.excecoesOdometroAtivas = true;
     env.fotosOdometroObrigatorias = false;
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
   });
   afterEach(async () => {
+    env.recursosOperacionais = recursosOriginais;
     configNotificacoes.ativas = false;
     env.excecoesOdometroAtivas = false;
     vi.restoreAllMocks();

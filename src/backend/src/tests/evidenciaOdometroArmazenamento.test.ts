@@ -25,11 +25,16 @@ describe('Armazenamento local das fotos do odômetro', () => {
     await rm(pasta, { recursive: true, force: true });
   });
 
-  it('mantém a exceção desligada por padrão e coordena as flags de produção', () => {
+  it('ativa armazenamento postgres e exceções por padrão, mantém foto opcional e coordena as flags de produção', () => {
     const producao = { ...BASE_ENV, ...PROD_SVO_ENV, NODE_ENV: 'production', TRUST_PROXY: '1', EVIDENCIAS_STORAGE: 'postgres' };
-    expect(carregarEnv(producao).excecoesOdometroAtivas).toBe(false);
-    expect(() => carregarEnv({ ...BASE_ENV, EXCECOES_ODOMETRO_ATIVAS: 'true' })).toThrow('exige EVIDENCIAS_STORAGE');
-    expect(() => carregarEnv({ ...producao, FOTOS_ODOMETRO_OBRIGATORIAS: 'true' })).toThrow('EXCECOES_ODOMETRO_ATIVAS');
+    expect(carregarEnv(producao)).toMatchObject({
+      evidenciasStorage: 'postgres',
+      excecoesOdometroAtivas: true,
+      fotosOdometroObrigatorias: false,
+    });
+    expect(carregarEnv({ ...producao, EXCECOES_ODOMETRO_ATIVAS: 'false' }).excecoesOdometroAtivas).toBe(false);
+    expect(() => carregarEnv({ ...BASE_ENV, EVIDENCIAS_STORAGE: 'desativado', EXCECOES_ODOMETRO_ATIVAS: 'true' })).toThrow('exige EVIDENCIAS_STORAGE');
+    expect(() => carregarEnv({ ...producao, EXCECOES_ODOMETRO_ATIVAS: 'false', FOTOS_ODOMETRO_OBRIGATORIAS: 'true' })).toThrow('EXCECOES_ODOMETRO_ATIVAS');
     expect(carregarEnv({
       ...producao, EXCECOES_ODOMETRO_ATIVAS: 'true', FOTOS_ODOMETRO_OBRIGATORIAS: 'true',
     })).toMatchObject({ excecoesOdometroAtivas: true, fotosOdometroObrigatorias: true, evidenciasStorage: 'postgres' });
@@ -93,10 +98,15 @@ describe('Configuração das fotos do odômetro', () => {
     expect(() => carregarEnv({ ...postgres, EVIDENCIAS_POSTGRES_LIMITE_MIB: '513' })).toThrow('EVIDENCIAS_POSTGRES_LIMITE_MIB');
   });
 
-  it('fica desligada por padrão: sem armazenamento e sem foto obrigatória', () => {
-    const env = carregarEnv(BASE_ENV);
-    expect(env.evidenciasStorage).toBe('desativado');
-    expect(env.fotosOdometroObrigatorias).toBe(false);
+  it('ativa postgres e exceções por padrão, mantém foto opcional e respeita kill switch desativado', () => {
+    const envPadrao = carregarEnv(BASE_ENV);
+    expect(envPadrao.evidenciasStorage).toBe('postgres');
+    expect(envPadrao.excecoesOdometroAtivas).toBe(true);
+    expect(envPadrao.fotosOdometroObrigatorias).toBe(false);
+    const envDesligado = carregarEnv({ ...BASE_ENV, EVIDENCIAS_STORAGE: 'desativado' });
+    expect(envDesligado.evidenciasStorage).toBe('desativado');
+    expect(envDesligado.excecoesOdometroAtivas).toBe(false);
+    expect(envDesligado.fotosOdometroObrigatorias).toBe(false);
   });
 
   it('aceita a pasta local fora de produção, com caminho padrão', () => {
@@ -111,7 +121,7 @@ describe('Configuração das fotos do odômetro', () => {
   });
 
   it('não deixa exigir foto sem armazenamento configurado', () => {
-    expect(() => carregarEnv({ ...BASE_ENV, FOTOS_ODOMETRO_OBRIGATORIAS: 'true' })).toThrow('exige EVIDENCIAS_STORAGE');
+    expect(() => carregarEnv({ ...BASE_ENV, EVIDENCIAS_STORAGE: 'desativado', FOTOS_ODOMETRO_OBRIGATORIAS: 'true' })).toThrow('exige EVIDENCIAS_STORAGE');
     expect(carregarEnv({ ...BASE_ENV, EVIDENCIAS_STORAGE: 'local', FOTOS_ODOMETRO_OBRIGATORIAS: 'true' }).fotosOdometroObrigatorias).toBe(true);
   });
 

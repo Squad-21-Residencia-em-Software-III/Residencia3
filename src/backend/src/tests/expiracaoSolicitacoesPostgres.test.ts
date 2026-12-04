@@ -144,6 +144,7 @@ describe.skipIf(!habilitado)('Expiração administrativa em PostgreSQL descartá
         ...process.env,
         DB_ROLE: 'app', POSTGRES_APP_USER: 'cron_expiracao_ci', POSTGRES_APP_PASSWORD: 'cron-expiracao-ci-apenas',
         POSTGRES_POOL_MIN: '0', POSTGRES_POOL_MAX: '1',
+        NOTIFICACOES_ATIVAS: 'false', PORTAL_SVO_ATIVO: 'false', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false',
       },
     });
     expect(JSON.parse(stdout.trim())).toMatchObject({ evento: 'expiracao_solicitacoes_viagem', expiradas: 1 });

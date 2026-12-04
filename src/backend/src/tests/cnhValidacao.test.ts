@@ -50,9 +50,10 @@ describe('data civil estrita', () => {
 });
 
 describe('flag MOTORISTAS_ESCRITA_ATIVA', () => {
-  it('desligada por padrão e estrita', () => {
-    expect(escritaMotoristasLigada(undefined)).toBe(false);
-    expect(escritaMotoristasLigada('')).toBe(false);
+  it('ativa por padrão com kill switch false e validação estrita', () => {
+    expect(escritaMotoristasLigada(undefined)).toBe(true);
+    expect(escritaMotoristasLigada('')).toBe(true);
+    expect(escritaMotoristasLigada('false')).toBe(false);
     expect(escritaMotoristasLigada('true')).toBe(true);
     expect(() => escritaMotoristasLigada('sim')).toThrow('MOTORISTAS_ESCRITA_ATIVA');
   });
