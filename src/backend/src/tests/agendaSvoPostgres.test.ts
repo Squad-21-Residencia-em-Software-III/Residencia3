@@ -406,18 +406,25 @@ describe.skipIf(!habilitado)('Agenda SVO com PostgreSQL isolado e HTTP autentica
     expect((await request(app).post('/api/viagens').set('Authorization', r.gestor.token).send(dados)).status).toBe(200);
     const antes = await db('ordens_svo').where({ id: a.ordem.id }).first();
     const registrar = auditoriaModel.registrar.bind(auditoriaModel);
+    const registrarComId = auditoriaModel.registrarComId.bind(auditoriaModel);
     const falha = vi.spyOn(auditoriaModel, 'registrar').mockImplementation((registro, conn) => {
       if (registro.acao.startsWith(`REPROGRAMOU_SVO id=${a.ordem.id} `)) throw new Error('Falha induzida após gravações da reprogramação');
       return registrar(registro, conn);
+    });
+    const falhaComId = vi.spyOn(auditoriaModel, 'registrarComId').mockImplementation((registro, conn) => {
+      if (registro.acao.startsWith(`REPROGRAMOU_SVO id=${a.ordem.id} `)) throw new Error('Falha induzida após gravações da reprogramação');
+      return registrarComId(registro, conn);
     });
     try {
       const resposta = await request(app).post(`/api/viagens/ordens-svo/${a.ordem.id}/reprogramar`)
         .set('Authorization', r.gestor.token).send({ ...dados, integrantes_ids: [outro.id],
           inicio_previsto: instante(240).toISOString(), fim_previsto: instante(300).toISOString() });
       expect(resposta.status).toBe(500);
-      expect(falha.mock.calls.some(([registro]) => registro.acao.startsWith(`REPROGRAMOU_SVO id=${a.ordem.id} `))).toBe(true);
+      const chamadas = [...falha.mock.calls, ...falhaComId.mock.calls];
+      expect(chamadas.some(([registro]) => registro.acao.startsWith(`REPROGRAMOU_SVO id=${a.ordem.id} `))).toBe(true);
     } finally {
       falha.mockRestore();
+      falhaComId.mockRestore();
     }
     expect(await db('ordens_svo').where({ id: a.ordem.id }).first()).toMatchObject({ inicio_previsto: antes.inicio_previsto, fim_previsto: antes.fim_previsto });
     expect(await db('ordens_svo_integrantes').where({ ordem_id: a.ordem.id })).toEqual([

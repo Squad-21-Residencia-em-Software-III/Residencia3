@@ -23,7 +23,10 @@ vi.mock('../../services/api/notificacoesPushApi', () => ({
 }));
 
 const sessao = vi.hoisted(() => ({ id: 1 }));
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: sessao.id } }) }));
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ usuario: { id: sessao.id } }),
+  useAuthOpcional: () => ({ usuario: { id: sessao.id } }),
+}));
 
 const api = vi.mocked(notificacoesPushApi);
 const recursosOriginais = { ...RECURSOS_BACKEND };
