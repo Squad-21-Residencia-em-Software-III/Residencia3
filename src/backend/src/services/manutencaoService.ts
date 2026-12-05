@@ -22,15 +22,46 @@ async function garantirVeiculoExiste(veiculoId: number) {
   return veiculo;
 }
 
-async function validarInicioManutencaoSvo(trx: Knex.Transaction, veiculoId: number, status?: StatusManutencao) {
-  if (status !== 'EM_ANDAMENTO') return;
+async function validarInicioManutencao(
+  trx: Knex.Transaction,
+  veiculoId: number,
+  statusResultante?: StatusManutencao
+): Promise<void> {
+  if (statusResultante !== 'EM_ANDAMENTO') return;
+
   await travarAgendaSvo(trx);
-  const veiculo = await trx('veiculos').where({ id: veiculoId }).forUpdate().first('tipo_frota');
-  const coletaAtiva = await trx('ordens_svo').where({ veiculo_id: veiculoId })
-    .whereIn('status', ['EM_DESLOCAMENTO', 'NO_LOCAL']).first('id');
-  const deslocamentoAtivo = veiculo?.tipo_frota === 'SVO' && await trx('deslocamentos_svo')
-    .where({ veiculo_id: veiculoId, status: 'EM_CURSO' }).first('id');
-  if (coletaAtiva || deslocamentoAtivo) throw new AppError('O veículo permanece ocupado por uma coleta SVO em andamento', 409);
+
+  const veiculo = await trx('veiculos')
+    .where({ id: veiculoId })
+    .forUpdate()
+    .first('id', 'tipo_frota');
+
+  if (!veiculo) {
+    throw new AppError('Veículo não encontrado', 404);
+  }
+
+  const viagemAdmAtiva = await trx('viagens_frota')
+    .where({ veiculo_id: veiculoId, status: 'EM_ANDAMENTO' })
+    .first('id');
+
+  const coletaSvoAtiva = await trx('ordens_svo')
+    .where({ veiculo_id: veiculoId })
+    .whereIn('status', ['EM_DESLOCAMENTO', 'NO_LOCAL'])
+    .first('id');
+
+  const deslocamentoSvoAtivo =
+    veiculo.tipo_frota === 'SVO'
+      ? await trx('deslocamentos_svo')
+          .where({ veiculo_id: veiculoId, status: 'EM_CURSO' })
+          .first('id')
+      : undefined;
+
+  if (viagemAdmAtiva || coletaSvoAtiva || deslocamentoSvoAtivo) {
+    throw new AppError(
+      'O veículo não pode entrar em manutenção enquanto possui viagem ou coleta em andamento',
+      409
+    );
+  }
 }
 
 export async function recalcularStatusVeiculo(
@@ -43,12 +74,10 @@ export async function recalcularStatusVeiculo(
     return;
   }
 
-  // Veículos inativos não devem ter seu status alterado automaticamente
   if (veiculo.status === 'INATIVO') {
     return;
   }
 
-  // 1. Manutenções ativas (bloqueantes: EM_ANDAMENTO)
   const temManutencaoAtiva = await manutencaoModel.temManutencaoAtiva(
     veiculoId,
     manutencaoIdIgnorada,
@@ -62,7 +91,6 @@ export async function recalcularStatusVeiculo(
     return;
   }
 
-  // 2. Viagens ou ordens em andamento/deslocamento -> EM_USO
   const viagemEmAndamento = await trx('viagens_frota')
     .where({ veiculo_id: veiculoId, status: 'EM_ANDAMENTO' })
     .first();
@@ -72,8 +100,12 @@ export async function recalcularStatusVeiculo(
     .whereIn('status', ['EM_DESLOCAMENTO', 'NO_LOCAL'])
     .first();
 
-  const deslocamentoEmAndamento = veiculo.tipo_frota === 'SVO' && await trx('deslocamentos_svo')
-    .where({ veiculo_id: veiculoId, status: 'EM_CURSO' }).first('id');
+  const deslocamentoEmAndamento =
+    veiculo.tipo_frota === 'SVO' &&
+    (await trx('deslocamentos_svo')
+      .where({ veiculo_id: veiculoId, status: 'EM_CURSO' })
+      .first('id'));
+
   if (viagemEmAndamento || ordemEmAndamento || deslocamentoEmAndamento) {
     if (veiculo.status !== 'EM_USO') {
       await trx('veiculos').where({ id: veiculoId }).update({ status: 'EM_USO' });
@@ -81,7 +113,6 @@ export async function recalcularStatusVeiculo(
     return;
   }
 
-  // 3. Agendamentos futuros ou ordens alocadas -> RESERVADO
   const viagemAgendada = await trx('viagens_frota')
     .where({ veiculo_id: veiculoId, status: 'AGENDADA' })
     .first();
@@ -97,7 +128,6 @@ export async function recalcularStatusVeiculo(
     return;
   }
 
-  // 4. Sem manutenções ativas, viagens ativas ou agendamentos -> DISPONIVEL
   if (veiculo.status !== 'DISPONIVEL') {
     await trx('veiculos').where({ id: veiculoId }).update({ status: 'DISPONIVEL' });
   }
@@ -118,7 +148,8 @@ export const manutencaoService = {
     }
 
     return db.transaction(async (trx) => {
-      await validarInicioManutencaoSvo(trx, dados.veiculo_id, dados.status);
+      await validarInicioManutencao(trx, dados.veiculo_id, dados.status);
+
       const manutencao = await manutencaoModel.cadastrar(
         {
           veiculo_id: dados.veiculo_id,
@@ -167,18 +198,21 @@ export const manutencaoService = {
     }
 
     return db.transaction(async (trx) => {
-      await validarInicioManutencaoSvo(trx, manutencao.veiculo_id, dados.status);
+      const atual = (await manutencaoModel.buscarPorId(id, trx)) ?? manutencao;
+      const statusResultante = dados.status ?? atual.status;
+      await validarInicioManutencao(trx, atual.veiculo_id, statusResultante);
+
       const atualizada = await manutencaoModel.atualizar(id, dados, trx);
       if (!atualizada) {
         throw new AppError('Erro ao atualizar manutenção', 500);
       }
 
-      await recalcularStatusVeiculo(trx, manutencao.veiculo_id);
+      await recalcularStatusVeiculo(trx, atual.veiculo_id);
 
       await auditoriaModel.registrar(
         {
           usuario_id: autorId,
-          acao: `ATUALIZOU_MANUTENCAO id=${id} veiculo=${manutencao.veiculo_id}`,
+          acao: `ATUALIZOU_MANUTENCAO id=${id} veiculo=${atual.veiculo_id}`,
           modulo: MODULOS_AUDITORIA.MANUTENCOES,
         },
         trx
@@ -200,19 +234,21 @@ export const manutencaoService = {
     }
 
     return db.transaction(async (trx) => {
-      await validarInicioManutencaoSvo(trx, manutencao.veiculo_id, novoStatus);
+      const atual = (await manutencaoModel.buscarPorId(id, trx)) ?? manutencao;
+      await validarInicioManutencao(trx, atual.veiculo_id, novoStatus);
+
       const atualizada = await manutencaoModel.atualizarStatus(id, novoStatus, trx);
 
       if (!atualizada) {
         throw new AppError('Erro ao atualizar status da manutenção', 500);
       }
 
-      await recalcularStatusVeiculo(trx, manutencao.veiculo_id);
+      await recalcularStatusVeiculo(trx, atual.veiculo_id);
 
       await auditoriaModel.registrar(
         {
           usuario_id: autorId,
-          acao: `ATUALIZOU_STATUS_MANUTENCAO id=${id} veiculo=${manutencao.veiculo_id} de=${manutencao.status} para=${novoStatus}`,
+          acao: `ATUALIZOU_STATUS_MANUTENCAO id=${id} veiculo=${atual.veiculo_id} de=${atual.status} para=${novoStatus}`,
           modulo: MODULOS_AUDITORIA.MANUTENCOES,
         },
         trx
