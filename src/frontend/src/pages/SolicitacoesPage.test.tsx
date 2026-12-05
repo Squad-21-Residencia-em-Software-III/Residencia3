@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -171,6 +171,32 @@ describe('SolicitacoesPage por perfil', () => {
       await screen.findByText('Alfa');
       expect(screen.getByRole('columnheader', { name: 'Ação' })).not.toHaveAttribute('aria-sort');
       expect(screen.queryByRole('button', { name: /Ação/ })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('painel lateral da solicitação', () => {
+    it('abre ao clicar em qualquer ponto da linha', async () => {
+      sessao.perfil = 'SOLICITANTE';
+      api.listarMinhas.mockResolvedValue([pendente]);
+      abrir();
+
+      await userEvent.click(await screen.findByText('Reunião'));
+
+      const painel = await screen.findByRole('dialog');
+      expect(within(painel).getByText('Solicitação #9')).toBeInTheDocument();
+      expect(within(painel).getByText('Hospital Regional')).toBeInTheDocument();
+
+      await userEvent.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('o botão Agendar da linha não abre o painel', async () => {
+      sessao.perfil = 'GESTOR_FROTA';
+      api.listar.mockResolvedValue([{ ...pendente, status: 'APROVADA' }]);
+      abrir();
+
+      await userEvent.click(await screen.findByRole('button', { name: /Agendar/ }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
   });
 });

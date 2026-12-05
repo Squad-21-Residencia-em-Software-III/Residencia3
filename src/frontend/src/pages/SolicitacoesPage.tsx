@@ -405,7 +405,13 @@ function SolicitacoesAdministrativas() {
               </tr>
             ) : (
               ordenadas.map((s) => (
-                <tr key={s.id}>
+                <tr
+                  key={s.id}
+                  onClick={() => setSolicitacaoEmAnalise(s)}
+                  data-selecionada={solicitacaoEmAnalise?.id === s.id || undefined}
+                  className="cursor-pointer data-selecionada:!bg-primary-soft"
+                  title="Clique para ver os detalhes da solicitação"
+                >
                   <td>
                     <IdBadge id={`#${s.id}`} />
                   </td>
@@ -456,7 +462,8 @@ function SolicitacoesAdministrativas() {
                       {LABELS_STATUS_SOLICITACAO[s.status]}
                     </Badge>
                   </td>
-                  <td className="text-right whitespace-nowrap">
+                  {/* Os botões tratam o próprio clique: não repassam à linha */}
+                  <td className="text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     {s.status === 'PENDENTE_APROVACAO' && podeAnalisar ? (
                       <Button
                         size="sm"
@@ -495,18 +502,17 @@ function SolicitacoesAdministrativas() {
         <Pagination showing={`1–${filtradas.length}`} total={filtradas.length} />
       </Card>
 
-      {/* Modal de Análise e Decisão (SCRUM-72 / SCRUM-73 / SCRUM-74) */}
-      {solicitacaoEmAnalise && (
-        <ModalAnaliseSolicitacao
-          solicitacao={solicitacaoEmAnalise}
-          onClose={() => setSolicitacaoEmAnalise(null)}
-          podeDecidir={podeAnalisar}
-          onAprovar={handleAprovar}
-          onRecusar={handleRecusar}
-          onAgendar={podeAgendar ? handleAgendar : undefined}
-          onRoteiroRevisado={() => void recarregar()}
-        />
-      )}
+      {/* Painel de Análise e Decisão (SCRUM-72 / SCRUM-73 / SCRUM-74) */}
+      {/* Painel lateral: montado sempre, para animar a abertura e o fechamento */}
+      <ModalAnaliseSolicitacao
+        solicitacao={solicitacaoEmAnalise}
+        onClose={() => setSolicitacaoEmAnalise(null)}
+        podeDecidir={podeAnalisar}
+        onAprovar={handleAprovar}
+        onRecusar={handleRecusar}
+        onAgendar={podeAgendar ? handleAgendar : undefined}
+        onRoteiroRevisado={() => void recarregar()}
+      />
 
       {/* Modal de Nova Solicitação */}
       {modalNovaAberto && (

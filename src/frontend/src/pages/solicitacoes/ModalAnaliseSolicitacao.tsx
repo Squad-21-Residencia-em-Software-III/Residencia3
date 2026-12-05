@@ -11,7 +11,7 @@ import {
   User,
   XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Badge, Button, IdBadge, Modal, PlacaMercosul, Textarea } from '../../components/ui';
+import { Alert, Avatar, Badge, Button, Drawer, IdBadge, PlacaMercosul, Textarea } from '../../components/ui';
 import { erroDaJustificativa } from '../../utils/justificativaRecusa';
 import type { BadgeTone } from '../../components/ui';
 import { mensagemDeErro } from '../../services/api/http';
@@ -27,6 +27,7 @@ import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro'
 import { SecaoRoteiroAdministrativo } from './SecaoRoteiroAdministrativo';
 
 interface ModalAnaliseSolicitacaoProps {
+  /** Solicitação exibida no painel lateral; null fecha o painel (com animação). */
   solicitacao: SolicitacaoViagem | null;
   onClose: () => void;
   onAprovar: (id: number) => Promise<void>;
@@ -75,7 +76,7 @@ function formatarDataHora(iso?: string | null): string {
 }
 
 export function ModalAnaliseSolicitacao({
-  solicitacao,
+  solicitacao: solicitacaoProp,
   onClose,
   onAprovar,
   onRecusar,
@@ -96,10 +97,29 @@ export function ModalAnaliseSolicitacao({
   // Incrementado por "Tentar novamente" para repetir a consulta sem fechar o modal.
   const [tentativaDisponibilidade, setTentativaDisponibilidade] = useState(0);
 
+  // Mantém a última solicitação enquanto o painel anima o fechamento
+  const [ultima, setUltima] = useState<SolicitacaoViagem | null>(solicitacaoProp);
+  if (solicitacaoProp && solicitacaoProp !== ultima) {
+    if (solicitacaoProp.id !== ultima?.id) {
+      // Outra solicitação: descarta a recusa em andamento e a disponibilidade anterior
+      setModoRecusa(false);
+      setMotivoRecusa('');
+      setErroMotivo(null);
+      setErro(null);
+      setProcessando(false);
+      setDisponibilidade(null);
+      setErroDisponibilidade(null);
+    }
+    setUltima(solicitacaoProp);
+  }
+  const solicitacao = solicitacaoProp ?? ultima;
+  const aberto = solicitacaoProp !== null;
+
   // Consulta de disponibilidade no período pretendido (SCRUM-73).
   // A API libera essa rota somente para o Gestor de Frota.
   // A disponibilidade só interessa a quem decide a solicitação
-  const podeConsultarDisponibilidade = podeDecidir && solicitacao?.status !== 'EXPIRADA';
+  const podeConsultarDisponibilidade =
+    aberto && podeDecidir && solicitacao?.status !== 'EXPIRADA';
   const solicitacaoId = solicitacao?.id;
 
   useEffect(() => {
@@ -164,30 +184,73 @@ export function ModalAnaliseSolicitacao({
     disponibilidade.veiculos_disponiveis.length > 0 &&
     disponibilidade.motoristas_disponiveis.length > 0;
 
-  return (
-    <Modal onClose={onClose} title={`Análise da Solicitação #${solicitacao.id}`} maxWidth="640px">
-      <div className="grid gap-4 py-1">
-        {erro && <Alert tone="danger">{erro}</Alert>}
+  const rodape = (
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button variant="ghost" onClick={onClose}>
+        Fechar
+      </Button>
 
-        {/* 1. Header do Resumo: Solicitante e Status */}
-        <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-4">
-          <div className="flex items-center gap-3">
-            <Avatar name={solicitacao.solicitante_nome} size={42} />
-            <div>
-              <div className="flex items-center gap-2">
-                <strong className="text-[0.9375rem] text-slate-900">
-                  {solicitacao.solicitante_nome}
-                </strong>
-                <IdBadge id={`#${solicitacao.id}`} />
-              </div>
-              <div className="mt-0.5 text-xs text-slate-500">
-                Unidade: {solicitacao.unidade_nome ?? 'Não informada'}
-              </div>
-            </div>
-          </div>
+      {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && (
+        <>
+          <Button variant="danger-outline" onClick={() => setModoRecusa(true)}>
+            <XCircle size={15} className="mr-1.5" />
+            Recusar
+          </Button>
+          <Button variant="primary" onClick={handleConfirmarAprovacao} disabled={processando}>
+            <CheckCircle2 size={15} className="mr-1.5" />
+            Aprovar Solicitação
+          </Button>
+        </>
+      )}
+
+      {solicitacao.status === 'APROVADA' && onAgendar && (
+        <Button
+          variant="primary"
+          onClick={() => {
+            onClose();
+            onAgendar(solicitacao);
+          }}
+        >
+          Agendar Viagem <ArrowRight size={14} className="ml-1.5" />
+        </Button>
+      )}
+    </div>
+  );
+
+  return (
+    <Drawer
+      telaInteira
+      isOpen={aberto}
+      onClose={onClose}
+      width="max-w-[520px]"
+      title={
+        <div className="flex items-center gap-2.5">
+          <span>Solicitação #{solicitacao.id}</span>
           <Badge tone={obterToneStatus(solicitacao.status)}>
             {LABELS_STATUS_SOLICITACAO[solicitacao.status]}
           </Badge>
+        </div>
+      }
+      subtitle={`Frota Administrativa · ${podeDecidir ? 'Análise da solicitação' : 'Detalhes da solicitação'}`}
+      footer={rodape}
+    >
+      <div className="grid gap-4">
+        {erro && <Alert tone="danger">{erro}</Alert>}
+
+        {/* 1. Solicitante */}
+        <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <Avatar name={solicitacao.solicitante_nome} size={42} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <strong className="text-[0.9375rem] text-slate-900">
+                {solicitacao.solicitante_nome}
+              </strong>
+              <IdBadge id={`#${solicitacao.id}`} />
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              Unidade: {solicitacao.unidade_nome ?? 'Não informada'}
+            </div>
+          </div>
         </div>
 
         {/* 2. Trajeto e Horários */}
@@ -422,38 +485,7 @@ export function ModalAnaliseSolicitacao({
           </div>
         )}
 
-        {/* 7. Barra de Ações do Rodapé (Aprovação / Recusa / Agendamento) */}
-        <div className="mt-2 flex justify-end gap-2 border-t border-slate-100 pt-3">
-          <Button variant="ghost" onClick={onClose}>
-            Fechar
-          </Button>
-
-          {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && (
-            <>
-              <Button variant="danger-outline" onClick={() => setModoRecusa(true)}>
-                <XCircle size={15} className="mr-1.5" />
-                Recusar
-              </Button>
-              <Button variant="primary" onClick={handleConfirmarAprovacao} disabled={processando}>
-                <CheckCircle2 size={15} className="mr-1.5" />
-                Aprovar Solicitação
-              </Button>
-            </>
-          )}
-
-          {solicitacao.status === 'APROVADA' && onAgendar && (
-            <Button
-              variant="primary"
-              onClick={() => {
-                onClose();
-                onAgendar(solicitacao);
-              }}
-            >
-              Agendar Viagem <ArrowRight size={14} className="ml-1.5" />
-            </Button>
-          )}
-        </div>
       </div>
-    </Modal>
+    </Drawer>
   );
 }
