@@ -13,11 +13,12 @@ import {
   Pagination,
   SearchInput,
   SeletorOperacao,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
 } from '../components/ui';
-import type { BadgeTone } from '../components/ui';
+import type { BadgeTone, SortDirection } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { mensagemDeErro } from '../services/api/http';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
@@ -37,6 +38,36 @@ import type { TipoFrota } from '../types/veiculo';
 
 type FiltroStatusAba =
   'TODAS' | 'PENDENTES' | 'APROVADAS' | 'AGENDADAS' | 'CONCLUIDAS' | 'RECUSADAS' | 'EXPIRADAS';
+
+type ColunaOrdenavel = 'id' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
+
+type Ordenacao = { coluna: ColunaOrdenavel; direcao: SortDirection };
+
+// O id é sequencial (serial): ordenar por ele é ordenar pela abertura da solicitação.
+// Padrão: as abertas mais recentemente primeiro.
+const ORDENACAO_PADRAO: Ordenacao = { coluna: 'id', direcao: 'desc' };
+
+const compararTexto = (a: string, b: string) =>
+  a.localeCompare(b, 'pt-BR', { sensitivity: 'base', numeric: true });
+
+const compararData = (a: string, b: string) => {
+  const ta = new Date(a).getTime();
+  const tb = new Date(b).getTime();
+  return (isNaN(ta) ? 0 : ta) - (isNaN(tb) ? 0 : tb);
+};
+
+const COMPARADORES: Record<
+  ColunaOrdenavel,
+  (a: SolicitacaoViagem, b: SolicitacaoViagem) => number
+> = {
+  id: (a, b) => a.id - b.id,
+  solicitante: (a, b) => compararTexto(a.solicitante_nome ?? '', b.solicitante_nome ?? ''),
+  trajeto: (a, b) => compararTexto(a.destino, b.destino) || compararTexto(a.origem, b.origem),
+  periodo: (a, b) => compararData(a.data_saida_desejada, b.data_saida_desejada),
+  finalidade: (a, b) => compararTexto(a.finalidade, b.finalidade),
+  status: (a, b) =>
+    compararTexto(LABELS_STATUS_SOLICITACAO[a.status], LABELS_STATUS_SOLICITACAO[b.status]),
+};
 
 function obterToneStatus(status: StatusSolicitacao): BadgeTone {
   switch (status) {
@@ -116,6 +147,17 @@ function SolicitacoesAdministrativas() {
   const [filtroAba, setFiltroAba] = useState<FiltroStatusAba>('TODAS');
   const [busca, setBusca] = useState('');
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [ordenacao, setOrdenacao] = useState<Ordenacao>(ORDENACAO_PADRAO);
+
+  // 1º clique numa coluna: crescente; cliques seguintes alternam crescente/decrescente
+  const alternarOrdenacao = (coluna: ColunaOrdenavel) =>
+    setOrdenacao((atual) =>
+      atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' : 'asc' }
+        : { coluna, direcao: 'asc' },
+    );
+  const direcaoDe = (coluna: ColunaOrdenavel) =>
+    ordenacao.coluna === coluna ? ordenacao.direcao : undefined;
 
   const [modalNovaAberto, setModalNovaAberto] = useState(false);
   const [solicitacaoEmAnalise, setSolicitacaoEmAnalise] = useState<SolicitacaoViagem | null>(null);
@@ -197,6 +239,13 @@ function SolicitacoesAdministrativas() {
       return true;
     });
   }, [solicitacoes, filtroAba, busca]);
+
+  const ordenadas = useMemo(() => {
+    const comparar = COMPARADORES[ordenacao.coluna];
+    const sinal = ordenacao.direcao === 'asc' ? 1 : -1;
+    // Empate: a aberta mais recentemente primeiro
+    return [...filtradas].sort((a, b) => sinal * comparar(a, b) || b.id - a.id);
+  }, [filtradas, ordenacao]);
 
   // Ações de Decisão: os erros da API são exibidos dentro do modal que disparou a ação
   const handleAprovar = async (id: number) => {
@@ -313,24 +362,49 @@ function SolicitacoesAdministrativas() {
         <Table>
           <thead>
             <tr>
-              <th className="w-20">ID</th>
-              <th>Solicitante</th>
-              <th>Trajeto Solicitado</th>
-              <th>Período Pretendido</th>
-              <th>Finalidade</th>
-              <th>Status</th>
+              <SortableHeader
+                className="w-20"
+                label="ID"
+                direction={direcaoDe('id')}
+                onSort={() => alternarOrdenacao('id')}
+              />
+              <SortableHeader
+                label="Solicitante"
+                direction={direcaoDe('solicitante')}
+                onSort={() => alternarOrdenacao('solicitante')}
+              />
+              <SortableHeader
+                label="Trajeto Solicitado"
+                direction={direcaoDe('trajeto')}
+                onSort={() => alternarOrdenacao('trajeto')}
+              />
+              <SortableHeader
+                label="Período Pretendido"
+                direction={direcaoDe('periodo')}
+                onSort={() => alternarOrdenacao('periodo')}
+              />
+              <SortableHeader
+                label="Finalidade"
+                direction={direcaoDe('finalidade')}
+                onSort={() => alternarOrdenacao('finalidade')}
+              />
+              <SortableHeader
+                label="Status"
+                direction={direcaoDe('status')}
+                onSort={() => alternarOrdenacao('status')}
+              />
               <th className="text-right">Ação</th>
             </tr>
           </thead>
           <tbody>
-            {filtradas.length === 0 ? (
+            {ordenadas.length === 0 ? (
               <tr>
                 <td colSpan={7} className="p-9 text-center text-slate-500">
                   {mensagemTabela}
                 </td>
               </tr>
             ) : (
-              filtradas.map((s) => (
+              ordenadas.map((s) => (
                 <tr key={s.id}>
                   <td>
                     <IdBadge id={`#${s.id}`} />
@@ -382,11 +456,12 @@ function SolicitacoesAdministrativas() {
                       {LABELS_STATUS_SOLICITACAO[s.status]}
                     </Badge>
                   </td>
-                  <td className="text-right">
+                  <td className="text-right whitespace-nowrap">
                     {s.status === 'PENDENTE_APROVACAO' && podeAnalisar ? (
                       <Button
                         size="sm"
                         variant="primary"
+                        className="whitespace-nowrap"
                         onClick={() => setSolicitacaoEmAnalise(s)}
                       >
                         Analisar
@@ -395,7 +470,7 @@ function SolicitacoesAdministrativas() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="border-primary text-primary hover:bg-primary-soft"
+                        className="whitespace-nowrap border-primary text-primary hover:bg-primary-soft"
                         onClick={() => handleAgendar(s)}
                       >
                         Agendar <ArrowRight size={12} className="ml-1" />
@@ -404,6 +479,7 @@ function SolicitacoesAdministrativas() {
                       <Button
                         size="sm"
                         variant="outline"
+                        className="whitespace-nowrap"
                         onClick={() => setSolicitacaoEmAnalise(s)}
                       >
                         <Eye size={14} className="mr-1" /> Detalhes

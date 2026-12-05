@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -117,5 +117,60 @@ describe('SolicitacoesPage por perfil', () => {
     expect(api.listar).toHaveBeenCalled();
     expect(api.listarMinhas).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /Nova Solicitação/ })).not.toBeInTheDocument();
+  });
+
+  describe('ordenação da tabela', () => {
+    const lista: SolicitacaoViagem[] = [
+      { ...pendente, id: 1, destino: 'Bravo', finalidade: 'Curso', data_saida_desejada: '2026-11-22T08:00:00' },
+      { ...pendente, id: 3, destino: 'Alfa', finalidade: 'Auditoria', data_saida_desejada: '2026-11-21T08:00:00' },
+      { ...pendente, id: 2, destino: 'Charlie', finalidade: 'Busca', data_saida_desejada: '2026-11-20T08:00:00' },
+    ];
+
+    const destinosNaOrdem = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((linha) => within(linha).getAllByRole('cell')[2].textContent?.replace(/Origem:.*/, ''));
+
+    beforeEach(() => {
+      sessao.perfil = 'GESTOR_FROTA';
+      api.listar.mockResolvedValue(lista);
+    });
+
+    it('abre ordenada pela abertura, da mais recente para a mais antiga', async () => {
+      abrir();
+      await screen.findByText('Alfa');
+      expect(destinosNaOrdem()).toEqual(['Alfa', 'Charlie', 'Bravo']);
+      expect(screen.getByRole('columnheader', { name: /ID/ })).toHaveAttribute('aria-sort', 'descending');
+    });
+
+    it('alterna crescente e decrescente ao clicar no cabeçalho', async () => {
+      abrir();
+      await screen.findByText('Alfa');
+      const trajeto = screen.getByRole('button', { name: /Trajeto Solicitado/ });
+
+      await userEvent.click(trajeto);
+      expect(destinosNaOrdem()).toEqual(['Alfa', 'Bravo', 'Charlie']);
+      expect(screen.getByRole('columnheader', { name: /Trajeto/ })).toHaveAttribute('aria-sort', 'ascending');
+
+      await userEvent.click(trajeto);
+      expect(destinosNaOrdem()).toEqual(['Charlie', 'Bravo', 'Alfa']);
+
+      await userEvent.click(screen.getByRole('button', { name: /Período Pretendido/ }));
+      expect(destinosNaOrdem()).toEqual(['Charlie', 'Alfa', 'Bravo']);
+
+      await userEvent.click(screen.getByRole('button', { name: /Finalidade/ }));
+      expect(destinosNaOrdem()).toEqual(['Alfa', 'Charlie', 'Bravo']);
+
+      await userEvent.click(screen.getByRole('button', { name: /^ID/ }));
+      expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
+    });
+
+    it('não torna a coluna Ação ordenável', async () => {
+      abrir();
+      await screen.findByText('Alfa');
+      expect(screen.getByRole('columnheader', { name: 'Ação' })).not.toHaveAttribute('aria-sort');
+      expect(screen.queryByRole('button', { name: /Ação/ })).not.toBeInTheDocument();
+    });
   });
 });
