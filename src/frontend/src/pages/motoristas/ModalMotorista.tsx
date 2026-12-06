@@ -7,6 +7,7 @@ import { motoristasApi } from '../../services/api/motoristasApi';
 import type { AtualizarMotoristaInput, MotoristaDetalhe, MotoristaGravado, UsuarioElegivel } from '../../types/motorista';
 import { cn } from '../../utils/cn';
 import {
+  alternarLetraCategoria,
   categoriaCnhReconhecida,
   cnhVencida,
   combinarCategorias,
@@ -23,7 +24,10 @@ type Erros = Partial<Record<Campo | 'geral', string>>;
 type ModalMotoristaProps = {
   onClose: () => void;
   onSalvo: (motorista: MotoristaGravado) => void;
-} & ({ modo: 'criar'; motoristaId?: never } | { modo: 'editar'; motoristaId: number });
+} & (
+  | { modo: 'criar'; motoristaId?: never; /** SCRUM-314: pré-seleciona o usuário vindo do aviso "sem CNH". */ usuarioInicialId?: number }
+  | { modo: 'editar'; motoristaId: number; usuarioInicialId?: never }
+);
 
 const ROTULO_TIPO = { MOTORISTA_FROTA: 'Frota Administrativa', MOTORISTA_SVO: 'SVO' } as const;
 const CAMPOS: Campo[] = ['usuario_id', 'numero_cnh', 'categoria_cnh', 'validade_cnh'];
@@ -47,7 +51,7 @@ export function ModalMotorista(props: ModalMotoristaProps) {
   return <FormularioMotorista key={props.motoristaId ?? 'criar'} {...props} />;
 }
 
-function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotoristaProps) {
+function FormularioMotorista({ modo, motoristaId, usuarioInicialId, onClose, onSalvo }: ModalMotoristaProps) {
   const idCategorias = useId();
   const gravacao = useRef(false);
   const montado = useRef(false);
@@ -83,6 +87,9 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
           if (consulta.signal.aborted) return;
           if (!Array.isArray(lista)) throw new Error('Não foi possível carregar os usuários elegíveis.');
           setElegiveis(lista);
+          if (usuarioInicialId != null && lista.some((u) => u.id === usuarioInicialId)) {
+            setUsuarioId(String(usuarioInicialId));
+          }
         } else {
           const detalhe = await motoristasApi.buscar(motoristaId, consulta.signal);
           if (consulta.signal.aborted) return;
@@ -110,7 +117,7 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
       consulta.abort();
       window.clearTimeout(timeout);
     };
-  }, [modo, motoristaId, tentativa]);
+  }, [modo, motoristaId, usuarioInicialId, tentativa]);
 
   const limparFormulario = () => {
     setOriginal(null);
@@ -138,7 +145,7 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
 
   const alternarLetra = (letra: string) => {
     setCategoriaConfirmada(true);
-    setLetras((atuais) => (atuais.includes(letra) ? atuais.filter((l) => l !== letra) : [...atuais, letra]));
+    setLetras((atuais) => alternarLetraCategoria(atuais, letra));
   };
 
   const fechar = () => {
@@ -307,7 +314,7 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
         {/* Categorias */}
         <fieldset disabled={bloqueado}
           className="m-0 flex flex-col gap-1.5 border-0 p-0"
-          aria-describedby={erros.categoria_cnh ? `${idCategorias}-erro` : undefined}
+          aria-describedby={erros.categoria_cnh ? `${idCategorias}-dica ${idCategorias}-erro` : `${idCategorias}-dica`}
         >
           <legend className="mb-1.5 font-display text-sm font-semibold text-text-secondary">Categoria da CNH *</legend>
           {original && !categoriaReconhecida && (
@@ -353,6 +360,9 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
               );
             })}
           </div>
+          <p id={`${idCategorias}-dica`} className="m-0 text-xs text-text-muted">
+            Marque uma entre B, C, D e E (a maior já inclui as menores); a A pode ser somada a ela.
+          </p>
           {erros.categoria_cnh && (
             <p id={`${idCategorias}-erro`} className="m-0 text-xs font-semibold text-danger-strong">
               {erros.categoria_cnh}
