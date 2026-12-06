@@ -667,9 +667,6 @@ export default function ManutencoesPage() {
             />
 
             <ModalFooter>
-              <Button variant="ghost" type="button" onClick={() => setModalAberto(false)}>
-                Cancelar
-              </Button>
               <Button variant="primary" type="submit">
                 Registrar Manutenção
               </Button>
@@ -744,9 +741,6 @@ export default function ManutencoesPage() {
             />
 
             <ModalFooter>
-              <Button variant="ghost" type="button" onClick={() => setManutencaoEditar(null)}>
-                Cancelar
-              </Button>
               <Button variant="primary" type="submit">
                 Salvar Alterações
               </Button>
