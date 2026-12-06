@@ -65,6 +65,31 @@ export interface Usuario {
   tipo_usuario: TipoUsuario; // varchar(50), notNullable
   perfil: Perfil; // varchar(50), notNullable
   ativo: boolean; // boolean, notNullable
+  removido_em?: string | null;
+  removido_por?: number | null;
+  motivo_remocao?: string | null;
+}
+
+export type EstrategiaRemocaoUsuario =
+  | 'AUTOMATICA'
+  | 'EXCLUSAO_FISICA'
+  | 'ARQUIVAMENTO_DEFINITIVO';
+
+export interface ElegibilidadeRemocaoUsuario {
+  usuario_id: number;
+  pode_remover: boolean;
+  estrategia_permitida: 'EXCLUSAO_FISICA' | 'ARQUIVAMENTO_DEFINITIVO' | 'BLOQUEADO';
+  bloqueios: Array<{ codigo: string; mensagem: string }>;
+  dependencias_historicas: Array<{ categoria: string; quantidade: number; descricao: string }>;
+  possui_assinaturas_push: number;
+}
+
+export interface ResultadoRemocaoUsuario {
+  id: number;
+  estrategia: 'EXCLUSAO_FISICA' | 'ARQUIVAMENTO_DEFINITIVO';
+  removido_em: string;
+  sessoes_revogadas: true;
+  push_removidos: number;
 }
 
 export interface NovoUsuarioInput {
