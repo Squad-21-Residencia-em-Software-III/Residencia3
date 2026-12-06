@@ -6,8 +6,8 @@ import { INICIO_PLANEJADO_SQL } from './periodoViagemAdministrativa';
 
 // Mesma precedência de indicarCnh (constants/situacaoCnh.ts): validade fora dos limites é
 // incompleta (sem inferir vencimento); depois vencida; depois número/categoria; depois a vencer.
-const VALIDADE_NOS_LIMITES = `COALESCE((validade_cnh BETWEEN DATE '${VALIDADE_CNH_MINIMA}' AND DATE '${VALIDADE_CNH_MAXIMA}'), false)`;
-const CNH_COM_PENDENCIA = `(NOT COALESCE(${sqlNumeroCnhEstrutural()}, false) OR NOT COALESCE(${sqlCategoriaCnhAprovada()}, false))`;
+const VALIDADE_NOS_LIMITES = `COALESCE((m.validade_cnh BETWEEN DATE '${VALIDADE_CNH_MINIMA}' AND DATE '${VALIDADE_CNH_MAXIMA}'), false)`;
+const CNH_COM_PENDENCIA = `(NOT COALESCE(${sqlNumeroCnhEstrutural('m.numero_cnh')}, false) OR NOT COALESCE(${sqlCategoriaCnhAprovada('m.categoria_cnh')}, false))`;
 
 export type TipoFrota = 'ADMINISTRATIVA' | 'SVO';
 
@@ -94,6 +94,7 @@ export const dashboardModel = {
         FROM solicitacoes_viagem sv
         WHERE ?::boolean
           AND sv.status IN ('PENDENTE_APROVACAO', 'APROVADA')
+          AND sv.excluida_em IS NULL
           AND ${NO_PERIODO('sv.data_saida_desejada')}
       ) s
       CROSS JOIN (
@@ -102,6 +103,7 @@ export const dashboardModel = {
         LEFT JOIN solicitacoes_viagem sv ON sv.id = vf.solicitacao_id
         WHERE ?::boolean
           AND vf.status = 'EM_ANDAMENTO'
+          AND (sv.id IS NULL OR sv.excluida_em IS NULL)
           AND ${NO_PERIODO(`COALESCE(vf.data_hora_efetiva_saida, ${INICIO_PLANEJADO_SQL})`)}
       ) vg
       CROSS JOIN (
@@ -118,8 +120,10 @@ export const dashboardModel = {
           ) + (
             SELECT COUNT(*)
             FROM ordens_svo o
+            JOIN solicitacoes_svo ss ON ss.id = o.solicitacao_id
             WHERE ?::boolean
               AND o.status IN (${ORDENS_SVO_EM_CURSO.map(() => '?').join(', ')})
+              AND ss.excluida_em IS NULL
               AND NOT EXISTS (
                 SELECT 1 FROM deslocamentos_svo_ordens dso WHERE dso.ordem_svo_id = o.id
               )
@@ -130,8 +134,10 @@ export const dashboardModel = {
       CROSS JOIN (
         SELECT COUNT(*) AS ordens_svo_aguardando_alocacao
         FROM ordens_svo o
+        JOIN solicitacoes_svo ss ON ss.id = o.solicitacao_id
         WHERE ?::boolean
           AND o.status = 'AGUARDANDO_ALOCACAO'
+          AND ss.excluida_em IS NULL
           AND ${NO_PERIODO('COALESCE(o.inicio_previsto, o.data_hora_chamado)')}
       ) os
       CROSS JOIN (
@@ -145,18 +151,21 @@ export const dashboardModel = {
       ) v
       CROSS JOIN (
         SELECT
-          COUNT(*) FILTER (WHERE ${VALIDADE_NOS_LIMITES} AND validade_cnh < CAST(? AS date)) AS motoristas_cnh_vencida,
-          COUNT(*) FILTER (WHERE NOT COALESCE(isfinite(validade_cnh) AND validade_cnh >= CAST(? AS date), false)) AS motoristas_cnh_impedida,
+          COUNT(*) FILTER (WHERE ${VALIDADE_NOS_LIMITES} AND m.validade_cnh < CAST(? AS date)) AS motoristas_cnh_vencida,
+          COUNT(*) FILTER (WHERE NOT COALESCE(isfinite(m.validade_cnh) AND m.validade_cnh >= CAST(? AS date), false)) AS motoristas_cnh_impedida,
           COUNT(*) FILTER (
-            WHERE ${VALIDADE_NOS_LIMITES} AND validade_cnh >= CAST(? AS date) AND validade_cnh <= CAST(? AS date) + ${DIAS_AVISO_CNH}
+            WHERE ${VALIDADE_NOS_LIMITES} AND m.validade_cnh >= CAST(? AS date) AND m.validade_cnh <= CAST(? AS date) + ${DIAS_AVISO_CNH}
               AND NOT ${CNH_COM_PENDENCIA}
           ) AS motoristas_cnh_a_vencer,
           COUNT(*) FILTER (
-            WHERE NOT ${VALIDADE_NOS_LIMITES} OR (validade_cnh >= CAST(? AS date) AND ${CNH_COM_PENDENCIA})
+            WHERE NOT ${VALIDADE_NOS_LIMITES} OR (m.validade_cnh >= CAST(? AS date) AND ${CNH_COM_PENDENCIA})
           ) AS motoristas_cnh_incompleta
-        FROM motoristas
+        FROM motoristas m
+        LEFT JOIN usuarios u ON u.id = m.usuario_id
         -- motorista FROTA dirige a administrativa; SVO, a SVO (mesmo critério da lista de motoristas)
-        WHERE tipo_motorista = ANY(string_to_array(?, ','))
+        -- SCRUM-408: exclui usuários definitivamente arquivados, preservando desativações reversíveis
+        WHERE m.tipo_motorista = ANY(string_to_array(?, ','))
+          AND u.removido_em IS NULL
       ) m
       `,
       [

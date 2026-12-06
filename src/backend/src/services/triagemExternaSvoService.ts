@@ -150,7 +150,7 @@ export const triagemExternaSvoService = {
     return db.transaction(async (trx) => {
       await verificarAcesso(trx, autor);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
-      if (!solicitacao || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
+      if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
       // Projeção sob demanda para triagem (SCRUM-411): documentos ficam mascarados por padrão,
       // informações médicas só retornam indicador booleano e credenciais nunca são consultadas.
       const dados = await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: id }).forShare()
@@ -212,7 +212,7 @@ export const triagemExternaSvoService = {
     return db.transaction(async (trx) => {
       await verificarAcesso(trx, autor);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
-      if (!solicitacao || solicitacao.canal_origem !== 'EXTERNA') {
+      if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') {
         throw new AppError('Solicitação externa não encontrada', 404);
       }
 
@@ -261,7 +261,7 @@ export const triagemExternaSvoService = {
     return db.transaction(async (trx) => {
       await verificarAcesso(trx, autor);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
-      if (!solicitacao || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
+      if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
       if (solicitacao.status !== 'EM_TRIAGEM') throw new AppError('A solicitação não está em triagem', 409);
       const dados = await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: id }).forUpdate()
         .first('versao_dados', 'anonimizado_em', 'expurgado_em');
@@ -278,7 +278,7 @@ export const triagemExternaSvoService = {
     return db.transaction(async (trx) => {
       await verificarAcesso(trx, autor);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
-      if (!solicitacao || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
+      if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
       if (solicitacao.status !== 'EM_TRIAGEM' || await solicitacaoSvoModel.buscarOrdemAtiva(id, trx)) {
         throw new AppError('A solicitação não permite alteração de localização', 409);
       }

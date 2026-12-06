@@ -9,6 +9,9 @@ const { DADOS, CREDENCIAIS } = require('../database/privilegiosSolicitacoesExter
 const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
 // A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
+const INTEGRIDADE_408 = '20261206170000_scrum_408_integridade_operacional.js';
+const USUARIOS_408 = '20261206160000_scrum_408_remocao_segura_usuarios.js';
+const EXCLUSAO_317 = '20261206120000_scrum_317_exclusao_logica_solicitacoes.js';
 const CNPJ_411 = '20261206000000_scrum_411_cnpj_portal_svo.js';
 const ALTERACOES_268 = '20261130160000_scrum_268_alteracoes_externas_svo.js';
 const SANEAMENTO_295 = '20261129100000_scrum_295_saneamento_diario.js';
@@ -115,13 +118,26 @@ async function snapshot(db, migrado) {
         }
       }
     }
+    if (migrado && tabela === 'usuarios') {
+      for (const linha of dados[tabela]) {
+        for (const col of ['removido_em', 'removido_por', 'motivo_remocao', 'email_removido_sha256']) {
+          if (col in linha) {
+            assert.equal(linha[col], null);
+            delete linha[col];
+          }
+        }
+      }
+    }
     if (migrado && tabela === SVO) {
       for (const linha of dados[tabela]) {
         assert.equal(linha.canal_origem, 'INTERNA');
         assert.equal(linha.protocolo, null);
         delete linha.canal_origem;
         delete linha.protocolo;
-        for (const col of ['local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng']) {
+        for (const col of [
+          'local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng',
+          'excluida_em', 'excluida_por', 'motivo_exclusao',
+        ]) {
           if (col in linha) {
             assert.equal(linha[col], null);
             delete linha[col];
@@ -327,6 +343,9 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: INTEGRIDADE_408 });
+      await db.migrate.down({ name: USUARIOS_408 });
+      await db.migrate.down({ name: EXCLUSAO_317 });
       await db.migrate.down({ name: CNPJ_411 });
       await db.migrate.down({ name: ALTERACOES_268 });
       await db.migrate.down({ name: CONFERENCIAS_310 });
