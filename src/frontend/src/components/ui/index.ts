@@ -12,7 +12,8 @@ export type { ModalFormProps, FormRowProps, ModalFooterProps } from './ModalForm
 export { Drawer } from './Drawer';
 export { SearchInput, FilterSelect } from './FilterBar';
 export type { SearchInputProps, FilterSelectProps, FilterSelectOption } from './FilterBar';
-export { Table, TableToolbar, Pagination, TableFilterCollapse } from './Table';
+export { Table, TableToolbar, Pagination, TableFilterCollapse, SortableHeader } from './Table';
+export type { SortDirection } from './Table';
 export { MetricCard } from './MetricCard';
 export type { MetricTone } from './MetricCard';
 export { Alert } from './Alert';

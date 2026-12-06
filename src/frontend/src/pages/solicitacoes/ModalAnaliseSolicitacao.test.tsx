@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -20,6 +20,14 @@ vi.mock('../../services/api/roteiroAdministrativoApi', async (original) => ({
 }))
 
 const consultarDisponibilidade = vi.mocked(solicitacoesApi.consultarDisponibilidade)
+
+function adiavel<T>() {
+  let resolver!: (valor: T) => void
+  const promessa = new Promise<T>((resolve) => {
+    resolver = resolve
+  })
+  return { promessa, resolver }
+}
 
 const solicitacao: SolicitacaoViagem = {
   id: 7,
@@ -136,6 +144,104 @@ describe('ModalAnaliseSolicitacao - disponibilidade de veículos', () => {
     expect(screen.queryByText(/Consultando disponibilidade/)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Aprovar/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Recusar/ })).not.toBeInTheDocument()
+  })
+
+  it('ignora a disponibilidade de A quando a resposta de B chega antes', async () => {
+    const consultaA = adiavel<DisponibilidadeSolicitacao>()
+    const consultaB = adiavel<DisponibilidadeSolicitacao>()
+    consultarDisponibilidade
+      .mockReturnValueOnce(consultaA.promessa)
+      .mockReturnValueOnce(consultaB.promessa)
+    const a = { ...solicitacao, id: 7, destino: 'Destino A' }
+    const b = { ...solicitacao, id: 8, destino: 'Destino B' }
+    const props = {
+      podeDecidir: true,
+      onClose: vi.fn(),
+      onAprovar: vi.fn().mockResolvedValue(undefined),
+      onRecusar: vi.fn().mockResolvedValue(undefined),
+    }
+    const view = render(
+      <ModalAnaliseSolicitacao
+        {...props}
+        solicitacao={a}
+        idSessao={1}
+        contextoSessao="sessao-a"
+      />
+    )
+    view.rerender(
+      <ModalAnaliseSolicitacao
+        {...props}
+        solicitacao={b}
+        idSessao={2}
+        contextoSessao="sessao-b"
+      />
+    )
+
+    await act(async () => consultaB.resolver({
+      veiculos_disponiveis: [{ id: 2, placa: 'B222BBB', modelo: 'Veículo B', capacidade_maxima: 4, status: 'DISPONIVEL' }],
+      motoristas_disponiveis: [{ id: 20 }],
+    }))
+    expect(await screen.findByText('Veículo B')).toBeInTheDocument()
+
+    await act(async () => consultaA.resolver({
+      veiculos_disponiveis: [{ id: 1, placa: 'A111AAA', modelo: 'Veículo A', capacidade_maxima: 2, status: 'DISPONIVEL' }],
+      motoristas_disponiveis: [{ id: 10 }],
+    }))
+
+    expect(screen.getByText('Veículo B')).toBeInTheDocument()
+    expect(screen.queryByText('Veículo A')).not.toBeInTheDocument()
+  })
+
+  it('descarta a consulta antiga ao fechar e reabrir o mesmo registro', async () => {
+    const consultaAntiga = adiavel<DisponibilidadeSolicitacao>()
+    const consultaNova = adiavel<DisponibilidadeSolicitacao>()
+    consultarDisponibilidade
+      .mockReturnValueOnce(consultaAntiga.promessa)
+      .mockReturnValueOnce(consultaNova.promessa)
+    const props = {
+      podeDecidir: true,
+      onClose: vi.fn(),
+      onAprovar: vi.fn().mockResolvedValue(undefined),
+      onRecusar: vi.fn().mockResolvedValue(undefined),
+    }
+    const view = render(
+      <ModalAnaliseSolicitacao
+        {...props}
+        solicitacao={solicitacao}
+        idSessao={1}
+        contextoSessao="sessao-a"
+      />
+    )
+
+    view.rerender(
+      <ModalAnaliseSolicitacao
+        {...props}
+        solicitacao={null}
+        idSessao={null}
+        contextoSessao="sessao-a"
+      />
+    )
+    view.rerender(
+      <ModalAnaliseSolicitacao
+        {...props}
+        solicitacao={solicitacao}
+        idSessao={2}
+        contextoSessao="sessao-a"
+      />
+    )
+
+    await act(async () => consultaAntiga.resolver({
+      veiculos_disponiveis: [{ id: 1, placa: 'A111AAA', modelo: 'Disponibilidade antiga', capacidade_maxima: 2, status: 'DISPONIVEL' }],
+      motoristas_disponiveis: [{ id: 10 }],
+    }))
+    expect(screen.queryByText('Disponibilidade antiga')).not.toBeInTheDocument()
+
+    await act(async () => consultaNova.resolver({
+      veiculos_disponiveis: [{ id: 2, placa: 'B222BBB', modelo: 'Disponibilidade atual', capacidade_maxima: 4, status: 'DISPONIVEL' }],
+      motoristas_disponiveis: [{ id: 20 }],
+    }))
+    expect(await screen.findByText('Disponibilidade atual')).toBeInTheDocument()
+    expect(screen.queryByText('Disponibilidade antiga')).not.toBeInTheDocument()
   })
 })
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,7 +11,7 @@ import {
   User,
   XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Badge, Button, IdBadge, Modal, PlacaMercosul, Textarea } from '../../components/ui';
+import { Alert, Avatar, Badge, Button, Drawer, IdBadge, PlacaMercosul, Textarea } from '../../components/ui';
 import { erroDaJustificativa } from '../../utils/justificativaRecusa';
 import type { BadgeTone } from '../../components/ui';
 import { mensagemDeErro } from '../../services/api/http';
@@ -27,8 +27,11 @@ import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro'
 import { SecaoRoteiroAdministrativo } from './SecaoRoteiroAdministrativo';
 
 interface ModalAnaliseSolicitacaoProps {
+  /** Solicitação exibida no painel lateral; null fecha o painel (com animação). */
   solicitacao: SolicitacaoViagem | null;
-  onClose: () => void;
+  idSessao?: number | null;
+  contextoSessao?: string;
+  onClose: (idSessao: number) => void;
   onAprovar: (id: number) => Promise<void>;
   /** Toda recusa exige justificativa (até 200 caracteres). */
   onRecusar: (id: number, motivo: string) => Promise<void>;
@@ -75,7 +78,9 @@ function formatarDataHora(iso?: string | null): string {
 }
 
 export function ModalAnaliseSolicitacao({
-  solicitacao,
+  solicitacao: solicitacaoProp,
+  idSessao: idSessaoProp,
+  contextoSessao = '',
   onClose,
   onAprovar,
   onRecusar,
@@ -83,79 +88,209 @@ export function ModalAnaliseSolicitacao({
   podeDecidir = true,
   onRoteiroRevisado,
 }: ModalAnaliseSolicitacaoProps) {
+  const idSessao = idSessaoProp === undefined ? solicitacaoProp?.id ?? null : idSessaoProp;
   // Depois de uma revisão do roteiro aqui, o trajeto do topo mostra a versão nova
   const [trajetoRevisado, setTrajetoRevisado] = useState<{ id: number; origem: string; destino: string } | null>(null);
   const [modoRecusa, setModoRecusa] = useState(false);
   const [motivoRecusa, setMotivoRecusa] = useState('');
   const [erroMotivo, setErroMotivo] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [processando, setProcessando] = useState(false);
   const [disponibilidade, setDisponibilidade] = useState<DisponibilidadeSolicitacao | null>(null);
   const [carregandoDisponibilidade, setCarregandoDisponibilidade] = useState(false);
   const [erroDisponibilidade, setErroDisponibilidade] = useState<string | null>(null);
   // Incrementado por "Tentar novamente" para repetir a consulta sem fechar o modal.
   const [tentativaDisponibilidade, setTentativaDisponibilidade] = useState(0);
+  const [operacoesPendentes, setOperacoesPendentes] = useState<ReadonlySet<number>>(() => new Set());
+  const operacoesPendentesRef = useRef(new Set<number>());
+
+  // Mantém os dados visíveis até o Drawer terminar a animação de fechamento.
+  const ultimaRef = useRef<{
+    idSessao: number;
+    contextoSessao: string;
+    solicitacao: SolicitacaoViagem;
+  } | null>(
+    solicitacaoProp && idSessao !== null
+      ? { idSessao, contextoSessao, solicitacao: solicitacaoProp }
+      : null,
+  );
+  if (
+    solicitacaoProp &&
+    idSessao !== null &&
+    (ultimaRef.current?.idSessao !== idSessao ||
+      ultimaRef.current.contextoSessao !== contextoSessao ||
+      ultimaRef.current.solicitacao !== solicitacaoProp)
+  ) {
+    ultimaRef.current = { idSessao, contextoSessao, solicitacao: solicitacaoProp };
+  }
+  const selecaoVisual =
+    solicitacaoProp && idSessao !== null
+      ? { idSessao, contextoSessao, solicitacao: solicitacaoProp }
+      : ultimaRef.current?.contextoSessao === contextoSessao
+        ? ultimaRef.current
+        : null;
+  const solicitacao = selecaoVisual?.solicitacao ?? null;
+  const idSessaoVisual = selecaoVisual?.idSessao ?? null;
+  const contextoVisual = selecaoVisual?.contextoSessao ?? contextoSessao;
+  const aberto = solicitacaoProp !== null && idSessao !== null;
+  const sessaoAtivaRef = useRef({ idSessao, contextoSessao });
+  const statusRef = useRef(solicitacao?.status ?? null);
+
+  const sessaoEstaAtiva = useCallback(
+    (idEsperado: number | null, contextoEsperado: string) =>
+      idEsperado !== null &&
+      sessaoAtivaRef.current.idSessao === idEsperado &&
+      sessaoAtivaRef.current.contextoSessao === contextoEsperado,
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (
+      sessaoAtivaRef.current.idSessao === idSessao &&
+      sessaoAtivaRef.current.contextoSessao === contextoSessao
+    ) {
+      return;
+    }
+    sessaoAtivaRef.current = { idSessao, contextoSessao };
+    if (idSessao === null) return;
+    setTrajetoRevisado(null);
+    setModoRecusa(false);
+    setMotivoRecusa('');
+    setErroMotivo(null);
+    setErro(null);
+    setDisponibilidade(null);
+    setCarregandoDisponibilidade(false);
+    setErroDisponibilidade(null);
+    setTentativaDisponibilidade(0);
+  }, [contextoSessao, idSessao]);
+
+  useLayoutEffect(() => {
+    const status = solicitacao?.status ?? null;
+    if (statusRef.current === status) return;
+    statusRef.current = status;
+    setModoRecusa(false);
+    setMotivoRecusa('');
+    setErroMotivo(null);
+    setErro(null);
+    setDisponibilidade(null);
+    setCarregandoDisponibilidade(false);
+    setErroDisponibilidade(null);
+  }, [solicitacao?.status]);
+
+  const iniciarOperacao = (id: number) => {
+    if (operacoesPendentesRef.current.has(id)) return false;
+    const proximas = new Set(operacoesPendentesRef.current);
+    proximas.add(id);
+    operacoesPendentesRef.current = proximas;
+    setOperacoesPendentes(proximas);
+    return true;
+  };
+  const encerrarOperacao = (id: number) => {
+    if (!operacoesPendentesRef.current.has(id)) return;
+    const proximas = new Set(operacoesPendentesRef.current);
+    proximas.delete(id);
+    operacoesPendentesRef.current = proximas;
+    setOperacoesPendentes(proximas);
+  };
 
   // Consulta de disponibilidade no período pretendido (SCRUM-73).
   // A API libera essa rota somente para o Gestor de Frota.
   // A disponibilidade só interessa a quem decide a solicitação
-  const podeConsultarDisponibilidade = podeDecidir && solicitacao?.status !== 'EXPIRADA';
+  const podeConsultarDisponibilidade =
+    aberto && podeDecidir && solicitacao?.status !== 'EXPIRADA';
   const solicitacaoId = solicitacao?.id;
 
   useEffect(() => {
-    if (!solicitacaoId || !podeConsultarDisponibilidade) return;
+    if (!aberto || !solicitacaoId || !podeConsultarDisponibilidade) {
+      setCarregandoDisponibilidade(false);
+      return;
+    }
     let ativo = true;
+    const aindaAtual = () => ativo && sessaoEstaAtiva(idSessao, contextoSessao);
     setCarregandoDisponibilidade(true);
+    setDisponibilidade(null);
     setErroDisponibilidade(null);
     solicitacoesApi
       .consultarDisponibilidade(solicitacaoId)
       .then((resultado) => {
-        if (ativo) setDisponibilidade(resultado);
+        if (aindaAtual()) setDisponibilidade(resultado);
       })
       .catch((error) => {
-        if (!ativo) return;
+        if (!aindaAtual()) return;
         setDisponibilidade(null);
         setErroDisponibilidade(mensagemDeErro(error));
       })
       .finally(() => {
-        if (ativo) setCarregandoDisponibilidade(false);
+        if (aindaAtual()) setCarregandoDisponibilidade(false);
       });
     return () => {
       ativo = false;
     };
-  }, [solicitacaoId, podeConsultarDisponibilidade, tentativaDisponibilidade]);
+  }, [
+    aberto,
+    contextoSessao,
+    idSessao,
+    podeConsultarDisponibilidade,
+    sessaoEstaAtiva,
+    solicitacaoId,
+    solicitacao?.status,
+    tentativaDisponibilidade,
+  ]);
 
   if (!solicitacao) return null;
   const trajeto = trajetoRevisado?.id === solicitacao.id ? trajetoRevisado : solicitacao;
+  const processando = operacoesPendentes.has(solicitacao.id);
+
+  const fecharPainel = (
+    idEsperado: number | null = idSessao,
+    contextoEsperado = contextoSessao,
+  ) => {
+    if (idEsperado === null || !sessaoEstaAtiva(idEsperado, contextoEsperado)) return false;
+    sessaoAtivaRef.current = { idSessao: null, contextoSessao: contextoEsperado };
+    onClose(idEsperado);
+    return true;
+  };
 
   const handleConfirmarAprovacao = async () => {
+    const id = solicitacao.id;
+    const idOperacao = idSessao;
+    const contextoOperacao = contextoSessao;
+    if (!sessaoEstaAtiva(idOperacao, contextoOperacao) || !iniciarOperacao(id)) return;
     setErro(null);
-    setProcessando(true);
     try {
-      await onAprovar(solicitacao.id);
-      onClose();
+      await onAprovar(id);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) {
+        fecharPainel(idOperacao, contextoOperacao);
+      }
     } catch (error) {
-      setErro(mensagemDeErro(error));
-      setProcessando(false);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) setErro(mensagemDeErro(error));
+    } finally {
+      encerrarOperacao(id);
     }
   };
 
   const handleConfirmarRecusa = async () => {
+    const id = solicitacao.id;
+    const idOperacao = idSessao;
+    const contextoOperacao = contextoSessao;
+    if (!sessaoEstaAtiva(idOperacao, contextoOperacao)) return;
     const motivoLimpo = motivoRecusa.trim();
     const erroJustificativa = erroDaJustificativa(motivoRecusa);
     if (erroJustificativa) {
       setErroMotivo(erroJustificativa);
       return;
     }
+    if (!iniciarOperacao(id)) return;
     setErroMotivo(null);
     setErro(null);
-    setProcessando(true);
     try {
-      await onRecusar(solicitacao.id, motivoLimpo);
-      onClose();
+      await onRecusar(id, motivoLimpo);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) {
+        fecharPainel(idOperacao, contextoOperacao);
+      }
     } catch (error) {
-      setErro(mensagemDeErro(error));
-      setProcessando(false);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) setErro(mensagemDeErro(error));
+    } finally {
+      encerrarOperacao(id);
     }
   };
 
@@ -164,30 +299,76 @@ export function ModalAnaliseSolicitacao({
     disponibilidade.veiculos_disponiveis.length > 0 &&
     disponibilidade.motoristas_disponiveis.length > 0;
 
-  return (
-    <Modal onClose={onClose} title={`Análise da Solicitação #${solicitacao.id}`} maxWidth="640px">
-      <div className="grid gap-4 py-1">
-        {erro && <Alert tone="danger">{erro}</Alert>}
+  const rodape = (
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)}>
+        Fechar
+      </Button>
 
-        {/* 1. Header do Resumo: Solicitante e Status */}
-        <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-4">
-          <div className="flex items-center gap-3">
-            <Avatar name={solicitacao.solicitante_nome} size={42} />
-            <div>
-              <div className="flex items-center gap-2">
-                <strong className="text-[0.9375rem] text-slate-900">
-                  {solicitacao.solicitante_nome}
-                </strong>
-                <IdBadge id={`#${solicitacao.id}`} />
-              </div>
-              <div className="mt-0.5 text-xs text-slate-500">
-                Unidade: {solicitacao.unidade_nome ?? 'Não informada'}
-              </div>
-            </div>
-          </div>
+      {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && (
+        <>
+          <Button
+            variant="danger-outline"
+            onClick={() => setModoRecusa(true)}
+            disabled={processando}
+          >
+            <XCircle size={15} className="mr-1.5" />
+            Recusar
+          </Button>
+          <Button variant="primary" onClick={handleConfirmarAprovacao} disabled={processando}>
+            <CheckCircle2 size={15} className="mr-1.5" />
+            Aprovar Solicitação
+          </Button>
+        </>
+      )}
+
+      {solicitacao.status === 'APROVADA' && onAgendar && (
+        <Button
+          variant="primary"
+          onClick={() => {
+            if (fecharPainel(idSessao, contextoSessao)) onAgendar(solicitacao);
+          }}
+        >
+          Agendar Viagem <ArrowRight size={14} className="ml-1.5" />
+        </Button>
+      )}
+    </div>
+  );
+
+  return (
+    <Drawer
+      telaInteira
+      isOpen={aberto}
+      onClose={() => fecharPainel(idSessao, contextoSessao)}
+      width="max-w-[520px]"
+      title={
+        <div className="flex items-center gap-2.5">
+          <span>Solicitação #{solicitacao.id}</span>
           <Badge tone={obterToneStatus(solicitacao.status)}>
             {LABELS_STATUS_SOLICITACAO[solicitacao.status]}
           </Badge>
+        </div>
+      }
+      subtitle={`Frota Administrativa · ${podeDecidir ? 'Análise da solicitação' : 'Detalhes da solicitação'}`}
+      footer={rodape}
+    >
+      <div className="grid gap-4">
+        {erro && <Alert tone="danger">{erro}</Alert>}
+
+        {/* 1. Solicitante */}
+        <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <Avatar name={solicitacao.solicitante_nome} size={42} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <strong className="text-[0.9375rem] text-slate-900">
+                {solicitacao.solicitante_nome}
+              </strong>
+              <IdBadge id={`#${solicitacao.id}`} />
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              Unidade: {solicitacao.unidade_nome ?? 'Não informada'}
+            </div>
+          </div>
         </div>
 
         {/* 2. Trajeto e Horários */}
@@ -226,13 +407,22 @@ export function ModalAnaliseSolicitacao({
         {/* Roteiro versionado com paradas (SCRUM-282 / API da SCRUM-281) */}
         {editorParadasDisponivel() && (
           <SecaoRoteiroAdministrativo
-            key={solicitacao.id}
+            key={JSON.stringify([idSessaoVisual, solicitacao.id, contextoVisual])}
             solicitacaoId={solicitacao.id}
             statusSolicitacao={solicitacao.status}
             podeRevisar={podeDecidir}
             onRevisado={(roteiro) => {
-              setTrajetoRevisado({ id: roteiro.solicitacaoId, origem: roteiro.origem.endereco, destino: roteiro.destino.endereco });
-              onRoteiroRevisado?.();
+              if (
+                roteiro.solicitacaoId === solicitacao.id &&
+                sessaoEstaAtiva(idSessaoVisual, contextoVisual)
+              ) {
+                setTrajetoRevisado({
+                  id: roteiro.solicitacaoId,
+                  origem: roteiro.origem.endereco,
+                  destino: roteiro.destino.endereco,
+                });
+              }
+              if (contextoVisual === contextoSessao) onRoteiroRevisado?.();
             }}
           />
         )}
@@ -262,7 +452,7 @@ export function ModalAnaliseSolicitacao({
             </Button>
           </Alert>
         )}
-        {disponibilidade && (
+        {podeConsultarDisponibilidade && disponibilidade && (
           <div
             className={cn(
               'rounded-md border px-4 py-3',
@@ -371,7 +561,7 @@ export function ModalAnaliseSolicitacao({
         )}
 
         {/* 6. Modo de Recusa com Justificativa (SCRUM-74) */}
-        {modoRecusa && (
+        {modoRecusa && solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && (
           <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
             <Textarea
               id="motivo-recusa-input"
@@ -422,38 +612,7 @@ export function ModalAnaliseSolicitacao({
           </div>
         )}
 
-        {/* 7. Barra de Ações do Rodapé (Aprovação / Recusa / Agendamento) */}
-        <div className="mt-2 flex justify-end gap-2 border-t border-slate-100 pt-3">
-          <Button variant="ghost" onClick={onClose}>
-            Fechar
-          </Button>
-
-          {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && (
-            <>
-              <Button variant="danger-outline" onClick={() => setModoRecusa(true)}>
-                <XCircle size={15} className="mr-1.5" />
-                Recusar
-              </Button>
-              <Button variant="primary" onClick={handleConfirmarAprovacao} disabled={processando}>
-                <CheckCircle2 size={15} className="mr-1.5" />
-                Aprovar Solicitação
-              </Button>
-            </>
-          )}
-
-          {solicitacao.status === 'APROVADA' && onAgendar && (
-            <Button
-              variant="primary"
-              onClick={() => {
-                onClose();
-                onAgendar(solicitacao);
-              }}
-            >
-              Agendar Viagem <ArrowRight size={14} className="ml-1.5" />
-            </Button>
-          )}
-        </div>
       </div>
-    </Modal>
+    </Drawer>
   );
 }

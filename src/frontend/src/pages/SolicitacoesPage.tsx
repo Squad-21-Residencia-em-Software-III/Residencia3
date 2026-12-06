@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Eye } from 'lucide-react';
 import {
@@ -13,11 +13,12 @@ import {
   Pagination,
   SearchInput,
   SeletorOperacao,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
 } from '../components/ui';
-import type { BadgeTone } from '../components/ui';
+import type { BadgeTone, SortDirection } from '../components/ui';
 import { useAuth } from '../contexts/AuthContext';
 import { mensagemDeErro } from '../services/api/http';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
@@ -37,6 +38,36 @@ import type { TipoFrota } from '../types/veiculo';
 
 type FiltroStatusAba =
   'TODAS' | 'PENDENTES' | 'APROVADAS' | 'AGENDADAS' | 'CONCLUIDAS' | 'RECUSADAS' | 'EXPIRADAS';
+
+type ColunaOrdenavel = 'id' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
+
+type Ordenacao = { coluna: ColunaOrdenavel; direcao: SortDirection };
+
+// O id é sequencial (serial): ordenar por ele é ordenar pela abertura da solicitação.
+// Padrão: as abertas mais recentemente primeiro.
+const ORDENACAO_PADRAO: Ordenacao = { coluna: 'id', direcao: 'desc' };
+
+const compararTexto = (a: string, b: string) =>
+  a.localeCompare(b, 'pt-BR', { sensitivity: 'base', numeric: true });
+
+const compararData = (a: string, b: string) => {
+  const ta = new Date(a).getTime();
+  const tb = new Date(b).getTime();
+  return (isNaN(ta) ? 0 : ta) - (isNaN(tb) ? 0 : tb);
+};
+
+const COMPARADORES: Record<
+  ColunaOrdenavel,
+  (a: SolicitacaoViagem, b: SolicitacaoViagem) => number
+> = {
+  id: (a, b) => a.id - b.id,
+  solicitante: (a, b) => compararTexto(a.solicitante_nome ?? '', b.solicitante_nome ?? ''),
+  trajeto: (a, b) => compararTexto(a.destino, b.destino) || compararTexto(a.origem, b.origem),
+  periodo: (a, b) => compararData(a.data_saida_desejada, b.data_saida_desejada),
+  finalidade: (a, b) => compararTexto(a.finalidade, b.finalidade),
+  status: (a, b) =>
+    compararTexto(LABELS_STATUS_SOLICITACAO[a.status], LABELS_STATUS_SOLICITACAO[b.status]),
+};
 
 function obterToneStatus(status: StatusSolicitacao): BadgeTone {
   switch (status) {
@@ -101,7 +132,7 @@ export default function SolicitacoesPage() {
 
 function SolicitacoesAdministrativas() {
   const navigate = useNavigate();
-  const { usuario } = useAuth();
+  const { usuario, geracaoSessao, versaoSessao } = useAuth();
   const { pode } = usePermissao();
   // Gestores veem as solicitações encaminhadas; os demais, só as próprias (GET /minhas)
   const verTodas = pode('solicitacoes.listarTodas');
@@ -109,6 +140,18 @@ function SolicitacoesAdministrativas() {
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
   const nomeUsuario = usuario?.nome ?? '';
+  const contextoListagem = JSON.stringify([
+    geracaoSessao,
+    versaoSessao,
+    usuario?.id,
+    usuario?.perfil,
+    verTodas,
+    nomeUsuario,
+  ]);
+  const contextoListagemRef = useRef(contextoListagem);
+  const idRecarregamentoRef = useRef(0);
+  const idFeedbackRef = useRef(0);
+  const sequenciaSessaoAnaliseRef = useRef(0);
 
   const [solicitacoes, setSolicitacoes] = useState<SolicitacaoViagem[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -116,15 +159,50 @@ function SolicitacoesAdministrativas() {
   const [filtroAba, setFiltroAba] = useState<FiltroStatusAba>('TODAS');
   const [busca, setBusca] = useState('');
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [ordenacao, setOrdenacao] = useState<Ordenacao>(ORDENACAO_PADRAO);
+
+  // 1º clique numa coluna: crescente; cliques seguintes alternam crescente/decrescente
+  const alternarOrdenacao = (coluna: ColunaOrdenavel) =>
+    setOrdenacao((atual) =>
+      atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' : 'asc' }
+        : { coluna, direcao: 'asc' },
+    );
+  const direcaoDe = (coluna: ColunaOrdenavel) =>
+    ordenacao.coluna === coluna ? ordenacao.direcao : undefined;
 
   const [modalNovaAberto, setModalNovaAberto] = useState(false);
-  const [solicitacaoEmAnalise, setSolicitacaoEmAnalise] = useState<SolicitacaoViagem | null>(null);
+  const [selecaoAnalise, setSelecaoAnalise] = useState<{
+    idSessao: number;
+    contexto: string;
+    solicitacao: SolicitacaoViagem;
+  } | null>(null);
+  const solicitacaoEmAnalise = selecaoAnalise?.contexto === contextoListagem
+    ? solicitacoes.find((s) => s.id === selecaoAnalise.solicitacao.id) ?? null
+    : null;
+  const idSessaoAnalise = solicitacaoEmAnalise ? selecaoAnalise?.idSessao ?? null : null;
   useMarcarReferenciaLida('SOLICITACAO_VIAGEM', solicitacaoEmAnalise?.id);
 
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
 
+  useLayoutEffect(() => {
+    if (contextoListagemRef.current === contextoListagem) return;
+    contextoListagemRef.current = contextoListagem;
+    idRecarregamentoRef.current += 1;
+    idFeedbackRef.current += 1;
+    setSolicitacoes([]);
+    setErroCarga(null);
+    setCarregando(true);
+    setSelecaoAnalise(null);
+    setMensagemSucesso(null);
+    setMensagemErro(null);
+  }, [contextoListagem]);
+
   const exibirFeedback = (msg: string, isError = false) => {
+    if (contextoListagemRef.current !== contextoListagem) return;
+    const contexto = contextoListagem;
+    const idFeedback = ++idFeedbackRef.current;
     if (isError) {
       setMensagemErro(msg);
       setMensagemSucesso(null);
@@ -133,33 +211,63 @@ function SolicitacoesAdministrativas() {
       setMensagemErro(null);
     }
     setTimeout(() => {
+      if (contextoListagemRef.current !== contexto || idFeedbackRef.current !== idFeedback) return;
       setMensagemSucesso(null);
       setMensagemErro(null);
     }, 4000);
   };
 
   const recarregar = useCallback(async () => {
+    const contexto = contextoListagem;
+    if (contextoListagemRef.current !== contexto) return;
+    const idRecarregamento = ++idRecarregamentoRef.current;
+    const aindaAtual = () =>
+      contextoListagemRef.current === contexto && idRecarregamentoRef.current === idRecarregamento;
     try {
-      setSolicitacoes(
-        verTodas
-          ? await solicitacoesApi.listar()
-          : // /minhas não devolve o nome do solicitante: é o próprio usuário
-            (await solicitacoesApi.listarMinhas()).map((s) => ({
-              ...s,
-              solicitante_nome: s.solicitante_nome ?? nomeUsuario,
-            })),
-      );
+      const resultado = verTodas
+        ? await solicitacoesApi.listar()
+        : // /minhas não devolve o nome do solicitante: é o próprio usuário
+          (await solicitacoesApi.listarMinhas()).map((s) => ({
+            ...s,
+            solicitante_nome: s.solicitante_nome ?? nomeUsuario,
+          }));
+      if (!aindaAtual()) return;
+      setSolicitacoes(resultado);
       setErroCarga(null);
     } catch (error) {
+      if (!aindaAtual()) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (aindaAtual()) setCarregando(false);
     }
-  }, [verTodas, nomeUsuario]);
+  }, [contextoListagem, verTodas, nomeUsuario]);
 
   useEffect(() => {
     void recarregar();
   }, [recarregar]);
+
+  useEffect(() => {
+    if (
+      !selecaoAnalise ||
+      solicitacoes.some((s) => s.id === selecaoAnalise.solicitacao.id)
+    ) {
+      return;
+    }
+    setSelecaoAnalise((atual) =>
+      atual?.idSessao === selecaoAnalise.idSessao ? null : atual,
+    );
+  }, [selecaoAnalise, solicitacoes]);
+
+  const abrirAnalise = (solicitacao: SolicitacaoViagem) => {
+    setSelecaoAnalise({
+      idSessao: ++sequenciaSessaoAnaliseRef.current,
+      contexto: contextoListagem,
+      solicitacao,
+    });
+  };
+  const fecharAnalise = (idSessao: number) => {
+    setSelecaoAnalise((atual) => (atual?.idSessao === idSessao ? null : atual));
+  };
 
   const totais = useMemo(
     () => ({
@@ -198,22 +306,45 @@ function SolicitacoesAdministrativas() {
     });
   }, [solicitacoes, filtroAba, busca]);
 
+  const ordenadas = useMemo(() => {
+    const comparar = COMPARADORES[ordenacao.coluna];
+    const sinal = ordenacao.direcao === 'asc' ? 1 : -1;
+    // Empate: a aberta mais recentemente primeiro
+    return [...filtradas].sort((a, b) => sinal * comparar(a, b) || b.id - a.id);
+  }, [filtradas, ordenacao]);
+
   // Ações de Decisão: os erros da API são exibidos dentro do modal que disparou a ação
   const handleAprovar = async (id: number) => {
-    await solicitacoesApi.aprovar(id);
+    const contexto = contextoListagem;
+    try {
+      await solicitacoesApi.aprovar(id);
+    } catch (error) {
+      await recarregar();
+      throw error;
+    }
     await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${id} aprovada com sucesso! Liberada para agendamento.`);
   };
 
   const handleRecusar = async (id: number, motivo: string) => {
-    await solicitacoesApi.recusar(id, motivo);
+    const contexto = contextoListagem;
+    try {
+      await solicitacoesApi.recusar(id, motivo);
+    } catch (error) {
+      await recarregar();
+      throw error;
+    }
     await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${id} foi recusada.`);
   };
 
   const handleSalvarNova = async (nova: NovaSolicitacaoApiInput) => {
+    const contexto = contextoListagem;
     const criada = await solicitacoesApi.criar(nova);
     await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${criada.id} cadastrada com sucesso! Aguardando análise.`);
   };
 
@@ -313,25 +444,56 @@ function SolicitacoesAdministrativas() {
         <Table>
           <thead>
             <tr>
-              <th className="w-20">ID</th>
-              <th>Solicitante</th>
-              <th>Trajeto Solicitado</th>
-              <th>Período Pretendido</th>
-              <th>Finalidade</th>
-              <th>Status</th>
+              <SortableHeader
+                className="w-20"
+                label="ID"
+                direction={direcaoDe('id')}
+                onSort={() => alternarOrdenacao('id')}
+              />
+              <SortableHeader
+                label="Solicitante"
+                direction={direcaoDe('solicitante')}
+                onSort={() => alternarOrdenacao('solicitante')}
+              />
+              <SortableHeader
+                label="Trajeto Solicitado"
+                direction={direcaoDe('trajeto')}
+                onSort={() => alternarOrdenacao('trajeto')}
+              />
+              <SortableHeader
+                label="Período Pretendido"
+                direction={direcaoDe('periodo')}
+                onSort={() => alternarOrdenacao('periodo')}
+              />
+              <SortableHeader
+                label="Finalidade"
+                direction={direcaoDe('finalidade')}
+                onSort={() => alternarOrdenacao('finalidade')}
+              />
+              <SortableHeader
+                label="Status"
+                direction={direcaoDe('status')}
+                onSort={() => alternarOrdenacao('status')}
+              />
               <th className="text-right">Ação</th>
             </tr>
           </thead>
           <tbody>
-            {filtradas.length === 0 ? (
+            {ordenadas.length === 0 ? (
               <tr>
                 <td colSpan={7} className="p-9 text-center text-slate-500">
                   {mensagemTabela}
                 </td>
               </tr>
             ) : (
-              filtradas.map((s) => (
-                <tr key={s.id}>
+              ordenadas.map((s) => (
+                <tr
+                  key={s.id}
+                  onClick={() => abrirAnalise(s)}
+                  data-selecionada={solicitacaoEmAnalise?.id === s.id || undefined}
+                  className="cursor-pointer data-selecionada:!bg-primary-soft"
+                  title="Clique para ver os detalhes da solicitação"
+                >
                   <td>
                     <IdBadge id={`#${s.id}`} />
                   </td>
@@ -382,12 +544,14 @@ function SolicitacoesAdministrativas() {
                       {LABELS_STATUS_SOLICITACAO[s.status]}
                     </Badge>
                   </td>
-                  <td className="text-right">
+                  {/* Os botões tratam o próprio clique: não repassam à linha */}
+                  <td className="text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     {s.status === 'PENDENTE_APROVACAO' && podeAnalisar ? (
                       <Button
                         size="sm"
                         variant="primary"
-                        onClick={() => setSolicitacaoEmAnalise(s)}
+                        className="whitespace-nowrap"
+                        onClick={() => abrirAnalise(s)}
                       >
                         Analisar
                       </Button>
@@ -395,7 +559,7 @@ function SolicitacoesAdministrativas() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="border-primary text-primary hover:bg-primary-soft"
+                        className="whitespace-nowrap border-primary text-primary hover:bg-primary-soft"
                         onClick={() => handleAgendar(s)}
                       >
                         Agendar <ArrowRight size={12} className="ml-1" />
@@ -404,7 +568,8 @@ function SolicitacoesAdministrativas() {
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => setSolicitacaoEmAnalise(s)}
+                        className="whitespace-nowrap"
+                        onClick={() => abrirAnalise(s)}
                       >
                         <Eye size={14} className="mr-1" /> Detalhes
                       </Button>
@@ -419,18 +584,19 @@ function SolicitacoesAdministrativas() {
         <Pagination showing={`1–${filtradas.length}`} total={filtradas.length} />
       </Card>
 
-      {/* Modal de Análise e Decisão (SCRUM-72 / SCRUM-73 / SCRUM-74) */}
-      {solicitacaoEmAnalise && (
-        <ModalAnaliseSolicitacao
-          solicitacao={solicitacaoEmAnalise}
-          onClose={() => setSolicitacaoEmAnalise(null)}
-          podeDecidir={podeAnalisar}
-          onAprovar={handleAprovar}
-          onRecusar={handleRecusar}
-          onAgendar={podeAgendar ? handleAgendar : undefined}
-          onRoteiroRevisado={() => void recarregar()}
-        />
-      )}
+      {/* Painel de Análise e Decisão (SCRUM-72 / SCRUM-73 / SCRUM-74) */}
+      {/* Painel lateral: montado sempre, para animar a abertura e o fechamento */}
+      <ModalAnaliseSolicitacao
+        solicitacao={solicitacaoEmAnalise}
+        idSessao={idSessaoAnalise}
+        contextoSessao={JSON.stringify([contextoListagem, podeAnalisar])}
+        onClose={fecharAnalise}
+        podeDecidir={podeAnalisar}
+        onAprovar={handleAprovar}
+        onRecusar={handleRecusar}
+        onAgendar={podeAgendar ? handleAgendar : undefined}
+        onRoteiroRevisado={() => void recarregar()}
+      />
 
       {/* Modal de Nova Solicitação */}
       {modalNovaAberto && (

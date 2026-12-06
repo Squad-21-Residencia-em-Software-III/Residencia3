@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Filter } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  Filter,
+} from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { Button } from './Button';
 import { PlusIcon } from './icons';
@@ -22,6 +29,44 @@ export function Table({ children, className }: { children: ReactNode; className?
         {children}
       </table>
     </div>
+  );
+}
+
+export type SortDirection = 'asc' | 'desc';
+
+type SortableHeaderProps = {
+  label: string;
+  /** Direção da coluna quando ela é a ordenação ativa; undefined quando não é. */
+  direction?: SortDirection;
+  onSort: () => void;
+  className?: string;
+};
+
+/** Cabeçalho de coluna que alterna a ordenação crescente/decrescente ao ser clicado. */
+export function SortableHeader({ label, direction, onSort, className }: SortableHeaderProps) {
+  const Icone = direction === 'asc' ? ArrowUp : direction === 'desc' ? ArrowDown : ChevronsUpDown;
+  return (
+    <th
+      className={className}
+      aria-sort={direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none'}
+    >
+      <button
+        type="button"
+        onClick={onSort}
+        title={`Ordenar por ${label.toLowerCase()}`}
+        className={cn(
+          'group inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+          direction && 'text-text',
+        )}
+      >
+        {label}
+        <Icone
+          size={12}
+          aria-hidden="true"
+          className={cn(!direction && 'opacity-40 group-hover:opacity-80')}
+        />
+      </button>
+    </th>
   );
 }
 
