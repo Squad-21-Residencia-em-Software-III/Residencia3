@@ -20,6 +20,7 @@ import { cn } from '../../utils/cn';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { rotuloCapacidade } from '../../utils/capacidadeVeiculo';
 import { usePermissao } from '../../utils/permissoes';
+import { SecaoDocumentosVeiculo } from './SecaoDocumentosVeiculo';
 
 interface DrawerDetalhesVeiculoProps {
   veiculo: Veiculo | null;
@@ -62,6 +63,7 @@ export function DrawerDetalhesVeiculo({
   const veManutencoes = veDetalhes && pode('manutencoes.acessar');
   const veAbastecimentos = veDetalhes && pode('abastecimentos.acessar');
   const veMultas = veDetalhes && pode('multas.acessar');
+  const gerenciaDocumentos = veDetalhes && pode('documentos.gerenciar');
   // Lotação da cabine SVO (SCRUM-175/181), separada da capacidade de corpos
   const mostraCabine = veiculoState?.tipo_frota === 'SVO' && recursoAtivo('lotacaoCabine');
 
@@ -335,6 +337,9 @@ export function DrawerDetalhesVeiculo({
             </div>
           </div>
         )}
+
+        {/* Documentos e vencimentos (SCRUM-402) */}
+        {gerenciaDocumentos && veiculoState && <SecaoDocumentosVeiculo veiculoId={veiculoState.id} />}
 
         {/* 4. Histórico Recente de Manutenções */}
         {veManutencoes && (

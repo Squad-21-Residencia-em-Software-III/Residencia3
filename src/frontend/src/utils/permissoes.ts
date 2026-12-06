@@ -88,6 +88,8 @@ export const PERMISSOES = {
   'manutencoes.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
   'multas.acessar': [ADMINISTRADOR, GESTOR_FROTA],
   'multas.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
+  /** Documentos do veículo e vencimentos (SCRUM-402); o Gestor de Frota só na frota administrativa. */
+  'documentos.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
 
   // Equipe: motoristas (gestores) e usuários/perfis (só Administrador)
   'equipe.acessar': GESTORES,
