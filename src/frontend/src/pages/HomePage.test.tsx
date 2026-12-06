@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import HomePage from './HomePage';
 import { dashboardApi } from '../services/api/dashboardApi';
@@ -34,6 +35,41 @@ vi.mock('../services/api/solicitacoesApi', () => ({
   },
 }));
 
+function aprovada(id: number, nome: string) {
+  return {
+    id,
+    solicitante_id: 2,
+    solicitante_nome: nome,
+    origem: 'Sede',
+    destino: `Unidade ${id}`,
+    finalidade: 'Visita técnica',
+    data_saida_desejada: '2026-12-10T09:00:00Z',
+    status: 'APROVADA',
+  } as any;
+}
+
+function mockFila(pendentes: any[], aprovadas: any[]) {
+  vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) =>
+    status === 'APROVADA' ? aprovadas : pendentes,
+  );
+}
+
+function LocalAtual() {
+  const local = useLocation();
+  return <div data-testid="local">{local.pathname + local.search}</div>;
+}
+
+function renderComRotas() {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/solicitacoes" element={<LocalAtual />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 describe('HomePage (Central de Operações)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -46,7 +82,7 @@ describe('HomePage (Central de Operações)', () => {
       alertas: { total: 2, veiculos_em_manutencao: 1, motoristas_cnh_vencida: 1 },
     });
 
-    vi.mocked(solicitacoesApi.listar).mockResolvedValue([
+    mockFila([
       {
         id: 42,
         solicitante_id: 1,
@@ -57,7 +93,7 @@ describe('HomePage (Central de Operações)', () => {
         data_saida_desejada: '2026-11-10T09:00:00Z',
         status: 'PENDENTE_APROVACAO',
       } as any,
-    ]);
+    ], []);
   });
 
   it('deve renderizar os indicadores da API REST e a fila de solicitações pendentes', async () => {
@@ -178,6 +214,97 @@ describe('HomePage (Central de Operações)', () => {
     expect(screen.queryByText('Nova Solicitação')).not.toBeInTheDocument();
     expect(screen.queryByText('Ver Agenda')).not.toBeInTheDocument();
     expect(dashboardApi.consultar).not.toHaveBeenCalled();
+  });
+
+  describe('SCRUM-318: aprovadas aguardando agendamento', () => {
+    it('não mostra "Fila limpa" quando há aprovada sem viagem e oferece Agendar', async () => {
+      mockFila([], [aprovada(7, 'Joana Lima')]);
+      const user = userEvent.setup();
+      renderComRotas();
+
+      expect(await screen.findByText('Aguardando agendamento')).toBeInTheDocument();
+      expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+      expect(screen.getByText('Nenhuma solicitação aguardando aprovação.')).toBeInTheDocument();
+      expect(screen.getByText('Joana Lima')).toBeInTheDocument();
+      expect(solicitacoesApi.listar).toHaveBeenCalledWith('APROVADA');
+
+      await user.click(screen.getByRole('button', { name: 'Agendar a solicitação #7' }));
+      expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
+    });
+
+    it('usa o total do dashboard no cartão, no singular e no plural', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        periodo: { inicio: null, fim: null },
+        solicitacoes_pendentes: 0,
+        solicitacoes_aguardando_agendamento: 1,
+        viagens_em_andamento: 0,
+        veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
+        alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
+      });
+      mockFila([], [aprovada(7, 'Joana Lima')]);
+      const { unmount } = renderComRotas();
+      expect(await screen.findByText('1 aprovada aguardando agendamento')).toBeInTheDocument();
+      unmount();
+
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        periodo: { inicio: null, fim: null },
+        solicitacoes_pendentes: 2,
+        solicitacoes_aguardando_agendamento: 3,
+        viagens_em_andamento: 0,
+        veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
+        alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
+      });
+      renderComRotas();
+      expect(await screen.findByText('3 aprovadas aguardando agendamento')).toBeInTheDocument();
+    });
+
+    it('sem pendentes, o cartão leva às aprovadas', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        periodo: { inicio: null, fim: null },
+        solicitacoes_pendentes: 0,
+        solicitacoes_aguardando_agendamento: 2,
+        viagens_em_andamento: 0,
+        veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
+        alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
+      });
+      mockFila([], [aprovada(7, 'Joana Lima'), aprovada(8, 'Rui Costa')]);
+      const user = userEvent.setup();
+      renderComRotas();
+
+      await user.click(await screen.findByText('2 aprovadas aguardando agendamento'));
+      expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
+    });
+
+    it('com mais de 4 aprovadas, mostra 4 e um atalho para ver todas', async () => {
+      mockFila([], [1, 2, 3, 4, 5, 6].map((i) => aprovada(i, `Pessoa ${i}`)));
+      const user = userEvent.setup();
+      renderComRotas();
+
+      expect(await screen.findByText('Pessoa 4')).toBeInTheDocument();
+      expect(screen.queryByText('Pessoa 5')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Agendar a solicitação/ })).toHaveLength(4);
+      await user.click(screen.getByRole('button', { name: 'Ver as 6 aprovadas' }));
+      expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
+    });
+
+    it('se a lista de aprovadas falhar, mostra o erro e não "Fila limpa"', async () => {
+      vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) => {
+        if (status === 'APROVADA') throw new Error('falhou');
+        return [];
+      });
+      renderComRotas();
+
+      expect(await screen.findByText('Falha na comunicação')).toBeInTheDocument();
+      expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+    });
+
+    it('Gestor SVO não consulta as aprovadas da frota administrativa', async () => {
+      logarComo(PERFIS.GESTOR_SVO);
+      renderComRotas();
+      await waitFor(() => expect(dashboardApi.consultar).toHaveBeenCalled());
+      expect(solicitacoesApi.listar).not.toHaveBeenCalledWith('APROVADA');
+      expect(screen.queryByText(/aguardando agendamento/)).not.toBeInTheDocument();
+    });
   });
 });
 
