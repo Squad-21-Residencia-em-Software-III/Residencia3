@@ -36,7 +36,7 @@ import type {
 import { multasApi } from '../services/api/multasApi';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { motoristasApi } from '../services/api/motoristasApi';
-import { documentosApi, type DocumentoComAlerta } from '../services/api/documentosApi';
+import { documentosApi, type PaginaVencimentos } from '../services/api/documentosApi';
 import { ApiError, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { ModalMulta } from './multas/ModalMulta';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
@@ -84,7 +84,7 @@ export default function MultasPage() {
 }
 
 function carregarDependencias() {
-  return Promise.allSettled([veiculosApi.listar(), motoristasApi.listar(), documentosApi.listarVencimentos()] as const);
+  return Promise.allSettled([veiculosApi.listar(), motoristasApi.listar(), documentosApi.listarVencimentos({ situacao: 'ALERTAS', limite: 1 })] as const);
 }
 
 function MultasPageInterna() {
@@ -93,7 +93,8 @@ function MultasPageInterna() {
   const podeRegistrar = pode('multas.gerenciar');
   // Cada gestor só altera multas de veículos da própria frota (o Administrador, nas duas)
   const podeGerenciar = (m: Multa) => !m.somente_leitura && podeNaFrota('multas.gerenciar', m.veiculo_tipo_frota);
-  const [documentosAlerta, setDocumentosAlerta] = useState<DocumentoComAlerta[]>([]);
+  // SCRUM-403: só o resumo importa aqui; ele cobre o escopo inteiro do perfil, não a página
+  const [resumoDocumentos, setResumoDocumentos] = useState<PaginaVencimentos['resumo'] | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [avisoDependencias, setAvisoDependencias] = useState<string | null>(null);
@@ -158,7 +159,7 @@ function MultasPageInterna() {
         if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403) &&
             requisicao === requisicaoAtual.current && revisao === tokenStorage.revisao()) {
           requisicaoAtual.current++; controller.abort(); dependencias.current = null;
-          setMultas([]); setResumo(null); setDocumentosAlerta([]); setModalAberto(false); setMultaEditando(undefined);
+          setMultas([]); setResumo(null); setResumoDocumentos(null); setModalAberto(false); setMultaEditando(undefined);
           setErroCarga('Acesso revogado. Revalide sua sessão para continuar.'); setCarregando(false);
         }
         throw erro;
@@ -191,7 +192,6 @@ function MultasPageInterna() {
       const listaMultas = resMultas.value;
       const listaVeiculos = resVeiculos.value;
       const listaMotoristas = resMotoristas.status === 'fulfilled' ? resMotoristas.value : [];
-      const listaDocs = resDocs.status === 'fulfilled' ? resDocs.value : [];
 
       if (resMotoristas.status === 'rejected' || resDocs.status === 'rejected') {
         setAvisoDependencias(
@@ -218,12 +218,12 @@ function MultasPageInterna() {
 
       setMultas(enriquecidas);
       setResumo(resResumo.status === 'fulfilled' ? resResumo.value : null);
-      setDocumentosAlerta(listaDocs.filter((d) => d.status_vencimento !== 'VALIDO'));
+      setResumoDocumentos(resDocs.status === 'fulfilled' ? resDocs.value.resumo : null);
     } catch (err) {
       if (requisicao !== requisicaoAtual.current || revisao !== tokenStorage.revisao()) return;
       const msg = mensagemDeErro(err);
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        setMultas([]); setResumo(null); setDocumentosAlerta([]); setModalAberto(false); setMultaEditando(undefined);
+        setMultas([]); setResumo(null); setResumoDocumentos(null); setModalAberto(false); setMultaEditando(undefined);
       }
       setErroCarga(msg);
       exibirFeedback(msg, true);
@@ -237,15 +237,15 @@ function MultasPageInterna() {
   }, [carregarDados]);
 
   // SCRUM-309: o status vem do backend, calculado no dia civil de Brasília
-  const alertaDocumentos = useMemo(() => {
-    const cnh = documentosAlerta.filter((d) => d.tipo_documento === 'CNH');
-    return {
-      vencidos: documentosAlerta.filter((d) => d.status_vencimento === 'VENCIDO').length,
-      proximos: documentosAlerta.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
-      cnhVencidas: cnh.filter((d) => d.status_vencimento === 'VENCIDO').length,
-      cnhProximas: cnh.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
-    };
-  }, [documentosAlerta]);
+  const alertaDocumentos = useMemo(
+    () => ({
+      vencidos: resumoDocumentos?.por_status.VENCIDO ?? 0,
+      proximos: resumoDocumentos?.por_status.PROXIMO_VENCIMENTO ?? 0,
+      cnhVencidas: resumoDocumentos?.cnh.VENCIDO ?? 0,
+      cnhProximas: resumoDocumentos?.cnh.PROXIMO_VENCIMENTO ?? 0,
+    }),
+    [resumoDocumentos],
+  );
 
   // Com o resumo da API, os indicadores cobrem todo o escopo (inclusive além do limite da listagem).
   const kpis = useMemo(() => {
@@ -345,8 +345,8 @@ function MultasPageInterna() {
     }
   };
 
-  const paraRevisao = documentosAlerta.filter((d) => d.status_vencimento === 'REVISAO_CADASTRAL').length;
-  const alertasVencimento = documentosAlerta.length - paraRevisao;
+  const paraRevisao = resumoDocumentos?.por_status.REVISAO_CADASTRAL ?? 0;
+  const alertasVencimento = alertaDocumentos.vencidos + alertaDocumentos.proximos;
 
   return (
     <div className="grid gap-6">

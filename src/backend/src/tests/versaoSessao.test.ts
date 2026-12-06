@@ -58,7 +58,11 @@ describe('usuarioModel.incrementarVersaoSessao', () => {
 describe('usuarioService.redefinirSenha', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    vi.spyOn(usuarioModel, 'buscarPorId').mockResolvedValue({ id: 2 } as never);
+    vi.spyOn(usuarioModel, 'travarAdministracao').mockResolvedValue(undefined);
+    vi.spyOn(usuarioModel, 'buscarPorId').mockImplementation(async (id) => (
+      { id, perfil: 'ADMINISTRADOR', ativo: true, removido_em: null } as never
+    ));
+    vi.spyOn(usuarioModel, 'buscarPorIdParaAtualizar').mockResolvedValue({ id: 2, removido_em: null } as never);
     vi.spyOn(usuarioModel, 'atualizar').mockResolvedValue({ id: 2 } as never);
   });
 

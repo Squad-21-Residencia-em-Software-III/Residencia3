@@ -6,6 +6,8 @@ import { ultimoDiaDaSolicitacao } from './disponibilidadeService';
 export interface Dashboard {
   periodo: { inicio: string | null; fim: string | null };
   solicitacoes_pendentes: number;
+  /** SCRUM-318: aprovadas que ainda não viraram viagem. */
+  solicitacoes_aguardando_agendamento: number;
   viagens_em_andamento: number;
   veiculos_disponiveis: { total: number; administrativa: number; svo: number };
   alertas: {
@@ -32,6 +34,7 @@ export const dashboardService = {
     return {
       periodo: { inicio: filtros.inicio ?? null, fim: filtros.fim ?? null },
       solicitacoes_pendentes: indicadores.solicitacoes_pendentes,
+      solicitacoes_aguardando_agendamento: indicadores.solicitacoes_aguardando_agendamento,
       viagens_em_andamento: indicadores.viagens_em_andamento,
       veiculos_disponiveis: {
         total: indicadores.veiculos_disponiveis,
