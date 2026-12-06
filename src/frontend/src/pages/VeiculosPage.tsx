@@ -26,6 +26,7 @@ import { recursoAtivo } from '../config/recursosBackend';
 import { useAbaOperacao, useFiltrosPorOperacao } from '../utils/abaOperacao';
 import { ModalVeiculo } from './veiculos/ModalVeiculo';
 import { DrawerDetalhesVeiculo } from './veiculos/DrawerDetalhesVeiculo';
+import { ModalSituacaoVeiculo } from './veiculos/ModalSituacaoVeiculo';
 import { ModalAbastecimento } from './abastecimento/ModalAbastecimento';
 import { ModalMulta } from './multas/ModalMulta';
 import { VeiculosDisponiveis } from './veiculos/VeiculosDisponiveis';
@@ -36,6 +37,7 @@ const STATUS_MAP: Record<StatusVeiculo, { label: string; tone: BadgeTone }> = {
   RESERVADO: { label: 'Reservado', tone: 'warning' },
   EM_USO: { label: 'Em Uso', tone: 'info' },
   MANUTENCAO: { label: 'Manutenção', tone: 'danger' },
+  INATIVO: { label: 'Inativo', tone: 'neutral' },
 };
 
 /**
@@ -96,6 +98,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
   const [modalAberto, setModalAberto] = useState(false);
   const [veiculoEditando, setVeiculoEditando] = useState<Veiculo | null>(null);
   const [veiculoDetalhes, setVeiculoDetalhes] = useState<Veiculo | null>(null);
+  const [veiculoSituacao, setVeiculoSituacao] = useState<Veiculo | null>(null);
   const [veiculoPreSelecionado, setVeiculoPreSelecionado] = useState<Veiculo | null>(null);
   const [modalAbastecimentoAberto, setModalAbastecimentoAberto] = useState(false);
   const [modalMultaAberto, setModalMultaAberto] = useState(false);
@@ -174,6 +177,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
       reservados: veiculos.filter((v) => v.status === 'RESERVADO').length,
       emUso: veiculos.filter((v) => v.status === 'EM_USO').length,
       manutencao: veiculos.filter((v) => v.status === 'MANUTENCAO').length,
+      inativos: veiculos.filter((v) => v.status === 'INATIVO').length,
     };
   }, [veiculos]);
 
@@ -266,7 +270,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
       <Card>
         <TableToolbar
           title={textos.titulo}
-          subtitle={`${veiculosFiltrados.length} de ${veiculos.length} veículos listados`}
+          subtitle={`${veiculosFiltrados.length} de ${veiculos.length} veículos listados${totais.inativos ? ` · ${totais.inativos} inativo(s)` : ''}`}
           newLabel={podeCadastrar ? 'Novo Veículo' : undefined}
           onNew={podeCadastrar ? () => setModalAberto(true) : undefined}
           onFilter={() => atualizarFiltros({ abertos: !filtrosAbertosMobile })}
@@ -296,6 +300,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
               { value: 'RESERVADO', label: 'Reservado' },
               { value: 'EM_USO', label: 'Em Uso' },
               { value: 'MANUTENCAO', label: 'Em Manutenção' },
+              { value: 'INATIVO', label: 'Inativo' },
             ]}
           />
 
@@ -433,8 +438,10 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
         veiculo={veiculoDetalhes}
         onClose={() => setVeiculoDetalhes(null)}
         onEditar={veiculoDetalhes && podeEditar(veiculoDetalhes) ? (v) => setVeiculoEditando(v) : undefined}
+        onAlterarSituacao={veiculoDetalhes && podeEditar(veiculoDetalhes) ? (v) => setVeiculoSituacao(v) : undefined}
         onNovoAbastecimento={
-          veiculoDetalhes && podeNaFrota('abastecimentos.registrar', veiculoDetalhes.tipo_frota)
+          // Veículo inativo não é abastecido (o servidor também recusa)
+          veiculoDetalhes && veiculoDetalhes.status !== 'INATIVO' && podeNaFrota('abastecimentos.registrar', veiculoDetalhes.tipo_frota)
             ? (v) => {
                 setVeiculoPreSelecionado(v);
                 setModalAbastecimentoAberto(true);
@@ -451,6 +458,22 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
         }
       />
 
+      {/* ── Inativar / reativar (SCRUM-407) ── */}
+      <ModalSituacaoVeiculo
+        veiculo={veiculoSituacao}
+        onClose={() => setVeiculoSituacao(null)}
+        onConcluido={(atualizado) => {
+          setVeiculoSituacao(null);
+          setVeiculoDetalhes(atualizado);
+          exibirFeedback(
+            atualizado.status === 'INATIVO'
+              ? `Veículo ${atualizado.placa} inativado. Ele não aparece mais para agendamentos e alocações.`
+              : `Veículo ${atualizado.placa} reativado.`,
+          );
+          void carregarVeiculos();
+        }}
+      />
+
       {/* ── Modal de Abastecimento (Ação Rápida do Drawer) ── */}
       {modalAbastecimentoAberto && (
         <ModalAbastecimento
@@ -459,7 +482,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
             setVeiculoPreSelecionado(null);
           }}
           onSalvar={handleSalvarAbastecimento}
-          filtrarVeiculo={(v) => podeNaFrota('abastecimentos.registrar', v.tipo_frota)}
+          filtrarVeiculo={(v) => v.status !== 'INATIVO' && podeNaFrota('abastecimentos.registrar', v.tipo_frota)}
           veiculoIdInicial={
             veiculoPreSelecionado ? String(veiculoPreSelecionado.id) : undefined
           }

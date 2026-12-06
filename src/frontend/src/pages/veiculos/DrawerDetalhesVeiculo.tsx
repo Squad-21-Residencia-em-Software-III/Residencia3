@@ -6,9 +6,11 @@ import {
   Gauge,
   History,
   Pencil,
+  Power,
+  PowerOff,
   Users,
 } from 'lucide-react';
-import { Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
+import { Alert, Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
 import type { Veiculo } from '../../types/veiculo';
 import type { Manutencao } from '../../types/manutencao';
 import type { Abastecimento } from '../../types/abastecimento';
@@ -28,7 +30,17 @@ interface DrawerDetalhesVeiculoProps {
   onNovoAbastecimento?: (veiculo: Veiculo) => void;
   onNovaMulta?: (veiculo: Veiculo) => void;
   onEditar?: (veiculo: Veiculo) => void;
+  /** Inativar ou reativar (SCRUM-407); só para quem gerencia a frota do veículo. */
+  onAlterarSituacao?: (veiculo: Veiculo) => void;
 }
+
+const ROTULO_STATUS: Record<string, string> = {
+  DISPONIVEL: 'Disponível',
+  RESERVADO: 'Reservado',
+  EM_USO: 'Em Uso',
+  MANUTENCAO: 'Em Manutenção',
+  INATIVO: 'Inativo',
+};
 
 function obterBadgeToneStatus(status: string): BadgeTone {
   switch (status) {
@@ -38,6 +50,10 @@ function obterBadgeToneStatus(status: string): BadgeTone {
       return 'danger';
     case 'EM_VIAGEM':
     case 'ALOCADO':
+      return 'info';
+    case 'RESERVADO':
+      return 'warning';
+    case 'EM_USO':
       return 'info';
     case 'INATIVO':
     default:
@@ -51,6 +67,7 @@ export function DrawerDetalhesVeiculo({
   onNovoAbastecimento,
   onNovaMulta,
   onEditar,
+  onAlterarSituacao,
 }: DrawerDetalhesVeiculoProps) {
   const navigate = useNavigate();
   const { pode, podeVerDetalhesDaFrota } = usePermissao();
@@ -138,6 +155,7 @@ export function DrawerDetalhesVeiculo({
   }, [veiculoState, manutencoes, abastecimentos, multas]);
 
   if (!veiculoState) return null;
+  const inativo = veiculoState.status === 'INATIVO';
 
   return (
     <Drawer
@@ -166,18 +184,28 @@ export function DrawerDetalhesVeiculo({
             <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
               <span>Status:</span>
               <Badge tone={obterBadgeToneStatus(veiculoState.status)}>
-                {veiculoState.status === 'DISPONIVEL'
-                  ? 'Disponível'
-                  : veiculoState.status === 'MANUTENCAO'
-                    ? 'Em Manutenção'
-                    : veiculoState.status}
+                {ROTULO_STATUS[veiculoState.status] ?? veiculoState.status}
               </Badge>
             </div>
           </div>
         </div>
       }
-      footer={onEditar ? (
-        <div className="flex w-full items-center justify-end gap-3">
+      footer={onEditar || onAlterarSituacao ? (
+        <div className="flex w-full flex-wrap items-center justify-end gap-3">
+          {onAlterarSituacao && (
+            <Button
+              variant={inativo ? 'outline' : 'danger-outline'}
+              size="sm"
+              onClick={() => onAlterarSituacao(veiculoState)}
+            >
+              {inativo ? (
+                <><Power size={13} className="mr-1" aria-hidden="true" /> Reativar Veículo</>
+              ) : (
+                <><PowerOff size={13} className="mr-1" aria-hidden="true" /> Inativar Veículo</>
+              )}
+            </Button>
+          )}
+          {onEditar && (
           <Button
             variant="outline"
             size="sm"
@@ -188,10 +216,17 @@ export function DrawerDetalhesVeiculo({
           >
             <Pencil size={13} className="mr-1" /> Editar Veículo
           </Button>
+          )}
         </div>
       ) : undefined}
     >
       <div className="flex flex-col gap-6">
+        {inativo && (
+          <Alert tone="warning">
+            Veículo inativo: fora de circulação, não pode ser agendado, alocado nem abastecido. Manutenções continuam
+            permitidas e o histórico está disponível abaixo.
+          </Alert>
+        )}
         {/* 1. Barra de Ações Rápidas (só as que o perfil pode usar neste veículo) */}
         {(onNovoAbastecimento || onNovaMulta) && (
           <div>
