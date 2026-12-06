@@ -255,8 +255,9 @@ describe('ModalMotorista: recuperação e concorrência', () => {
     });
     expect(motoristasApi.atualizar).toHaveBeenCalledTimes(1);
     expect(campo(/Validade da CNH/)).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Fechar' })).toBeDisabled();
+    // SCRUM-325: o X é a única saída; não há "Cancelar" repetindo a mesma ação.
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(props.onClose).not.toHaveBeenCalled();
 

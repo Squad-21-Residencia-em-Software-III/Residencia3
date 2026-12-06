@@ -141,6 +141,51 @@ describe('Modal', () => {
     expect(abrir).toHaveFocus();
   });
 
+  it('o X fecha por mouse e toque', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    const abrir = screen.getByRole('button', { name: 'Abrir formulário' });
+    await user.click(abrir);
+    await user.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(aoFechar).toHaveBeenCalledOnce();
+
+    await user.click(abrir);
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button', { name: 'Fechar' }) });
+    expect(aoFechar).toHaveBeenCalledTimes(2);
+  });
+
+  it('o X fecha pelo teclado', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    await user.click(screen.getByRole('button', { name: 'Abrir formulário' }));
+    screen.getByRole('button', { name: 'Fechar' }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(aoFechar).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('oculta só o Cancelar do rodapé automático quando solicitado', () => {
+    render(
+      <Modal
+        isOpen
+        title="Registrar multa"
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        confirmLabel="Registrar multa"
+        hideCancelButton
+      >
+        <p>Dados da multa</p>
+      </Modal>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Registrar multa' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fechar' })).toBeInTheDocument();
+  });
+
   it('com dois diálogos, Escape fecha só o de cima', async () => {
     const user = userEvent.setup();
     function Empilhados() {

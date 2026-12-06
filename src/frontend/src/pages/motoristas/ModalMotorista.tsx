@@ -368,9 +368,6 @@ function FormularioMotorista({ modo, motoristaId, usuarioInicialId, onClose, onS
 
         {/* Rodapé de ações */}
         <div className="mt-2 flex flex-wrap justify-end gap-2 border-t border-divider pt-3">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button variant="primary" type="submit" disabled={bloqueado}>
             {salvando ? 'Salvando...' : modo === 'criar' ? 'Cadastrar Motorista' : 'Salvar alterações'}
           </Button>
