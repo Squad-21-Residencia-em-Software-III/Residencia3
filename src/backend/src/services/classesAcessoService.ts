@@ -1,6 +1,8 @@
 import { auditarReatribuicao } from './auditoriaReatribuicao';
 import type { Knex } from 'knex';
 import { authService } from './authService';
+import { travarAgendaSvo } from './agendaSvoService';
+import { usuarioModel } from '../models/usuarioModel';
 import { manterVinculosNaTransicao } from './transicaoPerfilUsuario';
 import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
@@ -33,7 +35,7 @@ interface AtorComConcessoes extends AtorRBAC {
 interface ContextoTransacional {
   ator: AtorComConcessoes;
   perfis: Map<number, PerfilAcessoRBAC>;
-  usuarios: Map<number, { id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number }>;
+  usuarios: Map<number, Awaited<ReturnType<typeof classesAcessoModel.bloquearUsuarios>>[number]>;
 }
 
 function chave(c: Pick<ConcessaoRBAC, 'codigo' | 'operacao' | 'alcance'>): string {
@@ -106,7 +108,7 @@ async function prepararTransacao(
   const actorId = sessao.id;
   const atorInicial = await classesAcessoModel.buscarUsuario(actorId, trx);
   if (!atorInicial) throw new AppError('Usuário não autorizado', 401);
-  const usuariosIniciais = new Map<number, { id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number }>();
+  const usuariosIniciais = new Map<number, Awaited<ReturnType<typeof classesAcessoModel.bloquearUsuarios>>[number]>();
 
   for (const id of [...new Set(usuariosAlvo)]) {
     const usuario = await classesAcessoModel.buscarUsuario(id, trx);
@@ -528,10 +530,13 @@ export const classesAcessoService = {
 
   async atribuir(sessao: SessaoAdministrativa, usuarioId: number, dados: AtribuicaoClasseAcessoInput) {
     return transacionar(async (trx) => {
+      await travarAgendaSvo(trx);
+      await usuarioModel.travarAdministracao(trx);
       const { ator, perfis, usuarios } = await prepararTransacao(
         sessao, 'atribuir', [dados.perfil_acesso_id], [usuarioId], trx,
       );
       const usuario = usuarios.get(usuarioId)!;
+      if (usuario.removido_em) throw new AppError('Esta conta foi removida definitivamente', 409, 'USUARIO_REMOVIDO');
       const origem = perfis.get(usuario.perfil_acesso_id);
       const destino = perfis.get(dados.perfil_acesso_id)!;
       if (!origem || destino.estado !== 'ATIVO') throw new AppError('A classe de destino precisa estar ativa', 409, 'CLASSE_INATIVA');

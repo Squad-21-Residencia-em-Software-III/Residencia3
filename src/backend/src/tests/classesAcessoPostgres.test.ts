@@ -514,10 +514,17 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     const classeId = legadas.SOLICITANTE;
     const ativos = await Promise.all([conta('SOLICITANTE'), conta('SOLICITANTE')]);
     const inativo = await conta('SOLICITANTE', false);
+    const removido = await conta('SOLICITANTE');
+    await api.delete('/api/usuarios/' + removido.id).auth(admin.token, { type: 'bearer' })
+      .send({ motivo: 'Conta sintética arquivada para o teste D50', estrategia: 'ARQUIVAMENTO_DEFINITIVO' }).expect(200);
+    const arquivado = await registro(removido.id);
+    await atribuir(removido.id, legadas.GESTOR_FROTA).expect(409)
+      .expect(({ body }) => expect(body.codigo).toBe('USUARIO_REMOVIDO'));
     const sessoes = await Promise.all(ativos.map((u) => login(u.email)));
     const versao = (await classe(classeId)).versao_permissoes;
     await editar(classeId, { concessoes: [veiculosAdm], versaoEsperada: versao }).expect(200);
     expect((await classe(classeId)).versao_permissoes).toBe(versao + 1);
+    expect(await registro(removido.id)).toEqual(arquivado);
     for (const usuario of [...ativos, inativo]) {
       expect((await registro(usuario.id)).versao_sessao).toBe(usuario.versao_sessao + 1);
     }

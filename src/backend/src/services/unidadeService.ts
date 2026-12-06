@@ -161,7 +161,7 @@ export const unidadeService = {
       }
 
       const gestor = await usuarioModel.buscarPorId(gestorId, trx);
-      if (!gestor) {
+      if (!gestor || gestor.removido_em) {
         throw new AppError('Usuário não encontrado', 404);
       }
 

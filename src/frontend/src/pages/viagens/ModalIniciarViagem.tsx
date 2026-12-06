@@ -227,6 +227,7 @@ export function ModalIniciarViagem({
       gerenciarFoco
       ajustarAoTeclado
       bloquearFechamento={salvando}
+      fecharComEscape={false}
       folhaInferior={compacto}
     >
       <form noValidate onSubmit={handleSubmit}>

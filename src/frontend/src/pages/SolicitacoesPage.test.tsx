@@ -152,6 +152,45 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.queryByRole('button', { name: /Nova Solicitação/ })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['aprovadas', 'Unidade aprovada', 'Hospital Regional'],
+    ['pendentes', 'Hospital Regional', 'Unidade aprovada'],
+  ])('SCRUM-318: abre já filtrada por ?status=%s', async (parametro, visivel, oculto) => {
+    sessao.perfil = 'GESTOR_FROTA';
+    api.listar.mockResolvedValue([
+      pendente,
+      { ...pendente, id: 10, destino: 'Unidade aprovada', status: 'APROVADA' },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={[`/solicitacoes?status=${parametro}`]}>
+        <SolicitacoesPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(visivel)).toBeInTheDocument();
+    expect(screen.queryByText(oculto)).not.toBeInTheDocument();
+    // os filtros abrem para mostrar por que a lista está reduzida
+    expect(screen.getByLabelText('Filtrar por status')).toBeVisible();
+  });
+
+  it('SCRUM-318: ignora ?status desconhecido e mostra todas', async () => {
+    sessao.perfil = 'GESTOR_FROTA';
+    api.listar.mockResolvedValue([
+      pendente,
+      { ...pendente, id: 10, destino: 'Unidade aprovada', status: 'APROVADA' },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/solicitacoes?status=xyz']}>
+        <SolicitacoesPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Unidade aprovada')).toBeInTheDocument();
+    expect(screen.getByText('Hospital Regional')).toBeInTheDocument();
+  });
+
   describe('ordenação da tabela', () => {
     const lista: SolicitacaoViagem[] = [
       { ...pendente, id: 1, destino: 'Bravo', finalidade: 'Curso', data_saida_desejada: '2026-11-22T08:00:00' },
@@ -249,7 +288,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(await screen.findByText('Destino A'));
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /Aprovar Solicitação/ }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getByText('Destino B'));
       painel = await screen.findByRole('dialog');
       expect(within(painel).getByText('Solicitação #10')).toBeInTheDocument();
@@ -308,7 +347,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(within(painel).getByRole('button', { name: /^Recusar$/ }));
       await user.type(within(painel).getByLabelText(/Justificativa da Recusa/), 'Sem veículo');
       await user.click(within(painel).getByRole('button', { name: 'Confirmar Recusa' }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getByText('Destino B'));
       painel = await screen.findByRole('dialog');
 
@@ -335,7 +374,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(await screen.findByText('Destino A'));
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /Aprovar Solicitação/ }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Destino A')[0]);
       painel = await screen.findByRole('dialog');
       expect(within(painel).getByRole('button', { name: /Aprovar Solicitação/ })).toBeDisabled();
@@ -359,7 +398,7 @@ describe('SolicitacoesPage por perfil', () => {
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /^Recusar$/ }));
       await user.type(within(painel).getByLabelText(/Justificativa da Recusa/), 'Justificativa antiga');
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Hospital Regional')[0]);
       painel = await screen.findByRole('dialog');
 
@@ -381,7 +420,7 @@ describe('SolicitacoesPage por perfil', () => {
       expect(await within(painel).findByText('Falha temporária da API')).toBeInTheDocument();
       expect(within(painel).getByRole('button', { name: /Aprovar Solicitação/ })).toBeEnabled();
 
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Hospital Regional')[0]);
       painel = await screen.findByRole('dialog');
 

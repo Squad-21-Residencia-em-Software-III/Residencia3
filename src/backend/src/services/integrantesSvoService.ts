@@ -15,7 +15,11 @@ async function auditar(trx: import('knex').Knex.Transaction, autor: number, acao
 export const integrantesSvoService = {
   async atualizar(id: number, dados: { nome?: string; email?: string }, autor: number) {
     try { return await db.transaction(async (trx) => {
-      const usuario = await trx('usuarios').where({ id, perfil: PERFIS.INTEGRANTE_SVO }).forUpdate().first('id');
+      const usuario = await trx('usuarios')
+        .where({ id, perfil: PERFIS.INTEGRANTE_SVO })
+        .whereNull('removido_em')
+        .forUpdate()
+        .first('id');
       if (!usuario) throw new AppError('Integrante SVO não encontrado', 404);
       if (dados.email && await trx('usuarios').where({ email: dados.email }).whereNot({ id }).first('id')) {
         throw new AppError('Já existe um usuário cadastrado com este e-mail', 409);

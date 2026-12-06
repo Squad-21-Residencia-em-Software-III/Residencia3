@@ -241,7 +241,9 @@ async function bloquearMotorista(trx: Knex.Transaction, id: number) {
   if (!motorista) {
     throw new AppError('Motorista não encontrado', 404);
   }
-  if (STATUS_MOTORISTA_BLOQUEADO.includes(motorista.status)) {
+  const conta = motorista.usuario_id == null ? undefined
+    : await trx('usuarios as conta_motorista').where({ id: motorista.usuario_id }).forShare().first('ativo', 'removido_em');
+  if ((conta && (!conta.ativo || conta.removido_em)) || STATUS_MOTORISTA_BLOQUEADO.includes(motorista.status)) {
     throw new AppError('O motorista não está disponível', 400);
   }
   return motorista;

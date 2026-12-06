@@ -79,9 +79,9 @@ export const classesAcessoModel = {
 
   async buscarUsuario(id: number, conn: ConexaoRBAC = db) {
     const row = await conn('usuarios')
-      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo', 'versao_autorizacao')
+      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo', 'versao_autorizacao', 'removido_em')
       .where({ id }).first() as {
-      id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number;
+      id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number; removido_em: Date | null;
     } | undefined;
     return row ? {
       ...row, id: Number(row.id), perfil_acesso_id: Number(row.perfil_acesso_id),
@@ -115,11 +115,11 @@ export const classesAcessoModel = {
     const unicos = [...new Set(ids)].sort((a, b) => a - b);
     if (unicos.length === 0) return [];
     return trx('usuarios')
-      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo', 'versao_autorizacao')
+      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo', 'versao_autorizacao', 'removido_em')
       .whereIn('id', unicos)
       .orderBy('id')
       .forNoKeyUpdate() as Promise<Array<{
-        id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number;
+        id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number; removido_em: Date | null;
       }>>;
   },
 
@@ -304,7 +304,7 @@ export const classesAcessoModel = {
       versao_permissoes: trx.raw('versao_permissoes + 1'),
       atualizado_em: trx.fn.now(),
     });
-    const afetados = await trx('usuarios').where({ perfil_acesso_id: id })
+    const afetados = await trx('usuarios').where({ perfil_acesso_id: id }).whereNull('removido_em')
       .update({ versao_sessao: trx.raw('versao_sessao + 1') })
       .returning(['id', 'nome']) as Array<{ id: number; nome: string }>;
     return {

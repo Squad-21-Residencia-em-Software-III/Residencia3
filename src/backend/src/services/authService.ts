@@ -64,8 +64,8 @@ async function registrarTentativaRecusada(usuarioId: number | null, acao: string
 const agoraEmSegundos = () => Math.floor(Date.now() / 1000);
 
 function semDadosSensiveis(usuario: UsuarioComSenha): Usuario {
-  const { senha: _hash, versao_sessao: _versao, ...usuarioPublico } = usuario;
-  return usuarioPublico;
+  const { id, nome, email, tipo_usuario, perfil, ativo } = usuario;
+  return { id, nome, email, tipo_usuario, perfil, ativo };
 }
 
 function assinar(usuario: UsuarioComSenha, typ: TipoToken, expiraEm: number, sessaoExp: number, sid: string): string {
@@ -146,7 +146,7 @@ async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction, bl
   const usuario = trx
     ? await (bloquear ? usuarioModel.buscarPorIdComSenha(id, trx) : usuarioModel.buscarPorIdComSenha(id, trx, false))
     : await usuarioModel.buscarPorIdComSenha(id);
-  if (!usuario || usuario.versao_sessao !== payload.sv) {
+  if (!usuario || usuario.removido_em || usuario.versao_sessao !== payload.sv) {
     throw new AppError(TOKEN_INVALIDO, 401);
   }
   if (!usuario.ativo) {
@@ -158,25 +158,26 @@ async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction, bl
 export const authService = {
   async login({ email, senha }: LoginInput): Promise<SessaoEmitida> {
     const usuario = await usuarioModel.buscarPorEmailComSenha(email);
-    const senhaConfere = await senhaService.comparar(senha, usuario?.senha ?? HASH_FICTICIO);
+    const contaValida = usuario && !usuario.removido_em ? usuario : undefined;
+    const senhaConfere = await senhaService.comparar(senha, contaValida?.senha ?? HASH_FICTICIO);
 
-    if (!usuario) {
+    if (!contaValida) {
       await registrarTentativaRecusada(null, 'LOGIN_FALHOU motivo=USUARIO_NAO_ENCONTRADO');
       throw new AppError(CREDENCIAIS_INVALIDAS, 401);
     }
     if (!senhaConfere) {
-      await registrarTentativaRecusada(usuario.id, 'LOGIN_FALHOU motivo=SENHA_INCORRETA');
+      await registrarTentativaRecusada(contaValida.id, 'LOGIN_FALHOU motivo=SENHA_INCORRETA');
       throw new AppError(CREDENCIAIS_INVALIDAS, 401);
     }
-    if (!usuario.ativo) {
-      await registrarTentativaRecusada(usuario.id, 'LOGIN_RECUSADO motivo=USUARIO_INATIVO');
+    if (!contaValida.ativo) {
+      await registrarTentativaRecusada(contaValida.id, 'LOGIN_RECUSADO motivo=USUARIO_INATIVO');
       throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403);
     }
 
-    const sessao = emitirSessao(usuario);
+    const sessao = emitirSessao(contaValida);
 
     await auditoriaModel.registrar({
-      usuario_id: usuario.id,
+      usuario_id: contaValida.id,
       acao: 'LOGIN',
       modulo: MODULOS_AUDITORIA.AUTENTICACAO,
     });
@@ -220,6 +221,10 @@ export const authService = {
 
     const hash = await senhaService.gerarHash(novaSenha);
     const versaoSessao = await db.transaction(async (trx) => {
+      const atual = await usuarioModel.buscarPorIdParaAtualizar(usuarioId, trx);
+      if (!atual?.ativo || atual.removido_em || atual.versao_sessao !== usuario.versao_sessao) {
+        throw new AppError(TOKEN_INVALIDO, 401);
+      }
       await usuarioModel.atualizar(usuarioId, { senha: hash }, trx);
       const versao = await usuarioModel.incrementarVersaoSessao(usuarioId, trx);
       await auditoriaModel.registrar(

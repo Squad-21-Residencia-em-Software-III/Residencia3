@@ -22,8 +22,9 @@ it('preserva o modal durante o envio concorrente e permite tentar novamente apó
   expect(onSalvar).toHaveBeenCalledTimes(1);
   expect(senha).toBeDisabled();
   expect(confirmacao).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Fechar' })).toBeDisabled();
+  // SCRUM-325: o X é a única saída; não há "Cancelar" repetindo a mesma ação.
+  expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent('Salvando nova senha');
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(onClose).not.toHaveBeenCalled();

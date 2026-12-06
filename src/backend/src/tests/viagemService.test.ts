@@ -213,6 +213,9 @@ function responder(
         id: vinculo.id,
       })), chamadas);
 
+    case 'usuarios as conta_motorista':
+      return { ativo: true, removido_em: null };
+
     case 'usuarios': {
       if (temChamada(chamadas, 'forShare') && !temChamada(chamadas, 'whereIn', 'id')) {
         const motorista = estado.motorista;

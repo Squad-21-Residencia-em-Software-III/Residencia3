@@ -66,6 +66,7 @@ describe('usuarioService.redefinirSenha', () => {
     vi.spyOn(classesAcessoModel, 'bloquearPerfis').mockResolvedValue([{ id: 1, estado: 'ATIVO', codigo_legado: 'ADMINISTRADOR' }] as never);
     vi.spyOn(classesAcessoModel, 'bloquearUsuarios').mockResolvedValue([admin, alvo] as never);
     vi.spyOn(authService, 'sessaoDeCaptura').mockResolvedValue({ usuario: admin } as never);
+    vi.spyOn(usuarioModel, 'travarAdministracao').mockResolvedValue(undefined);
     vi.spyOn(usuarioModel, 'buscarPorId').mockResolvedValue({ id: 2 } as never);
     vi.spyOn(usuarioModel, 'atualizar').mockResolvedValue({ id: 2 } as never);
   });
