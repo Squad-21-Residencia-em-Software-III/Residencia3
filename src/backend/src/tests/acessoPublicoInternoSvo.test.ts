@@ -102,6 +102,7 @@ function usuarioSintetico(
     ativo: true,
     senha: 'hash-nao-utilizado',
     versao_sessao: 1,
+    versao_autorizacao: 1,
     ...overrides,
   };
 }

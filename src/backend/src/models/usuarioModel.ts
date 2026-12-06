@@ -14,12 +14,13 @@ export interface UsuarioComSenha {
   ativo: boolean;
   // Incrementada ao alterar/redefinir a senha ou remover a conta; tokens com versão anterior são recusados
   versao_sessao: number;
+  versao_autorizacao: number;
   removido_em?: Date | string | null;
   removido_por?: number | null;
   motivo_remocao?: string | null;
 }
 
-export type Usuario = Omit<UsuarioComSenha, 'senha' | 'versao_sessao'>;
+export type Usuario = Omit<UsuarioComSenha, 'senha' | 'versao_sessao' | 'versao_autorizacao'>;
 
 export interface BloqueioRemocaoUsuario {
   codigo: string;
@@ -47,7 +48,7 @@ export interface NovoUsuario {
   ativo?: boolean;
 }
 
-export type AlteracoesUsuario = Partial<Omit<UsuarioComSenha, 'id' | 'versao_sessao'>>;
+export type AlteracoesUsuario = Partial<Omit<UsuarioComSenha, 'id' | 'versao_sessao' | 'versao_autorizacao'>>;
 
 export interface FiltrosUsuarios {
   pagina: number;
@@ -125,14 +126,14 @@ export const usuarioModel = {
 
   async buscarPorIdComSenha(id: number, trx?: Knex.Transaction, bloquear = true): Promise<UsuarioComSenha | undefined> {
     const consulta = (trx ?? db)<UsuarioComSenha>(TABELA)
-      .select(...COLUNAS_PUBLICAS, 'senha', 'versao_sessao', 'removido_em')
+      .select(...COLUNAS_PUBLICAS, 'senha', 'versao_sessao', 'versao_autorizacao', 'removido_em')
       .where({ id });
     return (trx && bloquear ? consulta.forShare() : consulta).first();
   },
 
   async buscarPorEmailComSenha(email: string): Promise<UsuarioComSenha | undefined> {
     return db<UsuarioComSenha>(TABELA)
-      .select(...COLUNAS_PUBLICAS, 'senha', 'versao_sessao')
+      .select(...COLUNAS_PUBLICAS, 'senha', 'versao_sessao', 'versao_autorizacao')
       .where({ email })
       .whereNull('removido_em')
       .first();

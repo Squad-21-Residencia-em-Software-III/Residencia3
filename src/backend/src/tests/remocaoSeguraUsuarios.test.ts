@@ -66,6 +66,7 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
       tipo_usuario: PERFIS.ADMINISTRADOR,
       ativo: true,
       versao_sessao: 1,
+      versao_autorizacao: 1,
       removido_em: null,
     });
     vi.mocked(usuarioModel.contarAdminsAtivos).mockResolvedValueOnce(1);
@@ -85,6 +86,7 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
       tipo_usuario: PERFIS.GESTOR_FROTA,
       ativo: true,
       versao_sessao: 1,
+      versao_autorizacao: 1,
       removido_em: null,
     });
     vi.mocked(usuarioModel.inspecionarDependenciasRemocao).mockResolvedValueOnce({
@@ -108,6 +110,7 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
       tipo_usuario: PERFIS.SOLICITANTE,
       ativo: true,
       versao_sessao: 1,
+      versao_autorizacao: 1,
       removido_em: null,
     });
     vi.mocked(usuarioModel.inspecionarDependenciasRemocao).mockResolvedValueOnce({
@@ -146,6 +149,7 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
       tipo_usuario: 'MOTORISTA',
       ativo: false,
       versao_sessao: 3,
+      versao_autorizacao: 1,
       removido_em: null,
     };
     const inspecao = {

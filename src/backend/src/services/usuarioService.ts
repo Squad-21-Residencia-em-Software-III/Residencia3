@@ -280,7 +280,7 @@ export const usuarioService = {
       });
     }
 
-    if (usuario.perfil === PERFIS.ADMINISTRADOR && usuario.ativo) {
+    if (usuario.ativo && (await classesAcessoModel.buscarAtor(id))?.codigoLegado === PERFIS.ADMINISTRADOR) {
       const totalAdminsAtivos = await usuarioModel.contarAdminsAtivos();
       if (totalAdminsAtivos <= 1) {
         bloqueios.push({

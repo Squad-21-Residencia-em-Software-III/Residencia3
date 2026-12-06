@@ -44,6 +44,7 @@ const usuarioBase = (): UsuarioComSenha =>
     tipo_usuario: 'GESTOR_FROTA',
     ativo: true,
     versao_sessao: 1,
+    versao_autorizacao: 1,
   }) as UsuarioComSenha;
 
 async function login() {
@@ -109,6 +110,14 @@ describe('Emissão do token', () => {
 });
 
 describe('Validação do access token', () => {
+  it('aceita access legado somente na versão de autorização inicial', async () => {
+    const { resposta: { token } } = await login();
+    const legado = reassinar(token, { av: undefined });
+    await expect(authService.usuarioDoToken(legado)).resolves.toMatchObject({ id: 7 });
+    usuarioNoBanco = { ...usuarioBase(), versao_autorizacao: 2 };
+    await expect(authService.usuarioDoToken(legado)).rejects.toMatchObject({ statusCode: 401 });
+  });
+
   it('aceita um token válido e devolve o usuário do banco, sem a senha', async () => {
     const { resposta: { token } } = await login();
     usuarioNoBanco = { ...usuarioBase(), perfil: 'ADMINISTRADOR' as UsuarioComSenha['perfil'] };

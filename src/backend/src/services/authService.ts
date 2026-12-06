@@ -23,6 +23,7 @@ interface PayloadToken {
   perfil: Perfil;
   // Versão da sessão do usuário (usuarios.versao_sessao): muda ao alterar ou redefinir a senha
   sv: number;
+  av?: number;
   sid?: string;
   // Fim absoluto da sessão (segundos); a renovação não o estende
   sessao_exp: number;
@@ -70,7 +71,7 @@ function semDadosSensiveis(usuario: UsuarioComSenha): Usuario {
 
 function assinar(usuario: UsuarioComSenha, typ: TipoToken, expiraEm: number, sessaoExp: number, sid: string): string {
   return jwt.sign(
-    { typ, perfil: usuario.perfil, sv: usuario.versao_sessao, sessao_exp: sessaoExp, sid },
+    { typ, perfil: usuario.perfil, sv: usuario.versao_sessao, av: usuario.versao_autorizacao, sessao_exp: sessaoExp, sid },
     env.jwtSecret,
     {
       algorithm: JWT_ALGORITMO,
@@ -111,11 +112,13 @@ function payloadValido(payload: unknown, typ: TipoToken): payload is PayloadToke
     typeof p.sv === 'number' &&
     Number.isInteger(p.sv) &&
     p.sv >= 1 &&
+    (p.av === undefined || (typeof p.av === 'number' && Number.isSafeInteger(p.av) && p.av >= 1)) &&
     (p.sid === undefined || (typeof p.sid === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(p.sid))) &&
     typeof p.iat === 'number' &&
     typeof p.exp === 'number' &&
     typeof p.sessao_exp === 'number' &&
-    p.exp <= p.sessao_exp
+    p.exp <= p.sessao_exp &&
+    p.sessao_exp > agoraEmSegundos()
   );
 }
 
@@ -147,6 +150,10 @@ async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction, bl
     ? await (bloquear ? usuarioModel.buscarPorIdComSenha(id, trx) : usuarioModel.buscarPorIdComSenha(id, trx, false))
     : await usuarioModel.buscarPorIdComSenha(id);
   if (!usuario || usuario.removido_em || usuario.versao_sessao !== payload.sv) {
+    throw new AppError(TOKEN_INVALIDO, 401);
+  }
+  // Tokens anteriores à versão de autorização só valem para contas ainda na versão inicial.
+  if (payload.typ === 'access' && (payload.av ?? 1) !== usuario.versao_autorizacao) {
     throw new AppError(TOKEN_INVALIDO, 401);
   }
   if (!usuario.ativo) {
@@ -192,7 +199,7 @@ export const authService = {
 
   async sessaoDeCaptura(token: string, trx?: Knex.Transaction, bloquear = true) {
     const payload = verificar(token, 'access');
-    if (!payload.sid || payload.sessao_exp <= agoraEmSegundos()) {
+    if (!payload.sid) {
       throw new AppError(TOKEN_INVALIDO, 401);
     }
     const usuario = await usuarioDaSessao(payload, trx, bloquear);
@@ -202,10 +209,6 @@ export const authService = {
   // Emite um novo par de tokens sem estender o fim da sessão aberta no login
   async renovarSessao(refreshToken: string): Promise<SessaoEmitida> {
     const payload = verificar(refreshToken, 'refresh');
-    // A tolerância de relógio do verify não pode prolongar uma sessão já encerrada
-    if (payload.sessao_exp <= agoraEmSegundos()) {
-      throw new AppError(TOKEN_INVALIDO, 401);
-    }
     const usuario = await usuarioDaSessao(payload);
     return emitirSessao(usuario, payload.sessao_exp, payload.sid);
   },
@@ -222,7 +225,8 @@ export const authService = {
     const hash = await senhaService.gerarHash(novaSenha);
     const versaoSessao = await db.transaction(async (trx) => {
       const atual = await usuarioModel.buscarPorIdParaAtualizar(usuarioId, trx);
-      if (!atual?.ativo || atual.removido_em || atual.versao_sessao !== usuario.versao_sessao) {
+      if (!atual?.ativo || atual.removido_em || atual.versao_sessao !== usuario.versao_sessao ||
+          atual.versao_autorizacao !== usuario.versao_autorizacao) {
         throw new AppError(TOKEN_INVALIDO, 401);
       }
       await usuarioModel.atualizar(usuarioId, { senha: hash }, trx);

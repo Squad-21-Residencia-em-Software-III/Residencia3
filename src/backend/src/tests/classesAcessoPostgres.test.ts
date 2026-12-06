@@ -510,6 +510,19 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     await estado(legadas.SOLICITANTE, 'DESATIVADO').expect(409);
   });
 
+  it('invalida o acesso anterior à reatribuição e preserva o prazo do refresh em D49', async () => {
+    const usuario = await conta('SOLICITANTE');
+    const antiga = await login(usuario.email);
+
+    await atribuir(usuario.id, legadas.GESTOR_FROTA).expect(200);
+    await expect(auth.usuarioDoToken(antiga.resposta.token)).rejects.toMatchObject({ statusCode: 401 });
+    await expect(auth.sessaoDeCaptura(antiga.resposta.token)).rejects.toMatchObject({ statusCode: 401 });
+    const renovada = await auth.renovarSessao(antiga.refreshToken);
+    expect(renovada.sessaoExp).toBe(antiga.sessaoExp);
+    await expect(auth.usuarioDoToken(renovada.resposta.token)).resolves.toMatchObject({ id: usuario.id, perfil: 'GESTOR_FROTA' });
+    expect((await registro(usuario.id)).versao_sessao).toBe(usuario.versao_sessao);
+  });
+
   it('revoga access e refresh na D50 e preserva outras classes, no-op e edições cosméticas', async () => {
     const classeId = legadas.SOLICITANTE;
     const ativos = await Promise.all([conta('SOLICITANTE'), conta('SOLICITANTE')]);
