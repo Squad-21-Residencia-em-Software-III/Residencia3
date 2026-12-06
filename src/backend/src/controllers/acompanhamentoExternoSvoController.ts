@@ -4,14 +4,18 @@ import { AppError } from '../errors/AppError';
 import { usuarioAutenticado } from '../middlewares/autenticar';
 import {
   MENSAGEM_CREDENCIAL_EXTERNA_INVALIDA,
+  MENSAGEM_RECUPERACAO_ACESSO_INVALIDA,
   acompanhamentoExternoSvoService,
 } from '../services/acompanhamentoExternoSvoService';
 import {
   CABECALHO_CHAVE_IDEMPOTENCIA,
+  CABECALHO_CODIGO_RECUPERACAO,
   CABECALHO_CREDENCIAL_EXTERNA,
   CABECALHO_PROVA_TENTATIVA,
   chaveIdempotenciaCriacaoSchema,
+  concluirRecuperacaoAcessoSchema,
   consultarAcompanhamentoBodySchema,
+  emitirRecuperacaoAcessoSchema,
   provaTentativaCriacaoSchema,
   recuperarComprovanteTentativaSchema,
   revogarCredencialExternaSchema,
@@ -153,6 +157,57 @@ export const acompanhamentoExternoSvoController = {
       id,
       motivo,
       autor
+    );
+
+    res.status(200).json(resultado);
+  },
+
+  async emitirRecuperacaoAcesso(req: Request, res: Response): Promise<void> {
+    aplicarCabecalhosSemCachePublico(res);
+    const { id } = idParamSchema.parse(req.params);
+    const dados = emitirRecuperacaoAcessoSchema.parse(req.body ?? {});
+    const autor = usuarioAutenticado(req);
+
+    const resultado =
+      await acompanhamentoExternoSvoService.emitirCodigoRecuperacaoAssistida(
+        id,
+        dados,
+        autor
+      );
+
+    res.status(201).json(resultado);
+  },
+
+  async concluirRecuperacaoAcesso(req: Request, res: Response): Promise<void> {
+    aplicarCabecalhosSemCachePublico(res);
+    garantirSemCredencialNaQueryString(req);
+
+    const parsed = concluirRecuperacaoAcessoSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      throw new AppError(
+        MENSAGEM_RECUPERACAO_ACESSO_INVALIDA,
+        401,
+        'RECUPERACAO_ACESSO_INVALIDA'
+      );
+    }
+
+    const codigoHeader = lerCabecalhoUnico(req, CABECALHO_CODIGO_RECUPERACAO);
+    if (
+      parsed.data.codigo_recuperacao &&
+      codigoHeader &&
+      parsed.data.codigo_recuperacao !== codigoHeader
+    ) {
+      throw new AppError(
+        MENSAGEM_RECUPERACAO_ACESSO_INVALIDA,
+        401,
+        'RECUPERACAO_ACESSO_INVALIDA'
+      );
+    }
+
+    const codigo = parsed.data.codigo_recuperacao ?? codigoHeader ?? '';
+    const resultado = await acompanhamentoExternoSvoService.concluirRecuperacaoAcesso(
+      codigo,
+      parsed.data.contato_confirmacao
     );
 
     res.status(200).json(resultado);

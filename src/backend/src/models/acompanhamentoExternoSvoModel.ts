@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import type { CanalVerificacaoRecuperacaoSvo } from '../validators/acompanhamentoExternoSvoSchemas';
 import type { StatusSolicitacaoSvo } from './solicitacaoSvoModel';
 
 export interface CredencialExternaEmitidaRow {
@@ -57,6 +58,7 @@ export interface RegistroAcompanhamentoExternoRow {
   versao_credencial: number;
   emitida_em: Date | string;
   revogada_em: Date | string | null;
+  credencial_rotacionada_id?: number | null;
   ordem_status:
     | 'AGUARDANDO_ALOCACAO'
     | 'ALOCADA'
@@ -89,6 +91,57 @@ export interface TentativaCriacaoExternaRow {
   verificada_em: Date;
 }
 
+export interface ElegibilidadeRecuperacaoAcessoRow {
+  solicitacao_id: number;
+  canal_origem: 'INTERNA' | 'EXTERNA';
+  protocolo: string | null;
+  status_solicitacao: StatusSolicitacaoSvo;
+  anonimizado_em: Date | string | null;
+  expurgado_em: Date | string | null;
+  encerrado_operacional_em: Date | string | null;
+  consulta_publica_expira_em: Date | string | null;
+  verificada_em: Date;
+}
+
+export interface RecuperacaoAcessoEmitidaRow {
+  id: number;
+  solicitacao_id: number;
+  canal_verificacao: CanalVerificacaoRecuperacaoSvo;
+  emitido_em: Date | string;
+  expira_em: Date | string;
+}
+
+export interface RecuperacaoAcessoAtivaRow {
+  id: number;
+  solicitacao_id: number;
+  codigo_digest: string;
+  versao_chave: number;
+  canal_verificacao: CanalVerificacaoRecuperacaoSvo;
+  emitido_em: Date | string;
+  expira_em: Date | string;
+  tentativas_falhas: number;
+  usado_em: Date | string | null;
+  cancelado_em: Date | string | null;
+  protocolo: string | null;
+  canal_origem: 'INTERNA' | 'EXTERNA';
+  status_solicitacao: StatusSolicitacaoSvo;
+  email_solicitante: string | null;
+  telefone_solicitante: string | null;
+  anonimizado_em: Date | string | null;
+  expurgado_em: Date | string | null;
+  encerrado_operacional_em: Date | string | null;
+  consulta_publica_expira_em: Date | string | null;
+  verificada_em: Date;
+}
+
+export interface CredencialRotacionadaEmitidaRow {
+  id: number;
+  solicitacao_id: number;
+  sequencia: number;
+  versao_credencial: number;
+  emitida_em: Date | string;
+}
+
 const COLUNAS_RETORNO_EMISSAO = [
   'solicitacao_id',
   'algoritmo_digest',
@@ -101,35 +154,6 @@ const COLUNAS_RETORNO_REVOGACAO = [
   'revogada_em',
   'revogada_motivo',
   'atualizado_em',
-] as const;
-
-// Projecao estrita: nao seleciona CPF, documento_falecido, informacoes_medicas,
-// motivo_recusa interno, cancelamento_justificativa_decisao interna, veiculo, motorista, equipe nem coordenadas GPS.
-const COLUNAS_ACOMPANHAMENTO_SEGURO = [
-  's.id as solicitacao_id',
-  's.canal_origem',
-  's.protocolo',
-  's.status as status_solicitacao',
-  's.criado_em',
-  's.confirmado_em',
-  'd.analise_iniciada_em',
-  'd.motivo_recusa_publico',
-  'd.cancelamento_status',
-  'd.cancelamento_solicitado_em',
-  'd.cancelamento_decidido_em',
-  'd.cancelamento_mensagem_publica',
-  'd.versao_dados',
-  'd.encerrado_operacional_em',
-  'd.consulta_publica_expira_em',
-  'd.atualizado_em as atualizado_em_dados',
-  'c.segredo_digest',
-  'c.algoritmo_digest',
-  'c.versao_credencial',
-  'c.emitida_em',
-  'c.revogada_em',
-  'ordem.status as ordem_status',
-  'ordem.data_hora_saida as ordem_saida_em',
-  'ordem.data_hora_conclusao as ordem_conclusao_em',
 ] as const;
 
 const COLUNAS_TENTATIVA_RECUPERACAO = [
@@ -188,6 +212,16 @@ export const acompanhamentoExternoSvoModel = {
       )
       .joinRaw(
         `LEFT JOIN LATERAL (
+          SELECT cr.id, cr.segredo_digest, cr.algoritmo_digest, cr.versao_credencial,
+                 cr.emitida_em, cr.revogada_em
+          FROM solicitacoes_svo_credenciais_rotacionadas cr
+          WHERE cr.solicitacao_id = s.id
+          ORDER BY cr.sequencia DESC
+          LIMIT 1
+        ) AS cred_rot ON TRUE`
+      )
+      .joinRaw(
+        `LEFT JOIN LATERAL (
           SELECT o.status, o.data_hora_saida, o.data_hora_conclusao
           FROM ordens_svo o
           WHERE o.solicitacao_id = s.id
@@ -199,7 +233,35 @@ export const acompanhamentoExternoSvoModel = {
         's.canal_origem': 'EXTERNA',
         's.protocolo': protocolo,
       })
-      .first<RegistroAcompanhamentoExternoRow>(...COLUNAS_ACOMPANHAMENTO_SEGURO);
+      .whereNull('d.anonimizado_em')
+      .whereNull('d.expurgado_em')
+      .first<RegistroAcompanhamentoExternoRow>(
+        's.id as solicitacao_id',
+        's.canal_origem',
+        's.protocolo',
+        's.status as status_solicitacao',
+        's.criado_em',
+        's.confirmado_em',
+        'd.analise_iniciada_em',
+        'd.motivo_recusa_publico',
+        'd.cancelamento_status',
+        'd.cancelamento_solicitado_em',
+        'd.cancelamento_decidido_em',
+        'd.cancelamento_mensagem_publica',
+        'd.versao_dados',
+        'd.encerrado_operacional_em',
+        'd.consulta_publica_expira_em',
+        'd.atualizado_em as atualizado_em_dados',
+        conexao.raw('COALESCE(cred_rot.segredo_digest, c.segredo_digest) AS segredo_digest'),
+        conexao.raw('COALESCE(cred_rot.algoritmo_digest, c.algoritmo_digest) AS algoritmo_digest'),
+        conexao.raw('COALESCE(cred_rot.versao_credencial, c.versao_credencial) AS versao_credencial'),
+        conexao.raw('COALESCE(cred_rot.emitida_em, c.emitida_em) AS emitida_em'),
+        conexao.raw('CASE WHEN cred_rot.id IS NOT NULL THEN cred_rot.revogada_em ELSE c.revogada_em END AS revogada_em'),
+        'cred_rot.id as credencial_rotacionada_id',
+        'ordem.status as ordem_status',
+        'ordem.data_hora_saida as ordem_saida_em',
+        'ordem.data_hora_conclusao as ordem_conclusao_em',
+      );
   },
 
   async buscarTentativaPorChaveIdempotencia(
@@ -237,8 +299,32 @@ export const acompanhamentoExternoSvoModel = {
   async registrarAcessoValidoSeAutorizado(
     solicitacaoId: number,
     agora: Date | undefined,
-    conexao: Knex = db
+    conexao: Knex = db,
+    credencialRotacionadaId?: number | null
   ): Promise<boolean> {
+    if (credencialRotacionadaId != null) {
+      const resultado = await conexao.raw<{ rows: Array<{ solicitacao_id: number }> }>(
+        `UPDATE solicitacoes_svo_credenciais_rotacionadas AS cr
+            SET ultimo_acesso_em = GREATEST(cr.ultimo_acesso_em, cr.emitida_em, COALESCE(?::timestamptz, clock_timestamp())),
+                atualizado_em = GREATEST(cr.atualizado_em, COALESCE(?::timestamptz, clock_timestamp()))
+           FROM solicitacoes_svo_dados_externos AS d
+           JOIN solicitacoes_svo AS s ON s.id = d.solicitacao_id
+          WHERE cr.id = ?
+            AND cr.solicitacao_id = ?
+            AND d.solicitacao_id = cr.solicitacao_id
+            AND d.anonimizado_em IS NULL
+            AND d.expurgado_em IS NULL
+            AND cr.revogada_em IS NULL
+            AND (
+              (s.status NOT IN ('CONCLUIDA', 'RECUSADA', 'CANCELADA') AND d.consulta_publica_expira_em IS NULL)
+              OR d.consulta_publica_expira_em > COALESCE(?::timestamptz, clock_timestamp())
+            )
+         RETURNING cr.solicitacao_id`,
+        [agora ?? null, agora ?? null, credencialRotacionadaId, solicitacaoId, agora ?? null]
+      );
+      return (resultado.rows?.length ?? 0) > 0;
+    }
+
     const resultado = await conexao.raw<{ rows: Array<{ solicitacao_id: number }> }>(
       `UPDATE solicitacoes_svo_credenciais_externas AS c
           SET ultimo_acesso_em = GREATEST(c.ultimo_acesso_em, c.emitida_em, COALESCE(?::timestamptz, clock_timestamp())),
@@ -247,6 +333,8 @@ export const acompanhamentoExternoSvoModel = {
          JOIN solicitacoes_svo AS s ON s.id = d.solicitacao_id
         WHERE c.solicitacao_id = ?
           AND d.solicitacao_id = c.solicitacao_id
+          AND d.anonimizado_em IS NULL
+          AND d.expurgado_em IS NULL
           AND c.revogada_em IS NULL
           AND (
             (s.status NOT IN ('CONCLUIDA', 'RECUSADA', 'CANCELADA') AND d.consulta_publica_expira_em IS NULL)
@@ -261,18 +349,30 @@ export const acompanhamentoExternoSvoModel = {
   async bloquearCredencialAtiva(
     solicitacaoId: number,
     agora: Date | undefined,
-    conexao: Knex
+    conexao: Knex,
+    credencialRotacionadaId?: number | null
   ): Promise<boolean> {
-    const credencial = await conexao('solicitacoes_svo_credenciais_externas')
-      .where({ solicitacao_id: solicitacaoId })
-      .whereNull('revogada_em')
-      .forUpdate()
-      .first('solicitacao_id');
-    if (!credencial) return false;
+    if (credencialRotacionadaId != null) {
+      const rotacionada = await conexao('solicitacoes_svo_credenciais_rotacionadas')
+        .where({ id: credencialRotacionadaId, solicitacao_id: solicitacaoId })
+        .whereNull('revogada_em')
+        .forUpdate()
+        .first('solicitacao_id');
+      if (!rotacionada) return false;
+    } else {
+      const credencial = await conexao('solicitacoes_svo_credenciais_externas')
+        .where({ solicitacao_id: solicitacaoId })
+        .whereNull('revogada_em')
+        .forUpdate()
+        .first('solicitacao_id');
+      if (!credencial) return false;
+    }
 
     const registro = await conexao('solicitacoes_svo_dados_externos as d')
       .join('solicitacoes_svo as s', 's.id', 'd.solicitacao_id')
       .where('d.solicitacao_id', solicitacaoId)
+      .whereNull('d.anonimizado_em')
+      .whereNull('d.expurgado_em')
       .whereRaw(`(
         (s.status NOT IN ('CONCLUIDA', 'RECUSADA', 'CANCELADA') AND d.consulta_publica_expira_em IS NULL)
         OR d.consulta_publica_expira_em > COALESCE(?::timestamptz, clock_timestamp())
@@ -356,15 +456,251 @@ export const acompanhamentoExternoSvoModel = {
       })
       .returning([...COLUNAS_RETORNO_REVOGACAO]);
 
+    const [rotacionadaRevogada] = await conexao<CredencialExternaRevogadaRow>(
+      'solicitacoes_svo_credenciais_rotacionadas'
+    )
+      .where({ solicitacao_id: solicitacaoId })
+      .whereNull('revogada_em')
+      .update({
+        revogada_em: conexao.raw('GREATEST(emitida_em, COALESCE(?::timestamptz, clock_timestamp()))', [agora ?? null]),
+        revogada_motivo: motivo,
+        atualizado_em: conexao.raw('GREATEST(atualizado_em, emitida_em, COALESCE(?::timestamptz, clock_timestamp()))', [agora ?? null]),
+      })
+      .returning([...COLUNAS_RETORNO_REVOGACAO]);
+
+    await conexao('solicitacoes_svo_recuperacoes_acesso')
+      .where({ solicitacao_id: solicitacaoId })
+      .whereNull('usado_em')
+      .whereNull('cancelado_em')
+      .update({
+        cancelado_em: conexao.raw('GREATEST(emitido_em, COALESCE(?::timestamptz, clock_timestamp()))', [agora ?? null]),
+        cancelado_motivo: 'CREDENCIAL_REVOGADA',
+      });
+
     await conexao('solicitacoes_svo_recuperacoes_tentativa')
       .where({ solicitacao_id: solicitacaoId })
       .whereNull('descartada_em')
       .update({ descartada_em: conexao.raw('GREATEST(criado_em, COALESCE(?::timestamptz, clock_timestamp()))', [agora ?? null]) });
 
+    if (rotacionadaRevogada) return { ...rotacionadaRevogada, alterada: true };
     if (atualizada) return { ...atualizada, alterada: true };
+
+    const ultimaRotacionada = await conexao<CredencialExternaRevogadaRow>(
+      'solicitacoes_svo_credenciais_rotacionadas'
+    )
+      .where({ solicitacao_id: solicitacaoId })
+      .orderBy('sequencia', 'desc')
+      .first(...COLUNAS_RETORNO_REVOGACAO);
+    if (ultimaRotacionada) return ultimaRotacionada;
 
     return conexao<CredencialExternaRevogadaRow>('solicitacoes_svo_credenciais_externas')
       .where({ solicitacao_id: solicitacaoId })
       .first(...COLUNAS_RETORNO_REVOGACAO);
+  },
+
+  async buscarDadosElegibilidadeRecuperacao(
+    solicitacaoId: number,
+    trx: Knex.Transaction
+  ): Promise<ElegibilidadeRecuperacaoAcessoRow | undefined> {
+    await trx('solicitacoes_svo_credenciais_externas')
+      .where({ solicitacao_id: solicitacaoId })
+      .forUpdate()
+      .first('solicitacao_id');
+
+    return trx('solicitacoes_svo as s')
+      .innerJoin('solicitacoes_svo_dados_externos as d', 'd.solicitacao_id', 's.id')
+      .innerJoin('solicitacoes_svo_credenciais_externas as c', 'c.solicitacao_id', 's.id')
+      .where({ 's.id': solicitacaoId, 's.canal_origem': 'EXTERNA' })
+      .first<ElegibilidadeRecuperacaoAcessoRow>(
+        's.id as solicitacao_id',
+        's.canal_origem',
+        's.protocolo',
+        's.status as status_solicitacao',
+        'd.anonimizado_em',
+        'd.expurgado_em',
+        'd.encerrado_operacional_em',
+        'd.consulta_publica_expira_em',
+        trx.raw('clock_timestamp() AS verificada_em')
+      );
+  },
+
+  async cancelarRecuperacoesAtivas(
+    solicitacaoId: number,
+    motivo: string,
+    agora: Date | undefined,
+    trx: Knex.Transaction
+  ): Promise<number> {
+    return trx('solicitacoes_svo_recuperacoes_acesso')
+      .where({ solicitacao_id: solicitacaoId })
+      .whereNull('usado_em')
+      .whereNull('cancelado_em')
+      .update({
+        cancelado_em: trx.raw('GREATEST(emitido_em, COALESCE(?::timestamptz, clock_timestamp()))', [agora ?? null]),
+        cancelado_motivo: motivo,
+      });
+  },
+
+  async inserirRecuperacaoAcesso(
+    dados: {
+      solicitacao_id: number;
+      codigo_digest: string;
+      versao_chave: number;
+      canal_verificacao: CanalVerificacaoRecuperacaoSvo;
+      motivo: string;
+      emitido_por: number;
+      emitido_em: Date;
+      expira_em: Date;
+    },
+    trx: Knex.Transaction
+  ): Promise<RecuperacaoAcessoEmitidaRow> {
+    const [linha] = await trx<RecuperacaoAcessoEmitidaRow>('solicitacoes_svo_recuperacoes_acesso')
+      .insert(dados)
+      .returning(['id', 'solicitacao_id', 'canal_verificacao', 'emitido_em', 'expira_em']);
+    return linha!;
+  },
+
+  async buscarRecuperacaoPorDigestsParaAtualizar(
+    digests: string[],
+    trx: Knex.Transaction
+  ): Promise<RecuperacaoAcessoAtivaRow | undefined> {
+    const alvo = await trx('solicitacoes_svo_recuperacoes_acesso')
+      .whereIn('codigo_digest', digests)
+      .forUpdate()
+      .first<{ id: number; solicitacao_id: number }>('id', 'solicitacao_id');
+    if (!alvo) return undefined;
+
+    await trx('solicitacoes_svo_credenciais_externas')
+      .where({ solicitacao_id: alvo.solicitacao_id })
+      .forUpdate()
+      .first('solicitacao_id');
+
+    return trx('solicitacoes_svo_recuperacoes_acesso as r')
+      .innerJoin('solicitacoes_svo as s', 's.id', 'r.solicitacao_id')
+      .innerJoin('solicitacoes_svo_dados_externos as d', 'd.solicitacao_id', 'r.solicitacao_id')
+      .where('r.id', alvo.id)
+      .first<RecuperacaoAcessoAtivaRow>(
+        'r.id',
+        'r.solicitacao_id',
+        'r.codigo_digest',
+        'r.versao_chave',
+        'r.canal_verificacao',
+        'r.emitido_em',
+        'r.expira_em',
+        'r.tentativas_falhas',
+        'r.usado_em',
+        'r.cancelado_em',
+        's.protocolo',
+        's.canal_origem',
+        's.status as status_solicitacao',
+        'd.email_solicitante',
+        'd.telefone_solicitante',
+        'd.anonimizado_em',
+        'd.expurgado_em',
+        'd.encerrado_operacional_em',
+        'd.consulta_publica_expira_em',
+        trx.raw('clock_timestamp() AS verificada_em')
+      );
+  },
+
+  async registrarTentativaFalhaRecuperacao(
+    recuperacaoId: number,
+    limiteTentativas: number,
+    agora: Date | undefined,
+    trx: Knex.Transaction
+  ): Promise<void> {
+    await trx.raw(
+      `UPDATE solicitacoes_svo_recuperacoes_acesso
+          SET tentativas_falhas = LEAST(?, tentativas_falhas + 1),
+              cancelado_em = CASE
+                WHEN tentativas_falhas + 1 >= ?
+                THEN GREATEST(emitido_em, COALESCE(?::timestamptz, clock_timestamp()))
+                ELSE cancelado_em
+              END,
+              cancelado_motivo = CASE
+                WHEN tentativas_falhas + 1 >= ?
+                THEN 'LIMITE_TENTATIVAS_EXCEDIDO'
+                ELSE cancelado_motivo
+              END
+        WHERE id = ?
+          AND usado_em IS NULL
+          AND cancelado_em IS NULL`,
+      [limiteTentativas, limiteTentativas, agora ?? null, limiteTentativas, recuperacaoId]
+    );
+  },
+
+  async concluirRecuperacaoERotacionarCredencial(
+    params: {
+      recuperacaoId: number;
+      solicitacaoId: number;
+      segredoDigest: string;
+      algoritmoDigest: 'SHA-256' | 'HMAC-SHA-256';
+      versaoCredencial: number;
+      limiteTentativas: number;
+      agora?: Date;
+    },
+    trx: Knex.Transaction
+  ): Promise<CredencialRotacionadaEmitidaRow | null> {
+    const momento = params.agora ?? null;
+    const marcadas = await trx.raw<{ rows: Array<{ id: number }> }>(
+      `UPDATE solicitacoes_svo_recuperacoes_acesso
+          SET usado_em = GREATEST(emitido_em, COALESCE(?::timestamptz, clock_timestamp()))
+        WHERE id = ?
+          AND solicitacao_id = ?
+          AND usado_em IS NULL
+          AND cancelado_em IS NULL
+          AND tentativas_falhas < ?
+          AND expira_em > COALESCE(?::timestamptz, clock_timestamp())
+       RETURNING id`,
+      [momento, params.recuperacaoId, params.solicitacaoId, params.limiteTentativas, momento]
+    );
+    if (!marcadas.rows?.length) {
+      return null;
+    }
+
+    await trx('solicitacoes_svo_credenciais_externas')
+      .where({ solicitacao_id: params.solicitacaoId })
+      .whereNull('revogada_em')
+      .update({
+        revogada_em: trx.raw('GREATEST(emitida_em, COALESCE(?::timestamptz, clock_timestamp()))', [momento]),
+        revogada_motivo: 'ROTACIONADA_POR_RECUPERACAO',
+        atualizado_em: trx.raw('GREATEST(atualizado_em, emitida_em, COALESCE(?::timestamptz, clock_timestamp()))', [momento]),
+      });
+
+    await trx('solicitacoes_svo_credenciais_rotacionadas')
+      .where({ solicitacao_id: params.solicitacaoId })
+      .whereNull('revogada_em')
+      .update({
+        revogada_em: trx.raw('GREATEST(emitida_em, COALESCE(?::timestamptz, clock_timestamp()))', [momento]),
+        revogada_motivo: 'ROTACIONADA_POR_RECUPERACAO',
+        atualizado_em: trx.raw('GREATEST(atualizado_em, emitida_em, COALESCE(?::timestamptz, clock_timestamp()))', [momento]),
+      });
+
+    await trx('solicitacoes_svo_recuperacoes_tentativa')
+      .where({ solicitacao_id: params.solicitacaoId })
+      .whereNull('descartada_em')
+      .update({
+        descartada_em: trx.raw('GREATEST(criado_em, COALESCE(?::timestamptz, clock_timestamp()))', [momento]),
+      });
+
+    const seqRow = await trx('solicitacoes_svo_credenciais_rotacionadas')
+      .where({ solicitacao_id: params.solicitacaoId })
+      .max<{ maxima: number | string | null }>('sequencia as maxima')
+      .first();
+    const proximaSequencia = Math.max(2, Number(seqRow?.maxima ?? 1) + 1);
+
+    const [rotacionada] = (await trx('solicitacoes_svo_credenciais_rotacionadas')
+      .insert({
+        solicitacao_id: params.solicitacaoId,
+        recuperacao_id: params.recuperacaoId,
+        sequencia: proximaSequencia,
+        segredo_digest: params.segredoDigest,
+        algoritmo_digest: params.algoritmoDigest,
+        versao_credencial: params.versaoCredencial,
+        emitida_em: trx.raw('COALESCE(?::timestamptz, clock_timestamp())', [momento]),
+        atualizado_em: trx.raw('COALESCE(?::timestamptz, clock_timestamp())', [momento]),
+      })
+      .returning(['id', 'solicitacao_id', 'sequencia', 'versao_credencial', 'emitida_em'])) as CredencialRotacionadaEmitidaRow[];
+
+    return rotacionada ?? null;
   },
 };

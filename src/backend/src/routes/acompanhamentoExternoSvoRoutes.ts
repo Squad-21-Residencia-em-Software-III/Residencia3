@@ -11,9 +11,11 @@ import { criarLimitador } from '../middlewares/limitarTentativasLogin';
 import { protegerTrabalhoPortalSvo } from '../middlewares/protegerPortalSvo';
 import {
   CABECALHO_CHAVE_IDEMPOTENCIA,
+  CABECALHO_CODIGO_RECUPERACAO,
   CABECALHO_CREDENCIAL_EXTERNA,
   CABECALHO_PROVA_TENTATIVA,
   chaveIdempotenciaCriacaoSchema,
+  concluirRecuperacaoAcessoSchema,
   consultarAcompanhamentoBodySchema,
   provaTentativaCriacaoSchema,
   recuperarComprovanteTentativaSchema,
@@ -27,8 +29,11 @@ import {
 
 const QUINZE_MINUTOS_MS = 15 * 60 * 1000;
 const LIMITE_FALHAS_CREDENCIAL = 15;
+const LIMITE_FALHAS_RECUPERACAO = 10;
 const MENSAGEM_BLOQUEIO_CREDENCIAL =
   'Muitas tentativas de consulta com credencial inválida. Aguarde alguns minutos antes de tentar novamente.';
+const MENSAGEM_BLOQUEIO_RECUPERACAO =
+  'Muitas tentativas de recuperação de acesso inválidas. Aguarde alguns minutos antes de tentar novamente.';
 
 // Rate-limit especifico contra enumeracao de protocolos e forca bruta de credenciais (SCRUM-266):
 // Conta apenas falhas reais de entrada/credencial (400/401/404), ignorando 429, 5xx e 409 com credencial valida.
@@ -41,6 +46,32 @@ export const limitarTentativasAcompanhamentoExterno = criarLimitador({
   considerarSucesso: (_req, res) => ![400, 401, 404].includes(res.statusCode),
   mensagem: MENSAGEM_BLOQUEIO_CREDENCIAL,
 });
+
+// Rate-limit dedicado para resgate público de código de recuperação de acesso (SCRUM-322).
+export const limitarTentativasRecuperacaoAcesso = criarLimitador({
+  janelaMs: QUINZE_MINUTOS_MS,
+  limite: LIMITE_FALHAS_RECUPERACAO,
+  somenteFalhas: true,
+  considerarSucesso: (_req, res) => ![400, 401, 404].includes(res.statusCode),
+  mensagem: MENSAGEM_BLOQUEIO_RECUPERACAO,
+});
+
+const bloquearSeRecuperacaoJaExcedida: RequestHandler = async (req, res, next) => {
+  const chave = ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? '');
+  const estado = await limitarTentativasRecuperacaoAcesso.getKey(chave);
+  if (
+    estado &&
+    estado.totalHits >= LIMITE_FALHAS_RECUPERACAO &&
+    (!estado.resetTime || estado.resetTime.getTime() > Date.now())
+  ) {
+    const segundos = estado.resetTime
+      ? Math.max(1, Math.ceil((estado.resetTime.getTime() - Date.now()) / 1000))
+      : 60;
+    res.set('Retry-After', String(segundos)).status(429).json({ erro: MENSAGEM_BLOQUEIO_RECUPERACAO });
+    return;
+  }
+  next();
+};
 
 // Recusa imediatamente em memoria IPs ja bloqueados por forca bruta, sem tocar no banco nem gastar cota global.
 const bloquearSeCredencialJaExcedida: RequestHandler = async (req, res, next) => {
@@ -105,6 +136,19 @@ function cancelamentoInvalido(req: Request): boolean {
   if (Object.keys(req.query ?? {}).length > 0) return true;
   if (!pedidoCancelamentoExternoSvoSchema.safeParse(req.body ?? {}).success) return true;
   return !cabecalhosAlteracaoExternaSvoSchema.safeParse(req.headers).success;
+}
+
+function recuperacaoAcessoInvalida(req: Request): boolean {
+  if (Object.keys(req.query ?? {}).length > 0) return true;
+  const parsed = concluirRecuperacaoAcessoSchema.safeParse(req.body ?? {});
+  if (!parsed.success) return true;
+  const header = lerCabecalhoSimples(req, CABECALHO_CODIGO_RECUPERACAO);
+  const codigo = parsed.data.codigo_recuperacao ?? header ?? '';
+  if (!codigo) return true;
+  if (parsed.data.codigo_recuperacao && header && parsed.data.codigo_recuperacao !== header) {
+    return true;
+  }
+  return false;
 }
 
 // Executa o limitador de credenciais dentro da vaga de concorrência do portal:
@@ -216,5 +260,21 @@ acompanhamentoExternoSvoRoutes.post(
     'acompanhar',
     executarComLimitador(limitarTentativasAcompanhamentoExterno, correcaoExternaSvoController.corrigir),
     { entradaInvalida: correcaoInvalida },
+  ),
+);
+
+// 5. Recuperação assistida de acesso (código de uso único + confirmação do contato cadastrado - SCRUM-322).
+acompanhamentoExternoSvoRoutes.post(
+  '/recuperar-acesso',
+  aplicarCabecalhosSemCachePublicoMiddleware,
+  exigirRecursoAtivo('acompanhamentoExterno'),
+  bloquearSeRecuperacaoJaExcedida,
+  protegerTrabalhoPortalSvo(
+    'recuperar',
+    executarComLimitador(
+      limitarTentativasRecuperacaoAcesso,
+      acompanhamentoExternoSvoController.concluirRecuperacaoAcesso,
+    ),
+    { entradaInvalida: recuperacaoAcessoInvalida },
   ),
 );
