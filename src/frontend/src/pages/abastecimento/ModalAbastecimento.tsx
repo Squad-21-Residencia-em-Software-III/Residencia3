@@ -176,7 +176,7 @@ export function ModalAbastecimento({
   };
 
   return (
-    <Modal title="Registrar Abastecimento" onClose={onClose}>
+    <Modal title="Registrar Abastecimento" onClose={onClose} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">

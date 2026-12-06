@@ -224,7 +224,7 @@ function FormularioMotorista({ modo, motoristaId, usuarioInicialId, onClose, onS
 
   // Mantém o diálogo fora do contêiner animado da aba, inclusive com o Modal anterior ao PR #247.
   return createPortal(
-    <Modal title={titulo} onClose={fechar} maxWidth="560px" bloquearFechamento={salvando}>
+    <Modal title={titulo} onClose={fechar} maxWidth="560px" bloquearFechamento={salvando} fecharComEscape={false}>
       {carregando && <p role="status">Carregando cadastro de motorista…</p>}
       {salvando && <p role="status">Salvando dados da CNH…</p>}
       {erros.geral && <Alert tone="danger" className="mb-3">{erros.geral}</Alert>}
