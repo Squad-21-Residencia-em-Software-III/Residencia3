@@ -42,6 +42,7 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `DELETE /solicitacoes-viagem/:id` (exclusão lógica elegível sem viagem vinculada, SCRUM-317) | ✅ | 🔗⁴ | ✅ | 🔗⁴ | ❌ | ❌ | ❌ |
 | `/manutencoes` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /documentos/vencimentos` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `GET` / `POST /documentos/veiculos/:veiculoId`, `PUT /documentos/veiculos/:veiculoId/:id` (SCRUM-402) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `/multas` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /multas/resumo`, `GET /multas/conferencias/fontes`, `GET`/`POST /multas/:id/conferencias` | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `GET /viagens/minhas` | ❌ | ❌ | ❌ | 🔗⁴ | ❌ | ❌ | ❌ |

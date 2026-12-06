@@ -229,6 +229,15 @@ jobs:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 
+      - name: Validar documentos e vencimentos de veículos em PostgreSQL com a role restrita (SCRUM-402/403)
+        run: npx vitest run src/tests/documentosVeiculoPostgres.test.ts src/tests/documentosVencimentosPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          DOCUMENTOS_VEICULO_POSTGRES_TESTS: '1'
+          DOCUMENTOS_POSTGRES_TESTS: '1'
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
       - name: Validar concorrência de abastecimentos em PostgreSQL com a role restrita (SCRUM-406)
         run: npx vitest run src/tests/abastecimentoConcorrenciaPostgres.test.ts --no-file-parallelism
         env:
