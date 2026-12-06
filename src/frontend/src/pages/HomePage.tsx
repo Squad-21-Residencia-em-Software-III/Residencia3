@@ -65,12 +65,15 @@ export default function HomePage() {
   // Indicadores e filas são do Dashboard gerencial (Admin, Gestor de Frota e Gestor SVO)
   const gerencial = pode('inicio.painelGerencial');
   const podeAnalisar = pode('solicitacoes.analisar');
+  const podeAgendar = pode('solicitacoes.agendar');
   const atalhos = ATALHOS.filter((atalho) => pode(atalho.permissao));
   /** Só navega para telas que o perfil pode abrir. */
   const irPara = (rota: string, permissao: Permissao) =>
     pode(permissao) ? () => navigate(rota) : undefined;
   const [metricasApi, setMetricasApi] = useState<DashboardData | null>(null);
   const [solicitacoesPendentes, setSolicitacoesPendentes] = useState<SolicitacaoViagem[]>([]);
+  // SCRUM-318: aprovadas que ainda não viraram viagem; sem isso o gestor esquecia de agendar
+  const [aguardandoAgendamento, setAguardandoAgendamento] = useState<SolicitacaoViagem[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroMetricas, setErroMetricas] = useState<string | null>(null);
   const [erroSolicitacoes, setErroSolicitacoes] = useState<string | null>(null);
@@ -87,9 +90,10 @@ export default function HomePage() {
     setErroMetricas(null);
     setErroSolicitacoes(null);
 
-    const [metricasRes, solicitacoesRes] = await Promise.allSettled([
+    const [metricasRes, solicitacoesRes, aprovadasRes] = await Promise.allSettled([
       dashboardApi.consultar(),
       podeAnalisar ? solicitacoesApi.listar('PENDENTE_APROVACAO') : Promise.resolve([]),
+      podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
     ]);
 
     if (metricasRes.status === 'fulfilled') {
@@ -98,14 +102,15 @@ export default function HomePage() {
       setErroMetricas('Não foi possível carregar os indicadores operacionais da frota.');
     }
 
-    if (solicitacoesRes.status === 'fulfilled') {
+    if (solicitacoesRes.status === 'fulfilled' && aprovadasRes.status === 'fulfilled') {
       setSolicitacoesPendentes(solicitacoesRes.value);
+      setAguardandoAgendamento(aprovadasRes.value);
     } else {
       setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
     }
 
     setCarregando(false);
-  }, [gerencial, podeAnalisar]);
+  }, [gerencial, podeAnalisar, podeAgendar]);
 
   useEffect(() => {
     carregarDados();
@@ -120,6 +125,11 @@ export default function HomePage() {
 
   const totalSolicitacoesPendentes =
     metricasApi?.solicitacoes_pendentes ?? solicitacoesPendentes.length;
+  const totalAguardandoAgendamento =
+    metricasApi?.solicitacoes_aguardando_agendamento ?? aguardandoAgendamento.length;
+  const textoAguardando = (n: number) =>
+    n === 1 ? '1 aprovada aguardando agendamento' : `${n} aprovadas aguardando agendamento`;
+  const filaVazia = solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
   const totalViagensAtivas = metricasApi?.viagens_em_andamento ?? 0;
   const veiculosDisponiveis = metricasApi?.veiculos_disponiveis.total ?? 0;
   const frotaAdmDisp = metricasApi?.veiculos_disponiveis.administrativa ?? 0;
@@ -177,8 +187,17 @@ export default function HomePage() {
             value={totalSolicitacoesPendentes}
             tone="warning"
             icon={<Clock size={20} className="text-amber-600" />}
-            subtitle="Ação de triagem requerida"
-            onClick={irPara('/solicitacoes', 'solicitacoes.acessar')}
+            subtitle={
+              podeAgendar && totalAguardandoAgendamento > 0
+                ? textoAguardando(totalAguardandoAgendamento)
+                : 'Ação de triagem requerida'
+            }
+            onClick={irPara(
+              podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
+                ? '/solicitacoes?status=aprovadas'
+                : '/solicitacoes?status=pendentes',
+              'solicitacoes.acessar',
+            )}
           />
 
           <MetricCard
@@ -282,7 +301,7 @@ export default function HomePage() {
                     Tentar novamente
                   </Button>
                 </div>
-              ) : solicitacoesPendentes.length === 0 ? (
+              ) : filaVazia ? (
                 <div className="px-4 py-8 text-center text-text-muted">
                   <CheckCircle2 size={32} className="mx-auto mb-2 block text-success" />
                   <p className="m-0 text-sm font-semibold text-text-strong">Fila limpa</p>
@@ -292,6 +311,9 @@ export default function HomePage() {
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
+                  {solicitacoesPendentes.length === 0 && (
+                    <p className="m-0 text-xs text-text-muted">Nenhuma solicitação aguardando aprovação.</p>
+                  )}
                   {solicitacoesPendentes.slice(0, 4).map((s) => (
                     <div
                       key={s.id}
@@ -312,12 +334,56 @@ export default function HomePage() {
                         size="sm"
                         variant="outline"
                         className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
-                        onClick={() => navigate('/solicitacoes')}
+                        onClick={() => navigate('/solicitacoes?status=pendentes')}
                       >
                         Analisar
                       </Button>
                     </div>
                   ))}
+
+                  {/* SCRUM-318: aprovadas ainda sem viagem */}
+                  {podeAgendar && aguardandoAgendamento.length > 0 && (
+                    <section aria-labelledby="titulo-aguardando-agendamento" className="mt-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 id="titulo-aguardando-agendamento" className="m-0 text-xs font-bold tracking-wider text-text-muted uppercase">
+                          Aguardando agendamento
+                        </h3>
+                        <Badge tone="info">{aguardandoAgendamento.length}</Badge>
+                      </div>
+                      {aguardandoAgendamento.slice(0, 4).map((s) => (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-alt p-3 transition-all duration-150 hover:border-border-strong hover:bg-surface hover:shadow-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="mb-0.5 flex items-center gap-2">
+                              <IdBadge id={`#${s.id}`} />
+                              <strong className="truncate text-xs text-text sm:text-sm">
+                                {s.solicitante_nome}
+                              </strong>
+                            </div>
+                            <div className="truncate text-xs text-text-muted">
+                              {s.origem} → {s.destino}
+                            </div>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                            onClick={() => navigate('/solicitacoes?status=aprovadas')}
+                            aria-label={`Agendar a solicitação #${s.id}`}
+                          >
+                            Agendar
+                          </Button>
+                        </div>
+                      ))}
+                      {aguardandoAgendamento.length > 4 && (
+                        <Button variant="ghost" size="sm" onClick={() => navigate('/solicitacoes?status=aprovadas')}>
+                          Ver as {aguardandoAgendamento.length} aprovadas
+                        </Button>
+                      )}
+                    </section>
+                  )}
                 </div>
               )}
 
