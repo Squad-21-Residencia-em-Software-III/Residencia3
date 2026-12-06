@@ -2,14 +2,17 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 // Os serviços destas suítes são simulados; os registros consultados pelo controle de frota também.
-vi.mock('../config/database', () => ({ db: () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }) }));
+vi.mock('../config/database', () => ({ db: Object.assign(
+  () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }),
+  { transaction: (executar: (trx: unknown) => unknown) => executar({}) },
+) }));
 
 // Matriz de acesso (docs/matriz-de-acesso.md) validada contra o app real: autenticação,
 // autorizar(...) e exigirAssociacaoSvo. Os services são substituídos por stubs que sempre
 // respondem, para que só a camada de permissão decida o resultado.
 const { stubDeService, associadoAoSvo } = vi.hoisted(() => ({
   stubDeService: () =>
-    new Proxy(
+    new Proxy<Record<string, () => Promise<unknown>>>(
       {},
       {
         get: (_alvo, chave) => (typeof chave === 'string' && chave !== 'then' ? async () => ({}) : undefined),
@@ -19,6 +22,27 @@ const { stubDeService, associadoAoSvo } = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', () => ({
+  classesAcessoModel: {
+    buscarAtor: async () => {
+      const { id, perfil, ativo } = await authService.usuarioDoToken('token-teste');
+      return { id, ativo, estadoClasse: 'ATIVO', codigoLegado: perfil, perfilAcessoId: id };
+    },
+    buscarConcessoes: async () => {
+      const { perfil } = await authService.usuarioDoToken('token-teste');
+      const documento = { codigo: 'documentos.consultar_vencimentos', operacao: 'ADM', alcance: 'OPERACAO' };
+      const veiculosSvo = ['veiculos.disponiveis', 'veiculos.ocupacao'].map((codigo) => ({
+        codigo, operacao: 'SVO', alcance: perfil === 'ADMINISTRADOR' ? 'OPERACAO' : 'UNIDADES',
+      }));
+      const criarAdm = { codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' };
+      const criarSvo = { ...veiculosSvo[0], codigo: criarAdm.codigo };
+      return perfil === 'ADMINISTRADOR' ? [documento, criarAdm, criarSvo, ...veiculosSvo,
+        { codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true, bloqueada: false },
+        { codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false, bloqueada: false },
+      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm] : perfil === 'GESTOR_SVO' ? [criarSvo, ...veiculosSvo] : [];
+    },
+  },
+}));
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: { estaAssociadoPorNome: vi.fn(async () => associadoAoSvo.valor) },
 }));
@@ -39,7 +63,12 @@ vi.mock('../services/triagemExternaSvoService', () => ({
 vi.mock('../services/solicitacaoViagemService', () => ({ solicitacaoViagemService: stubDeService() }));
 vi.mock('../services/unidadeService', () => ({ unidadeService: stubDeService() }));
 vi.mock('../services/usuarioService', () => ({ usuarioService: stubDeService() }));
-vi.mock('../services/veiculoService', () => ({ veiculoService: stubDeService() }));
+vi.mock('../services/veiculoService', async (importOriginal) => {
+  const { veiculoService } = await importOriginal<typeof import('../services/veiculoService')>();
+  return { veiculoService: { criar: veiculoService.criar, listar: stubDeService().listar,
+    listarSvoDisponiveis: stubDeService().listarSvoDisponiveis, listarOcupacaoSvo: stubDeService().listarOcupacaoSvo,
+    atualizar: stubDeService().atualizar } };
+});
 vi.mock('../services/viagemService', () => ({ viagemService: stubDeService() }));
 vi.mock('../services/historicoGeograficoService', () => ({
   historicoGeograficoService: {

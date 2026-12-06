@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { env, HOSTS_PUSH_PADRAO } from '../config/env';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { consultarComAutorizacao, exigirCapacidadeGlobal } from '../services/autorizacaoService';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { metricasNotificacoes } from '../services/metricasNotificacoes';
 import { pushService } from '../services/pushService';
 import {
@@ -35,8 +36,12 @@ export const pushController = {
     res.status(204).end();
   },
 
-  async metricas(_req: Request, res: Response) {
-    res.json(await metricasNotificacoes.obter());
+  async metricas(req: Request, res: Response) {
+    const dados = await consultarComAutorizacao(tokenDaRequisicao(req), (ator, trx) => {
+      exigirCapacidadeGlobal(ator, 'notificacoes.consultar_metricas');
+      return metricasNotificacoes.obter(trx);
+    });
+    res.set('Cache-Control', 'no-store').json(dados);
   },
 
   async preferencias(req: Request, res: Response) {

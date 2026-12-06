@@ -195,8 +195,8 @@ export const authService = {
   },
 
   // Usuário e perfil vêm sempre do banco, nunca do payload do token
-  async usuarioDoToken(token: string, trx?: Knex.Transaction): Promise<Usuario> {
-    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx));
+  async usuarioDoToken(token: string, trx?: Knex.Transaction, bloquear = true): Promise<Usuario> {
+    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx, bloquear));
   },
 
   async sessaoDeCaptura(token: string, trx?: Knex.Transaction, bloquear = true) {

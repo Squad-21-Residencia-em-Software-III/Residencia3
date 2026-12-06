@@ -88,13 +88,16 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     }
     ({ db } = await import('../config/database.js'));
     ({ authService: auth } = await import('../services/authService.js'));
-    const [{ classesAcessoRoutes }, { usuarioRoutes }, { errorHandler }, { senhaService }, { viagemRoutes }] = await Promise.all([
+    const [{ classesAcessoRoutes }, { usuarioRoutes }, { errorHandler }, { senhaService }, { viagemRoutes }, { authRoutes }, { auditoriaRoutes }, { documentoRoutes }, { notificacaoPushRoutes }, { veiculoRoutes }] = await Promise.all([
       import('../routes/classesAcessoRoutes.js'), import('../routes/usuarioRoutes.js'),
       import('../middlewares/errorHandler.js'), import('../services/senhaService.js'),
-      import('../routes/viagemRoutes.js'),
+      import('../routes/viagemRoutes.js'), import('../routes/authRoutes.js'), import('../routes/auditoriaRoutes.js'),
+      import('../routes/documentoRoutes.js'), import('../routes/notificacaoPushRoutes.js'), import('../routes/veiculoRoutes.js'),
     ]);
     api = request(express().use(express.json())
-      .use(base, classesAcessoRoutes).use('/api/usuarios', usuarioRoutes).use('/api/viagens', viagemRoutes).use(errorHandler));
+      .use('/api/auth', authRoutes).use(base, classesAcessoRoutes).use('/api/usuarios', usuarioRoutes).use('/api/viagens', viagemRoutes).use('/api/auditorias', auditoriaRoutes)
+      .use('/api/documentos', documentoRoutes).use('/api/notificacoes', notificacaoPushRoutes)
+      .use('/api/veiculos', veiculoRoutes).use(errorHandler));
     owner = knex({ client: 'pg', connection: {
       host: POSTGRES_HOST, database: POSTGRES_DB, port: Number(process.env.POSTGRES_PORT ?? 5432),
       user: POSTGRES_USER, password: process.env.POSTGRES_PASSWORD,
@@ -167,7 +170,10 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     const auditoria = await totalAuditoria();
     const negada = await atribuir(alvo.id, destino, token).expect(403);
     expect(negada.body.codigo).toBe('ATRIBUICAO_DELEGADA_INDISPONIVEL');
-    await atribuir(alvo.id, origem, token).expect(404);
+    const mesmaClasse = await atribuir(alvo.id, origem, token).expect(403);
+    const ausente = await atribuir(2_147_483_647, origem, token).expect(403);
+    expect(mesmaClasse.body).toEqual(negada.body);
+    expect(ausente.body).toEqual(negada.body);
     const noop = await atribuir(alvo.id, origem).expect(200);
     expect(noop.body.usuario.versao_autorizacao).toBe(antes.versao_autorizacao);
     expect(await registro(alvo.id)).toEqual(antes);
@@ -521,6 +527,44 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     expect(renovada.sessaoExp).toBe(antiga.sessaoExp);
     await expect(auth.usuarioDoToken(renovada.resposta.token)).resolves.toMatchObject({ id: usuario.id, perfil: 'GESTOR_FROTA' });
     expect((await registro(usuario.id)).versao_sessao).toBe(usuario.versao_sessao);
+    await api.get('/api/auth/autorizacao').auth(antiga.resposta.token, { type: 'bearer' }).expect(401);
+    const atual = await api.get('/api/auth/autorizacao').auth(renovada.resposta.token, { type: 'bearer' }).expect(200);
+    expect(atual.headers['cache-control']).toBe('private, no-store');
+    expect(atual.body).toMatchObject({ modo: 'COMPATIBILIDADE_LEGADA', classe: { id: legadas.GESTOR_FROTA },
+      capacidades: expect.arrayContaining([
+        { codigo: 'documentos.consultar_vencimentos', operacao: 'ADM', alcance: 'OPERACAO' },
+        { codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' },
+      ]) });
+    const protegido = await api.get('/api/auth/autorizacao').auth(admin.token, { type: 'bearer' }).expect(200);
+    expect(protegido.body.classe.protegida).toBe(true);
+    expect(protegido.body.capacidades).toContainEqual({ codigo: 'classes.delegar', operacao: 'GLOBAL', alcance: 'GLOBAL' });
+    expect(protegido.body.capacidades).toContainEqual({ codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' });
+    expect(protegido.body.capacidades).toContainEqual({ codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL' });
+    expect(protegido.body.capacidades).toContainEqual({ codigo: 'documentos.consultar_vencimentos', operacao: 'SVO', alcance: 'OPERACAO' });
+    expect(protegido.body.capacidades).not.toContainEqual(expect.objectContaining({ codigo: 'veiculos.editar' }));
+    for (const caminho of ['/api/auditorias', '/api/notificacoes/metricas']) {
+      await api.get(caminho).auth(renovada.resposta.token, { type: 'bearer' }).expect(403);
+      await api.get(caminho).auth(admin.token, { type: 'bearer' }).expect(200);
+    }
+    await api.get('/api/documentos/vencimentos').auth(renovada.resposta.token, { type: 'bearer' }).expect(200);
+  });
+
+  it('revalida a associação SVO antes de agregar ocupação ou cadastrar veículo', async () => {
+    const gestor = await conta('GESTOR_SVO');
+    const { resposta: { token } } = await login(gestor.email);
+    const dados = { placa: 'QAW4A18', modelo: 'Veículo sintético RBAC', tipo_frota: 'SVO',
+      capacidade_maxima: 2, lotacao_cabine: 2, km_atual: 0 };
+    const ocupacao = () => api.get('/api/veiculos/svo/ocupacao').auth(token, { type: 'bearer' });
+    const cadastrar = () => api.post('/api/veiculos').auth(token, { type: 'bearer' }).send(dados);
+    await ocupacao().expect(403);
+    await cadastrar().expect(403);
+    const unidade = await owner('unidades').where({ nome: 'SVO' }).first('id');
+    await owner('gestores_unidades').insert({ unidade_id: unidade.id, usuario_id: gestor.id });
+    const { body } = await cadastrar().expect(201);
+    expect((await ocupacao().expect(200)).body).toContainEqual(expect.objectContaining({ id: body.id }));
+    expect(await owner('auditorias').where({ usuario_id: gestor.id, modulo: 'VEICULOS' }).first()).toBeDefined();
+    await owner('gestores_unidades').where({ unidade_id: unidade.id, usuario_id: gestor.id }).del();
+    await ocupacao().expect(403);
   });
 
   it('revoga access e refresh na D50 e preserva outras classes, no-op e edições cosméticas', async () => {

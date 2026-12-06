@@ -135,7 +135,16 @@ export const notificacaoModel = {
     if (cursor) consulta.whereRaw('(criado_em, id) < (?::timestamptz, ?::integer)', [cursor.em, cursor.id]);
     if (apenasNaoLidas) consulta.whereNull('lida_em');
 
-    const linhas: (Notificacao & { tem_acesso: boolean; cursor_em: string })[] = await consulta;
+    const linhas: (Notificacao & { tem_acesso: boolean; cursor_em: string })[] = await conexao
+      .from(consulta.as('pagina'))
+      .select('id', 'tipo', 'operacao', 'lida_em', 'criado_em', 'tem_acesso', 'cursor_em')
+      .select(conexao.raw(`CASE WHEN tem_acesso THEN titulo ELSE '' END AS titulo,
+        CASE WHEN tem_acesso THEN mensagem ELSE '' END AS mensagem,
+        CASE WHEN tem_acesso THEN severidade ELSE 'info' END AS severidade,
+        CASE WHEN tem_acesso THEN referencia_tipo END AS referencia_tipo,
+        CASE WHEN tem_acesso THEN referencia_id END AS referencia_id,
+        CASE WHEN tem_acesso THEN url_destino ELSE '/' END AS url_destino`))
+      .orderBy([{ column: 'criado_em', order: 'desc' }, { column: 'id', order: 'desc' }]);
     const pagina = linhas.slice(0, limite);
     const ultima = pagina[pagina.length - 1];
     return {

@@ -1,5 +1,8 @@
 import type { Request, Response } from 'express';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { AppError } from '../errors/AppError';
+import { consultarComAutorizacao, permiteCapacidade } from '../services/autorizacaoService';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
+import type { TipoFrota } from '../models/documentoModel';
 import { documentoService } from '../services/documentoService';
 import { listarVencimentosSchema } from '../validators/documentoSchemas';
 import { documentoVeiculoService } from '../services/documentoVeiculoService';
@@ -12,9 +15,15 @@ import {
 
 export const documentoController = {
   async listarVencimentos(req: Request, res: Response): Promise<void> {
-    const filtros = listarVencimentosSchema.parse(req.query);
-    // SCRUM-403: o escopo vem do usuário autenticado, nunca de parâmetro do cliente
-    res.json(await documentoService.listarVencimentos(usuarioAutenticado(req), filtros));
+    const resultado = await consultarComAutorizacao(tokenDaRequisicao(req), (ator, trx) => {
+      const codigo = 'documentos.consultar_vencimentos';
+      const frotas: TipoFrota[] = [];
+      if (permiteCapacidade(ator, codigo, { operacao: 'ADM' })) frotas.push('ADMINISTRATIVA');
+      if (permiteCapacidade(ator, codigo, { operacao: 'SVO' })) frotas.push('SVO');
+      if (frotas.length === 0) throw new AppError('Você não tem permissão para acessar este recurso', 403);
+      return documentoService.listarVencimentos(frotas, listarVencimentosSchema.parse(req.query), trx);
+    });
+    res.set('Cache-Control', 'no-store').json(resultado);
   },
 
   // SCRUM-402: documentos de um veículo (cadastro, consulta e renovação)

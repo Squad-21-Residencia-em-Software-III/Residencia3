@@ -10,7 +10,8 @@ import {
   type OcupacaoVeiculoSvo,
   type VeiculoConsultaBasica,
 } from '../models/veiculoModel';
-import type { CriarVeiculoInput, AtualizarVeiculoInput } from '../validators/veiculoSchemas';
+import { carregarAutorizacaoDaSessao, permiteCapacidade, vinculacaoUnidadeSvo } from './autorizacaoService';
+import { criarVeiculoSchema, type AtualizarVeiculoInput } from '../validators/veiculoSchemas';
 import {
   ORDENS_SVO_COM_RESERVA,
   ordemSvoEmCurso,
@@ -354,35 +355,38 @@ export const veiculoService = {
     return veiculoModel.listarVeiculos();
   },
 
-  async listarSvoDisponiveis(): Promise<VeiculoSvoDisponivel[]> {
-    return veiculoModel.listarSvoDisponiveis();
+  async listarSvoDisponiveis(conexao: Knex): Promise<VeiculoSvoDisponivel[]> {
+    return veiculoModel.listarSvoDisponiveis(conexao);
   },
 
-  async listarOcupacaoSvo(): Promise<OcupacaoVeiculoSvo[]> {
-    return veiculoModel.listarOcupacaoSvo();
+  async listarOcupacaoSvo(conexao: Knex): Promise<OcupacaoVeiculoSvo[]> {
+    return veiculoModel.listarOcupacaoSvo(conexao);
   },
 
-  async criar(dados: CriarVeiculoInput, autorId: number, perfilAutor: Perfil): Promise<Veiculo> {
-    if (
-      perfilAutor !== PERFIS.ADMINISTRADOR &&
-      !(
-        (perfilAutor === PERFIS.GESTOR_SVO && dados.tipo_frota === 'SVO') ||
-        (perfilAutor === PERFIS.GESTOR_FROTA && dados.tipo_frota === 'ADMINISTRATIVA')
-      )
-    ) {
-      throw new AppError('Você não tem permissão para cadastrar veículo nessa frota', 403);
-    }
-    const veiculoExistente = await veiculoModel.buscarPorPlaca(dados.placa);
-    if (veiculoExistente) {
-      throw new AppError('Já existe um veículo cadastrado com essa placa', 409);
-    }
-
+  async criar(entrada: unknown, token: string): Promise<Veiculo> {
     return db.transaction(async (trx) => {
+      const ator = await carregarAutorizacaoDaSessao(token, trx);
+      const codigo = 'veiculos.criar';
+      const adm = permiteCapacidade(ator, codigo, { operacao: 'ADM' });
+      const alcanceSvo = ator.concessoes.some((c) => c.codigo === codigo && c.operacao === 'SVO' && c.alcance === 'UNIDADES');
+      const unidadeAssociada = alcanceSvo && await vinculacaoUnidadeSvo(ator, trx, true);
+      const svo = permiteCapacidade(ator, codigo, { operacao: 'SVO', unidadeAssociada });
+      if (!adm && !svo) {
+        throw new AppError(alcanceSvo && !unidadeAssociada ? 'Você não está associado à unidade SVO' :
+          'Você não tem permissão para cadastrar veículo nessa frota', 403);
+      }
+      const dados = criarVeiculoSchema.parse(entrada);
+      if (dados.tipo_frota === 'SVO' ? !svo : !adm) {
+        throw new AppError('Você não tem permissão para cadastrar veículo nessa frota', 403);
+      }
+      if (await veiculoModel.buscarPorPlaca(dados.placa, trx)) {
+        throw new AppError('Já existe um veículo cadastrado com essa placa', 409);
+      }
       const veiculo = await veiculoModel.cadastrarVeiculo(dados, trx);
 
       await auditoriaModel.registrar(
         {
-          usuario_id: autorId,
+          usuario_id: ator.id,
           acao: `CRIOU_VEICULO id=${veiculo.id} placa=${veiculo.placa}`,
           modulo: MODULOS_AUDITORIA.VEICULOS ?? 'VEICULOS',
         },

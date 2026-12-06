@@ -9,6 +9,18 @@ vi.mock('../models/unidadeModel', async (importOriginal) => {
   return { ...original, unidadeModel: { ...original.unidadeModel, estaAssociadoPorNome: vi.fn(async () => true) } };
 });
 
+vi.mock('../config/database', () => ({ db: { transaction: (executar: (trx: object) => unknown) => executar({}) } }));
+vi.mock('../models/classesAcessoModel', () => ({
+  classesAcessoModel: {
+    buscarAtor: async (id: number) => ({ id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: null, perfilAcessoId: id }),
+    buscarConcessoes: async () => {
+      const { perfil } = await authService.usuarioDoToken('token-teste');
+      const alcance = perfil === 'ADMINISTRADOR' ? 'OPERACAO' : perfil === 'GESTOR_SVO' ? 'UNIDADES' : undefined;
+      return alcance ? ['veiculos.disponiveis', 'veiculos.ocupacao'].map((codigo) => ({ codigo, operacao: 'SVO', alcance })) : [];
+    },
+  },
+}));
+
 vi.mock('../services/authService', () => ({
   authService: {
     usuarioDoToken: vi.fn(),

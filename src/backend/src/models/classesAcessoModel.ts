@@ -23,6 +23,7 @@ export interface AtorRBAC {
   nome: string;
   perfilLegado: string;
   perfilAcessoId: number;
+  nomeClasse: string;
   ativo: boolean;
   codigoLegado: string | null;
   estadoClasse: EstadoClasseAcesso;
@@ -61,12 +62,14 @@ export const classesAcessoModel = {
         nome: 'u.nome',
         perfilLegado: 'u.perfil',
         perfilAcessoId: 'u.perfil_acesso_id',
+        nomeClasse: 'c.nome',
         ativo: 'u.ativo',
         codigoLegado: 'c.codigo_legado',
         estadoClasse: 'c.estado',
         versaoPermissoes: 'c.versao_permissoes',
       })
       .where('u.id', id)
+      .whereNull('u.removido_em')
       .first() as AtorRBAC | undefined;
     if (!row) return undefined;
     return {

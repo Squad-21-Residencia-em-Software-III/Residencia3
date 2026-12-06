@@ -70,25 +70,13 @@ export const auditoriaModel = {
       consulta.whereIn('id', idsFiltro);
     }
 
-    const [dados, contagem] = await Promise.all([
-      consulta
-        .clone()
-        .select(
-          'id',
-          'usuario_id',
-          'acao',
-          'modulo',
-          'data_hora'
-        )
-        .orderBy('data_hora', 'desc')
-        .orderBy('id', 'desc')
-        .limit(limite)
-        .offset((pagina - 1) * limite),
-
-      consulta
-        .clone()
-        .count<{ total: string }[]>({ total: '*' }),
-    ]);
+    const dados = await consulta.clone()
+      .select('id', 'usuario_id', 'acao', 'modulo', 'data_hora')
+      .orderBy('data_hora', 'desc')
+      .orderBy('id', 'desc')
+      .limit(limite)
+      .offset((pagina - 1) * limite);
+    const contagem = await consulta.clone().count<{ total: string }[]>({ total: '*' });
 
     return {
       dados,

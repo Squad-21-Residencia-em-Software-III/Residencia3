@@ -5,6 +5,7 @@ import {
   delegacaoClasseAcessoSchema,
 } from '../validators/classesAcessoSchemas';
 import { concessoesDentroDaAutoridade } from '../services/classesAcessoService';
+import { permiteCapacidade, type AutorizacaoAtual } from '../services/autorizacaoService';
 import type { ConcessaoRBAC } from '../models/classesAcessoModel';
 
 function grant(
@@ -115,5 +116,30 @@ describe('autoridade efetiva por tupla exata', () => {
       administradorOriginal: true,
       concessoes: [],
     }, [{ codigo: 'qualquer.modulo', operacao: 'GLOBAL', alcance: 'GLOBAL' }])).toBe(true);
+  });
+});
+
+describe('decisão por capacidade, frota e vínculo', () => {
+  const ator: AutorizacaoAtual = {
+    id: 1, nome: 'Pessoa', perfilLegado: 'SOLICITANTE', perfilAcessoId: 2, nomeClasse: 'Classe sintética',
+    ativo: true, codigoLegado: null, estadoClasse: 'ATIVO', versaoPermissoes: 1, administradorOriginal: false,
+    concessoes: [grant('veiculos.consultar', 'ADM', 'OPERACAO'), grant('veiculos.consultar', 'SVO', 'UNIDADES'),
+      grant('viagens.consultar', 'SVO', 'VINCULADO'), grant('solicitacoes_adm.consultar_proprias', 'ADM', 'PROPRIO'),
+      grant('classes.delegar', 'GLOBAL', 'GLOBAL', { reservada: true })],
+  };
+  it('avalia escopos separadamente e exige os vínculos correspondentes', () => {
+    expect(permiteCapacidade(ator, 'veiculos.consultar', { operacao: 'ADM' })).toBe(true);
+    expect(permiteCapacidade(ator, 'veiculos.consultar', { operacao: 'SVO' })).toBe(false);
+    expect(permiteCapacidade(ator, 'veiculos.consultar', { operacao: 'SVO', unidadeAssociada: true })).toBe(true);
+    expect(permiteCapacidade(ator, 'viagens.consultar', { operacao: 'SVO', vinculado: true })).toBe(true);
+    expect(permiteCapacidade(ator, 'viagens.consultar', { operacao: 'SVO' })).toBe(false);
+    expect(permiteCapacidade(ator, 'solicitacoes_adm.consultar_proprias', { operacao: 'ADM', titularId: 1 })).toBe(true);
+    expect(permiteCapacidade(ator, 'solicitacoes_adm.consultar_proprias', { operacao: 'ADM', titularId: 2 })).toBe(false);
+  });
+  it('nega ação ausente, privilégio reservado e classe inativa', () => {
+    expect(permiteCapacidade(ator, 'veiculos.editar', { operacao: 'ADM' })).toBe(false);
+    expect(permiteCapacidade(ator, 'classes.delegar', { operacao: 'GLOBAL' })).toBe(false);
+    expect(permiteCapacidade({ ...ator, estadoClasse: 'DESATIVADO' }, 'veiculos.consultar', { operacao: 'ADM' })).toBe(false);
+    expect(permiteCapacidade({ ...ator, concessoes: [] }, 'veiculos.consultar', { operacao: 'ADM' })).toBe(false);
   });
 });

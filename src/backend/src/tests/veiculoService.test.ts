@@ -51,6 +51,16 @@ const { mockDb, mockTrx, estado } = vi.hoisted(() => {
 
 vi.mock('../config/database', () => ({ db: mockDb }));
 
+vi.mock('../services/autorizacaoService', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../services/autorizacaoService')>();
+  return { ...original, vinculacaoUnidadeSvo: async () => true,
+    carregarAutorizacaoDaSessao: async (token: string) => ({ id: 1, ativo: true, estadoClasse: 'ATIVO',
+      concessoes: (token === 'ADMINISTRADOR' ? ['ADM', 'SVO'] : token === 'GESTOR_SVO' ? ['SVO'] :
+        token === 'GESTOR_FROTA' ? ['ADM'] : []).map((operacao) => ({ codigo: 'veiculos.criar', operacao,
+        alcance: token === 'GESTOR_SVO' ? 'UNIDADES' : 'OPERACAO' })) }),
+  };
+});
+
 vi.mock('../services/agendaSvoService', () => ({
   travarAgendaSvo: vi.fn(async () => undefined),
 }));
@@ -118,9 +128,9 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
 
   it('nega cadastro de frota incompatível e perfil sem competência', async () => {
     const dados = { placa: 'ABC1D23', modelo: 'Van', tipo_frota: 'SVO' as const, capacidade_maxima: 2, lotacao_cabine: 2, km_atual: 0 };
-    await expect(veiculoService.criar(dados, 1, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
-    await expect(veiculoService.criar({ ...dados, tipo_frota: 'ADMINISTRATIVA' }, 1, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
-    await expect(veiculoService.criar(dados, 1, PERFIS.SOLICITANTE)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.criar(dados, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.criar({ ...dados, tipo_frota: 'ADMINISTRATIVA' }, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.criar(dados, PERFIS.SOLICITANTE)).rejects.toMatchObject({ statusCode: 403 });
     expect(veiculoModel.cadastrarVeiculo).not.toHaveBeenCalled();
   });
 
@@ -146,7 +156,7 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
         lotacao_cabine: 3,
         km_atual: 100,
       },
-      1, PERFIS.ADMINISTRADOR
+      PERFIS.ADMINISTRADOR
     );
 
     expect(resultado).toMatchObject({

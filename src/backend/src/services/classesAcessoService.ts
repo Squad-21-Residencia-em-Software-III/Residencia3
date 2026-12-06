@@ -1,6 +1,7 @@
 import { auditarReatribuicao } from './auditoriaReatribuicao';
 import type { Knex } from 'knex';
 import { authService } from './authService';
+import { ADMIN_ORIGINAL, carregarAutorizacao, permiteCapacidade, type AutorizacaoAtual } from './autorizacaoService';
 import { travarAgendaSvo } from './agendaSvoService';
 import { usuarioModel } from '../models/usuarioModel';
 import { manterVinculosNaTransicao } from './transicaoPerfilUsuario';
@@ -9,7 +10,6 @@ import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import {
   classesAcessoModel,
-  type AtorRBAC,
   type ConcessaoRBAC,
   type EstadoClasseAcesso,
   type OperacaoRBAC,
@@ -22,18 +22,13 @@ import type {
   PaginacaoImpactoClasseAcesso,
 } from '../validators/classesAcessoSchemas';
 
-const ADMIN_ORIGINAL = 'ADMINISTRADOR';
 const ATRIBUICAO_LEGADA_RESTRITA = 'ATRIBUICAO_DELEGADA_INDISPONIVEL';
 const AVISO_SENSIVEL = 'A permissão não substitui finalidade institucional, escopo, vínculos operacionais, retenção, mascaramento ou auditoria.';
 
 interface SessaoAdministrativa { id: number; token: string }
 
-interface AtorComConcessoes extends AtorRBAC {
-  administradorOriginal: boolean;
-  concessoes: ConcessaoRBAC[];
-}
 interface ContextoTransacional {
-  ator: AtorComConcessoes;
+  ator: AutorizacaoAtual;
   perfis: Map<number, PerfilAcessoRBAC>;
   usuarios: Map<number, Awaited<ReturnType<typeof classesAcessoModel.bloquearUsuarios>>[number]>;
 }
@@ -57,9 +52,8 @@ function global(c: Pick<ConcessaoRBAC, 'operacao' | 'alcance'>): boolean {
   return c.operacao === 'GLOBAL' && c.alcance === 'GLOBAL';
 }
 
-function podeExecutar(ator: AtorComConcessoes, capacidade: string): boolean {
-  return ator.administradorOriginal || ator.concessoes.some((c) =>
-    c.codigo === 'classes.' + capacidade && global(c) && !c.bloqueada);
+function podeExecutar(ator: AutorizacaoAtual, capacidade: string): boolean {
+  return permiteCapacidade(ator, 'classes.' + capacidade, { operacao: 'GLOBAL' });
 }
 
 function logarNegacao(atorId: number, operacao: string): void {
@@ -69,28 +63,19 @@ function logarNegacao(atorId: number, operacao: string): void {
   }));
 }
 
-function exigirCapacidade(ator: AtorComConcessoes, capacidade: string): void {
+function exigirCapacidade(ator: AutorizacaoAtual, capacidade: string): void {
   if (podeExecutar(ator, capacidade)) return;
   logarNegacao(ator.id, 'classes.' + capacidade);
   throw new AppError('Você não tem autoridade para executar esta operação administrativa', 403, 'RBAC_ADMIN_NEGADO');
-}
-
-async function carregarAtor(id: number, conn: Knex | Knex.Transaction): Promise<AtorComConcessoes> {
-  const ator = await classesAcessoModel.buscarAtor(id, conn);
-  if (!ator || !ator.ativo || ator.perfilLegado !== ator.codigoLegado) throw new AppError('Usuário não autorizado', 403);
-  if (ator.estadoClasse !== 'ATIVO') throw new AppError('A classe do usuário não está ativa', 403);
-  return {
-    ...ator,
-    administradorOriginal: ator.codigoLegado === ADMIN_ORIGINAL,
-    concessoes: await classesAcessoModel.buscarConcessoes(ator.perfilAcessoId, conn),
-  };
 }
 
 async function carregarAtorDaSessao(sessao: SessaoAdministrativa, trx: Knex.Transaction) {
   // A escrita já bloqueou a conta, e a leitura usa o mesmo snapshot.
   const { usuario } = await authService.sessaoDeCaptura(sessao.token, trx, false);
   if (usuario.id !== sessao.id) throw new AppError('Usuário não autorizado', 401);
-  return carregarAtor(sessao.id, trx);
+  const ator = await carregarAutorizacao(sessao.id, trx);
+  if (ator.perfilLegado !== ator.codigoLegado) throw new AppError('Usuário não autorizado', 403);
+  return ator;
 }
 
 function conflito(mensagem: string, codigo = 'CONFLITO_RBAC'): AppError {
@@ -112,8 +97,7 @@ async function prepararTransacao(
 
   for (const id of [...new Set(usuariosAlvo)]) {
     const usuario = await classesAcessoModel.buscarUsuario(id, trx);
-    if (!usuario) throw new AppError('Usuário não encontrado', 404);
-    usuariosIniciais.set(id, usuario);
+    if (usuario) usuariosIniciais.set(id, usuario);
   }
 
   const idsDePerfil = [
@@ -134,10 +118,15 @@ async function prepararTransacao(
     throw conflito('A autoridade do ator mudou durante a operação. Recarregue os dados e tente novamente.');
   }
   exigirCapacidade(ator, capacidade);
+  if (capacidade === 'atribuir' && !ator.administradorOriginal) {
+    logarNegacao(ator.id, 'classes.atribuir');
+    throw new AppError('A reatribuição delegada está indisponível durante a compatibilidade legada', 403, ATRIBUICAO_LEGADA_RESTRITA);
+  }
 
-  for (const [id, inicial] of usuariosIniciais) {
+  for (const id of usuariosAlvo) {
+    const inicial = usuariosIniciais.get(id);
     const atual = usuarios.get(id);
-    if (!atual) throw new AppError('Usuário não encontrado', 404);
+    if (!inicial || !atual) throw new AppError('Usuário não encontrado', 404);
     if (atual.perfil_acesso_id !== inicial.perfil_acesso_id) {
       throw conflito('A classe do usuário mudou durante a operação. Recarregue os dados e tente novamente.', 'ASSOCIACAO_DESATUALIZADA');
     }
@@ -181,20 +170,20 @@ function porModulo(concessoes: ConcessaoRBAC[], modulo: string): ConcessaoRBAC[]
   return concessoes.filter((c) => c.modulo === modulo);
 }
 
-function perfilDentroDaAutoridade(ator: AtorComConcessoes, concessoes: Array<Pick<ConcessaoRBAC, 'codigo' | 'operacao' | 'alcance'>>): boolean {
+function perfilDentroDaAutoridade(ator: AutorizacaoAtual, concessoes: Array<Pick<ConcessaoRBAC, 'codigo' | 'operacao' | 'alcance'>>): boolean {
   return ator.administradorOriginal || (
     concessoes.every((c) => global(c)) && concessoesDentroDaAutoridade(ator, concessoes)
   );
 }
 
-function exigirPerfilDentroDaAutoridade(ator: AtorComConcessoes, classe: PerfilAcessoRBAC, concessoes: ConcessaoRBAC[]): void {
+function exigirPerfilDentroDaAutoridade(ator: AutorizacaoAtual, classe: PerfilAcessoRBAC, concessoes: ConcessaoRBAC[]): void {
   if ((ator.administradorOriginal || classe.codigo_legado === null) && perfilDentroDaAutoridade(ator, concessoes)) return;
   logarNegacao(ator.id, 'classe.fora_da_autoridade');
   throw new AppError('Classe não encontrada', 404);
 }
 
 function validarConcessoes(
-  ator: AtorComConcessoes,
+  ator: AutorizacaoAtual,
   solicitadas: Array<{ codigo: string; operacao: OperacaoRBAC; alcance: AlcanceRBAC }>,
   catalogo: Awaited<ReturnType<typeof classesAcessoModel.buscarCatalogo>>,
 ): Array<ConcessaoRBAC & { permissao_id: number }> {
@@ -248,7 +237,7 @@ function diferenca(antes: ConcessaoRBAC[], depois: ConcessaoRBAC[]) {
 }
 
 async function auditar(
-  trx: Knex.Transaction, ator: AtorComConcessoes, acao: string, detalhes: Record<string, unknown>,
+  trx: Knex.Transaction, ator: AutorizacaoAtual, acao: string, detalhes: Record<string, unknown>,
 ): Promise<void> {
   await auditoriaModel.registrar({
     usuario_id: ator.id, acao, modulo: MODULOS_AUDITORIA.USUARIOS,
@@ -540,13 +529,6 @@ export const classesAcessoService = {
       const origem = perfis.get(usuario.perfil_acesso_id);
       const destino = perfis.get(dados.perfil_acesso_id)!;
       if (!origem || destino.estado !== 'ATIVO') throw new AppError('A classe de destino precisa estar ativa', 409, 'CLASSE_INATIVA');
-      if (!ator.administradorOriginal && origem.id !== destino.id) {
-        logarNegacao(ator.id, 'classes.atribuir');
-        throw new AppError(
-          'A reatribuição delegada está indisponível durante a compatibilidade legada',
-          403, ATRIBUICAO_LEGADA_RESTRITA,
-        );
-      }
       const grantsOrigem = await classesAcessoModel.buscarConcessoes(origem.id, trx);
       const grantsDestino = await classesAcessoModel.buscarConcessoes(destino.id, trx);
       exigirPerfilDentroDaAutoridade(ator, origem, grantsOrigem);
@@ -581,11 +563,7 @@ export const classesAcessoService = {
 
   async definirDelegacao(sessao: SessaoAdministrativa, id: number, dados: DelegacaoClasseAcessoInput) {
     return transacionar(async (trx) => {
-      const { ator, perfis } = await prepararTransacao(sessao, 'editar', [id], [], trx, id);
-      if (!ator.administradorOriginal) {
-        logarNegacao(ator.id, 'classes.delegar');
-        throw new AppError('Somente o Administrador original pode conceder ou revogar administração delegada', 403, 'DELEGACAO_RESERVADA');
-      }
+      const { ator, perfis } = await prepararTransacao(sessao, 'delegar', [id], [], trx, id);
       const classe = perfis.get(id)!;
       if (classe.codigo_legado === ADMIN_ORIGINAL) throw new AppError('A delegação não pode alterar o Administrador original', 422, 'CLASSE_PROTEGIDA');
       if (classe.estado !== 'ATIVO') throw conflito('A delegação só pode ser alterada em uma classe ativa');

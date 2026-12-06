@@ -7,17 +7,9 @@ import { restringirFrotaAdministrativa } from '../middlewares/restringirFrotaAdm
 
 export const documentoRoutes = Router();
 
-documentoRoutes.use(autenticar);
+documentoRoutes.get('/vencimentos', documentoController.listarVencimentos);
 
-documentoRoutes.get(
-  '/vencimentos',
-  (_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    next();
-  },
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  documentoController.listarVencimentos
-);
+documentoRoutes.use(autenticar);
 
 // SCRUM-402: documentos do veículo. Mesma matriz dos alertas de vencimento; o Gestor de Frota
 // só atua na frota administrativa. Não há exclusão: a renovação troca o vencimento e audita o anterior.

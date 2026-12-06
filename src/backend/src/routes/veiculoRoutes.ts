@@ -7,21 +7,13 @@ import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
 
 export const veiculoRoutes = Router();
 
+veiculoRoutes.get('/svo/disponiveis', veiculoController.listarVeiculosSvoDisponiveis);
+veiculoRoutes.get('/svo/ocupacao', veiculoController.listarOcupacaoSvo);
+
+veiculoRoutes.post('/', veiculoController.criar);
+
 veiculoRoutes.use(autenticar);
-// O Gestor SVO só consulta a frota se estiver associado à unidade SVO
 veiculoRoutes.use(exigirAssociacaoSvo);
-
-veiculoRoutes.get(
-  '/svo/disponiveis',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO),
-  veiculoController.listarVeiculosSvoDisponiveis
-);
-
-veiculoRoutes.get(
-  '/svo/ocupacao',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO),
-  veiculoController.listarOcupacaoSvo
-);
 
 veiculoRoutes.get(
   '/',
@@ -33,12 +25,6 @@ veiculoRoutes.get(
     PERFIS.MOTORISTA_SVO
   ),
   veiculoController.listar
-);
-
-veiculoRoutes.post(
-  '/',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO),
-  veiculoController.criar
 );
 
 veiculoRoutes.put(

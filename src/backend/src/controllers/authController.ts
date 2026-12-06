@@ -11,7 +11,8 @@ import {
   opcoesCookieRefresh,
 } from '../config/cookieSessao';
 import { AppError } from '../errors/AppError';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
+import { consultarComAutorizacao, permiteCapacidade, vinculacaoUnidadeSvo } from '../services/autorizacaoService';
 import { possuiPermissaoInternaSvo } from '../middlewares/verificarAcessoPortalSvo';
 import { authService, type SessaoEmitida } from '../services/authService';
 import { alterarSenhaSchema, loginSchema } from '../validators/authSchemas';
@@ -66,6 +67,24 @@ export const authController = {
       ...usuario,
       pode_registrar_svo_interno: podeRegistrarSvoInterno,
     });
+  },
+
+  async autorizacao(req: Request, res: Response): Promise<void> {
+    const resposta = await consultarComAutorizacao(tokenDaRequisicao(req), async (ator, trx) => {
+      const unidadeAssociada = ator.concessoes.some((c) => c.operacao === 'SVO' && c.alcance === 'UNIDADES' &&
+        (c.codigo === 'veiculos.disponiveis' || c.codigo === 'veiculos.ocupacao' || c.codigo === 'veiculos.criar')) && await vinculacaoUnidadeSvo(ator, trx);
+      return {
+        modo: 'COMPATIBILIDADE_LEGADA',
+        classe: { id: ator.perfilAcessoId, nome: ator.nomeClasse, versao_permissoes: ator.versaoPermissoes,
+          protegida: ator.administradorOriginal },
+        capacidades: ator.concessoes.filter(({ codigo, modulo, operacao }) => (modulo === 'classes' ||
+          codigo === 'auditoria.consultar' || codigo === 'notificacoes.consultar_metricas' || codigo === 'documentos.consultar_vencimentos' || codigo === 'veiculos.disponiveis' || codigo === 'veiculos.ocupacao' || codigo === 'veiculos.criar') &&
+          permiteCapacidade(ator, codigo, { operacao, unidadeAssociada }) &&
+          (codigo !== 'classes.atribuir' || ator.administradorOriginal))
+          .map(({ codigo, operacao, alcance }) => ({ codigo, operacao, alcance })),
+      };
+    });
+    res.set('Cache-Control', 'private, no-store').json(resposta);
   },
 
   async alterarSenha(req: Request, res: Response): Promise<void> {

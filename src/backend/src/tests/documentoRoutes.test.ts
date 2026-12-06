@@ -3,6 +3,18 @@ import request from 'supertest';
 
 import { PERFIS, type Perfil } from '../constants/perfis';
 
+vi.mock('../config/database', () => ({ db: { transaction: (executar: (trx: object) => unknown) => executar({}) } }));
+vi.mock('../models/classesAcessoModel', () => ({
+  classesAcessoModel: {
+    buscarAtor: async (id: number) => ({ id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: null, perfilAcessoId: id }),
+    buscarConcessoes: async () => {
+      const { perfil } = await authService.usuarioDoToken('token-teste');
+      const operacoes = perfil === 'ADMINISTRADOR' ? ['ADM', 'SVO'] : perfil === 'GESTOR_FROTA' ? ['ADM'] : [];
+      return operacoes.map((operacao) => ({ codigo: 'documentos.consultar_vencimentos', operacao, alcance: 'OPERACAO' }));
+    },
+  },
+}));
+
 vi.mock('../services/authService', () => ({
   authService: {
     usuarioDoToken: vi.fn(),
@@ -17,7 +29,6 @@ vi.mock('../models/documentoModel', async (importOriginal) => {
 import { app } from '../app';
 import { authService } from '../services/authService';
 import { documentoModel, type PaginaVencimentos } from '../models/documentoModel';
-import { frotasDoPerfil } from '../services/documentoService';
 
 const autenticarComo = (perfil: Perfil, id = 1) =>
   vi.mocked(authService.usuarioDoToken).mockResolvedValue({
@@ -71,15 +82,6 @@ describe('Rotas de Documentos (/api/documentos)', () => {
     vi.mocked(documentoModel.listarVencimentos).mockResolvedValue(pagina);
   });
 
-  describe('frotasDoPerfil (SCRUM-403)', () => {
-    it('cada gestor fica na própria operação; o Administrador vê as duas', () => {
-      expect(frotasDoPerfil(PERFIS.ADMINISTRADOR)).toEqual(['ADMINISTRATIVA', 'SVO']);
-      expect(frotasDoPerfil(PERFIS.GESTOR_FROTA)).toEqual(['ADMINISTRATIVA']);
-      expect(frotasDoPerfil(PERFIS.GESTOR_SVO)).toEqual(['SVO']);
-      expect(frotasDoPerfil(PERFIS.SOLICITANTE)).toEqual([]);
-    });
-  });
-
   describe('GET /api/documentos/vencimentos', () => {
     it('devolve a página e o resumo completo do escopo, mesmo acima do limite da página', async () => {
       const resposta = await request(app).get('/api/documentos/vencimentos').set('Authorization', token);
@@ -101,7 +103,7 @@ describe('Rotas de Documentos (/api/documentos)', () => {
       await request(app).get('/api/documentos/vencimentos').set('Authorization', token);
 
       expect(documentoModel.listarVencimentos).toHaveBeenCalledWith(
-        expect.objectContaining({ frotas, hoje: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) })
+        expect.objectContaining({ frotas, hoje: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) }), expect.any(Object)
       );
     });
 
@@ -111,7 +113,7 @@ describe('Rotas de Documentos (/api/documentos)', () => {
         .set('Authorization', token);
 
       expect(resposta.status).toBe(200);
-      expect(documentoModel.listarVencimentos).toHaveBeenCalledWith(expect.objectContaining({ frotas: ['ADMINISTRATIVA'] }));
+      expect(documentoModel.listarVencimentos).toHaveBeenCalledWith(expect.objectContaining({ frotas: ['ADMINISTRATIVA'] }), expect.any(Object));
     });
 
     it('repassa situação, página e limite validados', async () => {
@@ -121,7 +123,7 @@ describe('Rotas de Documentos (/api/documentos)', () => {
 
       expect(resposta.status).toBe(200);
       expect(documentoModel.listarVencimentos).toHaveBeenCalledWith(
-        expect.objectContaining({ situacao: 'ALERTAS', pagina: 2, limite: 50 })
+        expect.objectContaining({ situacao: 'ALERTAS', pagina: 2, limite: 50 }), expect.any(Object)
       );
     });
 
