@@ -106,7 +106,11 @@ async function inserirLegado(db) {
 async function snapshot(db, migrado) {
   const dados = {};
   for (const tabela of BASE) {
-    dados[tabela] = await db(tabela).orderBy('id');
+    const consulta = db(tabela).orderBy('id');
+    if (tabela === 'usuarios') {
+      consulta.select('id', 'nome', 'email', 'senha', 'tipo_usuario', 'perfil', 'ativo', 'versao_sessao');
+    }
+    dados[tabela] = await consulta;
     if (tabela === 'ordens_svo') {
       for (const linha of dados[tabela]) {
         if ('gps_marco_disponivel_em' in linha) {
