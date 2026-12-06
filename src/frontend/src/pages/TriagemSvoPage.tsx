@@ -52,6 +52,7 @@ export default function TriagemSvoPage() {
   useMarcarReferenciaLida('SOLICITACAO_SVO', selecionada);
   const [novaAberta, setNovaAberta] = useState(false);
   const [criadaId, setCriadaId] = useState<number | null>(null);
+  const [excluidaId, setExcluidaId] = useState<number | null>(null);
 
   // Só a resposta da última consulta é aplicada (troca rápida de página ou filtro)
   const ultimaConsulta = useRef(0);
@@ -102,6 +103,11 @@ export default function TriagemSvoPage() {
     <div className="grid gap-6">
       {criadaId !== null && (
         <Alert tone="success">Solicitação SVO #{criadaId} registrada e aguardando análise.</Alert>
+      )}
+      {excluidaId !== null && (
+        <Alert tone="success">
+          Solicitação SVO #{excluidaId} excluída da listagem. O registro foi mantido na auditoria.
+        </Alert>
       )}
       {erro && (
         <Alert tone="danger">
@@ -228,6 +234,10 @@ export default function TriagemSvoPage() {
         solicitacaoId={selecionada}
         onClose={() => setSelecionada(null)}
         onAtualizada={() => void carregar(pagina, status)}
+        onExcluida={(id) => {
+          setCriadaId(null);
+          setExcluidaId(id);
+        }}
       />
       {novaAberta && (
         <ModalNovaSolicitacaoSvo

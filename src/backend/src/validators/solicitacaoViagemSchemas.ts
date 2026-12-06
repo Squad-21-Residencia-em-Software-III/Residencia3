@@ -60,6 +60,27 @@ export const recusarSolicitacaoViagemSchema = z.object({
     .max(200, 'O motivo deve ter no máximo 200 caracteres'),
 });
 
+export const TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SOLICITACAO = 5;
+export const TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SOLICITACAO = 200;
+
+export const excluirSolicitacaoViagemSchema = z.strictObject(
+  {
+    motivo: z
+      .string({ error: 'Informe o motivo da exclusão' })
+      .trim()
+      .min(
+        TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SOLICITACAO,
+        `O motivo da exclusão deve ter no mínimo ${TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SOLICITACAO} caracteres`,
+      )
+      .max(
+        TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SOLICITACAO,
+        `O motivo da exclusão deve ter no máximo ${TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SOLICITACAO} caracteres`,
+      )
+      .refine((valor) => !/[\u0000-\u001f\u007f]/.test(valor), 'O motivo da exclusão contém caracteres inválidos'),
+  },
+  { error: 'Campo não permitido na exclusão da solicitação' },
+);
+
 export const listarSolicitacoesViagemSchema = z.object({
   pagina: z.coerce.number().int().min(1, 'A página deve ser maior ou igual a 1').default(1),
   limite: z.coerce.number().int().min(1).max(100, 'O limite máximo é 100').default(20),
@@ -78,4 +99,8 @@ export type CriarSolicitacaoViagemInput = z.infer<
 
 export type RecusarSolicitacaoViagemInput = z.infer<
   typeof recusarSolicitacaoViagemSchema
+>;
+
+export type ExcluirSolicitacaoViagemInput = z.infer<
+  typeof excluirSolicitacaoViagemSchema
 >;
