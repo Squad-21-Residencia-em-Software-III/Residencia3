@@ -8,17 +8,24 @@ import { INICIO_PLANEJADO_SQL } from './periodoViagemAdministrativa';
 const VALIDADE_NOS_LIMITES = `COALESCE((validade_cnh BETWEEN DATE '${VALIDADE_CNH_MINIMA}' AND DATE '${VALIDADE_CNH_MAXIMA}'), false)`;
 const CNH_COM_PENDENCIA = `(NOT COALESCE(${sqlNumeroCnhEstrutural()}, false) OR NOT COALESCE(${sqlCategoriaCnhAprovada()}, false))`;
 
+export type TipoFrota = 'ADMINISTRATIVA' | 'SVO';
+
 export interface FiltrosIndicadores {
   // AAAA-MM-DD, inclusivos; ausentes deixam o lado do período aberto
   inicio?: string;
   fim?: string;
+  // SCRUM-400: frotas que o autor enxerga; veículos e motoristas são contados só nelas
+  frotas: TipoFrota[];
   // AAAA-MM-DD no horário de Brasília, referência para a CNH vencida
   hoje: string;
 }
 
 export interface Indicadores {
   solicitacoes_pendentes: number;
-  viagens_em_andamento: number;
+  solicitacoes_aguardando_agendamento: number;
+  viagens_em_andamento_administrativa: number;
+  viagens_em_andamento_svo: number;
+  ordens_svo_aguardando_alocacao: number;
   veiculos_disponiveis: number;
   veiculos_disponiveis_administrativa: number;
   veiculos_disponiveis_svo: number;
@@ -45,7 +52,10 @@ export const dashboardModel = {
       `
       SELECT
         s.solicitacoes_pendentes,
-        vg.viagens_em_andamento,
+        s.solicitacoes_aguardando_agendamento,
+        vg.viagens_em_andamento_administrativa,
+        vs.viagens_em_andamento_svo,
+        os.ordens_svo_aguardando_alocacao,
         v.veiculos_disponiveis,
         v.veiculos_disponiveis_administrativa,
         v.veiculos_disponiveis_svo,
@@ -55,18 +65,37 @@ export const dashboardModel = {
         m.motoristas_cnh_a_vencer,
         m.motoristas_cnh_incompleta
       FROM (
-        SELECT COUNT(*) AS solicitacoes_pendentes
+        -- SCRUM-318: a aprovada ainda sem viagem fica em APROVADA; ao agendar passa a AGENDADA
+        -- (viagemService). É o mesmo critério da lista, que oferece "Agendar" para essas.
+        SELECT
+          COUNT(*) FILTER (WHERE sv.status = 'PENDENTE_APROVACAO') AS solicitacoes_pendentes,
+          COUNT(*) FILTER (WHERE sv.status = 'APROVADA') AS solicitacoes_aguardando_agendamento
         FROM solicitacoes_viagem sv
-        WHERE sv.status = 'PENDENTE_APROVACAO'
+        WHERE sv.status IN ('PENDENTE_APROVACAO', 'APROVADA')
           AND ${NO_PERIODO('sv.data_saida_desejada')}
       ) s
       CROSS JOIN (
-        SELECT COUNT(*) AS viagens_em_andamento
+        SELECT COUNT(*) AS viagens_em_andamento_administrativa
         FROM viagens_frota vf
         LEFT JOIN solicitacoes_viagem sv ON sv.id = vf.solicitacao_id
         WHERE vf.status = 'EM_ANDAMENTO'
           AND ${NO_PERIODO(`COALESCE(vf.data_hora_efetiva_saida, ${INICIO_PLANEJADO_SQL})`)}
       ) vg
+      CROSS JOIN (
+        -- SCRUM-400: ordens a caminho ou no local. Ordens do mesmo deslocamento físico (coleta
+        -- compartilhada) contam uma vez; ordem sem deslocamento vinculado conta sozinha.
+        SELECT COUNT(DISTINCT COALESCE('d' || dso.deslocamento_svo_id, 'o' || o.id)) AS viagens_em_andamento_svo
+        FROM ordens_svo o
+        LEFT JOIN deslocamentos_svo_ordens dso ON dso.ordem_svo_id = o.id
+        WHERE o.status IN ('EM_DESLOCAMENTO', 'NO_LOCAL')
+          AND ${NO_PERIODO('COALESCE(o.data_hora_saida, o.inicio_previsto, o.data_hora_chamado)')}
+      ) vs
+      CROSS JOIN (
+        SELECT COUNT(*) AS ordens_svo_aguardando_alocacao
+        FROM ordens_svo o
+        WHERE o.status = 'AGUARDANDO_ALOCACAO'
+          AND ${NO_PERIODO('COALESCE(o.inicio_previsto, o.data_hora_chamado)')}
+      ) os
       CROSS JOIN (
         SELECT
           COUNT(*) FILTER (WHERE status = 'DISPONIVEL') AS veiculos_disponiveis,
@@ -74,6 +103,7 @@ export const dashboardModel = {
           COUNT(*) FILTER (WHERE status = 'DISPONIVEL' AND tipo_frota = 'SVO') AS veiculos_disponiveis_svo,
           COUNT(*) FILTER (WHERE status = 'MANUTENCAO') AS veiculos_em_manutencao
         FROM veiculos
+        WHERE tipo_frota = ANY(string_to_array(?, ','))
       ) v
       CROSS JOIN (
         SELECT
@@ -87,9 +117,19 @@ export const dashboardModel = {
             WHERE NOT ${VALIDADE_NOS_LIMITES} OR (validade_cnh >= CAST(? AS date) AND ${CNH_COM_PENDENCIA})
           ) AS motoristas_cnh_incompleta
         FROM motoristas
+        -- motorista FROTA dirige a administrativa; SVO, a SVO (mesmo critério da lista de motoristas)
+        WHERE tipo_motorista = ANY(string_to_array(?, ','))
       ) m
       `,
-      [...periodo, ...periodo, filtros.hoje, filtros.hoje, filtros.hoje, filtros.hoje, filtros.hoje]
+      [
+        ...periodo,
+        ...periodo,
+        ...periodo,
+        ...periodo,
+        filtros.frotas.join(','),
+        filtros.hoje, filtros.hoje, filtros.hoje, filtros.hoje, filtros.hoje,
+        filtros.frotas.map((f) => (f === 'SVO' ? 'SVO' : 'FROTA')).join(','),
+      ]
     );
 
     // O pg devolve COUNT (bigint) como texto
