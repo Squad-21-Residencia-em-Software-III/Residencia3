@@ -24,11 +24,15 @@ export const LIMITES_FORMULARIO_EXTERNO = {
   informacoesMedicas: { max: 2000 },
 } as const;
 
+export type TipoDocumentoSolicitante = 'CPF' | 'CNPJ';
+
 export interface EstadoFormularioExterno {
   tipoSolicitante: TipoSolicitanteExterno;
+  tipoDocumentoSolicitante: TipoDocumentoSolicitante;
   nomeInstituicao: string;
   nomeSolicitante: string;
   cpfSolicitante: string;
+  cnpjSolicitante: string;
   telefoneSolicitante: string;
   emailSolicitante: string;
   nomeFalecido: string;
@@ -61,9 +65,11 @@ export const JANELA_RECUPERACAO_MS = 15 * 60 * 1000;
 export function criarEstadoInicialFormulario(): EstadoFormularioExterno {
   return {
     tipoSolicitante: 'PESSOA_FISICA',
+    tipoDocumentoSolicitante: 'CPF',
     nomeInstituicao: '',
     nomeSolicitante: '',
     cpfSolicitante: '',
+    cnpjSolicitante: '',
     telefoneSolicitante: '',
     emailSolicitante: '',
     nomeFalecido: '',
@@ -82,6 +88,25 @@ export function criarEstadoInicialFormulario(): EstadoFormularioExterno {
   };
 }
 
+const PESOS_CNPJ_DV1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] as const;
+const PESOS_CNPJ_DV2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] as const;
+
+/** Remove somente pontuação/espaços padrão de CPF, preservando zeros iniciais e letras indevidas. */
+export function normalizarCpf(valor: string): string {
+  return valor.replace(/[.\-\s]/g, '');
+}
+
+/**
+ * Remove somente separadores padrão de CNPJ (`.`, `-`, `/` e espaços) e converte letras
+ * ASCII (`a-z`) para maiúsculas, preservando zeros iniciais e mantendo caracteres inválidos
+ * para rejeição explícita na validação.
+ */
+export function normalizarCnpj(valor: string): string {
+  return valor
+    .replace(/[.\-/\s]/g, '')
+    .replace(/[a-z]/g, (caractere) => caractere.toUpperCase());
+}
+
 /** Formata entrada de CPF (000.000.000-00) preservando apenas os 11 primeiros dígitos. */
 export function formatarCpf(valor: string): string {
   const digitos = valor.replace(/\D/g, '').slice(0, 11);
@@ -90,6 +115,25 @@ export function formatarCpf(valor: string): string {
   if (digitos.length <= 9)
     return `${digitos.slice(0, 3)}.${digitos.slice(3, 6)}.${digitos.slice(6)}`;
   return `${digitos.slice(0, 3)}.${digitos.slice(3, 6)}.${digitos.slice(6, 9)}-${digitos.slice(9)}`;
+}
+
+/**
+ * Formata entrada de CNPJ numérico ou alfanumérico (XX.XXX.XXX/XXXX-DD), preservando zeros
+ * iniciais e convertendo letras ASCII para maiúsculas. Mantém eventual letra digitada nos
+ * 2 últimos caracteres para que a validação sinalize claramente o erro de formato.
+ */
+export function formatarCnpj(valor: string): string {
+  const limpo = valor
+    .replace(/[a-z]/g, (caractere) => caractere.toUpperCase())
+    .replace(/[^0-9A-Z]/g, '')
+    .slice(0, 14);
+  if (limpo.length <= 2) return limpo;
+  if (limpo.length <= 5) return `${limpo.slice(0, 2)}.${limpo.slice(2)}`;
+  if (limpo.length <= 8) return `${limpo.slice(0, 2)}.${limpo.slice(2, 5)}.${limpo.slice(5)}`;
+  if (limpo.length <= 12) {
+    return `${limpo.slice(0, 2)}.${limpo.slice(2, 5)}.${limpo.slice(5, 8)}/${limpo.slice(8)}`;
+  }
+  return `${limpo.slice(0, 2)}.${limpo.slice(2, 5)}.${limpo.slice(5, 8)}/${limpo.slice(8, 12)}-${limpo.slice(12)}`;
 }
 
 /** Formata entrada de telefone brasileiro ((79) 99999-0000 ou fixo (79) 3234-6070). */
@@ -104,9 +148,9 @@ export function formatarTelefone(valor: string): string {
   return `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7)}`;
 }
 
-/** Valida formato e dígitos verificadores de CPF. */
+/** Valida formato e dígitos verificadores de CPF. Não consulta bases externas nem comprova identidade. */
 export function cpfValido(valor: string): boolean {
-  const cpf = valor.replace(/\D/g, '');
+  const cpf = normalizarCpf(valor);
   if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
   const digitos = [...cpf].map(Number);
   const calcularDigito = (quantidade: number): number => {
@@ -118,6 +162,32 @@ export function cpfValido(valor: string): boolean {
     return resto === 10 ? 0 : resto;
   };
   return calcularDigito(9) === digitos[9] && calcularDigito(10) === digitos[10];
+}
+
+/**
+ * Valida formato e dígitos verificadores de CNPJ numérico (legado) ou alfanumérico
+ * (IN RFB nº 2.229/2024: 12 posições `[0-9A-Z]` + 2 DVs `[0-9]`, valor `charCodeAt - 48`).
+ * Não consulta a Receita Federal nem certifica situação cadastral.
+ */
+export function cnpjValido(valor: string): boolean {
+  const cnpj = normalizarCnpj(valor);
+  if (!/^[0-9A-Z]{12}[0-9]{2}$/.test(cnpj)) return false;
+  if (/^(\d)\1{13}$/.test(cnpj) || /^0{12}/.test(cnpj)) return false;
+
+  const calcularDv = (base: string, pesos: readonly number[]): number => {
+    let soma = 0;
+    for (let i = 0; i < pesos.length; i += 1) {
+      soma += (base.charCodeAt(i) - 48) * pesos[i]!;
+    }
+    const resto = soma % 11;
+    return resto < 2 ? 0 : 11 - resto;
+  };
+
+  const dv1 = calcularDv(cnpj.slice(0, 12), PESOS_CNPJ_DV1);
+  if (dv1 !== Number(cnpj[12])) return false;
+
+  const dv2 = calcularDv(cnpj.slice(0, 12) + String(dv1), PESOS_CNPJ_DV2);
+  return dv2 === Number(cnpj[13]);
 }
 
 const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -177,10 +247,21 @@ export function validarEtapa(
       erros.nomeSolicitante = `O nome do solicitante deve ter no máximo ${L.nomeSolicitante.max} caracteres.`;
     }
 
-    if (!estado.cpfSolicitante.trim()) {
-      erros.cpfSolicitante = 'O CPF é obrigatório.';
-    } else if (!cpfValido(estado.cpfSolicitante)) {
-      erros.cpfSolicitante = 'Informe um CPF válido.';
+    if (estado.tipoSolicitante === 'INSTITUICAO' && estado.tipoDocumentoSolicitante === 'CNPJ') {
+      if (!estado.cnpjSolicitante.trim()) {
+        erros.cnpjSolicitante = 'O CNPJ da instituição é obrigatório.';
+      } else if (!cnpjValido(estado.cnpjSolicitante)) {
+        erros.cnpjSolicitante = 'Informe um CNPJ válido (numérico ou alfanumérico).';
+      }
+    } else {
+      if (!estado.cpfSolicitante.trim()) {
+        erros.cpfSolicitante =
+          estado.tipoSolicitante === 'INSTITUICAO'
+            ? 'O CPF do representante é obrigatório.'
+            : 'O CPF é obrigatório.';
+      } else if (!cpfValido(estado.cpfSolicitante)) {
+        erros.cpfSolicitante = 'Informe um CPF válido.';
+      }
     }
 
     const tel = estado.telefoneSolicitante.trim();
@@ -292,6 +373,7 @@ const MAPA_CAMPO_API: Record<string, { campo: CampoFormularioExterno; etapa: Eta
   nome_instituicao: { campo: 'nomeInstituicao', etapa: 1 },
   nome_solicitante: { campo: 'nomeSolicitante', etapa: 1 },
   cpf_solicitante: { campo: 'cpfSolicitante', etapa: 1 },
+  cnpj_solicitante: { campo: 'cnpjSolicitante', etapa: 1 },
   telefone_solicitante: { campo: 'telefoneSolicitante', etapa: 1 },
   email_solicitante: { campo: 'emailSolicitante', etapa: 1 },
   nome_falecido: { campo: 'nomeFalecido', etapa: 2 },
@@ -340,7 +422,6 @@ export function montarPayloadSolicitacaoExterna(
     nome_solicitante: estado.nomeSolicitante.trim(),
     telefone_solicitante: estado.telefoneSolicitante.trim(),
     email_solicitante: estado.emailSolicitante.trim().toLowerCase(),
-    cpf_solicitante: estado.cpfSolicitante.replace(/\D/g, ''),
     nome_falecido: estado.nomeFalecido.trim(),
     local_ocorrencia: estado.localOcorrencia.trim(),
     sem_numero_imovel: estado.semNumeroImovel,
@@ -351,8 +432,17 @@ export function montarPayloadSolicitacaoExterna(
     versao_aviso_privacidade: VERSAO_AVISO_PRIVACIDADE,
   };
 
-  if (estado.tipoSolicitante === 'INSTITUICAO' && estado.nomeInstituicao.trim()) {
-    payload.nome_instituicao = estado.nomeInstituicao.trim();
+  if (estado.tipoSolicitante === 'INSTITUICAO') {
+    if (estado.nomeInstituicao.trim()) {
+      payload.nome_instituicao = estado.nomeInstituicao.trim();
+    }
+    if (estado.tipoDocumentoSolicitante === 'CNPJ') {
+      payload.cnpj_solicitante = normalizarCnpj(estado.cnpjSolicitante);
+    } else {
+      payload.cpf_solicitante = normalizarCpf(estado.cpfSolicitante);
+    }
+  } else {
+    payload.cpf_solicitante = normalizarCpf(estado.cpfSolicitante);
   }
   if (estado.documentoFalecido.trim()) {
     payload.documento_falecido = estado.documentoFalecido.trim();

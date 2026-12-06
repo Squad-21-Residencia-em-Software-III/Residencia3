@@ -60,7 +60,8 @@ export interface PayloadSolicitacaoExterna {
   nome_solicitante: string;
   telefone_solicitante: string;
   email_solicitante: string;
-  cpf_solicitante: string;
+  cpf_solicitante?: string;
+  cnpj_solicitante?: string;
   nome_falecido: string;
   documento_falecido?: string;
   local_ocorrencia: string;
