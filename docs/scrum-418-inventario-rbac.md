@@ -1,6 +1,6 @@
 # SCRUM-418 — Inventário de autorização
 
-Levantamento da branch do [PR #304](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/pull/304) a partir de bca65d60 e da develop f5dc8b7c. Use [D01–D67 e o plano da SCRUM-415](https://squad21.atlassian.net/browse/SCRUM-415#comment-10257), a [matriz legada](matriz-de-acesso.md), os [contratos da persistência](scrum-416-persistencia-rbac.md), a [API administrativa](scrum-417-api-classes-rbac.md) e a [documentação do Squad 21](Documentacao_do_Squad_21.md). O DVP e a entrega parcial sustentam as invariantes de negócio. Os caminhos e as decisões vigentes foram obtidos do código integrado e das decisões posteriores.
+Levantamento da branch do [PR #304](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/pull/304) a partir de bca65d60 e da develop 290bb4f2. Use [D01–D67 e o plano da SCRUM-415](https://squad21.atlassian.net/browse/SCRUM-415#comment-10257), a [matriz legada](matriz-de-acesso.md), os [contratos da persistência](scrum-416-persistencia-rbac.md), a [API administrativa](scrum-417-api-classes-rbac.md) e a [documentação do Squad 21](Documentacao_do_Squad_21.md). O DVP e a entrega parcial sustentam as invariantes de negócio. Os caminhos e as decisões vigentes foram obtidos do código integrado e das decisões posteriores.
 
 A = autorização a migrar. B = identidade, vínculo, autenticação ou invariante a preservar. C = contrato de compatibilidade a retirar ou isolar. Cada código na matriz remete à [definição versionada](../src/backend/database/catalogos/20261206010000_rbac.cjs), que lista as tuplas de operação e alcance e a concessão inicial para cada uma das sete classes. O escopo na coluna de condições descreve a decisão por registro e indica divergências do catálogo. **Lacuna** exige resolução antes de habilitar a ação por classe. **Esta versão cobre a superfície HTTP e o levantamento por domínio. A revisão por campo, predicado SQL, consumidor e teste ainda está em andamento.**
 
@@ -65,7 +65,7 @@ Todas as rotas na tabela têm prefixo /api. Os testes são referências em src/b
 | GET /multas e /multas/:id, /resumo, /conferencias/fontes, /candidatos-motorista, /:id/historico-vinculo e /:id/conferencias | A · multas.consultar, consultar_resumo, consultar_fontes, consultar_candidatos, consultar_vinculo e consultar_conferencias | ADM/SVO. Filtro antes de agregação e paginação. Candidatos e histórico seguem a frota do registro e a elegibilidade temporal. | multaRoutes, multaConferenciaRoutes, multaVinculoPostgres |
 | POST /multas, PUT /multas/:id, DELETE /multas/:id, PUT /:id/vinculo-motorista e POST /:id/conferencias | A · multas.criar, editar, excluir, vincular_motorista e registrar_conferencia | ADM/SVO. B · vínculo temporal, evidência, unicidade, idempotência, concorrência, estados e auditoria. | multaPostgres, multaConferenciaPostgres, multaVinculoPostgres |
 | GET /documentos/vencimentos | A · documentos.consultar_vencimentos | Catálogo inicial omite concessão SVO para Gestor SVO. SCRUM-403 aplica frota e associação antes dos totais e paginação. Preservar proteção CNH e prazos. | documentoRoutes, documentosVencimentosPostgres |
-| GET /dashboard | A · dashboard.indicadores | Projetar apenas totais ADM/SVO autorizados. SCRUM-318 integrada. SCRUM-400 em PR aberto, incluindo Gestor SVO, associação e deslocamento compartilhado sem duplicar contagens. | dashboard, matrizAcesso |
+| GET /dashboard | A · dashboard.indicadores | Projetar apenas totais ADM/SVO autorizados. SCRUM-318 integrada. SCRUM-400 integrada. Preservar ADM/SVO separados, associação do Gestor SVO, deslocamento compartilhado contado uma vez e campos fora do escopo nulos. O catálogo inicial ainda só registra a gestão ADM. | dashboard, dashboardPostgres, matrizAcesso |
 | GET /relatorios e /relatorios/:tipo/exportar | A · relatorios.consultar, exportar_viagens, exportar_abastecimentos, exportar_manutencoes e exportar_multas | Cada tipo tem capacidade e filtro por frota. Filtrar antes de projeção, resumo e PDF/CSV. | relatorioRoutes, relatorioModel |
 | GET /auditorias | A · auditoria.consultar | GLOBAL. Controle de projeção por campo, conteúdo estruturado D30 e nenhuma credencial. | auditoriaRoutes, classesAcessoPostgres |
 
@@ -100,8 +100,9 @@ Todas as rotas na tabela têm prefixo /api. Os testes são referências em src/b
 
 ## Dependências da integração
 
-- PRs #306, #310, #311 e #313 estão em develop. O catálogo precisa incorporar os acessos de documentos e remoção já existentes. A integração deve manter a imutabilidade das contas arquivadas durante D50.
-- O PR #312 segue aberto. O isolamento do dashboard SVO permanece uma dependência de integração. A SCRUM-317 entrou na develop durante este trabalho e suas duas ações de exclusão são lacunas do catálogo.
+- PRs #306, #310, #311, #312 e #313 estão em develop. O catálogo precisa incorporar os acessos de documentos e remoção já existentes. A integração deve manter a imutabilidade das contas arquivadas durante D50.
+- SCRUM-317 e SCRUM-400 entraram na develop durante este trabalho. O catálogo ainda precisa incorporar as duas ações de exclusão e o escopo SVO do dashboard.
+- Os PRs [#314](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/pull/314) (SCRUM-321), [#307](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/pull/307) (SCRUM-322) e [#317](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/pull/317) (SCRUM-326) seguem abertos. Considerar a autoaprovação por competência e a recuperação assistida na próxima revisão da base e preservar unicidade, cadastro e vínculos operacionais.
 - SCRUM-419 consome identidade e concessões autenticadas. SCRUM-420 valida equivalência, escopos, sessões, rollout e revisão independente após concluir o gate desta matriz.
 
 ## Referências de banco e execução assíncrona
@@ -121,7 +122,7 @@ Todas as rotas na tabela têm prefixo /api. Os testes são referências em src/b
 
 ## Estado de implementação
 
-- Merges locais de develop a5b7da26 e f5dc8b7c na branch do PR. Remoção e reatribuição usam agenda SVO, trava administrativa, classes em ordem de ID e contas em ordem de ID. Edições efetivas excluem contas definitivamente removidas da atualização de versão sem alterar seus vínculos.
+- Merges locais de develop a5b7da26, f5dc8b7c e 290bb4f2 na branch do PR. Remoção e reatribuição usam agenda SVO, trava administrativa, classes em ordem de ID e contas em ordem de ID. Edições efetivas excluem contas definitivamente removidas da atualização de versão sem alterar seus vínculos.
 - D49 emite av a partir de usuarios.versao_autorizacao. Tokens de acesso legados sem av só permanecem válidos na versão inicial. Após reatribuição, apenas refresh ainda válido pode obter um novo access token, sem mudar o fim absoluto da sessão. D50 usa usuarios.versao_sessao para recusar tokens de ambos os tipos. A segurança de senha, conta inativa ou removida e o contrato de cookies permanecem aplicáveis.
 - A migration 20261206180000_scrum_418_proteger_administrador_original.js consolida os triggers pelo ID da classe técnica e mantém a trava de snapshot da SCRUM-408. Gabriel Arruda deve rodar migrate:status antes e depois da aplicação autorizada e verificar a presença de um único trigger de último administrador, a role restrita e os dois sentidos da concorrência. A migration mantém o schema de compatibilidade de classes. Em caso de recuperação, corrige-se por migration aditiva.
 - O refresh entrega versaoAutorizacao no contrato de sessão. Se ela muda na mesma conta, o cliente troca a identidade exibida, invalida as respostas em trânsito, remonta as rotas internas e devolve a operação à revalidação. Cookie de outra conta não substitui o token da aba. A fila continua isolada pela geração e a autorização no replay ainda precisa usar o avaliador central.
@@ -133,3 +134,7 @@ Todas as rotas na tabela têm prefixo /api. Os testes são referências em src/b
 - Backend, 104 testes focados. Frontend, 64 testes de HTTP, autenticação e fila. As três suítes de tela selecionadas para a integração da SCRUM-317 passaram com 85 testes.
 - PostgreSQL 18 descartável, 68 migrations em bancos vazios e role de aplicação restrita. 16 testes SCRUM-417/D49/D50, 6 da SCRUM-408 e 4 da SCRUM-317. Não foi usado banco compartilhado.
 - npm audit retornou zero entradas no backend e quatro moderadas no frontend nas dependências glob, minimatch, workbox-build e vite-plugin-pwa. Os lockfiles não foram alterados neste trabalho.
+
+- Regressão geral em f5dc8b7c com as mudanças locais de sessão: 1.556 testes frontend aprovados. No backend, 2.826 testes aprovados, 434 pulados e uma saída inesperada do worker do Vitest no Windows em manutencaoPostgres.test.ts. O processo de regressão backend terminou com erro.
+- Após sincronizar a SCRUM-400, passaram novamente typecheck/build, 738 testes backend de dashboard/matriz, 18 testes frontend da página inicial e 4 testes de dashboard no PostgreSQL descartável.
+- A suíte isolada de manutencaoPostgres.test.ts passou com 10 testes no PostgreSQL descartável frotas_teste e role restrita.
