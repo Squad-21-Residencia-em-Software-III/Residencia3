@@ -91,6 +91,41 @@ describe('POST /api/solicitacoes-svo/externas (SCRUM-264, rota pública)', () =>
     expect(tentativa).toEqual({ chaveIdempotencia: CHAVE, provaTentativa: PROVA });
   });
 
+  it('aceita instituição com CNPJ alfanumérico normalizado e sem CPF', async () => {
+    const { cpf_solicitante: _semCpf, ...baseSemCpf } = payload;
+    const resposta = await enviar({
+      ...baseSemCpf,
+      tipo_solicitante: 'INSTITUICAO',
+      nome_instituicao: 'Hospital Regional Sintetico',
+      cnpj_solicitante: '12.abc.345/01de-35',
+    });
+    expect(resposta.status).toBe(201);
+    expect(resposta.headers['cache-control']).toContain('no-store');
+    expect(solicitacaoSvoExternaService.registrar).toHaveBeenCalledTimes(1);
+    const [dados] = vi.mocked(solicitacaoSvoExternaService.registrar).mock.calls[0]!;
+    expect(dados.tipo_solicitante).toBe('INSTITUICAO');
+    expect(dados.nome_instituicao).toBe('Hospital Regional Sintetico');
+    expect(dados.cnpj_solicitante).toBe('12ABC34501DE35');
+    expect(dados.cpf_solicitante).toBeUndefined();
+  });
+
+  it('rejeita CNPJ inválido sem ecoar o valor na resposta nem nos logs', async () => {
+    const logs = [vi.spyOn(console, 'log'), vi.spyOn(console, 'error'), vi.spyOn(console, 'warn')];
+    logs.forEach((espiao) => espiao.mockImplementation(() => {}));
+    const { cpf_solicitante: _semCpf, ...baseSemCpf } = payload;
+    const resposta = await enviar({
+      ...baseSemCpf,
+      tipo_solicitante: 'INSTITUICAO',
+      nome_instituicao: 'Hospital Regional Sintetico',
+      cnpj_solicitante: '12.ABC.345/01DE-99',
+    });
+    expect(resposta.status).toBe(400);
+    const tudo = JSON.stringify([resposta.body, logs.map((espiao) => espiao.mock.calls)]);
+    expect(tudo).not.toContain('12.ABC.345/01DE-99');
+    expect(tudo).not.toContain('12ABC34501DE99');
+    expect(solicitacaoSvoExternaService.registrar).not.toHaveBeenCalled();
+  });
+
   it('repetição da mesma tentativa responde 200 com o mesmo resultado', async () => {
     vi.mocked(solicitacaoSvoExternaService.registrar).mockResolvedValue({ ...resultado, criada: false });
     const resposta = await enviar();

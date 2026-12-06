@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { versaoAvisoPrivacidadeReconhecida, versoesAvisoPrivacidadeSvo } from '../config/avisoPrivacidadeSvo';
 import {
+  formatarCnpj,
+  formatarCpf,
+  mascararCnpj,
+  mascararCpf,
+  mascararDocumentoGenerico,
+} from '../utils/documentosSvo';
+import {
+  cnpjValido,
+  correcaoExternaSvoSchema,
   cpfValido,
   criarSolicitacaoSvoExternaSchema,
   type CriarSolicitacaoSvoExternaInput,
@@ -70,19 +79,128 @@ describe('solicitacaoSvoExternaSchema (SCRUM-264)', () => {
   });
 
   describe('CPF', () => {
-    it('valida dígitos verificadores', () => {
+    it('valida dígitos verificadores e preserva zeros iniciais', () => {
       expect(cpfValido('52998224725')).toBe(true);
       expect(cpfValido('11144477735')).toBe(true);
+      expect(cpfValido('01234567890')).toBe(true);
+      expect(cpfValido('012.345.678-90')).toBe(true);
       expect(cpfValido('52998224726')).toBe(false);
       expect(cpfValido('11111111111')).toBe(false);
       expect(cpfValido('1234567890')).toBe(false);
+      expect(cpfValido('529.982.247-2A')).toBe(false);
     });
 
-    it('aceita com ou sem máscara e rejeita inválido', () => {
+    it('aceita com ou sem máscara, preserva zero inicial e rejeita inválido/ausente', () => {
       expect(validar({ cpf_solicitante: '52998224725' }).success).toBe(true);
+      const comZero = validar({ cpf_solicitante: '012.345.678-90' });
+      expect(comZero.success).toBe(true);
+      if (comZero.success) expect(comZero.data.cpf_solicitante).toBe('01234567890');
+      expect(validar({ cpf_solicitante: undefined }).success).toBe(false);
+      expect(validar({ cpf_solicitante: '' }).success).toBe(false);
       expect(validar({ cpf_solicitante: '529.982.247-26' }).success).toBe(false);
       expect(validar({ cpf_solicitante: '111.111.111-11' }).success).toBe(false);
       expect(validar({ cpf_solicitante: 'abc' }).success).toBe(false);
+      expect(validar({ cpf_solicitante: '529.982.247-2a' }).success).toBe(false);
+    });
+
+    it('rejeita CNPJ para pessoa física (sozinho ou combinado com CPF)', () => {
+      expect(validar({ cnpj_solicitante: '11.222.333/0001-81' }).success).toBe(false);
+      expect(validar({ cpf_solicitante: undefined, cnpj_solicitante: '12.ABC.345/01DE-35' }).success).toBe(false);
+    });
+  });
+
+  describe('CNPJ numérico legado e alfanumérico (IN RFB 2.229/2024 — SCRUM-411)', () => {
+    it('valida formato e dígitos verificadores (numérico, zero inicial e alfanumérico)', () => {
+      expect(cnpjValido('11.222.333/0001-81')).toBe(true);
+      expect(cnpjValido('11222333000181')).toBe(true);
+      expect(cnpjValido('00.394.460/0058-87')).toBe(true);
+      expect(cnpjValido('12.ABC.345/01DE-35')).toBe(true);
+      expect(cnpjValido('12.abc.345/01de-35')).toBe(true);
+      expect(cnpjValido('00.ABC.123/0001-86')).toBe(true);
+
+      expect(cnpjValido('11.222.333/0001-82')).toBe(false);
+      expect(cnpjValido('12.ABC.345/01DE-36')).toBe(false);
+      expect(cnpjValido('12.ABC.345/01DE-3A')).toBe(false);
+      expect(cnpjValido('12.ÁBC.345/01DE-35')).toBe(false);
+      expect(cnpjValido('12.ßC.345/01DE-35')).toBe(false);
+      expect(cnpjValido('00.000.000/0000-00')).toBe(false);
+      expect(cnpjValido('11.111.111/1111-11')).toBe(false);
+      expect(cnpjValido('00000000000000')).toBe(false);
+      expect(cnpjValido('12ABC34501DE3')).toBe(false);
+    });
+
+    it('instituição aceita CPF do representante OU CNPJ (numérico/alfanumérico), nunca ambos nem nenhum', () => {
+      const instCpf = validar({ tipo_solicitante: 'INSTITUICAO', nome_instituicao: 'Hospital Teste' });
+      expect(instCpf.success).toBe(true);
+      if (instCpf.success) {
+        expect(instCpf.data.cpf_solicitante).toBe('52998224725');
+        expect(instCpf.data.cnpj_solicitante).toBeUndefined();
+      }
+
+      const instCnpjNum = validar({
+        tipo_solicitante: 'INSTITUICAO',
+        nome_instituicao: 'Hospital Teste',
+        cpf_solicitante: undefined,
+        cnpj_solicitante: '00.394.460/0058-87',
+      });
+      expect(instCnpjNum.success).toBe(true);
+      if (instCnpjNum.success) {
+        expect(instCnpjNum.data.cpf_solicitante).toBeUndefined();
+        expect(instCnpjNum.data.cnpj_solicitante).toBe('00394460005887');
+      }
+
+      const instCnpjAlfa = validar({
+        tipo_solicitante: 'INSTITUICAO',
+        nome_instituicao: 'Hospital Alfanumérico',
+        cpf_solicitante: undefined,
+        cnpj_solicitante: '12.abc.345/01de-35',
+      });
+      expect(instCnpjAlfa.success).toBe(true);
+      if (instCnpjAlfa.success) {
+        expect(instCnpjAlfa.data.cpf_solicitante).toBeUndefined();
+        expect(instCnpjAlfa.data.cnpj_solicitante).toBe('12ABC34501DE35');
+      }
+
+      // Nem CPF nem CNPJ -> rejeitado
+      expect(
+        validar({
+          tipo_solicitante: 'INSTITUICAO',
+          nome_instituicao: 'Hospital Teste',
+          cpf_solicitante: undefined,
+          cnpj_solicitante: undefined,
+        }).success,
+      ).toBe(false);
+
+      // Ambos informados -> rejeitado por minimização
+      expect(
+        validar({
+          tipo_solicitante: 'INSTITUICAO',
+          nome_instituicao: 'Hospital Teste',
+          cpf_solicitante: '529.982.247-25',
+          cnpj_solicitante: '12.ABC.345/01DE-35',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('formata e mascara CPF, CNPJ e documento genérico sem expor valor integral', () => {
+      expect(formatarCpf('01234567890')).toBe('012.345.678-90');
+      expect(mascararCpf('01234567890')).toBe('***.345.678-**');
+      expect(formatarCnpj('00ABC123000186')).toBe('00.ABC.123/0001-86');
+      expect(mascararCnpj('00ABC123000186')).toBe('**.***.123/0001-**');
+      expect(mascararDocumentoGenerico('529.982.247-25')).toBe('***.982.247-**');
+      expect(mascararDocumentoGenerico('RG 12345678')).toBe('RG*******78');
+      expect(mascararDocumentoGenerico('1234')).toBe('****');
+    });
+
+    it('correção externa continua rejeitando tentativa de alterar CPF ou CNPJ', () => {
+      const baseCorrecao = {
+        protocolo: 'SVO-20261205-ABCDEFGHJKLM',
+        credencial: 'a'.repeat(43),
+        versao: 1,
+        telefone_solicitante: '(79) 98888-0000',
+      };
+      expect(correcaoExternaSvoSchema.safeParse({ ...baseCorrecao, cpf_solicitante: '52998224725' }).success).toBe(false);
+      expect(correcaoExternaSvoSchema.safeParse({ ...baseCorrecao, cnpj_solicitante: '12ABC34501DE35' }).success).toBe(false);
     });
   });
 
@@ -207,7 +325,10 @@ describe('solicitacaoSvoExternaSchema (SCRUM-264)', () => {
 
   it('não repete dados pessoais nas mensagens de erro', () => {
     const resultado = validar({
+      tipo_solicitante: 'INSTITUICAO',
+      nome_instituicao: 'Hospital Sentinela',
       cpf_solicitante: '529.982.247-26',
+      cnpj_solicitante: '12.ABC.345/01DE-99',
       nome_solicitante: 'Nome Sentinela Unico',
       email_solicitante: 'sentinela@example',
       descricao_ocorrencia: 'x',
@@ -215,7 +336,15 @@ describe('solicitacaoSvoExternaSchema (SCRUM-264)', () => {
     });
     expect(resultado.success).toBe(false);
     const texto = mensagens(resultado);
-    for (const sentinela of ['529.982.247-26', '52998224726', 'Nome Sentinela Unico', 'sentinela@example', 'valor-sentinela-extra']) {
+    for (const sentinela of [
+      '529.982.247-26',
+      '52998224726',
+      '12.ABC.345/01DE-99',
+      '12ABC34501DE99',
+      'Nome Sentinela Unico',
+      'sentinela@example',
+      'valor-sentinela-extra',
+    ]) {
       expect(texto).not.toContain(sentinela);
     }
   });

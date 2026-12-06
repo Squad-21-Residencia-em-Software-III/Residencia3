@@ -779,8 +779,18 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
       await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', revogado.token).send({}).expect(401);
       const detalhes = await request(app).get(`${base}/detalhes-externos`).set('Authorization', gestorSvo.token).expect(200);
       expect(detalhes.headers['cache-control']).toContain('no-store');
-      expect(detalhes.body).toMatchObject({ tipo_solicitante: 'PESSOA_FISICA', numero_imovel: '10' });
-      expect(JSON.stringify(detalhes.body)).not.toMatch(/cpf|telefone|email|credencial|medic/i);
+      expect(detalhes.body).toMatchObject({
+        tipo_solicitante: 'PESSOA_FISICA',
+        nome_solicitante: 'Nome Sentinela Sintetico',
+        telefone_solicitante: '(79) 99999-0000',
+        email_solicitante: 'sentinela@example.com',
+        documento_solicitante: { tipo: 'CPF', titular: 'SOLICITANTE', valor_mascarado: '***.982.247-**' },
+        nome_falecido: 'Falecido Sintetico',
+        numero_imovel: '10',
+        possui_informacoes_medicas: false,
+      });
+      // Nunca expõe CPF completo, texto médico nem credenciais no detalhe padrão
+      expect(JSON.stringify(detalhes.body)).not.toMatch(/52998224725|529\.982\.247-25|credencial|segredo_digest/i);
       await request(app).post(`${base}/verificacao-autenticidade`).set('Authorization', solicitante.token).send({}).expect(403);
       const verificar = (versao: number) => request(app).post(`${base}/verificacao-autenticidade`)
         .set('Authorization', gestorSvo.token).send({ versao });
@@ -821,6 +831,147 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
       const confirmada = await request(app).patch(`${base}/confirmar`).set('Authorization', gestorSvo.token).expect(201);
       expect(confirmada.body.solicitacao).toMatchObject({ local_ocorrencia: payload.local_ocorrencia, local_lat: null, local_lng: null });
       expect(await db('ordens_svo').where({ solicitacao_id: id })).toHaveLength(1);
+    });
+
+    it('SCRUM-411: instituição com CNPJ alfanumérico (zero inicial), idempotência, detalhe mascarado, revelação auditada e bloqueios de acesso/IDOR', async () => {
+      const payloadInst = {
+        ...corpo(),
+        tipo_solicitante: 'INSTITUICAO',
+        nome_instituicao: 'Hospital Regional Alfanumerico',
+        cpf_solicitante: undefined,
+        cnpj_solicitante: '00.abc.123/0001-86',
+        documento_falecido: 'PRONT-88776655',
+        informacoes_medicas: 'Dado clinico sensivel sentinela 411',
+      };
+      const t = tentativa();
+      const criada = await enviar(payloadInst, t).expect(201);
+      const { protocolo, credencial } = criada.body;
+      const s = await solicitacaoPorProtocolo(protocolo);
+      criadas.push(s.id);
+
+      // Retry e recuperação autenticada preservam o mesmo protocolo/credencial com CNPJ normalizado
+      const replay = await enviar(payloadInst, t).expect(200);
+      expect(replay.body).toEqual(criada.body);
+      const recup = await request(app)
+        .post(`${URL_EXTERNA}/recuperar-comprovante`)
+        .set({ 'Idempotency-Key': t.chave, 'X-Prova-Tentativa': t.prova })
+        .send({ payload: payloadInst })
+        .expect(200);
+      expect(recup.body.protocolo).toBe(protocolo);
+      expect(recup.body.credencial).toBe(credencial);
+      // Conflito ao trocar documento na mesma chave
+      await enviar({ ...payloadInst, cnpj_solicitante: '12.ABC.345/01DE-35' }, t).expect(409);
+
+      const linhaDados = await db('solicitacoes_svo_dados_externos').where({ solicitacao_id: s.id }).first();
+      expect(linhaDados).toMatchObject({
+        tipo_solicitante: 'INSTITUICAO',
+        nome_instituicao: 'Hospital Regional Alfanumerico',
+        cpf_solicitante: null,
+        cnpj_solicitante: '00ABC123000186',
+      });
+
+      // Lista, detalhe base, acompanhamento público e S1 não vazam PII nem CNPJ
+      const base = `/api/solicitacoes-svo/${s.id}`;
+      const [fila, detalheBase, acomp, avisos] = await Promise.all([
+        request(app).get('/api/solicitacoes-svo?limite=100').set('Authorization', gestorSvo.token).expect(200),
+        request(app).get(base).set('Authorization', gestorSvo.token).expect(200),
+        consultar(protocolo, credencial).expect(200),
+        avisosS1(s.id),
+      ]);
+      const itemFila = fila.body.dados.find((row: { id: number }) => row.id === s.id);
+      expect(JSON.stringify([itemFila, detalheBase.body, acomp.body, avisos])).not.toMatch(
+        /00ABC123000186|PRONT-88776655|Dado clinico sensivel|Sentinela/,
+      );
+
+      // Correção externa não permite alterar CNPJ nem CPF
+      await request(app).patch(`${base}/iniciar-analise`).set('Authorization', gestorSvo.token).expect(200);
+      const versaoAtual = (await consultar(protocolo, credencial).expect(200)).body.versao;
+      await request(app)
+        .post(`${URL_EXTERNA}/correcao`)
+        .set('Idempotency-Key', tentativa().chave)
+        .send({ protocolo, credencial, versao: versaoAtual, cnpj_solicitante: '12.ABC.345/01DE-35' })
+        .expect(400);
+
+      // Detalhe externo mascarado por padrão
+      const detalhes = await request(app).get(`${base}/detalhes-externos`).set('Authorization', gestorSvo.token).expect(200);
+      expect(detalhes.headers['cache-control']).toContain('no-store');
+      expect(detalhes.body).toMatchObject({
+        tipo_solicitante: 'INSTITUICAO',
+        nome_instituicao: 'Hospital Regional Alfanumerico',
+        nome_solicitante: 'Nome Sentinela Sintetico',
+        documento_solicitante: {
+          tipo: 'CNPJ',
+          titular: 'INSTITUICAO',
+          valor_mascarado: '**.***.123/0001-**',
+        },
+        documento_falecido_mascarado: 'PR********55',
+        possui_documento_falecido: true,
+        possui_informacoes_medicas: true,
+      });
+      expect(JSON.stringify(detalhes.body)).not.toMatch(
+        /00ABC123000186|00\.ABC\.123\/0001-86|PRONT-88776655|Dado clinico sensivel|credencial/,
+      );
+
+      // Bloqueios na revelação: sem auth, perfil indevido, gestor sem unidade SVO, sessão revogada e ID interno (IDOR)
+      await request(app).post(`${base}/detalhes-externos/revelar`).send({ escopo: 'DOCUMENTOS', finalidade: 'CONFERENCIA_IDENTIFICACAO' }).expect(401);
+      await request(app).post(`${base}/detalhes-externos/revelar`).set('Authorization', solicitante.token).send({ escopo: 'DOCUMENTOS', finalidade: 'CONFERENCIA_IDENTIFICACAO' }).expect(403);
+      const semUnidade = await conta(admin, 'GESTOR_SVO');
+      await admin('gestores_unidades').where({ usuario_id: semUnidade.id }).delete();
+      await request(app).post(`${base}/detalhes-externos/revelar`).set('Authorization', semUnidade.token).send({ escopo: 'DOCUMENTOS', finalidade: 'CONFERENCIA_IDENTIFICACAO' }).expect(403);
+      const revogado = await conta(admin, 'GESTOR_SVO');
+      await admin('usuarios').where({ id: revogado.id }).increment('versao_sessao', 1);
+      await request(app).post(`${base}/detalhes-externos/revelar`).set('Authorization', revogado.token).send({ escopo: 'DOCUMENTOS', finalidade: 'CONFERENCIA_IDENTIFICACAO' }).expect(401);
+
+      const [interna] = await admin('solicitacoes_svo').insert({
+        registrante_id: gestorSvo.id,
+        dados_solicitante: 'Solicitante Interno 411',
+        local_ocorrencia: 'Rua Interna 411',
+        status: 'EM_TRIAGEM',
+        material_sensivel: false,
+      }).returning('id');
+      criadas.push(interna.id);
+      await request(app).get(`/api/solicitacoes-svo/${interna.id}/detalhes-externos`).set('Authorization', gestorSvo.token).expect(404);
+      await request(app).post(`/api/solicitacoes-svo/${interna.id}/detalhes-externos/revelar`).set('Authorization', gestorSvo.token).send({ escopo: 'DOCUMENTOS', finalidade: 'CONFERENCIA_IDENTIFICACAO' }).expect(404);
+
+      // Revelação autorizada de documentos (gestor SVO) e dados médicos (admin), sem credencial e com auditoria limpa
+      const revDoc = await request(app)
+        .post(`${base}/detalhes-externos/revelar`)
+        .set('Authorization', gestorSvo.token)
+        .send({ escopo: 'DOCUMENTOS', finalidade: 'CONFERENCIA_IDENTIFICACAO' })
+        .expect(200);
+      expect(revDoc.headers['cache-control']).toContain('no-store');
+      expect(revDoc.body).toEqual({
+        solicitacao_id: s.id,
+        escopo: 'DOCUMENTOS',
+        documento_solicitante: {
+          tipo: 'CNPJ',
+          titular: 'INSTITUICAO',
+          valor: '00ABC123000186',
+          valor_formatado: '00.ABC.123/0001-86',
+        },
+        documento_falecido: 'PRONT-88776655',
+      });
+      expect(JSON.stringify(revDoc.body)).not.toContain(credencial);
+
+      const revMed = await request(app)
+        .post(`${base}/detalhes-externos/revelar`)
+        .set('Authorization', administrador.token)
+        .send({ escopo: 'INFORMACOES_MEDICAS', finalidade: 'TRIAGEM_CLINICA_SVO' })
+        .expect(200);
+      expect(revMed.headers['cache-control']).toContain('no-store');
+      expect(revMed.body).toEqual({
+        solicitacao_id: s.id,
+        escopo: 'INFORMACOES_MEDICAS',
+        informacoes_medicas: 'Dado clinico sensivel sentinela 411',
+      });
+      expect(JSON.stringify(revMed.body)).not.toContain(credencial);
+
+      const auditorias411 = await db('auditorias')
+        .where({ modulo: 'SOLICITACOES_SVO' })
+        .where('acao', 'like', `%id=${s.id}%`);
+      expect(auditorias411.some((a) => a.acao === `REVELOU_DOCUMENTOS_EXTERNOS_SVO id=${s.id} finalidade=CONFERENCIA_IDENTIFICACAO` && a.usuario_id === gestorSvo.id)).toBe(true);
+      expect(auditorias411.some((a) => a.acao === `REVELOU_INFORMACOES_MEDICAS_SVO id=${s.id} finalidade=TRIAGEM_CLINICA_SVO` && a.usuario_id === administrador.id)).toBe(true);
+      expect(JSON.stringify(auditorias411)).not.toMatch(/00ABC123000186|PRONT-88776655|Dado clinico sensivel/);
     });
 
     it('SCRUM-268: pedido pendente não cancela a ordem, repetição é única e gestor decide atomicamente', async () => {

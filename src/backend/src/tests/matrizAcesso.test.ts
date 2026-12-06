@@ -32,6 +32,10 @@ vi.mock('../services/motoristaService', () => ({ motoristaService: stubDeService
 vi.mock('../services/multaService', () => ({ multaService: stubDeService() }));
 vi.mock('../services/notificacaoService', () => ({ notificacaoService: stubDeService() }));
 vi.mock('../services/solicitacaoSvoService', () => ({ solicitacaoSvoService: stubDeService() }));
+vi.mock('../services/triagemExternaSvoService', () => ({
+  triagemExternaSvoService: stubDeService(),
+  verificacaoTriagemSchema: { parse: (v: unknown) => v },
+}));
 vi.mock('../services/solicitacaoViagemService', () => ({ solicitacaoViagemService: stubDeService() }));
 vi.mock('../services/unidadeService', () => ({ unidadeService: stubDeService() }));
 vi.mock('../services/usuarioService', () => ({ usuarioService: stubDeService() }));
@@ -140,6 +144,8 @@ const MATRIZ: Regra[] = [
 
   ['get', '/api/solicitacoes-svo', [A, GS], true],
   ['get', '/api/solicitacoes-svo/1', [A, GS], true],
+  ['get', '/api/solicitacoes-svo/1/detalhes-externos', [A, GS], true],
+  ['post', '/api/solicitacoes-svo/1/detalhes-externos/revelar', [A, GS], true],
   ['post', '/api/solicitacoes-svo', [A, GS], true],
   ['patch', '/api/solicitacoes-svo/1/confirmar', [A, GS], true],
 

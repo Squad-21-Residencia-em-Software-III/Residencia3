@@ -23,6 +23,7 @@ import {
   VERSAO_AVISO_PRIVACIDADE,
   criarEstadoInicialFormulario,
   dataHoraMaximaLocal,
+  formatarCnpj,
   formatarCpf,
   formatarTelefone,
   gerarCredenciaisTentativa,
@@ -36,6 +37,7 @@ import type {
   ErrosFormularioExterno,
   EstadoFormularioExterno,
   EtapaFormulario,
+  TipoDocumentoSolicitante,
 } from './solicitacaoExternaForm';
 
 const ESPERA_PADRAO_SEGUNDOS = 30;
@@ -181,15 +183,41 @@ export default function SolicitarSvoPage() {
   }
 
   function alterarTipoSolicitante(tipo: TipoSolicitanteExterno) {
+    if (estado.tipoSolicitante === tipo) return;
     setEstado((anterior) => ({
       ...anterior,
       tipoSolicitante: tipo,
+      tipoDocumentoSolicitante: tipo === 'INSTITUICAO' ? 'CNPJ' : 'CPF',
       nomeInstituicao: tipo === 'PESSOA_FISICA' ? '' : anterior.nomeInstituicao,
+      // Limpa valores incompatíveis ao alternar tipo de solicitante para nunca enviar campo oculto.
+      cpfSolicitante: '',
+      cnpjSolicitante: '',
     }));
     setErros((anterior) => {
       const proximo = { ...anterior };
       delete proximo.tipoSolicitante;
+      delete proximo.cpfSolicitante;
+      delete proximo.cnpjSolicitante;
       if (tipo === 'PESSOA_FISICA') delete proximo.nomeInstituicao;
+      return proximo;
+    });
+    if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
+  }
+
+  function alterarTipoDocumentoSolicitante(tipoDocumento: TipoDocumentoSolicitante) {
+    if (estado.tipoSolicitante !== 'INSTITUICAO' || estado.tipoDocumentoSolicitante === tipoDocumento) {
+      return;
+    }
+    setEstado((anterior) => ({
+      ...anterior,
+      tipoDocumentoSolicitante: tipoDocumento,
+      cpfSolicitante: '',
+      cnpjSolicitante: '',
+    }));
+    setErros((anterior) => {
+      const proximo = { ...anterior };
+      delete proximo.cpfSolicitante;
+      delete proximo.cnpjSolicitante;
       return proximo;
     });
     if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
@@ -988,25 +1016,69 @@ export default function SolicitarSvoPage() {
                 </div>
 
                 {estado.tipoSolicitante === 'INSTITUICAO' && (
-                  <Field
-                    label="Nome da instituição *"
-                    htmlFor={idCampo('nomeInstituicao')}
-                    erro={erros.nomeInstituicao}
-                  >
-                    <Input
-                      id={idCampo('nomeInstituicao')}
-                      {...atributosErroCampo('nomeInstituicao')}
-                      required
-                      value={estado.nomeInstituicao}
-                      maxLength={LIMITES_FORMULARIO_EXTERNO.nomeInstituicao.max}
-                      placeholder="Ex.: Hospital de Urgência de Sergipe"
-                      onChange={(e) => atualizarCampo('nomeInstituicao', e.target.value)}
-                    />
-                  </Field>
+                  <>
+                    <Field
+                      label="Nome da instituição *"
+                      htmlFor={idCampo('nomeInstituicao')}
+                      erro={erros.nomeInstituicao}
+                    >
+                      <Input
+                        id={idCampo('nomeInstituicao')}
+                        {...atributosErroCampo('nomeInstituicao')}
+                        required
+                        value={estado.nomeInstituicao}
+                        maxLength={LIMITES_FORMULARIO_EXTERNO.nomeInstituicao.max}
+                        placeholder="Ex.: Hospital de Urgência de Sergipe"
+                        onChange={(e) => atualizarCampo('nomeInstituicao', e.target.value)}
+                      />
+                    </Field>
+
+                    <div>
+                      <span className="mb-1.5 block text-xs font-semibold text-text-strong">
+                        Documento de identificação <span className="text-danger">*</span>
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Documento de identificação da instituição"
+                        className="grid grid-cols-2 gap-2.5"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={estado.tipoDocumentoSolicitante === 'CNPJ'}
+                          onClick={() => alterarTipoDocumentoSolicitante('CNPJ')}
+                          className={cn(
+                            'h-10.5 cursor-pointer rounded-lg border-[1.5px] px-3 text-[0.8125rem] font-semibold transition-colors',
+                            estado.tipoDocumentoSolicitante === 'CNPJ'
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : 'border-border-strong bg-surface text-text-strong hover:bg-surface-alt',
+                          )}
+                        >
+                          CNPJ da instituição
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={estado.tipoDocumentoSolicitante === 'CPF'}
+                          onClick={() => alterarTipoDocumentoSolicitante('CPF')}
+                          className={cn(
+                            'h-10.5 cursor-pointer rounded-lg border-[1.5px] px-3 text-[0.8125rem] font-semibold transition-colors',
+                            estado.tipoDocumentoSolicitante === 'CPF'
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : 'border-border-strong bg-surface text-text-strong hover:bg-surface-alt',
+                          )}
+                        >
+                          CPF do representante
+                        </button>
+                      </div>
+                    </div>
+                  </>
                 )}
 
                 <Field
-                  label="Nome completo *"
+                  label={
+                    estado.tipoSolicitante === 'INSTITUICAO'
+                      ? 'Nome completo do responsável *'
+                      : 'Nome completo *'
+                  }
                   htmlFor={idCampo('nomeSolicitante')}
                   erro={erros.nomeSolicitante}
                 >
@@ -1017,30 +1089,67 @@ export default function SolicitarSvoPage() {
                     autoComplete="name"
                     value={estado.nomeSolicitante}
                     maxLength={LIMITES_FORMULARIO_EXTERNO.nomeSolicitante.max}
-                    placeholder="Nome de quem está solicitando"
+                    placeholder={
+                      estado.tipoSolicitante === 'INSTITUICAO'
+                        ? 'Nome do representante responsável pelo chamado'
+                        : 'Nome de quem está solicitando'
+                    }
                     onChange={(e) => atualizarCampo('nomeSolicitante', e.target.value)}
                   />
                 </Field>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Field
-                    label="CPF *"
-                    htmlFor={idCampo('cpfSolicitante')}
-                    erro={erros.cpfSolicitante}
-                  >
-                    <Input
-                      id={idCampo('cpfSolicitante')}
-                      {...atributosErroCampo('cpfSolicitante')}
-                      required
-                      inputMode="numeric"
-                      value={estado.cpfSolicitante}
-                      maxLength={14}
-                      placeholder="000.000.000-00"
-                      onChange={(e) =>
-                        atualizarCampo('cpfSolicitante', formatarCpf(e.target.value))
+                  {estado.tipoSolicitante === 'INSTITUICAO' &&
+                  estado.tipoDocumentoSolicitante === 'CNPJ' ? (
+                    <Field
+                      label="CNPJ da instituição *"
+                      htmlFor={idCampo('cnpjSolicitante')}
+                      descricao="Aceita CNPJ numérico ou alfanumérico (validação de formato e dígitos verificadores; não consulta a Receita Federal)."
+                      erro={erros.cnpjSolicitante}
+                    >
+                      <Input
+                        id={idCampo('cnpjSolicitante')}
+                        {...atributosErroCampo('cnpjSolicitante', true)}
+                        required
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                        value={estado.cnpjSolicitante}
+                        placeholder="00.000.000/0001-00 ou 12.ABC.345/01DE-35"
+                        onChange={(e) =>
+                          atualizarCampo('cnpjSolicitante', formatarCnpj(e.target.value))
+                        }
+                      />
+                    </Field>
+                  ) : (
+                    <Field
+                      label={
+                        estado.tipoSolicitante === 'INSTITUICAO'
+                          ? 'CPF do representante *'
+                          : 'CPF *'
                       }
-                    />
-                  </Field>
+                      htmlFor={idCampo('cpfSolicitante')}
+                      descricao={
+                        estado.tipoSolicitante === 'INSTITUICAO'
+                          ? 'CPF do representante da instituição (não informe aqui o documento do falecido).'
+                          : 'Validação de formato e dígitos verificadores; não consulta bases externas.'
+                      }
+                      erro={erros.cpfSolicitante}
+                    >
+                      <Input
+                        id={idCampo('cpfSolicitante')}
+                        {...atributosErroCampo('cpfSolicitante', true)}
+                        required
+                        autoComplete="off"
+                        inputMode="numeric"
+                        value={estado.cpfSolicitante}
+                        placeholder="000.000.000-00"
+                        onChange={(e) =>
+                          atualizarCampo('cpfSolicitante', formatarCpf(e.target.value))
+                        }
+                      />
+                    </Field>
+                  )}
 
                   <Field
                     label="Telefone / WhatsApp *"
@@ -1126,7 +1235,7 @@ export default function SolicitarSvoPage() {
                   </Field>
 
                   <Field
-                    label="Documento (opcional)"
+                    label="Documento do falecido (opcional)"
                     htmlFor={idCampo('documentoFalecido')}
                     erro={erros.documentoFalecido}
                   >
@@ -1324,6 +1433,25 @@ export default function SolicitarSvoPage() {
                     </span>
                   </span>
                 </Alert>
+
+                <div className="rounded-lg border border-divider bg-surface-alt p-3.5 text-xs leading-relaxed text-text-secondary">
+                  <p className="font-semibold text-text-strong">
+                    Resumo do Aviso de Privacidade ({VERSAO_AVISO_PRIVACIDADE})
+                  </p>
+                  <p className="mt-1">
+                    Os dados de identificação (nome, CPF do solicitante/representante ou CNPJ da
+                    instituição), contato, localização, identificação do falecido e informações
+                    médicas opcionais são tratados pela FSPH exclusivamente para triagem e execução
+                    do atendimento do SVO (LGPD arts. 6º, 7º, 11 e 46).
+                  </p>
+                  <p className="mt-1">
+                    Documentos são exibidos mascarados por padrão na triagem, com acesso completo e
+                    leitura de informações médicas restritos à equipe autorizada sob auditoria. Os
+                    dados pessoais passam por descarte/anonimização após 12 meses do encerramento
+                    operacional, salvo obrigação ou preservação legal. Esta ciência é informativa e
+                    não substitui a base legal institucional.
+                  </p>
+                </div>
 
                 <div>
                   <Checkbox

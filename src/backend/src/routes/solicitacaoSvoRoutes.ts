@@ -23,8 +23,20 @@ solicitacaoSvoRoutes.use(autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO), exi
 solicitacaoSvoRoutes.get('/', solicitacaoSvoController.listar);
 solicitacaoSvoRoutes.get('/:id', solicitacaoSvoController.buscarPorId);
 solicitacaoSvoRoutes.get('/:id/detalhes-externos', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store').set('Pragma', 'no-cache');
   const { id } = idParamSchema.parse(req.params);
-  res.set('Cache-Control', 'private, no-store').json(await triagemExternaSvoService.detalhes(id, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
+  res.json(await triagemExternaSvoService.detalhes(id, { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) }));
+});
+solicitacaoSvoRoutes.post('/:id/detalhes-externos/revelar', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store').set('Pragma', 'no-cache');
+  const { id } = idParamSchema.parse(req.params);
+  res.json(
+    await triagemExternaSvoService.revelarDadosProtegidos(
+      id,
+      req.body ?? {},
+      { ...usuarioAutenticado(req), tokenOperacional: tokenDaRequisicao(req) },
+    ),
+  );
 });
 solicitacaoSvoRoutes.post('/:id/verificacao-autenticidade', async (req, res) => {
   const { id } = idParamSchema.parse(req.params);

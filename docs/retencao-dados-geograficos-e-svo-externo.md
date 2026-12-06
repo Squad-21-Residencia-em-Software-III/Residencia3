@@ -6,7 +6,7 @@ As regras técnicas da SCRUM-295 foram registradas no [PR #260](https://github.c
 | --- | --- | --- |
 | `gps_intermediarios` | 90 dias corridos (2.160 horas) desde a chegada efetiva ADM ou finalização do deslocamento físico SVO | Exclui amostras com coordenadas. Preserva lacunas registradas e chaves e hashes dos lotes de ingestão para deduplicação. |
 | `gps_checkpoints` | 12 meses calendários em UTC desde o mesmo marco físico | Exclui os checkpoints elegíveis e registra o estado de descarte no histórico. |
-| `externa` | 12 meses calendários em UTC desde o mais recente entre o encerramento da solicitação e a finalização física dos deslocamentos iniciados. Uma data de retenção mais longa já registrada prevalece. | Remove os dados pessoais canônicos, credenciais, tentativas de recuperação, cópias de roteiro e texto pessoal na auditoria legada de recusa. |
+| `externa` | 12 meses calendários em UTC desde o mais recente entre o encerramento da solicitação e a finalização física dos deslocamentos iniciados. Uma data de retenção mais longa já registrada prevalece. | Remove os dados pessoais canônicos (incluindo `cpf_solicitante` e `cnpj_solicitante` — `SCRUM-411`), credenciais, tentativas de recuperação, cópias de roteiro e texto pessoal na auditoria legada de recusa. |
 | Consulta pública | Até 30 dias após o encerramento | Continua conforme o contrato de acompanhamento externo. |
 | Fotos do odômetro | 12 meses conforme a política existente | Continua sob o job de odômetro. Notificações também mantêm sua política própria. |
 

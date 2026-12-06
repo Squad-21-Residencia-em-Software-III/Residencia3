@@ -7,7 +7,16 @@ import { recursoAtivo } from '../../config/recursosBackend';
 import { SeletorLocalMapa, type PendenciaSeletorLocal } from '../../components/mapas/SeletorLocalMapa';
 import type { CoordenadaMapa } from '../../types/mapa';
 import { useAuth } from '../../contexts/AuthContext';
-import { solicitacoesSvoApi, type ComponentesLocalTriagem } from '../../services/api/solicitacoesSvoApi';
+import {
+  solicitacoesSvoApi,
+  type ComponentesLocalTriagem,
+  type DetalhesExternosTriagem,
+  type DocumentoSolicitanteMascarado,
+  type DocumentoSolicitanteRevelado,
+  type FinalidadeRevelacaoTriagem,
+  type RespostaRevelacaoDocumentos,
+  type RespostaRevelacaoInformacoesMedicas,
+} from '../../services/api/solicitacoesSvoApi';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import type { SolicitacaoSvoDetalhada } from '../../types/solicitacaoSvo';
 import {
@@ -40,6 +49,25 @@ function Campo({ rotulo, children, className }: { rotulo: string; children: Reac
 
 const usuario = (id?: number | null) => (id ? `Usuário #${id}` : 'Não informado');
 
+function rotuloTipoSolicitante(tipo: string): string {
+  if (tipo === 'PESSOA_FISICA') return 'Pessoa Física';
+  if (tipo === 'INSTITUICAO') return 'Instituição';
+  return tipo;
+}
+
+function rotuloDocumentoSolicitante(
+  doc: Pick<DocumentoSolicitanteMascarado | DocumentoSolicitanteRevelado, 'tipo' | 'titular'> | null | undefined,
+): string {
+  if (!doc) return 'Documento do solicitante';
+  if (doc.tipo === 'CNPJ') return 'CNPJ da instituição';
+  return doc.titular === 'REPRESENTANTE_INSTITUICAO' ? 'CPF do representante' : 'CPF do solicitante';
+}
+
+function formatarCoordenadas(lat: number | null, lng: number | null): string | null {
+  if (lat == null || lng == null) return null;
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+
 /** Análise, confirmação e recusa justificada de uma solicitação SVO (BL27 / RF20, RF21). */
 export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: DrawerTriagemSvoProps) {
   const { pode } = usePermissao();
@@ -70,7 +98,16 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [justificativaCancelamento, setJustificativaCancelamento] = useState('');
   const [mensagemCancelamento, setMensagemCancelamento] = useState('');
   const [erroCancelamento, setErroCancelamento] = useState<string | null>(null);
-  const [dadosExternos, setDadosExternos] = useState<Awaited<ReturnType<typeof solicitacoesSvoApi.detalhesExternos>> | null>(null);
+  const [dadosExternos, setDadosExternos] = useState<DetalhesExternosTriagem | null>(null);
+  const [documentosRevelados, setDocumentosRevelados] = useState<RespostaRevelacaoDocumentos | null>(null);
+  const [informacoesMedicasReveladas, setInformacoesMedicasReveladas] = useState<{
+    carregado: true;
+    texto: string | null;
+  } | null>(null);
+  const [revelacaoPendente, setRevelacaoPendente] = useState<{
+    escopo: 'DOCUMENTOS' | 'INFORMACOES_MEDICAS';
+    finalidade: FinalidadeRevelacaoTriagem;
+  } | null>(null);
   const [erroExterno, setErroExterno] = useState<string | null>(null);
   const [edicao, setEdicao] = useState<(ComponentesLocalTriagem & { versao: number }) | null>(null);
   const [local, setLocal] = useState('');
@@ -84,33 +121,42 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const ultimaAcao = useRef(0);
   const acaoAtiva = useRef(false);
 
+  const limparDadosExternos = useCallback(() => {
+    ++ultimaAcao.current;
+    acaoAtiva.current = false;
+    setEnviando(false);
+    setIniciandoAnalise(false);
+    setDadosExternos(null);
+    setDocumentosRevelados(null);
+    setInformacoesMedicasReveladas(null);
+    setRevelacaoPendente(null);
+    setEdicao(null);
+    setLocal('');
+    setCoordenadas(null);
+    setPendenciaMapa({ processando: false, coordenadasPendentes: false });
+    setConfirmacaoExterna(null);
+    setDialogoAberto(false);
+    setConfirmarRecusa(false);
+    setErroExterno(null);
+  }, []);
+
   const invalidarAcesso = useCallback((error: unknown) => {
     if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) return false;
     ++ultimaConsulta.current;
-    ++ultimaAcao.current;
-    acaoAtiva.current = false;
+    limparDadosExternos();
     setDetalhe(null);
-    setDadosExternos(null);
-    setLocal('');
-    setCoordenadas(null);
-    setEdicao(null);
-    setConfirmacaoExterna(null);
 
     setMotivo('');
     setMotivoPublico('');
     setJustificativaCancelamento('');
     setMensagemCancelamento('');
     setModoRecusa(false);
-    setDialogoAberto(false);
-    setConfirmarRecusa(false);
     setDecisaoCancelamento(null);
-    setEnviando(false);
-    setIniciandoAnalise(false);
     setCarregando(false);
     setAcessoNegado(true);
     setErroCarga(mensagemDeErro(error));
     return true;
-  }, []);
+  }, [limparDadosExternos]);
 
   const carregar = useCallback(async (id: number) => {
     const consulta = ++ultimaConsulta.current;
@@ -118,54 +164,45 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setErroCarga(null);
     try {
       const resposta = await solicitacoesSvoApi.buscarPorId(id);
-      if (consulta === ultimaConsulta.current) setDetalhe(resposta);
+      if (consulta !== ultimaConsulta.current) return false;
+      setDetalhe(resposta);
+      return true;
     } catch (error) {
-      if (consulta !== ultimaConsulta.current) return;
-      if (invalidarAcesso(error)) return;
+      if (consulta !== ultimaConsulta.current || invalidarAcesso(error)) return false;
+      if (error instanceof ApiError && error.status === 404) limparDadosExternos();
       setDetalhe(null);
       setErroCarga(mensagemDeErro(error));
+      return false;
     } finally {
       if (consulta === ultimaConsulta.current) setCarregando(false);
     }
-  }, [invalidarAcesso]);
+  }, [invalidarAcesso, limparDadosExternos]);
 
   useLayoutEffect(() => {
-    acaoAtiva.current = false;
-    setIniciandoAnalise(false);
+    limparDadosExternos();
     setErroAnalise(null);
     setAcessoNegado(false);
     setDecisaoCancelamento(null);
     setJustificativaCancelamento('');
     setMensagemCancelamento('');
     setErroCancelamento(null);
-    setDadosExternos(null);
-    setErroExterno(null);
-    setLocal('');
-    setCoordenadas(null);
-    setEdicao(null);
-    setConfirmacaoExterna(null);
-
-    setPendenciaMapa({ processando: false, coordenadasPendentes: false });
     setDetalhe(null);
     setErroCarga(null);
     setErroConfirmacao(null);
     setConfirmadaAgora(false);
-    setDialogoAberto(false);
     setModoRecusa(false);
     setMotivo('');
     setMotivoPublico('');
     setErroMotivoPublico(null);
-    setConfirmarRecusa(false);
     setErroMotivo(null);
     setErroRecusa(null);
     setRecusadaAgora(false);
-    setEnviando(false);
     if (solicitacaoId !== null && podeAnalisar) void carregar(solicitacaoId);
     return () => {
       ++ultimaConsulta.current;
       ++ultimaAcao.current;
     };
-  }, [solicitacaoId, carregar, podeAnalisar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
+  }, [solicitacaoId, carregar, limparDadosExternos, podeAnalisar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
 
   async function confirmar() {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;
@@ -189,8 +226,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       if (confirmacao !== ultimaAcao.current) return;
 
       if (invalidarAcesso(error)) return;
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroConfirmacao(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) {
         void carregar(id);
       }
     } finally {
@@ -225,8 +263,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
       if (invalidarAcesso(error)) return;
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroAnalise(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
@@ -290,8 +329,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
       if (invalidarAcesso(error)) return;
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroRecusa(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
@@ -310,6 +350,60 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setErroExterno(null);
   }
 
+  async function recarregarDadosMascarados(id: number) {
+    const consulta = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    try {
+      const atualizado = await solicitacoesSvoApi.detalhesExternos(id);
+      if (consulta === ultimaAcao.current) {
+        setDadosExternos(atualizado);
+        setErroExterno('Dados atualizados. Confira a versão atual antes de decidir novamente.');
+      }
+    } catch (error) {
+      if (consulta !== ultimaAcao.current || invalidarAcesso(error)) return;
+      if (error instanceof ApiError && error.status === 404) limparDadosExternos();
+      setErroExterno(mensagemDeErro(error));
+    } finally {
+      if (consulta === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+      }
+    }
+  }
+
+  async function recarregarEstadoEProjecaoMascarada(id: number) {
+    const acao = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    try {
+      if (await carregar(id) && acao === ultimaAcao.current) {
+        await recarregarDadosMascarados(id);
+      }
+    } finally {
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+      }
+    }
+  }
+
+  function invalidarSnapshotExterno(error: unknown, id: number, conflitoOperacional = false): boolean {
+    if (!(error instanceof ApiError)) return false;
+    const indisponivel = error.status === 404;
+    const desatualizado = error.status === 409 &&
+      (error.codigo === 'VERSAO_DESATUALIZADA' || conflitoOperacional);
+    if (!indisponivel && !desatualizado) return false;
+
+    limparDadosExternos();
+    if (desatualizado) {
+      void recarregarEstadoEProjecaoMascarada(id);
+    } else {
+      setErroExterno(mensagemDeErro(error));
+    }
+    return true;
+  }
+
   async function executarExterno(tipo: 'DETALHES' | 'LOCAL' | 'AUTENTICIDADE') {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !chamadoExterno || acaoAtiva.current) return;
     if (tipo !== 'DETALHES' && (!podeConfirmar || !dadosExternos)) return;
@@ -326,12 +420,18 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     try {
       if (tipo === 'DETALHES') {
         const resposta = await solicitacoesSvoApi.detalhesExternos(id);
-        if (acao === ultimaAcao.current) setDadosExternos(resposta);
+        if (acao === ultimaAcao.current) {
+          setDadosExternos(resposta);
+          setDocumentosRevelados(null);
+          setInformacoesMedicasReveladas(null);
+        }
       } else if (tipo === 'LOCAL' && edicao) {
         const resposta = await solicitacoesSvoApi.corrigirLocal(id, { ...edicao, local_ocorrencia: local.trim(), coordenadas, numero_imovel: edicao.sem_numero_imovel ? null : edicao.numero_imovel?.trim() || null, complemento_ocorrencia: edicao.complemento_ocorrencia?.trim() || null, ponto_referencia: edicao.ponto_referencia?.trim() || null });
         if (acao !== ultimaAcao.current) return;
         if (resposta.solicitacao_id !== id || resposta.versao_dados !== edicao.versao + 1) throw new Error('Resposta inesperada. Consulte a solicitação novamente.');
         setDadosExternos(null);
+        setDocumentosRevelados(null);
+        setInformacoesMedicasReveladas(null);
         setEdicao(null);
         onAtualizada();
         void carregar(id);
@@ -343,26 +443,62 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       }
     } catch (error) {
       if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
-      setErroExterno(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) {
-        setDadosExternos(null);
-        setEdicao(null);
-        void carregar(id);
-        try {
-          const atualizado = await solicitacoesSvoApi.detalhesExternos(id);
-          if (acao === ultimaAcao.current) {
-            setDadosExternos(atualizado);
-            setErroExterno('Dados atualizados. Confira a versão atual antes de decidir novamente.');
-          }
-        } catch (falha) {
-          if (acao === ultimaAcao.current && !invalidarAcesso(falha)) setErroExterno(mensagemDeErro(falha));
-        }
-      }
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id, tipo !== 'DETALHES');
+      if (!snapshotInvalidado) setErroExterno(mensagemDeErro(error));
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
         setEnviando(false);
         setConfirmacaoExterna(null);
+      }
+    }
+  }
+
+  async function confirmarRevelacaoProtegida() {
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !chamadoExterno || !revelacaoPendente || acaoAtiva.current) {
+      return;
+    }
+    const id = detalhe.id;
+    const { escopo, finalidade } = revelacaoPendente;
+    const acao = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    setErroExterno(null);
+    try {
+      if (escopo === 'DOCUMENTOS') {
+        const resposta = await solicitacoesSvoApi.revelarDadosExternos<RespostaRevelacaoDocumentos>(id, {
+          escopo: 'DOCUMENTOS',
+          finalidade,
+        });
+        if (acao !== ultimaAcao.current) return;
+        if (resposta.solicitacao_id !== id || resposta.escopo !== 'DOCUMENTOS') {
+          throw new Error('Resposta inesperada ao revelar documentos. Consulte novamente.');
+        }
+        setDocumentosRevelados(resposta);
+      } else {
+        const resposta = await solicitacoesSvoApi.revelarDadosExternos<RespostaRevelacaoInformacoesMedicas>(id, {
+          escopo: 'INFORMACOES_MEDICAS',
+          finalidade,
+        });
+        if (acao !== ultimaAcao.current) return;
+        if (resposta.solicitacao_id !== id || resposta.escopo !== 'INFORMACOES_MEDICAS') {
+          throw new Error('Resposta inesperada ao consultar informações médicas. Consulte novamente.');
+        }
+        setInformacoesMedicasReveladas({
+          carregado: true,
+          texto: resposta.informacoes_medicas ?? null,
+        });
+      }
+    } catch (error) {
+      if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
+      invalidarSnapshotExterno(error, id);
+      setErroExterno(mensagemDeErro(error));
+    } finally {
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+        setRevelacaoPendente(null);
       }
     }
   }
@@ -394,8 +530,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
       setDecisaoCancelamento(null);
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroCancelamento(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) { acaoAtiva.current = false; setEnviando(false); }
     }
@@ -496,22 +633,94 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
             {chamadoExterno && podeAnalisar && (
               <section aria-labelledby="dados-externos-svo" className="rounded-lg border border-divider p-4 space-y-3">
                 <h3 id="dados-externos-svo" className="text-sm font-bold">Detalhes externos</h3>
-                <p className="text-sm">Os detalhes são consultados somente quando necessários à análise.</p>
+                <p className="text-sm">Os detalhes são consultados sob demanda para triagem; documentos aparecem mascarados por padrão e dados sensíveis exigem acesso auditado.</p>
                 {erroExterno && <Alert tone="danger">{erroExterno}</Alert>}
                 {!dadosExternos ? <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => void executarExterno('DETALHES')}>Consultar detalhes externos</Button> : (
                   <>
                     <dl className="grid gap-3 sm:grid-cols-2">
-                      <Campo rotulo="Tipo de solicitante">{dadosExternos.tipo_solicitante}</Campo>
+                      <Campo rotulo="Tipo de solicitante">{rotuloTipoSolicitante(dadosExternos.tipo_solicitante)}</Campo>
                       {dadosExternos.nome_instituicao && <Campo rotulo="Instituição">{dadosExternos.nome_instituicao}</Campo>}
+                      <Campo rotulo={dadosExternos.tipo_solicitante === 'INSTITUICAO' ? 'Responsável pela instituição' : 'Nome do solicitante'}>
+                        {dadosExternos.nome_solicitante || 'Não informado'}
+                      </Campo>
+                      <Campo rotulo={rotuloDocumentoSolicitante(documentosRevelados?.documento_solicitante ?? dadosExternos.documento_solicitante)}>
+                        {documentosRevelados
+                          ? (documentosRevelados.documento_solicitante?.valor_formatado || 'Não informado')
+                          : (dadosExternos.documento_solicitante?.valor_mascarado || 'Não informado')}
+                      </Campo>
+                      <Campo rotulo="Telefone">{dadosExternos.telefone_solicitante || 'Não informado'}</Campo>
+                      <Campo rotulo="E-mail">{dadosExternos.email_solicitante || 'Não informado'}</Campo>
+                      <Campo rotulo="Nome do falecido">{dadosExternos.nome_falecido || 'Não informado'}</Campo>
+                      <Campo rotulo="Documento do falecido">
+                        {documentosRevelados
+                          ? (documentosRevelados.documento_falecido || 'Não informado')
+                          : (dadosExternos.documento_falecido_mascarado || 'Não informado')}
+                      </Campo>
                       <Campo rotulo="Data da ocorrência">{formatarDataHora(dadosExternos.data_hora_ocorrencia)}</Campo>
                       <Campo rotulo="Número">{dadosExternos.sem_numero_imovel ? 'Sem número' : dadosExternos.numero_imovel || 'Não informado'}</Campo>
                       {dadosExternos.complemento_ocorrencia && <Campo rotulo="Complemento">{dadosExternos.complemento_ocorrencia}</Campo>}
                       {dadosExternos.ponto_referencia && <Campo rotulo="Referência">{dadosExternos.ponto_referencia}</Campo>}
+                      <Campo rotulo="Localização / coordenadas">
+                        {formatarCoordenadas(
+                          dadosExternos.local_lat ?? dadosExternos.latitude_ocorrencia,
+                          dadosExternos.local_lng ?? dadosExternos.longitude_ocorrencia,
+                        ) || 'Sem coordenadas (endereço manual)'}
+                      </Campo>
+                      {dadosExternos.fora_area_cobertura && (
+                        <Campo rotulo="Área de cobertura">Fora da área padrão de Sergipe (requer análise)</Campo>
+                      )}
+                      <Campo className="sm:col-span-2" rotulo="Descrição da ocorrência">
+                        {dadosExternos.descricao_ocorrencia || 'Não informada'}
+                      </Campo>
+                      <Campo className="sm:col-span-2" rotulo="Informações médicas">
+                        {informacoesMedicasReveladas
+                          ? (informacoesMedicasReveladas.texto || 'Não informadas')
+                          : dadosExternos.possui_informacoes_medicas
+                            ? 'Registradas pelo solicitante (acesso restrito e auditado)'
+                            : 'Não informadas'}
+                      </Campo>
                     </dl>
+                    <div className="flex flex-wrap gap-2">
+                      {(dadosExternos.documento_solicitante || dadosExternos.possui_documento_falecido) && (
+                        documentosRevelados ? (
+                          <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => setDocumentosRevelados(null)}>
+                            Ocultar documentos completos
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={ocupado || modoRecusa}
+                            onClick={() => setRevelacaoPendente({ escopo: 'DOCUMENTOS', finalidade: 'CONFERENCIA_IDENTIFICACAO' })}
+                          >
+                            Revelar documentos completos
+                          </Button>
+                        )
+                      )}
+                      {dadosExternos.possui_informacoes_medicas && (
+                        informacoesMedicasReveladas ? (
+                          <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => setInformacoesMedicasReveladas(null)}>
+                            Ocultar informações médicas
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={ocupado || modoRecusa}
+                            onClick={() => setRevelacaoPendente({ escopo: 'INFORMACOES_MEDICAS', finalidade: 'TRIAGEM_CLINICA_SVO' })}
+                          >
+                            Consultar informações médicas
+                          </Button>
+                        )
+                      )}
+                    </div>
                     {podeConfirmar && <>
                       <p className="text-sm">A verificação de autenticidade é uma conferência manual do gestor; não consulta bases externas.</p>
-                      {dadosExternos.versao_conferida === dadosExternos.versao_dados ? <p role="status">Conferência manual registrada. Versão {dadosExternos.versao_conferida}.</p> : <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => setConfirmacaoExterna('AUTENTICIDADE')}>Registrar conferência manual</Button>}
-                      {!edicao ? <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => { iniciarEdicao(dadosExternos); }}>Corrigir endereço</Button> : <div className="space-y-3">
+                      <div className="flex flex-wrap gap-2">
+                        {dadosExternos.versao_conferida === dadosExternos.versao_dados ? <p role="status">Conferência manual registrada. Versão {dadosExternos.versao_conferida}.</p> : <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => setConfirmacaoExterna('AUTENTICIDADE')}>Registrar conferência manual</Button>}
+                        {!edicao && <Button size="sm" variant="outline" disabled={ocupado || modoRecusa} onClick={() => { iniciarEdicao(dadosExternos); }}>Corrigir endereço</Button>}
+                      </div>
+                      {edicao && <div className="space-y-3">
                         <SeletorLocalMapa chaveRegistro={detalhe.id} label="Local da ocorrência" valor={local} coordenadas={coordenadas} onChange={(valor, ponto) => { setLocal(valor); setCoordenadas(ponto); }} onPendenciaChange={setPendenciaMapa} operacao="SVO" maxLength={255} desabilitado={ocupado} obrigatorio />
                         <fieldset disabled={ocupado} className="space-y-2">
                           <legend className="text-sm">Revise os componentes do endereço</legend>
@@ -539,8 +748,10 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                           </label>
                         </fieldset>
                         <p className="text-sm">O endereço pode ser informado sem mapa. A alteração é registrada e as coordenadas são opcionais.</p>
-                        <Button size="sm" disabled={ocupado || pendenciaMapa.processando || pendenciaMapa.coordenadasPendentes} onClick={() => setConfirmacaoExterna('LOCAL')}>Salvar endereço</Button>
-                        <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => setEdicao(null)}>Cancelar edição</Button>
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" disabled={ocupado || pendenciaMapa.processando || pendenciaMapa.coordenadasPendentes} onClick={() => setConfirmacaoExterna('LOCAL')}>Salvar endereço</Button>
+                          <Button size="sm" variant="ghost" disabled={ocupado} onClick={() => setEdicao(null)}>Cancelar edição</Button>
+                        </div>
                       </div>}
                     </>}
                   </>
@@ -732,6 +943,23 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         )}
       </Drawer>
 
+      <ConfirmDialog
+        isOpen={revelacaoPendente !== null}
+        onClose={() => !ocupado && setRevelacaoPendente(null)}
+        onConfirm={confirmarRevelacaoProtegida}
+        title={
+          revelacaoPendente?.escopo === 'INFORMACOES_MEDICAS'
+            ? 'Consultar informações médicas protegidas?'
+            : 'Revelar documentos completos?'
+        }
+        description={
+          revelacaoPendente?.escopo === 'INFORMACOES_MEDICAS'
+            ? 'As informações médicas são dados pessoais sensíveis (LGPD art. 11). Este acesso será registrado na auditoria com seu usuário e o identificador da solicitação, sem gravar o conteúdo na trilha.'
+            : 'O acesso completo aos documentos do solicitante e do falecido é restrito à conferência de triagem e será registrado na auditoria (somente identificador da solicitação e finalidade, sem valores pessoais).'
+        }
+        confirmLabel="Confirmar acesso"
+        isLoading={enviando}
+      />
       <ConfirmDialog
         isOpen={confirmacaoExterna !== null}
         onClose={() => !ocupado && setConfirmacaoExterna(null)}

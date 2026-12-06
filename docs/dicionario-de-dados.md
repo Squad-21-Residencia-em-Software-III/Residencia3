@@ -413,7 +413,8 @@ Estrutura protegida 1:1 para dados pessoais, institucionais, clínicos, localiza
 | `nome_solicitante` | Varchar(150) | NULLABLE | Nome do cidadão ou representante da instituição solicitante (obrigatório enquanto não anonimizado/expurgado). |
 | `telefone_solicitante` | Varchar(30) | NULLABLE | Telefone de contato do solicitante (`^[0-9+() -]{8,30}$`, editável apenas enquanto em análise). |
 | `email_solicitante` | Varchar(255) | NULLABLE | Correio eletrónico de contato do solicitante (editável apenas enquanto em análise). |
-| `cpf_solicitante` | Char(11) | NULLABLE | CPF do solicitante com 11 dígitos numéricos (`^[0-9]{11}$`, proibidas sequências repetidas; imutável para `frotas_app`). |
+| `cpf_solicitante` | Char(11) | NULLABLE | CPF do solicitante (`PESSOA_FISICA`) ou do representante (`INSTITUICAO`), 11 dígitos numéricos (`^[0-9]{11}$`, proibidas sequências repetidas; imutável para `frotas_app`; mutuamente exclusivo com `cnpj_solicitante` em `SCRUM-411`). |
+| `cnpj_solicitante` | Char(14) | NULLABLE | CNPJ da instituição solicitante (`SCRUM-411`, obrigatório somente quando `INSTITUICAO` optar por CNPJ em vez de CPF; aceita formato numérico legado e alfanumérico vigente desde jul/2026 `^[0-9A-Z]{12}[0-9]{2}$`, imutável para `frotas_app`, removido na retenção). |
 | `tipo_solicitante` | Varchar(20) | NOT NULL | CHECK: `PESSOA_FISICA`, `INSTITUICAO` (`chk_solicitacoes_svo_dados_externos_tipo_instituicao`). |
 | `nome_instituicao` | Varchar(180) | NULLABLE | Nome da instituição solicitante (obrigatório quando `INSTITUICAO`; nulo quando `PESSOA_FISICA`). |
 | `nome_falecido` | Varchar(150) | NULLABLE | Nome da pessoa falecida (imutável para `frotas_app`; nulo apenas após anonimização/expurgo de retenção). |
