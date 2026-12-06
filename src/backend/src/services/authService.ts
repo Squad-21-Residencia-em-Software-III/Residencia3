@@ -219,6 +219,10 @@ export const authService = {
 
     const hash = await senhaService.gerarHash(novaSenha);
     const versaoSessao = await db.transaction(async (trx) => {
+      const atual = await usuarioModel.buscarPorIdParaAtualizar(usuarioId, trx);
+      if (!atual?.ativo || atual.removido_em || atual.versao_sessao !== usuario.versao_sessao) {
+        throw new AppError(TOKEN_INVALIDO, 401);
+      }
       await usuarioModel.atualizar(usuarioId, { senha: hash }, trx);
       const versao = await usuarioModel.incrementarVersaoSessao(usuarioId, trx);
       await auditoriaModel.registrar(

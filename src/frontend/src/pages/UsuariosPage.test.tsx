@@ -204,4 +204,28 @@ describe('UsuariosPage', () => {
       );
     });
   });
+  it('mantém o modal aberto e informa o conflito quando a desativação reversível falha', async () => {
+    vi.mocked(usuariosApi.avaliarElegibilidadeRemocao).mockResolvedValueOnce({
+      usuario_id: 2,
+      pode_remover: true,
+      estrategia_permitida: 'EXCLUSAO_FISICA',
+      bloqueios: [],
+      dependencias_historicas: [],
+      possui_assinaturas_push: 0,
+    });
+    vi.mocked(usuariosApi.atualizar).mockRejectedValueOnce(new Error('Há uma viagem administrativa agendada.'));
+    const user = userEvent.setup();
+    render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+
+    const botoes = await screen.findAllByRole('button', { name: 'Remover' });
+    await user.click(botoes[1]!);
+    const modal = await screen.findByRole('dialog');
+    await user.click(await within(modal).findByRole('button', { name: 'Use a desativação reversível' }));
+
+    expect(await within(modal).findByText('Há uma viagem administrativa agendada.')).toBeInTheDocument();
+    expect(modal).toBeInTheDocument();
+    expect(usuariosApi.atualizar).toHaveBeenCalledWith(2, { ativo: false });
+    expect(screen.queryByText(/desativado com sucesso/)).not.toBeInTheDocument();
+  });
+
 });

@@ -52,6 +52,11 @@ function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
 }
 
 export default function UsuariosPage() {
+  const { usuario, geracaoSessao } = useAuth();
+  return <GestaoUsuarios key={`${usuario?.id}:${usuario?.perfil}:${geracaoSessao}`} />;
+}
+
+function GestaoUsuarios() {
   const { usuario: usuarioLogado } = useAuth();
   const usuarioLogadoId = usuarioLogado?.id ?? 1;
 
@@ -507,12 +512,18 @@ export default function UsuariosPage() {
       )}
 
       {/* Modal de Remoção Segura de Usuário (SCRUM-408) */}
-      {usuarioRemovendo && (
+      {usuarioRemovendo && usuarioLogado?.perfil === 'ADMINISTRADOR' && (
         <ModalRemoverUsuario
+          key={usuarioRemovendo.id}
           usuario={usuarioRemovendo}
           onClose={() => setUsuarioRemovendo(null)}
           onRemovido={handleUsuarioRemovido}
-          onDesativarAlternativa={handleAlternarStatus}
+          onDesativado={(usuario) => {
+            setUsuarioRemovendo(null);
+            exibirFeedback(`Usuário "${usuario.nome}" desativado com sucesso.`);
+            void carregarUsuarios();
+            void carregarMetricasGlobais();
+          }}
         />
       )}
     </div>

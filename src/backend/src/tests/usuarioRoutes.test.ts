@@ -244,6 +244,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         2,
         { motivo: 'Conta criada por engano durante cadastro', estrategia: 'EXCLUSAO_FISICA' },
         1,
+        'token-teste',
       );
     });
   });

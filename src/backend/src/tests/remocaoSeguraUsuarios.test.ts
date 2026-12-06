@@ -18,7 +18,7 @@ vi.mock('../models/usuarioModel', () => ({
   usuarioModel: {
     buscarPorId: vi.fn(),
     buscarPorIdParaAtualizar: vi.fn(),
-    listarAdminsAtivosParaAtualizar: vi.fn(),
+    travarAdministracao: vi.fn(),
     contarAdminsAtivos: vi.fn(),
     inspecionarDependenciasRemocao: vi.fn(),
     removerPushSubscriptions: vi.fn(),
@@ -31,11 +31,15 @@ vi.mock('../models/usuarioModel', () => ({
 }));
 
 describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
-  const trxMock = { isTransaction: true } as never;
+  const trxMock = { isTransaction: true, raw: vi.fn() } as never;
 
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     vi.spyOn(db, 'transaction').mockImplementation((async (fn: (trx: unknown) => Promise<unknown>) => fn(trxMock)) as never);
+    vi.mocked(usuarioModel.buscarPorId).mockImplementation(async (id) => ({
+      id, nome: 'Administrador', email: 'admin@exemplo.invalid', perfil: PERFIS.ADMINISTRADOR,
+      tipo_usuario: PERFIS.ADMINISTRADOR, ativo: true, removido_em: null,
+    }));
     vi.mocked(auditoriaModel.registrar).mockResolvedValue(undefined as never);
     vi.mocked(usuarioModel.removerPushSubscriptions).mockResolvedValue(1);
   });
@@ -56,7 +60,7 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
       versao_sessao: 1,
       removido_em: null,
     });
-    vi.mocked(usuarioModel.listarAdminsAtivosParaAtualizar).mockResolvedValueOnce([2]);
+    vi.mocked(usuarioModel.contarAdminsAtivos).mockResolvedValueOnce(1);
 
     await expect(
       usuarioService.remover(2, { motivo: 'Tentativa no último admin', estrategia: 'AUTOMATICA' }, 99),
@@ -119,7 +123,7 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
     });
     expect(usuarioModel.removerPushSubscriptions).toHaveBeenCalledWith(25, trxMock);
     const audit = vi.mocked(auditoriaModel.registrar).mock.calls[0]![0];
-    expect(audit.acao).toBe('REMOVEU_USUARIO_FISICAMENTE id=25 perfil=SOLICITANTE');
+    expect(audit.acao).toBe('REMOVEU_USUARIO_FISICAMENTE id=25 motivo=Cadastro duplicado por engano');
     expect(audit.acao).not.toContain('engano@exemplo.invalid');
     expect(audit.acao).not.toContain('Conta Engano');
   });
@@ -169,7 +173,7 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
       trxMock,
     );
     const audit = vi.mocked(auditoriaModel.registrar).mock.calls[0]![0];
-    expect(audit.acao).toBe('ARQUIVOU_USUARIO_DEFINITIVAMENTE id=30 perfil=MOTORISTA_FROTA');
+    expect(audit.acao).toBe('ARQUIVOU_USUARIO_DEFINITIVAMENTE id=30 motivo=Desligamento definitivo com preservação de histórico');
     expect(audit.acao).not.toContain('motorista.hist@exemplo.invalid');
   });
 

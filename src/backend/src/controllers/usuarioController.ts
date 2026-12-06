@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { usuarioService } from '../services/usuarioService';
 import { idParamSchema } from '../validators/comuns';
 import {
@@ -52,6 +52,6 @@ export const usuarioController = {
   async remover(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const dados = removerUsuarioSchema.parse(req.body ?? {});
-    res.json(await usuarioService.remover(id, dados, usuarioAutenticado(req).id));
+    res.json(await usuarioService.remover(id, dados, usuarioAutenticado(req).id, tokenDaRequisicao(req)));
   },
 };

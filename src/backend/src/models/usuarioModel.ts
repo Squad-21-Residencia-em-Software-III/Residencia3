@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import type { Perfil } from '../constants/perfis';
+import { ORDENS_SVO_COM_RESERVA } from '../constants/statusOrdemSvo';
 
 export interface UsuarioComSenha {
   id: number;
@@ -108,14 +109,8 @@ export const usuarioModel = {
     return trx<UsuarioComSenha>(TABELA).where({ id }).forUpdate().first();
   },
 
-  async listarAdminsAtivosParaAtualizar(trx: Knex.Transaction): Promise<number[]> {
-    const linhas = await trx<UsuarioComSenha>(TABELA)
-      .where({ perfil: 'ADMINISTRADOR', ativo: true })
-      .whereNull('removido_em')
-      .orderBy('id')
-      .forUpdate()
-      .select<{ id: number }[]>('id');
-    return linhas.map((l) => l.id);
+  async travarAdministracao(trx: Knex.Transaction): Promise<void> {
+    await trx.raw('SELECT pg_advisory_xact_lock(?, ?)', [166, 408]);
   },
 
   async contarAdminsAtivos(conn: Knex = db): Promise<number> {
@@ -191,7 +186,11 @@ export const usuarioModel = {
            FROM ordens_svo_integrantes oi
            JOIN ordens_svo o ON o.id = oi.ordem_id
           WHERE oi.usuario_id = :id AND oi.revogado_em IS NULL
-            AND o.status NOT IN ('CONCLUIDA', 'CANCELADA')) AS ordens_integrante_ativas,
+            AND (o.status NOT IN ('CONCLUIDA', 'CANCELADA') OR EXISTS (
+              SELECT 1 FROM deslocamentos_svo_ordens vinculo
+              JOIN deslocamentos_svo ds ON ds.id = vinculo.deslocamento_svo_id
+              WHERE vinculo.ordem_svo_id = o.id AND ds.status NOT IN ('CONCLUIDO', 'CANCELADO')
+            ))) AS ordens_integrante_ativas,
         (SELECT COUNT(*)
            FROM viagens_frota v
            JOIN motoristas m ON m.id = v.motorista_id
@@ -199,17 +198,17 @@ export const usuarioModel = {
         (SELECT COUNT(*)
            FROM deslocamentos_svo ds
            JOIN motoristas m ON m.id = ds.motorista_id
-          WHERE m.usuario_id = :id AND ds.status = 'EM_CURSO') AS deslocamentos_motorista_ativos,
+          WHERE m.usuario_id = :id AND ds.status NOT IN ('CONCLUIDO', 'CANCELADO')) AS deslocamentos_motorista_ativos,
         (SELECT COUNT(*)
            FROM ordens_svo o
            JOIN motoristas m ON m.id = o.motorista_id
-          WHERE m.usuario_id = :id AND o.status IN ('ALOCADA', 'EM_DESLOCAMENTO', 'NO_LOCAL')) AS ordens_motorista_ativas,
+          WHERE m.usuario_id = :id AND o.status = ANY(:reservas)) AS ordens_motorista_ativas,
         (SELECT COUNT(*)
            FROM solicitacoes_viagem
-          WHERE solicitante_id = :id AND status IN ('PENDENTE_APROVACAO', 'APROVADA', 'AGENDADA')) AS solicitacoes_adm_abertas,
+          WHERE solicitante_id = :id AND to_jsonb(solicitacoes_viagem)->>'excluida_em' IS NULL AND status IN ('PENDENTE_APROVACAO', 'APROVADA', 'AGENDADA')) AS solicitacoes_adm_abertas,
         (SELECT COUNT(*)
            FROM solicitacoes_svo
-          WHERE registrante_id = :id AND status IN ('EM_TRIAGEM', 'CONFIRMADA', 'EM_ANDAMENTO')) AS solicitacoes_svo_abertas,
+          WHERE registrante_id = :id AND to_jsonb(solicitacoes_svo)->>'excluida_em' IS NULL AND status IN ('EM_TRIAGEM', 'CONFIRMADA', 'EM_ANDAMENTO')) AS solicitacoes_svo_abertas,
         (SELECT COUNT(*)
            FROM excecoes_odometro
           WHERE solicitada_por = :id AND status = 'PENDENTE' AND encerrada_em IS NULL) AS excecoes_odometro_pendentes,
@@ -264,7 +263,7 @@ export const usuarioModel = {
         ) AS roteiros_gps,
         (SELECT COUNT(*) FROM usuarios WHERE removido_por = :id) AS usuarios_arquivados_por_ele,
         (SELECT COUNT(*) FROM push_subscriptions WHERE usuario_id = :id) AS push_subscriptions`,
-      { id },
+      { id, reservas: [...ORDENS_SVO_COM_RESERVA] },
     );
 
     const contagem = rows[0] ?? {};
@@ -363,6 +362,13 @@ export const usuarioModel = {
     adicionarDependencia('ROTEIROS_E_GPS', roteirosGps, `${roteirosGps} registro(s) de roteiros ou GPS operacional`);
     adicionarDependencia('GOVERNANCA_USUARIOS', usuariosArquivadosPorEle, `${usuariosArquivadosPorEle} remoção(ões) auditada(s) por este administrador`);
 
+    if (!bloqueios.length && !dependenciasHistoricas.length) {
+      const { rows: [referencia] } = await conn.raw<{ rows: { existe: boolean }[] }>(
+        'SELECT usuario_tem_referencia_historica(?) AS existe', [id],
+      );
+      adicionarDependencia('VINCULO_REFERENCIAL', Number(referencia?.existe ?? false), 'Registro histórico vinculado à conta');
+    }
+
     return {
       bloqueios,
       dependencias_historicas: dependenciasHistoricas,
@@ -377,7 +383,8 @@ export const usuarioModel = {
   async excluirFisicamente(id: number, trx: Knex.Transaction): Promise<'REMOVIDO' | 'CONFLITO_FK'> {
     await trx.raw('SAVEPOINT sp_remocao_fisica_usuario');
     try {
-      await trx(TABELA).where({ id }).whereNull('removido_em').del();
+      const removidos = await trx(TABELA).where({ id }).whereNull('removido_em').del();
+      if (removidos !== 1) throw new Error('A exclusão física não removeu a conta bloqueada');
       await trx.raw('RELEASE SAVEPOINT sp_remocao_fisica_usuario');
       return 'REMOVIDO';
     } catch (erro) {

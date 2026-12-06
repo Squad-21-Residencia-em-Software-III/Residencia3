@@ -83,6 +83,12 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
+  if (typeof err === 'object' && err !== null && 'code' in err && ['23503', '23514'].includes(String(err.code)) &&
+      'constraint' in err && err.constraint === 'usuario_disponivel_para_vinculo') {
+    res.status(409).json({ erro: 'A conta não está disponível para novos vínculos.', codigo: 'USUARIO_INDISPONIVEL' });
+    return;
+  }
+
   const tempoEsgotado = typeof err === 'object' && err !== null ? tempoEsgotadoNoBanco(err) : undefined;
   if (tempoEsgotado) {
     logFalha(res, 'BANCO_TIMEOUT');

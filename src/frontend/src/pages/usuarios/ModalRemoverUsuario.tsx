@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Alert, Button, Modal, ModalFooter, Textarea } from '../../components/ui';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
@@ -14,7 +14,7 @@ interface ModalRemoverUsuarioProps {
   usuario: Usuario;
   onClose: () => void;
   onRemovido: (resultado: ResultadoRemocaoUsuario) => void;
-  onDesativarAlternativa?: (usuario: Usuario) => Promise<void>;
+  onDesativado?: (usuario: Usuario) => void;
 }
 
 const MIN_MOTIVO = 5;
@@ -38,7 +38,7 @@ export function ModalRemoverUsuario({
   usuario,
   onClose,
   onRemovido,
-  onDesativarAlternativa,
+  onDesativado,
 }: ModalRemoverUsuarioProps) {
   const [elegibilidade, setElegibilidade] = useState<ElegibilidadeRemocaoUsuario | null>(null);
   const [carregando, setCarregando] = useState(true);
@@ -49,12 +49,14 @@ export function ModalRemoverUsuario({
   const [enviando, setEnviando] = useState(false);
   const envioAtivo = useRef(false);
   const consultaRef = useRef(0);
+  const contextoRef = useRef(0);
+  useLayoutEffect(() => () => { ++contextoRef.current; }, []);
+
 
   const carregarElegibilidade = useCallback(async () => {
     const consulta = ++consultaRef.current;
     setCarregando(true);
     setErroCarga(null);
-    setErroEnvio(null);
     setConfirmado(false);
     try {
       const dados = await usuariosApi.avaliarElegibilidadeRemocao(usuario.id);
@@ -80,7 +82,7 @@ export function ModalRemoverUsuario({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (envioAtivo.current || !elegibilidade || !elegibilidade.pode_remover) return;
+    if (envioAtivo.current || carregando || !elegibilidade?.pode_remover || elegibilidade.usuario_id !== usuario.id) return;
     setErroEnvio(null);
 
     const erroMotivo = validarMotivoRemocao(motivo);
@@ -98,6 +100,7 @@ export function ModalRemoverUsuario({
         ? 'EXCLUSAO_FISICA'
         : 'ARQUIVAMENTO_DEFINITIVO';
 
+    const contexto = contextoRef.current;
     envioAtivo.current = true;
     setEnviando(true);
     try {
@@ -105,40 +108,41 @@ export function ModalRemoverUsuario({
         motivo: motivo.trim(),
         estrategia,
       });
-      onRemovido(resultado);
+      if (contexto === contextoRef.current) onRemovido(resultado);
     } catch (err) {
+      if (contexto !== contextoRef.current) return;
       setErroEnvio(mensagemDeErro(err));
-      if (err instanceof ApiError && err.status === 409) {
+      if (err instanceof ApiError && [403, 404, 409].includes(err.status)) {
         void carregarElegibilidade();
       }
     } finally {
-      envioAtivo.current = false;
-      setEnviando(false);
+      if (contexto === contextoRef.current) {
+        envioAtivo.current = false;
+        setEnviando(false);
+      }
     }
   };
 
   const handleDesativarAlternativa = async () => {
-    if (!onDesativarAlternativa || envioAtivo.current) return;
+    if (!onDesativado || envioAtivo.current || carregando || !elegibilidade?.pode_remover) return;
+    const contexto = contextoRef.current;
     envioAtivo.current = true;
     setEnviando(true);
     try {
-      await onDesativarAlternativa(usuario);
-      onClose();
+      await usuariosApi.atualizar(usuario.id, { ativo: false });
+      if (contexto === contextoRef.current) onDesativado(usuario);
     } catch (err) {
-      setErroEnvio(mensagemDeErro(err));
+      if (contexto === contextoRef.current) setErroEnvio(mensagemDeErro(err));
     } finally {
-      envioAtivo.current = false;
-      setEnviando(false);
+      if (contexto === contextoRef.current) {
+        envioAtivo.current = false;
+        setEnviando(false);
+      }
     }
   };
 
   const estrategia = elegibilidade?.estrategia_permitida;
-  const podeDesativarReversivel =
-    usuario.ativo &&
-    Boolean(onDesativarAlternativa) &&
-    !elegibilidade?.bloqueios.some((b) =>
-      ['AUTO_REMOCAO_PROIBIDA', 'ULTIMO_ADMINISTRADOR_ATIVO'].includes(b.codigo),
-    );
+  const podeDesativarReversivel = usuario.ativo && Boolean(onDesativado) && elegibilidade?.pode_remover;
 
   return (
     <Modal
@@ -255,7 +259,7 @@ export function ModalRemoverUsuario({
                 setMotivo(e.target.value);
                 if (erroEnvio) setErroEnvio(null);
               }}
-              placeholder="Ex.: Conta criada por engano durante cadastro administrativo."
+              placeholder="Informe a justificativa administrativa, sem dados pessoais sensíveis."
               maxLength={MAX_MOTIVO}
               rows={3}
               disabled={enviando}

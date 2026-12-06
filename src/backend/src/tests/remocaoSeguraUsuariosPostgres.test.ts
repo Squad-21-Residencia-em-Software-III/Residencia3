@@ -4,12 +4,14 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import knex, { type Knex } from 'knex';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { UNIDADES } from '../constants/unidades';
+import { auditoriaModel } from '../models/auditoriaModel';
+import { usuarioModel } from '../models/usuarioModel';
 import { usarBancoComExclusividade } from './exclusividadeNoBanco';
 
 const habilitado = process.env.REMOCAO_SEGURA_USUARIOS_POSTGRES_TESTS === '1';
@@ -101,7 +103,11 @@ describe.skipIf(!habilitado)('SCRUM-408 — Remoção segura de usuários em Pos
           if (demaisIds.length) {
             await trx('usuarios').whereIn('id', demaisIds).del();
           }
-          await trx('usuarios').where({ id: adminPrincipalId }).del();
+          // O banco descartável conserva o último administrador, inclusive após a limpeza.
+          await trx('usuarios').where({ id: adminPrincipalId }).whereExists(
+            trx('usuarios').select('id').where({ perfil: PERFIS.ADMINISTRADOR, ativo: true })
+              .whereNot({ id: adminPrincipalId }),
+          ).del();
         }
       });
       await adminDb.destroy();
@@ -378,4 +384,92 @@ describe.skipIf(!habilitado)('SCRUM-408 — Remoção segura de usuários em Pos
       }),
     ).rejects.toThrow(/SCRUM-408: rollback bloqueado/);
   });
+  it('serializa desativações cruzadas e revalida a autoridade da requisição que esperou', async () => {
+    const a = await criarUsuarioBanco(PERFIS.ADMINISTRADOR, `adm-a-${nonce()}@exemplo.invalid`);
+    const b = await criarUsuarioBanco(PERFIS.ADMINISTRADOR, `adm-b-${nonce()}@exemplo.invalid`);
+    const desativar = (ator: typeof a, alvo: typeof a) => request(app).patch(`/api/usuarios/${alvo.id}`)
+      .set('Authorization', `Bearer ${assinar(ator.id, PERFIS.ADMINISTRADOR, ator.versao)}`)
+      .send({ ativo: false });
+    const respostas = await Promise.all([desativar(a, b), desativar(b, a)]);
+    expect(respostas.map(({ status }) => status).sort()).toEqual([200, 403]);
+    expect(await adminDb('usuarios').whereIn('id', [a.id, b.id]).where({ ativo: true })).toHaveLength(1);
+  });
+
+  it('protege motorista reservado e designação em ordem terminal vinculada a deslocamento vigente', async () => {
+    const condutor = await criarUsuarioBanco(PERFIS.MOTORISTA_SVO, `motorista-${nonce()}@exemplo.invalid`);
+    const integrante = await criarUsuarioBanco(PERFIS.INTEGRANTE_SVO, `designado-${nonce()}@exemplo.invalid`);
+    const trx = await db.transaction();
+    try {
+      const [veiculo] = await trx('veiculos').insert({
+        placa: nonce().slice(0, 7).toUpperCase(), modelo: 'Teste SCRUM-408', tipo_frota: 'SVO',
+        capacidade_maxima: 4, lotacao_cabine: 3, km_atual: 1000, status: 'EM_USO',
+      }).returning('id');
+      const [motorista] = await trx('motoristas').insert({
+        usuario_id: condutor.id, numero_cnh: nonce(), categoria_cnh: 'B', validade_cnh: '2099-12-31',
+        tipo_motorista: 'SVO', status: 'DISPONIVEL',
+      }).returning('id');
+      const recursos = { motorista_id: motorista.id, veiculo_id: veiculo.id };
+      const agora = new Date();
+      const ordens: number[] = [];
+      for (const status of ['CANCELADA', 'ALOCADA']) {
+        const [solicitacao] = await trx('solicitacoes_svo').insert({
+          registrante_id: adminPrincipalId, dados_solicitante: 'Dados sintéticos', local_ocorrencia: 'Local de teste',
+          status: 'CONFIRMADA', confirmado_por: adminPrincipalId, confirmado_em: agora,
+        }).returning('id');
+        const [ordem] = await trx('ordens_svo').insert({ solicitacao_id: solicitacao.id, status, ...recursos })
+          .returning('id');
+        ordens.push(ordem.id);
+      }
+      await trx('ordens_svo_integrantes').insert({
+        ordem_id: ordens[0], equipe_id: equipeSvoId, usuario_id: integrante.id, designado_por: adminPrincipalId,
+      });
+      const bloqueios = async (id: number) => (await usuarioModel.inspecionarDependenciasRemocao(id, trx))
+        .bloqueios.map(({ codigo }) => codigo);
+
+      expect(await bloqueios(condutor.id)).toContain('OPERACAO_SVO_MOTORISTA_ATIVA');
+      expect(await bloqueios(integrante.id)).toEqual([]);
+      const [deslocamento] = await trx('deslocamentos_svo').insert({
+        ...recursos, status: 'EM_CURSO', km_inicial: 1000, iniciado_por: condutor.id, data_hora_saida: agora,
+      }).returning('id');
+      await trx('deslocamentos_svo_ordens').insert(ordens.map((ordem_svo_id) => ({
+        ordem_svo_id, deslocamento_svo_id: deslocamento.id, vinculado_por: adminPrincipalId,
+      })));
+      await trx('ordens_svo').where({ id: ordens[1] }).update({ status: 'CANCELADA' });
+
+      expect(await bloqueios(integrante.id)).toEqual(['DESIGNACAO_ORDEM_SVO_ATIVA']);
+      expect(await bloqueios(condutor.id)).toContain('OPERACAO_SVO_MOTORISTA_ATIVA');
+      await trx('deslocamentos_svo').where({ id: deslocamento.id }).update({ status: 'CANCELADO' });
+      expect(await bloqueios(integrante.id)).toEqual([]);
+      expect(await bloqueios(condutor.id)).toEqual([]);
+      expect((await usuarioModel.inspecionarDependenciasRemocao(integrante.id, trx)).dependencias_historicas)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ categoria: 'EQUIPES_E_DESIGNACOES_SVO' })]));
+    } finally {
+      await trx.rollback();
+    }
+  });
+
+  it('reverte exclusão física e remoção de push quando a gravação de auditoria falha', async () => {
+    const alvo = await criarUsuarioBanco(PERFIS.SOLICITANTE, `rollback-${nonce()}@exemplo.invalid`);
+    await adminDb('push_subscriptions').insert({
+      usuario_id: alvo.id,
+      endpoint: `https://push.exemplo.invalid/sub/${nonce()}`,
+      p256dh: 'BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8U',
+      auth: 'tBHItJI5svbpez7KI4CCXg',
+      status: 'ATIVA',
+      ativa: true,
+    });
+    const auditoria = vi.spyOn(auditoriaModel, 'registrar').mockRejectedValueOnce(new Error('Falha de auditoria sintética'));
+    try {
+      const resposta = await request(app).delete(`/api/usuarios/${alvo.id}`)
+        .set('Authorization', `Bearer ${tokenAdmin}`)
+        .send({ motivo: 'Testar atomicidade da auditoria', estrategia: 'EXCLUSAO_FISICA' });
+      expect(resposta.status).toBe(500);
+      expect(auditoria).toHaveBeenCalledOnce();
+      expect(await adminDb('usuarios').where({ id: alvo.id }).first()).toMatchObject({ ativo: true, removido_em: null });
+      expect(await adminDb('push_subscriptions').where({ usuario_id: alvo.id })).toHaveLength(1);
+    } finally {
+      auditoria.mockRestore();
+    }
+  });
+
 });

@@ -4,7 +4,8 @@ export const emailSchema = z
   .string({ error: 'O e-mail é obrigatório' })
   .trim()
   .toLowerCase()
-  .pipe(z.email('E-mail inválido').max(255, 'O e-mail deve ter no máximo 255 caracteres'));
+  .pipe(z.email('E-mail inválido').max(255, 'O e-mail deve ter no máximo 255 caracteres'))
+  .refine((email) => !email.endsWith('@arquivado.fsph.invalid'), 'Domínio de e-mail reservado');
 
 export const senhaSchema = z
   .string({ error: 'A senha é obrigatória' })
