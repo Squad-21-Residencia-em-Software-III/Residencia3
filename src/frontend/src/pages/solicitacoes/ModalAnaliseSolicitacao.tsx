@@ -299,13 +299,12 @@ export function ModalAnaliseSolicitacao({
     disponibilidade.veiculos_disponiveis.length > 0 &&
     disponibilidade.motoristas_disponiveis.length > 0;
 
-  const rodape = (
+  const mostraDecisao = solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa;
+  const mostraAgendar = solicitacao.status === 'APROVADA' && Boolean(onAgendar);
+  // Sem ação para mostrar, o painel fica sem rodapé: o X do cabeçalho já fecha.
+  const rodape = (mostraDecisao || mostraAgendar) ? (
     <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)}>
-        Fechar
-      </Button>
-
-      {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && (
+      {mostraDecisao && (
         <>
           <Button
             variant="danger-outline"
@@ -322,7 +321,7 @@ export function ModalAnaliseSolicitacao({
         </>
       )}
 
-      {solicitacao.status === 'APROVADA' && onAgendar && (
+      {mostraAgendar && onAgendar && (
         <Button
           variant="primary"
           onClick={() => {
@@ -333,7 +332,7 @@ export function ModalAnaliseSolicitacao({
         </Button>
       )}
     </div>
-  );
+  ) : undefined;
 
   return (
     <Drawer

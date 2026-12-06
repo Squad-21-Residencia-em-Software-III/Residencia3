@@ -278,9 +278,6 @@ export function ModalAbastecimento({
         )}
 
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button
             variant="primary"
             type="submit"

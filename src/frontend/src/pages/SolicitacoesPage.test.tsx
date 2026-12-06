@@ -249,7 +249,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(await screen.findByText('Destino A'));
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /Aprovar Solicitação/ }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getByText('Destino B'));
       painel = await screen.findByRole('dialog');
       expect(within(painel).getByText('Solicitação #10')).toBeInTheDocument();
@@ -308,7 +308,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(within(painel).getByRole('button', { name: /^Recusar$/ }));
       await user.type(within(painel).getByLabelText(/Justificativa da Recusa/), 'Sem veículo');
       await user.click(within(painel).getByRole('button', { name: 'Confirmar Recusa' }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getByText('Destino B'));
       painel = await screen.findByRole('dialog');
 
@@ -335,7 +335,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(await screen.findByText('Destino A'));
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /Aprovar Solicitação/ }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Destino A')[0]);
       painel = await screen.findByRole('dialog');
       expect(within(painel).getByRole('button', { name: /Aprovar Solicitação/ })).toBeDisabled();
@@ -359,7 +359,7 @@ describe('SolicitacoesPage por perfil', () => {
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /^Recusar$/ }));
       await user.type(within(painel).getByLabelText(/Justificativa da Recusa/), 'Justificativa antiga');
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Hospital Regional')[0]);
       painel = await screen.findByRole('dialog');
 
@@ -381,7 +381,7 @@ describe('SolicitacoesPage por perfil', () => {
       expect(await within(painel).findByText('Falha temporária da API')).toBeInTheDocument();
       expect(within(painel).getByRole('button', { name: /Aprovar Solicitação/ })).toBeEnabled();
 
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Hospital Regional')[0]);
       painel = await screen.findByRole('dialog');
 
