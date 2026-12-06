@@ -269,4 +269,75 @@ describe('UsuariosPage', () => {
     expect(usuariosApi.atualizar).toHaveBeenCalledWith(2, { ativo: false });
     expect(screen.queryByText(/desativado com sucesso/)).not.toBeInTheDocument();
   });
+
+  it('SCRUM-326: filtra por INTEGRANTE_SVO e descarta respostas obsoletas de listagem', async () => {
+    let resolverAntiga!: (v: unknown) => void;
+    const promessaAntiga = new Promise((resolve) => {
+      resolverAntiga = resolve;
+    });
+
+    vi.mocked(usuariosApi.listar)
+      .mockResolvedValueOnce({
+        dados: [{ id: 1, nome: 'Carlos Silva', email: 'carlos@exemplo.com', tipo_usuario: 'ADMINISTRADOR', perfil: 'ADMINISTRADOR', ativo: true }],
+        paginacao: { pagina: 1, limite: 50, total: 1, totalPaginas: 1 },
+      })
+      .mockResolvedValue({
+        dados: [],
+        paginacao: { pagina: 1, limite: 50, total: 0, totalPaginas: 0 },
+      });
+
+    render(
+      <MemoryRouter>
+        <UsuariosPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Carlos Silva');
+
+    vi.mocked(usuariosApi.listar)
+      .mockImplementationOnce(() => promessaAntiga as ReturnType<typeof usuariosApi.listar>)
+      .mockResolvedValueOnce({
+        dados: [{ id: 99, nome: 'Integrante Atual', email: 'integrante@exemplo.com', tipo_usuario: 'INTEGRANTE_SVO', perfil: 'INTEGRANTE_SVO', ativo: true }],
+        paginacao: { pagina: 1, limite: 50, total: 1, totalPaginas: 1 },
+      });
+
+    const selectFiltro = screen.getByLabelText('Filtrar por perfil');
+    fireEvent.change(selectFiltro, { target: { value: 'SOLICITANTE' } });
+    fireEvent.change(selectFiltro, { target: { value: 'INTEGRANTE_SVO' } });
+
+    await screen.findByText('Integrante Atual');
+
+    // Resposta obsoleta da requisição anterior não deve sobrescrever a lista atual
+    resolverAntiga({
+      dados: [{ id: 88, nome: 'Resposta Obsoleta', email: 'obsoleto@exemplo.com', tipo_usuario: 'SOLICITANTE', perfil: 'SOLICITANTE', ativo: true }],
+      paginacao: { pagina: 1, limite: 50, total: 1, totalPaginas: 1 },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Integrante Atual')).toBeInTheDocument();
+      expect(screen.queryByText('Resposta Obsoleta')).not.toBeInTheDocument();
+    });
+  });
+
+  it('SCRUM-326: avisa quando edição faz usuário sair do filtro ativo', async () => {
+    vi.mocked(usuariosApi.atualizar).mockResolvedValueOnce({
+      id: 2, nome: 'Maria Souza', email: 'maria@exemplo.com', tipo_usuario: 'GESTOR_FROTA', perfil: 'GESTOR_FROTA', ativo: true,
+    });
+
+    render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+    await screen.findByText('Maria Souza');
+
+    fireEvent.change(screen.getByLabelText('Filtrar por perfil'), { target: { value: 'SOLICITANTE' } });
+    await waitFor(() =>
+      expect(usuariosApi.listar).toHaveBeenCalledWith(expect.objectContaining({ perfil: 'SOLICITANTE', pagina: 1 })),
+    );
+
+    const botoesEditar = screen.getAllByRole('button', { name: 'Editar' });
+    fireEvent.click(botoesEditar[1]!);
+    fireEvent.change(screen.getByLabelText(/Perfil de Acesso/), { target: { value: 'GESTOR_FROTA' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar Alterações' }));
+
+    expect(
+      await screen.findByText(/O registro não aparece nesta listagem devido aos filtros ativos/i),
+    ).toBeInTheDocument();
+  });
 });

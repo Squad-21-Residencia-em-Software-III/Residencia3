@@ -20,7 +20,7 @@ const MOTORISTAS = [MOTORISTA_FROTA, MOTORISTA_SVO] as const;
  *   recusa e não agenda. Na operação SVO, aloca veículo e equipe nas ordens de coleta.
  * - Manutenções, multas e abastecimentos seguem o documento: Administrador e Gestor de Frota
  *   (abastecimentos também os motoristas).
- * - O Solicitante vê só os veículos disponíveis, sem dados sensíveis.
+ * - O Solicitante não consulta veículos (GET /veiculos retorna 403).
  *
  * O front só esconde o que o perfil não pode usar; quem garante a regra é o backend (403).
  * Para liberar ou restringir uma funcionalidade, altere apenas esta tabela.

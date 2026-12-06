@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -31,6 +31,7 @@ type FiltroCategoria =
   | 'GESTOR_SVO'
   | 'MOTORISTA_FROTA'
   | 'MOTORISTA_SVO'
+  | 'INTEGRANTE_SVO'
   | 'SOLICITANTE'
   | 'INATIVOS'
   | 'REMOVIDOS';
@@ -78,8 +79,18 @@ function GestaoUsuarios() {
   const [usuarioRemovendo, setUsuarioRemovendo] = useState<Usuario | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
+  const timerFeedbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requisicaoListaRef = useRef(0);
+  const requisicaoMetricasRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
+    };
+  }, []);
 
   const exibirFeedback = (msg: string, isError = false) => {
+    if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
     if (isError) {
       setMensagemErro(msg);
       setMensagemSucesso(null);
@@ -87,7 +98,7 @@ function GestaoUsuarios() {
       setMensagemSucesso(msg);
       setMensagemErro(null);
     }
-    setTimeout(() => {
+    timerFeedbackRef.current = setTimeout(() => {
       setMensagemSucesso(null);
       setMensagemErro(null);
     }, 4000);
@@ -101,6 +112,7 @@ function GestaoUsuarios() {
   });
 
   const carregarMetricasGlobais = useCallback(async () => {
+    const idReq = ++requisicaoMetricasRef.current;
     try {
       const [resAtivos, resInativos, resMotFrota, resMotSvo] = await Promise.all([
         usuariosApi.listar({ ativo: true, limite: 1 }),
@@ -108,6 +120,7 @@ function GestaoUsuarios() {
         usuariosApi.listar({ perfil: 'MOTORISTA_FROTA', limite: 1 }),
         usuariosApi.listar({ perfil: 'MOTORISTA_SVO', limite: 1 }),
       ]);
+      if (idReq !== requisicaoMetricasRef.current) return;
       const totalAtivos = resAtivos.paginacao.total;
       const totalInativos = resInativos.paginacao.total;
       const totalMotoristas = resMotFrota.paginacao.total + resMotSvo.paginacao.total;
@@ -123,6 +136,7 @@ function GestaoUsuarios() {
   }, []);
 
   const carregarUsuarios = useCallback(async () => {
+    const idReq = ++requisicaoListaRef.current;
     try {
       setCarregando(true);
       let perfilQuery: Perfil | undefined;
@@ -145,13 +159,17 @@ function GestaoUsuarios() {
         ativo: ativoQuery,
         somente_removidos: somenteRemovidosQuery,
       });
+      if (idReq !== requisicaoListaRef.current) return;
       setUsuarios(resposta.dados);
       setTotalRegistros(resposta.paginacao.total);
       setErroCarga(null);
     } catch (error) {
+      if (idReq !== requisicaoListaRef.current) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (idReq === requisicaoListaRef.current) {
+        setCarregando(false);
+      }
     }
   }, [pagina, busca, filtro, recarga]);
 
@@ -180,7 +198,20 @@ function GestaoUsuarios() {
           perfil: dados.perfil,
           ativo: dados.ativo,
         });
-        exibirFeedback(`Usuário "${dados.nome}" atualizado com sucesso.`);
+        const buscaAtiva = busca.trim().toLowerCase();
+        const ocultoPorBusca =
+          Boolean(buscaAtiva) &&
+          !dados.nome.toLowerCase().includes(buscaAtiva) &&
+          !dados.email.toLowerCase().includes(buscaAtiva);
+        const ocultoPorFiltro =
+          (filtro === 'INATIVOS' && dados.ativo !== false) ||
+          (filtro === 'REMOVIDOS') ||
+          (filtro !== 'TODOS' && filtro !== 'INATIVOS' && filtro !== dados.perfil);
+        exibirFeedback(
+          ocultoPorFiltro || ocultoPorBusca
+            ? `Usuário "${dados.nome}" atualizado com sucesso. O registro não aparece nesta listagem devido aos filtros ativos.`
+            : `Usuário "${dados.nome}" atualizado com sucesso.`,
+        );
       } else {
         await usuariosApi.criar({
           nome: dados.nome,
@@ -322,6 +353,7 @@ function GestaoUsuarios() {
               { value: 'GESTOR_SVO', label: 'Gestores SVO' },
               { value: 'MOTORISTA_FROTA', label: 'Motoristas de Frota' },
               { value: 'MOTORISTA_SVO', label: 'Motoristas SVO' },
+              { value: 'INTEGRANTE_SVO', label: 'Integrantes SVO' },
               { value: 'SOLICITANTE', label: 'Solicitantes' },
               { value: 'INATIVOS', label: 'Usuários Inativos' },
               { value: 'REMOVIDOS', label: 'Arquivados / Removidos' },
