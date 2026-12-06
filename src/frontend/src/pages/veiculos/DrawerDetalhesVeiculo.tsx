@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -95,17 +95,23 @@ export function DrawerDetalhesVeiculo({
   const [erroAbastecimentos, setErroAbastecimentos] = useState<string | null>(null);
   const [erroMultas, setErroMultas] = useState<string | null>(null);
 
+  const requisicaoHistoricoRef = useRef(0);
+
   const carregarDadosHistorico = useCallback(async () => {
     if (!veiculoState) return;
+    const requisicaoId = ++requisicaoHistoricoRef.current;
+    const veiculoIdAlvo = veiculoState.id;
     setErroManutencoes(null);
     setErroAbastecimentos(null);
     setErroMultas(null);
 
     const [mRes, aRes, muRes] = await Promise.allSettled([
-      veManutencoes ? manutencoesApi.listarPorVeiculo(veiculoState.id) : Promise.resolve([]),
-      veAbastecimentos ? abastecimentosApi.listarPorVeiculo(veiculoState.id) : Promise.resolve([]),
+      veManutencoes ? manutencoesApi.listarPorVeiculo(veiculoIdAlvo) : Promise.resolve([]),
+      veAbastecimentos ? abastecimentosApi.listarPorVeiculo(veiculoIdAlvo) : Promise.resolve([]),
       veMultas ? multasApi.listar() : Promise.resolve([]),
     ]);
+
+    if (requisicaoHistoricoRef.current !== requisicaoId) return;
 
     if (mRes.status === 'fulfilled') {
       setManutencoes(mRes.value);
@@ -120,14 +126,17 @@ export function DrawerDetalhesVeiculo({
     }
 
     if (muRes.status === 'fulfilled') {
-      setMultas(muRes.value.filter((m) => m.veiculo_id === veiculoState.id));
+      setMultas(muRes.value.filter((m) => m.veiculo_id === veiculoIdAlvo));
     } else {
       setErroMultas('Falha ao consultar multas do veículo.');
     }
   }, [veiculoState, veManutencoes, veAbastecimentos, veMultas]);
 
   useEffect(() => {
-    carregarDadosHistorico();
+    void carregarDadosHistorico();
+    return () => {
+      requisicaoHistoricoRef.current += 1;
+    };
   }, [carregarDadosHistorico]);
 
   const dadosVeiculo = useMemo(() => {

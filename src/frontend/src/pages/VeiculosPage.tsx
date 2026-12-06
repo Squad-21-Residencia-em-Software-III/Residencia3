@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, useMemo } from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import {
   Alert,
   Badge,
@@ -105,20 +105,30 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
 
+  const requisicaoListaRef = useRef(0);
+
   const carregarVeiculos = useCallback(async () => {
+    const requisicaoId = ++requisicaoListaRef.current;
     try {
       const lista = await veiculosApi.listar();
+      if (requisicaoListaRef.current !== requisicaoId) return;
       setVeiculos(lista.filter((v) => v.tipo_frota === frota));
       setErroCarga(null);
     } catch (error) {
+      if (requisicaoListaRef.current !== requisicaoId) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (requisicaoListaRef.current === requisicaoId) {
+        setCarregando(false);
+      }
     }
   }, [frota]);
 
   useEffect(() => {
-    carregarVeiculos();
+    void carregarVeiculos();
+    return () => {
+      requisicaoListaRef.current += 1;
+    };
   }, [carregarVeiculos]);
 
   const handleSalvarAbastecimento = async (novo: NovoAbastecimentoInput) => {

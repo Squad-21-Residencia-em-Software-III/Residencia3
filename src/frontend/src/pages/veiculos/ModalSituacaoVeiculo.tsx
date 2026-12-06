@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Alert, Button, Modal, Textarea } from '../../components/ui';
+import { useAuth } from '../../contexts/AuthContext';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import type { Veiculo } from '../../types/veiculo';
@@ -8,7 +9,7 @@ import type { Veiculo } from '../../types/veiculo';
 // O servidor confere a frota, as pendências e audita; nada é cancelado automaticamente.
 
 interface Pendencia {
-  tipo: 'VIAGEM_ADMINISTRATIVA' | 'ORDEM_SVO' | 'DESLOCAMENTO_SVO';
+  tipo: 'VIAGEM_ADMINISTRATIVA' | 'ORDEM_SVO' | 'DESLOCAMENTO_SVO' | 'DESIGNACAO_SVO';
   id: number;
   status: string;
 }
@@ -17,6 +18,7 @@ const ROTULO_PENDENCIA: Record<Pendencia['tipo'], string> = {
   VIAGEM_ADMINISTRATIVA: 'Viagem administrativa',
   ORDEM_SVO: 'Ordem SVO',
   DESLOCAMENTO_SVO: 'Deslocamento SVO',
+  DESIGNACAO_SVO: 'Designação SVO',
 };
 
 const ROTULO_STATUS: Record<string, string> = {
@@ -25,7 +27,9 @@ const ROTULO_STATUS: Record<string, string> = {
   ALOCADA: 'alocada',
   EM_DESLOCAMENTO: 'em deslocamento',
   NO_LOCAL: 'no local',
+  PLANEJADO: 'planejado',
   EM_CURSO: 'em curso',
+  ATIVA: 'ativa',
 };
 
 const MOTIVO_MIN = 5;
@@ -45,16 +49,29 @@ interface Props {
 }
 
 export function ModalSituacaoVeiculo({ veiculo, onClose, onConcluido }: Props) {
+  const { usuario } = useAuth();
   const [motivo, setMotivo] = useState('');
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [pendencias, setPendencias] = useState<Pendencia[]>([]);
+  const alvoAtual = veiculo ? `${usuario?.id ?? 'anon'}:${veiculo.id}:${veiculo.status}` : null;
+  const alvoRef = useRef<string | null>(alvoAtual);
+  const montadoRef = useRef(true);
+  alvoRef.current = alvoAtual;
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setMotivo('');
+    setSalvando(false);
     setErro(null);
     setPendencias([]);
-  }, [veiculo?.id, veiculo?.status]);
+  }, [alvoAtual]);
 
   if (!veiculo) return null;
   const reativando = veiculo.status === 'INATIVO';
@@ -68,6 +85,7 @@ export function ModalSituacaoVeiculo({ veiculo, onClose, onConcluido }: Props) {
       setErro(`Informe o motivo com pelo menos ${MOTIVO_MIN} caracteres.`);
       return;
     }
+    const alvoDaRequisicao = alvoAtual;
     setSalvando(true);
     setErro(null);
     setPendencias([]);
@@ -75,13 +93,17 @@ export function ModalSituacaoVeiculo({ veiculo, onClose, onConcluido }: Props) {
       const atualizado = reativando
         ? await veiculosApi.reativar(veiculo.id, motivoLimpo)
         : await veiculosApi.inativar(veiculo.id, motivoLimpo);
+      if (!montadoRef.current || alvoRef.current !== alvoDaRequisicao) return;
       onConcluido(atualizado);
     } catch (err) {
+      if (!montadoRef.current || alvoRef.current !== alvoDaRequisicao) return;
       const lista = pendenciasDoErro(err);
       setPendencias(lista);
       setErro(lista.length ? 'O veículo tem compromissos ativos. Resolva-os antes de inativar:' : mensagemDeErro(err));
     } finally {
-      setSalvando(false);
+      if (montadoRef.current && alvoRef.current === alvoDaRequisicao) {
+        setSalvando(false);
+      }
     }
   };
 

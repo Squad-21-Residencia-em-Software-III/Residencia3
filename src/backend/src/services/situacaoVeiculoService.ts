@@ -1,11 +1,13 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { PERFIS, type Perfil } from '../constants/perfis';
-import { ORDENS_SVO_EM_CURSO } from '../constants/statusOrdemSvo';
+import { ORDENS_SVO_COM_RESERVA } from '../constants/statusOrdemSvo';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import type { Veiculo } from '../models/veiculoModel';
+import { travarAgendaSvo } from './agendaSvoService';
 import { recalcularStatusVeiculo } from './manutencaoService';
+import { buscarCompromissosSvoVeiculo, VIAGENS_ADM_ATIVAS } from './veiculoService';
 
 // SCRUM-407: retirar um veículo de circulação (INATIVO) e devolvê-lo, sem apagar histórico.
 // O status não é editável pelo cadastro: só por estas duas ações, com motivo e auditoria.
@@ -16,7 +18,7 @@ export interface AutorSituacao {
 }
 
 export interface PendenciaInativacao {
-  tipo: 'VIAGEM_ADMINISTRATIVA' | 'ORDEM_SVO' | 'DESLOCAMENTO_SVO';
+  tipo: 'VIAGEM_ADMINISTRATIVA' | 'ORDEM_SVO' | 'DESLOCAMENTO_SVO' | 'DESIGNACAO_SVO';
   id: number;
   status: string;
 }
@@ -25,6 +27,7 @@ const ROTULO_PENDENCIA: Record<PendenciaInativacao['tipo'], string> = {
   VIAGEM_ADMINISTRATIVA: 'viagem administrativa',
   ORDEM_SVO: 'ordem SVO',
   DESLOCAMENTO_SVO: 'deslocamento SVO',
+  DESIGNACAO_SVO: 'designação SVO',
 };
 
 function garantirCompetencia(autor: AutorSituacao, veiculo: Veiculo) {
@@ -43,24 +46,47 @@ async function travar(trx: Knex.Transaction, id: number): Promise<Veiculo> {
   return veiculo;
 }
 
-// Compromissos de transporte que seriam quebrados. Manutenção aberta não impede: o veículo pode ir à
+// Compromissos operacionais que seriam quebrados. Manutenção aberta não impede: o veículo pode ir à
 // oficina inativo (ex.: sinistro), e recalcularStatusVeiculo preserva o INATIVO ao concluí-la.
 export async function pendenciasDeInativacao(trx: Knex.Transaction, veiculoId: number): Promise<PendenciaInativacao[]> {
-  const [viagens, ordens, deslocamentos] = await Promise.all([
-    trx('viagens_frota').where({ veiculo_id: veiculoId }).whereIn('status', ['AGENDADA', 'EM_ANDAMENTO']).select('id', 'status').orderBy('id'),
-    trx('ordens_svo').where({ veiculo_id: veiculoId }).whereIn('status', ['ALOCADA', ...ORDENS_SVO_EM_CURSO]).select('id', 'status').orderBy('id'),
-    trx('deslocamentos_svo').where({ veiculo_id: veiculoId, status: 'EM_CURSO' }).select('id', 'status').orderBy('id'),
+  const [viagens, compromissosSvo] = await Promise.all([
+    trx('viagens_frota')
+      .where({ veiculo_id: veiculoId })
+      .whereIn('status', [...VIAGENS_ADM_ATIVAS])
+      .select('id', 'status')
+      .orderBy('id'),
+    buscarCompromissosSvoVeiculo(trx, veiculoId),
   ]);
+
+  const ordensAtivas = compromissosSvo.ordens
+    .filter((o) => ORDENS_SVO_COM_RESERVA.some((s) => s === o.status))
+    .sort((a, b) => a.id - b.id);
+
+  const deslocamentosAtivos = [...compromissosSvo.deslocamentosAtivos].sort((a, b) => a.id - b.id);
+
+  const ordemIdsCompromisso = compromissosSvo.ordens.map((o) => o.id).filter((id) => id > 0);
+  const designacoesAtivas: { id: number }[] =
+    ordemIdsCompromisso.length > 0
+      ? await trx('ordens_svo_integrantes')
+          .whereIn('ordem_id', ordemIdsCompromisso)
+          .whereNull('revogado_em')
+          .select('id')
+          .orderBy('id')
+      : [];
+
   return [
     ...viagens.map((v) => ({ tipo: 'VIAGEM_ADMINISTRATIVA' as const, id: v.id, status: v.status })),
-    ...ordens.map((o) => ({ tipo: 'ORDEM_SVO' as const, id: o.id, status: o.status })),
-    ...deslocamentos.map((d) => ({ tipo: 'DESLOCAMENTO_SVO' as const, id: d.id, status: d.status })),
+    ...ordensAtivas.map((o) => ({ tipo: 'ORDEM_SVO' as const, id: o.id, status: o.status })),
+    ...deslocamentosAtivos.map((d) => ({ tipo: 'DESLOCAMENTO_SVO' as const, id: d.id, status: d.status })),
+    ...designacoesAtivas.map((i) => ({ tipo: 'DESIGNACAO_SVO' as const, id: i.id, status: 'ATIVA' })),
   ];
 }
 
 export const situacaoVeiculoService = {
   async inativar(id: number, motivo: string, autor: AutorSituacao): Promise<Veiculo> {
     return db.transaction(async (trx) => {
+      // Ordem global de locks: agenda SVO antes do veículo (mesmo padrão da SCRUM-405 e do SVO).
+      await travarAgendaSvo(trx);
       const veiculo = await travar(trx, id);
       garantirCompetencia(autor, veiculo);
       if (veiculo.status === 'INATIVO') throw new AppError('O veículo já está inativo', 409, 'VEICULO_JA_INATIVO');
@@ -89,6 +115,7 @@ export const situacaoVeiculoService = {
 
   async reativar(id: number, motivo: string, autor: AutorSituacao): Promise<Veiculo> {
     return db.transaction(async (trx) => {
+      await travarAgendaSvo(trx);
       const veiculo = await travar(trx, id);
       garantirCompetencia(autor, veiculo);
       if (veiculo.status !== 'INATIVO') throw new AppError('O veículo não está inativo', 409, 'VEICULO_NAO_INATIVO');
