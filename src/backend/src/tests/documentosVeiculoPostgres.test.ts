@@ -50,6 +50,15 @@ describe.skipIf(!habilitado)('documentos do veículo (PostgreSQL)', () => {
     await db.destroy();
   });
 
+  async function buscarNosAlertas(situacao: string, documentoId: number) {
+    for (let pagina = 1; ; pagina++) {
+      const r = await request(app).get(`/api/documentos/vencimentos?situacao=${situacao}&pagina=${pagina}&limite=200`).set('Authorization', admin.token);
+      expect(r.status).toBe(200);
+      const achado = r.body.itens.find((d: { documento_id: number; origem: string }) => d.origem === 'VEICULO' && d.documento_id === documentoId);
+      if (achado || pagina * 200 >= r.body.total_filtrado) return achado;
+    }
+  }
+
   const caminho = (veiculoId: number, extra = '') => `/api/documentos/veiculos/${veiculoId}${extra}`;
 
   it('gestor cadastra documentos vencido, próximo e futuro; a situação é calculada no dia civil', async () => {
@@ -89,9 +98,9 @@ describe.skipIf(!habilitado)('documentos do veículo (PostgreSQL)', () => {
     const [log] = await db('auditorias').where({ usuario_id: gestor.id }).where('acao', 'like', 'RENOVOU_DOCUMENTO_VEICULO%');
     expect(log.acao).toContain(`vencimento=${somarDias(-3)}->${novo}`);
 
-    const alertas = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
-    const doc = alertas.body.find((d: { documento_id: number; origem: string }) => d.origem === 'VEICULO' && d.documento_id === crlv.id);
-    if (doc) expect(doc.data_vencimento).toBe(novo);
+    // Alertas (contrato da SCRUM-403): sai de VENCIDO e aparece em VALIDO com a nova data
+    expect(await buscarNosAlertas('VENCIDO', crlv.id)).toBeUndefined();
+    expect(await buscarNosAlertas('VALIDO', crlv.id)).toMatchObject({ data_vencimento: novo, status_vencimento: 'VALIDO' });
     expect((await request(app).put(caminho(adm.id, `/${crlv.id}`)).set('Authorization', gestor.token).send({ data_vencimento: novo })).status).toBe(400);
   });
 
