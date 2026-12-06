@@ -1,5 +1,11 @@
 import { request } from './http';
-import { listarHistoricoCompleto, listarHistoricoDosVeiculos } from './historicoPaginado';
+import {
+  consultarPaginaHistorico,
+  listarHistoricoCompleto,
+  listarHistoricoDosVeiculos,
+  type FiltrosHistoricoBase,
+  type PaginaHistorico,
+} from './historicoPaginado';
 import type { Abastecimento } from '../../types/abastecimento';
 
 export interface CriarAbastecimentoPayload {
@@ -11,6 +17,29 @@ export interface CriarAbastecimentoPayload {
   valor_total: number;
   posto_combustivel: string;
 }
+
+export interface EficienciaVeiculoResumo {
+  veiculo_id: number;
+  placa: string;
+  consumo_kml: number;
+}
+
+export interface ResumoAbastecimentos {
+  total_registros: number;
+  gasto_total: number;
+  volume_total_litros: number;
+  custo_medio_litro: number | null;
+  media_consumo_kml: number | null;
+  veiculos_com_consumo: number;
+  eficiencia_por_veiculo: EficienciaVeiculoResumo[];
+  distribuicao_por_frota: {
+    administrativa: { gasto: number; percentual: number };
+    svo: { gasto: number; percentual: number };
+  };
+}
+
+export type FiltrosAbastecimentos = FiltrosHistoricoBase;
+export type PaginaAbastecimentos = PaginaHistorico<Abastecimento, ResumoAbastecimentos>;
 
 export const abastecimentosApi = {
   criar: (dados: CriarAbastecimentoPayload) => {
@@ -27,18 +56,38 @@ export const abastecimentosApi = {
     return request<Abastecimento>('POST', '/abastecimentos', { body: payload });
   },
 
+  /** Consulta paginada, filtrada e com indicadores consolidados calculados no servidor. */
+  listarPaginado: (
+    filtros: FiltrosAbastecimentos = {},
+    opcoes: { signal?: AbortSignal } = {},
+  ): Promise<PaginaAbastecimentos> =>
+    consultarPaginaHistorico<Abastecimento, ResumoAbastecimentos>(
+      '/abastecimentos',
+      {
+        pagina: filtros.pagina ?? 1,
+        limite: filtros.limite ?? 20,
+        veiculo_id: filtros.veiculo_id,
+        data_inicio: filtros.data_inicio,
+        data_fim: filtros.data_fim,
+        busca: filtros.busca?.trim() || undefined,
+      },
+      opcoes.signal,
+    ),
+
   /** Histórico completo de um veículo (sem o teto antigo de 200 registros). */
-  listarPorVeiculo: (veiculoId: number) => listarHistoricoCompleto<Abastecimento>('/abastecimentos', veiculoId),
+  listarPorVeiculo: (veiculoId: number) =>
+    listarHistoricoCompleto<Abastecimento>('/abastecimentos', veiculoId),
 
   /**
-   * Sem veículos: histórico consolidado do escopo do gestor (o servidor aplica a frota).
-   * Com veículos: um por vez (motorista). Falha de qualquer página sobe para a tela.
+   * Mantido para fluxos pontuais do motorista (um veículo vinculado por vez).
+   * Telas gerenciais devem usar `listarPaginado`.
    */
   listarTodos: async (veiculosIds?: number[]): Promise<Abastecimento[]> => {
     const todos = veiculosIds
       ? await listarHistoricoDosVeiculos<Abastecimento>('/abastecimentos', veiculosIds)
       : await listarHistoricoCompleto<Abastecimento>('/abastecimentos');
-    return todos.sort((a, b) => new Date(b.data_abastecimento).getTime() - new Date(a.data_abastecimento).getTime());
+    return todos.sort(
+      (a, b) => new Date(b.data_abastecimento).getTime() - new Date(a.data_abastecimento).getTime(),
+    );
   },
 };
-

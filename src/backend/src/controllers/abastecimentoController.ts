@@ -4,7 +4,7 @@ import { abastecimentoService } from '../services/abastecimentoService';
 import { criarAbastecimentoSchema } from '../validators/abastecimentoSchemas';
 import { AppError } from '../errors/AppError';
 import { usuarioAutenticado } from '../middlewares/autenticar';
-import { historicoPaginadoQuerySchema } from '../validators/historicoPaginadoSchema';
+import { historicoAbastecimentoQuerySchema } from '../validators/historicoPaginadoSchema';
 
 export const abastecimentoController = {
   async criar(req: Request, res: Response): Promise<void> {
@@ -18,7 +18,7 @@ export const abastecimentoController = {
   },
 
   async listar(req: Request, res: Response): Promise<void> {
-    const query = historicoPaginadoQuerySchema.parse(req.query);
+    const query = historicoAbastecimentoQuerySchema.parse(req.query);
     res.json(await abastecimentoService.listar(query, usuarioAutenticado(req)));
   },
 

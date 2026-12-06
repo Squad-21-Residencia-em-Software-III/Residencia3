@@ -19,6 +19,7 @@ export interface Manutencao {
   // Joins/detalhes opcionais para exibição
   veiculo_placa?: string;
   veiculo_modelo?: string;
+  veiculo_tipo_frota?: 'ADMINISTRATIVA' | 'SVO';
   fornecedor_nome?: string;
 }
 

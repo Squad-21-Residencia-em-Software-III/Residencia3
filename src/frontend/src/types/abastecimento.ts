@@ -18,7 +18,8 @@ export interface Abastecimento {
   // Campos calculados / joins de exibição para a interface (Figma)
   veiculo_placa?: string;
   veiculo_modelo?: string;
-  motorista_nome?: string;
+  veiculo_tipo_frota?: 'ADMINISTRATIVA' | 'SVO';
+  motorista_nome?: string | null;
   valor_litro?: number; // valor_total / litros
   preco_por_litro?: number; // computado pela API REST (valor_total / litros)
   consumo_kml?: number; // km rodados / litros

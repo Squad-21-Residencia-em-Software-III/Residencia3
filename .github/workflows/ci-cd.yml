@@ -247,6 +247,15 @@ jobs:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 
+      - name: Validar históricos consolidados e paginados (>25k) em PostgreSQL com a role restrita (SCRUM-404)
+        run: npx vitest run src/tests/historicosPaginadosPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          HISTORICOS_POSTGRES_TESTS: '1'
+          DB_ROLE: app
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
       - name: Validar agenda temporal e NO_LOCAL em PostgreSQL
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production

@@ -61,4 +61,57 @@ describe('manutencoesApi', () => {
     expect(lista).toHaveLength(510);
     expect(url(0)).toMatch(/\/api\/manutencoes\?pagina=1&limite=500&veiculo_id=3$/);
   });
+
+  it('listarPaginado envia todos os filtros e o AbortSignal numa única requisição', async () => {
+    fetchMock.mockResolvedValueOnce(pagina([{ id: 10 }], 2, 5));
+    const controller = new AbortController();
+    await manutencoesApi.listarPaginado(
+      {
+        pagina: 2,
+        limite: 10,
+        veiculo_id: 7,
+        tipo_manutencao: 'CORRETIVA',
+        status: 'EM_ANDAMENTO',
+        data_inicio: '2026-01-01',
+        data_fim: '2026-06-30',
+        busca: 'freio',
+      },
+      { signal: controller.signal },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const chamadaUrl = url(0);
+    expect(chamadaUrl).toContain('/api/manutencoes?');
+    expect(chamadaUrl).toContain('pagina=2');
+    expect(chamadaUrl).toContain('limite=10');
+    expect(chamadaUrl).toContain('veiculo_id=7');
+    expect(chamadaUrl).toContain('tipo_manutencao=CORRETIVA');
+    expect(chamadaUrl).toContain('status=EM_ANDAMENTO');
+    expect(chamadaUrl).toContain('data_inicio=2026-01-01');
+    expect(chamadaUrl).toContain('data_fim=2026-06-30');
+    expect(chamadaUrl).toContain('busca=freio');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ signal: controller.signal });
+  });
+});
+
+describe('abastecimentosApi.listarPaginado', () => {
+  it('envia filtros de período, veículo e busca numa única requisição', async () => {
+    fetchMock.mockResolvedValueOnce(pagina([{ id: 1 }], 3, 60));
+    await abastecimentosApi.listarPaginado({
+      pagina: 3,
+      limite: 20,
+      veiculo_id: 9,
+      data_inicio: '2026-03-01',
+      data_fim: '2026-03-31',
+      busca: 'Shell',
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const chamadaUrl = url(0);
+    expect(chamadaUrl).toContain('/api/abastecimentos?');
+    expect(chamadaUrl).toContain('pagina=3');
+    expect(chamadaUrl).toContain('limite=20');
+    expect(chamadaUrl).toContain('veiculo_id=9');
+    expect(chamadaUrl).toContain('data_inicio=2026-03-01');
+    expect(chamadaUrl).toContain('data_fim=2026-03-31');
+    expect(chamadaUrl).toContain('busca=Shell');
+  });
 });
