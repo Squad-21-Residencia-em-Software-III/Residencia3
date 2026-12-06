@@ -14,6 +14,7 @@ type ModalProps = {
   onConfirm?: () => void;
   confirmLabel?: string;
   hideFooter?: boolean;
+  hideCancelButton?: boolean;
   maxWidth?: string | number;
   children: ReactNode;
   /** Foco entra no diálogo, fica preso nele e volta para quem abriu (padrão). false só para casos antigos. */
@@ -36,6 +37,7 @@ export function Modal({
   onConfirm,
   confirmLabel = 'Salvar',
   hideFooter = false,
+  hideCancelButton = false,
   maxWidth,
   children,
   gerenciarFoco = true,
@@ -138,9 +140,11 @@ export function Modal({
           <ContextoDialogo value={contexto}>{children}</ContextoDialogo>
           {showFooter && (
             <ModalFooter>
-              <Button variant="ghost" type="button" onClick={onClose} disabled={bloquearFechamento}>
-                Cancelar
-              </Button>
+              {!hideCancelButton && (
+                <Button variant="ghost" type="button" onClick={onClose} disabled={bloquearFechamento}>
+                  Cancelar
+                </Button>
+              )}
               <Button type="button" onClick={onConfirm}>{confirmLabel}</Button>
             </ModalFooter>
           )}
