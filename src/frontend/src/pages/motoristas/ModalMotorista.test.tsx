@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../services/api/http';
 import { motoristasApi } from '../../services/api/motoristasApi';
 import type { MotoristaDetalhe } from '../../types/motorista';
-import { cnhVencida, combinarCategorias, erroCategoriaCnh, erroNumeroCnh, erroValidadeCnh, normalizarCnh } from '../../utils/cnh';
+import { alternarLetraCategoria, cnhVencida, combinarCategorias, erroCategoriaCnh, erroNumeroCnh, erroValidadeCnh, normalizarCnh } from '../../utils/cnh';
 import { ModalMotorista } from './ModalMotorista';
 
 vi.mock('../../services/api/motoristasApi', () => ({
@@ -98,14 +98,20 @@ describe('ModalMotorista: cadastro', () => {
     expect(motoristasApi.criar).not.toHaveBeenCalled();
   });
 
-  it('combinação de categorias fora da lista aprovada é erro de campo', async () => {
+  it('SCRUM-316: marcar outra categoria entre B–E troca a anterior; A continua somando', async () => {
     await abrirCriacao();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'B' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'C' }));
+    expect(screen.getByRole('checkbox', { name: 'B' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'C' })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'A' }));
+    expect(screen.getByRole('checkbox', { name: 'C' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'A' })).toBeChecked();
     salvar(/Cadastrar Motorista/);
 
-    expect(await screen.findByText(/Combinação não aprovada/)).toBeTruthy();
+    expect(await screen.findByText('Selecione o usuário motorista.')).toBeTruthy();
+    expect(screen.queryByText(/Combinação não aprovada/)).toBeNull();
   });
 
   it('409 de CNH duplicada aparece no campo do número', async () => {
@@ -297,6 +303,16 @@ describe('ModalMotorista: recuperação e concorrência', () => {
     await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { validade_cnh: '2031-01-15' }, detalhe.versao_cnh));
   });
 
+  it('SCRUM-316: sobe de B para D na edição sem precisar desmarcar o B', async () => {
+    vi.mocked(motoristasApi.buscar).mockResolvedValueOnce({ ...detalhe, categoria_cnh: 'B' });
+    render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'B' })).toBeChecked());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'D' }));
+    expect(screen.getByRole('checkbox', { name: 'B' })).not.toBeChecked();
+    salvar(/Salvar alterações/);
+    await waitFor(() => expect(motoristasApi.atualizar).toHaveBeenCalledWith(9, { categoria_cnh: 'D' }, detalhe.versao_cnh));
+  });
+
   it.each(['B/X', 'BC', 'ACC'])('exige decisão explícita para a categoria legada %s', async (categoria_cnh) => {
     vi.mocked(motoristasApi.buscar).mockResolvedValueOnce({ ...detalhe, categoria_cnh });
     render(<ModalMotorista modo="editar" motoristaId={9} onClose={vi.fn()} onSalvo={vi.fn()} />);
@@ -321,6 +337,15 @@ describe('regras de CNH no cliente', () => {
     expect(combinarCategorias(['E', 'A'])).toBe('AE');
     expect(erroCategoriaCnh('AE')).toBeNull();
     expect(erroCategoriaCnh('BC')).toMatch(/não aprovada/);
+    // SCRUM-316: a seleção nunca produz combinação recusada
+    expect(alternarLetraCategoria(['B'], 'D')).toEqual(['D']);
+    expect(alternarLetraCategoria(['A', 'B'], 'E')).toEqual(['A', 'E']);
+    expect(alternarLetraCategoria(['C'], 'A')).toEqual(['C', 'A']);
+    expect(alternarLetraCategoria(['A', 'D'], 'D')).toEqual(['A']);
+    for (const a of ['A', 'B', 'C', 'D', 'E']) for (const b of ['A', 'B', 'C', 'D', 'E']) {
+      const letras = alternarLetraCategoria(alternarLetraCategoria([], a), b);
+      if (letras.length) expect(erroCategoriaCnh(combinarCategorias(letras))).toBeNull();
+    }
     expect(erroValidadeCnh('2028-02-29')).toBeNull();
     expect(erroValidadeCnh('2027-02-29')).toBe('Data de validade inválida.');
     expect(erroValidadeCnh('1999-12-31')).toMatch(/entre/);

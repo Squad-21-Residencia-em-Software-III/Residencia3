@@ -7,6 +7,7 @@ import { motoristasApi } from '../../services/api/motoristasApi';
 import type { AtualizarMotoristaInput, MotoristaDetalhe, MotoristaGravado, UsuarioElegivel } from '../../types/motorista';
 import { cn } from '../../utils/cn';
 import {
+  alternarLetraCategoria,
   categoriaCnhReconhecida,
   cnhVencida,
   combinarCategorias,
@@ -144,7 +145,7 @@ function FormularioMotorista({ modo, motoristaId, usuarioInicialId, onClose, onS
 
   const alternarLetra = (letra: string) => {
     setCategoriaConfirmada(true);
-    setLetras((atuais) => (atuais.includes(letra) ? atuais.filter((l) => l !== letra) : [...atuais, letra]));
+    setLetras((atuais) => alternarLetraCategoria(atuais, letra));
   };
 
   const fechar = () => {
@@ -313,7 +314,7 @@ function FormularioMotorista({ modo, motoristaId, usuarioInicialId, onClose, onS
         {/* Categorias */}
         <fieldset disabled={bloqueado}
           className="m-0 flex flex-col gap-1.5 border-0 p-0"
-          aria-describedby={erros.categoria_cnh ? `${idCategorias}-erro` : undefined}
+          aria-describedby={erros.categoria_cnh ? `${idCategorias}-dica ${idCategorias}-erro` : `${idCategorias}-dica`}
         >
           <legend className="mb-1.5 font-display text-sm font-semibold text-text-secondary">Categoria da CNH *</legend>
           {original && !categoriaReconhecida && (
@@ -359,6 +360,9 @@ function FormularioMotorista({ modo, motoristaId, usuarioInicialId, onClose, onS
               );
             })}
           </div>
+          <p id={`${idCategorias}-dica`} className="m-0 text-xs text-text-muted">
+            Marque uma entre B, C, D e E (a maior já inclui as menores); a A pode ser somada a ela.
+          </p>
           {erros.categoria_cnh && (
             <p id={`${idCategorias}-erro`} className="m-0 text-xs font-semibold text-danger-strong">
               {erros.categoria_cnh}
