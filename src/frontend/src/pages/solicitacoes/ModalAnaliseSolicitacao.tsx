@@ -387,14 +387,13 @@ export function ModalAnaliseSolicitacao({
     disponibilidade.motoristas_disponiveis.length > 0;
 
   const podeExcluirSolicitacao = Boolean(podeExcluir && onExcluir);
-
-  const rodape = (
+  const mostraExcluir = podeExcluirSolicitacao && !modoRecusa && !modoExclusao;
+  const mostraDecisao = solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && !modoExclusao;
+  const mostraAgendar = solicitacao.status === 'APROVADA' && Boolean(onAgendar) && !modoExclusao;
+  // Sem ação para mostrar, o painel fica sem rodapé: o X do cabeçalho já fecha.
+  const rodape = (mostraExcluir || mostraDecisao || mostraAgendar) ? (
     <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)} disabled={processando}>
-        Fechar
-      </Button>
-
-      {podeExcluirSolicitacao && !modoRecusa && !modoExclusao && (
+      {mostraExcluir && (
         <Button
           variant="danger-outline"
           onClick={() => {
@@ -409,7 +408,7 @@ export function ModalAnaliseSolicitacao({
         </Button>
       )}
 
-      {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && !modoExclusao && (
+      {mostraDecisao && (
         <>
           <Button
             variant="danger-outline"
@@ -429,7 +428,7 @@ export function ModalAnaliseSolicitacao({
         </>
       )}
 
-      {solicitacao.status === 'APROVADA' && onAgendar && !modoExclusao && (
+      {mostraAgendar && onAgendar && (
         <Button
           variant="primary"
           onClick={() => {
@@ -440,7 +439,7 @@ export function ModalAnaliseSolicitacao({
         </Button>
       )}
     </div>
-  );
+  ) : undefined;
 
   return (
     <>
@@ -449,7 +448,7 @@ export function ModalAnaliseSolicitacao({
       isOpen={aberto}
       onClose={() => fecharPainel(idSessao, contextoSessao)}
       bloquearFechamento={processando}
-      fecharComEscape={!modoRecusa}
+      fecharComEscape={!modoRecusa && !modoExclusao && !confirmarExclusaoAberto}
       width="max-w-[520px]"
       title={
         <div className="flex items-center gap-2.5">

@@ -163,9 +163,6 @@ export function ModalNovaSolicitacaoSvo({
         </div>
         <Textarea label="Finalidade Institucional *" placeholder="Descreva a finalidade da viagem" value={finalidade} onChange={(e) => setFinalidade(e.target.value)} required rows={3} maxLength={1500} disabled={enviando} />
         <ModalFooter>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={enviando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={enviando}>
             {enviando ? 'Enviando...' : 'Registrar solicitação'}
           </Button>

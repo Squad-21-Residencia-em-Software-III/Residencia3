@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye } from 'lucide-react';
 import {
   Alert,
@@ -39,7 +39,12 @@ import type { TipoFrota } from '../types/veiculo';
 type FiltroStatusAba =
   'TODAS' | 'PENDENTES' | 'APROVADAS' | 'AGENDADAS' | 'CONCLUIDAS' | 'RECUSADAS' | 'EXPIRADAS';
 
-type ColunaOrdenavel = 'id' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
+const FILTRO_POR_PARAMETRO: Record<string, FiltroStatusAba | undefined> = {
+  pendentes: 'PENDENTES',
+  aprovadas: 'APROVADAS',
+};
+
+type ColunaOrdenavel ='id' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
 
 type Ordenacao = { coluna: ColunaOrdenavel; direcao: SortDirection };
 
@@ -157,9 +162,12 @@ function SolicitacoesAdministrativas() {
   const [solicitacoes, setSolicitacoes] = useState<SolicitacaoViagem[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
-  const [filtroAba, setFiltroAba] = useState<FiltroStatusAba>('TODAS');
+  // SCRUM-318: a Início abre a lista já filtrada (?status=pendentes ou ?status=aprovadas)
+  const [parametrosUrl] = useSearchParams();
+  const filtroInicial = FILTRO_POR_PARAMETRO[parametrosUrl.get('status') ?? ''];
+  const [filtroAba, setFiltroAba] = useState<FiltroStatusAba>(filtroInicial ?? 'TODAS');
   const [busca, setBusca] = useState('');
-  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [filtrosAbertos, setFiltrosAbertos] = useState(Boolean(filtroInicial));
   const [ordenacao, setOrdenacao] = useState<Ordenacao>(ORDENACAO_PADRAO);
 
   // 1º clique numa coluna: crescente; cliques seguintes alternam crescente/decrescente

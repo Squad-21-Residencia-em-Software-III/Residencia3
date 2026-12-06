@@ -3,6 +3,8 @@ import { request } from './http';
 export interface DashboardData {
   periodo: { inicio: string | null; fim: string | null };
   solicitacoes_pendentes: number;
+  /** SCRUM-318: aprovadas que ainda não viraram viagem (opcional até o back subir). */
+  solicitacoes_aguardando_agendamento?: number;
   viagens_em_andamento: number;
   veiculos_disponiveis: {
     total: number;

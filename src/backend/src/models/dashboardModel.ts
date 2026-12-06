@@ -18,6 +18,7 @@ export interface FiltrosIndicadores {
 
 export interface Indicadores {
   solicitacoes_pendentes: number;
+  solicitacoes_aguardando_agendamento: number;
   viagens_em_andamento: number;
   veiculos_disponiveis: number;
   veiculos_disponiveis_administrativa: number;
@@ -45,6 +46,7 @@ export const dashboardModel = {
       `
       SELECT
         s.solicitacoes_pendentes,
+        s.solicitacoes_aguardando_agendamento,
         vg.viagens_em_andamento,
         v.veiculos_disponiveis,
         v.veiculos_disponiveis_administrativa,
@@ -55,9 +57,13 @@ export const dashboardModel = {
         m.motoristas_cnh_a_vencer,
         m.motoristas_cnh_incompleta
       FROM (
-        SELECT COUNT(*) AS solicitacoes_pendentes
+        -- SCRUM-318: a aprovada ainda sem viagem fica em APROVADA; ao agendar passa a AGENDADA
+        -- (viagemService). É o mesmo critério da lista, que oferece "Agendar" para essas.
+        SELECT
+          COUNT(*) FILTER (WHERE sv.status = 'PENDENTE_APROVACAO') AS solicitacoes_pendentes,
+          COUNT(*) FILTER (WHERE sv.status = 'APROVADA') AS solicitacoes_aguardando_agendamento
         FROM solicitacoes_viagem sv
-        WHERE sv.status = 'PENDENTE_APROVACAO'
+        WHERE sv.status IN ('PENDENTE_APROVACAO', 'APROVADA')
           AND sv.excluida_em IS NULL
           AND ${NO_PERIODO('sv.data_saida_desejada')}
       ) s

@@ -20,6 +20,7 @@ import { dashboardService } from '../services/dashboardService';
 
 const semRegistros = {
   solicitacoes_pendentes: 0,
+  solicitacoes_aguardando_agendamento: 0,
   viagens_em_andamento: 0,
   veiculos_disponiveis: 0,
   veiculos_disponiveis_administrativa: 0,
@@ -58,6 +59,7 @@ describe('dashboardService.consultar', () => {
     await expect(dashboardService.consultar({})).resolves.toEqual({
       periodo: { inicio: null, fim: null },
       solicitacoes_pendentes: 0,
+      solicitacoes_aguardando_agendamento: 0,
       viagens_em_andamento: 0,
       veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
       alertas: { total: 0, veiculos_em_manutencao: 0, ...alertasCnh() },
@@ -67,6 +69,7 @@ describe('dashboardService.consultar', () => {
   it('deve montar os indicadores a partir das contagens do banco', async () => {
     vi.mocked(dashboardModel.indicadores).mockResolvedValueOnce({
       solicitacoes_pendentes: 3,
+      solicitacoes_aguardando_agendamento: 1,
       viagens_em_andamento: 1,
       veiculos_disponiveis: 4,
       veiculos_disponiveis_administrativa: 3,
@@ -83,6 +86,7 @@ describe('dashboardService.consultar', () => {
     expect(dashboard).toEqual({
       periodo: { inicio: '2026-11-01', fim: '2026-11-30' },
       solicitacoes_pendentes: 3,
+      solicitacoes_aguardando_agendamento: 1,
       viagens_em_andamento: 1,
       veiculos_disponiveis: { total: 4, administrativa: 3, svo: 1 },
       // a vencer e incompleta são informativos: o total segue contando só impedimentos
