@@ -60,6 +60,8 @@ export default function UsuariosPage() {
   const [filtro, setFiltro] = useState<FiltroCategoria>('TODOS');
   const [busca, setBusca] = useState('');
   const [pagina, setPagina] = useState(1);
+  // SCRUM-326: força nova consulta mesmo quando filtros e busca não mudam.
+  const [recarga, setRecarga] = useState(0);
   const [totalRegistros, setTotalRegistros] = useState(0);
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
 
@@ -139,7 +141,7 @@ export default function UsuariosPage() {
     } finally {
       setCarregando(false);
     }
-  }, [pagina, busca, filtro]);
+  }, [pagina, busca, filtro, recarga]);
 
   useEffect(() => {
     carregarUsuarios();
@@ -174,10 +176,23 @@ export default function UsuariosPage() {
           senha: dados.senha || '',
           perfil: dados.perfil,
         });
-        exibirFeedback(`Usuário "${dados.nome}" cadastrado com sucesso.`);
+        // SCRUM-314: o perfil de motorista só entra na lista de Motoristas depois da CNH.
+        const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
+        exibirFeedback(
+          motorista
+            ? `Usuário "${dados.nome}" cadastrado com sucesso. Para aparecer em Motoristas e ser escalado, cadastre a CNH em Motoristas.`
+            : `Usuário "${dados.nome}" cadastrado com sucesso.`,
+        );
       }
       setUsuarioEditando(null);
-      carregarUsuarios();
+      if (!usuarioEditando) {
+        // SCRUM-326: a lista é paginada por nome e pode estar filtrada; o novo cadastro só aparece
+        // garantido buscando pelo e-mail (único), na primeira página e sem filtro de perfil.
+        setFiltro('TODOS');
+        setBusca(dados.email);
+        setPagina(1);
+      }
+      setRecarga((n) => n + 1);
       carregarMetricasGlobais();
     } catch (error) {
       exibirFeedback(mensagemDeErro(error), true);
