@@ -13,10 +13,12 @@ import {
   Pagination,
   SearchInput,
   SeletorOperacao,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
   type BadgeTone,
+  type SortDirection,
 } from '../components/ui';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
 import { ApiError, mensagemDeErro } from '../services/api/http';
@@ -59,6 +61,72 @@ import {
 import { useRegistrarChegada } from './viagens/useRegistrarChegada';
 import { reconciliarOperacaoGps } from './viagens/reconciliarOperacaoGps';
 import { usePermissao } from '../utils/permissoes';
+
+type ColunaOrdenavelViagem =
+  | 'id'
+  | 'operacao'
+  | 'trajeto'
+  | 'horarios'
+  | 'motorista'
+  | 'veiculo'
+  | 'odometro'
+  | 'status';
+
+type OrdenacaoViagens = { coluna: ColunaOrdenavelViagem; direcao: SortDirection };
+
+// Cada aba lista um só tipo de operação, com ids de uma mesma sequência: ordenar pelo id é
+// ordenar pela criação. Padrão: as viagens mais recentes primeiro.
+const ORDENACAO_PADRAO_VIAGENS: OrdenacaoViagens = { coluna: 'id', direcao: 'desc' };
+
+function instante(iso?: string | null): number | null {
+  if (!iso) return null;
+  const t = new Date(iso).getTime();
+  return isNaN(t) ? null : t;
+}
+
+/** Valor que cada coluna ordena: o mesmo dado que a célula exibe. */
+const VALOR_ORDENACAO_VIAGEM: Record<
+  ColunaOrdenavelViagem,
+  (v: Viagem) => string | number | null
+> = {
+  id: (v) => v.id,
+  operacao: (v) => (v.tipo_operacao === 'ADMINISTRATIVA' ? 'Frota' : 'SVO'),
+  // Origem, depois destino (o separador fica antes de qualquer letra)
+  trajeto: (v) => `${v.origem ?? ''}\u0000${v.destino ?? ''}`,
+  // Agendada mostra a partida prevista; as demais, a saída efetiva
+  horarios: (v) =>
+    v.status === 'AGENDADA'
+      ? instante(v.inicio_previsto ?? v.data_hora_efetiva_saida)
+      : instante(v.data_hora_efetiva_saida),
+  motorista: (v) => v.motorista_nome ?? null,
+  // Modelo, depois placa
+  veiculo: (v) => `${v.veiculo_modelo ?? ''}\u0000${v.veiculo_placa ?? ''}`,
+  // Km rodados quando a viagem terminou; senão, o odômetro inicial
+  odometro: (v) =>
+    v.km_final != null && v.km_inicial != null ? v.km_final - v.km_inicial : v.km_inicial,
+  status: (v) => rotuloStatusViagem(v),
+};
+
+function ordenarViagens(lista: Viagem[], { coluna, direcao }: OrdenacaoViagens): Viagem[] {
+  const valor = VALOR_ORDENACAO_VIAGEM[coluna];
+  const sinal = direcao === 'asc' ? 1 : -1;
+  return [...lista].sort((a, b) => {
+    const va = valor(a);
+    const vb = valor(b);
+    // Sem valor (ex.: viagem ainda sem saída) fica no fim nas duas direções
+    if (va === null || vb === null) {
+      if (va !== vb) return va === null ? 1 : -1;
+    } else {
+      const diferenca =
+        typeof va === 'number' && typeof vb === 'number'
+          ? va - vb
+          : String(va).localeCompare(String(vb), 'pt-BR', { sensitivity: 'base', numeric: true });
+      if (diferenca !== 0) return sinal * diferenca;
+    }
+    // Empate: a mais recente primeiro
+    return b.id - a.id;
+  });
+}
 
 type FiltroStatusViagem =
   'TODOS' | 'AGENDADA' | 'EM_ANDAMENTO' | 'NO_LOCAL' | 'CONCLUIDA' | 'CANCELADA';
@@ -486,13 +554,26 @@ function PainelViagens({
     });
   }, [viagens, filtroStatus, filtroMotorista, filtroVeiculo, busca]);
 
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoViagens>(ORDENACAO_PADRAO_VIAGENS);
+  // 1º clique numa coluna: crescente; cliques seguintes alternam crescente/decrescente
+  const alternarOrdenacao = (coluna: ColunaOrdenavelViagem) =>
+    setOrdenacao((atual) =>
+      atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' : 'asc' }
+        : { coluna, direcao: 'asc' },
+    );
+  const direcaoDe = (coluna: ColunaOrdenavelViagem) =>
+    ordenacao.coluna === coluna ? ordenacao.direcao : undefined;
+
+  const ordenadas = useMemo(() => ordenarViagens(filtradas, ordenacao), [filtradas, ordenacao]);
+
   const [paginaAtual, setPaginaAtual] = useState(1);
   const ITENS_POR_PAGINA = 10;
 
-  // Reseta para a página 1 ao alterar qualquer critério de filtro
+  // Reseta para a página 1 ao alterar qualquer critério de filtro ou a ordenação
   useEffect(() => {
     setPaginaAtual(1);
-  }, [busca, filtroStatus, filtroMotorista, filtroVeiculo]);
+  }, [busca, filtroStatus, filtroMotorista, filtroVeiculo, ordenacao]);
 
   const totalItens = filtradas.length;
   const totalPaginas = Math.max(1, Math.ceil(totalItens / ITENS_POR_PAGINA));
@@ -500,8 +581,8 @@ function PainelViagens({
 
   const viagensPaginadas = useMemo(() => {
     const inicio = (paginaSegura - 1) * ITENS_POR_PAGINA;
-    return filtradas.slice(inicio, inicio + ITENS_POR_PAGINA);
-  }, [filtradas, paginaSegura]);
+    return ordenadas.slice(inicio, inicio + ITENS_POR_PAGINA);
+  }, [ordenadas, paginaSegura]);
 
   const handleSalvarNovaViagem = async (nova: NovaViagemInput) => {
     try {
@@ -818,18 +899,52 @@ function PainelViagens({
           </colgroup>
           <thead>
             <tr>
-              <th className="pr-1.5">ID</th>
-              <th className="px-1.5 pr-3">Operação</th>
-              <th>Origem / Destino</th>
-              <th>Horários</th>
+              <SortableHeader
+                className="pr-1.5"
+                label="ID"
+                direction={direcaoDe('id')}
+                onSort={() => alternarOrdenacao('id')}
+              />
+              <SortableHeader
+                className="px-1.5 pr-3"
+                label="Operação"
+                direction={direcaoDe('operacao')}
+                onSort={() => alternarOrdenacao('operacao')}
+              />
+              <SortableHeader
+                label="Origem / Destino"
+                direction={direcaoDe('trajeto')}
+                onSort={() => alternarOrdenacao('trajeto')}
+              />
+              <SortableHeader
+                label="Horários"
+                direction={direcaoDe('horarios')}
+                onSort={() => alternarOrdenacao('horarios')}
+              />
               {!somenteProprias && (
                 <>
-                  <th>Motorista</th>
-                  <th>Veículo</th>
-                  <th>Odômetro / Km</th>
+                  <SortableHeader
+                    label="Motorista"
+                    direction={direcaoDe('motorista')}
+                    onSort={() => alternarOrdenacao('motorista')}
+                  />
+                  <SortableHeader
+                    label="Veículo"
+                    direction={direcaoDe('veiculo')}
+                    onSort={() => alternarOrdenacao('veiculo')}
+                  />
+                  <SortableHeader
+                    label="Odômetro / Km"
+                    direction={direcaoDe('odometro')}
+                    onSort={() => alternarOrdenacao('odometro')}
+                  />
                 </>
               )}
-              <th>Status</th>
+              <SortableHeader
+                label="Status"
+                direction={direcaoDe('status')}
+                onSort={() => alternarOrdenacao('status')}
+              />
               <th className="text-right">Ações</th>
             </tr>
           </thead>

@@ -601,3 +601,67 @@ describe('ViagensPage: fotos do odômetro no detalhe (SCRUM-207)', () => {
     expect(evidenciasOdometroApi.consultar).toHaveBeenCalledWith(expect.objectContaining({ id: 7, tipo_operacao: 'ADMINISTRATIVA' }));
   });
 });
+
+describe('ViagensPage: ordenação da tabela', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessao.perfil = 'ADMINISTRADOR';
+    api.listarAlertasSvo.mockResolvedValue([]);
+    api.listarOrdensPendentesSvo.mockResolvedValue([]);
+    vi.mocked(veiculosApi.listar).mockResolvedValue([]);
+    vi.mocked(veiculosApi.listarOcupacaoSvo).mockResolvedValue([]);
+    vi.mocked(motoristasApi.listar).mockResolvedValue([]);
+    api.listar.mockResolvedValue([
+      { ...viagem(1, 'ADMINISTRATIVA', 'Bravo'), motorista_nome: 'Carlos', km_inicial: 500 },
+      { ...viagem(3, 'ADMINISTRATIVA', 'Alfa'), motorista_nome: 'Ana', km_inicial: null },
+      { ...viagem(2, 'ADMINISTRATIVA', 'Charlie'), motorista_nome: 'Bruno', km_inicial: 100 },
+    ]);
+  });
+
+  const tabela = () =>
+    screen.getByRole('columnheader', { name: /Odômetro/ }).closest('table') as HTMLTableElement;
+  const destinosNaOrdem = () =>
+    within(tabela())
+      .getAllByRole('row')
+      .slice(1)
+      .map((linha) => ['Alfa', 'Bravo', 'Charlie'].find((d) => linha.textContent?.includes(d)));
+
+  it('abre com as viagens mais recentes primeiro', async () => {
+    abrir();
+    await screen.findByText('Alfa');
+    expect(destinosNaOrdem()).toEqual(['Alfa', 'Charlie', 'Bravo']);
+    expect(screen.getByRole('columnheader', { name: /^ID/ })).toHaveAttribute('aria-sort', 'descending');
+  });
+
+  it('alterna crescente e decrescente ao clicar no cabeçalho, sem ordenar Ações', async () => {
+    const user = userEvent.setup();
+    abrir();
+    await screen.findByText('Alfa');
+
+    const motorista = screen.getByRole('button', { name: /Motorista/ });
+    await user.click(motorista);
+    expect(destinosNaOrdem()).toEqual(['Alfa', 'Charlie', 'Bravo']);
+    expect(screen.getByRole('columnheader', { name: /Motorista/ })).toHaveAttribute('aria-sort', 'ascending');
+    await user.click(motorista);
+    expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
+
+    // Sem odômetro fica no fim nas duas direções
+    const odometro = screen.getByRole('button', { name: /Odômetro/ });
+    await user.click(odometro);
+    expect(destinosNaOrdem()).toEqual(['Charlie', 'Bravo', 'Alfa']);
+    await user.click(odometro);
+    expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
+
+    await user.click(screen.getByRole('button', { name: /Origem \/ Destino/ }));
+    expect(destinosNaOrdem()).toEqual(['Alfa', 'Bravo', 'Charlie']);
+
+    expect(within(tabela()).getByRole('columnheader', { name: 'Ações' })).not.toHaveAttribute('aria-sort');
+  });
+
+  it('o clique no cabeçalho não abre o painel da viagem', async () => {
+    abrir();
+    await screen.findByText('Alfa');
+    await userEvent.click(screen.getByRole('button', { name: /Status/ }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});
