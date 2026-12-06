@@ -46,7 +46,9 @@ describe('disponibilidadeService.consultar', () => {
   const mockSolicitacao = (dados: object | undefined) => {
     mockDb.mockImplementationOnce(() => ({
       where: () => ({
-        first: async () => dados,
+        whereNull: () => ({
+          first: async () => dados,
+        }),
       }),
     }));
   };
@@ -61,6 +63,7 @@ describe('disponibilidadeService.consultar', () => {
       for (const metodo of [
         'select',
         'where',
+        'whereNull',
         'whereNotIn',
         'whereIn',
         'whereRaw',

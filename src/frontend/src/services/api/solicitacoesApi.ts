@@ -46,6 +46,12 @@ export const solicitacoesApi = {
   aprovar: (id: number) => request<SolicitacaoViagem>('PATCH', `/solicitacoes-viagem/${id}/aprovar`),
   recusar: (id: number, motivo?: string) =>
     request<SolicitacaoViagem>('PATCH', `/solicitacoes-viagem/${id}/recusar`, { body: { motivo } }),
+  excluir: (id: number, motivo: string) =>
+    request<{ id: number; excluida: true; excluida_em: string; excluida_por: number }>(
+      'DELETE',
+      `/solicitacoes-viagem/${id}`,
+      { body: { motivo } },
+    ),
   consultarDisponibilidade: (id: number) =>
     request<DisponibilidadeSolicitacao>('GET', `/solicitacoes-viagem/${id}/disponibilidade`, { cache: 'no-store' }),
 }

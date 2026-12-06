@@ -203,6 +203,7 @@ export async function preValidarGestorSolicitacaoRoteiro(
   await db.transaction(async (trx) => {
     const solicitacao = await trx<SolicitacaoRoteiroRow>('solicitacoes_viagem')
       .where({ id: solicitacaoId })
+      .whereNull('excluida_em')
       .first('id', 'unidade_id', 'status');
     if (!solicitacao) {
       throw new AppError('Solicitação de viagem não encontrada', 404);
@@ -370,6 +371,7 @@ export const roteiroAdministrativoService = {
 
       const solicitacao = await trx<SolicitacaoRoteiroRow>('solicitacoes_viagem')
         .where({ id: solicitacaoId })
+        .whereNull('excluida_em')
         .first();
       if (!solicitacao) {
         throw new AppError('Solicitação de viagem não encontrada', 404);
@@ -415,6 +417,7 @@ export const roteiroAdministrativoService = {
     return db.transaction(async (trx) => {
       const solicitacao = await trx<SolicitacaoRoteiroRow>('solicitacoes_viagem')
         .where({ id: solicitacaoId })
+        .whereNull('excluida_em')
         .first('id', 'unidade_id');
       if (!solicitacao) {
         throw new AppError('Solicitação de viagem não encontrada', 404);
@@ -444,6 +447,7 @@ export const roteiroAdministrativoService = {
       // Ordem canônica de travamento alinhada aos triggers da SCRUM-280: solicitacoes_viagem -> viagens_frota.
       const solicitacao = await trx<SolicitacaoRoteiroRow>('solicitacoes_viagem')
         .where({ id: solicitacaoId })
+        .whereNull('excluida_em')
         .forUpdate()
         .first();
       if (!solicitacao) {

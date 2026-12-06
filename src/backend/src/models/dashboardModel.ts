@@ -64,6 +64,7 @@ export const dashboardModel = {
           COUNT(*) FILTER (WHERE sv.status = 'APROVADA') AS solicitacoes_aguardando_agendamento
         FROM solicitacoes_viagem sv
         WHERE sv.status IN ('PENDENTE_APROVACAO', 'APROVADA')
+          AND sv.excluida_em IS NULL
           AND ${NO_PERIODO('sv.data_saida_desejada')}
       ) s
       CROSS JOIN (
