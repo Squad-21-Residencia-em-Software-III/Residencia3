@@ -130,7 +130,7 @@ describe.skipIf(!habilitado)('Expiração administrativa em PostgreSQL descartá
       CREATE ROLE cron_expiracao_ci LOGIN PASSWORD 'cron-expiracao-ci-apenas';
       GRANT CONNECT ON DATABASE frotas_teste TO cron_expiracao_ci;
       GRANT USAGE ON SCHEMA public TO cron_expiracao_ci;
-      GRANT SELECT (id, status, data_saida_desejada), UPDATE (status)
+      GRANT SELECT (id, status, data_saida_desejada, excluida_em), UPDATE (status)
         ON solicitacoes_viagem TO cron_expiracao_ci;
       GRANT SELECT (id, solicitacao_id, status) ON viagens_frota TO cron_expiracao_ci;
       GRANT INSERT (usuario_id, acao, modulo) ON auditorias TO cron_expiracao_ci;

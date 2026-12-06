@@ -7,14 +7,15 @@ import {
   FileText,
   MapPin,
   ShieldCheck,
+  Trash2,
   Truck,
   User,
   XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Badge, Button, Drawer, IdBadge, PlacaMercosul, Textarea } from '../../components/ui';
+import { Alert, Avatar, Badge, Button, ConfirmDialog, Drawer, IdBadge, PlacaMercosul, Textarea } from '../../components/ui';
 import { erroDaJustificativa } from '../../utils/justificativaRecusa';
 import type { BadgeTone } from '../../components/ui';
-import { mensagemDeErro } from '../../services/api/http';
+import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { solicitacoesApi } from '../../services/api/solicitacoesApi';
 import type {
   DisponibilidadeSolicitacao,
@@ -35,11 +36,32 @@ interface ModalAnaliseSolicitacaoProps {
   onAprovar: (id: number) => Promise<void>;
   /** Toda recusa exige justificativa (até 200 caracteres). */
   onRecusar: (id: number, motivo: string) => Promise<void>;
+  /** Exclusão lógica da solicitação elegível sem perda de auditoria (SCRUM-317). */
+  onExcluir?: (id: number, motivo: string) => Promise<void>;
   onAgendar?: (solicitacao: SolicitacaoViagem) => void;
   /** Mostra Aprovar/Recusar. Sem isso, o modal é só de consulta. */
   podeDecidir?: boolean;
+  /** Mostra a ação de exclusão lógica quando a solicitação é elegível ao usuário atual. */
+  podeExcluir?: boolean;
   /** Nova versão do roteiro publicada: a lista atrás do modal recarrega origem, destino e distância. */
   onRoteiroRevisado?: () => void;
+}
+
+const MIN_MOTIVO_EXCLUSAO = 5;
+const MAX_MOTIVO_EXCLUSAO = 200;
+
+function validarMotivoExclusao(valor: string): string | null {
+  const limpo = valor.trim();
+  if (limpo.length < MIN_MOTIVO_EXCLUSAO) {
+    return `Informe um motivo com pelo menos ${MIN_MOTIVO_EXCLUSAO} caracteres.`;
+  }
+  if (limpo.length > MAX_MOTIVO_EXCLUSAO) {
+    return `O motivo da exclusão deve ter no máximo ${MAX_MOTIVO_EXCLUSAO} caracteres.`;
+  }
+  if (/[\u0000-\u001f\u007f]/.test(limpo)) {
+    return 'O motivo da exclusão contém caracteres inválidos.';
+  }
+  return null;
 }
 
 function obterToneStatus(status: StatusSolicitacao): BadgeTone {
@@ -84,8 +106,10 @@ export function ModalAnaliseSolicitacao({
   onClose,
   onAprovar,
   onRecusar,
+  onExcluir,
   onAgendar,
   podeDecidir = true,
+  podeExcluir = false,
   onRoteiroRevisado,
 }: ModalAnaliseSolicitacaoProps) {
   const idSessao = idSessaoProp === undefined ? solicitacaoProp?.id ?? null : idSessaoProp;
@@ -94,6 +118,10 @@ export function ModalAnaliseSolicitacao({
   const [modoRecusa, setModoRecusa] = useState(false);
   const [motivoRecusa, setMotivoRecusa] = useState('');
   const [erroMotivo, setErroMotivo] = useState<string | null>(null);
+  const [modoExclusao, setModoExclusao] = useState(false);
+  const [motivoExclusao, setMotivoExclusao] = useState('');
+  const [erroMotivoExclusao, setErroMotivoExclusao] = useState<string | null>(null);
+  const [confirmarExclusaoAberto, setConfirmarExclusaoAberto] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [disponibilidade, setDisponibilidade] = useState<DisponibilidadeSolicitacao | null>(null);
   const [carregandoDisponibilidade, setCarregandoDisponibilidade] = useState(false);
@@ -156,6 +184,10 @@ export function ModalAnaliseSolicitacao({
     setModoRecusa(false);
     setMotivoRecusa('');
     setErroMotivo(null);
+    setModoExclusao(false);
+    setMotivoExclusao('');
+    setErroMotivoExclusao(null);
+    setConfirmarExclusaoAberto(false);
     setErro(null);
     setDisponibilidade(null);
     setCarregandoDisponibilidade(false);
@@ -170,11 +202,22 @@ export function ModalAnaliseSolicitacao({
     setModoRecusa(false);
     setMotivoRecusa('');
     setErroMotivo(null);
+    setModoExclusao(false);
+    setMotivoExclusao('');
+    setErroMotivoExclusao(null);
+    setConfirmarExclusaoAberto(false);
     setErro(null);
     setDisponibilidade(null);
     setCarregandoDisponibilidade(false);
     setErroDisponibilidade(null);
   }, [solicitacao?.status]);
+
+  useLayoutEffect(() => {
+    if (podeExcluir) return;
+    setModoExclusao(false);
+    setConfirmarExclusaoAberto(false);
+    setErroMotivoExclusao(null);
+  }, [podeExcluir]);
 
   const iniciarOperacao = (id: number) => {
     if (operacoesPendentesRef.current.has(id)) return false;
@@ -294,22 +337,86 @@ export function ModalAnaliseSolicitacao({
     }
   };
 
+  const handlePrepararExclusao = () => {
+    const falha = validarMotivoExclusao(motivoExclusao);
+    if (falha) {
+      setErroMotivoExclusao(falha);
+      document.getElementById('motivo-exclusao-solicitacao-input')?.focus();
+      return;
+    }
+    setErroMotivoExclusao(null);
+    setConfirmarExclusaoAberto(true);
+  };
+
+  const handleConfirmarExclusao = async () => {
+    if (!onExcluir || !podeExcluir) return;
+    const id = solicitacao.id;
+    const idOperacao = idSessao;
+    const contextoOperacao = contextoSessao;
+    if (!sessaoEstaAtiva(idOperacao, contextoOperacao)) return;
+    const falha = validarMotivoExclusao(motivoExclusao);
+    if (falha) {
+      setErroMotivoExclusao(falha);
+      setConfirmarExclusaoAberto(false);
+      return;
+    }
+    if (!iniciarOperacao(id)) return;
+    setErro(null);
+    try {
+      await onExcluir(id, motivoExclusao.trim());
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) {
+        setConfirmarExclusaoAberto(false);
+        fecharPainel(idOperacao, contextoOperacao);
+      }
+    } catch (error) {
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) {
+        setConfirmarExclusaoAberto(false);
+        if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
+          setModoExclusao(false);
+        }
+        setErro(mensagemDeErro(error));
+      }
+    } finally {
+      encerrarOperacao(id);
+    }
+  };
+
   const temRecursosDisponiveis =
     disponibilidade &&
     disponibilidade.veiculos_disponiveis.length > 0 &&
     disponibilidade.motoristas_disponiveis.length > 0;
 
+  const podeExcluirSolicitacao = Boolean(podeExcluir && onExcluir);
+
   const rodape = (
     <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)}>
+      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)} disabled={processando}>
         Fechar
       </Button>
 
-      {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && (
+      {podeExcluirSolicitacao && !modoRecusa && !modoExclusao && (
+        <Button
+          variant="danger-outline"
+          onClick={() => {
+            setModoExclusao(true);
+            setErroMotivoExclusao(null);
+            setErro(null);
+          }}
+          disabled={processando}
+        >
+          <Trash2 size={15} className="mr-1.5" />
+          Excluir
+        </Button>
+      )}
+
+      {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && !modoExclusao && (
         <>
           <Button
             variant="danger-outline"
-            onClick={() => setModoRecusa(true)}
+            onClick={() => {
+              setModoRecusa(true);
+              setErro(null);
+            }}
             disabled={processando}
           >
             <XCircle size={15} className="mr-1.5" />
@@ -322,7 +429,7 @@ export function ModalAnaliseSolicitacao({
         </>
       )}
 
-      {solicitacao.status === 'APROVADA' && onAgendar && (
+      {solicitacao.status === 'APROVADA' && onAgendar && !modoExclusao && (
         <Button
           variant="primary"
           onClick={() => {
@@ -336,7 +443,8 @@ export function ModalAnaliseSolicitacao({
   );
 
   return (
-    <Drawer
+    <>
+      <Drawer
       telaInteira
       isOpen={aberto}
       onClose={() => fecharPainel(idSessao, contextoSessao)}
@@ -612,7 +720,85 @@ export function ModalAnaliseSolicitacao({
           </div>
         )}
 
+        {/* 7. Modo de Exclusão Lógica com Motivo (SCRUM-317) */}
+        {modoExclusao && podeExcluirSolicitacao && (
+          <div className="rounded-md border border-rose-200 bg-rose-50/60 px-4 py-3">
+            <p className="mb-2 text-xs text-slate-700">
+              A solicitação será removida da listagem operacional, mas continuará preservada na
+              auditoria com autor, data e motivo (exclusão lógica).
+            </p>
+            <Textarea
+              id="motivo-exclusao-solicitacao-input"
+              label={`Motivo da exclusão * (${MIN_MOTIVO_EXCLUSAO} a ${MAX_MOTIVO_EXCLUSAO} caracteres):`}
+              value={motivoExclusao}
+              onChange={(e) => {
+                setMotivoExclusao(e.target.value);
+                if (erroMotivoExclusao) setErroMotivoExclusao(null);
+              }}
+              required
+              aria-invalid={Boolean(erroMotivoExclusao)}
+              aria-describedby={erroMotivoExclusao ? 'motivo-exclusao-solicitacao-erro' : undefined}
+              placeholder="Ex.: Solicitação cadastrada em duplicidade por engano."
+              maxLength={MAX_MOTIVO_EXCLUSAO}
+              rows={3}
+              className="bg-white text-[0.8125rem]"
+              disabled={processando}
+            />
+            {erroMotivoExclusao && (
+              <p
+                id="motivo-exclusao-solicitacao-erro"
+                role="alert"
+                className="-mt-2 text-xs font-semibold text-rose-700"
+              >
+                {erroMotivoExclusao}
+              </p>
+            )}
+            <div className="mt-2 flex items-center justify-between">
+              <span className="text-[0.6875rem] text-slate-500">
+                {motivoExclusao.length}/{MAX_MOTIVO_EXCLUSAO} caracteres
+              </span>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={processando}
+                  onClick={() => {
+                    setModoExclusao(false);
+                    setErroMotivoExclusao(null);
+                  }}
+                >
+                  Voltar
+                </Button>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  onClick={handlePrepararExclusao}
+                  disabled={processando}
+                >
+                  {processando ? 'Excluindo...' : 'Confirmar exclusão'}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+
       </div>
     </Drawer>
+    <ConfirmDialog
+      isOpen={confirmarExclusaoAberto}
+      onClose={() => !processando && setConfirmarExclusaoAberto(false)}
+      onConfirm={handleConfirmarExclusao}
+      variant="danger"
+      title="Confirmar exclusão da solicitação"
+      description={
+        <>
+          Deseja excluir a solicitação <strong>#{solicitacao.id}</strong> da listagem operacional?
+          O registro e o motivo permanecerão gravados na auditoria.
+        </>
+      }
+      confirmLabel="Confirmar exclusão"
+      isLoading={processando}
+    />
+    </>
   );
 }

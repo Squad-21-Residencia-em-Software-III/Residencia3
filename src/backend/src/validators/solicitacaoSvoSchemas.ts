@@ -3,6 +3,8 @@ import { STATUS_SOLICITACAO_SVO } from '../models/solicitacaoSvoModel';
 import { coordenadasSchema } from './mapasSchemas';
 
 export const TAMANHO_MAXIMO_MOTIVO_RECUSA_SVO = 500;
+export const TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SVO = 5;
+export const TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SVO = 200;
 
 const textoMotivoSchema = z
   .string({ error: 'O motivo da recusa é obrigatório' })
@@ -117,6 +119,25 @@ export const recusarSolicitacaoSvoSchema = z
     ...(dados.motivo_recusa_publico === undefined ? {} : { motivo_recusa_publico: dados.motivo_recusa_publico }),
   }));
 
+export const excluirSolicitacaoSvoSchema = z.strictObject(
+  {
+    motivo: z
+      .string({ error: 'Informe o motivo da exclusão' })
+      .trim()
+      .min(
+        TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SVO,
+        `O motivo da exclusão deve ter no mínimo ${TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SVO} caracteres`,
+      )
+      .max(
+        TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SVO,
+        `O motivo da exclusão deve ter no máximo ${TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SVO} caracteres`,
+      )
+      .refine((valor) => !/[\u0000-\u001f\u007f]/.test(valor), 'O motivo da exclusão contém caracteres inválidos'),
+  },
+  { error: 'Campo não permitido na exclusão da solicitação SVO' },
+);
+
 export type CriarSolicitacaoSvoInput = z.infer<typeof criarSolicitacaoSvoSchema>;
 export type ListarSolicitacoesSvoInput = z.infer<typeof listarSolicitacoesSvoQuerySchema>;
 export type RecusarSolicitacaoSvoInput = z.infer<typeof recusarSolicitacaoSvoSchema>;
+export type ExcluirSolicitacaoSvoInput = z.infer<typeof excluirSolicitacaoSvoSchema>;

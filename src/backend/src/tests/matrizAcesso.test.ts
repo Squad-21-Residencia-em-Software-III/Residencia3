@@ -93,6 +93,7 @@ const MATRIZ: Regra[] = [
   ['get', '/api/solicitacoes-viagem/1/disponibilidade', [A, GF]],
   ['patch', '/api/solicitacoes-viagem/1/aprovar', [A, GF]],
   ['patch', '/api/solicitacoes-viagem/1/recusar', [A, GF]],
+  ['delete', '/api/solicitacoes-viagem/1', [A, S, GF, GS]],
 
   ['post', '/api/manutencoes', [A, GF]],
   ['get', '/api/manutencoes/veiculo/1', [A, GF]],
@@ -148,6 +149,7 @@ const MATRIZ: Regra[] = [
   ['post', '/api/solicitacoes-svo/1/detalhes-externos/revelar', [A, GS], true],
   ['post', '/api/solicitacoes-svo', [A, GS], true],
   ['patch', '/api/solicitacoes-svo/1/confirmar', [A, GS], true],
+  ['delete', '/api/solicitacoes-svo/1', [A, GS], true],
 
   ['get', '/api/auditorias', [A]],
 
