@@ -24,6 +24,7 @@ vi.mock('../services/api/solicitacoesSvoApi', () => ({
     buscarPorId: vi.fn(),
     confirmar: vi.fn(),
     recusar: vi.fn(),
+    excluir: vi.fn(),
     iniciarAnalise: vi.fn(),
     decidirCancelamento: vi.fn(),
     detalhesExternos: vi.fn(),
@@ -1014,6 +1015,47 @@ describe('TriagemSvoPage', () => {
     expect(
       await within(painel).findByRole('link', { name: /Agendar coleta em Viagens > SVO/ }),
     ).toHaveAttribute('href', '/viagens?aba=svo');
+    expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+  });
+
+  it('SCRUM-317: exclui logicamente solicitação SVO interna elegível após motivo e confirmação e oculta ação para externa', async () => {
+    const interna = solicitacao(12, { canal_origem: 'INTERNA', status: 'EM_TRIAGEM' });
+    const ext = solicitacao(13, { canal_origem: 'EXTERNA', registrante_id: null, protocolo: 'SVO-2026-00013', status: 'EM_TRIAGEM' });
+    let itens = [interna, ext];
+    api.listar.mockImplementation(async () => lista(itens));
+    api.buscarPorId.mockImplementation(async (id) => ({
+      ...(id === 12 ? interna : ext),
+      ordem: null,
+    }));
+    api.excluir.mockImplementation(async (id) => {
+      itens = itens.filter((s) => s.id !== id);
+      return { id, excluida: true, excluida_em: '2026-12-06T12:15:00Z', excluida_por: 1 };
+    });
+
+    render(<TriagemSvoPage />);
+
+    // Externa não exibe botão Excluir
+    const painelExt = await abrirSolicitacao(13);
+    expect(await within(painelExt).findByText('SVO-2026-00013')).toBeInTheDocument();
+    expect(within(painelExt).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+    await userEvent.click(within(painelExt).getByRole('button', { name: /Fechar/i }));
+
+    // Interna sem ordem permite excluir logicamente após motivo + confirmação
+    const painelInt = await abrirSolicitacao(12);
+    await userEvent.click(await within(painelInt).findByRole('button', { name: /^Excluir$/ }));
+    await userEvent.type(within(painelInt).getByLabelText(/Motivo da exclusão/), 'ok');
+    await userEvent.click(within(painelInt).getByRole('button', { name: 'Confirmar exclusão' }));
+    expect(within(painelInt).getByText(/entre 5 e 200 caracteres/)).toBeInTheDocument();
+    expect(api.excluir).not.toHaveBeenCalled();
+
+    await userEvent.clear(within(painelInt).getByLabelText(/Motivo da exclusão/));
+    await userEvent.type(within(painelInt).getByLabelText(/Motivo da exclusão/), 'Registro interno duplicado');
+    await userEvent.click(within(painelInt).getByRole('button', { name: 'Confirmar exclusão' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar exclusão' }));
+
+    expect(api.excluir).toHaveBeenCalledWith(12, 'Registro interno duplicado');
+    expect(await screen.findByText(/Solicitação SVO #12 excluída da listagem/)).toBeInTheDocument();
+    expect(screen.queryByText('Rua 12, Aracaju')).not.toBeInTheDocument();
   });
 });
 

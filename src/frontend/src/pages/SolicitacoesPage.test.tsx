@@ -33,6 +33,7 @@ vi.mock('../services/api/solicitacoesApi', () => ({
     consultarDisponibilidade: vi.fn(),
     aprovar: vi.fn(),
     recusar: vi.fn(),
+    excluir: vi.fn(),
   },
 }));
 
@@ -411,6 +412,47 @@ describe('SolicitacoesPage por perfil', () => {
       expect(await within(screen.getByRole('dialog')).findByText('Aprovada')).toBeInTheDocument();
       expect(within(screen.getByRole('dialog')).queryByRole('button', { name: /^Recusar$/ })).not.toBeInTheDocument();
       expect(within(screen.getByRole('dialog')).queryByRole('button', { name: /Aprovar Solicitação/ })).not.toBeInTheDocument();
+    });
+
+    it('SCRUM-317: exclui logicamente solicitação elegível após motivo e confirmação, atualiza a lista e bloqueia APROVADA', async () => {
+      sessao.perfil = 'SOLICITANTE';
+      const propria: SolicitacaoViagem = { ...pendente, id: 70, solicitante_id: 2, status: 'PENDENTE_APROVACAO' };
+      const aprovada: SolicitacaoViagem = { ...pendente, id: 71, solicitante_id: 2, status: 'APROVADA', destino: 'Unidade Aprovada' };
+      let listaAtual = [propria, aprovada];
+      api.listarMinhas.mockImplementation(async () => listaAtual);
+      api.excluir.mockImplementation(async (id) => {
+        listaAtual = listaAtual.filter((s) => s.id !== id);
+        return { id, excluida: true, excluida_em: '2026-12-06T12:00:00Z', excluida_por: 2 };
+      });
+      const user = userEvent.setup();
+      abrir();
+
+      // Solicitação aprovada não oferece botão Excluir
+      await user.click(await screen.findByText('Unidade Aprovada'));
+      let painel = await screen.findByRole('dialog');
+      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+
+      // Solicitação própria pendente permite excluir com validação de motivo + diálogo de confirmação
+      await user.click(screen.getByText('Hospital Regional'));
+      painel = await screen.findByRole('dialog');
+      await user.click(within(painel).getByRole('button', { name: /^Excluir$/ }));
+      await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'abc');
+      await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+      expect(within(painel).getByText(/pelo menos 5 caracteres/)).toBeInTheDocument();
+      expect(api.excluir).not.toHaveBeenCalled();
+
+      await user.clear(within(painel).getByLabelText(/Motivo da exclusão/));
+      await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'Pedido cadastrado por engano');
+      await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+
+      const dialogo = await screen.findByRole('alertdialog');
+      await user.click(within(dialogo).getByRole('button', { name: 'Confirmar exclusão' }));
+
+      expect(api.excluir).toHaveBeenCalledWith(70, 'Pedido cadastrado por engano');
+      expect(await screen.findByText(/Solicitação #70 excluída da listagem/)).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(within(screen.getByRole('table')).queryByText('Hospital Regional')).not.toBeInTheDocument();
     });
   });
 });

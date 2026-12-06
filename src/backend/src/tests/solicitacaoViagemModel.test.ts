@@ -17,7 +17,7 @@ function criarConsulta(historico: Chamada[]): Record<string, any> {
   estado.chamadas.push(chamadas);
   const consulta: Record<string, any> = {};
 
-  for (const metodo of ['where', 'leftJoin', 'joinRaw', 'select', 'orderBy', 'limit']) {
+  for (const metodo of ['where', 'whereNull', 'leftJoin', 'joinRaw', 'select', 'orderBy', 'limit']) {
     consulta[metodo] = (...argumentos: unknown[]) => {
       chamadas.push([metodo, argumentos]);
       return consulta;
@@ -60,6 +60,7 @@ describe('solicitacaoViagemModel.listarDoSolicitante', () => {
     const [, consultaDados, consultaContagem] = estado.chamadas;
     for (const consulta of [consultaDados, consultaContagem]) {
       expect(consulta).toContainEqual(['where', ['sv.solicitante_id', 7]]);
+      expect(consulta).toContainEqual(['whereNull', ['sv.excluida_em']]);
       expect(consulta).toContainEqual(['where', ['sv.status', 'AGENDADA']]);
     }
     expect(consultaDados).toContainEqual(['limit', [5]]);
