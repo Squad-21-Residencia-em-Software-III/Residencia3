@@ -244,6 +244,10 @@ describe.skipIf(!habilitado)('Avisos das solicitações em PostgreSQL descartáv
       });
       try {
         await expect(restrita('usuarios').select('email')).rejects.toMatchObject({ code: '42501' });
+        await expect(restrita('solicitacoes_viagem').select('motivo_exclusao')).rejects.toMatchObject({ code: '42501' });
+        await expect(
+          restrita('solicitacoes_viagem').where({ id }).update({ excluida_em: db.fn.now() }),
+        ).rejects.toMatchObject({ code: '42501' });
         await expect(restrita('notificacoes').where({ id: -1 }).del()).rejects.toMatchObject({ code: '42501' });
         await expect(restrita('notificacao_outbox').where({ id: -1 }).del()).rejects.toMatchObject({ code: '42501' });
         vi.spyOn(db, 'transaction').mockImplementation(((acao: never) => restrita.transaction(acao)) as never);

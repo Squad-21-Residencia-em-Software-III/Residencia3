@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -60,12 +60,23 @@ const ATALHOS = [
 
 export default function HomePage() {
   const navigate = useNavigate();
-  const { usuario } = useAuth();
+  const { usuario, geracaoSessao, versaoSessao } = useAuth();
   const { pode } = usePermissao();
   // Indicadores e filas são do Dashboard gerencial (Admin, Gestor de Frota e Gestor SVO)
   const gerencial = pode('inicio.painelGerencial');
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
+  const contextoOperacao = JSON.stringify([
+    geracaoSessao,
+    versaoSessao,
+    usuario?.id,
+    usuario?.perfil,
+    gerencial,
+    podeAnalisar,
+    podeAgendar,
+  ]);
+  const contextoOperacaoRef = useRef(contextoOperacao);
+  const idRecarregamentoRef = useRef(0);
   const atalhos = ATALHOS.filter((atalho) => pode(atalho.permissao));
   /** Só navega para telas que o perfil pode abrir. */
   const irPara = (rota: string, permissao: Permissao) =>
@@ -80,7 +91,25 @@ export default function HomePage() {
   const [modalNovaSolicitacaoAberto, setModalNovaSolicitacaoAberto] = useState(false);
   const [mensagemFeedback, setMensagemFeedback] = useState<string | null>(null);
 
+  useLayoutEffect(() => {
+    if (contextoOperacaoRef.current === contextoOperacao) return;
+    contextoOperacaoRef.current = contextoOperacao;
+    idRecarregamentoRef.current += 1;
+    setMetricasApi(null);
+    setSolicitacoesPendentes([]);
+    setAguardandoAgendamento([]);
+    setErroMetricas(null);
+    setErroSolicitacoes(null);
+    setCarregando(gerencial);
+  }, [contextoOperacao, gerencial]);
+
   const carregarDados = useCallback(async () => {
+    const contexto = contextoOperacao;
+    if (contextoOperacaoRef.current !== contexto) return;
+    const idRecarregamento = ++idRecarregamentoRef.current;
+    const aindaAtual = () =>
+      contextoOperacaoRef.current === contexto && idRecarregamentoRef.current === idRecarregamento;
+
     // Sem o painel gerencial, não consulta a API (evita 403 para quem não tem acesso)
     if (!gerencial) {
       setCarregando(false);
@@ -96,9 +125,12 @@ export default function HomePage() {
       podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
     ]);
 
+    if (!aindaAtual()) return;
+
     if (metricasRes.status === 'fulfilled') {
       setMetricasApi(metricasRes.value);
     } else {
+      setMetricasApi(null);
       setErroMetricas('Não foi possível carregar os indicadores operacionais da frota.');
     }
 
@@ -106,11 +138,13 @@ export default function HomePage() {
       setSolicitacoesPendentes(solicitacoesRes.value);
       setAguardandoAgendamento(aprovadasRes.value);
     } else {
+      setSolicitacoesPendentes([]);
+      setAguardandoAgendamento([]);
       setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
     }
 
     setCarregando(false);
-  }, [gerencial, podeAnalisar, podeAgendar]);
+  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar]);
 
   useEffect(() => {
     carregarDados();
@@ -130,10 +164,24 @@ export default function HomePage() {
   const textoAguardando = (n: number) =>
     n === 1 ? '1 aprovada aguardando agendamento' : `${n} aprovadas aguardando agendamento`;
   const filaVazia = solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
+  // SCRUM-400: sem os indicadores (carregando ou erro) o cartão mostra "—", nunca um zero falso
+  const semIndicador = carregando ? '…' : '—';
+  const exibir = (n: number | null | undefined) => (metricasApi && n != null ? n : semIndicador);
+  const operacaoSvoSomente = !podeAnalisar && pode('viagens.alocarSvo');
+  const totalOrdensSvoAguardando = metricasApi?.ordens_svo_aguardando_alocacao ?? null;
   const totalViagensAtivas = metricasApi?.viagens_em_andamento ?? 0;
+  const viagensPorFrota = metricasApi?.viagens_em_andamento_por_frota;
   const veiculosDisponiveis = metricasApi?.veiculos_disponiveis.total ?? 0;
-  const frotaAdmDisp = metricasApi?.veiculos_disponiveis.administrativa ?? 0;
-  const svoDisp = metricasApi?.veiculos_disponiveis.svo ?? 0;
+  const frotaAdmDisp = metricasApi?.veiculos_disponiveis.administrativa ?? null;
+  const svoDisp = metricasApi?.veiculos_disponiveis.svo ?? null;
+  /** "2 Adm. • 1 SVO" quando o perfil vê as duas frotas; senão, o nome da única frota. */
+  const porFrota = (adm: number | null | undefined, svo: number | null | undefined, padrao: string) => {
+    if (!metricasApi) return carregando ? 'Carregando…' : 'Indicador indisponível';
+    if (adm != null && svo != null) return `${adm} Adm. • ${svo} SVO`;
+    if (adm != null) return 'Frota administrativa';
+    if (svo != null) return 'Frota SVO';
+    return padrao;
+  };
   const totalAlertas = metricasApi?.alertas.total ?? 0;
   const totalVeiculosManutencao = metricasApi?.alertas.veiculos_em_manutencao ?? 0;
   const totalCnhImpedida = metricasApi?.alertas.motoristas_cnh_impedida ?? metricasApi?.alertas.motoristas_cnh_vencida ?? 0;
@@ -182,15 +230,27 @@ export default function HomePage() {
       {/* 2. Indicadores Operacionais Executivos (KPIs integrados à API REST) */}
       {gerencial && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {operacaoSvoSomente ? (
+            <MetricCard
+              label="Ordens SVO aguardando alocação"
+              value={exibir(totalOrdensSvoAguardando)}
+              tone="warning"
+              icon={<Clock size={20} className="text-amber-600" />}
+              subtitle={metricasApi ? 'Alocar veículo e equipe' : carregando ? 'Carregando…' : 'Indicador indisponível'}
+              onClick={irPara('/viagens', 'viagens.acessar')}
+            />
+          ) : (
           <MetricCard
             label="Solicitações pendentes"
-            value={totalSolicitacoesPendentes}
+            value={exibir(metricasApi ? totalSolicitacoesPendentes : null)}
             tone="warning"
             icon={<Clock size={20} className="text-amber-600" />}
             subtitle={
-              podeAgendar && totalAguardandoAgendamento > 0
-                ? textoAguardando(totalAguardandoAgendamento)
-                : 'Ação de triagem requerida'
+              !metricasApi
+                ? carregando ? 'Carregando…' : 'Indicador indisponível'
+                : podeAgendar && totalAguardandoAgendamento > 0
+                  ? textoAguardando(totalAguardandoAgendamento)
+                  : 'Ação de triagem requerida'
             }
             onClick={irPara(
               podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
@@ -199,31 +259,36 @@ export default function HomePage() {
               'solicitacoes.acessar',
             )}
           />
+          )}
 
           <MetricCard
             label="Viagens em andamento"
-            value={totalViagensAtivas}
+            value={exibir(totalViagensAtivas)}
             tone="info"
             icon={<Navigation size={20} className="text-blue-600" />}
-            subtitle="Em deslocamento agora"
+            subtitle={porFrota(viagensPorFrota?.administrativa, viagensPorFrota?.svo, 'Em deslocamento agora')}
             onClick={irPara('/viagens', 'viagens.acessar')}
           />
 
           <MetricCard
             label="Veículos no pátio"
-            value={veiculosDisponiveis}
+            value={exibir(veiculosDisponiveis)}
             tone="success"
             icon={<ParkingSquare size={20} className="text-emerald-600" />}
-            subtitle={`${frotaAdmDisp} Adm. • ${svoDisp} SVO`}
+            subtitle={porFrota(frotaAdmDisp, svoDisp, 'Disponíveis agora')}
             onClick={irPara('/veiculos', 'veiculos.detalhes')}
           />
 
           <MetricCard
             label="Alertas da operação"
-            value={totalAlertas}
+            value={exibir(totalAlertas)}
             tone="danger"
             icon={<AlertTriangle size={20} className="text-rose-600" />}
-            subtitle={`${totalVeiculosManutencao} manutenção • ${totalCnhImpedida} CNH`}
+            subtitle={
+              metricasApi
+                ? `${totalVeiculosManutencao} manutenção • ${totalCnhImpedida} CNH`
+                : 'Indicador indisponível'
+            }
             onClick={irPara('/veiculos', 'veiculos.detalhes')}
           />
         </div>
@@ -283,8 +348,12 @@ export default function HomePage() {
                     Fila de Aprovação
                   </h2>
                 </div>
-                <Badge tone={solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
-                  {solicitacoesPendentes.length} pendente{solicitacoesPendentes.length !== 1 ? 's' : ''}
+                <Badge tone={carregando || erroSolicitacoes ? 'neutral' : solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
+                  {carregando
+                    ? '…'
+                    : erroSolicitacoes
+                      ? 'Indisponível'
+                      : `${solicitacoesPendentes.length} pendente${solicitacoesPendentes.length !== 1 ? 's' : ''}`}
                 </Badge>
               </div>
 
@@ -406,7 +475,7 @@ export default function HomePage() {
               <div className="flex items-center gap-2">
                 <ShieldAlert
                   size={18}
-                  className={totalAlertas > 0 ? 'text-danger' : 'text-success'}
+                  className={!metricasApi ? 'text-text-muted' : totalAlertas > 0 ? 'text-danger' : 'text-success'}
                 />
                 <h2 className="m-0 font-display text-sm font-semibold text-text sm:text-base">
                   Bloqueios & Regularidade
@@ -438,7 +507,9 @@ export default function HomePage() {
                       Motoristas com CNH Vencida
                     </div>
                     <div className="mt-0.5 text-xs text-text-muted">
-                      {totalCnhImpedida === 0
+                      {!metricasApi
+                        ? carregando ? 'Carregando…' : 'Indicador indisponível no momento.'
+                        : totalCnhImpedida === 0
                         ? 'Nenhum condutor impedido pela validade cadastrada.'
                         : `${totalCnhImpedida} motorista(s) impedidos pela validade cadastrada.`}
                     </div>
@@ -468,7 +539,9 @@ export default function HomePage() {
                       Veículos em Manutenção
                     </div>
                     <div className="mt-0.5 text-xs text-text-muted">
-                      {totalVeiculosManutencao === 0
+                      {!metricasApi
+                        ? carregando ? 'Carregando…' : 'Indicador indisponível no momento.'
+                        : totalVeiculosManutencao === 0
                         ? 'Toda a frota operacional ativa no pátio.'
                         : `${totalVeiculosManutencao} veículo(s) retidos para reparo/revisão.`}
                     </div>
