@@ -45,6 +45,22 @@ describe('solicitacaoExternaForm — CPF e CNPJ (numérico e alfanumérico, SCRU
     expect(cnpjValido('11.111.111/1111-11')).toBe(false);
   });
 
+  it('preserva caracteres inválidos e posições excedentes para rejeição explícita', () => {
+    const cpfComLetra = formatarCpf('529.982.247-25x');
+    const cpfExcedente = formatarCpf('529.982.247-251');
+    const cnpjExcedente = formatarCnpj('00.ABC.123/0001-86x');
+    const cnpjUnicode = formatarCnpj('00.abc.123/0001-86ß');
+
+    expect(cpfComLetra).toBe('529.982.247-25x');
+    expect(cpfExcedente).toBe('529.982.247-251');
+    expect(cnpjExcedente).toBe('00.ABC.123/0001-86X');
+    expect(cnpjUnicode).toBe('00.ABC.123/0001-86ß');
+    expect(cpfValido(cpfComLetra)).toBe(false);
+    expect(cpfValido(cpfExcedente)).toBe(false);
+    expect(cnpjValido(cnpjExcedente)).toBe(false);
+    expect(cnpjValido(cnpjUnicode)).toBe(false);
+  });
+
   it('monta payload estrito sem enviar campos ocultos ou incompatíveis entre PF, Instituição+CNPJ e Instituição+CPF', () => {
     const base = {
       ...criarEstadoInicialFormulario(),

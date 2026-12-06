@@ -287,6 +287,62 @@ describe(
       expect(payloadEnviado).not.toHaveProperty('cpf_solicitante');
     });
 
+    it('rejeita CPF colado com caracteres extras, permite corrigir e envia somente o CPF válido', async () => {
+      const user = userEvent.setup({ delay: null });
+      renderizarFluxoIntegrado();
+
+      await user.type(screen.getByLabelText(/nome completo/i), 'Cidadao Sintetico Teste');
+      const campoCpf = screen.getByLabelText(/^cpf/i);
+      await user.click(campoCpf);
+      await user.paste('529.982.247-25x');
+      await user.type(screen.getByLabelText(/telefone/i), '79999990000');
+      await user.type(screen.getByLabelText(/e-mail/i), 'cidadao@example.invalid');
+      await user.click(screen.getByRole('button', { name: /continuar/i }));
+
+      expect(campoCpf).toHaveValue('529.982.247-25x');
+      expect(screen.getByText(/informe um cpf válido/i)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/endereço da ocorrência/i)).not.toBeInTheDocument();
+      expect(solicitacaoExternaApi.criar).not.toHaveBeenCalled();
+
+      await user.clear(campoCpf);
+      await user.paste('012.345.678-90');
+      await user.click(screen.getByRole('button', { name: /continuar/i }));
+      await preencherEtapa2(user);
+      await preencherEtapa3(user);
+      await user.click(screen.getByRole('button', { name: /enviar solicitação svo/i }));
+
+      expect(await screen.findByText(/solicitação registrada com sucesso/i)).toBeInTheDocument();
+      const [payload] = vi.mocked(solicitacaoExternaApi.criar).mock.calls[0]!;
+      expect(payload.cpf_solicitante).toBe('01234567890');
+      expect(payload.cpf_solicitante).not.toContain('x');
+    });
+
+    it('não trunca CNPJ alfanumérico colado com caractere excedente e aceita a correção', async () => {
+      const user = userEvent.setup({ delay: null });
+      renderizarFluxoIntegrado();
+
+      await user.click(screen.getByRole('button', { name: /instituição \/ hospital/i }));
+      await user.type(screen.getByLabelText(/nome da instituição/i), 'Hospital Sintetico');
+      await user.type(screen.getByLabelText(/nome completo do responsável/i), 'Responsavel Sintetico');
+      const campoCnpj = screen.getByLabelText(/cnpj da instituição/i);
+      await user.click(campoCnpj);
+      await user.paste('00.ABC.123/0001-86x');
+      await user.type(screen.getByLabelText(/telefone/i), '79999990000');
+      await user.type(screen.getByLabelText(/e-mail/i), 'hospital@example.invalid');
+      await user.click(screen.getByRole('button', { name: /continuar/i }));
+
+      expect(campoCnpj).toHaveValue('00.ABC.123/0001-86X');
+      expect(screen.getByText(/informe um cnpj válido/i)).toBeInTheDocument();
+      expect(screen.queryByLabelText(/endereço da ocorrência/i)).not.toBeInTheDocument();
+      expect(solicitacaoExternaApi.criar).not.toHaveBeenCalled();
+
+      await user.clear(campoCnpj);
+      await user.paste('00.abc.123/0001-86');
+      expect(campoCnpj).toHaveValue('00.ABC.123/0001-86');
+      await user.click(screen.getByRole('button', { name: /continuar/i }));
+      expect(screen.getByLabelText(/endereço da ocorrência/i)).toBeInTheDocument();
+    });
+
     it('protege duplo clique, preserva tentativa imutável em falha ambígua (503/edição/Enter/429) e recupera via endpoint dedicado sem inventar status', async () => {
       const user = userEvent.setup({ delay: null });
       let rejeitarPrimeiro!: (erro: unknown) => void;

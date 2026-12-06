@@ -107,9 +107,10 @@ export function normalizarCnpj(valor: string): string {
     .replace(/[a-z]/g, (caractere) => caractere.toUpperCase());
 }
 
-/** Formata entrada de CPF (000.000.000-00) preservando apenas os 11 primeiros dígitos. */
+/** Formata CPF válido/incompleto; entradas inválidas e excedentes permanecem visíveis para rejeição. */
 export function formatarCpf(valor: string): string {
-  const digitos = valor.replace(/\D/g, '').slice(0, 11);
+  const digitos = normalizarCpf(valor);
+  if (!/^\d*$/.test(digitos)) return valor;
   if (digitos.length <= 3) return digitos;
   if (digitos.length <= 6) return `${digitos.slice(0, 3)}.${digitos.slice(3)}`;
   if (digitos.length <= 9)
@@ -120,13 +121,12 @@ export function formatarCpf(valor: string): string {
 /**
  * Formata entrada de CNPJ numérico ou alfanumérico (XX.XXX.XXX/XXXX-DD), preservando zeros
  * iniciais e convertendo letras ASCII para maiúsculas. Mantém eventual letra digitada nos
- * 2 últimos caracteres para que a validação sinalize claramente o erro de formato.
+ * caracteres inválidos ou excedentes para que a validação sinalize claramente o erro de formato.
  */
 export function formatarCnpj(valor: string): string {
-  const limpo = valor
-    .replace(/[a-z]/g, (caractere) => caractere.toUpperCase())
-    .replace(/[^0-9A-Z]/g, '')
-    .slice(0, 14);
+  const entrada = valor.replace(/[a-z]/g, (caractere) => caractere.toUpperCase());
+  const limpo = normalizarCnpj(entrada);
+  if (!/^[0-9A-Z]*$/.test(limpo)) return entrada;
   if (limpo.length <= 2) return limpo;
   if (limpo.length <= 5) return `${limpo.slice(0, 2)}.${limpo.slice(2)}`;
   if (limpo.length <= 8) return `${limpo.slice(0, 2)}.${limpo.slice(2, 5)}.${limpo.slice(5)}`;

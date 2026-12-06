@@ -8,7 +8,7 @@ import { RECURSOS_BACKEND } from '../config/recursosBackend';
 
 import TriagemSvoPage from './TriagemSvoPage';
 import { DrawerTriagemSvo } from './triagemSvo/DrawerTriagemSvo';
-import { solicitacoesSvoApi } from '../services/api/solicitacoesSvoApi';
+import { solicitacoesSvoApi, type DetalhesExternosTriagem, type RespostaRevelacaoDocumentos } from '../services/api/solicitacoesSvoApi';
 import { ApiError } from '../services/api/http';
 import type {
   ConfirmacaoSvo,
@@ -32,11 +32,12 @@ vi.mock('../services/api/solicitacoesSvoApi', () => ({
   },
 }));
 
-const sessao = vi.hoisted(() => ({ perfil: 'GESTOR_SVO' }));
+const sessao = vi.hoisted(() => ({ perfil: 'GESTOR_SVO', usuarioId: 1, versaoSessao: 0 }));
 
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({
-    usuario: { id: 1, nome: 'Gestor SVO', perfil: sessao.perfil },
+    usuario: { id: sessao.usuarioId, nome: 'Gestor SVO', perfil: sessao.perfil },
+    versaoSessao: sessao.versaoSessao,
     temPerfil: (...perfis: string[]) => perfis.includes(sessao.perfil),
   }),
 }));
@@ -84,10 +85,66 @@ async function abrirSolicitacao(id: number) {
   return screen.findByRole('dialog');
 }
 
+function detalhesExternosSinteticos(): DetalhesExternosTriagem {
+  return {
+    tipo_solicitante: 'INSTITUICAO',
+    nome_instituicao: 'Hospital Regional Sintetico',
+    nome_solicitante: 'Responsavel Sintetico',
+    telefone_solicitante: '(79) 98888-1122',
+    email_solicitante: 'triagem@example.invalid',
+    documento_solicitante: { tipo: 'CNPJ', titular: 'INSTITUICAO', valor_mascarado: '**.***.123/0001-**' },
+    nome_falecido: 'Paciente Sintetico',
+    documento_falecido_mascarado: 'PR********55',
+    possui_documento_falecido: true,
+    data_hora_ocorrencia: '2026-12-05T12:00:00.000Z',
+    descricao_ocorrencia: 'Descricao externa sintetica.',
+    local_ocorrencia: 'Av. Sintetica, Aracaju',
+    local_lat: -10.9167,
+    local_lng: -37.0717,
+    numero_imovel: '400',
+    sem_numero_imovel: false,
+    complemento_ocorrencia: 'Ala Norte',
+    ponto_referencia: 'Portaria',
+    latitude_ocorrencia: -10.9167,
+    longitude_ocorrencia: -37.0717,
+    fora_area_cobertura: true,
+    possui_informacoes_medicas: true,
+    versao_aviso_privacidade: '2026-11-v1',
+    versao_dados: 2,
+    versao_conferida: null,
+  };
+}
+
+function respostaDocumentos(id: number, valor: string, falecido: string): RespostaRevelacaoDocumentos {
+  return {
+    solicitacao_id: id,
+    escopo: 'DOCUMENTOS',
+    documento_solicitante: { tipo: 'CNPJ', titular: 'INSTITUICAO', valor, valor_formatado: valor },
+    documento_falecido: falecido,
+  };
+}
+
+async function confirmarRevelacao(painel: HTMLElement, botao: string) {
+  await userEvent.click(within(painel).getByRole('button', { name: botao }));
+  await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar acesso' }));
+}
+
+function promessaControlada<T>() {
+  let resolve!: (valor: T) => void;
+  let reject!: (erro: unknown) => void;
+  const promise = new Promise<T>((resolver, rejeitar) => {
+    resolve = resolver;
+    reject = rejeitar;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('TriagemSvoPage', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     sessao.perfil = 'GESTOR_SVO';
+    sessao.usuarioId = 1;
+    sessao.versaoSessao = 0;
     RECURSOS_BACKEND.recusaSvo = false;
   });
 
@@ -502,6 +559,159 @@ describe('TriagemSvoPage', () => {
     expect(within(painel).queryByText('Hospital Regional Sintetico')).not.toBeInTheDocument();
   });
 
+  it('SCRUM-411: 404 em qualquer escopo remove documentos, informações médicas e snapshot externo', async () => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+    api.detalhesExternos.mockResolvedValue(detalhesExternosSinteticos());
+    api.revelarDadosExternos
+      .mockResolvedValueOnce(respostaDocumentos(5, '00.ABC.123/0001-86', 'PRONT-88776655'))
+      .mockRejectedValueOnce(new ApiError('Dados externos indisponíveis', 404))
+      .mockResolvedValueOnce({ solicitacao_id: 5, escopo: 'INFORMACOES_MEDICAS', informacoes_medicas: 'Nota clinica sintetica' })
+      .mockRejectedValueOnce(new ApiError('Dados externos indisponíveis', 404));
+
+    render(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    expect(await within(painel).findByText('00.ABC.123/0001-86')).toBeInTheDocument();
+    await confirmarRevelacao(painel, 'Consultar informações médicas');
+    expect(await within(painel).findByText('Dados externos indisponíveis')).toBeInTheDocument();
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('PRONT-88776655')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Hospital Regional Sintetico')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Descricao externa sintetica.')).not.toBeInTheDocument();
+
+    await userEvent.click(within(painel).getByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Consultar informações médicas');
+    expect(await within(painel).findByText('Nota clinica sintetica')).toBeInTheDocument();
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    expect(await within(painel).findByText('Dados externos indisponíveis')).toBeInTheDocument();
+    expect(within(painel).queryByText('Nota clinica sintetica')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Hospital Regional Sintetico')).not.toBeInTheDocument();
+  });
+
+  it.each([401, 403])('limpa documentos e snapshot quando a sessão perde acesso (%s)', async (status) => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+    api.detalhesExternos.mockResolvedValue(detalhesExternosSinteticos());
+    api.revelarDadosExternos
+      .mockResolvedValueOnce(respostaDocumentos(5, '00.ABC.123/0001-86', 'PRONT-88776655'))
+      .mockRejectedValueOnce(new ApiError('Acesso revogado', status));
+
+    render(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    expect(await within(painel).findByText('00.ABC.123/0001-86')).toBeInTheDocument();
+
+    await confirmarRevelacao(painel, 'Consultar informações médicas');
+    expect(await within(painel).findByText('Acesso revogado')).toBeInTheDocument();
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('PRONT-88776655')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Hospital Regional Sintetico')).not.toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+  });
+
+  it('SCRUM-411: conflito de versão descarta revelações e recarrega apenas a projeção mascarada', async () => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+    api.detalhesExternos.mockResolvedValue(detalhesExternosSinteticos());
+    api.revelarDadosExternos
+      .mockResolvedValueOnce(respostaDocumentos(5, '00.ABC.123/0001-86', 'PRONT-88776655'))
+      .mockRejectedValueOnce(new ApiError('Os dados foram atualizados. Consulte novamente.', 409, [], 'VERSAO_DESATUALIZADA'))
+      .mockResolvedValueOnce(respostaDocumentos(5, '00.ABC.123/0001-86', 'PRONT-88776655'));
+
+    render(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    expect(await within(painel).findByText('00.ABC.123/0001-86')).toBeInTheDocument();
+
+    await confirmarRevelacao(painel, 'Consultar informações médicas');
+    expect(await within(painel).findByText('Dados atualizados. Confira a versão atual antes de decidir novamente.')).toBeInTheDocument();
+    expect(api.detalhesExternos).toHaveBeenCalledTimes(2);
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('PRONT-88776655')).not.toBeInTheDocument();
+    expect(within(painel).getByText('**.***.123/0001-**')).toBeInTheDocument();
+
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    expect(await within(painel).findByText('00.ABC.123/0001-86')).toBeInTheDocument();
+    expect(api.revelarDadosExternos).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['sucesso', '404'] as const)('ignora resposta %s atrasada da solicitação anterior após abrir outra', async (resultado) => {
+    const pendente = promessaControlada<RespostaRevelacaoDocumentos>();
+    api.buscarPorId.mockImplementation(async (id) => ({
+      ...solicitacao(id, { canal_origem: 'EXTERNA', registrante_id: null }),
+      ordem: null,
+    }));
+    api.detalhesExternos.mockResolvedValue(detalhesExternosSinteticos());
+    api.revelarDadosExternos
+      .mockImplementationOnce(() => pendente.promise)
+      .mockResolvedValueOnce(respostaDocumentos(6, 'CNPJ-B-6', 'DOC-B-6'));
+
+    const { rerender } = render(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    await waitFor(() => expect(api.revelarDadosExternos).toHaveBeenCalledTimes(1));
+
+    rerender(<DrawerTriagemSvo solicitacaoId={6} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    await waitFor(() => expect(api.buscarPorId).toHaveBeenCalledWith(6));
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    expect(await within(painel).findByText('CNPJ-B-6')).toBeInTheDocument();
+
+    if (resultado === 'sucesso') {
+      await act(async () => pendente.resolve(respostaDocumentos(5, 'CNPJ-A-5', 'DOC-A-5')));
+    } else {
+      await act(async () => pendente.reject(new ApiError('Dados externos indisponíveis', 404)));
+    }
+
+    expect(within(painel).getByText('CNPJ-B-6')).toBeInTheDocument();
+    expect(within(painel).getByText('DOC-B-6')).toBeInTheDocument();
+    expect(within(painel).queryByText('CNPJ-A-5')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('DOC-A-5')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Dados externos indisponíveis')).not.toBeInTheDocument();
+  });
+
+  it.each(['fechar e reabrir', 'trocar usuário e sessão'] as const)('não restaura revelação pendente após %s', async (mudanca) => {
+    const pendente = promessaControlada<RespostaRevelacaoDocumentos>();
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+    api.detalhesExternos.mockResolvedValue(detalhesExternosSinteticos());
+    api.revelarDadosExternos.mockImplementationOnce(() => pendente.promise);
+
+    const { rerender } = render(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    await waitFor(() => expect(api.revelarDadosExternos).toHaveBeenCalledTimes(1));
+
+    if (mudanca === 'fechar e reabrir') {
+      rerender(<DrawerTriagemSvo solicitacaoId={null} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+      rerender(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    } else {
+      sessao.usuarioId = 2;
+      sessao.versaoSessao += 1;
+      rerender(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    }
+    await waitFor(() => expect(api.buscarPorId).toHaveBeenCalledTimes(2));
+    await act(async () => pendente.resolve(respostaDocumentos(5, '00.ABC.123/0001-86', 'PRONT-88776655')));
+
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('PRONT-88776655')).not.toBeInTheDocument();
+    expect(within(painel).getByRole('button', { name: 'Consultar detalhes externos' })).toBeInTheDocument();
+  });
+
   it('abre o snapshot atual e descarta o rascunho em conflito sem trocar sua versão', async () => {
     const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null, local_ocorrencia: 'Rua A', local_lat: -10.9, local_lng: -37 });
     api.listar.mockResolvedValue(lista([externo]));
@@ -536,7 +746,7 @@ describe('TriagemSvoPage', () => {
     api.detalhesExternos.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({
       ...snapshot, local_ocorrencia: 'Rua C', versao_dados: 4, versao_conferida: null,
     });
-    api.corrigirLocal.mockRejectedValueOnce(new ApiError('Versão desatualizada', 409));
+    api.corrigirLocal.mockRejectedValueOnce(new ApiError('Versão desatualizada', 409, [], 'VERSAO_DESATUALIZADA'));
     render(<TriagemSvoPage />);
     const painel = await abrirSolicitacao(5);
     await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));

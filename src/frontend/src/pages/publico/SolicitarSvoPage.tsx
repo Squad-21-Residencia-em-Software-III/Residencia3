@@ -1115,7 +1115,6 @@ export default function SolicitarSvoPage() {
                         autoCapitalize="characters"
                         spellCheck={false}
                         value={estado.cnpjSolicitante}
-                        maxLength={18}
                         placeholder="00.000.000/0001-00 ou 12.ABC.345/01DE-35"
                         onChange={(e) =>
                           atualizarCampo('cnpjSolicitante', formatarCnpj(e.target.value))
@@ -1144,7 +1143,6 @@ export default function SolicitarSvoPage() {
                         autoComplete="off"
                         inputMode="numeric"
                         value={estado.cpfSolicitante}
-                        maxLength={14}
                         placeholder="000.000.000-00"
                         onChange={(e) =>
                           atualizarCampo('cpfSolicitante', formatarCpf(e.target.value))

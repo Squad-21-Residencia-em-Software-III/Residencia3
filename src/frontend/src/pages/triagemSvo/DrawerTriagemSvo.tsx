@@ -121,36 +121,42 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const ultimaAcao = useRef(0);
   const acaoAtiva = useRef(false);
 
-  const invalidarAcesso = useCallback((error: unknown) => {
-    if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) return false;
-    ++ultimaConsulta.current;
+  const limparDadosExternos = useCallback(() => {
     ++ultimaAcao.current;
     acaoAtiva.current = false;
-    setDetalhe(null);
+    setEnviando(false);
+    setIniciandoAnalise(false);
     setDadosExternos(null);
     setDocumentosRevelados(null);
     setInformacoesMedicasReveladas(null);
     setRevelacaoPendente(null);
+    setEdicao(null);
     setLocal('');
     setCoordenadas(null);
-    setEdicao(null);
+    setPendenciaMapa({ processando: false, coordenadasPendentes: false });
     setConfirmacaoExterna(null);
+    setDialogoAberto(false);
+    setConfirmarRecusa(false);
+    setErroExterno(null);
+  }, []);
+
+  const invalidarAcesso = useCallback((error: unknown) => {
+    if (!(error instanceof ApiError) || ![401, 403].includes(error.status)) return false;
+    ++ultimaConsulta.current;
+    limparDadosExternos();
+    setDetalhe(null);
 
     setMotivo('');
     setMotivoPublico('');
     setJustificativaCancelamento('');
     setMensagemCancelamento('');
     setModoRecusa(false);
-    setDialogoAberto(false);
-    setConfirmarRecusa(false);
     setDecisaoCancelamento(null);
-    setEnviando(false);
-    setIniciandoAnalise(false);
     setCarregando(false);
     setAcessoNegado(true);
     setErroCarga(mensagemDeErro(error));
     return true;
-  }, []);
+  }, [limparDadosExternos]);
 
   const carregar = useCallback(async (id: number) => {
     const consulta = ++ultimaConsulta.current;
@@ -162,53 +168,39 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (consulta !== ultimaConsulta.current) return;
       if (invalidarAcesso(error)) return;
+      if (error instanceof ApiError && error.status === 404) limparDadosExternos();
       setDetalhe(null);
       setErroCarga(mensagemDeErro(error));
     } finally {
       if (consulta === ultimaConsulta.current) setCarregando(false);
     }
-  }, [invalidarAcesso]);
+  }, [invalidarAcesso, limparDadosExternos]);
 
   useLayoutEffect(() => {
-    acaoAtiva.current = false;
-    setIniciandoAnalise(false);
+    limparDadosExternos();
     setErroAnalise(null);
     setAcessoNegado(false);
     setDecisaoCancelamento(null);
     setJustificativaCancelamento('');
     setMensagemCancelamento('');
     setErroCancelamento(null);
-    setDadosExternos(null);
-    setDocumentosRevelados(null);
-    setInformacoesMedicasReveladas(null);
-    setRevelacaoPendente(null);
-    setErroExterno(null);
-    setLocal('');
-    setCoordenadas(null);
-    setEdicao(null);
-    setConfirmacaoExterna(null);
-
-    setPendenciaMapa({ processando: false, coordenadasPendentes: false });
     setDetalhe(null);
     setErroCarga(null);
     setErroConfirmacao(null);
     setConfirmadaAgora(false);
-    setDialogoAberto(false);
     setModoRecusa(false);
     setMotivo('');
     setMotivoPublico('');
     setErroMotivoPublico(null);
-    setConfirmarRecusa(false);
     setErroMotivo(null);
     setErroRecusa(null);
     setRecusadaAgora(false);
-    setEnviando(false);
     if (solicitacaoId !== null && podeAnalisar) void carregar(solicitacaoId);
     return () => {
       ++ultimaConsulta.current;
       ++ultimaAcao.current;
     };
-  }, [solicitacaoId, carregar, podeAnalisar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
+  }, [solicitacaoId, carregar, limparDadosExternos, podeAnalisar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
 
   async function confirmar() {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;
@@ -232,8 +224,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       if (confirmacao !== ultimaAcao.current) return;
 
       if (invalidarAcesso(error)) return;
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroConfirmacao(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) {
         void carregar(id);
       }
     } finally {
@@ -268,8 +261,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
       if (invalidarAcesso(error)) return;
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroAnalise(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
@@ -333,8 +327,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
       if (invalidarAcesso(error)) return;
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroRecusa(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
@@ -351,6 +346,44 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setCoordenadas(local_lat != null && local_lng != null ? { latitude: local_lat, longitude: local_lng } : null);
     setEdicao({ versao: versao_dados, numero_imovel, sem_numero_imovel, complemento_ocorrencia, ponto_referencia });
     setErroExterno(null);
+  }
+
+  async function recarregarDadosMascarados(id: number) {
+    const consulta = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    try {
+      const atualizado = await solicitacoesSvoApi.detalhesExternos(id);
+      if (consulta === ultimaAcao.current) {
+        setDadosExternos(atualizado);
+        setErroExterno('Dados atualizados. Confira a versão atual antes de decidir novamente.');
+      }
+    } catch (error) {
+      if (consulta !== ultimaAcao.current || invalidarAcesso(error)) return;
+      if (error instanceof ApiError && error.status === 404) limparDadosExternos();
+      setErroExterno(mensagemDeErro(error));
+    } finally {
+      if (consulta === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+      }
+    }
+  }
+
+  function invalidarSnapshotExterno(error: unknown, id: number): boolean {
+    if (!(error instanceof ApiError)) return false;
+    const indisponivel = error.status === 404;
+    const desatualizado = error.status === 409 && error.codigo === 'VERSAO_DESATUALIZADA';
+    if (!indisponivel && !desatualizado) return false;
+
+    limparDadosExternos();
+    if (desatualizado) {
+      void carregar(id);
+      void recarregarDadosMascarados(id);
+    } else {
+      setErroExterno(mensagemDeErro(error));
+    }
+    return true;
   }
 
   async function executarExterno(tipo: 'DETALHES' | 'LOCAL' | 'AUTENTICIDADE') {
@@ -392,23 +425,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       }
     } catch (error) {
       if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
-      setErroExterno(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) {
-        setDadosExternos(null);
-        setDocumentosRevelados(null);
-        setInformacoesMedicasReveladas(null);
-        setEdicao(null);
-        void carregar(id);
-        try {
-          const atualizado = await solicitacoesSvoApi.detalhesExternos(id);
-          if (acao === ultimaAcao.current) {
-            setDadosExternos(atualizado);
-            setErroExterno('Dados atualizados. Confira a versão atual antes de decidir novamente.');
-          }
-        } catch (falha) {
-          if (acao === ultimaAcao.current && !invalidarAcesso(falha)) setErroExterno(mensagemDeErro(falha));
-        }
-      }
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
+      if (!snapshotInvalidado) setErroExterno(mensagemDeErro(error));
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) {
         acaoAtiva.current = false;
@@ -455,6 +474,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       }
     } catch (error) {
       if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
+      invalidarSnapshotExterno(error, id);
       setErroExterno(mensagemDeErro(error));
     } finally {
       if (acao === ultimaAcao.current) {
@@ -492,8 +512,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
       setDecisaoCancelamento(null);
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
       setErroCancelamento(mensagemDeErro(error));
-      if (error instanceof ApiError && error.status === 409) void carregar(id);
+      if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {
       if (acao === ultimaAcao.current) { acaoAtiva.current = false; setEnviando(false); }
     }
