@@ -23,7 +23,7 @@ A SCRUM-295 é responsável por inventário, simulação, autorização e execu�
 
 | Área | Tratamento após retenção autorizada |
 | --- | --- |
-| Identidade, contato e saúde | Remover nome, CPF, telefone, e-mail, documento e nome do falecido, instituição identificável, informações clínicas, descrição e data/hora exata da ocorrência. |
+| Identidade, contato e saúde | Remover nome, CPF, CNPJ (`SCRUM-411`), telefone, e-mail, documento e nome do falecido, instituição identificável, informações clínicas, descrição e data/hora exata da ocorrência. |
 | Localização e textos livres | Descaracterizar `local_ocorrencia`, remover número, complemento, referência e coordenadas. Limpar observações, motivo interno, recusa pública, razões e justificativas do cancelamento e texto livre relacionável. Inventariar cópias em ordens, evidências, rotas, serviços de mapas, logs, notificações, caches, exportações e backups. Aplicar às cópias a política da categoria correspondente ou a preservação legal documentada. |
 | Acompanhamento | Remover a credencial protegida, seus digests e a chave de idempotência ao consolidar o tratamento. O prazo de consulta pública encerra em até 30 dias, independentemente do tratamento posterior. |
 | Histórico mínimo | Preservar chaves relacionais, canal, estado operacional, ordens, vínculos indispensáveis, odômetro e auditoria segregada. O protocolo pode continuar como identificador opaco indisponível publicamente. A auditoria do tratamento registra evento, responsável, horário e motivo categorizado, sem transportar os dados tratados. |

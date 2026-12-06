@@ -26,6 +26,7 @@ vi.mock('../services/api/solicitacoesSvoApi', () => ({
     iniciarAnalise: vi.fn(),
     decidirCancelamento: vi.fn(),
     detalhesExternos: vi.fn(),
+    revelarDadosExternos: vi.fn(),
     registrarVerificacao: vi.fn(),
     corrigirLocal: vi.fn(),
   },
@@ -352,19 +353,48 @@ describe('TriagemSvoPage', () => {
     expect(within(painel).queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
   });
 
-  it('consulta detalhes somente sob demanda e registra conferência manual explícita', async () => {
+  it('consulta detalhes somente sob demanda, exibe documentos mascarados e registra conferência manual explícita', async () => {
     const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
     api.listar.mockResolvedValue(lista([externo]));
     api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
-    api.detalhesExternos.mockResolvedValue({ tipo_solicitante: 'PESSOA_FISICA', nome_instituicao: null,
-      data_hora_ocorrencia: '2026-11-12T12:00:00.000Z', numero_imovel: '10', sem_numero_imovel: false,
-      complemento_ocorrencia: null, ponto_referencia: null, versao_dados: 1, versao_conferida: null, local_ocorrencia: 'Rua A', local_lat: null, local_lng: null });
+    api.detalhesExternos.mockResolvedValue({
+      tipo_solicitante: 'PESSOA_FISICA',
+      nome_instituicao: null,
+      nome_solicitante: 'Maria Sintetica',
+      telefone_solicitante: '(79) 99999-0000',
+      email_solicitante: 'maria@example.invalid',
+      documento_solicitante: { tipo: 'CPF', titular: 'SOLICITANTE', valor_mascarado: '***.982.247-**' },
+      nome_falecido: 'Joao Falecido',
+      documento_falecido_mascarado: null,
+      possui_documento_falecido: false,
+      data_hora_ocorrencia: '2026-11-12T12:00:00.000Z',
+      descricao_ocorrencia: 'Ocorrencia em domicilio.',
+      numero_imovel: '10',
+      sem_numero_imovel: false,
+      complemento_ocorrencia: null,
+      ponto_referencia: null,
+      latitude_ocorrencia: null,
+      longitude_ocorrencia: null,
+      fora_area_cobertura: false,
+      possui_informacoes_medicas: false,
+      versao_aviso_privacidade: '2026-11-v1',
+      versao_dados: 1,
+      versao_conferida: null,
+      local_ocorrencia: 'Rua A',
+      local_lat: null,
+      local_lng: null,
+    });
     api.registrarVerificacao.mockResolvedValue({ solicitacao_id: 5, registrada: true, versao: 1 });
     render(<TriagemSvoPage />);
     const painel = await abrirSolicitacao(5);
     expect(api.detalhesExternos).not.toHaveBeenCalled();
     await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
-    expect(await within(painel).findByText('PESSOA_FISICA')).toBeInTheDocument();
+    expect(await within(painel).findByText('Pessoa Física')).toBeInTheDocument();
+    expect(within(painel).getByText('Maria Sintetica')).toBeInTheDocument();
+    expect(within(painel).getByText('***.982.247-**')).toBeInTheDocument();
+    expect(within(painel).getByText('Joao Falecido')).toBeInTheDocument();
+    expect(within(painel).getByText('Ocorrencia em domicilio.')).toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Consultar informações médicas' })).not.toBeInTheDocument();
     await userEvent.click(within(painel).getByRole('button', { name: 'Registrar conferência manual' }));
     expect(api.registrarVerificacao).not.toHaveBeenCalled();
     await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
@@ -372,14 +402,137 @@ describe('TriagemSvoPage', () => {
     expect(api.registrarVerificacao).toHaveBeenCalledWith(5, 1);
   });
 
+  it('SCRUM-411: revela documentos completos e informações médicas apenas após confirmação explícita, permite ocultar e limpa estado em 403/troca de registro', async () => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    api.buscarPorId.mockImplementation(async (id) => ({
+      ...solicitacao(id, { canal_origem: 'EXTERNA', registrante_id: null }),
+      ordem: null,
+    }));
+    api.detalhesExternos.mockResolvedValue({
+      tipo_solicitante: 'INSTITUICAO',
+      nome_instituicao: 'Hospital Regional Sintetico',
+      nome_solicitante: 'Responsavel Clinico',
+      telefone_solicitante: '(79) 98888-1122',
+      email_solicitante: 'triagem@hospital.invalid',
+      documento_solicitante: {
+        tipo: 'CNPJ',
+        titular: 'INSTITUICAO',
+        valor_mascarado: '**.***.123/0001-**',
+      },
+      nome_falecido: 'Paciente Sintetico',
+      documento_falecido_mascarado: 'PR********55',
+      possui_documento_falecido: true,
+      data_hora_ocorrencia: '2026-12-05T12:00:00.000Z',
+      descricao_ocorrencia: 'Encaminhamento institucional.',
+      numero_imovel: '400',
+      sem_numero_imovel: false,
+      complemento_ocorrencia: 'Ala Norte',
+      ponto_referencia: 'Portaria',
+      latitude_ocorrencia: -10.9167,
+      longitude_ocorrencia: -37.0717,
+      fora_area_cobertura: true,
+      possui_informacoes_medicas: true,
+      versao_aviso_privacidade: '2026-11-v1',
+      versao_dados: 2,
+      versao_conferida: null,
+      local_ocorrencia: 'Av. Sintetica, Aracaju',
+      local_lat: -10.9167,
+      local_lng: -37.0717,
+    });
+    api.revelarDadosExternos
+      .mockResolvedValueOnce({
+        solicitacao_id: 5,
+        escopo: 'DOCUMENTOS',
+        documento_solicitante: {
+          tipo: 'CNPJ',
+          titular: 'INSTITUICAO',
+          valor: '00ABC123000186',
+          valor_formatado: '00.ABC.123/0001-86',
+        },
+        documento_falecido: 'PRONT-88776655',
+      })
+      .mockResolvedValueOnce({
+        solicitacao_id: 5,
+        escopo: 'INFORMACOES_MEDICAS',
+        informacoes_medicas: 'Observacao clinica sensivel',
+      });
+
+    const { rerender } = render(
+      <DrawerTriagemSvo solicitacaoId={externo.id} onClose={vi.fn()} onAtualizada={vi.fn()} />,
+    );
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+
+    expect(await within(painel).findByText('Hospital Regional Sintetico')).toBeInTheDocument();
+    expect(within(painel).getByText('**.***.123/0001-**')).toBeInTheDocument();
+    expect(within(painel).getByText('PR********55')).toBeInTheDocument();
+    expect(within(painel).getByText(/Fora da área padrão de Sergipe/)).toBeInTheDocument();
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Observacao clinica sensivel')).not.toBeInTheDocument();
+
+    // Revela documentos completos mediante confirmação explícita
+    await userEvent.click(within(painel).getByRole('button', { name: 'Revelar documentos completos' }));
+    expect(api.revelarDadosExternos).not.toHaveBeenCalled();
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar acesso' }));
+    expect(api.revelarDadosExternos).toHaveBeenCalledWith(5, {
+      escopo: 'DOCUMENTOS',
+      finalidade: 'CONFERENCIA_IDENTIFICACAO',
+    });
+    expect(await within(painel).findByText('00.ABC.123/0001-86')).toBeInTheDocument();
+    expect(within(painel).getByText('PRONT-88776655')).toBeInTheDocument();
+
+    // Revela informações médicas mediante confirmação separada
+    await userEvent.click(within(painel).getByRole('button', { name: 'Consultar informações médicas' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar acesso' }));
+    expect(api.revelarDadosExternos).toHaveBeenCalledWith(5, {
+      escopo: 'INFORMACOES_MEDICAS',
+      finalidade: 'TRIAGEM_CLINICA_SVO',
+    });
+    expect(await within(painel).findByText('Observacao clinica sensivel')).toBeInTheDocument();
+
+    // Ocultar documentos volta imediatamente para o valor mascarado
+    await userEvent.click(within(painel).getByRole('button', { name: 'Ocultar documentos completos' }));
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).getByText('**.***.123/0001-**')).toBeInTheDocument();
+
+    // Trocar de solicitação limpa os dados revelados em memória
+    rerender(<DrawerTriagemSvo solicitacaoId={6} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    await waitFor(() => expect(api.buscarPorId).toHaveBeenCalledWith(6));
+    expect(within(painel).queryByText('Observacao clinica sensivel')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Hospital Regional Sintetico')).not.toBeInTheDocument();
+  });
+
   it('abre o snapshot atual e descarta o rascunho em conflito sem trocar sua versão', async () => {
     const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null, local_ocorrencia: 'Rua A', local_lat: -10.9, local_lng: -37 });
     api.listar.mockResolvedValue(lista([externo]));
     api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
-    const snapshot = { tipo_solicitante: 'PESSOA_FISICA', nome_instituicao: null,
-      data_hora_ocorrencia: '2026-11-12T12:00:00.000Z', numero_imovel: null, sem_numero_imovel: true,
-      complemento_ocorrencia: 'Ala B', ponto_referencia: null, versao_dados: 3, versao_conferida: 3,
-      local_ocorrencia: 'Rua B', local_lat: null, local_lng: null };
+    const snapshot = {
+      tipo_solicitante: 'PESSOA_FISICA',
+      nome_instituicao: null,
+      nome_solicitante: 'Maria Sintetica',
+      telefone_solicitante: '(79) 99999-0000',
+      email_solicitante: 'maria@example.invalid',
+      documento_solicitante: { tipo: 'CPF' as const, titular: 'SOLICITANTE' as const, valor_mascarado: '***.982.247-**' },
+      nome_falecido: 'Joao Falecido',
+      documento_falecido_mascarado: null,
+      possui_documento_falecido: false,
+      data_hora_ocorrencia: '2026-11-12T12:00:00.000Z',
+      descricao_ocorrencia: 'Ocorrencia sintetica.',
+      numero_imovel: null,
+      sem_numero_imovel: true,
+      complemento_ocorrencia: 'Ala B',
+      ponto_referencia: null,
+      latitude_ocorrencia: null,
+      longitude_ocorrencia: null,
+      fora_area_cobertura: false,
+      possui_informacoes_medicas: false,
+      versao_aviso_privacidade: '2026-11-v1',
+      versao_dados: 3,
+      versao_conferida: 3,
+      local_ocorrencia: 'Rua B',
+      local_lat: null,
+      local_lng: null,
+    };
     api.detalhesExternos.mockResolvedValueOnce(snapshot).mockResolvedValueOnce({
       ...snapshot, local_ocorrencia: 'Rua C', versao_dados: 4, versao_conferida: null,
     });
