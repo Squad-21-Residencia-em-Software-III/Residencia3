@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../services/api/http';
@@ -113,5 +113,62 @@ describe('MotoristasPage (SCRUM-308)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Associação ausente');
     expect(screen.queryByRole('button', { name: 'Cadastrar motorista' })).toBeNull();
     expect(screen.queryByText('Ana Frota')).toBeNull();
+  });
+});
+
+describe('MotoristasPage: usuários motoristas sem CNH (SCRUM-314)', () => {
+  const semCnh = [{ id: 30, nome: 'Caio Sem CNH', perfil: 'MOTORISTA_FROTA' as const }];
+
+  it('avisa quem tem perfil de motorista mas ainda não aparece por falta de CNH', async () => {
+    vi.mocked(motoristasApi.listarUsuariosElegiveis).mockResolvedValue(semCnh);
+    await renderizar('GESTOR_FROTA');
+
+    expect(await screen.findByText('1 usuário(s) com perfil de motorista sem CNH cadastrada')).toBeTruthy();
+    expect(screen.getByText('Caio Sem CNH')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cadastrar CNH de Caio Sem CNH' })).toBeTruthy();
+  });
+
+  it('sem a flag de escrita, não consulta nem mostra o aviso', async () => {
+    vi.mocked(motoristasApi.listarUsuariosElegiveis).mockResolvedValue(semCnh);
+    await renderizar('ADMINISTRADOR', false);
+
+    expect(screen.queryByText(/sem CNH cadastrada/)).toBeNull();
+    expect(motoristasApi.listarUsuariosElegiveis).not.toHaveBeenCalled();
+  });
+
+  it('falha na consulta de pendentes não derruba a listagem', async () => {
+    vi.mocked(motoristasApi.listarUsuariosElegiveis).mockRejectedValue(new Error('fora do ar'));
+    await renderizar('ADMINISTRADOR');
+
+    expect(screen.getByText('Beto SVO')).toBeTruthy();
+    expect(screen.queryByText(/sem CNH cadastrada/)).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('cadastra pelo aviso, limpa a busca e mostra o novo motorista na lista', async () => {
+    const novo: Motorista = { id: 3, usuario_id: 30, nome: 'Caio Sem CNH', cnh_final: '7890', categoria_cnh: 'B', validade_cnh: '2030-12-31', tipo_motorista: 'FROTA', status: 'DISPONIVEL' };
+    vi.mocked(motoristasApi.listarUsuariosElegiveis).mockResolvedValueOnce(semCnh).mockResolvedValueOnce(semCnh).mockResolvedValue([]);
+    vi.mocked(motoristasApi.criar).mockResolvedValueOnce({ ...novo, cnh_vencida: false });
+    vi.mocked(motoristasApi.listar).mockResolvedValueOnce(lista).mockResolvedValue([...lista, novo]);
+    await renderizar('ADMINISTRADOR');
+
+    // Busca ativa que esconderia o novo cadastro
+    fireEvent.change(screen.getByPlaceholderText('Buscar por nome...'), { target: { value: 'Ana' } });
+    expect(screen.queryByText('Beto SVO')).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cadastrar CNH de Caio Sem CNH' }));
+    const dialogo = await screen.findByRole('dialog', { name: 'Cadastrar Motorista' });
+    await waitFor(() => expect((within(dialogo).getByLabelText(/Usuário motorista/) as HTMLSelectElement).value).toBe('30'));
+    fireEvent.change(within(dialogo).getByLabelText(/Número da CNH/), { target: { value: '012.345.678-90' } });
+    fireEvent.click(within(dialogo).getByRole('checkbox', { name: 'B' }));
+    fireEvent.change(within(dialogo).getByLabelText(/Validade da CNH/), { target: { value: '2030-12-31' } });
+    fireEvent.click(within(dialogo).getByRole('button', { name: /Cadastrar Motorista/ }));
+
+    expect(await screen.findByText('Motorista "Caio Sem CNH" cadastrado e incluído na lista.')).toBeTruthy();
+    expect(motoristasApi.criar).toHaveBeenCalledWith(expect.objectContaining({ usuario_id: 30 }));
+    await waitFor(() => expect(screen.getByRole('cell', { name: /Caio Sem CNH/ })).toBeTruthy());
+    expect(screen.getByText('Beto SVO')).toBeTruthy();
+    expect((screen.getByPlaceholderText('Buscar por nome...') as HTMLInputElement).value).toBe('');
+    await waitFor(() => expect(screen.queryByText(/sem CNH cadastrada/)).toBeNull());
   });
 });

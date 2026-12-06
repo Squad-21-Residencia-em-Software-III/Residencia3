@@ -23,7 +23,11 @@ Armazena os utilizadores com acesso ao sistema e as respetivas credenciais e per
 | `tipo_usuario` | Varchar(50) | NOT NULL | Categoria base (Validação: se o perfil for MOTORISTA_*, o tipo é 'MOTORISTA'; para `INTEGRANTE_SVO` e demais perfis, coincide com `perfil`). |
 | `perfil` | Varchar(50) | NOT NULL | CHECK: `ADMINISTRADOR`, `SOLICITANTE`, `GESTOR_FROTA`, `GESTOR_SVO`, `MOTORISTA_FROTA`, `MOTORISTA_SVO`, `INTEGRANTE_SVO`. |
 | `ativo` | Boolean | NOT NULL, DEFAULT true | Indica se a conta tem permissão de acesso. |
-| `versao_sessao` | Integer | NOT NULL, DEFAULT 1 | Versão da sessão ativa (CHECK: `>= 1`), incrementada na troca ou redefinição de senha para invalidar tokens anteriores. |
+| `versao_sessao` | Integer | NOT NULL, DEFAULT 1 | Versão da sessão ativa (CHECK: `>= 1`), incrementada na troca/redefinição de senha ou remoção da conta para invalidar tokens anteriores. |
+| `removido_em` | Timestamptz | NULLABLE | Instante do arquivamento definitivo de conta com histórico preservado (`SCRUM-408`; imutável após preenchido). |
+| `removido_por` | Integer | NULLABLE, FOREIGN KEY | Administrador responsável pelo arquivamento definitivo (`usuarios.id`, `ON DELETE RESTRICT`, obrigatoriamente `<> id`). |
+| `motivo_remocao` | Varchar(200) | NULLABLE | Motivo obrigatório do arquivamento definitivo (5 a 200 caracteres, sem caracteres de controle). |
+| `email_removido_sha256` | Char(64) | NULLABLE | Hash SHA-256 em minúsculas do e-mail original liberado no arquivamento definitivo (a coluna `email` passa a `removido+<id>@arquivado.fsph.invalid`, liberando reuso sem misturar identidades históricas). |
 
 ## 3. Tabela: `veiculos`
 Registo dos veículos pertencentes à frota geral e ao Serviço de Verificação de Óbitos (SVO).
@@ -111,6 +115,9 @@ Pedidos de deslocação da frota administrativa.
 | `data_chegada_desejada`| Timestamptz | NULLABLE, CHECK: `>= data_saida_desejada` | Fim planeado da viagem (com fuso horário). |
 | `status` | Varchar(30) | NOT NULL, DEFAULT 'PENDENTE_APROVACAO' | CHECK: `PENDENTE_APROVACAO`, `APROVADA`, `AGENDADA`, `CONCLUIDA`, `RECUSADA`, `CANCELADA`. |
 | `motivo_recusa` | Text | NULLABLE | Justificativa gravada na recusa da solicitação (migration 20261104133113). |
+| `excluida_em` | Timestamptz | NULLABLE, DEFAULT NULL | Instante da exclusão lógica da listagem operacional (SCRUM-317). Imutável após preenchimento; bloqueada se houver viagem vinculada ou status `APROVADA`/`AGENDADA`/`CONCLUIDA`. |
+| `excluida_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que registrou a exclusão lógica (`usuarios.id`, `ON DELETE RESTRICT`, SCRUM-317). |
+| `motivo_exclusao` | Varchar(200) | NULLABLE | Justificativa obrigatória (5 a 200 caracteres, sem caracteres de controle) gravada na exclusão lógica (SCRUM-317). |
 
 ## 10. Tabela: `solicitacoes_svo`
 
@@ -131,8 +138,11 @@ Triagem de pedidos para o Serviço de Verificação de Óbitos.
 | `criado_em` | Timestamptz | NOT NULL, DEFAULT now() | Data e hora do registo do chamado para ordenação da fila e cálculo de SLA. |
 | `confirmado_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que realizou a última confirmação (RESTRICT). Nulo em dados legados e limpo quando a solicitação volta à triagem. |
 | `confirmado_em` | Timestamptz | NULLABLE | Horário da última confirmação, definido pelo banco. Nulo em dados legados e limpo quando a solicitação volta à triagem. |
+| `excluida_em` | Timestamptz | NULLABLE, DEFAULT NULL | Instante da exclusão lógica da listagem operacional (SCRUM-317). Permitida somente em solicitações `INTERNA` sem ordem vinculada nos status `EM_TRIAGEM`, `RECUSADA` ou `CANCELADA`; imutável após preenchimento. |
+| `excluida_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que registrou a exclusão lógica (`usuarios.id`, `ON DELETE RESTRICT`, SCRUM-317). |
+| `motivo_exclusao` | Varchar(200) | NULLABLE | Justificativa obrigatória (5 a 200 caracteres, sem caracteres de controle) gravada na exclusão lógica (SCRUM-317). |
 
-Veja o [contrato BL27](bl27-triagem-confirmacao-svo.md) para confirmação e geração automática da ordem e o [contrato SCRUM-263](scrum-263-solicitacoes-externas-svo.md) para solicitações externas e dados protegidos.
+Veja o [contrato BL27](bl27-triagem-confirmacao-svo.md) para confirmação e geração automática da ordem, o [contrato SCRUM-263](scrum-263-solicitacoes-externas-svo.md) para solicitações externas e dados protegidos e a [especificação SCRUM-317](scrum-317-exclusao-logica-solicitacoes.md) para exclusão lógica rastreável.
 
 ## 11. Tabela: `escalas_svo`
 Planeamento de horários das equipas SVO.

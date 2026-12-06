@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { LISTA_PERFIS } from '../constants/perfis';
 import { emailSchema, senhaSchema } from './comuns';
 
+const emailDeCadastroSchema = emailSchema.refine(
+  (email) => !email.endsWith('@arquivado.fsph.invalid'), 'Domínio de e-mail reservado',
+);
+
 const nomeSchema = z
   .string({ error: 'O nome é obrigatório' })
   .trim()
@@ -12,20 +16,20 @@ const perfilSchema = z.enum(LISTA_PERFIS, { error: `Perfil inválido. Valores ac
 
 export const criarUsuarioSchema = z.object({
   nome: nomeSchema,
-  email: emailSchema,
+  email: emailDeCadastroSchema,
   senha: senhaSchema,
   perfil: perfilSchema,
 });
 
 export const criarIntegranteSvoSchema = criarUsuarioSchema.omit({ perfil: true }).strict();
-export const atualizarIntegranteSvoSchema = z.strictObject({ nome: nomeSchema.optional(), email: emailSchema.optional() })
+export const atualizarIntegranteSvoSchema = z.strictObject({ nome: nomeSchema.optional(), email: emailDeCadastroSchema.optional() })
   .refine((dados) => Object.keys(dados).length > 0, { message: 'Informe nome ou e-mail' });
 
 export const atualizarUsuarioSchema = z
   .strictObject(
     {
       nome: nomeSchema.optional(),
-      email: emailSchema.optional(),
+      email: emailDeCadastroSchema.optional(),
       perfil: perfilSchema.optional(),
       ativo: z.boolean({ error: 'O campo ativo deve ser true ou false' }).optional(),
     },
@@ -45,6 +49,31 @@ export const redefinirSenhaSchema = z.object({
   senha: senhaSchema,
 });
 
+export const ESTRATEGIAS_REMOCAO_USUARIO = [
+  'AUTOMATICA',
+  'EXCLUSAO_FISICA',
+  'ARQUIVAMENTO_DEFINITIVO',
+] as const;
+
+export type EstrategiaRemocaoUsuario = (typeof ESTRATEGIAS_REMOCAO_USUARIO)[number];
+
+export const removerUsuarioSchema = z.strictObject(
+  {
+    motivo: z
+      .string({ error: 'O motivo da remoção é obrigatório' })
+      .trim()
+      .min(5, 'O motivo da remoção deve ter entre 5 e 200 caracteres')
+      .max(200, 'O motivo da remoção deve ter entre 5 e 200 caracteres')
+      .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), 'O motivo da remoção contém caracteres inválidos'),
+    estrategia: z
+      .enum(ESTRATEGIAS_REMOCAO_USUARIO, {
+        error: 'Estratégia de remoção inválida',
+      })
+      .default('AUTOMATICA'),
+  },
+  { error: 'Campo não permitido na remoção de usuário' },
+);
+
 export const listarUsuariosSchema = z.object({
   pagina: z.coerce.number().int().min(1, 'A página deve ser maior ou igual a 1').default(1),
   limite: z.coerce.number().int().min(1).max(100, 'O limite máximo é 100').default(20),
@@ -54,8 +83,13 @@ export const listarUsuariosSchema = z.object({
     .enum(['true', 'false'], { error: 'O filtro ativo deve ser true ou false' })
     .transform((v) => v === 'true')
     .optional(),
+  somente_removidos: z
+    .enum(['true', 'false'], { error: 'O filtro somente_removidos deve ser true ou false' })
+    .transform((v) => v === 'true')
+    .optional(),
 });
 
 export type CriarUsuarioInput = z.infer<typeof criarUsuarioSchema>;
 export type AtualizarUsuarioInput = z.infer<typeof atualizarUsuarioSchema>;
 export type ListarUsuariosInput = z.infer<typeof listarUsuariosSchema>;
+export type RemoverUsuarioInput = z.infer<typeof removerUsuarioSchema>;

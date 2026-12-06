@@ -30,6 +30,10 @@ const { mockDb, consultas, dbState } = vi.hoisted(() => {
         }
         return builder;
       },
+      forUpdate: () => {
+        queries.push({ tabela, metodo: 'forUpdate', args: [] });
+        return builder;
+      },
       orderBy: (col: string, dir: string) => {
         queries.push({ tabela, metodo: 'orderBy', args: [col, dir] });
         return builder;
@@ -293,7 +297,7 @@ describe('abastecimentoService', () => {
       await expect(abastecimentoService.criar({ ...dadosBase, veiculo_id: 4 }, autor)).rejects.toMatchObject({
         statusCode: 403,
       });
-      expect(veiculoModel.idsVinculadosAoUsuarioMotorista).toHaveBeenCalledWith(100);
+      expect(veiculoModel.idsVinculadosAoUsuarioMotorista).toHaveBeenCalledWith(100, expect.anything());
     });
 
     it('não exige vínculo de viagem do Gestor de Frota', async () => {
@@ -325,6 +329,36 @@ describe('abastecimentoService', () => {
         statusCode: 400,
         message: expect.stringContaining('A quilometragem não pode ser menor que a do último abastecimento do veículo'),
       });
+    });
+
+    it('SCRUM-406: trava o veículo antes de ler o último abastecimento, dentro da transação', async () => {
+      await abastecimentoService.criar(dadosBase, { id: 1, perfil: PERFIS.ADMINISTRADOR });
+
+      const trava = consultas.findIndex((c) => c.tabela === 'veiculos' && c.metodo === 'forUpdate');
+      const leituraKm = consultas.findIndex((c) => c.tabela === 'abastecimentos' && c.metodo === 'orderBy');
+      expect(trava).toBeGreaterThanOrEqual(0);
+      expect(leituraKm).toBeGreaterThan(trava);
+    });
+
+    it('deve lançar 403 se GESTOR_FROTA tentar abastecer veículo SVO', async () => {
+      const autor = { id: 999, perfil: PERFIS.GESTOR_FROTA };
+
+      await expect(
+        abastecimentoService.criar({ ...dadosBase, veiculo_id: 2, motorista_id: 20 }, autor)
+      ).rejects.toMatchObject({
+        statusCode: 403,
+        message: expect.stringContaining('Acesso não autorizado a veículo SVO'),
+      });
+      expect(abastecimentoModel.cadastrar).not.toHaveBeenCalled();
+    });
+
+    it('SCRUM-406: relê status e tipo_frota sob a trava FOR UPDATE antes de validar competência e vínculos', async () => {
+      dbState.veiculos.set(1, { id: 1, placa: 'ABC-1234', tipo_frota: 'ADMINISTRATIVA', status: 'INATIVO' });
+      await expect(abastecimentoService.criar(dadosBase, { id: 1, perfil: PERFIS.ADMINISTRADOR })).rejects.toMatchObject({ statusCode: 400 });
+      expect(abastecimentoModel.cadastrar).not.toHaveBeenCalled();
+
+      const trava = consultas.findIndex((c) => c.tabela === 'veiculos' && c.metodo === 'forUpdate');
+      expect(trava).toBeGreaterThanOrEqual(0);
     });
   });
 

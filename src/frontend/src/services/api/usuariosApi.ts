@@ -1,5 +1,13 @@
 import { request } from './http';
-import type { AtualizarUsuarioInput, NovoUsuarioInput, Perfil, Usuario } from '../../types/usuario';
+import type {
+  AtualizarUsuarioInput,
+  ElegibilidadeRemocaoUsuario,
+  EstrategiaRemocaoUsuario,
+  NovoUsuarioInput,
+  Perfil,
+  ResultadoRemocaoUsuario,
+  Usuario,
+} from '../../types/usuario';
 
 export interface ListarUsuariosFiltros {
   pagina?: number;
@@ -7,6 +15,7 @@ export interface ListarUsuariosFiltros {
   busca?: string;
   perfil?: Perfil;
   ativo?: boolean;
+  somente_removidos?: boolean;
 }
 
 export interface UsuariosPaginados {
@@ -33,6 +42,8 @@ export const usuariosApi = {
         busca: filtros.busca,
         perfil: filtros.perfil,
         ativo: filtros.ativo !== undefined ? String(filtros.ativo) : undefined,
+        somente_removidos:
+          filtros.somente_removidos !== undefined ? String(filtros.somente_removidos) : undefined,
       },
     }),
 
@@ -46,6 +57,12 @@ export const usuariosApi = {
 
   redefinirSenha: (id: number, senha: string) =>
     request<void>('PATCH', `/usuarios/${id}/senha`, { body: { senha } }),
+
+  avaliarElegibilidadeRemocao: (id: number) =>
+    request<ElegibilidadeRemocaoUsuario>('GET', `/usuarios/${id}/elegibilidade-remocao`),
+
+  remover: (id: number, dados: { motivo: string; estrategia?: EstrategiaRemocaoUsuario }) =>
+    request<ResultadoRemocaoUsuario>('DELETE', `/usuarios/${id}`, { body: dados }),
 
   listarPerfis: () => request<PerfilDescricao[]>('GET', '/usuarios/perfis'),
 };

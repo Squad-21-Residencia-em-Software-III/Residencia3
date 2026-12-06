@@ -20,6 +20,7 @@ import { cn } from '../../utils/cn';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { rotuloCapacidade } from '../../utils/capacidadeVeiculo';
 import { usePermissao } from '../../utils/permissoes';
+import { SecaoDocumentosVeiculo } from './SecaoDocumentosVeiculo';
 
 interface DrawerDetalhesVeiculoProps {
   veiculo: Veiculo | null;
@@ -62,6 +63,7 @@ export function DrawerDetalhesVeiculo({
   const veManutencoes = veDetalhes && pode('manutencoes.acessar');
   const veAbastecimentos = veDetalhes && pode('abastecimentos.acessar');
   const veMultas = veDetalhes && pode('multas.acessar');
+  const gerenciaDocumentos = veDetalhes && pode('documentos.gerenciar');
   // Lotação da cabine SVO (SCRUM-175/181), separada da capacidade de corpos
   const mostraCabine = veiculoState?.tipo_frota === 'SVO' && recursoAtivo('lotacaoCabine');
 
@@ -176,28 +178,20 @@ export function DrawerDetalhesVeiculo({
           </div>
         </div>
       }
-      footer={
-        <div className="flex w-full items-center justify-between gap-3">
-          {onEditar ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                onClose();
-                onEditar(veiculoState);
-              }}
-            >
-              <Pencil size={13} className="mr-1" /> Editar Veículo
-            </Button>
-          ) : (
-            <div />
-          )}
-
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Fechar
+      footer={onEditar ? (
+        <div className="flex w-full items-center justify-end gap-3">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              onClose();
+              onEditar(veiculoState);
+            }}
+          >
+            <Pencil size={13} className="mr-1" /> Editar Veículo
           </Button>
         </div>
-      }
+      ) : undefined}
     >
       <div className="flex flex-col gap-6">
         {/* 1. Barra de Ações Rápidas (só as que o perfil pode usar neste veículo) */}
@@ -343,6 +337,9 @@ export function DrawerDetalhesVeiculo({
             </div>
           </div>
         )}
+
+        {/* Documentos e vencimentos (SCRUM-402) */}
+        {gerenciaDocumentos && veiculoState && <SecaoDocumentosVeiculo veiculoId={veiculoState.id} />}
 
         {/* 4. Histórico Recente de Manutenções */}
         {veManutencoes && (

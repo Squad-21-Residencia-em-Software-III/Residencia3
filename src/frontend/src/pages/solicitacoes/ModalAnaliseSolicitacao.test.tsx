@@ -100,6 +100,30 @@ describe('ModalAnaliseSolicitacao - disponibilidade de veículos', () => {
     expect(screen.getByText('Fiat Doblò')).toBeInTheDocument()
   })
 
+  it('bloqueia o fechamento durante a aprovação e fecha após sucesso', async () => {
+    const user = userEvent.setup()
+    const aprovacao = adiavel<void>()
+    const onClose = vi.fn()
+    render(
+      <ModalAnaliseSolicitacao
+        solicitacao={solicitacao}
+        podeDecidir
+        onClose={onClose}
+        onAprovar={vi.fn(() => aprovacao.promessa)}
+        onRecusar={vi.fn()}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: /Aprovar Solicitação/i }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Fechar painel' })).toBeDisabled())
+    expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument()
+    await user.keyboard('{Escape}')
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => aprovacao.resolver(undefined))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  })
+
   it('informa quando não há veículos disponíveis para o período', async () => {
     consultarDisponibilidade.mockResolvedValue({
       veiculos_disponiveis: [],
@@ -275,6 +299,19 @@ describe('ModalAnaliseSolicitacao - justificativa da recusa', () => {
     const campo = screen.getByLabelText(/Justificativa da Recusa \*/)
     expect(campo).toBeRequired()
     expect(campo).toHaveAttribute('maxLength', '200')
+  })
+
+  it('Escape não descarta a justificativa de recusa', async () => {
+    const user = userEvent.setup()
+    const { onClose } = abrirRecusa()
+    await user.click(screen.getByRole('button', { name: /Recusar/ }))
+    const campo = screen.getByLabelText(/Justificativa da Recusa/)
+    await user.type(campo, 'Sem veículo no período')
+
+    await user.keyboard('{Escape}')
+    expect(campo).toHaveValue('Sem veículo no período')
+    expect(screen.getByRole('dialog', { name: /Solicitação #7/ })).toBeInTheDocument()
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   it.each([
