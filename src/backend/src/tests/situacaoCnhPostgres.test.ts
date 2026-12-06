@@ -295,7 +295,7 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
       });
     }
     expect(dashboard.body.alertas.total).toBe(dashboard.body.alertas.veiculos_em_manutencao + dashboard.body.alertas.motoristas_cnh_impedida);
-    const cnhs = vencimentos.body.filter((d: { origem: string }) => d.origem === 'MOTORISTA');
+    const cnhs = vencimentos.body.itens.filter((d: { origem: string }) => d.origem === 'MOTORISTA');
     if (cnhs.length < 200) {
       expect(cnhs.filter((d: { status_vencimento: string }) => d.status_vencimento === 'VENCIDO').length).toBe(conta('VENCIDA'));
       const revisaoValidade = lista.body.filter((m: { situacao_cnh: { pendencias: string[] } }) => m.situacao_cnh.pendencias.includes('VALIDADE')).length;
