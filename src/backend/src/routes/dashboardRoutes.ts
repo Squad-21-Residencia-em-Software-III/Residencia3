@@ -6,7 +6,8 @@ import { autorizar } from '../middlewares/autorizar';
 
 export const dashboardRoutes = Router();
 
-// RF17: o dashboard é do Gestor de Frota e do Administrador
-dashboardRoutes.use(autenticar, autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA));
+// RF17: Administrador (as duas frotas) e Gestor de Frota (administrativa). SCRUM-400: o Gestor SVO
+// também tem a Central no Início (inicio.painelGerencial); recebe só os indicadores da operação SVO.
+dashboardRoutes.use(autenticar, autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO));
 
 dashboardRoutes.get('/', dashboardController.consultar);

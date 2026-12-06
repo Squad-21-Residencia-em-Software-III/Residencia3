@@ -306,5 +306,78 @@ describe('HomePage (Central de Operações)', () => {
       expect(screen.queryByText(/aguardando agendamento/)).not.toBeInTheDocument();
     });
   });
+
+  describe('SCRUM-400: indicadores no escopo do perfil', () => {
+    const base = {
+      periodo: { inicio: null, fim: null },
+      viagens_em_andamento: 2,
+      alertas: { total: 1, veiculos_em_manutencao: 1, motoristas_cnh_vencida: 0 },
+    };
+
+    it('Gestor SVO vê a fila de ordens SVO, não as solicitações administrativas', async () => {
+      logarComo(PERFIS.GESTOR_SVO);
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: false, svo: true },
+        solicitacoes_pendentes: null,
+        solicitacoes_aguardando_agendamento: null,
+        ordens_svo_aguardando_alocacao: 5,
+        viagens_em_andamento_por_frota: { administrativa: null, svo: 2 },
+        veiculos_disponiveis: { total: 2, administrativa: null, svo: 2 },
+      });
+      renderComRotas();
+
+      expect(await screen.findByText('Ordens SVO aguardando alocação')).toBeInTheDocument();
+      expect(screen.getByText('5')).toBeInTheDocument();
+      expect(screen.queryByText('Solicitações pendentes')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Frota SVO')).toHaveLength(2);
+      expect(screen.queryByText(/Adm./)).not.toBeInTheDocument();
+    });
+
+    it('Gestor de Frota vê só a frota administrativa nos cartões', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: true, svo: false },
+        solicitacoes_pendentes: 1,
+        solicitacoes_aguardando_agendamento: 0,
+        ordens_svo_aguardando_alocacao: null,
+        viagens_em_andamento_por_frota: { administrativa: 2, svo: null },
+        veiculos_disponiveis: { total: 3, administrativa: 3, svo: null },
+      });
+      renderComRotas();
+
+      expect(await screen.findAllByText('Frota administrativa')).toHaveLength(2);
+      expect(screen.queryByText(/SVO/)).not.toBeInTheDocument();
+    });
+
+    it('Administrador vê as duas frotas separadas', async () => {
+      logarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: true, svo: true },
+        solicitacoes_pendentes: 1,
+        solicitacoes_aguardando_agendamento: 0,
+        ordens_svo_aguardando_alocacao: 0,
+        viagens_em_andamento_por_frota: { administrativa: 1, svo: 1 },
+        veiculos_disponiveis: { total: 4, administrativa: 3, svo: 1 },
+      });
+      renderComRotas();
+
+      expect(await screen.findByText('1 Adm. • 1 SVO')).toBeInTheDocument();
+      expect(screen.getByText('3 Adm. • 1 SVO')).toBeInTheDocument();
+    });
+
+    it('com falha nos indicadores, mostra "—" e "indisponível" em vez de zero e "nenhum impedido"', async () => {
+      vi.mocked(dashboardApi.consultar).mockRejectedValueOnce(new Error('offline'));
+      renderComRotas();
+
+      expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
+      expect(screen.getAllByText('—')).toHaveLength(4);
+      expect(screen.queryByText('0')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Indicador indisponível no momento.')).toHaveLength(2);
+      expect(screen.queryByText('Nenhum condutor impedido pela validade cadastrada.')).not.toBeInTheDocument();
+      expect(screen.queryByText('Toda a frota operacional ativa no pátio.')).not.toBeInTheDocument();
+    });
+  });
 });
 
