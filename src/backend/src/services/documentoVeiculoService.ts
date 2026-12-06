@@ -17,8 +17,9 @@ export interface DocumentoVeiculo {
   status_vencimento: StatusVencimento;
 }
 
-// O pg converte DATE em Date com fuso; a data sai do SQL já como texto civil
-const COLUNAS = ['id', 'veiculo_id', 'tipo', db.raw(`to_char(data_vencimento, 'YYYY-MM-DD') AS data_vencimento`)];
+// O pg converte DATE em Date com fuso; a data sai do SQL já como texto civil.
+// Montadas na hora (não na carga do módulo), para não depender do banco ao importar a rota.
+const colunas = () => ['id', 'veiculo_id', 'tipo', db.raw(`to_char(data_vencimento, 'YYYY-MM-DD') AS data_vencimento`)];
 
 function diasEntre(hoje: string, vencimento: string): number {
   return Math.round((Date.parse(`${vencimento}T00:00:00Z`) - Date.parse(`${hoje}T00:00:00Z`)) / 86_400_000);
@@ -52,7 +53,7 @@ export const documentoVeiculoService = {
     const veiculo = await db('veiculos').where({ id: veiculoId }).first('id');
     if (!veiculo) throw new AppError('Veículo não encontrado', 404);
     const linhas = await db('documentos_veiculo').where({ veiculo_id: veiculoId })
-      .select(COLUNAS).orderBy('data_vencimento', 'asc').orderBy('id', 'asc');
+      .select(colunas()).orderBy('data_vencimento', 'asc').orderBy('id', 'asc');
     const hoje = hojeCivil(agora);
     return linhas.map((linha) => comSituacao(linha, hoje));
   },
@@ -63,7 +64,7 @@ export const documentoVeiculoService = {
       await garantirTipoUnico(trx, veiculoId, dados.tipo);
       const [criado] = await trx('documentos_veiculo')
         .insert({ veiculo_id: veiculoId, tipo: dados.tipo, data_vencimento: dados.data_vencimento })
-        .returning(COLUNAS);
+        .returning(colunas());
       await auditoriaModel.registrar({
         usuario_id: autorId,
         acao: `CADASTROU_DOCUMENTO_VEICULO documento=${criado.id} veiculo=${veiculo.id} placa=${veiculo.placa} tipo="${dados.tipo}" vencimento=${dados.data_vencimento}`,
@@ -77,7 +78,7 @@ export const documentoVeiculoService = {
     return db.transaction(async (trx) => {
       const veiculo = await travarVeiculo(trx, veiculoId);
       const atual = await trx('documentos_veiculo').where({ id, veiculo_id: veiculoId }).forUpdate()
-        .first(COLUNAS);
+        .first(colunas());
       if (!atual) throw new AppError('Documento não encontrado neste veículo', 404);
       const tipo = dados.tipo ?? atual.tipo;
       if (dados.tipo) await garantirTipoUnico(trx, veiculoId, dados.tipo, id);
@@ -85,7 +86,7 @@ export const documentoVeiculoService = {
         throw new AppError('Nada mudou: informe um novo vencimento ou tipo', 400);
       }
       const [renovado] = await trx('documentos_veiculo').where({ id })
-        .update({ tipo, data_vencimento: dados.data_vencimento }).returning(COLUNAS);
+        .update({ tipo, data_vencimento: dados.data_vencimento }).returning(colunas());
       // O vencimento anterior fica na auditoria (a tabela guarda só o vigente)
       await auditoriaModel.registrar({
         usuario_id: autorId,
