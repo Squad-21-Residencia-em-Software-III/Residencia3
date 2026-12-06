@@ -35,7 +35,7 @@ interface ModalNovaViagemProps {
 
 // Mesmos bloqueios do backend. RESERVADO/EM_USO e DESIGNADO/EM_VIAGEM continuam na lista
 // porque podem atender outro período; o conflito de datas é validado pelo backend.
-const VEICULO_BLOQUEADO: StatusVeiculo[] = ['MANUTENCAO'];
+const VEICULO_BLOQUEADO: StatusVeiculo[] = ['MANUTENCAO', 'INATIVO'];
 const MOTORISTA_BLOQUEADO: StatusMotorista[] = ['AFASTADO', 'INATIVO'];
 
 const LABEL_OCUPADO: Partial<Record<StatusVeiculo | StatusMotorista, string>> = {
@@ -300,14 +300,14 @@ export function ModalNovaViagem({
 
   if (!autorizado) {
     return (
-      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
+      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
         <Alert tone="warning">Seu perfil não tem permissão para agendar viagens.</Alert>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
+    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -479,9 +479,6 @@ export function ModalNovaViagem({
         )}
 
         <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={!podeSalvar || salvando || Boolean(bloqueioSvo)}>
             {salvando ? 'Agendando...' : 'Agendar Viagem'}
           </Button>

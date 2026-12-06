@@ -174,7 +174,7 @@ describe('Provisionamento das roles de cron', () => {
       expect.stringContaining(`CREATE ROLE ${retUser} WITH LOGIN PASSWORD '${envCron.FSPH_CRON_RETENCAO_PASSWORD}'`),
     ]);
     expect(raw).toHaveBeenCalledWith(
-      'GRANT SELECT (id, status, data_saida_desejada), UPDATE (status) ON TABLE public.solicitacoes_viagem TO ??',
+      'GRANT SELECT (id, status, data_saida_desejada, excluida_em), UPDATE (status) ON TABLE public.solicitacoes_viagem TO ??',
       [expUser]
     );
     expect(raw).toHaveBeenCalledWith(

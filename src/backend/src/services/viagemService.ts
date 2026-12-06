@@ -230,7 +230,7 @@ async function bloquearVeiculo(trx: Knex.Transaction, id: number) {
     throw new AppError('Veículo não encontrado', 404);
   }
   if (STATUS_VEICULO_BLOQUEADO.includes(veiculo.status)) {
-    throw new AppError('O veículo está em manutenção', 400);
+    throw new AppError(veiculo.status === 'INATIVO' ? 'O veículo está inativo' : 'O veículo está em manutenção', 400);
   }
   return veiculo;
 }
@@ -240,7 +240,9 @@ async function bloquearMotorista(trx: Knex.Transaction, id: number) {
   if (!motorista) {
     throw new AppError('Motorista não encontrado', 404);
   }
-  if (STATUS_MOTORISTA_BLOQUEADO.includes(motorista.status)) {
+  const conta = motorista.usuario_id == null ? undefined
+    : await trx('usuarios as conta_motorista').where({ id: motorista.usuario_id }).forShare().first('ativo', 'removido_em');
+  if ((conta && (!conta.ativo || conta.removido_em)) || STATUS_MOTORISTA_BLOQUEADO.includes(motorista.status)) {
     throw new AppError('O motorista não está disponível', 400);
   }
   return motorista;
@@ -286,7 +288,7 @@ async function criarViagemFrota(
 ) {
   // 1. Valida a solicitação
   const solicitacao = await trx('solicitacoes_viagem').where({ id: dados.solicitacao_id }).forUpdate().first();
-  if (!solicitacao) {
+  if (!solicitacao || solicitacao.excluida_em) {
     throw new AppError('Solicitação de viagem não encontrada', 404);
   }
   if (solicitacao.status === 'EXPIRADA') throw erroSolicitacaoExpirada();
@@ -379,7 +381,7 @@ async function alocarOrdemSvo(
 ) {
   // 1. Valida a solicitação SVO
   const solicitacao = await trx('solicitacoes_svo').where({ id: dados.solicitacao_id }).forUpdate().first();
-  if (!solicitacao) {
+  if (!solicitacao || solicitacao.excluida_em) {
     throw new AppError('Solicitação SVO não encontrada', 404);
   }
   if (solicitacao.status !== (ordemReprogramada ? 'EM_ANDAMENTO' : 'CONFIRMADA')) {

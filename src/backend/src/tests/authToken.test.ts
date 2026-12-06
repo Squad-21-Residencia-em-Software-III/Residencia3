@@ -9,6 +9,7 @@ vi.mock('../models/usuarioModel', () => ({
   usuarioModel: {
     buscarPorEmailComSenha: vi.fn(),
     buscarPorIdComSenha: vi.fn(),
+    buscarPorIdParaAtualizar: vi.fn(),
     atualizar: vi.fn(),
     incrementarVersaoSessao: vi.fn(),
   },
@@ -70,6 +71,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   usuarioNoBanco = usuarioBase();
   vi.mocked(usuarioModel.buscarPorIdComSenha).mockImplementation(async () => usuarioNoBanco);
+  vi.mocked(usuarioModel.buscarPorIdParaAtualizar).mockImplementation(async () => usuarioNoBanco);
 });
 
 afterEach(() => {

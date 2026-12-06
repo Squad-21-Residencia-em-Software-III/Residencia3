@@ -25,6 +25,7 @@ describe('edição específica de integrante SVO', () => {
           return query;
         },
         whereNot: ({ id }: { id: number }) => { encontrados = encontrados.filter((u) => u.id !== id); return query; },
+        whereNull: (campo: string) => { encontrados = encontrados.filter((u) => (u as Record<string, unknown>)[campo] == null); return query; },
         forUpdate: () => query,
         first: async () => encontrados[0],
       };

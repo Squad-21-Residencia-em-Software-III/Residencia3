@@ -199,7 +199,7 @@ describe('VeiculosPage', () => {
     const frota = await screen.findByLabelText(/Tipo de Frota/i);
     expect(frota).toHaveValue('ADMINISTRATIVA');
     expect(frota).toBeDisabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Fechar' }));
 
     // A URL proibida não libera a aba ou o conteúdo da frota SVO.
     expect(screen.queryByRole('tab', { name: /SVO/ })).not.toBeInTheDocument();

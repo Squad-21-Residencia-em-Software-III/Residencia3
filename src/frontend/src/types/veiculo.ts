@@ -3,7 +3,8 @@
  * Não adicionar campos que não existam na tabela.
  */
 // Status controlado pelo backend (viagemService): RESERVADO ao criar viagem, EM_USO ao iniciar.
-export type StatusVeiculo = 'DISPONIVEL' | 'RESERVADO' | 'EM_USO' | 'MANUTENCAO';
+// INATIVO (SCRUM-407): fora de circulação; só sai por reativação explícita
+export type StatusVeiculo = 'DISPONIVEL' | 'RESERVADO' | 'EM_USO' | 'MANUTENCAO' | 'INATIVO';
 export type TipoFrota = 'ADMINISTRATIVA' | 'SVO';
 
 export interface Veiculo {
