@@ -200,7 +200,9 @@ describe.skipIf(!habilitado)('Chegada SVO com PostgreSQL descartável e autentic
       await trx.raw('CREATE SCHEMA ??', [schema]);
       await trx.raw('SET LOCAL search_path TO ??', [schema]);
       const pasta = path.resolve(__dirname, '../../database/migrations');
-      const nomes = (await readdir(pasta)).filter((n) => n.endsWith('.js')).sort();
+      // Este cenário reverte o histórico anterior ao RBAC em um schema sintético.
+      const ultima = '20261206000000_scrum_411_cnpj_portal_svo.js';
+      const nomes = (await readdir(pasta)).filter((n) => n.endsWith('.js') && n <= ultima).sort();
       const primeira = '20261117220000_bl31_status_coleta_svo.js';
       const segunda = '20261118010000_bl31_indices_status_no_local.js';
       for (const nome of nomes.filter((n) => n < primeira)) await require(path.join(pasta, nome)).up(trx);
