@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UsuariosPage from './UsuariosPage';
+import { useAuth } from '../contexts/AuthContext';
 import { usuariosApi } from '../services/api/usuariosApi';
 
 vi.mock('../services/api/usuariosApi', () => ({
@@ -24,15 +25,18 @@ vi.mock('../services/api/unidadesApi', () => ({
 }));
 
 vi.mock('../contexts/AuthContext', () => ({
-  useAuth: () => ({
-    usuario: { id: 1, nome: 'Admin', perfil: 'ADMINISTRADOR', ativo: true },
-    temPerfil: () => true,
-  }),
+  useAuth: vi.fn(),
 }));
 
 describe('UsuariosPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useAuth).mockReturnValue({
+      usuario: { id: 1, nome: 'Admin', perfil: 'ADMINISTRADOR', ativo: true },
+      versaoSessao: 1,
+      geracaoSessao: 'g_1',
+      temPerfil: () => true,
+    } as unknown as ReturnType<typeof useAuth>);
     vi.mocked(usuariosApi.listar).mockImplementation(async (filtros = {}) => {
       if (filtros.limite === 1) {
         // Indicadores globais
@@ -339,5 +343,74 @@ describe('UsuariosPage', () => {
     expect(
       await screen.findByText(/O registro não aparece nesta listagem devido aos filtros ativos/i),
     ).toBeInTheDocument();
+  });
+
+  it('SCRUM-326: invalida listagem e mutação pendentes na troca de sessão e desmontagem', async () => {
+    let resolverStatusAntigo!: (v: unknown) => void;
+    const promessaStatusAntigo = new Promise((resolve) => {
+      resolverStatusAntigo = resolve;
+    });
+
+    vi.mocked(usuariosApi.atualizar).mockImplementationOnce(
+      () => promessaStatusAntigo as ReturnType<typeof usuariosApi.atualizar>,
+    );
+
+    const { rerender, unmount } = render(
+      <MemoryRouter>
+        <UsuariosPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Maria Souza');
+
+    // Dispara alteração de status na sessão g_1 (em voo)
+    const botoesDesativar = screen.getAllByRole('button', { name: 'Desativar' });
+    fireEvent.click(botoesDesativar[1]!);
+
+    // Troca para nova sessão/conta (g_2) antes da resposta da sessão anterior
+    vi.mocked(useAuth).mockReturnValue({
+      usuario: { id: 99, nome: 'Outro Admin', perfil: 'ADMINISTRADOR', ativo: true },
+      versaoSessao: 2,
+      geracaoSessao: 'g_2',
+      temPerfil: () => true,
+    } as unknown as ReturnType<typeof useAuth>);
+
+    vi.mocked(usuariosApi.listar).mockResolvedValueOnce({
+      dados: [{ id: 50, nome: 'Usuario Sessao 2', email: 's2@exemplo.com', tipo_usuario: 'SOLICITANTE', perfil: 'SOLICITANTE', ativo: true }],
+      paginacao: { pagina: 1, limite: 50, total: 1, totalPaginas: 1 },
+    });
+
+    rerender(
+      <MemoryRouter>
+        <UsuariosPage />
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Usuario Sessao 2');
+
+    // Resposta tardia da sessão g_1 não deve exibir feedback nem recarregar a sessão g_2
+    const chamadasAntes = vi.mocked(usuariosApi.listar).mock.calls.length;
+    resolverStatusAntigo({
+      id: 2, nome: 'Maria Souza', email: 'maria@exemplo.com', tipo_usuario: 'SOLICITANTE', perfil: 'SOLICITANTE', ativo: false,
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText(/foi desativado com sucesso/i)).not.toBeInTheDocument();
+    });
+    expect(vi.mocked(usuariosApi.listar).mock.calls.length).toBe(chamadasAntes);
+
+    // Desmontagem com requisição de listagem em voo não deve gerar erro
+    let resolverListaDesmontada!: (v: Awaited<ReturnType<typeof usuariosApi.listar>>) => void;
+    vi.mocked(usuariosApi.listar).mockImplementationOnce(
+      () =>
+        new Promise<Awaited<ReturnType<typeof usuariosApi.listar>>>((resolve) => {
+          resolverListaDesmontada = resolve;
+        }),
+    );
+    fireEvent.change(screen.getByLabelText('Filtrar por perfil'), { target: { value: 'ADMINISTRADOR' } });
+    unmount();
+    resolverListaDesmontada({
+      dados: [{ id: 77, nome: 'Fantasma', email: 'fantasma@exemplo.com', tipo_usuario: 'ADMINISTRADOR', perfil: 'ADMINISTRADOR', ativo: true }],
+      paginacao: { pagina: 1, limite: 50, total: 1, totalPaginas: 1 },
+    });
   });
 });

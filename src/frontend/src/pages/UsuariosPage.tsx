@@ -53,13 +53,14 @@ function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
 }
 
 export default function UsuariosPage() {
-  const { usuario, geracaoSessao } = useAuth();
-  return <GestaoUsuarios key={`${usuario?.id}:${usuario?.perfil}:${geracaoSessao}`} />;
+  const { usuario, versaoSessao, geracaoSessao } = useAuth();
+  return <GestaoUsuarios key={`${usuario?.id}:${usuario?.perfil}:${versaoSessao}:${geracaoSessao}`} />;
 }
 
 function GestaoUsuarios() {
-  const { usuario: usuarioLogado } = useAuth();
+  const { usuario: usuarioLogado, versaoSessao, geracaoSessao } = useAuth();
   const usuarioLogadoId = usuarioLogado?.id ?? 1;
+  const chaveSessao = `${usuarioLogado?.id ?? ''}:${usuarioLogado?.perfil ?? ''}:${versaoSessao ?? ''}:${geracaoSessao ?? ''}`;
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -82,12 +83,29 @@ function GestaoUsuarios() {
   const timerFeedbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requisicaoListaRef = useRef(0);
   const requisicaoMetricasRef = useRef(0);
+  const montadoRef = useRef(true);
+  const sessaoAtivaRef = useRef(chaveSessao);
+
+  const contextoValido = useCallback(
+    (sessaoInicial: string) => montadoRef.current && sessaoAtivaRef.current === sessaoInicial,
+    [],
+  );
 
   useEffect(() => {
+    montadoRef.current = true;
     return () => {
+      montadoRef.current = false;
+      requisicaoListaRef.current += 1;
+      requisicaoMetricasRef.current += 1;
       if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    sessaoAtivaRef.current = chaveSessao;
+    requisicaoListaRef.current += 1;
+    requisicaoMetricasRef.current += 1;
+  }, [chaveSessao]);
 
   const exibirFeedback = (msg: string, isError = false) => {
     if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
@@ -113,6 +131,7 @@ function GestaoUsuarios() {
 
   const carregarMetricasGlobais = useCallback(async () => {
     const idReq = ++requisicaoMetricasRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       const [resAtivos, resInativos, resMotFrota, resMotSvo] = await Promise.all([
         usuariosApi.listar({ ativo: true, limite: 1 }),
@@ -120,7 +139,7 @@ function GestaoUsuarios() {
         usuariosApi.listar({ perfil: 'MOTORISTA_FROTA', limite: 1 }),
         usuariosApi.listar({ perfil: 'MOTORISTA_SVO', limite: 1 }),
       ]);
-      if (idReq !== requisicaoMetricasRef.current) return;
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoMetricasRef.current) return;
       const totalAtivos = resAtivos.paginacao.total;
       const totalInativos = resInativos.paginacao.total;
       const totalMotoristas = resMotFrota.paginacao.total + resMotSvo.paginacao.total;
@@ -133,10 +152,11 @@ function GestaoUsuarios() {
     } catch {
       // Ignora erro ao obter métricas secundárias
     }
-  }, []);
+  }, [contextoValido]);
 
   const carregarUsuarios = useCallback(async () => {
     const idReq = ++requisicaoListaRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       setCarregando(true);
       let perfilQuery: Perfil | undefined;
@@ -159,19 +179,19 @@ function GestaoUsuarios() {
         ativo: ativoQuery,
         somente_removidos: somenteRemovidosQuery,
       });
-      if (idReq !== requisicaoListaRef.current) return;
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setUsuarios(resposta.dados);
       setTotalRegistros(resposta.paginacao.total);
       setErroCarga(null);
     } catch (error) {
-      if (idReq !== requisicaoListaRef.current) return;
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      if (idReq === requisicaoListaRef.current) {
+      if (contextoValido(sessaoInicial) && idReq === requisicaoListaRef.current) {
         setCarregando(false);
       }
     }
-  }, [pagina, busca, filtro, recarga]);
+  }, [pagina, busca, filtro, recarga, contextoValido]);
 
   useEffect(() => {
     carregarUsuarios();
@@ -190,6 +210,7 @@ function GestaoUsuarios() {
     perfil: Perfil;
     ativo?: boolean;
   }) => {
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       if (usuarioEditando) {
         await usuariosApi.atualizar(usuarioEditando.id, {
@@ -198,6 +219,7 @@ function GestaoUsuarios() {
           perfil: dados.perfil,
           ativo: dados.ativo,
         });
+        if (!contextoValido(sessaoInicial)) return;
         const buscaAtiva = busca.trim().toLowerCase();
         const ocultoPorBusca =
           Boolean(buscaAtiva) &&
@@ -219,6 +241,7 @@ function GestaoUsuarios() {
           senha: dados.senha || '',
           perfil: dados.perfil,
         });
+        if (!contextoValido(sessaoInicial)) return;
         // SCRUM-314: o perfil de motorista só entra na lista de Motoristas depois da CNH.
         const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
         exibirFeedback(
@@ -238,6 +261,7 @@ function GestaoUsuarios() {
       setRecarga((n) => n + 1);
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -248,25 +272,32 @@ function GestaoUsuarios() {
       exibirFeedback('Você não pode desativar a sua própria conta de administrador.', true);
       return;
     }
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       await usuariosApi.atualizar(usuario.id, { ativo: !usuario.ativo });
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(
         `Usuário "${usuario.nome}" foi ${!usuario.ativo ? 'ativado' : 'desativado'} com sucesso.`,
       );
       carregarUsuarios();
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
     }
   };
 
   const handleSalvarNovaSenha = async (novaSenha: string) => {
     if (!usuarioRedefinirSenha) return;
+    const sessaoInicial = sessaoAtivaRef.current;
+    const nomeUsuario = usuarioRedefinirSenha.nome;
     try {
       await usuariosApi.redefinirSenha(usuarioRedefinirSenha.id, novaSenha);
-      exibirFeedback(`Senha do usuário "${usuarioRedefinirSenha.nome}" redefinida com sucesso.`);
+      if (!contextoValido(sessaoInicial)) return;
+      exibirFeedback(`Senha do usuário "${nomeUsuario}" redefinida com sucesso.`);
       setUsuarioRedefinirSenha(null);
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
