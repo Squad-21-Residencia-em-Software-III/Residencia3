@@ -142,6 +142,21 @@ jobs:
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
 
+      - name: Validar remoção segura de usuários no PostgreSQL com a role restrita
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          POSTGRES_DB: frotas_remocao_usuarios_teste
+          POSTGRES_APP_USER: frotas_app_qa_408
+          POSTGRES_APP_PASSWORD: ci-remocao-usuarios-test-only
+          REMOCAO_SEGURA_USUARIOS_POSTGRES_TESTS: '1'
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres "$POSTGRES_DB"
+          npm run db:provisionar-app-user
+          npm run migrate
+          npm run db:provisionar-app-user
+          npx vitest run src/tests/remocaoSeguraUsuariosPostgres.test.ts --no-file-parallelism
+
       - name: Validar checkpoints operacionais com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
@@ -195,6 +210,14 @@ jobs:
           JWT_SECRET: ci-test-only-secret-not-for-production
           PORTAL_SVO_POSTGRES_TESTS: '1'
           DB_ROLE: app
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
+      - name: Validar exclusão lógica de solicitações em PostgreSQL com a role restrita (SCRUM-317)
+        run: npx vitest run src/tests/exclusaoLogicaSolicitacoesPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          EXCLUSAO_LOGICA_POSTGRES_TESTS: '1'
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 

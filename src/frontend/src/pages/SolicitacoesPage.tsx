@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, Eye } from 'lucide-react';
 import {
   Alert,
@@ -39,7 +39,12 @@ import type { TipoFrota } from '../types/veiculo';
 type FiltroStatusAba =
   'TODAS' | 'PENDENTES' | 'APROVADAS' | 'AGENDADAS' | 'CONCLUIDAS' | 'RECUSADAS' | 'EXPIRADAS';
 
-type ColunaOrdenavel = 'id' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
+const FILTRO_POR_PARAMETRO: Record<string, FiltroStatusAba | undefined> = {
+  pendentes: 'PENDENTES',
+  aprovadas: 'APROVADAS',
+};
+
+type ColunaOrdenavel ='id' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
 
 type Ordenacao = { coluna: ColunaOrdenavel; direcao: SortDirection };
 
@@ -139,6 +144,7 @@ function SolicitacoesAdministrativas() {
   const podeCriar = pode('solicitacoes.criar');
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
+  const podeExcluirPermissao = pode('solicitacoes.excluir');
   const nomeUsuario = usuario?.nome ?? '';
   const contextoListagem = JSON.stringify([
     geracaoSessao,
@@ -156,9 +162,12 @@ function SolicitacoesAdministrativas() {
   const [solicitacoes, setSolicitacoes] = useState<SolicitacaoViagem[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
-  const [filtroAba, setFiltroAba] = useState<FiltroStatusAba>('TODAS');
+  // SCRUM-318: a Início abre a lista já filtrada (?status=pendentes ou ?status=aprovadas)
+  const [parametrosUrl] = useSearchParams();
+  const filtroInicial = FILTRO_POR_PARAMETRO[parametrosUrl.get('status') ?? ''];
+  const [filtroAba, setFiltroAba] = useState<FiltroStatusAba>(filtroInicial ?? 'TODAS');
   const [busca, setBusca] = useState('');
-  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [filtrosAbertos, setFiltrosAbertos] = useState(Boolean(filtroInicial));
   const [ordenacao, setOrdenacao] = useState<Ordenacao>(ORDENACAO_PADRAO);
 
   // 1º clique numa coluna: crescente; cliques seguintes alternam crescente/decrescente
@@ -339,6 +348,29 @@ function SolicitacoesAdministrativas() {
     if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${id} foi recusada.`);
   };
+
+  const handleExcluir = async (id: number, motivo: string) => {
+    const contexto = contextoListagem;
+    try {
+      await solicitacoesApi.excluir(id, motivo);
+    } catch (error) {
+      await recarregar();
+      throw error;
+    }
+    await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
+    exibirFeedback(`Solicitação #${id} excluída da listagem. O registro foi mantido na auditoria.`);
+  };
+
+  const solicitacaoElegivelExclusao = (solicitacao: SolicitacaoViagem | null) =>
+    Boolean(
+      solicitacao &&
+      podeExcluirPermissao &&
+      (podeAnalisar || solicitacao.solicitante_id === usuario?.id) &&
+      ['PENDENTE_APROVACAO', 'RECUSADA', 'CANCELADA', 'EXPIRADA'].includes(solicitacao.status) &&
+      !solicitacao.possui_vinculo_operacional &&
+      !solicitacao.viagem_id,
+    );
 
   const handleSalvarNova = async (nova: NovaSolicitacaoApiInput) => {
     const contexto = contextoListagem;
@@ -592,8 +624,10 @@ function SolicitacoesAdministrativas() {
         contextoSessao={JSON.stringify([contextoListagem, podeAnalisar])}
         onClose={fecharAnalise}
         podeDecidir={podeAnalisar}
+        podeExcluir={solicitacaoElegivelExclusao(solicitacaoEmAnalise)}
         onAprovar={handleAprovar}
         onRecusar={handleRecusar}
+        onExcluir={handleExcluir}
         onAgendar={podeAgendar ? handleAgendar : undefined}
         onRoteiroRevisado={() => void recarregar()}
       />

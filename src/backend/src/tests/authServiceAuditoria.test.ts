@@ -8,6 +8,7 @@ vi.mock('../models/usuarioModel', () => ({
   usuarioModel: {
     buscarPorEmailComSenha: vi.fn(),
     buscarPorIdComSenha: vi.fn(),
+    buscarPorIdParaAtualizar: vi.fn(),
     atualizar: vi.fn(),
     incrementarVersaoSessao: vi.fn(async () => 2),
   },
@@ -158,6 +159,7 @@ describe('Auditoria de autenticação (RN18)', () => {
       vi.mocked(senhaService.comparar).mockResolvedValueOnce(true);
       vi.mocked(senhaService.gerarHash).mockResolvedValueOnce('novo-hash');
 
+      vi.mocked(usuarioModel.buscarPorIdParaAtualizar).mockResolvedValueOnce(usuario());
       await authService.alterarPropriaSenha(7, dados);
 
       expect(usuarioModel.atualizar).toHaveBeenCalledWith(7, { senha: 'novo-hash' }, 'trx');

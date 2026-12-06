@@ -75,8 +75,10 @@ const MATRIZ: Regra[] = [
   ['get', '/api/usuarios', [A]],
   ['post', '/api/usuarios', [A]],
   ['get', '/api/usuarios/1', [A]],
+  ['get', '/api/usuarios/1/elegibilidade-remocao', [A]],
   ['patch', '/api/usuarios/1', [A]],
   ['patch', '/api/usuarios/1/senha', [A]],
+  ['delete', '/api/usuarios/1', [A]],
 
   ['get', '/api/veiculos/svo/disponiveis', [A, GS], true],
   ['get', '/api/veiculos/svo/ocupacao', [A, GS], true],
@@ -93,6 +95,7 @@ const MATRIZ: Regra[] = [
   ['get', '/api/solicitacoes-viagem/1/disponibilidade', [A, GF]],
   ['patch', '/api/solicitacoes-viagem/1/aprovar', [A, GF]],
   ['patch', '/api/solicitacoes-viagem/1/recusar', [A, GF]],
+  ['delete', '/api/solicitacoes-viagem/1', [A, S, GF, GS]],
 
   ['post', '/api/manutencoes', [A, GF]],
   ['get', '/api/manutencoes/veiculo/1', [A, GF]],
@@ -148,6 +151,7 @@ const MATRIZ: Regra[] = [
   ['post', '/api/solicitacoes-svo/1/detalhes-externos/revelar', [A, GS], true],
   ['post', '/api/solicitacoes-svo', [A, GS], true],
   ['patch', '/api/solicitacoes-svo/1/confirmar', [A, GS], true],
+  ['delete', '/api/solicitacoes-svo/1', [A, GS], true],
 
   ['get', '/api/auditorias', [A]],
 

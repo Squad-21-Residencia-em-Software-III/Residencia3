@@ -975,7 +975,8 @@ function PainelViagens({
                 direction={direcaoDe('status')}
                 onSort={() => alternarOrdenacao('status')}
               />
-              <th className="text-right">Ações</th>
+              {/* SCRUM-315: coluna fixa à direita; com a tabela larga, as ações não somem na rolagem */}
+              <th className="sticky right-0 z-[1] bg-surface shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)] text-right">Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -1138,8 +1139,10 @@ function PainelViagens({
                         </span>
                       )}
                     </td>
-                    <td className="text-right whitespace-nowrap">
-                      <div className="inline-flex items-center justify-end gap-2">
+                    <td className="sticky right-0 z-[1] bg-surface shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)] text-right whitespace-nowrap group-hover:bg-surface-hover">
+                      {/* SCRUM-315: ações empilhadas. Lado a lado, "Cancelar" ficava fora da área visível da
+                          tabela em telas de notebook (1366 px), atrás de uma rolagem horizontal sem indicação. */}
+                      <div className="inline-flex flex-col items-stretch gap-1.5">
                         {v.status === 'AGENDADA' && (
                           <>
                             {podeReprogramarAdministrativa(v, podeAgendar) && (
