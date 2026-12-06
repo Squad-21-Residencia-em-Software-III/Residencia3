@@ -435,13 +435,9 @@ function FormularioFinalizarViagem({
               : 'mt-4 flex flex-col gap-2 md:mt-5 md:flex-row md:justify-end md:gap-3 [&>button]:min-h-11'
           }
         >
-          {foto.enviando ? (
+          {foto.enviando && (
             <Button variant="ghost" type="button" onClick={foto.cancelarEnvio}>
               Cancelar envio
-            </Button>
-          ) : (
-            <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
-              Cancelar
             </Button>
           )}
           <Button

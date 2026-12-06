@@ -353,7 +353,6 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, leituraCadast
               />
 
               <div className="flex flex-wrap justify-end gap-2">
-                <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>Fechar</Button>
                 <Button variant="primary" type="submit" disabled={bloqueado}>
                   {salvando ? 'Registrando...' : 'Registrar conferência'}
                 </Button>

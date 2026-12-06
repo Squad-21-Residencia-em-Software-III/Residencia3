@@ -700,16 +700,6 @@ export default function ManutencoesPage() {
             />
 
             <ModalFooter>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  if (!salvandoFormularioRef.current) setModalAberto(false);
-                }}
-                disabled={salvandoFormulario}
-              >
-                Cancelar
-              </Button>
               <Button variant="primary" type="submit" disabled={salvandoFormulario}>
                 {salvandoFormulario ? 'Registrando...' : 'Registrar Manutenção'}
               </Button>
@@ -791,16 +781,6 @@ export default function ManutencoesPage() {
             />
 
             <ModalFooter>
-              <Button
-                variant="ghost"
-                type="button"
-                onClick={() => {
-                  if (!salvandoFormularioRef.current) setManutencaoEditar(null);
-                }}
-                disabled={salvandoFormulario}
-              >
-                Cancelar
-              </Button>
               <Button variant="primary" type="submit" disabled={salvandoFormulario}>
                 {salvandoFormulario ? 'Salvando...' : 'Salvar Alterações'}
               </Button>

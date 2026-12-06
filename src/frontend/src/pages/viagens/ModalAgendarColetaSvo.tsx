@@ -651,9 +651,6 @@ export function ModalAgendarColetaSvo({
         </section>}
 
         <ModalFooter>
-          <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
-            Cancelar
-          </Button>
           {conflitos ? (
             <Button
               type="button"
