@@ -86,7 +86,7 @@ export default function AbastecimentoPage() {
       const mapaVeiculos = new Map(veiculos.map((v) => [v.id, v]));
       const mapaMotoristas = new Map(motoristas.map((m) => [m.id, m]));
 
-      const lista = await abastecimentosApi.listarTodos(veiculos.map((v) => v.id));
+      const lista = await abastecimentosApi.listarTodos();
 
       const enriquecidos: AbastecimentoEnriquecido[] = lista.map((a) => {
         const v = mapaVeiculos.get(a.veiculo_id);

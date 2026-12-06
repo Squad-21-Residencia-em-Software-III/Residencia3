@@ -1,4 +1,5 @@
 import { request } from './http';
+import { listarHistoricoCompleto, listarHistoricoDosVeiculos } from './historicoPaginado';
 import type { Abastecimento } from '../../types/abastecimento';
 
 export interface CriarAbastecimentoPayload {
@@ -26,17 +27,17 @@ export const abastecimentosApi = {
     return request<Abastecimento>('POST', '/abastecimentos', { body: payload });
   },
 
-  listarPorVeiculo: (veiculoId: number) =>
-    request<Abastecimento[]>('GET', `/abastecimentos/veiculo/${veiculoId}`),
+  /** Histórico completo de um veículo (sem o teto antigo de 200 registros). */
+  listarPorVeiculo: (veiculoId: number) => listarHistoricoCompleto<Abastecimento>('/abastecimentos', veiculoId),
 
-  listarTodos: async (veiculosIds: number[]): Promise<Abastecimento[]> => {
-    if (!veiculosIds.length) return [];
-    const resultados = await Promise.all(
-      veiculosIds.map((id) =>
-        abastecimentosApi.listarPorVeiculo(id).catch(() => [] as Abastecimento[]),
-      ),
-    );
-    const todos = resultados.flat();
+  /**
+   * Sem veículos: histórico consolidado do escopo do gestor (o servidor aplica a frota).
+   * Com veículos: um por vez (motorista). Falha de qualquer página sobe para a tela.
+   */
+  listarTodos: async (veiculosIds?: number[]): Promise<Abastecimento[]> => {
+    const todos = veiculosIds
+      ? await listarHistoricoDosVeiculos<Abastecimento>('/abastecimentos', veiculosIds)
+      : await listarHistoricoCompleto<Abastecimento>('/abastecimentos');
     return todos.sort((a, b) => new Date(b.data_abastecimento).getTime() - new Date(a.data_abastecimento).getTime());
   },
 };

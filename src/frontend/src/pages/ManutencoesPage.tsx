@@ -107,7 +107,7 @@ export default function ManutencoesPage() {
       setErroCarga(null);
       const listaVeiculos = await veiculosApi.listar();
       setVeiculos(listaVeiculos);
-      const listaManutencoes = await manutencoesApi.listarTodas(listaVeiculos.map((v) => v.id));
+      const listaManutencoes = await manutencoesApi.listarTodas();
       setManutencoes(listaManutencoes);
     } catch (err) {
       const msg = mensagemDeErro(err);

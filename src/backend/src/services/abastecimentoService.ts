@@ -7,6 +7,7 @@ import {
   type AbastecimentoComPreco,
 } from '../models/abastecimentoModel';
 import type { CriarAbastecimentoInput } from '../validators/abastecimentoSchemas';
+import type { HistoricoPaginadoQuery, Paginado } from '../validators/historicoPaginadoSchema';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import type { Usuario } from '../models/usuarioModel';
 import { veiculoModel } from '../models/veiculoModel';
@@ -29,6 +30,43 @@ async function resolverAutor(autor: IdentificadorAutor): Promise<{ id: number; p
     return { id: autor, perfil: usuario?.perfil };
   }
   return { id: autor.id, perfil: autor.perfil };
+}
+
+async function garantirLeituraDoVeiculo(veiculoId: number, autor?: IdentificadorAutor): Promise<void> {
+  const veiculo = await db('veiculos')
+    .where({ id: veiculoId })
+    .first();
+
+  if (!veiculo) {
+    throw new AppError('Veículo não encontrado', 404);
+  }
+
+  if (autor !== undefined) {
+    const { id: autorId, perfil: autorPerfil } = await resolverAutor(autor);
+    const ehPerfilMotorista =
+      autorPerfil === PERFIS.MOTORISTA_FROTA ||
+      autorPerfil === PERFIS.MOTORISTA_SVO;
+
+    if (ehPerfilMotorista) {
+      const motoristaDoUsuario = await db('motoristas')
+        .where({ usuario_id: autorId })
+        .first();
+
+      if (!motoristaDoUsuario) {
+        throw new AppError('Usuário não possui vínculo ativo como motorista', 403);
+      }
+
+      if (motoristaDoUsuario.tipo_motorista === 'FROTA' && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
+        throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
+      }
+      if (motoristaDoUsuario.tipo_motorista === 'SVO' && veiculo.tipo_frota !== 'SVO') {
+        throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
+      }
+
+      await garantirVeiculoVinculado(autorId, veiculo.id);
+    }
+  }
+
 }
 
 export const abastecimentoService = {
@@ -166,40 +204,25 @@ export const abastecimentoService = {
     veiculoId: number,
     autor?: IdentificadorAutor
   ): Promise<AbastecimentoComPreco[]> {
-    const veiculo = await db('veiculos')
-      .where({ id: veiculoId })
-      .first();
-
-    if (!veiculo) {
-      throw new AppError('Veículo não encontrado', 404);
-    }
-
-    if (autor !== undefined) {
-      const { id: autorId, perfil: autorPerfil } = await resolverAutor(autor);
-      const ehPerfilMotorista =
-        autorPerfil === PERFIS.MOTORISTA_FROTA ||
-        autorPerfil === PERFIS.MOTORISTA_SVO;
-
-      if (ehPerfilMotorista) {
-        const motoristaDoUsuario = await db('motoristas')
-          .where({ usuario_id: autorId })
-          .first();
-
-        if (!motoristaDoUsuario) {
-          throw new AppError('Usuário não possui vínculo ativo como motorista', 403);
-        }
-
-        if (motoristaDoUsuario.tipo_motorista === 'FROTA' && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
-          throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
-        }
-        if (motoristaDoUsuario.tipo_motorista === 'SVO' && veiculo.tipo_frota !== 'SVO') {
-          throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
-        }
-
-        await garantirVeiculoVinculado(autorId, veiculo.id);
-      }
-    }
-
+    await garantirLeituraDoVeiculo(veiculoId, autor);
     return abastecimentoModel.listarPorVeiculo(veiculoId);
+  },
+
+  // SCRUM-404: histórico consolidado e paginado no escopo do autor.
+  // Gestor de Frota vê a frota administrativa; motorista, só o veículo vinculado informado.
+  async listar(query: HistoricoPaginadoQuery, autor: { id: number; perfil: Perfil }): Promise<Paginado<AbastecimentoComPreco>> {
+    const motorista = autor.perfil === PERFIS.MOTORISTA_FROTA || autor.perfil === PERFIS.MOTORISTA_SVO;
+    if (motorista) {
+      if (!query.veiculo_id) throw new AppError('Informe o veículo para consultar o histórico', 400);
+      await garantirLeituraDoVeiculo(query.veiculo_id, autor);
+    } else if (query.veiculo_id) {
+      await garantirLeituraDoVeiculo(query.veiculo_id, autor);
+    }
+    return abastecimentoModel.listarPaginado({
+      pagina: query.pagina,
+      limite: query.limite,
+      ...(query.veiculo_id ? { veiculoId: query.veiculo_id } : {}),
+      tiposFrota: autor.perfil === PERFIS.ADMINISTRADOR || motorista ? null : ['ADMINISTRATIVA'],
+    });
   },
 };

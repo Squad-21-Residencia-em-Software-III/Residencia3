@@ -1,5 +1,7 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { PERFIS, type Perfil } from '../constants/perfis';
+import type { HistoricoPaginadoQuery, Paginado } from '../validators/historicoPaginadoSchema';
 import { ORDENS_SVO_EM_CURSO } from '../constants/statusOrdemSvo';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -261,5 +263,16 @@ export const manutencaoService = {
   async listarPorVeiculo(veiculoId: number): Promise<ManutencaoDetalhada[]> {
     await garantirVeiculoExiste(veiculoId);
     return manutencaoModel.listarPorVeiculo(veiculoId);
+  },
+
+  // SCRUM-404: histórico consolidado e paginado; Gestor de Frota só na frota administrativa
+  async listar(query: HistoricoPaginadoQuery, autor: { perfil: Perfil }): Promise<Paginado<ManutencaoDetalhada>> {
+    if (query.veiculo_id) await garantirVeiculoExiste(query.veiculo_id);
+    return manutencaoModel.listarPaginado({
+      pagina: query.pagina,
+      limite: query.limite,
+      ...(query.veiculo_id ? { veiculoId: query.veiculo_id } : {}),
+      tiposFrota: autor.perfil === PERFIS.ADMINISTRADOR ? null : ['ADMINISTRATIVA'],
+    });
   },
 };

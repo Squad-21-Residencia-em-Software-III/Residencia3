@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import type { FiltroHistorico, Paginado } from '../validators/historicoPaginadoSchema';
 
 export const LIMITE_MAXIMO_MANUTENCOES = 200;
 
@@ -42,7 +43,26 @@ function normalizar<T extends { custo?: any }>(manutencao: T): T {
   };
 }
 
+
+function paginar<T>(dados: T[], total: number, pagina: number, limite: number): Paginado<T> {
+  return { dados, paginacao: { pagina, limite, total, totalPaginas: Math.ceil(total / limite) } };
+}
+
 export const manutencaoModel = {
+  // SCRUM-404: todas as frotas do escopo numa consulta só, sem o teto de 200 por veículo
+  async listarPaginado({ pagina, limite, veiculoId, tiposFrota }: FiltroHistorico): Promise<Paginado<ManutencaoDetalhada>> {
+    const base = db('manutencoes').join('veiculos', 'manutencoes.veiculo_id', 'veiculos.id');
+    if (veiculoId) base.where('manutencoes.veiculo_id', veiculoId);
+    if (tiposFrota) base.whereIn('veiculos.tipo_frota', tiposFrota);
+    const [{ total }] = await base.clone().count<{ total: string }[]>({ total: '*' });
+    const registros = await base.clone()
+      .leftJoin('fornecedores', 'manutencoes.fornecedor_id', 'fornecedores.id')
+      .select('manutencoes.*', 'veiculos.placa as veiculo_placa', 'veiculos.modelo as veiculo_modelo', 'fornecedores.nome as fornecedor_nome')
+      .orderBy('manutencoes.data_manutencao', 'desc').orderBy('manutencoes.id', 'desc')
+      .limit(limite).offset((pagina - 1) * limite);
+    return paginar(registros.map(normalizar), Number(total), pagina, limite);
+  },
+
   async cadastrar(
     dados: NovaManutencao,
     trx?: Knex.Transaction

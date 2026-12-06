@@ -1,4 +1,5 @@
 import { request } from './http';
+import { listarHistoricoCompleto } from './historicoPaginado';
 import type { Manutencao, NovaManutencaoInput, StatusManutencao } from '../../types/manutencao';
 
 export const manutencoesApi = {
@@ -24,17 +25,12 @@ export const manutencoesApi = {
   excluir: (id: number) =>
     request<void>('DELETE', `/manutencoes/${id}`),
 
-  listarPorVeiculo: (veiculoId: number) =>
-    request<Manutencao[]>('GET', `/manutencoes/veiculo/${veiculoId}`),
+  /** Histórico completo de um veículo (sem o teto antigo de 200 registros). */
+  listarPorVeiculo: (veiculoId: number) => listarHistoricoCompleto<Manutencao>('/manutencoes', veiculoId),
 
-  listarTodas: async (veiculosIds: number[]): Promise<Manutencao[]> => {
-    if (!veiculosIds.length) return [];
-    const resultados = await Promise.all(
-      veiculosIds.map((id) =>
-        manutencoesApi.listarPorVeiculo(id).catch(() => [] as Manutencao[]),
-      ),
-    );
-    const todas = resultados.flat();
+  /** Histórico consolidado do escopo do gestor, paginado no servidor; falha sobe para a tela. */
+  listarTodas: async (): Promise<Manutencao[]> => {
+    const todas = await listarHistoricoCompleto<Manutencao>('/manutencoes');
     return todas.sort((a, b) => new Date(b.data_manutencao).getTime() - new Date(a.data_manutencao).getTime());
   },
 };

@@ -41,6 +41,8 @@ export default function MotoristaVeiculo() {
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const [viagens, setViagens] = useState<Viagem[]>([]);
   const [abastecimentos, setAbastecimentos] = useState<Abastecimento[]>([]);
+  // SCRUM-404: falha do histórico não vira "sem abastecimento"
+  const [historicoFalhou, setHistoricoFalhou] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
 
@@ -56,6 +58,7 @@ export default function MotoristaVeiculo() {
       ]);
       if (lista.status === 'fulfilled') setViagens(lista.value);
       if (historico.status === 'fulfilled') setAbastecimentos(historico.value);
+      setHistoricoFalhou(historico.status === 'rejected');
     } catch (e) {
       setErroCarga(mensagemDeErro(e));
     } finally {
@@ -157,6 +160,12 @@ export default function MotoristaVeiculo() {
                     </span>
                     <ChevronRight size={20} className="shrink-0 text-text-subtle" aria-hidden="true" />
                   </button>
+                )}
+                {!ultimo && historicoFalhou && (
+                  <p role="status" className="flex min-h-15 items-center gap-3 py-2 text-sm text-neutral">
+                    <Fuel size={20} className="shrink-0 text-text-subtle" aria-hidden="true" />
+                    Último abastecimento indisponível no momento.
+                  </p>
                 )}
                 {ultimo && (
                   <div className="flex min-h-15 items-center gap-3 py-2">
