@@ -15,6 +15,13 @@ manutencaoRoutes.post(
   restringirFrotaAdministrativa('veiculo-body'), manutencaoController.criar
 );
 
+// SCRUM-404: histórico consolidado e paginado
+manutencaoRoutes.get(
+  '/',
+  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
+  restringirFrotaAdministrativa('veiculo-query'), manutencaoController.listar
+);
+
 manutencaoRoutes.get(
   '/veiculo/:veiculoId',
   autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),

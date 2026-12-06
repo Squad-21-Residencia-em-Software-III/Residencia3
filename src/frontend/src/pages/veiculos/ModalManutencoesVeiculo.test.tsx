@@ -237,3 +237,20 @@ describe.each([
     });
   },
 );
+
+// SCRUM-404: falha na carga não pode aparecer como "nenhuma manutenção".
+describe('ModalManutencoesVeiculo — falha ao carregar', () => {
+  it('mostra a falha com retentativa e, ao repetir, a lista', async () => {
+    vi.mocked(veiculosApi.listar).mockResolvedValue([]);
+    vi.mocked(manutencoesApi.listarPorVeiculo)
+      .mockRejectedValueOnce(new Error('Servidor indisponível'))
+      .mockResolvedValueOnce([{ ...manutencaoConcluida, descricao: 'Troca de óleo' }]);
+    render(<ModalManutencoesVeiculo veiculo={veiculo} onClose={vi.fn()} onManutencaoSalva={vi.fn()} />);
+
+    expect(await screen.findByText(/Não foi possível carregar as manutenções: Servidor indisponível/)).toBeTruthy();
+    expect(screen.queryByText('Nenhuma manutenção registrada para este veículo.')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByText('Troca de óleo')).toBeTruthy();
+  });
+});

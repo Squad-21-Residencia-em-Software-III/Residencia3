@@ -21,6 +21,18 @@ abastecimentoRoutes.post(
   restringirFrotaAdministrativa('veiculo-body'), abastecimentoController.criar
 );
 
+// SCRUM-404: histórico consolidado e paginado (o motorista informa o veículo vinculado)
+abastecimentoRoutes.get(
+  '/',
+  autorizar(
+    PERFIS.ADMINISTRADOR,
+    PERFIS.GESTOR_FROTA,
+    PERFIS.MOTORISTA_FROTA,
+    PERFIS.MOTORISTA_SVO
+  ),
+  restringirFrotaAdministrativa('veiculo-query'), abastecimentoController.listar
+);
+
 abastecimentoRoutes.get(
   '/veiculo/:veiculoId',
   autorizar(
