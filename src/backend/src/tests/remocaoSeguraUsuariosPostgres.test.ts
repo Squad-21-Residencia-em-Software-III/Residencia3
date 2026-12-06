@@ -394,6 +394,21 @@ describe.skipIf(!habilitado)('SCRUM-408 — Remoção segura de usuários em Pos
       }),
     ).rejects.toThrow(/SCRUM-408: rollback bloqueado/);
   });
+  it('protege o último administrador também em transações SQL com snapshot antigo', async () => {
+    const segundo = await criarUsuarioBanco(PERFIS.ADMINISTRADOR, `adm-snapshot-${nonce()}@exemplo.invalid`);
+    const antigo = await db.transaction({ isolationLevel: 'repeatable read' });
+    try {
+      expect(await antigo('usuarios').where({ perfil: PERFIS.ADMINISTRADOR, ativo: true })).toHaveLength(2);
+      expect(await adminDb('usuarios').where({ id: segundo.id }).update({ ativo: false })).toBe(1);
+      await expect(antigo('usuarios').where({ id: adminPrincipalId }).update({ ativo: false }))
+        .rejects.toMatchObject({ code: '40001' });
+    } finally {
+      await antigo.rollback();
+    }
+    expect(await adminDb('usuarios').where({ perfil: PERFIS.ADMINISTRADOR, ativo: true }))
+      .toEqual([expect.objectContaining({ id: adminPrincipalId })]);
+  });
+
   it('serializa desativações cruzadas e revalida a autoridade da requisição que esperou', async () => {
     const a = await criarUsuarioBanco(PERFIS.ADMINISTRADOR, `adm-a-${nonce()}@exemplo.invalid`);
     const b = await criarUsuarioBanco(PERFIS.ADMINISTRADOR, `adm-b-${nonce()}@exemplo.invalid`);

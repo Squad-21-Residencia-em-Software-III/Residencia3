@@ -12,21 +12,29 @@ exports.up = async (knex) => {
       BEFORE UPDATE OF perfil, ativo, removido_em OR DELETE ON usuarios
       FOR EACH STATEMENT EXECUTE FUNCTION travar_alteracao_administrativa();
 
+    CREATE TABLE trava_administradores_ativos (id boolean PRIMARY KEY CHECK (id));
+    ALTER TABLE trava_administradores_ativos ENABLE ROW LEVEL SECURITY;
+    REVOKE ALL ON trava_administradores_ativos FROM PUBLIC;
+    INSERT INTO trava_administradores_ativos VALUES (true);
+
     CREATE FUNCTION proteger_ultimo_administrador()
-    RETURNS trigger LANGUAGE plpgsql SET search_path FROM CURRENT AS $$
+    RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
     BEGIN
       IF OLD.perfil = 'ADMINISTRADOR' AND OLD.ativo
         AND (TG_OP = 'DELETE' OR NEW.perfil <> 'ADMINISTRADOR' OR NOT NEW.ativo)
-        AND NOT EXISTS (
-          SELECT 1 FROM usuarios
+      THEN
+        -- A escrita também invalida snapshots antigos de transações REPEATABLE READ.
+        UPDATE public.trava_administradores_ativos SET id = true WHERE id;
+        IF NOT EXISTS (
+          SELECT 1 FROM public.usuarios
           WHERE id <> OLD.id AND perfil = 'ADMINISTRADOR' AND ativo AND removido_em IS NULL
         )
-      THEN
-        RAISE EXCEPTION 'SCRUM-408: o sistema deve preservar um administrador ativo'
-          USING ERRCODE = '23514';
+        THEN
+          RAISE EXCEPTION 'SCRUM-408: o sistema deve preservar um administrador ativo'
+            USING ERRCODE = '23514';
+        END IF;
       END IF;
-      IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
-      RETURN NEW;
+      RETURN NULL;
     END $$;
 
     CREATE TRIGGER trg_proteger_ultimo_administrador
@@ -148,5 +156,6 @@ exports.down = async (knex) => {
     DROP TRIGGER trg_travar_alteracao_administrativa ON usuarios;
     DROP FUNCTION proteger_novo_vinculo_usuario(), usuario_tem_referencia_historica(integer),
       proteger_ultimo_administrador(), travar_alteracao_administrativa();
+    DROP TABLE trava_administradores_ativos;
   `);
 };
