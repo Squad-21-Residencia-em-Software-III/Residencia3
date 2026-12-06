@@ -67,12 +67,17 @@ export const usuarioModel = {
   },
 
   async buscarPorIdComSenha(id: number, trx?: Knex.Transaction): Promise<UsuarioComSenha | undefined> {
-    const consulta = (trx ?? db)<UsuarioComSenha>(TABELA).where({ id });
+    const consulta = (trx ?? db)<UsuarioComSenha>(TABELA)
+      .select(...COLUNAS_PUBLICAS, 'senha', 'versao_sessao')
+      .where({ id });
     return (trx ? consulta.forShare() : consulta).first();
   },
 
   async buscarPorEmailComSenha(email: string): Promise<UsuarioComSenha | undefined> {
-    return db<UsuarioComSenha>(TABELA).where({ email }).first();
+    return db<UsuarioComSenha>(TABELA)
+      .select(...COLUNAS_PUBLICAS, 'senha', 'versao_sessao')
+      .where({ email })
+      .first();
   },
 
   async existeEmail(email: string, ignorarId?: number): Promise<boolean> {

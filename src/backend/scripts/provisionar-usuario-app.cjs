@@ -7,6 +7,7 @@ const {
   DADOS,
   ALTERACOES,
 } = require('../database/privilegiosSolicitacoesExternasSvo.cjs');const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
+const aplicarPrivilegiosRbac = require('../database/privilegiosRbac.cjs');
 const knexConfig = require('../knexfile');
 
 /**
@@ -496,6 +497,9 @@ async function provisionarUsuarioAplicacao() {
       }
 
       await aplicarPrivilegiosGps(trx, appUser);
+      if (await trx.schema.withSchema('public').hasTable('perfis_acesso')) {
+        await aplicarPrivilegiosRbac(trx, 'public', appUser);
+      }
 
       // SCRUM-268 — Proteção do histórico de alterações externas SVO
       if (await trx.schema.withSchema('public').hasTable(ALTERACOES)) {

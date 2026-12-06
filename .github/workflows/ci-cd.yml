@@ -131,6 +131,7 @@ jobs:
           npm run db:provisionar-app-user
           npm run db:validar-solicitacoes-externas-svo
           npm run db:validar-localizacao-unidades
+          node --test scripts/scrum416-rbac-postgres.test.cjs
 
       - name: Compilar backend
         run: npm run build
