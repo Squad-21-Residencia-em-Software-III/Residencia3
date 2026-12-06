@@ -81,7 +81,6 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(
 ) {
   const catalogo = knex.schema.withSchema(schema);
   const acompanhamento = esquemaAtual ?? await catalogo.hasColumn(DADOS, 'analise_iniciada_em');
-  const temCnpjSolicitante = await catalogo.hasColumn(DADOS, 'cnpj_solicitante');
   if (appUser) await validarRoleAplicacao(knex, appUser, schema);
   const { rows: [server] } = await knex.raw("SELECT current_setting('server_version_num')::int AS versao");
   const manutencao = server.versao >= 170000 ? ', MAINTAIN' : '';
@@ -101,6 +100,7 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(
     }
 
     const nomes = colunas.map(({ nome }) => nome);
+    const temCnpjSolicitante = tabela === DADOS && nomes.includes('cnpj_solicitante');
     const permissoes = corrigida
       ? {
           insert: tabela === DADOS && temCnpjSolicitante
