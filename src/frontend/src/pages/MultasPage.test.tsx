@@ -35,11 +35,18 @@ vi.mock('../services/api/veiculosApi', () => ({
 vi.mock('../services/api/motoristasApi', () => ({ motoristasApi: { listar: async () => [] } }));
 vi.mock('../services/api/documentosApi', () => ({
   documentosApi: {
-    listarVencimentos: async () => [
-      { status_vencimento: 'REVISAO_CADASTRAL', data_vencimento: null, dias_para_vencimento: null },
-      { status_vencimento: 'VENCIDO', data_vencimento: '2001-01-01', dias_para_vencimento: -365 },
-      { status_vencimento: 'VALIDO', data_vencimento: '2099-01-01', dias_para_vencimento: 365 },
-    ],
+    // SCRUM-403: a tela usa o resumo do servidor (escopo inteiro), não a contagem da página
+    listarVencimentos: async () => ({
+      itens: [],
+      resumo: {
+        total: 3,
+        por_status: { REVISAO_CADASTRAL: 1, VENCIDO: 1, PROXIMO_VENCIMENTO: 0, VALIDO: 1 },
+        cnh: { REVISAO_CADASTRAL: 0, VENCIDO: 0, PROXIMO_VENCIMENTO: 0, VALIDO: 0 },
+      },
+      pagina: 1,
+      limite: 1,
+      total_filtrado: 2,
+    }),
   },
 }));
 

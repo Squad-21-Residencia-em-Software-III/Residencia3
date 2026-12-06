@@ -140,12 +140,19 @@ describe('multasApi e documentosApi', () => {
       fetchMock.mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => [{ id: 1, status_vencimento: 'PROXIMO_VENCIMENTO' }],
+        json: async () => ({ itens: [{ id: 1, status_vencimento: 'PROXIMO_VENCIMENTO' }], resumo: {}, pagina: 1, limite: 200, total_filtrado: 1 }),
       });
 
       const docs = await documentosApi.listarVencimentos();
-      expect(docs).toHaveLength(1);
-      expect(docs[0].status_vencimento).toBe('PROXIMO_VENCIMENTO');
+      expect(docs.itens).toHaveLength(1);
+      expect(docs.itens[0].status_vencimento).toBe('PROXIMO_VENCIMENTO');
+    });
+
+    it('envia situação, página e limite na query (SCRUM-403)', async () => {
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ itens: [] }) });
+
+      await documentosApi.listarVencimentos({ situacao: 'ALERTAS', pagina: 2, limite: 50 });
+      expect(String(fetchMock.mock.calls.at(-1)?.[0])).toContain('/documentos/vencimentos?situacao=ALERTAS&pagina=2&limite=50');
     });
   });
 });
