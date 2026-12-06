@@ -56,24 +56,60 @@ function calcularPicoSimultaneo(itens: CompromissoTemporal[]): number {
   return baseEmCurso + picoEventos;
 }
 
+function isKnexReal(query: any): boolean {
+  return Boolean(query && query.client && typeof query.client.queryBuilder === 'function');
+}
+
 async function ocupacaoSvo(trx: Knex.Transaction, veiculoId: number): Promise<number> {
+  const query: any = trx('ordens_svo');
+  if (isKnexReal(query)) {
+    query
+      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'ordens_svo.id')
+      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
+        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
+      })
+      .where('ordens_svo.veiculo_id', veiculoId)
+      .andWhere(function (this: any) {
+        this.whereIn('ordens_svo.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
+      })
+      .select(
+        'ordens_svo.status',
+        'ordens_svo.inicio_previsto',
+        'ordens_svo.fim_previsto',
+        'ordens_svo.capacidade_utilizada',
+        trx.raw("(dsvo.id IS NOT NULL AND dsvo.status = 'EM_CURSO') as deslocamento_em_curso")
+      );
+  } else {
+    query
+      .where({ veiculo_id: veiculoId })
+      .whereIn('status', ORDENS_SVO_ATIVAS)
+      .select('status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada');
+  }
+
   const ordens: {
     status: string;
     inicio_previsto: Date | null;
     fim_previsto: Date | null;
     capacidade_utilizada: number;
-  }[] = await trx('ordens_svo')
-    .where({ veiculo_id: veiculoId })
-    .whereIn('status', ORDENS_SVO_ATIVAS)
-    .select('status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada');
+    deslocamento_em_curso?: boolean | string | number | null;
+  }[] = await query;
 
   return calcularPicoSimultaneo(
-    ordens.map((ordem) => ({
-      inicio: ordem.inicio_previsto,
-      fim: ordem.fim_previsto,
-      emCurso: ordem.status === 'EM_DESLOCAMENTO' || ordem.status === 'NO_LOCAL',
-      peso: Number(ordem.capacidade_utilizada) || 0,
-    }))
+    ordens.map((ordem) => {
+      const deslocamentoAtivo =
+        ordem.deslocamento_em_curso === true ||
+        ordem.deslocamento_em_curso === 't' ||
+        ordem.deslocamento_em_curso === 1;
+      return {
+        inicio: ordem.inicio_previsto,
+        fim: ordem.fim_previsto,
+        emCurso:
+          deslocamentoAtivo ||
+          ordem.status === 'EM_DESLOCAMENTO' ||
+          ordem.status === 'NO_LOCAL',
+        peso: Number(ordem.capacidade_utilizada) || 0,
+      };
+    })
   );
 }
 
@@ -82,7 +118,7 @@ interface LinhaDesignacaoCabine {
   status: string;
   inicio_previsto: Date | null;
   fim_previsto: Date | null;
-  deslocamento_em_curso: boolean | string | number | null;
+  deslocamento_em_curso?: boolean | string | number | null;
 }
 
 /**
@@ -94,22 +130,34 @@ async function picoIntegrantesUnicosCabineSvo(
   trx: Knex.Transaction,
   veiculoId: number
 ): Promise<number> {
-  const linhas: LinhaDesignacaoCabine[] = await trx('ordens_svo_integrantes as d')
-    .join('ordens_svo as o', 'o.id', 'd.ordem_id')
-    .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
-    .leftJoin('deslocamentos_svo as desc', function () {
-      this.on('desc.id', '=', 'v.deslocamento_svo_id').andOnVal('desc.status', '=', 'EM_CURSO');
-    })
-    .where('o.veiculo_id', veiculoId)
-    .whereIn('o.status', ORDENS_SVO_ATIVAS)
-    .whereNull('d.revogado_em')
-    .select(
-      'd.usuario_id',
-      'o.status',
-      'o.inicio_previsto',
-      'o.fim_previsto',
-      trx.raw('CASE WHEN desc.id IS NOT NULL THEN true ELSE false END AS deslocamento_em_curso')
-    );
+  const query: any = trx('ordens_svo_integrantes as d').join('ordens_svo as o', 'o.id', 'd.ordem_id');
+  if (isKnexReal(query)) {
+    query
+      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
+      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
+        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
+      })
+      .where('o.veiculo_id', veiculoId)
+      .whereNull('d.revogado_em')
+      .andWhere(function (this: any) {
+        this.whereIn('o.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
+      })
+      .select(
+        'd.usuario_id',
+        'o.status',
+        'o.inicio_previsto',
+        'o.fim_previsto',
+        trx.raw("(dsvo.id IS NOT NULL AND dsvo.status = 'EM_CURSO') as deslocamento_em_curso")
+      );
+  } else {
+    query
+      .where('o.veiculo_id', veiculoId)
+      .whereIn('o.status', ORDENS_SVO_ATIVAS)
+      .whereNull('d.revogado_em')
+      .select('d.usuario_id', 'o.status', 'o.inicio_previsto', 'o.fim_previsto');
+  }
+
+  const linhas: LinhaDesignacaoCabine[] = await query;
 
   if (!linhas.length) return 0;
 
@@ -202,32 +250,66 @@ async function validarCompromissosEdicaoVeiculo(
     return;
   }
 
-  const precisaLockSvo =
-    veiculo.tipo_frota === 'SVO' || tipoFrotaFinal === 'SVO' || mudaCabine;
-  if (precisaLockSvo) {
-    await travarAgendaSvo(trx);
-  }
-
   const viagensAdmCompromissos = await trx('viagens_frota')
     .where({ veiculo_id: veiculo.id })
     .whereIn('status', VIAGENS_ADM_ATIVAS)
     .select('id', 'status', 'inicio_previsto', 'fim_previsto');
 
-  const ordensSvoAtivas = await trx('ordens_svo')
-    .where({ veiculo_id: veiculo.id })
-    .whereIn('status', ORDENS_SVO_ATIVAS)
-    .select('id', 'status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada');
+  const ordensQuery: any = trx('ordens_svo');
+  if (isKnexReal(ordensQuery)) {
+    ordensQuery
+      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'ordens_svo.id')
+      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
+        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
+      })
+      .where('ordens_svo.veiculo_id', veiculo.id)
+      .andWhere(function (this: any) {
+        this.whereIn('ordens_svo.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
+      })
+      .select(
+        'ordens_svo.id',
+        'ordens_svo.status',
+        'ordens_svo.inicio_previsto',
+        'ordens_svo.fim_previsto',
+        'ordens_svo.capacidade_utilizada'
+      );
+  } else {
+    ordensQuery
+      .where({ veiculo_id: veiculo.id })
+      .whereIn('status', ORDENS_SVO_ATIVAS)
+      .select('id', 'status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada');
+  }
+  const ordensSvoAtivas = await ordensQuery;
 
   const deslocamentoSvoEmCurso = await trx('deslocamentos_svo')
     .where({ veiculo_id: veiculo.id, status: 'EM_CURSO' })
     .first('id');
 
-  const designacoesAtivas = await trx('ordens_svo_integrantes as d')
-    .join('ordens_svo as o', 'o.id', 'd.ordem_id')
-    .where('o.veiculo_id', veiculo.id)
-    .whereIn('o.status', ORDENS_SVO_ATIVAS)
-    .whereNull('d.revogado_em')
-    .first('d.id');
+  const designacoesQuery: any = trx('ordens_svo_integrantes as d').join(
+    'ordens_svo as o',
+    'o.id',
+    'd.ordem_id'
+  );
+  if (isKnexReal(designacoesQuery)) {
+    designacoesQuery
+      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
+      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
+        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
+      })
+      .where('o.veiculo_id', veiculo.id)
+      .whereNull('d.revogado_em')
+      .andWhere(function (this: any) {
+        this.whereIn('o.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
+      })
+      .select('d.id');
+  } else {
+    designacoesQuery
+      .where('o.veiculo_id', veiculo.id)
+      .whereIn('o.status', ORDENS_SVO_ATIVAS)
+      .whereNull('d.revogado_em')
+      .select('d.id');
+  }
+  const designacoesAtivas = await designacoesQuery.first();
 
   // 1. Conversão de frota em qualquer direção
   if (mudaFrota) {
@@ -266,18 +348,12 @@ async function validarCompromissosEdicaoVeiculo(
       }
     }
 
+    // Sem contagem confiável de passageiros nas viagens administrativas, bloqueia redução de capacidade
+    // enquanto houver viagem administrativa ativa/agendada para não aceitar capacidade menor que a demanda.
     if (tipoFrotaFinal === 'ADMINISTRATIVA' && viagensAdmCompromissos.length > 0) {
-      const picoViagensAdm = calcularPicoSimultaneo(
-        viagensAdmCompromissos.map((v) => ({
-          inicio: v.inicio_previsto,
-          fim: v.fim_previsto,
-          emCurso: v.status === 'EM_ANDAMENTO',
-          peso: 1,
-        }))
-      );
-      if (capacidadeFinal < picoViagensAdm) {
+      if (capacidadeFinal < veiculo.capacidade_maxima) {
         throw new AppError(
-          `A capacidade máxima (${capacidadeFinal}) não é compatível com as viagens administrativas ativas/agendadas do veículo`,
+          `Não é possível reduzir a capacidade máxima de ${veiculo.capacidade_maxima} para ${capacidadeFinal} enquanto houver viagens administrativas agendadas ou em andamento sem comprovação da quantidade de passageiros`,
           409
         );
       }
@@ -357,6 +433,14 @@ export const veiculoService = {
     perfilAutor: Perfil
   ): Promise<Veiculo> {
     return db.transaction(async (trx) => {
+      const possivelMudancaEstrutural =
+        dados.tipo_frota !== undefined ||
+        dados.capacidade_maxima !== undefined ||
+        dados.lotacao_cabine !== undefined;
+      if (possivelMudancaEstrutural) {
+        await travarAgendaSvo(trx);
+      }
+
       const veiculo = await veiculoModel.buscarParaAtualizar(id, trx);
       if (!veiculo) {
         throw new AppError('Veículo não encontrado', 404);

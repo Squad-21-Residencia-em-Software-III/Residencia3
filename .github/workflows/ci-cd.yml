@@ -1,4 +1,3 @@
-
 name: CI - Verificacao do Projeto
 
 on:
@@ -216,6 +215,12 @@ jobs:
           npm run migrate
           npx vitest run src/tests/agendaSvoPostgres.test.ts src/tests/chegadaColetaSvoPostgres.test.ts --no-file-parallelism
 
+      - name: Validar edição de veículos com compromissos e concorrência SVO em PostgreSQL
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          VEICULO_EDICAO_POSTGRES_TESTS: '1'
+        run: npx vitest run src/tests/veiculoEdicaoPostgres.test.ts --no-file-parallelism
+
       - name: Validar localização de unidades por HTTP no PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
@@ -257,6 +262,7 @@ jobs:
           DB_ROLE: app
           MULTAS_VINCULOS_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/multaVinculoPostgres.test.ts --no-file-parallelism
+
       - name: Validar conferências de multas em PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
@@ -266,6 +272,7 @@ jobs:
           DB_ROLE: app
           MULTAS_CONFERENCIAS_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/multaConferenciaPostgres.test.ts --no-file-parallelism
+
       - name: Validar histórico geográfico e retenção em PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
