@@ -75,8 +75,10 @@ const MATRIZ: Regra[] = [
   ['get', '/api/usuarios', [A]],
   ['post', '/api/usuarios', [A]],
   ['get', '/api/usuarios/1', [A]],
+  ['get', '/api/usuarios/1/elegibilidade-remocao', [A]],
   ['patch', '/api/usuarios/1', [A]],
   ['patch', '/api/usuarios/1/senha', [A]],
+  ['delete', '/api/usuarios/1', [A]],
 
   ['get', '/api/veiculos/svo/disponiveis', [A, GS], true],
   ['get', '/api/veiculos/svo/ocupacao', [A, GS], true],

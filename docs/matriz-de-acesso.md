@@ -29,7 +29,7 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | Rota | ADM | SOL | GF | GS | MF | MS | IS |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `GET /auth/me`, `PATCH /auth/senha` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `/usuarios` (todas) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
+| `/usuarios` (todas, incluindo `GET /:id/elegibilidade-remocao` e `DELETE /:id` para remoção segura, SCRUM-408) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `GET /veiculos` | ✅ | ❌ | ✅ | 🔗² | 🔗¹ | 🔗¹ | ❌ |
 | `GET /veiculos/svo/disponiveis`, `/svo/ocupacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `POST /veiculos`, `PUT /veiculos/:id` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |

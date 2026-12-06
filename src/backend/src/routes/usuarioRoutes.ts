@@ -12,5 +12,7 @@ usuarioRoutes.get('/perfis', usuarioController.listarPerfis);
 usuarioRoutes.get('/', usuarioController.listar);
 usuarioRoutes.post('/', usuarioController.criar);
 usuarioRoutes.get('/:id', usuarioController.buscarPorId);
+usuarioRoutes.get('/:id/elegibilidade-remocao', usuarioController.avaliarElegibilidadeRemocao);
 usuarioRoutes.patch('/:id', usuarioController.atualizar);
 usuarioRoutes.patch('/:id/senha', usuarioController.redefinirSenha);
+usuarioRoutes.delete('/:id', usuarioController.remover);
