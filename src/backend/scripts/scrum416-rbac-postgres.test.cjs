@@ -192,7 +192,6 @@ test('SCRUM-416 migra bancos vazios e populados, preserva registros e valida int
       try {
         process.env.POSTGRES_DB = banco;
         await provisionarUsuarioAplicacao();
-        let antes;
         if (populado) {
           const dir = config.migrations.directory;
           const arquivos = fs.readdirSync(dir).filter(nome => nome.endsWith('.js') && nome < MIGRATION);
@@ -205,17 +204,18 @@ test('SCRUM-416 migra bancos vazios e populados, preserva registros e valida int
             },
           });
           await povoar(db);
-          antes = await retrato(db);
+          const antes = await retrato(db);
+          await db.migrate.up({ name: MIGRATION });
+          assert.deepEqual(await retrato(db), antes);
         }
         const [, executadas] = await db.migrate.latest();
-        assert.ok(executadas.includes(MIGRATION));
+        if (!populado) assert.ok(executadas.includes(MIGRATION));
         assert.deepEqual(await db('perfis_acesso').orderBy('codigo_legado').pluck('codigo_legado'), CODIGOS);
         assert.ok((await db('permissoes')).length > 80);
         await verificarAcls(db, process.env.POSTGRES_APP_USER);
         await provisionarUsuarioAplicacao();
         await verificarAcls(db, process.env.POSTGRES_APP_USER);
         if (populado) {
-          assert.deepEqual(await retrato(db), antes);
           const mapeados = await db('usuarios AS u').join('perfis_acesso AS p', 'p.id', 'u.perfil_acesso_id')
             .select('u.perfil', 'p.codigo_legado').orderBy('u.perfil');
           assert.deepEqual(mapeados, CODIGOS.map(perfil => ({ perfil, codigo_legado: perfil })));

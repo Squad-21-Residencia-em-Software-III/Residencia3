@@ -79,7 +79,7 @@ test('SCRUM-417 libera somente os privilégios RBAC necessários e o provisionad
       await grants(db, process.env.POSTGRES_APP_USER, false);
 
       const [classe] = await db('perfis_acesso').insert({ nome: 'Classe sintética SCRUM-417' }).returning(['id', 'nome']);
-      const [, executadas] = await db.migrate.latest();
+      const [, executadas] = await db.migrate.up({ name: MIGRATION });
       assert.ok(executadas.includes(MIGRATION));
       await grants(db, process.env.POSTGRES_APP_USER, true);
       await provisionarUsuarioAplicacao();
@@ -89,6 +89,7 @@ test('SCRUM-417 libera somente os privilégios RBAC necessários e o provisionad
       await grants(db, process.env.POSTGRES_APP_USER, false);
       assert.deepEqual(await db('perfis_acesso').where({ id: classe.id }).first('id', 'nome'), classe);
 
+      await db.migrate.up({ name: MIGRATION });
       await db.migrate.latest();
       await grants(db, process.env.POSTGRES_APP_USER, true);
       assert.deepEqual(await db('perfis_acesso').where({ id: classe.id }).first('id', 'nome'), classe);
