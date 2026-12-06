@@ -97,6 +97,14 @@ export interface ComprovanteRecuperacaoExterna {
   recuperacaoExpiraEm: string | null;
 }
 
+export interface ResultadoRecuperacaoAcessoExterna {
+  protocolo: string;
+  credencial: string;
+  emitidaEm: string;
+  versaoCredencial: number;
+  sequencia: number;
+}
+
 export type ComprovanteSolicitacaoExterna =
   ComprovanteCriacaoExterna | ComprovanteRecuperacaoExterna;
 
@@ -109,6 +117,7 @@ export interface OpcoesCriacaoExterna {
 const CAMINHO_CRIACAO = '/solicitacoes-svo/externas';
 const CAMINHO_RECUPERACAO = '/solicitacoes-svo/externas/recuperar-comprovante';
 const CAMINHO_CONSULTA = '/solicitacoes-svo/externas/acompanhamento';
+const CAMINHO_RECUPERACAO_ACESSO = '/solicitacoes-svo/externas/recuperar-acesso';
 
 const ESTADOS_PEDIDO: EstadoPedidoCancelamento[] = ['PENDENTE', 'ACEITO', 'NEGADO'];
 const respostaAcoesInesperada = () => new ApiError('Resposta inesperada do servidor.', 502, [], 'RESPOSTA_PUBLICA_INVALIDA');
@@ -226,6 +235,34 @@ export function normalizarComprovanteRecuperacao(dados: unknown): ComprovanteRec
   };
 }
 
+export function normalizarRecuperacaoAcesso(dados: unknown): ResultadoRecuperacaoAcessoExterna {
+  if (typeof dados !== 'object' || dados === null || Array.isArray(dados)) {
+    throw respostaInesperada();
+  }
+  const bruto = dados as Record<string, unknown>;
+  const emitidaEm = dataOpcional(bruto.emitida_em);
+  const versao = bruto.versao_credencial;
+  const sequencia = bruto.sequencia;
+  if (
+    !emitidaEm ||
+    typeof versao !== 'number' ||
+    !Number.isSafeInteger(versao) ||
+    versao < 1 ||
+    typeof sequencia !== 'number' ||
+    !Number.isSafeInteger(sequencia) ||
+    sequencia < 2
+  ) {
+    throw respostaInesperada();
+  }
+  return {
+    protocolo: textoObrigatorio(bruto.protocolo),
+    credencial: textoObrigatorio(bruto.credencial),
+    emitidaEm,
+    versaoCredencial: versao,
+    sequencia,
+  };
+}
+
 export const solicitacaoExternaApi = {
   criar: async (
     payload: PayloadSolicitacaoExterna,
@@ -277,5 +314,21 @@ export const solicitacaoExternaApi = {
       signal,
     });
     return normalizarConsulta(dados)
+  },
+
+  recuperarAcesso: async (
+    codigoRecuperacao: string,
+    contatoConfirmacao: string,
+    signal?: AbortSignal,
+  ): Promise<ResultadoRecuperacaoAcessoExterna> => {
+    const dados = await request<unknown>('POST', CAMINHO_RECUPERACAO_ACESSO, {
+      body: {
+        codigo_recuperacao: codigoRecuperacao.trim(),
+        contato_confirmacao: contatoConfirmacao.trim(),
+      },
+      publico: true,
+      signal,
+    });
+    return normalizarRecuperacaoAcesso(dados);
   },
 };
