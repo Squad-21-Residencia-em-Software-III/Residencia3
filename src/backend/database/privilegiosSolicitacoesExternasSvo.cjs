@@ -5,6 +5,8 @@ const CREDENCIAIS = 'solicitacoes_svo_credenciais_externas';
 const RECUPERACOES = 'solicitacoes_svo_recuperacoes_tentativa';
 
 const ALTERACOES = 'solicitacoes_svo_alteracoes_externas';
+const RECUPERACOES_ACESSO = 'solicitacoes_svo_recuperacoes_acesso';
+const CREDENCIAIS_ROTACIONADAS = 'solicitacoes_svo_credenciais_rotacionadas';
 
 const PERMISSOES_ALTERACOES = {
   [ALTERACOES]: {
@@ -19,6 +21,35 @@ const PERMISSOES_ALTERACOES = {
       'campos_alterados',
     ],
     update: [],
+  },
+};
+
+const PERMISSOES_RECUPERACAO_ACESSO = {
+  [RECUPERACOES_ACESSO]: {
+    insert: [
+      'solicitacao_id',
+      'codigo_digest',
+      'versao_chave',
+      'canal_verificacao',
+      'motivo',
+      'emitido_por',
+      'emitido_em',
+      'expira_em',
+    ],
+    update: ['tentativas_falhas', 'usado_em', 'cancelado_em', 'cancelado_motivo'],
+  },
+  [CREDENCIAIS_ROTACIONADAS]: {
+    insert: [
+      'solicitacao_id',
+      'recuperacao_id',
+      'sequencia',
+      'segredo_digest',
+      'algoritmo_digest',
+      'versao_credencial',
+      'emitida_em',
+      'atualizado_em',
+    ],
+    update: ['revogada_em', 'revogada_motivo', 'ultimo_acesso_em', 'atualizado_em'],
   },
 };
 
@@ -153,7 +184,7 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(
              AND a.privilege_type = ? AND col.attname = ANY(?::text[]) AND NOT a.is_grantable)
       ) AS role_inesperada
     `, [
-      tabela !== ALTERACOES,
+      ![ALTERACOES, RECUPERACOES_ACESSO, CREDENCIAIS_ROTACIONADAS].includes(tabela),
       DEFINER,
       tabelaOid, appUser || null, tabela === DADOS ? 'SELECT' : 'DELETE',
       tabelaOid, appUser || null, tabela === DADOS ? 'UPDATE' : 'SELECT',
@@ -207,11 +238,47 @@ async function aplicarPrivilegiosAlteracoesExternasSvo(
   );
 }
 
+async function aplicarPrivilegiosRecuperacaoAcessoSvo(
+  knex,
+  schema,
+  appUser,
+) {
+  await aplicarPrivilegiosSolicitacoesExternasSvo(
+    knex,
+    schema,
+    appUser,
+    true,
+    true,
+    PERMISSOES_RECUPERACAO_ACESSO,
+  );
+  if (appUser) {
+    for (const tabela of [RECUPERACOES_ACESSO, CREDENCIAIS_ROTACIONADAS]) {
+      const { rows: [seq] } = await knex.raw(
+        'SELECT pg_get_serial_sequence(?, ?) AS nome',
+        [`${schema}.${tabela}`, 'id'],
+      );
+      if (seq?.nome) {
+        const [esquemaSeq, nomeSeq] = seq.nome.includes('.')
+          ? seq.nome.split('.')
+          : [schema, seq.nome];
+        await knex.raw('GRANT USAGE, SELECT ON SEQUENCE ??.?? TO ??', [
+          esquemaSeq.replace(/^"|"$/g, ''),
+          nomeSeq.replace(/^"|"$/g, ''),
+          appUser,
+        ]);
+      }
+    }
+  }
+}
+
 module.exports = {
   aplicarPrivilegiosSolicitacoesExternasSvo,
   aplicarPrivilegiosAlteracoesExternasSvo,
+  aplicarPrivilegiosRecuperacaoAcessoSvo,
   DADOS,
   CREDENCIAIS,
   RECUPERACOES,
   ALTERACOES,
+  RECUPERACOES_ACESSO,
+  CREDENCIAIS_ROTACIONADAS,
 };
