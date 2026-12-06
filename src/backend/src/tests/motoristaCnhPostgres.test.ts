@@ -233,7 +233,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     expect((await buscar(admin, legado.id)).body.validade_cnh).toBe('-infinity');
     const vencimentos = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
     expect(vencimentos.status).toBe(200);
-    expect(vencimentos.body).toContainEqual(expect.objectContaining({
+    expect(vencimentos.body.itens).toContainEqual(expect.objectContaining({
       tipo_documento: 'CNH', referencia_id: legado.id, data_vencimento: null,
       dias_para_vencimento: null, status_vencimento: 'REVISAO_CADASTRAL',
       identificacao: '•••••••' + dados.numero_cnh.slice(-4),
@@ -250,7 +250,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     }
     const res = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
     expect(res.status).toBe(200);
-    const resultado = registros.map(({ id }) => res.body.find((d: { id: string }) => d.id === 'MOTORISTA-' + id));
+    const resultado = registros.map(({ id }) => res.body.itens.find((d: { id: string }) => d.id === 'MOTORISTA-' + id));
     for (const doc of resultado.slice(0, 3)) {
       expect(doc).toMatchObject({ data_vencimento: null, dias_para_vencimento: null, status_vencimento: 'REVISAO_CADASTRAL' });
     }
