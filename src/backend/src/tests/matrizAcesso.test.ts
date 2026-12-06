@@ -148,6 +148,7 @@ const MATRIZ: Regra[] = [
   ['post', '/api/solicitacoes-svo/1/detalhes-externos/revelar', [A, GS], true],
   ['post', '/api/solicitacoes-svo', [A, GS], true],
   ['patch', '/api/solicitacoes-svo/1/confirmar', [A, GS], true],
+  ['post', '/api/solicitacoes-svo/1/recuperacao-acesso/emitir', [A, GS], true],
 
   ['get', '/api/auditorias', [A]],
 

@@ -30,6 +30,7 @@ vi.mock('../services/api/solicitacoesSvoApi', () => ({
     revelarDadosExternos: vi.fn(),
     registrarVerificacao: vi.fn(),
     corrigirLocal: vi.fn(),
+    emitirRecuperacaoAcesso: vi.fn(),
   },
 }));
 
@@ -1171,5 +1172,51 @@ describe('TriagemSvoPage: chamados externos (SCRUM-270)', () => {
 
     expect(await within(painel).findByText('Portal público')).toBeInTheDocument();
     expect(within(painel).queryByText('Não informado')).not.toBeInTheDocument();
+  });
+
+  it('SCRUM-322: emite código assistido de recuperação com verificação de identidade confirmada, oculta em interna e limpa ao trocar de solicitação', async () => {
+    const ext = externa(5, { registrante_id: null, protocolo: 'SVO-20261206-ABCDEFGHJKLM' });
+    const int = solicitacao(6);
+    api.buscarPorId.mockImplementation(async (id) =>
+      id === 5 ? { ...ext, ordem: null } : { ...int, ordem: null },
+    );
+    api.emitirRecuperacaoAcesso.mockResolvedValue({
+      solicitacao_id: 5,
+      protocolo: 'SVO-20261206-ABCDEFGHJKLM',
+      codigo_recuperacao: 'ABCD-EFGH-JKLM-NPQR-STUV',
+      canal_verificacao: 'TELEFONE_CADASTRADO',
+      emitido_em: '2026-12-06T12:00:00.000Z',
+      expira_em: '2026-12-06T12:30:00.000Z',
+    });
+
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />,
+    );
+    const painel = await screen.findByRole('dialog');
+
+    await user.click(await within(painel).findByRole('button', { name: 'Emitir código de recuperação' }));
+    await user.click(within(painel).getByRole('button', { name: 'Confirmar emissão' }));
+    expect(within(painel).getByText(/Confirme que a identidade do titular foi verificada/)).toBeInTheDocument();
+    expect(api.emitirRecuperacaoAcesso).not.toHaveBeenCalled();
+
+    await user.click(within(painel).getByRole('checkbox'));
+    await user.type(within(painel).getByLabelText(/Motivo da emissão/), 'Titular verificado por ligação oficial.');
+    await user.click(within(painel).getByRole('button', { name: 'Confirmar emissão' }));
+
+    const dialogo = await screen.findByRole('alertdialog');
+    await user.click(within(dialogo).getByRole('button', { name: 'Emitir código' }));
+
+    expect(api.emitirRecuperacaoAcesso).toHaveBeenCalledWith(5, {
+      canal_verificacao: 'TELEFONE_CADASTRADO',
+      identidade_verificada: true,
+      motivo: 'Titular verificado por ligação oficial.',
+    });
+    expect(await within(painel).findByText('ABCD-EFGH-JKLM-NPQR-STUV')).toBeInTheDocument();
+
+    // Troca para solicitação interna: limpa código exibido e oculta seção de recuperação
+    rerender(<DrawerTriagemSvo solicitacaoId={6} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    await waitFor(() => expect(within(painel).queryByText('ABCD-EFGH-JKLM-NPQR-STUV')).not.toBeInTheDocument());
+    expect(within(painel).queryByRole('button', { name: 'Emitir código de recuperação' })).not.toBeInTheDocument();
   });
 });
