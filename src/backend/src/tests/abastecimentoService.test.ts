@@ -30,6 +30,10 @@ const { mockDb, consultas, dbState } = vi.hoisted(() => {
         }
         return builder;
       },
+      forUpdate: () => {
+        queries.push({ tabela, metodo: 'forUpdate', args: [] });
+        return builder;
+      },
       orderBy: (col: string, dir: string) => {
         queries.push({ tabela, metodo: 'orderBy', args: [col, dir] });
         return builder;
@@ -325,6 +329,25 @@ describe('abastecimentoService', () => {
         statusCode: 400,
         message: expect.stringContaining('A quilometragem não pode ser menor que a do último abastecimento do veículo'),
       });
+    });
+
+    it('SCRUM-406: trava o veículo antes de ler o último abastecimento, dentro da transação', async () => {
+      await abastecimentoService.criar(dadosBase, { id: 1, perfil: PERFIS.ADMINISTRADOR });
+
+      const trava = consultas.findIndex((c) => c.tabela === 'veiculos' && c.metodo === 'forUpdate');
+      const leituraKm = consultas.findIndex((c) => c.tabela === 'abastecimentos' && c.metodo === 'orderBy');
+      expect(trava).toBeGreaterThanOrEqual(0);
+      expect(leituraKm).toBeGreaterThan(trava);
+    });
+
+    it('SCRUM-406: relê o status depois da trava (veículo inativado no meio do caminho)', async () => {
+      let leituras = 0;
+      const original = dbState.veiculos.get(1);
+      // 1ª leitura (validação inicial) ativa; 2ª (depois da trava) já inativo
+      dbState.veiculos.get = ((id: number) => (id === 1 ? (++leituras === 1 ? original : { ...original, status: 'INATIVO' }) : undefined)) as never;
+      await expect(abastecimentoService.criar(dadosBase, { id: 1, perfil: PERFIS.ADMINISTRADOR })).rejects.toMatchObject({ statusCode: 400 });
+      expect(abastecimentoModel.cadastrar).not.toHaveBeenCalled();
+      delete (dbState.veiculos as { get?: unknown }).get;
     });
   });
 
