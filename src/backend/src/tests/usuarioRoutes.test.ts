@@ -204,6 +204,17 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
       expect(resposta.status).toBe(400);
       expect(usuarioService.redefinirSenha).not.toHaveBeenCalled();
     });
+
+    it('deve rejeitar senha que excede 72 bytes UTF-8 (evitando truncamento do bcrypt)', async () => {
+      const senhaMultiByte = 'Aa1!' + 'é'.repeat(35);
+      const resposta = await request(app)
+        .patch('/api/usuarios/2/senha')
+        .set('Authorization', token)
+        .send({ senha: senhaMultiByte });
+
+      expect(resposta.status).toBe(400);
+      expect(usuarioService.redefinirSenha).not.toHaveBeenCalled();
+    });
   });
 
   describe('GET /api/usuarios/:id/elegibilidade-remocao e DELETE /api/usuarios/:id (SCRUM-408)', () => {

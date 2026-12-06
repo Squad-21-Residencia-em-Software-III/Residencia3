@@ -109,6 +109,8 @@ Outras proteções que já existiam:
 | Disponibilidade | Gestor de Frota e Administrador | RF16 |
 | Cadastro e correção de CNH (SCRUM-308) | Administrador nos dois tipos, Gestor de Frota no FROTA, Gestor SVO associado no SVO. **Pendente de confirmação institucional por ação e unidade.** | Regra 6 e descrição do perfil Gestor de Frota ("cadastros de motoristas") |
 | Conferência manual da CNH (SCRUM-310) | Mesma competência do cadastro de CNH. **Pendente de aceite da FSPH sobre responsáveis, finalidade, fontes, frequência e retenção.** | Regra 6; procedimento em `docs/scrum-310-conferencia-cnh.md` |
+| Veículos para Solicitante (SCRUM-326) | O perfil Solicitante não possui acesso a `GET /veiculos` nem às rotas `/veiculos/*` (recebe 403 no servidor; menu oculto e rota bloqueada por URL no frontend). | Matriz de acesso (`GET /veiculos` = ❌ para `SOL`), `veiculoRoutes.ts` e `matrizAcesso.test.ts` |
+| Conta de motorista vs cadastro operacional (SCRUM-314 / SCRUM-326) | Criar usuário com perfil `MOTORISTA_FROTA` ou `MOTORISTA_SVO` cria apenas a conta; a habilitação operacional (listagem em Motoristas e elegibilidade para escalação em viagens/ordens) exige cadastro válido de CNH pelo gestor competente. | Separação entre `usuarios` e `motoristas`, sem registros fictícios nem alocação sem CNH válida |
 
 ### Navegação da SCRUM-166
 
