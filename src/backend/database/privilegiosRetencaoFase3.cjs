@@ -12,6 +12,8 @@ const DADOS_A_REMOVER = [
 ];
 const ATUALIZACAO_DADOS = ['retencao_ate', 'expurgado_em', 'expurgado_por', 'expurgo_motivo',
   'atualizado_em', ...DADOS_A_REMOVER];
+const DADOS_A_REMOVER_SCRUM_411 = [...DADOS_A_REMOVER, 'cnpj_solicitante'];
+const ATUALIZACAO_DADOS_SCRUM_411 = [...ATUALIZACAO_DADOS, 'cnpj_solicitante'];
 const CAMPOS_GEOS_SOLICITACAO = [
   'observacoes', 'motivo_recusa',
   'local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng',
@@ -136,8 +138,11 @@ async function provisionarRetencaoFase3(trx, login) {
   await concederColunas(trx, 'UPDATE', 'checkpoints_gps', ['preservacao_legal']);
   await concederColunas(trx, 'UPDATE', 'solicitacoes_svo',
     ['local_ocorrencia', 'dados_solicitante', ...CAMPOS_GEOS_SOLICITACAO]);
+  const temCnpjSolicitante = await trx.schema
+    .withSchema('public')
+    .hasColumn('solicitacoes_svo_dados_externos', 'cnpj_solicitante');
   await concederColunas(trx, 'UPDATE', 'solicitacoes_svo_dados_externos',
-    ATUALIZACAO_DADOS);
+    temCnpjSolicitante ? ATUALIZACAO_DADOS_SCRUM_411 : ATUALIZACAO_DADOS);
 
   if (await trx.schema.withSchema('public').hasTable('deslocamentos_svo_roteiros')) {
     await concederColunas(trx, 'SELECT', 'deslocamentos_svo_roteiros', ['deslocamento_id']);
@@ -164,4 +169,16 @@ async function provisionarRetencaoFase3(trx, login) {
   }
 }
 
-module.exports = { provisionarRetencaoFase3, concederComplemento, revogarComplemento, concederRevisaoFinal, provisionarDiario, DEFINER, ATUALIZACAO_DADOS, DADOS_A_REMOVER, CAMPOS_GEOS_SOLICITACAO };
+module.exports = {
+  provisionarRetencaoFase3,
+  concederComplemento,
+  revogarComplemento,
+  concederRevisaoFinal,
+  provisionarDiario,
+  DEFINER,
+  ATUALIZACAO_DADOS,
+  ATUALIZACAO_DADOS_SCRUM_411,
+  DADOS_A_REMOVER,
+  DADOS_A_REMOVER_SCRUM_411,
+  CAMPOS_GEOS_SOLICITACAO,
+};

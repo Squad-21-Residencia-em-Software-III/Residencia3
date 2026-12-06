@@ -1,4 +1,4 @@
-const { ATUALIZACAO_DADOS, DEFINER } = require('./privilegiosRetencaoFase3.cjs');
+const { ATUALIZACAO_DADOS, ATUALIZACAO_DADOS_SCRUM_411, DEFINER } = require('./privilegiosRetencaoFase3.cjs');
 
 const DADOS = 'solicitacoes_svo_dados_externos';
 const CREDENCIAIS = 'solicitacoes_svo_credenciais_externas';
@@ -81,6 +81,7 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(
 ) {
   const catalogo = knex.schema.withSchema(schema);
   const acompanhamento = esquemaAtual ?? await catalogo.hasColumn(DADOS, 'analise_iniciada_em');
+  const temCnpjSolicitante = await catalogo.hasColumn(DADOS, 'cnpj_solicitante');
   if (appUser) await validarRoleAplicacao(knex, appUser, schema);
   const { rows: [server] } = await knex.raw("SELECT current_setting('server_version_num')::int AS versao");
   const manutencao = server.versao >= 170000 ? ', MAINTAIN' : '';
@@ -102,7 +103,9 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(
     const nomes = colunas.map(({ nome }) => nome);
     const permissoes = corrigida
       ? {
-          insert: operacoes.insert,
+          insert: tabela === DADOS && temCnpjSolicitante
+            ? [...operacoes.insert, 'cnpj_solicitante']
+            : operacoes.insert,
           update: operacoes.update.filter((col) => acompanhamento || !['analise_iniciada_em', 'analise_iniciada_por', 'cancelamento_mensagem_publica'].includes(col)),
         }
       : { insert: [], update: [] };
@@ -154,7 +157,9 @@ async function aplicarPrivilegiosSolicitacoesExternasSvo(
       DEFINER,
       tabelaOid, appUser || null, tabela === DADOS ? 'SELECT' : 'DELETE',
       tabelaOid, appUser || null, tabela === DADOS ? 'UPDATE' : 'SELECT',
-      tabela === DADOS ? ATUALIZACAO_DADOS : ['solicitacao_id'],
+      tabela === DADOS
+        ? (temCnpjSolicitante ? ATUALIZACAO_DADOS_SCRUM_411 : ATUALIZACAO_DADOS)
+        : ['solicitacao_id'],
     ]);
     if (acl.role_inesperada) {
       throw new Error(`solicitacoes externas svo: existe uma concessão direta não prevista em ${tabela}; revise a ACL com o DBA.`);
