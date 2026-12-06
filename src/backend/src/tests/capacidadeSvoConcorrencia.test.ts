@@ -130,6 +130,7 @@ vi.mock('../config/database', () => {
             paraAtualizar = true;
             return consulta;
           },
+          forShare() { return consulta; },
           select(...colunas: string[]) {
             if (tabela === 'ordens_svo' && colunas.includes('capacidade_utilizada')) {
               banco.eventos.push(`${nome}:soma ${tabela}`);
@@ -292,7 +293,8 @@ beforeEach(() => {
         status: 'RESERVADO',
       },
     ],
-    motoristas: [{ id: 20, tipo_motorista: 'SVO', status: 'DESIGNADO', validade_cnh: '2099-12-31' }],
+    motoristas: [{ id: 20, usuario_id: 30, tipo_motorista: 'SVO', status: 'DESIGNADO', validade_cnh: '2099-12-31' }],
+    usuarios: [{ id: 30, perfil: 'MOTORISTA_SVO', ativo: true }],
     solicitacoes_svo: [
       { id: 7, status: 'EM_ANDAMENTO' },
       // Confirmada na triagem (BL27): a ordem já existe e aguarda alocação

@@ -20,6 +20,7 @@ import type {
 } from '../validators/classesAcessoSchemas';
 
 const ADMIN_ORIGINAL = 'ADMINISTRADOR';
+const ATRIBUICAO_LEGADA_RESTRITA = 'ATRIBUICAO_DELEGADA_INDISPONIVEL';
 const AVISO_SENSIVEL = 'A permissão não substitui finalidade institucional, escopo, vínculos operacionais, retenção, mascaramento ou auditoria.';
 
 interface SessaoAdministrativa { id: number; token: string }
@@ -31,7 +32,7 @@ interface AtorComConcessoes extends AtorRBAC {
 interface ContextoTransacional {
   ator: AtorComConcessoes;
   perfis: Map<number, PerfilAcessoRBAC>;
-  usuarios: Map<number, { id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean }>;
+  usuarios: Map<number, { id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number }>;
 }
 
 function chave(c: Pick<ConcessaoRBAC, 'codigo' | 'operacao' | 'alcance'>): string {
@@ -104,7 +105,7 @@ async function prepararTransacao(
   const actorId = sessao.id;
   const atorInicial = await classesAcessoModel.buscarUsuario(actorId, trx);
   if (!atorInicial) throw new AppError('Usuário não autorizado', 401);
-  const usuariosIniciais = new Map<number, { id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean }>();
+  const usuariosIniciais = new Map<number, { id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number }>();
 
   for (const id of [...new Set(usuariosAlvo)]) {
     const usuario = await classesAcessoModel.buscarUsuario(id, trx);
@@ -135,7 +136,7 @@ async function prepararTransacao(
     const atual = usuarios.get(id);
     if (!atual) throw new AppError('Usuário não encontrado', 404);
     if (atual.perfil_acesso_id !== inicial.perfil_acesso_id) {
-      throw conflito('A classe do usuário mudou durante a operação. Recarregue os dados e tente novamente.');
+      throw conflito('A classe do usuário mudou durante a operação. Recarregue os dados e tente novamente.', 'ASSOCIACAO_DESATUALIZADA');
     }
   }
   if (!perfis.has(ator.perfilAcessoId)) throw new AppError('Classe do ator não encontrada', 403);
@@ -268,7 +269,7 @@ async function transacionar<T>(operacao: (trx: Knex.Transaction) => Promise<T>):
     if (codigo === '23505') throw new AppError('Já existe uma classe com este nome ou uma concessão duplicada', 409, 'NOME_OU_CONCESSAO_DUPLICADA');
     if (codigo === '23503') throw conflito('A classe ou concessão não está mais disponível');
     if (codigo === '23514') throw conflito('A operação foi bloqueada por uma proteção de integridade ou segurança');
-    if (codigo === '40001' || codigo === '40P01') throw conflito('A operação concorreu com outra alteração. Recarregue os dados e tente novamente.');
+    if (codigo === '40001') throw conflito('A operação concorreu com outra alteração. Recarregue os dados e tente novamente.', 'CONFLITO_SERIALIZACAO');
     throw erro;
   }
 }
@@ -298,6 +299,10 @@ export const classesAcessoService = {
                   'FORA_DA_AUTORIDADE_DO_ATOR' } : {}),
             };
           }),
+          ...(p.codigo === 'classes.atribuir' ? {
+            disponivelParaOAtor: ator.administradorOriginal,
+            ...(!ator.administradorOriginal ? { motivo_indisponibilidade: ATRIBUICAO_LEGADA_RESTRITA } : {}),
+          } : {}),
           delegavelPeloAdministradorOriginal: ator.administradorOriginal &&
             p.modulo === 'classes' && !p.reservada && !p.bloqueada && p.codigo !== 'classes.delegar',
         })),
@@ -332,8 +337,7 @@ export const classesAcessoService = {
               renomear: original && ator.administradorOriginal,
               duplicar: classe.estado === 'ATIVO' && visivel && podeExecutar(ator, 'duplicar'),
               arquivar: !original && classe.estado !== 'ARQUIVADO' && (classe.usuarios_vinculados ?? 0) === 0 && visivel && podeExecutar(ator, 'arquivar'),
-              atribuir: classe.estado === 'ATIVO' && classe.codigo_legado !== null && visivel && podeExecutar(ator, 'atribuir') &&
-                (ator.administradorOriginal || !grants.some((g) => g.modulo === 'classes')),
+              atribuir: classe.estado === 'ATIVO' && classe.codigo_legado !== null && ator.administradorOriginal,
               administrar_delegacao: !original && classe.estado === 'ATIVO' && ator.administradorOriginal,
             },
           };
@@ -530,16 +534,19 @@ export const classesAcessoService = {
       const origem = perfis.get(usuario.perfil_acesso_id);
       const destino = perfis.get(dados.perfil_acesso_id)!;
       if (!origem || destino.estado !== 'ATIVO') throw new AppError('A classe de destino precisa estar ativa', 409, 'CLASSE_INATIVA');
+      if (!ator.administradorOriginal && origem.id !== destino.id) {
+        logarNegacao(ator.id, 'classes.atribuir');
+        throw new AppError(
+          'A reatribuição delegada está indisponível durante a compatibilidade legada',
+          403, ATRIBUICAO_LEGADA_RESTRITA,
+        );
+      }
       const grantsOrigem = await classesAcessoModel.buscarConcessoes(origem.id, trx);
       const grantsDestino = await classesAcessoModel.buscarConcessoes(destino.id, trx);
       exigirPerfilDentroDaAutoridade(ator, grantsOrigem);
       exigirPerfilDentroDaAutoridade(ator, grantsDestino);
 
       if (usuarioId === ator.id) throw new AppError('Você não pode alterar a própria classe de acesso', 422, 'AUTO_REATRIBUICAO');
-      if (!ator.administradorOriginal && grantsDestino.some((grant) => grant.modulo === 'classes')) {
-        logarNegacao(ator.id, 'atribuicao.transferiria_delegacao');
-        throw new AppError('Delegados não podem transferir capacidades administrativas a outra conta', 403, 'SUBDELEGACAO_BLOQUEADA');
-      }
       if (!destino.codigo_legado) {
         throw new AppError(
           'A atribuição de classes personalizadas permanece bloqueada enquanto a autorização legada estiver ativa; a SCRUM-418 deve remover esta barreira coordenadamente.',
@@ -547,7 +554,7 @@ export const classesAcessoService = {
         );
       }
       if (origem.id === destino.id) {
-        return { usuario: { id: usuario.id, nome: usuario.nome, perfil: usuario.perfil, perfil_acesso_id: destino.id }, classe: { id: destino.id, nome: destino.nome } };
+        return { usuario: { id: usuario.id, nome: usuario.nome, perfil: usuario.perfil, perfil_acesso_id: destino.id, versao_autorizacao: usuario.versao_autorizacao }, classe: { id: destino.id, nome: destino.nome } };
       }
       if (!origem.codigo_legado) throw conflito('A classe de origem não é compatível com a transição legada');
       await manterVinculosNaTransicao(trx, usuarioId, origem.codigo_legado, destino.codigo_legado);

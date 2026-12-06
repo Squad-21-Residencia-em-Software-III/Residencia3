@@ -214,6 +214,11 @@ function responder(
       })), chamadas);
 
     case 'usuarios': {
+      if (temChamada(chamadas, 'forShare') && !temChamada(chamadas, 'whereIn', 'id')) {
+        const motorista = estado.motorista;
+        const perfil = motorista?.tipo_motorista === 'SVO' ? PERFIS.MOTORISTA_SVO : PERFIS.MOTORISTA_FROTA;
+        return filtrarLinhas([{ id: motorista?.usuario_id, perfil, ativo: true }], chamadas)[0];
+      }
       const filtroIds = chamadas.find(
         ([metodo, argumentos]) =>
           metodo === 'whereIn' && argumentos[0] === 'id'
@@ -318,6 +323,7 @@ function criarConsulta(tabela: string, chamadas: Chamada[] = []) {
     'leftJoin',
     'select',
     'forUpdate',
+    'forShare',
     'insert',
     'returning',
     'update',
@@ -749,7 +755,7 @@ describe('viagemService.criar (administrativa)', () => {
   it('agenda com a flag desligada sem consultar os destinatários', async () => {
     configNotificacoes.ativas = false;
     await viagemService.criar(dados, gestorFrota);
-    expect(mockTrx).not.toHaveBeenCalledWith('usuarios');
+    expect(mockTrx.mock.calls.filter(([tabela]) => tabela === 'usuarios')).toHaveLength(1);
     expect(publicarNotificacao).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,8 @@ import type { Knex } from 'knex';
 import { authService } from './authService';
 import { db } from '../config/database';
 import { DESCRICAO_PERFIS, LISTA_PERFIS, PERFIS, tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
+import { UNIDADES } from '../constants/unidades';
+import { unidadeModel } from '../models/unidadeModel';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { classesAcessoModel } from '../models/classesAcessoModel';
@@ -18,7 +20,8 @@ export interface ListaPaginada<T> {
 const EMAIL_EM_USO = 'Já existe um usuário cadastrado com este e-mail';
 
 async function bloquearMutacaoLegada(
-  trx: Knex.Transaction, autorId: number, destino?: Perfil, alvoId?: number, token?: string,
+  trx: Knex.Transaction, autorId: number, token: string,
+  destino?: Perfil, alvoId?: number, cadastroSvo = false,
 ) {
   const ids = [...new Set([autorId, ...(alvoId === undefined ? [] : [alvoId])])];
   const iniciais = await Promise.all(ids.map((id) => classesAcessoModel.buscarUsuario(id, trx)));
@@ -28,7 +31,7 @@ async function bloquearMutacaoLegada(
     ...(classeDestino ? [classeDestino.id] : []),
   ], trx);
   if (destino && !classes.some((classe) => classe.id === classeDestino?.id && classe.estado === 'ATIVO')) {
-    throw new AppError('A classe legada não está disponível', 409);
+    throw new AppError('A classe legada não está disponível', 409, 'CLASSE_LEGADA_INDISPONIVEL');
   }
 
   const usuarios = await classesAcessoModel.bloquearUsuarios(ids, trx);
@@ -38,16 +41,45 @@ async function bloquearMutacaoLegada(
       usuarios.find((usuario) => usuario.id === inicial.id)?.perfil_acesso_id !== inicial.perfil_acesso_id)) {
     throw new AppError('A classe do usuário mudou durante a operação; tente novamente', 409);
   }
-  if (token) {
-    const autor = await authService.usuarioDoToken(token, trx);
-    const bloqueado = usuarios.find((usuario) => usuario.id === autorId);
-    if (autor.id !== autorId || autor.perfil !== PERFIS.ADMINISTRADOR || !bloqueado ||
-        !classes.some((classe) => classe.id === bloqueado.perfil_acesso_id &&
-          classe.codigo_legado === PERFIS.ADMINISTRADOR && classe.estado === 'ATIVO')) {
-      throw new AppError('Você não tem permissão para acessar este recurso', 403);
-    }
+  const { usuario: autor } = await authService.sessaoDeCaptura(token, trx, false);
+  const bloqueado = usuarios.find((usuario) => usuario.id === autorId);
+  const classeAutor = classes.find((classe) => classe.id === bloqueado?.perfil_acesso_id);
+  const perfilValido = classeAutor?.estado === 'ATIVO' && classeAutor.codigo_legado === autor.perfil;
+  const autorizado = autor.perfil === PERFIS.ADMINISTRADOR || (
+    cadastroSvo && autor.perfil === PERFIS.GESTOR_SVO &&
+    await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, autorId, trx, true)
+  );
+  if (autor.id !== autorId || !perfilValido || !autorizado) {
+    throw new AppError('Você não tem permissão para acessar este recurso', 403);
   }
   return alvo;
+}
+
+async function criarUsuario(dados: CriarUsuarioInput, autorId: number, token: string, cadastroSvo: boolean): Promise<Usuario> {
+  if (await usuarioModel.existeEmail(dados.email)) {
+    throw new AppError(EMAIL_EM_USO, 409);
+  }
+
+  const hash = await senhaService.gerarHash(dados.senha);
+  return db.transaction(async (trx) => {
+    await bloquearMutacaoLegada(trx, autorId, token, dados.perfil, undefined, cadastroSvo);
+    const usuario = await usuarioModel.criar(
+      {
+        nome: dados.nome,
+        email: dados.email,
+        senha: hash,
+        perfil: dados.perfil,
+        tipo_usuario: tipoUsuarioDoPerfil(dados.perfil),
+        ativo: true,
+      },
+      trx,
+    );
+    await auditoriaModel.registrar(
+      { usuario_id: autorId, acao: `CRIOU_USUARIO id=${usuario.id}`, modulo: MODULOS_AUDITORIA.USUARIOS },
+      trx,
+    );
+    return usuario;
+  });
 }
 
 export const usuarioService = {
@@ -76,34 +108,15 @@ export const usuarioService = {
     return usuario;
   },
 
-  async criar(dados: CriarUsuarioInput, autorId: number, token?: string): Promise<Usuario> {
-    if (await usuarioModel.existeEmail(dados.email)) {
-      throw new AppError(EMAIL_EM_USO, 409);
-    }
-
-    const hash = await senhaService.gerarHash(dados.senha);
-    return db.transaction(async (trx) => {
-      await bloquearMutacaoLegada(trx, autorId, dados.perfil, undefined, token);
-      const usuario = await usuarioModel.criar(
-        {
-          nome: dados.nome,
-          email: dados.email,
-          senha: hash,
-          perfil: dados.perfil,
-          tipo_usuario: tipoUsuarioDoPerfil(dados.perfil),
-          ativo: true,
-        },
-        trx,
-      );
-      await auditoriaModel.registrar(
-        { usuario_id: autorId, acao: `CRIOU_USUARIO id=${usuario.id}`, modulo: MODULOS_AUDITORIA.USUARIOS },
-        trx,
-      );
-      return usuario;
-    });
+  criar(dados: CriarUsuarioInput, autorId: number, token: string): Promise<Usuario> {
+    return criarUsuario(dados, autorId, token, false);
   },
 
-  async atualizar(id: number, dados: AtualizarUsuarioInput, autorId: number, token?: string): Promise<Usuario> {
+  criarIntegranteSvo(dados: Omit<CriarUsuarioInput, 'perfil'>, autorId: number, token: string): Promise<Usuario> {
+    return criarUsuario({ ...dados, perfil: PERFIS.INTEGRANTE_SVO }, autorId, token, true);
+  },
+
+  async atualizar(id: number, dados: AtualizarUsuarioInput, autorId: number, token: string): Promise<Usuario> {
     await this.buscarPorId(id);
 
     if (id === autorId) {
@@ -125,7 +138,7 @@ export const usuarioService = {
     }
 
     return db.transaction(async (trx) => {
-      const alvo = await bloquearMutacaoLegada(trx, autorId, dados.perfil, id, token);
+      const alvo = await bloquearMutacaoLegada(trx, autorId, token, dados.perfil, id);
       if (dados.perfil && alvo) await manterVinculosNaTransicao(trx, id, alvo.perfil, dados.perfil);
       const usuario = await usuarioModel.atualizar(id, alteracoes, trx);
       if (!usuario) {
@@ -143,12 +156,12 @@ export const usuarioService = {
     });
   },
 
-  async redefinirSenha(id: number, novaSenha: string, autorId: number, token?: string): Promise<void> {
+  async redefinirSenha(id: number, novaSenha: string, autorId: number, token: string): Promise<void> {
     await this.buscarPorId(id);
     const hash = await senhaService.gerarHash(novaSenha);
 
     await db.transaction(async (trx) => {
-      if (token) await bloquearMutacaoLegada(trx, autorId, undefined, id, token);
+      await bloquearMutacaoLegada(trx, autorId, token, undefined, id);
       await usuarioModel.atualizar(id, { senha: hash }, trx);
       // Derruba todas as sessões do usuário (access e refresh emitidos antes da redefinição)
       await usuarioModel.incrementarVersaoSessao(id, trx);

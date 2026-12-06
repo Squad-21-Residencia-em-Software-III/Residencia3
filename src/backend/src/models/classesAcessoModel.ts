@@ -77,13 +77,11 @@ export const classesAcessoModel = {
     };
   },
 
-  async buscarUsuario(id: number, conn: ConexaoRBAC = db, lock = false) {
-    const query = conn('usuarios')
-      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo')
-      .where({ id });
-    if (lock) query.forUpdate();
-    const row = await query.first() as {
-      id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean;
+  async buscarUsuario(id: number, conn: ConexaoRBAC = db) {
+    const row = await conn('usuarios')
+      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo', 'versao_autorizacao')
+      .where({ id }).first() as {
+      id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number;
     } | undefined;
     return row ? {
       ...row, id: Number(row.id), perfil_acesso_id: Number(row.perfil_acesso_id),
@@ -117,11 +115,11 @@ export const classesAcessoModel = {
     const unicos = [...new Set(ids)].sort((a, b) => a - b);
     if (unicos.length === 0) return [];
     return trx('usuarios')
-      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo')
+      .select('id', 'nome', 'perfil', 'perfil_acesso_id', 'ativo', 'versao_autorizacao')
       .whereIn('id', unicos)
       .orderBy('id')
-      .forUpdate() as Promise<Array<{
-        id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean;
+      .forNoKeyUpdate() as Promise<Array<{
+        id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean; versao_autorizacao: number;
       }>>;
   },
 
