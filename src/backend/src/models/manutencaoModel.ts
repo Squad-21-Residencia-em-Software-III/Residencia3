@@ -99,6 +99,10 @@ export const manutencaoModel = {
     return normalizar(registro);
   },
 
+  async buscarParaAtualizar(id: number, trx: Knex.Transaction) {
+    return trx<Manutencao>('manutencoes').where({ id }).forUpdate().first('veiculo_id', 'status');
+  },
+
   async atualizar(
     id: number,
     dados: Partial<NovaManutencao>,

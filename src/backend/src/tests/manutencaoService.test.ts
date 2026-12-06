@@ -5,6 +5,7 @@ type EstadoTeste = {
   outraManutencao: boolean;
   viagemEmAndamento: any;
   ordemEmAndamento: any;
+  deslocamentoEmCurso: any;
   viagemAgendada: any;
   ordemAlocada: any;
   veiculoAtualizado: any;
@@ -17,6 +18,7 @@ const estado: EstadoTeste = {
   outraManutencao: false,
   viagemEmAndamento: null,
   ordemEmAndamento: null,
+  deslocamentoEmCurso: null,
   viagemAgendada: null,
   ordemAlocada: null,
   veiculoAtualizado: null,
@@ -29,8 +31,12 @@ const mockTrx = Object.assign(
     let whereClause: any = {};
     const builder: any = {
       forUpdate: () => builder,
-      where: (arg: any) => {
-        whereClause = { ...whereClause, ...arg };
+      where: (arg: any, val?: any) => {
+        if (typeof arg === 'string') {
+          whereClause = { ...whereClause, [arg]: val };
+        } else if (arg && typeof arg === 'object') {
+          whereClause = { ...whereClause, ...arg };
+        }
         return builder;
       },
       whereIn: (campo: string, valores: string[]) => {
@@ -57,10 +63,15 @@ const mockTrx = Object.assign(
         }
         if (tabela === 'ordens_svo') {
           if (whereClause.status === 'EM_DESLOCAMENTO') {
-            return estado.ordemEmAndamento;
+            return whereClause.status_lista.includes(estado.ordemEmAndamento?.status) ? estado.ordemEmAndamento : null;
           }
           if (whereClause.status === 'ALOCADA') {
             return estado.ordemAlocada;
+          }
+        }
+        if (tabela === 'deslocamentos_svo') {
+          if (whereClause.status === 'EM_CURSO') {
+            return estado.deslocamentoEmCurso;
           }
         }
         return null;
@@ -97,6 +108,7 @@ vi.mock('../models/manutencaoModel', () => ({
       return estado.manutencaoCriada;
     }),
     buscarPorId: vi.fn(async (_id: number) => estado.manutencaoAtual),
+    buscarParaAtualizar: vi.fn(async (_id: number) => estado.manutencaoAtual),
     atualizar: vi.fn(async (_id: number, dados: any) => ({ ...estado.manutencaoAtual, ...dados })),
     atualizarStatus: vi.fn(async (_id: number, status: string) => ({ ...estado.manutencaoAtual, status })),
     excluir: vi.fn(async (_id: number) => true),
@@ -117,6 +129,7 @@ vi.mock('../models/auditoriaModel', () => ({
 
 import { manutencaoService, recalcularStatusVeiculo } from '../services/manutencaoService';
 import { manutencaoModel } from '../models/manutencaoModel';
+import { auditoriaModel } from '../models/auditoriaModel';
 
 describe('manutencaoService e recalcularStatusVeiculo', () => {
   beforeEach(() => {
@@ -125,6 +138,7 @@ describe('manutencaoService e recalcularStatusVeiculo', () => {
     estado.outraManutencao = false;
     estado.viagemEmAndamento = null;
     estado.ordemEmAndamento = null;
+    estado.deslocamentoEmCurso = null;
     estado.viagemAgendada = null;
     estado.ordemAlocada = null;
     estado.veiculoAtualizado = null;
@@ -141,6 +155,7 @@ describe('manutencaoService e recalcularStatusVeiculo', () => {
     expect(manutencaoModel.cadastrar).not.toHaveBeenCalled();
     expect(manutencaoModel.atualizar).not.toHaveBeenCalled();
     expect(manutencaoModel.atualizarStatus).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
   });
 
   describe('recalcularStatusVeiculo', () => {
@@ -257,3 +272,82 @@ describe('manutencaoService e recalcularStatusVeiculo', () => {
   });
 });
 
+describe('SCRUM-401 - guarda unificada de manutenção com viagem ou coleta ativa', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    estado.veiculo = { id: 1, tipo_frota: 'ADMINISTRATIVA', status: 'EM_USO' };
+    estado.outraManutencao = false;
+    estado.viagemEmAndamento = null;
+    estado.ordemEmAndamento = null;
+    estado.deslocamentoEmCurso = null;
+    estado.viagemAgendada = null;
+    estado.ordemAlocada = null;
+    estado.veiculoAtualizado = null;
+    estado.manutencaoCriada = null;
+    estado.manutencaoAtual = { id: 10, veiculo_id: 1, status: 'AGENDADA' };
+  });
+
+  it('nega criação de manutenção EM_ANDAMENTO quando veículo está em viagem administrativa EM_ANDAMENTO sem gravar nem auditar', async () => {
+    estado.viagemEmAndamento = { id: 55, veiculo_id: 1, status: 'EM_ANDAMENTO' };
+
+    await expect(
+      manutencaoService.criar(
+        {
+          veiculo_id: 1,
+          tipo_manutencao: 'CORRETIVA',
+          data_manutencao: '2099-01-01',
+          status: 'EM_ANDAMENTO',
+        },
+        1
+      )
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(manutencaoModel.cadastrar).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+    expect(estado.veiculoAtualizado).toBeNull();
+  });
+
+  it('nega atualização e alteração de status para EM_ANDAMENTO com viagem administrativa ativa sem mutação parcial', async () => {
+    estado.viagemEmAndamento = { id: 55, veiculo_id: 1, status: 'EM_ANDAMENTO' };
+
+    await expect(
+      manutencaoService.atualizar(10, { status: 'EM_ANDAMENTO' }, 1)
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    await expect(
+      manutencaoService.atualizarStatus(10, 'EM_ANDAMENTO', 1)
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    expect(manutencaoModel.atualizar).not.toHaveBeenCalled();
+    expect(manutencaoModel.atualizarStatus).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+  });
+
+  it('permite criar manutenção com status AGENDADA mesmo com viagem administrativa em andamento', async () => {
+    estado.viagemEmAndamento = { id: 55, veiculo_id: 1, status: 'EM_ANDAMENTO' };
+
+    const criada = await manutencaoService.criar(
+      {
+        veiculo_id: 1,
+        tipo_manutencao: 'PREVENTIVA',
+        data_manutencao: '2099-01-02',
+        status: 'AGENDADA',
+      },
+      1
+    );
+
+    expect(criada.status).toBe('AGENDADA');
+    expect(manutencaoModel.cadastrar).toHaveBeenCalledTimes(1);
+    expect(auditoriaModel.registrar).toHaveBeenCalledTimes(1);
+  });
+
+  it('valida uma edição sem status usando a manutenção relida após o bloqueio', async () => {
+    vi.mocked(manutencaoModel.buscarPorId).mockResolvedValueOnce(estado.manutencaoAtual);
+    estado.manutencaoAtual = { ...estado.manutencaoAtual, status: 'EM_ANDAMENTO' };
+    estado.viagemEmAndamento = { id: 55, status: 'EM_ANDAMENTO' };
+
+    await expect(manutencaoService.atualizar(10, { descricao: 'Revisão' }, 1)).rejects.toMatchObject({ statusCode: 409 });
+    expect(manutencaoModel.atualizar).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+  });
+});
