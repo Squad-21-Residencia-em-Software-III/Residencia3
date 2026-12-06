@@ -154,7 +154,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         .send({ nome: 'Maria Silva', ativo: false });
 
       expect(resposta.status).toBe(200);
-      expect(usuarioService.atualizar).toHaveBeenCalledWith(2, { nome: 'Maria Silva', ativo: false }, 1);
+      expect(usuarioService.atualizar).toHaveBeenCalledWith(2, { nome: 'Maria Silva', ativo: false }, 1, expect.any(String));
     });
 
     it('deve rejeitar tentativa de alteração de senha nesta rota (strictObject)', async () => {
@@ -176,7 +176,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         .send({ senha: 'NovaSenha@456' });
 
       expect(resposta.status).toBe(204);
-      expect(usuarioService.redefinirSenha).toHaveBeenCalledWith(2, 'NovaSenha@456', 1);
+      expect(usuarioService.redefinirSenha).toHaveBeenCalledWith(2, 'NovaSenha@456', 1, expect.any(String));
     });
 
     it('deve retornar 400 se a nova senha for fraca', async () => {

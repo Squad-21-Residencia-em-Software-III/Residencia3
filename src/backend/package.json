@@ -22,6 +22,7 @@
     "seed:make": "knex seed:make",
     "db:provisionar-retencao-fase3": "node scripts/provisionar-retencao-fase3.cjs",
     "db:provisionar-app-user": "node scripts/provisionar-usuario-app.cjs",
+    "db:validar-scrum417-rbac": "node scripts/scrum417-rbac-postgres.test.cjs",
     "db:retencao-fase3:recuperar": "node scripts/recuperar-retencao-fase3.cjs",
     "db:backup": "node scripts/backup-db.cjs",
     "db:restore:validar": "node scripts/restaurar-backup-db.cjs",

@@ -48,7 +48,7 @@ export async function atualizarDesignacoesSvo(trx: Knex.Transaction, dados: Desi
   if (equipeId) {
     const vinculados = await trx('equipes_svo_integrantes as v').join('usuarios as u', 'u.id', 'v.usuario_id')
       .where({ 'v.equipe_id': equipeId, 'u.perfil': PERFIS.INTEGRANTE_SVO, 'u.ativo': true })
-      .whereNull('v.desvinculado_em').whereIn('u.id', integrantes).select('u.id').forUpdate('u', 'v');
+      .whereNull('v.desvinculado_em').whereIn('u.id', integrantes).orderBy('u.id').select('u.id').forShare('u', 'v');
     if (new Set(vinculados.map((v: { id: number }) => v.id)).size !== integrantes.length) {
       throw new AppError('Todos os integrantes devem possuir vínculo ativo com a equipe', 409);
     }

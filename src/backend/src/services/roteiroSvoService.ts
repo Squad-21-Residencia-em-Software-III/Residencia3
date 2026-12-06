@@ -7,6 +7,7 @@ import { ORDENS_SVO_COM_RESERVA } from '../constants/statusOrdemSvo';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import type { Usuario } from '../models/usuarioModel';
 import { travarAgendaSvo } from './agendaSvoService';
+import { exigirContaMotoristaElegivel } from './transicaoPerfilUsuario';
 import { validarLotacaoCabineSvo } from './designacoesSvoService';
 import { odometroMinimoSvo, ordemReferenciaFinalizacaoSvo, STATUS_DA_FASE } from './evidenciaOdometroTransicao';
 import { criarMapasService } from './mapasService';
@@ -193,11 +194,12 @@ async function validarRecursos(trx: Knex.Transaction, deslocamento: Deslocamento
   const veiculo = await trx('veiculos').where({ id: deslocamento.veiculo_id })
     .forUpdate().first('capacidade_maxima', 'lotacao_cabine', 'tipo_frota', 'status');
   const motorista = await trx('motoristas').where({ id: deslocamento.motorista_id })
-    .forUpdate().first('tipo_motorista', 'status');
+    .forUpdate().first('tipo_motorista', 'status', 'usuario_id');
   if (veiculo?.tipo_frota !== 'SVO' || ['MANUTENCAO', 'INATIVO'].includes(veiculo.status)
     || motorista?.tipo_motorista !== 'SVO' || ['AFASTADO', 'INATIVO'].includes(motorista.status)) {
     throw new AppError('Recursos indisponíveis para o roteiro SVO', 409);
   }
+  await exigirContaMotoristaElegivel(trx, motorista);
 
   let ocupacao = 0;
   for (const etapa of roteiro.etapas) {

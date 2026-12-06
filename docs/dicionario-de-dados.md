@@ -25,6 +25,8 @@ Armazena os utilizadores com acesso ao sistema e as respetivas credenciais e per
 | `ativo` | Boolean | NOT NULL, DEFAULT true | Indica se a conta tem permissão de acesso. |
 | `versao_sessao` | Integer | NOT NULL, DEFAULT 1 | Versão da sessão ativa (CHECK: `>= 1`), incrementada na troca ou redefinição de senha para invalidar tokens anteriores. |
 
+A SCRUM-416 acrescenta `perfil_acesso_id`, `estado_perfil_acesso` e `versao_autorizacao` a `usuarios`, e `detalhes_rbac` a `auditorias`. Veja as quatro tabelas relacionais, FKs, catálogo, privilégios e transição em [Persistência do RBAC dinâmico](scrum-416-persistencia-rbac.md).
+
 ## 3. Tabela: `veiculos`
 Registo dos veículos pertencentes à frota geral e ao Serviço de Verificação de Óbitos (SVO).
 

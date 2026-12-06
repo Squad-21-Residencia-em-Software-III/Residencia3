@@ -14,6 +14,7 @@ import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSv
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { manutencaoModel } from '../models/manutencaoModel';
 import { motoristaModel } from '../models/motoristaModel';
+import { exigirContaMotoristaElegivel } from './transicaoPerfilUsuario';
 import { solicitacaoViagemModel } from '../models/solicitacaoViagemModel';
 import { veiculoModel } from '../models/veiculoModel';
 import { viagemModel, type ViagemDetalhada } from '../models/viagemModel';
@@ -341,6 +342,7 @@ async function criarViagemFrota(
   if (motorista.tipo_motorista !== 'FROTA') {
     throw new AppError('O motorista não pertence à frota administrativa', 400);
   }
+  await exigirContaMotoristaElegivel(trx, motorista);
   await garantirCnhValida(trx, dados.motorista_id, ultimoDiaDaSolicitacao(solicitacao));
   const conflitoMotorista = await viagensConflitantes(trx, inicio, fim)
     .where('vf.motorista_id', dados.motorista_id)
@@ -429,6 +431,7 @@ async function alocarOrdemSvo(
       throw new AppError('Equipe SVO não encontrada', 404);
     }
   }
+  await exigirContaMotoristaElegivel(trx, motorista, integrantes);
 
   const conflitoAdministrativo = await viagensConflitantes(trx, inicio, fim)
     .andWhere((q) => q.where('vf.veiculo_id', dados.veiculo_id).orWhere('vf.motorista_id', dados.motorista_id))
@@ -797,6 +800,7 @@ export const viagemService = {
         if (veiculo.tipo_frota !== 'ADMINISTRATIVA') throw new AppError('Veículo fora da frota administrativa', 400);
         const motorista = await bloquearMotorista(trx, viagem.motorista_id);
         if (motorista.tipo_motorista !== 'FROTA') throw new AppError('Motorista fora da frota administrativa', 400);
+        await exigirContaMotoristaElegivel(trx, motorista);
         await garantirCnhValida(trx, viagem.motorista_id, ultimoDiaDaSolicitacao({
           data_saida_desejada: inicio, data_chegada_desejada: fim,
         }));
@@ -949,7 +953,7 @@ export const viagemService = {
           400
         );
       }
-      await bloquearMotorista(trx, viagem.motorista_id);
+      await exigirContaMotoristaElegivel(trx, await bloquearMotorista(trx, viagem.motorista_id));
 
       // Na frota administrativa, o veículo e o motorista fazem uma viagem por vez.
       // No SVO, as ordens alocadas no mesmo veículo seguem juntas.

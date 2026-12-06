@@ -141,9 +141,11 @@ function verificar(token: string, typ: TipoToken): PayloadToken {
 
 // Confere no banco que o usuário existe, continua ativo e que a versão da sessão não mudou
 // desde a emissão (ela é incrementada ao alterar ou redefinir a senha)
-async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction): Promise<UsuarioComSenha> {
+async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction, bloquear = true): Promise<UsuarioComSenha> {
   const id = Number(payload.sub);
-  const usuario = trx ? await usuarioModel.buscarPorIdComSenha(id, trx) : await usuarioModel.buscarPorIdComSenha(id);
+  const usuario = trx
+    ? await (bloquear ? usuarioModel.buscarPorIdComSenha(id, trx) : usuarioModel.buscarPorIdComSenha(id, trx, false))
+    : await usuarioModel.buscarPorIdComSenha(id);
   if (!usuario || usuario.versao_sessao !== payload.sv) {
     throw new AppError(TOKEN_INVALIDO, 401);
   }
@@ -187,12 +189,12 @@ export const authService = {
     return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx));
   },
 
-  async sessaoDeCaptura(token: string, trx?: Knex.Transaction) {
+  async sessaoDeCaptura(token: string, trx?: Knex.Transaction, bloquear = true) {
     const payload = verificar(token, 'access');
     if (!payload.sid || payload.sessao_exp <= agoraEmSegundos()) {
       throw new AppError(TOKEN_INVALIDO, 401);
     }
-    const usuario = await usuarioDaSessao(payload, trx);
+    const usuario = await usuarioDaSessao(payload, trx, bloquear);
     return { usuario: semDadosSensiveis(usuario), id: payload.sid, versao: payload.sv, expiraEm: payload.sessao_exp * 1000 };
   },
 

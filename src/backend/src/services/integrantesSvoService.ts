@@ -30,8 +30,8 @@ export const integrantesSvoService = {
       throw erro;
     }
   },
-  async criar(dados: Omit<CriarUsuarioInput, 'perfil'>, autor: number) {
-    return usuarioService.criar({ ...dados, perfil: PERFIS.INTEGRANTE_SVO }, autor);
+  async criar(dados: Omit<CriarUsuarioInput, 'perfil'>, autor: number, token: string) {
+    return usuarioService.criarIntegranteSvo(dados, autor, token);
   },
   async listar() {
     return db('usuarios').where({ perfil: PERFIS.INTEGRANTE_SVO, ativo: true })
