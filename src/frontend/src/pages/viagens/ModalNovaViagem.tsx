@@ -35,7 +35,7 @@ interface ModalNovaViagemProps {
 
 // Mesmos bloqueios do backend. RESERVADO/EM_USO e DESIGNADO/EM_VIAGEM continuam na lista
 // porque podem atender outro período; o conflito de datas é validado pelo backend.
-const VEICULO_BLOQUEADO: StatusVeiculo[] = ['MANUTENCAO'];
+const VEICULO_BLOQUEADO: StatusVeiculo[] = ['MANUTENCAO', 'INATIVO'];
 const MOTORISTA_BLOQUEADO: StatusMotorista[] = ['AFASTADO', 'INATIVO'];
 
 const LABEL_OCUPADO: Partial<Record<StatusVeiculo | StatusMotorista, string>> = {

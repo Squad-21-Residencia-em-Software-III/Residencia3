@@ -17,8 +17,8 @@ import {
 } from '../constants/statusOrdemSvo';
 import { travarAgendaSvo } from './agendaSvoService';
 
-const DESLOCAMENTOS_SVO_ATIVOS = ['PLANEJADO', 'EM_CURSO'] as const;
-const VIAGENS_ADM_ATIVAS = ['AGENDADA', 'EM_ANDAMENTO'] as const;
+export const DESLOCAMENTOS_SVO_ATIVOS = ['PLANEJADO', 'EM_CURSO'] as const;
+export const VIAGENS_ADM_ATIVAS = ['AGENDADA', 'EM_ANDAMENTO'] as const;
 
 interface CompromissoTemporal {
   inicio: Date | string | null;
@@ -74,7 +74,7 @@ interface CompromissosSvoVeiculo {
   deslocamentosAtivos: { id: number; status: string }[];
 }
 
-async function buscarCompromissosSvoVeiculo(
+export async function buscarCompromissosSvoVeiculo(
   trx: Knex.Transaction,
   veiculoId: number
 ): Promise<CompromissosSvoVeiculo> {

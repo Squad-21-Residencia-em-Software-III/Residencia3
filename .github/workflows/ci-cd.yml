@@ -237,7 +237,6 @@ jobs:
           DOCUMENTOS_POSTGRES_TESTS: '1'
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
-
       - name: Validar concorrência de abastecimentos em PostgreSQL com a role restrita (SCRUM-406)
         run: npx vitest run src/tests/abastecimentoConcorrenciaPostgres.test.ts --no-file-parallelism
         env:
@@ -269,6 +268,15 @@ jobs:
           JWT_SECRET: ci-test-only-secret-not-for-production
           VEICULO_EDICAO_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/veiculoEdicaoPostgres.test.ts --no-file-parallelism
+
+      - name: Validar inativação e reativação de veículos em PostgreSQL com a role restrita (SCRUM-407)
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          SITUACAO_VEICULO_POSTGRES_TESTS: '1'
+          DB_ROLE: app
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+        run: npx vitest run src/tests/situacaoVeiculoPostgres.test.ts --no-file-parallelism
 
       - name: Validar localização de unidades por HTTP no PostgreSQL com a role restrita
         env:
