@@ -14,6 +14,21 @@ vi.mock('../config/database', () => ({
   db: mockDb,
 }));
 
+vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  buscarAtor: async () => {
+    const { id, perfil } = await authService.usuarioDoToken('token-teste');
+    return { id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: perfil, perfilAcessoId: id };
+  },
+  buscarConcessoes: async () => {
+    const { perfil } = await authService.usuarioDoToken('token-teste');
+    if (perfil === 'INTEGRANTE_SVO') return [];
+    const codigos = perfil === 'ADMINISTRADOR'
+      ? ['unidades.consultar', 'unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico']
+      : ['unidades.consultar'];
+    return codigos.map((codigo) => ({ codigo, operacao: 'GLOBAL', alcance: 'GLOBAL' }));
+  },
+} }));
+
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: {
     listar: vi.fn(async () => [{ id: 1, nome: 'SVO', tipo: 'SVO' }]),

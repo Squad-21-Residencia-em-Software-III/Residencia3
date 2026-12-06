@@ -76,13 +76,11 @@ export const unidadeModel = {
   },
 
   async listarComGestores(conexao: Knex = db): Promise<UnidadeComGestores[]> {
-    const [unidades, associacoes] = await Promise.all([
-      this.listar(conexao),
-      conexao('gestores_unidades as gu')
-        .join('usuarios as u', 'u.id', 'gu.usuario_id')
-        .select('gu.unidade_id', 'u.id', 'u.nome', 'u.email', 'u.ativo')
-        .orderBy('u.nome'),
-    ]);
+    const unidades = await this.listar(conexao);
+    const associacoes = await conexao('gestores_unidades as gu')
+      .join('usuarios as u', 'u.id', 'gu.usuario_id')
+      .select('gu.unidade_id', 'u.id', 'u.nome', 'u.email', 'u.ativo')
+      .orderBy('u.nome');
 
     return unidades.map((unidade) => ({
       ...unidade,
@@ -154,9 +152,9 @@ export const unidadeModel = {
   },
 
   async buscarDetalheAuditoriaLocalizacao(
-    unidadeId: number, auditoriaId: number
+    unidadeId: number, auditoriaId: number, conexao: Knex = db,
   ): Promise<AuditoriaLocalizacaoUnidade | undefined> {
-    return db('auditorias_localizacao_unidade as d')
+    return conexao('auditorias_localizacao_unidade as d')
       .join('auditorias as a', 'a.id', 'd.auditoria_id')
       .where({ 'd.unidade_id': unidadeId, 'd.auditoria_id': auditoriaId })
       .first<AuditoriaLocalizacaoUnidade>(

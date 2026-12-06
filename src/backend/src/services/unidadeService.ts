@@ -1,3 +1,4 @@
+import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { PERFIS } from '../constants/perfis';
 import { podeGerirUnidade } from '../constants/unidades';
@@ -30,24 +31,24 @@ function anexarVersao(loc: LocalizacaoUnidade): LocalizacaoUnidadeComVersao {
 
 export const unidadeService = {
   // Opções para o solicitante escolher a unidade, sem dados dos gestores.
-  async listar(): Promise<Unidade[]> {
-    return unidadeModel.listar();
+  async listar(conexao: Knex): Promise<Unidade[]> {
+    return unidadeModel.listar(conexao);
   },
 
-  async listarComGestores(): Promise<UnidadeComGestores[]> {
-    return unidadeModel.listarComGestores();
+  async listarComGestores(conexao: Knex): Promise<UnidadeComGestores[]> {
+    return unidadeModel.listarComGestores(conexao);
   },
 
-  async buscarLocalizacao(unidadeId: number): Promise<LocalizacaoUnidadeComVersao> {
-    const localizacao = await unidadeModel.buscarLocalizacaoPorId(unidadeId);
+  async buscarLocalizacao(unidadeId: number, conexao: Knex): Promise<LocalizacaoUnidadeComVersao> {
+    const localizacao = await unidadeModel.buscarLocalizacaoPorId(unidadeId, conexao);
     if (!localizacao) {
       throw new AppError('Unidade não encontrada', 404);
     }
     return anexarVersao(localizacao);
   },
 
-  async buscarAuditoriaLocalizacao(unidadeId: number, auditoriaId: number): Promise<AuditoriaLocalizacaoUnidade> {
-    const auditoria = await unidadeModel.buscarDetalheAuditoriaLocalizacao(unidadeId, auditoriaId);
+  async buscarAuditoriaLocalizacao(unidadeId: number, auditoriaId: number, conexao: Knex): Promise<AuditoriaLocalizacaoUnidade> {
+    const auditoria = await unidadeModel.buscarDetalheAuditoriaLocalizacao(unidadeId, auditoriaId, conexao);
     if (!auditoria) throw new AppError('Auditoria de localização não encontrada', 404);
     return auditoria;
   },

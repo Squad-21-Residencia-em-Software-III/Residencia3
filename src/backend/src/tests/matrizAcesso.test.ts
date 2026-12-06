@@ -38,14 +38,19 @@ vi.mock('../models/classesAcessoModel', () => ({
       const criarSvo = { ...veiculosSvo[0], codigo: criarAdm.codigo };
       const abastecimentosAdm = { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
       const abastecimentosSvo = { ...abastecimentosAdm, operacao: 'SVO' };
+      const unidades = { codigo: 'unidades.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' };
+      const unidadesAdmin = ['unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico']
+        .map((codigo) => ({ ...unidades, codigo }));
       return perfil === 'ADMINISTRADOR' ? [
-        { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' }, documento, criarAdm, criarSvo, ...veiculosSvo, abastecimentosAdm, abastecimentosSvo,
+        { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' },
+        documento, criarAdm, criarSvo, ...veiculosSvo, abastecimentosAdm, abastecimentosSvo, unidades, ...unidadesAdmin,
         { codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true, bloqueada: false },
         { codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false, bloqueada: false },
-      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm, abastecimentosAdm]
-        : perfil === 'GESTOR_SVO' ? [criarSvo, ...veiculosSvo]
-        : perfil === 'MOTORISTA_FROTA' ? [{ ...abastecimentosAdm, alcance: 'VINCULADO' }]
-        : perfil === 'MOTORISTA_SVO' ? [{ ...abastecimentosSvo, alcance: 'VINCULADO' }]
+      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm, abastecimentosAdm, unidades]
+        : perfil === 'GESTOR_SVO' ? [criarSvo, ...veiculosSvo, unidades]
+        : perfil === 'MOTORISTA_FROTA' ? [{ ...abastecimentosAdm, alcance: 'VINCULADO' }, unidades]
+        : perfil === 'MOTORISTA_SVO' ? [{ ...abastecimentosSvo, alcance: 'VINCULADO' }, unidades]
+        : perfil === 'SOLICITANTE' ? [unidades]
         : [];
     },
   },
