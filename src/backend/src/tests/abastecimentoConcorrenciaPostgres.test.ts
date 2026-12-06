@@ -49,7 +49,15 @@ describe.skipIf(!habilitado)('Abastecimentos concorrentes no mesmo veículo (SCR
       .whereIn('usuario_id', criados.usuarios).delete();
     await db('motoristas').whereIn('id', criados.motoristas).delete();
     await db('veiculos').whereIn('id', criados.veiculos).delete();
-    await db('usuarios').whereIn('id', criados.usuarios).delete();
+    const adminsAtivos = await db('usuarios')
+      .where({ perfil: 'ADMINISTRADOR', ativo: true })
+      .orderBy('id', 'asc')
+      .pluck('id');
+    const ultimoAdminPreservado = adminsAtivos.length > 0 ? adminsAtivos[0] : null;
+    const usuariosParaRemover = criados.usuarios.filter((id) => id !== ultimoAdminPreservado);
+    if (usuariosParaRemover.length > 0) {
+      await db('usuarios').whereIn('id', usuariosParaRemover).delete();
+    }
     await db.destroy();
   });
 
@@ -109,5 +117,117 @@ describe.skipIf(!habilitado)('Abastecimentos concorrentes no mesmo veículo (SCR
     await abastecimentoService.criar(lancamento(v.id, motorista.id, 3000), admin);
     await expect(abastecimentoService.criar(lancamento(v.id, motorista.id, 3000), admin)).resolves.toBeDefined();
     await expect(abastecimentoService.criar(lancamento(v.id, motorista.id, 2999), admin)).rejects.toMatchObject({ statusCode: 400 });
+  });
+
+  it('permite lançamento com data retroativa legítima quando a quilometragem é compatível', async () => {
+    const { admin, motorista } = await cenario();
+    const v = await veiculo();
+    await abastecimentoService.criar({ ...lancamento(v.id, motorista.id, 3000), data_abastecimento: '2026-12-05' }, admin);
+    const retroativo = await abastecimentoService.criar(
+      { ...lancamento(v.id, motorista.id, 3000), data_abastecimento: '2026-12-01' },
+      admin
+    );
+    expect(retroativo.data_abastecimento).toBeTruthy();
+  });
+
+  it('rejeita abastecimento quando o veículo é convertido de frota concorrentemente (ADM <-> SVO) e não grava nem audita', async () => {
+    const chave = nonce();
+    const [gestorUser] = await db('usuarios').insert({
+      nome: `Gestor ${chave}`, email: `gest${chave}@testes.invalid`, senha: 'hash-de-teste',
+      tipo_usuario: 'GESTOR_FROTA', perfil: 'GESTOR_FROTA',
+    }).returning('*');
+    const [motSvoUser] = await db('usuarios').insert({
+      nome: `MotSvo ${chave}`, email: `msvo${chave}@testes.invalid`, senha: 'hash-de-teste',
+      tipo_usuario: 'MOTORISTA', perfil: 'MOTORISTA_SVO',
+    }).returning('*');
+    const [motSvo] = await db('motoristas').insert({
+      usuario_id: motSvoUser.id, numero_cnh: String(Math.floor(Math.random() * 1e11)).padStart(11, '0'),
+      categoria_cnh: 'B', validade_cnh: '2099-12-31', tipo_motorista: 'SVO', status: 'DISPONIVEL',
+    }).returning('*');
+    criados.usuarios.push(gestorUser.id, motSvoUser.id);
+    criados.motoristas.push(motSvo.id);
+
+    const { admin, motorista: motFrota } = await cenario();
+
+    // 1) ADM -> SVO enquanto GESTOR_FROTA tenta abastecer com motorista FROTA
+    const vAdm = await veiculo();
+    const trx1 = await db.transaction();
+    try {
+      await trx1('veiculos').where({ id: vAdm.id }).forUpdate().first();
+      const tentativaGestor = abastecimentoService.criar(lancamento(vAdm.id, motFrota.id, 1500), {
+        id: gestorUser.id,
+        perfil: 'GESTOR_FROTA',
+      });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await trx1('veiculos').where({ id: vAdm.id }).update({ tipo_frota: 'SVO', lotacao_cabine: 2 });
+      await trx1.commit();
+
+      await expect(tentativaGestor).rejects.toMatchObject({ statusCode: 403 });
+      expect(await db('abastecimentos').where({ veiculo_id: vAdm.id })).toHaveLength(0);
+      const auditAdm = await db('auditorias').where('acao', 'like', `CRIOU_ABASTECIMENTO % veiculo=${vAdm.id}`).count<{ total: string }[]>({ total: '*' });
+      expect(Number(auditAdm[0].total)).toBe(0);
+    } finally {
+      if (!trx1.isCompleted()) await trx1.rollback();
+    }
+
+    // 2) SVO -> ADM enquanto ADMINISTRADOR tenta vincular motorista SVO ao veículo
+    const vSvo = await veiculo();
+    await db('veiculos').where({ id: vSvo.id }).update({ tipo_frota: 'SVO', lotacao_cabine: 2 });
+    const trx2 = await db.transaction();
+    try {
+      await trx2('veiculos').where({ id: vSvo.id }).forUpdate().first();
+      const tentativaSvo = abastecimentoService.criar(lancamento(vSvo.id, motSvo.id, 1500), admin);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await trx2('veiculos').where({ id: vSvo.id }).update({ tipo_frota: 'ADMINISTRATIVA' });
+      await trx2.commit();
+
+      await expect(tentativaSvo).rejects.toMatchObject({ statusCode: 400 });
+      expect(await db('abastecimentos').where({ veiculo_id: vSvo.id })).toHaveLength(0);
+      const auditSvo = await db('auditorias').where('acao', 'like', `CRIOU_ABASTECIMENTO % veiculo=${vSvo.id}`).count<{ total: string }[]>({ total: '*' });
+      expect(Number(auditSvo[0].total)).toBe(0);
+    } finally {
+      if (!trx2.isCompleted()) await trx2.rollback();
+    }
+  }, 30_000);
+
+  it('rejeita abastecimento quando o veículo é inativado concorrentemente (quando suportado pelo schema) e não grava nem audita', async () => {
+    const [{ def }] = await db.raw<{ rows: { def: string }[] }>(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'chk_veiculos_status'`
+    ).then((r) => r.rows);
+    if (!def || !def.includes('INATIVO')) {
+      return;
+    }
+
+    const { admin, motorista } = await cenario();
+    const v = await veiculo();
+    const trx = await db.transaction();
+    try {
+      await trx('veiculos').where({ id: v.id }).forUpdate().first();
+      const tentativa = abastecimentoService.criar(lancamento(v.id, motorista.id, 1500), admin);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await trx('veiculos').where({ id: v.id }).update({ status: 'INATIVO' });
+      await trx.commit();
+
+      await expect(tentativa).rejects.toMatchObject({ statusCode: 400 });
+      expect(await db('abastecimentos').where({ veiculo_id: v.id })).toHaveLength(0);
+      const audit = await db('auditorias').where('acao', 'like', `CRIOU_ABASTECIMENTO % veiculo=${v.id}`).count<{ total: string }[]>({ total: '*' });
+      expect(Number(audit[0].total)).toBe(0);
+    } finally {
+      if (!trx.isCompleted()) await trx.rollback();
+    }
+  }, 30_000);
+
+  it('rejeita motorista sem vínculo operacional autorizado e não grava nem audita', async () => {
+    const { motorista } = await cenario();
+    const v = await veiculo();
+    await expect(
+      abastecimentoService.criar(lancamento(v.id, motorista.id, 1500), {
+        id: motorista.usuario_id,
+        perfil: 'MOTORISTA_FROTA',
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
+    expect(await db('abastecimentos').where({ veiculo_id: v.id })).toHaveLength(0);
+    const audit = await db('auditorias').where('acao', 'like', `CRIOU_ABASTECIMENTO % veiculo=${v.id}`).count<{ total: string }[]>({ total: '*' });
+    expect(Number(audit[0].total)).toBe(0);
   });
 });
