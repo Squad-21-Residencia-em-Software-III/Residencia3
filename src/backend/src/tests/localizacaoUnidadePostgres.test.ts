@@ -14,18 +14,25 @@ const habilitada = process.env.LOCALIZACAO_UNIDADE_POSTGRES_TESTS === '1';
 const recursosOriginais = env.recursosOperacionais;
 const tabelaAuditoria = 'auditorias_localizacao_unidade';
 
-async function conta(perfil: Perfil) {
-  const [usuario] = await db('usuarios').insert({
-    nome: 'Pessoa sintética', email: `${randomUUID()}@testes.invalid`, senha: 'hash-de-teste',
-    perfil, ativo: true, tipo_usuario: tipoUsuarioDoPerfil(perfil),
-  }).returning<{ id: number; versao_sessao: number }[]>(['id', 'versao_sessao']);
+function tokenPara(usuario: { id: number; versao_sessao: number; versao_autorizacao: number }, perfil: Perfil) {
   const token = jwt.sign({
-    typ: 'access', perfil, sv: usuario.versao_sessao, sessao_exp: Math.floor(Date.now() / 1000) + 3600,
+    typ: 'access', perfil, sv: usuario.versao_sessao, av: usuario.versao_autorizacao,
+    sessao_exp: Math.floor(Date.now() / 1000) + 3600,
   }, env.jwtSecret, {
     algorithm: 'HS256', issuer: 'fsph-frotas-api', audience: 'fsph-frotas-web',
     subject: String(usuario.id), expiresIn: 1800,
   });
-  return { id: usuario.id, token: `Bearer ${token}` };
+  return 'Bearer ' + token;
+}
+
+async function conta(perfil: Perfil) {
+  const [usuario] = await db('usuarios').insert({
+    nome: 'Pessoa sintética', email: `${randomUUID()}@testes.invalid`, senha: 'hash-de-teste',
+    perfil, ativo: true, tipo_usuario: tipoUsuarioDoPerfil(perfil),
+  }).returning<{ id: number; versao_sessao: number; versao_autorizacao: number }[]>(
+    ['id', 'versao_sessao', 'versao_autorizacao'],
+  );
+  return { id: usuario.id, token: tokenPara(usuario, perfil) };
 }
 
 describe.skipIf(!habilitada)('Localização de unidades por HTTP com PostgreSQL descartável', { timeout: 30_000 }, () => {
@@ -234,8 +241,8 @@ describe.skipIf(!habilitada)('Localização de unidades por HTTP com PostgreSQL 
   it.each([
     ['sessão revogada', { versao_sessao: 9999 }, 401],
     ['conta inativada', { ativo: false }, 403],
-    ['perfil revogado', { perfil: PERFIS.SOLICITANTE, tipo_usuario: PERFIS.SOLICITANTE }, 403],
-  ] as const)('revalida %s durante a gravação', async (_caso, alteracoes, status) => {
+    ['perfil revogado', { perfil: PERFIS.SOLICITANTE, tipo_usuario: PERFIS.SOLICITANTE }, 401],
+  ] as const)('revalida %s durante a gravação', async (caso, alteracoes, status) => {
     const anterior = await ler().expect(200);
     const dados = { endereco: 'Local que não pode ser gravado', versao_esperada: anterior.body.versao };
     const revogado = await conta(PERFIS.ADMINISTRADOR);
@@ -256,6 +263,11 @@ describe.skipIf(!habilitada)('Localização de unidades por HTTP com PostgreSQL 
       expect(entrouNaTransacao).toBe(true);
       await trx.commit();
       expect((await pendente).status).toBe(status);
+      if (caso === 'perfil revogado') {
+        const atual = await owner('usuarios').where({ id: revogado.id })
+          .first('id', 'versao_sessao', 'versao_autorizacao');
+        await editar(dados, tokenPara(atual, PERFIS.SOLICITANTE)).expect(403);
+      }
       await ler().expect(200, anterior.body);
     } finally {
       if (!trx.isCompleted()) await trx.rollback();

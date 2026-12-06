@@ -161,6 +161,11 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
       .send({ ...dados, ...extras }).expect(201);
     const adm = (await cadastro({ placa: 'QAW4A19', tipo_frota: 'ADMINISTRATIVA' })).body;
     const svo = (await cadastro({ placa: 'QAW4A20', tipo_frota: 'SVO', lotacao_cabine: 2 })).body;
+    const capacidades = await api.get('/api/auth/autorizacao').auth(motoristaToken, { type: 'bearer' }).expect(200);
+    expect(capacidades.body.condicionadas).toContainEqual({
+      codigo: 'abastecimentos.consultar', modulo: 'abastecimentos', operacao: 'ADM',
+      alcance: 'VINCULADO', reservada: false, motivo: 'CONTEXTO_DO_RECURSO',
+    });
     const abastecimentos = (id: number, token: string) =>
       api.get('/api/abastecimentos/veiculo/' + id).auth(token, { type: 'bearer' });
     await abastecimentos(adm.id, gestorToken).expect(200, []);
@@ -557,21 +562,49 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     expect(atual.headers['cache-control']).toBe('private, no-store');
     expect(atual.body).toMatchObject({ modo: 'COMPATIBILIDADE_LEGADA', classe: { id: legadas.GESTOR_FROTA },
       capacidades: expect.arrayContaining([
-        { codigo: 'documentos.consultar_vencimentos', operacao: 'ADM', alcance: 'OPERACAO' },
-        { codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' },
+        expect.objectContaining({ codigo: 'documentos.consultar_vencimentos', operacao: 'ADM', alcance: 'OPERACAO' }),
+        expect.objectContaining({ codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' }),
       ]) });
     const protegido = await api.get('/api/auth/autorizacao').auth(admin.token, { type: 'bearer' }).expect(200);
     expect(protegido.body.classe.protegida).toBe(true);
-    expect(protegido.body.capacidades).toContainEqual({ codigo: 'classes.delegar', operacao: 'GLOBAL', alcance: 'GLOBAL' });
-    expect(protegido.body.capacidades).toContainEqual({ codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' });
-    expect(protegido.body.capacidades).toContainEqual({ codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL' });
-    expect(protegido.body.capacidades).toContainEqual({ codigo: 'documentos.consultar_vencimentos', operacao: 'SVO', alcance: 'OPERACAO' });
+    expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'classes.delegar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true }));
+    expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false }));
+    expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true }));
+    expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'documentos.consultar_vencimentos', operacao: 'SVO', alcance: 'OPERACAO', reservada: false }));
     expect(protegido.body.capacidades).not.toContainEqual(expect.objectContaining({ codigo: 'veiculos.editar' }));
     for (const caminho of ['/api/auditorias', '/api/notificacoes/metricas']) {
       await api.get(caminho).auth(renovada.resposta.token, { type: 'bearer' }).expect(403);
       await api.get(caminho).auth(admin.token, { type: 'bearer' }).expect(200);
     }
     await api.get('/api/documentos/vencimentos').auth(renovada.resposta.token, { type: 'bearer' }).expect(200);
+  });
+
+  it('usa a concessão de consulta sem delegar os dados de remoção de contas', async () => {
+    const id = legadas.GESTOR_FROTA;
+    const gestor = await conta('GESTOR_FROTA');
+    const anterior = await login(gestor.email);
+    const consulta = (token: string, caminho = '') => api.get('/api/usuarios' + caminho).auth(token, { type: 'bearer' });
+    await consulta(anterior.resposta.token).expect(403);
+    const concessao = { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' };
+    const originais = await owner('perfil_permissoes as g').join('permissoes as p', 'p.id', 'g.permissao_id')
+      .where({ 'g.perfil_acesso_id': id }).select('p.codigo', 'g.operacao', 'g.alcance');
+    const versao = (await classe(id)).versao_permissoes;
+    await editar(id, { concessoes: [...originais, concessao], versaoEsperada: versao }).expect(200);
+    try {
+      await consulta(anterior.resposta.token).expect(401);
+      const { resposta: { token } } = await login(gestor.email);
+      await consulta(token).expect(200);
+      const detalhe = await consulta(token, '/' + gestor.id).expect(200);
+      expect(detalhe.body).toMatchObject({ id: gestor.id, nome: gestor.nome });
+      expect(detalhe.body).not.toHaveProperty('senha');
+      expect(detalhe.body).not.toHaveProperty('motivo_remocao');
+      await consulta(token, '?somente_removidos=true').expect(403);
+      await consulta(admin.token, '?somente_removidos=true').expect(200);
+      const { body } = await api.get('/api/auth/autorizacao').auth(token, { type: 'bearer' }).expect(200);
+      expect(body.capacidades).toContainEqual(expect.objectContaining({ ...concessao, modulo: 'usuarios' }));
+    } finally {
+      await editar(id, { concessoes: originais, versaoEsperada: versao + 1 }).expect(200);
+    }
   });
 
   it('revalida a associação SVO antes de agregar ocupação ou cadastrar veículo', async () => {

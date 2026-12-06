@@ -130,8 +130,8 @@ export const usuarioService = {
     return LISTA_PERFIS.map((perfil) => ({ perfil, descricao: DESCRICAO_PERFIS[perfil] }));
   },
 
-  async listar(filtros: ListarUsuariosInput): Promise<ListaPaginada<Usuario>> {
-    const { dados, total } = await usuarioModel.listar(filtros);
+  async listar(filtros: ListarUsuariosInput, conn?: Knex): Promise<ListaPaginada<Usuario>> {
+    const { dados, total } = await usuarioModel.listar(filtros, conn);
     return {
       dados,
       paginacao: {
@@ -143,8 +143,12 @@ export const usuarioService = {
     };
   },
 
-  async buscarPorId(id: number): Promise<Usuario> {
-    const usuario = await usuarioModel.buscarPorId(id);
+  async buscarPorId(
+    id: number,
+    conn?: Knex,
+    opcoes?: { bloquear?: boolean; incluirRemovidos?: boolean },
+  ): Promise<Usuario> {
+    const usuario = await usuarioModel.buscarPorId(id, conn, opcoes);
     if (!usuario) {
       throw new AppError('Usuário não encontrado', 404);
     }

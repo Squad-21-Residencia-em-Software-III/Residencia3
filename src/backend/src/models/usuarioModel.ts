@@ -69,9 +69,9 @@ const COLUNAS_REMOVIDOS: (keyof Usuario)[] = [
 ];
 
 export const usuarioModel = {
-  async listar(filtros: FiltrosUsuarios): Promise<{ dados: Usuario[]; total: number }> {
+  async listar(filtros: FiltrosUsuarios, conn: Knex = db): Promise<{ dados: Usuario[]; total: number }> {
     const somenteRemovidos = filtros.somente_removidos === true;
-    const consulta = db<UsuarioComSenha>(TABELA).modify((q) => {
+    const consulta = conn<UsuarioComSenha>(TABELA).modify((q) => {
       if (somenteRemovidos) {
         q.whereNotNull('removido_em');
       } else {
@@ -89,21 +89,22 @@ export const usuarioModel = {
       ? consulta.clone().select(COLUNAS_REMOVIDOS).orderBy('removido_em', 'desc').orderBy('id', 'desc')
       : consulta.clone().select(COLUNAS_PUBLICAS).orderBy('nome');
 
-    const [dados, contagem] = await Promise.all([
-      ordenacao
-        .limit(filtros.limite)
-        .offset((filtros.pagina - 1) * filtros.limite),
-      consulta.clone().count<{ total: string }[]>({ total: '*' }),
-    ]);
+    const dados = await ordenacao.limit(filtros.limite).offset((filtros.pagina - 1) * filtros.limite);
+    const contagem = await consulta.clone().count<{ total: string }[]>({ total: '*' });
 
     return { dados, total: Number(contagem[0]?.total ?? 0) };
   },
 
-  async buscarPorId(id: number, conn: Knex = db): Promise<Usuario | undefined> {
+  async buscarPorId(
+    id: number,
+    conn: Knex = db,
+    { bloquear = conn.isTransaction, incluirRemovidos = true } = {},
+  ): Promise<Usuario | undefined> {
     const consulta = conn<UsuarioComSenha>(TABELA)
       .select([...COLUNAS_PUBLICAS, 'removido_em'])
       .where({ id });
-    return (conn.isTransaction ? consulta.forShare() : consulta).first();
+    if (!incluirRemovidos) consulta.whereNull('removido_em');
+    return (bloquear ? consulta.forShare() : consulta).first();
   },
 
   async buscarPorIdParaAtualizar(id: number, trx: Knex.Transaction): Promise<UsuarioComSenha | undefined> {

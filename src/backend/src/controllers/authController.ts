@@ -32,6 +32,17 @@ function responderSessao(res: Response, sessao: SessaoEmitida, tokenCsrfPreserva
   res.json(sessao.resposta);
 }
 
+const ACOES_INTEGRADAS = new Set([
+  'abastecimentos.consultar',
+  'auditoria.consultar',
+  'documentos.consultar_vencimentos',
+  'notificacoes.consultar_metricas',
+  'usuarios.consultar',
+  'veiculos.criar',
+  'veiculos.disponiveis',
+  'veiculos.ocupacao',
+]);
+
 export const authController = {
   async login(req: Request, res: Response): Promise<void> {
     const credenciais = loginSchema.parse(req.body);
@@ -71,17 +82,29 @@ export const authController = {
 
   async autorizacao(req: Request, res: Response): Promise<void> {
     const resposta = await consultarComAutorizacao(tokenDaRequisicao(req), async (ator, trx) => {
-      const unidadeAssociada = ator.concessoes.some((c) => c.operacao === 'SVO' && c.alcance === 'UNIDADES' &&
-        (c.codigo === 'veiculos.disponiveis' || c.codigo === 'veiculos.ocupacao' || c.codigo === 'veiculos.criar')) && await vinculacaoUnidadeSvo(ator, trx);
+      const candidatas = ator.concessoes.filter((c) => c.modulo === 'classes' || ACOES_INTEGRADAS.has(c.codigo));
+      const unidadeAssociada = candidatas.some((c) => c.operacao === 'SVO' && c.alcance === 'UNIDADES') &&
+        await vinculacaoUnidadeSvo(ator, trx);
+      const capacidades = [];
+      const condicionadas = [];
+      for (const { codigo, modulo, operacao, alcance, reservada } of candidatas) {
+        const acao = { codigo, modulo, operacao, alcance, reservada };
+        if (codigo === 'classes.atribuir' && !ator.administradorOriginal) {
+          condicionadas.push({ ...acao, motivo: 'ATRIBUICAO_DELEGADA_INDISPONIVEL' });
+        } else if (permiteCapacidade(ator, codigo, { operacao, unidadeAssociada })) {
+          capacidades.push(acao);
+        } else if (alcance === 'VINCULADO' || alcance === 'PROPRIO') {
+          condicionadas.push({ ...acao, motivo: 'CONTEXTO_DO_RECURSO' });
+        } else if (alcance === 'UNIDADES') {
+          condicionadas.push({ ...acao, motivo: 'UNIDADE_NAO_ASSOCIADA' });
+        }
+      }
       return {
         modo: 'COMPATIBILIDADE_LEGADA',
         classe: { id: ator.perfilAcessoId, nome: ator.nomeClasse, versao_permissoes: ator.versaoPermissoes,
           protegida: ator.administradorOriginal },
-        capacidades: ator.concessoes.filter(({ codigo, modulo, operacao }) => (modulo === 'classes' ||
-          codigo === 'auditoria.consultar' || codigo === 'notificacoes.consultar_metricas' || codigo === 'documentos.consultar_vencimentos' || codigo === 'veiculos.disponiveis' || codigo === 'veiculos.ocupacao' || codigo === 'veiculos.criar') &&
-          permiteCapacidade(ator, codigo, { operacao, unidadeAssociada }) &&
-          (codigo !== 'classes.atribuir' || ator.administradorOriginal))
-          .map(({ codigo, operacao, alcance }) => ({ codigo, operacao, alcance })),
+        capacidades,
+        condicionadas,
       };
     });
     res.set('Cache-Control', 'private, no-store').json(resposta);

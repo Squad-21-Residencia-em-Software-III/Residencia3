@@ -10,6 +10,20 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
+vi.mock('../config/database', () => ({ db: {
+  transaction: (executar: (trx: unknown) => unknown) => executar({}),
+} }));
+vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  buscarAtor: async () => {
+    const { id, perfil } = await authService.usuarioDoToken('token-teste');
+    return { id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: perfil, perfilAcessoId: id };
+  },
+  buscarConcessoes: async () => {
+    const { perfil } = await authService.usuarioDoToken('token-teste');
+    return perfil === 'ADMINISTRADOR' ? [{ codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' }] : [];
+  },
+} }));
+
 vi.mock('../services/usuarioService', () => ({
   usuarioService: {
     listarPerfis: vi.fn().mockReturnValue([
@@ -76,7 +90,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         busca: 'carlos',
         perfil: 'ADMINISTRADOR',
         ativo: true,
-      });
+      }, {});
     });
 
     it('deve retornar 403 para usuários que não sejam Administrador', async () => {
