@@ -20,6 +20,10 @@ const LARGURA_MAXIMA_NATURAL = 170;
 const LINHAS_AMOSTRADAS = 500;
 const AMPLIACAO_MAXIMA = 1.6;
 
+// Relatórios levam o prefixo; a ficha de um registro usa o próprio título
+const tituloDoDocumento = (tabela: TabelaExportavel) =>
+  tabela.documento === 'ficha' ? tabela.titulo : `Relatório de ${tabela.titulo}`;
+
 const NOME_DO_SISTEMA = 'Gestão de Frotas - FSPH';
 
 interface LinhaDeCelulas {
@@ -250,7 +254,7 @@ function conteudoDaPagina(
 
   if (indice === 0) {
     let y = ALTURA_PAGINA - MARGEM_SUPERIOR;
-    operacoes.push(texto(MARGEM_HORIZONTAL, y - TAMANHO.titulo * 0.8, `Relatório de ${tabela.titulo}`, TAMANHO.titulo, true));
+    operacoes.push(texto(MARGEM_HORIZONTAL, y - TAMANHO.titulo * 0.8, tituloDoDocumento(tabela), TAMANHO.titulo, true));
     y -= TAMANHO.titulo * 1.5;
     for (const linha of cabecalhoPrimeiraPagina) {
       operacoes.push(texto(MARGEM_HORIZONTAL, y - TAMANHO.subtitulo * 0.8, linha, TAMANHO.subtitulo, false, 0.25));
@@ -261,7 +265,7 @@ function conteudoDaPagina(
       texto(
         MARGEM_HORIZONTAL,
         ALTURA_PAGINA - MARGEM_SUPERIOR - TAMANHO.subtitulo * 0.8,
-        `Relatório de ${tabela.titulo} (continuação)`,
+        `${tituloDoDocumento(tabela)} (continuação)`,
         TAMANHO.subtitulo,
         true,
         0.25,
@@ -338,10 +342,11 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
     return { celulas, altura: altura(celulas) };
   });
 
+  const ficha = tabela.documento === 'ficha';
   const linhasDoCabecalho = [
-    textoDoPeriodo(contexto.periodo),
+    ...(ficha ? [] : [textoDoPeriodo(contexto.periodo)]),
     ...(tabela.notas ?? []),
-    `Total de registros: ${tabela.linhas.length}`,
+    ...(ficha ? [] : [`Total de registros: ${tabela.linhas.length}`]),
     `Gerado em ${dataHoraEmTexto(geradoEm)} (horário de Brasília)`,
   ];
   const topoPrimeira =
@@ -368,7 +373,7 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
   objetos.push(texto8('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'));
   objetos.push(
     texto8(
-      `<< /Title ${paraUtf16Hexadecimal(`Relatório de ${tabela.titulo}`)} /Producer (Gestao de Frotas FSPH) ` +
+      `<< /Title ${paraUtf16Hexadecimal(tituloDoDocumento(tabela))} /Producer (Gestao de Frotas FSPH) ` +
         `/CreationDate (${dataDoPdf(geradoEm)}) >>`,
     ),
   );
