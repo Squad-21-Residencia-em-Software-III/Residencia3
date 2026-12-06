@@ -152,6 +152,45 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.queryByRole('button', { name: /Nova Solicitação/ })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['aprovadas', 'Unidade aprovada', 'Hospital Regional'],
+    ['pendentes', 'Hospital Regional', 'Unidade aprovada'],
+  ])('SCRUM-318: abre já filtrada por ?status=%s', async (parametro, visivel, oculto) => {
+    sessao.perfil = 'GESTOR_FROTA';
+    api.listar.mockResolvedValue([
+      pendente,
+      { ...pendente, id: 10, destino: 'Unidade aprovada', status: 'APROVADA' },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={[`/solicitacoes?status=${parametro}`]}>
+        <SolicitacoesPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(visivel)).toBeInTheDocument();
+    expect(screen.queryByText(oculto)).not.toBeInTheDocument();
+    // os filtros abrem para mostrar por que a lista está reduzida
+    expect(screen.getByLabelText('Filtrar por status')).toBeVisible();
+  });
+
+  it('SCRUM-318: ignora ?status desconhecido e mostra todas', async () => {
+    sessao.perfil = 'GESTOR_FROTA';
+    api.listar.mockResolvedValue([
+      pendente,
+      { ...pendente, id: 10, destino: 'Unidade aprovada', status: 'APROVADA' },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/solicitacoes?status=xyz']}>
+        <SolicitacoesPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Unidade aprovada')).toBeInTheDocument();
+    expect(screen.getByText('Hospital Regional')).toBeInTheDocument();
+  });
+
   describe('ordenação da tabela', () => {
     const lista: SolicitacaoViagem[] = [
       { ...pendente, id: 1, destino: 'Bravo', finalidade: 'Curso', data_saida_desejada: '2026-11-22T08:00:00' },
