@@ -4,6 +4,7 @@ import { AppError } from '../errors/AppError';
 import { unidadesQuePodeGerir } from '../constants/unidades';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { unidadeModel } from '../models/unidadeModel';
+import { classesAcessoModel } from '../models/classesAcessoModel';
 import { usuarioModel, type AlteracoesUsuario, type Usuario } from '../models/usuarioModel';
 import type { AtualizarUsuarioInput, CriarUsuarioInput, ListarUsuariosInput } from '../validators/usuarioSchemas';
 import { senhaService } from './senhaService';
@@ -48,6 +49,12 @@ export const usuarioService = {
 
     const hash = await senhaService.gerarHash(dados.senha);
     return db.transaction(async (trx) => {
+      const classe = await classesAcessoModel.buscarPerfilLegado(dados.perfil, trx);
+      if (!classe) throw new AppError('A classe legada não está disponível', 409);
+      const [classeBloqueada] = await classesAcessoModel.bloquearPerfis([classe.id], trx);
+      if (!classeBloqueada || classeBloqueada.estado !== 'ATIVO') {
+        throw new AppError('A classe legada não está disponível', 409);
+      }
       const usuario = await usuarioModel.criar(
         {
           nome: dados.nome,
@@ -89,6 +96,22 @@ export const usuarioService = {
     }
 
     return db.transaction(async (trx) => {
+      if (dados.perfil) {
+        const usuarioInicial = await classesAcessoModel.buscarUsuario(id, trx);
+        if (!usuarioInicial) throw new AppError('Usuário não encontrado', 404);
+        const classeDestino = await classesAcessoModel.buscarPerfilLegado(dados.perfil, trx);
+        if (!classeDestino) throw new AppError('A classe legada não está disponível', 409);
+        const bloqueadas = await classesAcessoModel.bloquearPerfis([usuarioInicial.perfil_acesso_id, classeDestino.id], trx);
+        const destinoBloqueado = bloqueadas.find((classe) => classe.id === classeDestino.id);
+        if (!destinoBloqueado || destinoBloqueado.estado !== 'ATIVO') {
+          throw new AppError('A classe legada não está disponível', 409);
+        }
+        const usuarioBloqueado = await classesAcessoModel.buscarUsuario(id, trx, true);
+        if (!usuarioBloqueado) throw new AppError('Usuário não encontrado', 404);
+        if (usuarioBloqueado.perfil_acesso_id !== usuarioInicial.perfil_acesso_id) {
+          throw new AppError('A classe do usuário mudou durante a operação; tente novamente', 409);
+        }
+      }
       const usuario = await usuarioModel.atualizar(id, alteracoes, trx);
       if (!usuario) {
         throw new AppError('Usuário não encontrado', 404);

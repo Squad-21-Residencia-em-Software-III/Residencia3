@@ -33,6 +33,7 @@ export interface RegistroAuditoria {
   usuario_id: number | null;
   acao: string;
   modulo: ModuloAuditoria;
+  detalhes_rbac?: Record<string, unknown>;
 }
 
 export interface Auditoria extends RegistroAuditoria {
