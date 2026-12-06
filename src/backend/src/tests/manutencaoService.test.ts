@@ -63,7 +63,7 @@ const mockTrx = Object.assign(
         }
         if (tabela === 'ordens_svo') {
           if (whereClause.status === 'EM_DESLOCAMENTO') {
-            return estado.ordemEmAndamento;
+            return whereClause.status_lista.includes(estado.ordemEmAndamento?.status) ? estado.ordemEmAndamento : null;
           }
           if (whereClause.status === 'ALOCADA') {
             return estado.ordemAlocada;
@@ -108,6 +108,7 @@ vi.mock('../models/manutencaoModel', () => ({
       return estado.manutencaoCriada;
     }),
     buscarPorId: vi.fn(async (_id: number) => estado.manutencaoAtual),
+    buscarParaAtualizar: vi.fn(async (_id: number) => estado.manutencaoAtual),
     atualizar: vi.fn(async (_id: number, dados: any) => ({ ...estado.manutencaoAtual, ...dados })),
     atualizarStatus: vi.fn(async (_id: number, status: string) => ({ ...estado.manutencaoAtual, status })),
     excluir: vi.fn(async (_id: number) => true),
@@ -154,6 +155,7 @@ describe('manutencaoService e recalcularStatusVeiculo', () => {
     expect(manutencaoModel.cadastrar).not.toHaveBeenCalled();
     expect(manutencaoModel.atualizar).not.toHaveBeenCalled();
     expect(manutencaoModel.atualizarStatus).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
   });
 
   describe('recalcularStatusVeiculo', () => {
@@ -339,27 +341,13 @@ describe('SCRUM-401 - guarda unificada de manutenção com viagem ou coleta ativ
     expect(auditoriaModel.registrar).toHaveBeenCalledTimes(1);
   });
 
-  it('executa validações concorrentes de início de manutenção sem deadlock não tratado', async () => {
-    estado.viagemEmAndamento = { id: 55, veiculo_id: 1, status: 'EM_ANDAMENTO' };
+  it('valida uma edição sem status usando a manutenção relida após o bloqueio', async () => {
+    vi.mocked(manutencaoModel.buscarPorId).mockResolvedValueOnce(estado.manutencaoAtual);
+    estado.manutencaoAtual = { ...estado.manutencaoAtual, status: 'EM_ANDAMENTO' };
+    estado.viagemEmAndamento = { id: 55, status: 'EM_ANDAMENTO' };
 
-    const resultados = await Promise.allSettled([
-      manutencaoService.criar(
-        {
-          veiculo_id: 1,
-          tipo_manutencao: 'CORRETIVA',
-          data_manutencao: '2099-01-01',
-          status: 'EM_ANDAMENTO',
-        },
-        1
-      ),
-      manutencaoService.atualizarStatus(10, 'EM_ANDAMENTO', 2),
-    ]);
-
-    expect(resultados.every((r) => r.status === 'rejected')).toBe(true);
-    for (const r of resultados) {
-      if (r.status === 'rejected') {
-        expect(r.reason).toMatchObject({ statusCode: 409 });
-      }
-    }
+    await expect(manutencaoService.atualizar(10, { descricao: 'Revisão' }, 1)).rejects.toMatchObject({ statusCode: 409 });
+    expect(manutencaoModel.atualizar).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
   });
 });

@@ -1,8 +1,9 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { ORDENS_SVO_EM_CURSO } from '../constants/statusOrdemSvo';
 import { AppError } from '../errors/AppError';
-import { travarAgendaSvo } from './agendaSvoService';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
+import { veiculoModel } from '../models/veiculoModel';
 import {
   manutencaoModel,
   type Manutencao,
@@ -22,6 +23,17 @@ async function garantirVeiculoExiste(veiculoId: number) {
   return veiculo;
 }
 
+async function buscarManutencaoParaAlterar(trx: Knex.Transaction, id: number) {
+  const referencia = await manutencaoModel.buscarPorId(id, trx);
+  if (!referencia) throw new AppError('Manutenção não encontrada', 404);
+
+  // O veículo é o primeiro lock de manutenção e o ponto de sincronização com as saídas ADM e SVO.
+  await veiculoModel.buscarParaAtualizar(referencia.veiculo_id, trx);
+  const atual = await manutencaoModel.buscarParaAtualizar(id, trx);
+  if (!atual) throw new AppError('Manutenção não encontrada', 404);
+  return atual;
+}
+
 async function validarInicioManutencao(
   trx: Knex.Transaction,
   veiculoId: number,
@@ -29,32 +41,18 @@ async function validarInicioManutencao(
 ): Promise<void> {
   if (statusResultante !== 'EM_ANDAMENTO') return;
 
-  await travarAgendaSvo(trx);
-
-  const veiculo = await trx('veiculos')
-    .where({ id: veiculoId })
-    .forUpdate()
-    .first('id', 'tipo_frota');
-
-  if (!veiculo) {
-    throw new AppError('Veículo não encontrado', 404);
-  }
-
   const viagemAdmAtiva = await trx('viagens_frota')
     .where({ veiculo_id: veiculoId, status: 'EM_ANDAMENTO' })
     .first('id');
 
   const coletaSvoAtiva = await trx('ordens_svo')
     .where({ veiculo_id: veiculoId })
-    .whereIn('status', ['EM_DESLOCAMENTO', 'NO_LOCAL'])
+    .whereIn('status', ORDENS_SVO_EM_CURSO)
     .first('id');
 
-  const deslocamentoSvoAtivo =
-    veiculo.tipo_frota === 'SVO'
-      ? await trx('deslocamentos_svo')
-          .where({ veiculo_id: veiculoId, status: 'EM_CURSO' })
-          .first('id')
-      : undefined;
+  const deslocamentoSvoAtivo = await trx('deslocamentos_svo')
+    .where({ veiculo_id: veiculoId, status: 'EM_CURSO' })
+    .first('id');
 
   if (viagemAdmAtiva || coletaSvoAtiva || deslocamentoSvoAtivo) {
     throw new AppError(
@@ -97,14 +95,12 @@ export async function recalcularStatusVeiculo(
 
   const ordemEmAndamento = await trx('ordens_svo')
     .where({ veiculo_id: veiculoId })
-    .whereIn('status', ['EM_DESLOCAMENTO', 'NO_LOCAL'])
+    .whereIn('status', ORDENS_SVO_EM_CURSO)
     .first();
 
-  const deslocamentoEmAndamento =
-    veiculo.tipo_frota === 'SVO' &&
-    (await trx('deslocamentos_svo')
-      .where({ veiculo_id: veiculoId, status: 'EM_CURSO' })
-      .first('id'));
+  const deslocamentoEmAndamento = await trx('deslocamentos_svo')
+    .where({ veiculo_id: veiculoId, status: 'EM_CURSO' })
+    .first('id');
 
   if (viagemEmAndamento || ordemEmAndamento || deslocamentoEmAndamento) {
     if (veiculo.status !== 'EM_USO') {
@@ -148,6 +144,9 @@ export const manutencaoService = {
     }
 
     return db.transaction(async (trx) => {
+      if (!(await veiculoModel.buscarParaAtualizar(dados.veiculo_id, trx))) {
+        throw new AppError('Veículo não encontrado', 404);
+      }
       await validarInicioManutencao(trx, dados.veiculo_id, dados.status);
 
       const manutencao = await manutencaoModel.cadastrar(
@@ -183,22 +182,12 @@ export const manutencaoService = {
     dados: AtualizarManutencaoInput,
     autorId: number
   ): Promise<Manutencao> {
-    const manutencao = await manutencaoModel.buscarPorId(id);
-    if (!manutencao) {
-      throw new AppError('Manutenção não encontrada', 404);
-    }
-
-    if (dados.fornecedor_id !== undefined && dados.fornecedor_id !== null) {
-      const fornecedor = await db('fornecedores')
-        .where({ id: dados.fornecedor_id })
-        .first();
-      if (!fornecedor) {
-        throw new AppError('Fornecedor/Oficina não encontrado', 404);
-      }
-    }
-
     return db.transaction(async (trx) => {
-      const atual = (await manutencaoModel.buscarPorId(id, trx)) ?? manutencao;
+      const atual = await buscarManutencaoParaAlterar(trx, id);
+      if (dados.fornecedor_id !== undefined && dados.fornecedor_id !== null) {
+        const fornecedor = await trx('fornecedores').where({ id: dados.fornecedor_id }).first('id');
+        if (!fornecedor) throw new AppError('Fornecedor/Oficina não encontrado', 404);
+      }
       const statusResultante = dados.status ?? atual.status;
       await validarInicioManutencao(trx, atual.veiculo_id, statusResultante);
 
@@ -227,14 +216,8 @@ export const manutencaoService = {
     novoStatus: StatusManutencao,
     autorId: number
   ): Promise<Manutencao> {
-    const manutencao = await manutencaoModel.buscarPorId(id);
-
-    if (!manutencao) {
-      throw new AppError('Manutenção não encontrada', 404);
-    }
-
     return db.transaction(async (trx) => {
-      const atual = (await manutencaoModel.buscarPorId(id, trx)) ?? manutencao;
+      const atual = await buscarManutencaoParaAlterar(trx, id);
       await validarInicioManutencao(trx, atual.veiculo_id, novoStatus);
 
       const atualizada = await manutencaoModel.atualizarStatus(id, novoStatus, trx);
@@ -259,12 +242,8 @@ export const manutencaoService = {
   },
 
   async excluir(id: number, autorId: number): Promise<void> {
-    const manutencao = await manutencaoModel.buscarPorId(id);
-    if (!manutencao) {
-      throw new AppError('Manutenção não encontrada', 404);
-    }
-
     await db.transaction(async (trx) => {
+      const manutencao = await buscarManutencaoParaAlterar(trx, id);
       await manutencaoModel.excluir(id, trx);
       await recalcularStatusVeiculo(trx, manutencao.veiculo_id);
 

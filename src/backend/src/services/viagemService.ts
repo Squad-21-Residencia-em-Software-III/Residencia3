@@ -12,6 +12,7 @@ import {
 import { AppError } from '../errors/AppError';
 import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
+import { manutencaoModel } from '../models/manutencaoModel';
 import { motoristaModel } from '../models/motoristaModel';
 import { solicitacaoViagemModel } from '../models/solicitacaoViagemModel';
 import { veiculoModel } from '../models/veiculoModel';
@@ -207,7 +208,7 @@ async function situacaoDoRecurso(
 // Recalcula o status do veículo e do motorista a partir das viagens ativas.
 // MANUTENCAO, INATIVO e AFASTADO são definidos fora das viagens e não são alterados.
 async function sincronizarStatus(trx: Knex.Transaction, veiculoId: number, motoristaId: number) {
-  const veiculo = await trx('veiculos').where({ id: veiculoId }).first('status');
+  const veiculo = await trx('veiculos').where({ id: veiculoId }).forUpdate().first('status');
   if (veiculo && !STATUS_VEICULO_BLOQUEADO.includes(veiculo.status)) {
     const situacao = await situacaoDoRecurso(trx, 'veiculo_id', veiculoId);
     const status = situacao.emAndamento ? 'EM_USO' : situacao.agendada ? 'RESERVADO' : 'DISPONIVEL';
@@ -939,6 +940,9 @@ export const viagemService = {
 
       // Valida veiculo e quilometragem
       const veiculo = await bloquearVeiculo(trx, viagem.veiculo_id);
+      if (await manutencaoModel.temManutencaoAtiva(viagem.veiculo_id, undefined, trx)) {
+        throw new AppError('O veículo está em manutenção', 400);
+      }
       if (kmInicial < veiculo.km_atual) {
         throw new AppError(
           `O km inicial não pode ser menor que o km atual do veículo (${veiculo.km_atual})`,

@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
+import { manutencaoService } from '../services/manutencaoService';
 
 const habilitado = process.env.ROTEIRO_SVO_POSTGRES_TESTS === '1';
 const recursosOriginais = env.recursosOperacionais;
@@ -212,6 +213,12 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect((await db('deslocamentos_svo').where({ id }).first()).status).toBe('EM_CURSO');
     expect((await db('veiculos').where({ id: v.id }).first()).status).toBe('EM_USO');
     expect((await db('motoristas').where({ id: m.id }).first()).status).toBe('EM_VIAGEM');
+    expect(await db('ordens_svo').whereIn('id', [a.ordemId, b.ordemId]).pluck('status')).toEqual(['CONCLUIDA', 'CONCLUIDA']);
+    await expect(manutencaoService.criar({ veiculo_id: v.id, tipo_manutencao: 'PREVENTIVA',
+      data_manutencao: '2099-01-01', descricao: 'Revisão de teste', custo: 0, status: 'EM_ANDAMENTO' }, gestor.id))
+      .rejects.toMatchObject({ statusCode: 409 });
+    expect(await db('manutencoes').where({ veiculo_id: v.id })).toHaveLength(0);
+    expect(await db('auditorias').where({ usuario_id: gestor.id, modulo: 'MANUTENCOES' })).toHaveLength(0);
     expect((await alocar(alheia.solicitacaoId)).status).toBe(409);
     // Simula dados anteriores à validação, com uma entrega mais antiga acima da última.
     await db('ordens_svo').where({ id: b.ordemId }).update({ km_final: 1015 });
