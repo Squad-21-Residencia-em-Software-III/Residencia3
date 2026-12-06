@@ -448,6 +448,8 @@ export function ModalAnaliseSolicitacao({
       telaInteira
       isOpen={aberto}
       onClose={() => fecharPainel(idSessao, contextoSessao)}
+      bloquearFechamento={processando}
+      fecharComEscape={!modoRecusa}
       width="max-w-[520px]"
       title={
         <div className="flex items-center gap-2.5">
