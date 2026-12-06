@@ -95,7 +95,8 @@ export function Modal({
           ? 'items-end pb-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]'
           : 'pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]',
       )}
-      onClick={(e) => !bloquearFechamento && e.target === e.currentTarget && onClose()}
+      // SCRUM-324: o fundo não fecha a janela. Um clique sem querer fora dela apagava o que a pessoa
+      // tinha preenchido; a saída é o X (ou Escape, ação deliberada de teclado).
     >
       <div
         className={cn(

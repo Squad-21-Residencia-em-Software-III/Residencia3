@@ -74,7 +74,7 @@ export function Drawer({
           visible ? 'opacity-100 ease-out' : 'opacity-0 ease-in',
           visible && isOpen && 'pointer-events-auto'
         )}
-        onClick={onClose}
+        // SCRUM-324: o fundo não fecha o painel; a saída é o X (ou Escape).
         aria-hidden="true"
         data-fundo-dialogo
       />

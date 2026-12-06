@@ -173,6 +173,34 @@ describe('Modal', () => {
     expect(screen.getByRole('button', { name: 'Excluir' })).toHaveFocus();
   });
 
+  it('clicar no fundo, mesmo várias vezes, não fecha nem apaga o que foi digitado; o X fecha (SCRUM-324)', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    await user.click(screen.getByRole('button', { name: 'Abrir formulário' }));
+    await user.type(screen.getByRole('textbox', { name: 'Destino' }), 'HEMOSE');
+    const fundo = screen.getByRole('dialog').parentElement as HTMLElement;
+    await user.click(fundo);
+    await user.click(fundo);
+    await user.pointer({ keys: '[TouchA]', target: fundo });
+    expect(aoFechar).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Destino' })).toHaveValue('HEMOSE');
+
+    await user.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('o X também fecha pelo teclado', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    await user.click(screen.getByRole('button', { name: 'Abrir formulário' }));
+    screen.getByRole('button', { name: 'Fechar' }).focus();
+    await user.keyboard('{Enter}');
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+  });
+
   it('com o fechamento bloqueado (envio em andamento), Escape não fecha', async () => {
     const user = userEvent.setup();
     const aoFechar = vi.fn();
@@ -304,6 +332,19 @@ describe('Drawer', () => {
 
     await user.keyboard('{Escape}');
     expect(abrir).toHaveFocus();
+  });
+
+  it('clicar no fundo não fecha o painel; o X fecha (SCRUM-324)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(<ComDrawer />);
+    await user.click(screen.getByRole('button', { name: 'Ver detalhes' }));
+    await screen.findByRole('dialog', { name: 'Viagem 12' });
+    const fundo = document.querySelector('[data-fundo-dialogo]') as HTMLElement;
+    await waitFor(() => expect(fundo.className).toContain('pointer-events-auto'));
+    await user.click(fundo);
+    expect(screen.getByRole('dialog', { name: 'Viagem 12' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Fechar painel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Viagem 12' })).not.toBeInTheDocument());
   });
 });
 
