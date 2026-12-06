@@ -549,6 +549,8 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       <Drawer
         isOpen={solicitacaoId !== null}
         onClose={ocupado ? () => {} : onClose}
+        bloquearFechamento={ocupado}
+        fecharComEscape={!modoRecusa && !edicao && !justificativaCancelamento && !mensagemCancelamento}
         title={
           <span className="flex items-center gap-2">
             Solicitação SVO {solicitacaoId !== null && <IdBadge id={`#${solicitacaoId}`} />}

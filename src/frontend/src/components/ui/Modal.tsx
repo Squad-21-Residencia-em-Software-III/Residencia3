@@ -14,12 +14,14 @@ type ModalProps = {
   onConfirm?: () => void;
   confirmLabel?: string;
   hideFooter?: boolean;
+  hideCancelButton?: boolean;
   maxWidth?: string | number;
   children: ReactNode;
   /** Foco entra no diálogo, fica preso nele e volta para quem abriu (padrão). false só para casos antigos. */
   gerenciarFoco?: boolean;
   ajustarAoTeclado?: boolean;
   bloquearFechamento?: boolean;
+  fecharComEscape?: boolean;
   /** Abre presa à parte de baixo da tela, ao alcance do polegar. */
   folhaInferior?: boolean;
   /** `alertdialog` para confirmações que interrompem (ex.: excluir). */
@@ -35,11 +37,13 @@ export function Modal({
   onConfirm,
   confirmLabel = 'Salvar',
   hideFooter = false,
+  hideCancelButton = false,
   maxWidth,
   children,
   gerenciarFoco = true,
   ajustarAoTeclado = true,
   bloquearFechamento = false,
+  fecharComEscape = true,
   folhaInferior = false,
   papel = 'dialog',
   descricaoId,
@@ -77,7 +81,7 @@ export function Modal({
     dialogo,
     camada: fundo,
     aoFechar: onClose,
-    fecharComEscape: !bloquearFechamento,
+    fecharComEscape: fecharComEscape && !bloquearFechamento,
     gerenciarFoco,
   });
 
@@ -95,7 +99,8 @@ export function Modal({
           ? 'items-end pb-0 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]'
           : 'pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))]',
       )}
-      onClick={(e) => !bloquearFechamento && e.target === e.currentTarget && onClose()}
+      // SCRUM-324: o fundo não fecha a janela. Um clique sem querer fora dela apagava o que a pessoa
+      // tinha preenchido; a saída é o X (ou Escape, ação deliberada de teclado).
     >
       <div
         className={cn(
@@ -135,9 +140,11 @@ export function Modal({
           <ContextoDialogo value={contexto}>{children}</ContextoDialogo>
           {showFooter && (
             <ModalFooter>
-              <Button variant="ghost" type="button" onClick={onClose} disabled={bloquearFechamento}>
-                Cancelar
-              </Button>
+              {!hideCancelButton && (
+                <Button variant="ghost" type="button" onClick={onClose} disabled={bloquearFechamento}>
+                  Cancelar
+                </Button>
+              )}
               <Button type="button" onClick={onConfirm}>{confirmLabel}</Button>
             </ModalFooter>
           )}
