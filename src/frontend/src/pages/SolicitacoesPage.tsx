@@ -139,6 +139,7 @@ function SolicitacoesAdministrativas() {
   const podeCriar = pode('solicitacoes.criar');
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
+  const podeExcluirPermissao = pode('solicitacoes.excluir');
   const nomeUsuario = usuario?.nome ?? '';
   const contextoListagem = JSON.stringify([
     geracaoSessao,
@@ -339,6 +340,28 @@ function SolicitacoesAdministrativas() {
     if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${id} foi recusada.`);
   };
+
+  const handleExcluir = async (id: number, motivo: string) => {
+    const contexto = contextoListagem;
+    try {
+      await solicitacoesApi.excluir(id, motivo);
+    } catch (error) {
+      await recarregar();
+      throw error;
+    }
+    await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
+    exibirFeedback(`Solicitação #${id} excluída da listagem. O registro foi mantido na auditoria.`);
+  };
+
+  const solicitacaoElegivelExclusao = (solicitacao: SolicitacaoViagem | null) =>
+    Boolean(
+      solicitacao &&
+      podeExcluirPermissao &&
+      (podeAnalisar || solicitacao.solicitante_id === usuario?.id) &&
+      ['PENDENTE_APROVACAO', 'RECUSADA', 'CANCELADA', 'EXPIRADA'].includes(solicitacao.status) &&
+      !solicitacao.viagem_id,
+    );
 
   const handleSalvarNova = async (nova: NovaSolicitacaoApiInput) => {
     const contexto = contextoListagem;
@@ -592,8 +615,10 @@ function SolicitacoesAdministrativas() {
         contextoSessao={JSON.stringify([contextoListagem, podeAnalisar])}
         onClose={fecharAnalise}
         podeDecidir={podeAnalisar}
+        podeExcluir={solicitacaoElegivelExclusao(solicitacaoEmAnalise)}
         onAprovar={handleAprovar}
         onRecusar={handleRecusar}
+        onExcluir={handleExcluir}
         onAgendar={podeAgendar ? handleAgendar : undefined}
         onRoteiroRevisado={() => void recarregar()}
       />

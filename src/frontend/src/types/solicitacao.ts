@@ -38,6 +38,7 @@ export interface SolicitacaoViagem {
   motivo_recusa?: string | null; // preenchido apenas quando status = RECUSADA
   unidade_id?: number | null; // nula nas solicitações anteriores à escolha de unidade
   unidade_nome?: string | null; // join com unidades.nome
+  viagem_id?: number | null; // preenchido em /minhas quando houver viagem ativa
 }
 
 export type NovaSolicitacaoInput = Omit<SolicitacaoViagem, 'id' | 'status' | 'motivo_recusa'>;
