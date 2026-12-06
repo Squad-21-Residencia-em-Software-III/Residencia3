@@ -3,8 +3,16 @@ import request from 'supertest';
 
 import { PERFIS, type Perfil } from '../constants/perfis';
 
+const { associadoAoSvo } = vi.hoisted(() => ({
+  associadoAoSvo: { valor: true },
+}));
+
 vi.mock('../models/dashboardModel', () => ({
   dashboardModel: { indicadores: vi.fn() },
+}));
+
+vi.mock('../models/unidadeModel', () => ({
+  unidadeModel: { estaAssociadoPorNome: vi.fn(async () => associadoAoSvo.valor) },
 }));
 
 vi.mock('../services/authService', () => ({
@@ -68,15 +76,20 @@ const autenticarComo = (perfil: Perfil) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  associadoAoSvo.valor = true;
   vi.mocked(dashboardModel.indicadores).mockResolvedValue(semRegistros);
   autenticarComo(PERFIS.GESTOR_FROTA);
 });
 
 describe('escopoDoPerfil (SCRUM-400)', () => {
-  it('cada gestor fica na própria operação; o Administrador vê as duas', () => {
+  it('cada gestor fica na própria operação; o Administrador vê as duas; demais perfis não têm escopo', () => {
     expect(escopoDoPerfil(PERFIS.ADMINISTRADOR)).toEqual({ administrativa: true, svo: true });
     expect(escopoDoPerfil(PERFIS.GESTOR_FROTA)).toEqual({ administrativa: true, svo: false });
     expect(escopoDoPerfil(PERFIS.GESTOR_SVO)).toEqual({ administrativa: false, svo: true });
+    expect(escopoDoPerfil(PERFIS.SOLICITANTE)).toEqual({ administrativa: false, svo: false });
+    expect(escopoDoPerfil(PERFIS.MOTORISTA_FROTA)).toEqual({ administrativa: false, svo: false });
+    expect(escopoDoPerfil(PERFIS.MOTORISTA_SVO)).toEqual({ administrativa: false, svo: false });
+    expect(escopoDoPerfil(PERFIS.INTEGRANTE_SVO)).toEqual({ administrativa: false, svo: false });
   });
 });
 
@@ -163,6 +176,13 @@ describe('dashboardService.consultar', () => {
       frotas: ['ADMINISTRATIVA', 'SVO'],
     });
   });
+
+  it('nega por padrão perfis sem competência gerencial (deny-by-default)', async () => {
+    await expect(dashboardService.consultar({}, PERFIS.SOLICITANTE)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    expect(dashboardModel.indicadores).not.toHaveBeenCalled();
+  });
 });
 
 describe('GET /api/dashboard', () => {
@@ -174,12 +194,23 @@ describe('GET /api/dashboard', () => {
     expect(resposta.status).toBe(401);
   });
 
-  it.each([PERFIS.SOLICITANTE, PERFIS.MOTORISTA_FROTA, PERFIS.MOTORISTA_SVO])('deve retornar 403 para %s', async (perfil) => {
+  it.each([PERFIS.SOLICITANTE, PERFIS.MOTORISTA_FROTA, PERFIS.MOTORISTA_SVO, PERFIS.INTEGRANTE_SVO])('deve retornar 403 para %s', async (perfil) => {
     autenticarComo(perfil);
 
     const resposta = await request(app).get('/api/dashboard').set('Authorization', token);
 
     expect(resposta.status).toBe(403);
+    expect(dashboardModel.indicadores).not.toHaveBeenCalled();
+  });
+
+  it('deve retornar 403 para GESTOR_SVO sem associação à unidade SVO', async () => {
+    autenticarComo(PERFIS.GESTOR_SVO);
+    associadoAoSvo.valor = false;
+
+    const resposta = await request(app).get('/api/dashboard').set('Authorization', token);
+
+    expect(resposta.status).toBe(403);
+    expect(resposta.body.erro).toBe('Você não está associado à unidade SVO');
     expect(dashboardModel.indicadores).not.toHaveBeenCalled();
   });
 

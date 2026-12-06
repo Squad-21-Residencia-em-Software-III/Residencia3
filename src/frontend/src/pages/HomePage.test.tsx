@@ -374,9 +374,43 @@ describe('HomePage (Central de Operações)', () => {
       expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
       expect(screen.getAllByText('—')).toHaveLength(4);
       expect(screen.queryByText('0')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Indicador indisponível')).toHaveLength(4);
       expect(screen.getAllByText('Indicador indisponível no momento.')).toHaveLength(2);
       expect(screen.queryByText('Nenhum condutor impedido pela validade cadastrada.')).not.toBeInTheDocument();
       expect(screen.queryByText('Toda a frota operacional ativa no pátio.')).not.toBeInTheDocument();
+    });
+
+    it('ao trocar de conta e falhar a consulta, descarta indicadores anteriores desatualizados', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: true, svo: false },
+        solicitacoes_pendentes: 4,
+        solicitacoes_aguardando_agendamento: 0,
+        ordens_svo_aguardando_alocacao: null,
+        viagens_em_andamento_por_frota: { administrativa: 2, svo: null },
+        veiculos_disponiveis: { total: 3, administrativa: 3, svo: null },
+      });
+      const { rerender } = render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findAllByText('Frota administrativa')).toHaveLength(2);
+      expect(screen.getByText('4')).toBeInTheDocument();
+
+      logarComo(PERFIS.GESTOR_SVO);
+      vi.mocked(dashboardApi.consultar).mockRejectedValueOnce(new Error('sem associação'));
+      rerender(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
+      expect(screen.queryByText('4')).not.toBeInTheDocument();
+      expect(screen.queryByText('Frota administrativa')).not.toBeInTheDocument();
+      expect(screen.getAllByText('—')).toHaveLength(4);
     });
   });
 });

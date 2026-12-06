@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -60,12 +60,23 @@ const ATALHOS = [
 
 export default function HomePage() {
   const navigate = useNavigate();
-  const { usuario } = useAuth();
+  const { usuario, geracaoSessao, versaoSessao } = useAuth();
   const { pode } = usePermissao();
   // Indicadores e filas são do Dashboard gerencial (Admin, Gestor de Frota e Gestor SVO)
   const gerencial = pode('inicio.painelGerencial');
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
+  const contextoOperacao = JSON.stringify([
+    geracaoSessao,
+    versaoSessao,
+    usuario?.id,
+    usuario?.perfil,
+    gerencial,
+    podeAnalisar,
+    podeAgendar,
+  ]);
+  const contextoOperacaoRef = useRef(contextoOperacao);
+  const idRecarregamentoRef = useRef(0);
   const atalhos = ATALHOS.filter((atalho) => pode(atalho.permissao));
   /** Só navega para telas que o perfil pode abrir. */
   const irPara = (rota: string, permissao: Permissao) =>
@@ -80,7 +91,25 @@ export default function HomePage() {
   const [modalNovaSolicitacaoAberto, setModalNovaSolicitacaoAberto] = useState(false);
   const [mensagemFeedback, setMensagemFeedback] = useState<string | null>(null);
 
+  useLayoutEffect(() => {
+    if (contextoOperacaoRef.current === contextoOperacao) return;
+    contextoOperacaoRef.current = contextoOperacao;
+    idRecarregamentoRef.current += 1;
+    setMetricasApi(null);
+    setSolicitacoesPendentes([]);
+    setAguardandoAgendamento([]);
+    setErroMetricas(null);
+    setErroSolicitacoes(null);
+    setCarregando(gerencial);
+  }, [contextoOperacao, gerencial]);
+
   const carregarDados = useCallback(async () => {
+    const contexto = contextoOperacao;
+    if (contextoOperacaoRef.current !== contexto) return;
+    const idRecarregamento = ++idRecarregamentoRef.current;
+    const aindaAtual = () =>
+      contextoOperacaoRef.current === contexto && idRecarregamentoRef.current === idRecarregamento;
+
     // Sem o painel gerencial, não consulta a API (evita 403 para quem não tem acesso)
     if (!gerencial) {
       setCarregando(false);
@@ -96,9 +125,12 @@ export default function HomePage() {
       podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
     ]);
 
+    if (!aindaAtual()) return;
+
     if (metricasRes.status === 'fulfilled') {
       setMetricasApi(metricasRes.value);
     } else {
+      setMetricasApi(null);
       setErroMetricas('Não foi possível carregar os indicadores operacionais da frota.');
     }
 
@@ -106,11 +138,13 @@ export default function HomePage() {
       setSolicitacoesPendentes(solicitacoesRes.value);
       setAguardandoAgendamento(aprovadasRes.value);
     } else {
+      setSolicitacoesPendentes([]);
+      setAguardandoAgendamento([]);
       setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
     }
 
     setCarregando(false);
-  }, [gerencial, podeAnalisar, podeAgendar]);
+  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar]);
 
   useEffect(() => {
     carregarDados();
@@ -142,7 +176,7 @@ export default function HomePage() {
   const svoDisp = metricasApi?.veiculos_disponiveis.svo ?? null;
   /** "2 Adm. • 1 SVO" quando o perfil vê as duas frotas; senão, o nome da única frota. */
   const porFrota = (adm: number | null | undefined, svo: number | null | undefined, padrao: string) => {
-    if (!metricasApi) return padrao;
+    if (!metricasApi) return carregando ? 'Carregando…' : 'Indicador indisponível';
     if (adm != null && svo != null) return `${adm} Adm. • ${svo} SVO`;
     if (adm != null) return 'Frota administrativa';
     if (svo != null) return 'Frota SVO';
@@ -202,7 +236,7 @@ export default function HomePage() {
               value={exibir(totalOrdensSvoAguardando)}
               tone="warning"
               icon={<Clock size={20} className="text-amber-600" />}
-              subtitle="Alocar veículo e equipe"
+              subtitle={metricasApi ? 'Alocar veículo e equipe' : carregando ? 'Carregando…' : 'Indicador indisponível'}
               onClick={irPara('/viagens', 'viagens.acessar')}
             />
           ) : (
@@ -212,9 +246,11 @@ export default function HomePage() {
             tone="warning"
             icon={<Clock size={20} className="text-amber-600" />}
             subtitle={
-              podeAgendar && totalAguardandoAgendamento > 0
-                ? textoAguardando(totalAguardandoAgendamento)
-                : 'Ação de triagem requerida'
+              !metricasApi
+                ? carregando ? 'Carregando…' : 'Indicador indisponível'
+                : podeAgendar && totalAguardandoAgendamento > 0
+                  ? textoAguardando(totalAguardandoAgendamento)
+                  : 'Ação de triagem requerida'
             }
             onClick={irPara(
               podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
@@ -312,8 +348,12 @@ export default function HomePage() {
                     Fila de Aprovação
                   </h2>
                 </div>
-                <Badge tone={solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
-                  {solicitacoesPendentes.length} pendente{solicitacoesPendentes.length !== 1 ? 's' : ''}
+                <Badge tone={carregando || erroSolicitacoes ? 'neutral' : solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
+                  {carregando
+                    ? '…'
+                    : erroSolicitacoes
+                      ? 'Indisponível'
+                      : `${solicitacoesPendentes.length} pendente${solicitacoesPendentes.length !== 1 ? 's' : ''}`}
                 </Badge>
               </div>
 
@@ -435,7 +475,7 @@ export default function HomePage() {
               <div className="flex items-center gap-2">
                 <ShieldAlert
                   size={18}
-                  className={totalAlertas > 0 ? 'text-danger' : 'text-success'}
+                  className={!metricasApi ? 'text-text-muted' : totalAlertas > 0 ? 'text-danger' : 'text-success'}
                 />
                 <h2 className="m-0 font-display text-sm font-semibold text-text sm:text-base">
                   Bloqueios & Regularidade

@@ -1,5 +1,6 @@
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
+import { AppError } from '../errors/AppError';
 import { dashboardModel, type TipoFrota } from '../models/dashboardModel';
 import type { ConsultarDashboardInput } from '../validators/dashboardSchemas';
 import { ultimoDiaDaSolicitacao } from './disponibilidadeService';
@@ -38,15 +39,19 @@ export interface Dashboard {
 // Indicadores aprovados para o dashboard (docs/frontend.md, seção 10).
 // O período vale para solicitações e viagens; veículos e alertas refletem a situação atual.
 export function escopoDoPerfil(perfil: Perfil): { administrativa: boolean; svo: boolean } {
+  if (perfil === PERFIS.ADMINISTRADOR) return { administrativa: true, svo: true };
   if (perfil === PERFIS.GESTOR_FROTA) return { administrativa: true, svo: false };
   if (perfil === PERFIS.GESTOR_SVO) return { administrativa: false, svo: true };
-  return { administrativa: true, svo: true };
+  return { administrativa: false, svo: false };
 }
 
 export const dashboardService = {
-  async consultar(filtros: ConsultarDashboardInput, perfil: Perfil = PERFIS.ADMINISTRADOR): Promise<Dashboard> {
-    const hoje = ultimoDiaDaSolicitacao({ data_saida_desejada: new Date() });
+  async consultar(filtros: ConsultarDashboardInput, perfil: Perfil): Promise<Dashboard> {
     const escopo = escopoDoPerfil(perfil);
+    if (!escopo.administrativa && !escopo.svo) {
+      throw new AppError('Você não tem permissão para acessar este recurso', 403);
+    }
+    const hoje = ultimoDiaDaSolicitacao({ data_saida_desejada: new Date() });
     const frotas: TipoFrota[] = [
       ...(escopo.administrativa ? (['ADMINISTRATIVA'] as const) : []),
       ...(escopo.svo ? (['SVO'] as const) : []),

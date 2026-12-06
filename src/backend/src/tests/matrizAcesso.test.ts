@@ -140,7 +140,7 @@ const MATRIZ: Regra[] = [
   ['post', '/api/unidades/1/gestores', [A]],
   ['delete', '/api/unidades/1/gestores/2', [A]],
 
-  ['get', '/api/dashboard', [A, GF, GS]],
+  ['get', '/api/dashboard', [A, GF, GS], true],
 
   ['get', '/api/solicitacoes-svo', [A, GS], true],
   ['get', '/api/solicitacoes-svo/1', [A, GS], true],
