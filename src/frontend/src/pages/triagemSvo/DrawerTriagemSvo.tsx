@@ -36,6 +36,8 @@ interface DrawerTriagemSvoProps {
   onClose: () => void;
   /** Avisado depois que a API confirma ou recusa, para a lista ser atualizada. */
   onAtualizada: () => void;
+  /** Avisado após exclusão lógica bem-sucedida para exibir retorno na tela. */
+  onExcluida?: (id: number) => void;
 }
 
 function Campo({ rotulo, children, className }: { rotulo: string; children: ReactNode; className?: string }) {
@@ -69,10 +71,11 @@ function formatarCoordenadas(lat: number | null, lng: number | null): string | n
 }
 
 /** Análise, confirmação e recusa justificada de uma solicitação SVO (BL27 / RF20, RF21). */
-export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: DrawerTriagemSvoProps) {
+export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExcluida }: DrawerTriagemSvoProps) {
   const { pode } = usePermissao();
   const { usuario: usuarioAtual, versaoSessao } = useAuth();
   const podeAnalisar = pode('triagemSvo.analisar');
+  const podeExcluirPermissao = pode('triagemSvo.excluir');
   // Recusa SVO depende do endpoint da SCRUM-178
   const podeRecusar = podeAnalisar && recursoAtivo('recusaSvo');
   const podeAgendarColeta = pode('viagens.alocarSvo');
@@ -91,6 +94,11 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [erroMotivo, setErroMotivo] = useState<string | null>(null);
   const [erroRecusa, setErroRecusa] = useState<string | null>(null);
   const [recusadaAgora, setRecusadaAgora] = useState(false);
+  const [modoExclusao, setModoExclusao] = useState(false);
+  const [motivoExclusao, setMotivoExclusao] = useState('');
+  const [erroMotivoExclusao, setErroMotivoExclusao] = useState<string | null>(null);
+  const [confirmarExclusao, setConfirmarExclusao] = useState(false);
+  const [erroExclusao, setErroExclusao] = useState<string | null>(null);
   const [iniciandoAnalise, setIniciandoAnalise] = useState(false);
   const [erroAnalise, setErroAnalise] = useState<string | null>(null);
   const [acessoNegado, setAcessoNegado] = useState(false);
@@ -137,6 +145,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setConfirmacaoExterna(null);
     setDialogoAberto(false);
     setConfirmarRecusa(false);
+    setConfirmarExclusao(false);
     setErroExterno(null);
   }, []);
 
@@ -151,6 +160,11 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setJustificativaCancelamento('');
     setMensagemCancelamento('');
     setModoRecusa(false);
+    setModoExclusao(false);
+    setConfirmarExclusao(false);
+    setMotivoExclusao('');
+    setErroMotivoExclusao(null);
+    setErroExclusao(null);
     setDecisaoCancelamento(null);
     setCarregando(false);
     setAcessoNegado(true);
@@ -197,6 +211,11 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setErroMotivo(null);
     setErroRecusa(null);
     setRecusadaAgora(false);
+    setModoExclusao(false);
+    setConfirmarExclusao(false);
+    setMotivoExclusao('');
+    setErroMotivoExclusao(null);
+    setErroExclusao(null);
     if (solicitacaoId !== null && podeAnalisar) void carregar(solicitacaoId);
     return () => {
       ++ultimaConsulta.current;
@@ -538,10 +557,79 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     }
   }
 
+  function prepararExclusao() {
+    const limpo = motivoExclusao.trim();
+    if (limpo.length < 5 || limpo.length > 200) {
+      setErroMotivoExclusao('Informe um motivo de exclusão entre 5 e 200 caracteres.');
+      document.getElementById('motivo-exclusao-svo')?.focus();
+      return;
+    }
+    if (/[\u0000-\u001f\u007f]/.test(limpo)) {
+      setErroMotivoExclusao('O motivo da exclusão contém caracteres inválidos.');
+      document.getElementById('motivo-exclusao-svo')?.focus();
+      return;
+    }
+    setErroMotivoExclusao(null);
+    setConfirmarExclusao(true);
+  }
+
+  async function excluirSolicitacao() {
+    if (!detalhe || detalhe.id !== solicitacaoId || !podeExcluirInterna || acaoAtiva.current) return;
+    const limpo = motivoExclusao.trim();
+    if (limpo.length < 5 || limpo.length > 200 || /[\u0000-\u001f\u007f]/.test(limpo)) {
+      setErroMotivoExclusao('Informe um motivo de exclusão válido (5 a 200 caracteres).');
+      setConfirmarExclusao(false);
+      return;
+    }
+    const id = detalhe.id;
+    acaoAtiva.current = true;
+    const acao = ++ultimaAcao.current;
+    setEnviando(true);
+    setErroExclusao(null);
+    try {
+      await solicitacoesSvoApi.excluir(id, limpo);
+      if (acao !== ultimaAcao.current) return;
+      setConfirmarExclusao(false);
+      setModoExclusao(false);
+      setMotivoExclusao('');
+      onAtualizada();
+      onExcluida?.(id);
+      onClose();
+    } catch (error) {
+      if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
+      setConfirmarExclusao(false);
+      setErroExclusao(mensagemDeErro(error));
+      if (error instanceof ApiError && [404, 409].includes(error.status)) {
+        onAtualizada();
+        void carregar(id);
+      }
+    } finally {
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+      }
+    }
+  }
+
   const podeConfirmar = detalhe?.status === 'EM_TRIAGEM' && !carregando && podeAnalisar;
   const aguardandoAlocacao = detalhe?.ordem?.status === 'AGUARDANDO_ALOCACAO';
   const chamadoExterno = detalhe ? canalDaSolicitacaoSvo(detalhe) === 'EXTERNA' : false;
-  // Uma única trava para as ações concorrentes do mesmo chamado (confirmar, recusar, iniciar análise)
+  const podeExcluirInterna =
+    podeExcluirPermissao &&
+    !carregando &&
+    detalhe !== null &&
+    !chamadoExterno &&
+    ['EM_TRIAGEM', 'RECUSADA', 'CANCELADA'].includes(detalhe.status) &&
+    !detalhe.ordem &&
+    !detalhe.possui_vinculo_operacional;
+
+  useLayoutEffect(() => {
+    if (podeExcluirInterna) return;
+    setModoExclusao(false);
+    setConfirmarExclusao(false);
+    setErroMotivoExclusao(null);
+  }, [podeExcluirInterna]);
+  // Uma única trava para as ações concorrentes do mesmo chamado (confirmar, recusar, excluir, iniciar análise)
   const ocupado = enviando || iniciandoAnalise;
 
   return (
@@ -558,9 +646,22 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         }
         subtitle="Analise os dados da ocorrência antes de confirmar o atendimento."
         footer={
-          podeConfirmar && !modoRecusa ? (
+          (podeConfirmar || podeExcluirInterna) && !modoRecusa && !modoExclusao ? (
             <div className="flex flex-wrap justify-end gap-2">
-              {podeRecusar && (
+              {podeExcluirInterna && (
+                <Button
+                  variant="danger-outline"
+                  onClick={() => {
+                    setModoExclusao(true);
+                    setErroExclusao(null);
+                    setErroMotivoExclusao(null);
+                  }}
+                  disabled={ocupado}
+                >
+                  Excluir
+                </Button>
+              )}
+              {podeConfirmar && podeRecusar && (
                 <Button
                   variant="danger-outline"
                   onClick={() => {
@@ -572,9 +673,11 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                   Recusar
                 </Button>
               )}
-              <Button onClick={() => setDialogoAberto(true)} disabled={ocupado}>
-                {enviando ? 'Confirmando...' : 'Confirmar e gerar ordem'}
-              </Button>
+              {podeConfirmar && (
+                <Button onClick={() => setDialogoAberto(true)} disabled={ocupado}>
+                  {enviando ? 'Confirmando...' : 'Confirmar e gerar ordem'}
+                </Button>
+              )}
             </div>
           ) : undefined
         }
@@ -629,6 +732,12 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
             {erroConfirmacao && (
               <Alert tone="danger" title="Não foi possível confirmar">
                 {erroConfirmacao}
+              </Alert>
+            )}
+
+            {erroExclusao && (
+              <Alert tone="danger" title="Não foi possível excluir">
+                {erroExclusao}
               </Alert>
             )}
 
@@ -941,9 +1050,90 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                 </div>
               </section>
             )}
+            {modoExclusao && podeExcluirInterna && (
+              <section
+                aria-labelledby="exclusao-svo"
+                className="rounded-lg border border-rose-200 bg-rose-50/60 p-4"
+              >
+                <h3 id="exclusao-svo" className="mb-2 text-sm font-bold text-slate-900">
+                  Excluir solicitação SVO
+                </h3>
+                <p className="mb-2 text-sm text-slate-700">
+                  A solicitação interna será removida da listagem operacional, mantendo o registro,
+                  o autor e o motivo gravados na auditoria (exclusão lógica).
+                </p>
+                <Textarea
+                  id="motivo-exclusao-svo"
+                  label="Motivo da exclusão * (5 a 200 caracteres):"
+                  value={motivoExclusao}
+                  onChange={(e) => {
+                    setMotivoExclusao(e.target.value);
+                    if (erroMotivoExclusao) setErroMotivoExclusao(null);
+                  }}
+                  required
+                  aria-invalid={Boolean(erroMotivoExclusao)}
+                  aria-describedby={erroMotivoExclusao ? 'motivo-exclusao-svo-erro' : undefined}
+                  maxLength={200}
+                  rows={3}
+                  className="bg-white text-[0.8125rem]"
+                  disabled={ocupado}
+                />
+                {erroMotivoExclusao && (
+                  <p
+                    id="motivo-exclusao-svo-erro"
+                    role="alert"
+                    className="-mt-2 text-xs font-semibold text-rose-700"
+                  >
+                    {erroMotivoExclusao}
+                  </p>
+                )}
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[0.6875rem] text-slate-500">
+                    {motivoExclusao.length}/200 caracteres
+                  </span>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setModoExclusao(false);
+                        setErroMotivoExclusao(null);
+                      }}
+                      disabled={ocupado}
+                    >
+                      Voltar
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={prepararExclusao}
+                      disabled={ocupado}
+                    >
+                      {enviando ? 'Excluindo...' : 'Confirmar exclusão'}
+                    </Button>
+                  </div>
+                </div>
+              </section>
+            )}
           </div>
         )}
       </Drawer>
+
+      <ConfirmDialog
+        isOpen={confirmarExclusao}
+        onClose={() => !ocupado && setConfirmarExclusao(false)}
+        onConfirm={excluirSolicitacao}
+        variant="danger"
+        title="Confirmar exclusão da solicitação SVO"
+        description={
+          <>
+            Deseja excluir a solicitação SVO interna <strong>#{detalhe?.id}</strong> da listagem
+            operacional? O registro e o motivo serão preservados na auditoria.
+          </>
+        }
+        confirmLabel="Confirmar exclusão"
+        isLoading={enviando}
+      />
 
       <ConfirmDialog
         isOpen={revelacaoPendente !== null}

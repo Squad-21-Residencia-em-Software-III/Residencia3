@@ -288,7 +288,7 @@ async function criarViagemFrota(
 ) {
   // 1. Valida a solicitação
   const solicitacao = await trx('solicitacoes_viagem').where({ id: dados.solicitacao_id }).forUpdate().first();
-  if (!solicitacao) {
+  if (!solicitacao || solicitacao.excluida_em) {
     throw new AppError('Solicitação de viagem não encontrada', 404);
   }
   if (solicitacao.status === 'EXPIRADA') throw erroSolicitacaoExpirada();
@@ -381,7 +381,7 @@ async function alocarOrdemSvo(
 ) {
   // 1. Valida a solicitação SVO
   const solicitacao = await trx('solicitacoes_svo').where({ id: dados.solicitacao_id }).forUpdate().first();
-  if (!solicitacao) {
+  if (!solicitacao || solicitacao.excluida_em) {
     throw new AppError('Solicitação SVO não encontrada', 404);
   }
   if (solicitacao.status !== (ordemReprogramada ? 'EM_ANDAMENTO' : 'CONFIRMADA')) {

@@ -39,8 +39,10 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `POST /solicitacoes-viagem` | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/:id/disponibilidade` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `PATCH /solicitacoes-viagem/:id/aprovar`, `/recusar` | 🔗⁵ | ❌ | 🔗⁵ | ❌ | ❌ | ❌ | ❌ |
+| `DELETE /solicitacoes-viagem/:id` (exclusão lógica elegível sem viagem vinculada, SCRUM-317) | ✅ | 🔗⁴ | ✅ | 🔗⁴ | ❌ | ❌ | ❌ |
 | `/manutencoes` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /documentos/vencimentos` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `GET` / `POST /documentos/veiculos/:veiculoId`, `PUT /documentos/veiculos/:veiculoId/:id` (SCRUM-402) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `/multas` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /multas/resumo`, `GET /multas/conferencias/fontes`, `GET`/`POST /multas/:id/conferencias` | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `GET /viagens/minhas` | ❌ | ❌ | ❌ | 🔗⁴ | ❌ | ❌ | ❌ |
@@ -65,8 +67,8 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `/notificacoes`: `GET vapid-public-key`, `POST subscribe`, `POST subscribe/status`, `DELETE unsubscribe`, `GET preferencias`, `PATCH preferencias/:codigo` (SCRUM-237) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `GET /notificacoes/metricas`: totais da fila e dos aparelhos, sem dado pessoal (SCRUM-241) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/unidades/gestores` (consulta e associação) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| `GET /dashboard` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| `/solicitacoes-svo` (todas, incluindo `GET /:id/detalhes-externos` mascarado e `POST /:id/detalhes-externos/revelar` auditado com `Cache-Control: private, no-store`, SCRUM-411) | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
+| `GET /dashboard` | ✅ | ❌ | ✅ | 🔗² | ❌ | ❌ | ❌ |
+| `/solicitacoes-svo` (todas, incluindo `DELETE /:id` exclusão lógica de internas elegíveis SCRUM-317, `GET /:id/detalhes-externos` mascarado e `POST /:id/detalhes-externos/revelar` auditado com `Cache-Control: private, no-store`, SCRUM-411) | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `GET /auditorias` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/notificacoes` (central In-App) | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ |
 

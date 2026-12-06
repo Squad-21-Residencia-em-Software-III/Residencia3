@@ -38,11 +38,15 @@ export const PERMISSOES = {
   'solicitacoes.analisar': [ADMINISTRADOR, GESTOR_FROTA],
   /** Agendar a viagem de uma solicitação aprovada (frota administrativa). */
   'solicitacoes.agendar': [ADMINISTRADOR, GESTOR_FROTA],
+  /** Exclusão lógica de solicitações administrativas elegíveis (o servidor restringe solicitante/gestor SVO às próprias). */
+  'solicitacoes.excluir': [ADMINISTRADOR, GESTOR_FROTA, SOLICITANTE, GESTOR_SVO],
 
   // Solicitações SVO (BL27)
   'triagemSvo.acessar': [ADMINISTRADOR, GESTOR_SVO],
   /** Confirmar ou recusar (com justificativa) um chamado SVO em triagem. */
   'triagemSvo.analisar': [ADMINISTRADOR, GESTOR_SVO],
+  /** Exclusão lógica de solicitações SVO internas elegíveis sem ordem vinculada (SCRUM-317). */
+  'triagemSvo.excluir': [ADMINISTRADOR, GESTOR_SVO],
 
   // Viagens e quilometragem
   'viagens.acessar': [...GESTORES, ...MOTORISTAS],
@@ -88,6 +92,8 @@ export const PERMISSOES = {
   'manutencoes.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
   'multas.acessar': [ADMINISTRADOR, GESTOR_FROTA],
   'multas.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
+  /** Documentos do veículo e vencimentos (SCRUM-402); o Gestor de Frota só na frota administrativa. */
+  'documentos.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
 
   // Equipe: motoristas (gestores) e usuários/perfis (só Administrador)
   'equipe.acessar': GESTORES,
