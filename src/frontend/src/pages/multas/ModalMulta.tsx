@@ -414,6 +414,8 @@ export function ModalMulta({
       onClose={onClose}
       onConfirm={() => handleSubmit()}
       confirmLabel={multa ? 'Salvar alterações' : 'Registrar multa'}
+      hideCancelButton
+      bloquearFechamento={enviando || decidindo}
       gerenciarFoco
     >
       <form onSubmit={handleSubmit} noValidate>
