@@ -1,13 +1,27 @@
+import { PERFIS, type Perfil } from '../constants/perfis';
 import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
-import { dashboardModel } from '../models/dashboardModel';
+import { AppError } from '../errors/AppError';
+import { dashboardModel, type TipoFrota } from '../models/dashboardModel';
 import type { ConsultarDashboardInput } from '../validators/dashboardSchemas';
 import { ultimoDiaDaSolicitacao } from './disponibilidadeService';
 
+/**
+ * SCRUM-400: cada gestor vê só a própria operação, como nas listas de veículos e motoristas.
+ * Indicador fora do escopo vem como null ("não se aplica"), nunca como um zero enganoso.
+ */
 export interface Dashboard {
   periodo: { inicio: string | null; fim: string | null };
-  solicitacoes_pendentes: number;
+  escopo: { administrativa: boolean; svo: boolean };
+  /** Solicitações administrativas (aprovação e agendamento são do Admin e do Gestor de Frota). */
+  solicitacoes_pendentes: number | null;
+  /** SCRUM-318: aprovadas que ainda não viraram viagem. */
+  solicitacoes_aguardando_agendamento: number | null;
+  /** Ordens de coleta SVO esperando veículo e equipe. */
+  ordens_svo_aguardando_alocacao: number | null;
+  /** Deslocamentos físicos em curso; coleta compartilhada conta uma vez. */
   viagens_em_andamento: number;
-  veiculos_disponiveis: { total: number; administrativa: number; svo: number };
+  viagens_em_andamento_por_frota: { administrativa: number | null; svo: number | null };
+  veiculos_disponiveis: { total: number; administrativa: number | null; svo: number | null };
   alertas: {
     total: number;
     veiculos_em_manutencao: number;
@@ -24,19 +38,42 @@ export interface Dashboard {
 
 // Indicadores aprovados para o dashboard (docs/frontend.md, seção 10).
 // O período vale para solicitações e viagens; veículos e alertas refletem a situação atual.
+export function escopoDoPerfil(perfil: Perfil): { administrativa: boolean; svo: boolean } {
+  if (perfil === PERFIS.ADMINISTRADOR) return { administrativa: true, svo: true };
+  if (perfil === PERFIS.GESTOR_FROTA) return { administrativa: true, svo: false };
+  if (perfil === PERFIS.GESTOR_SVO) return { administrativa: false, svo: true };
+  return { administrativa: false, svo: false };
+}
+
 export const dashboardService = {
-  async consultar(filtros: ConsultarDashboardInput): Promise<Dashboard> {
+  async consultar(filtros: ConsultarDashboardInput, perfil: Perfil): Promise<Dashboard> {
+    const escopo = escopoDoPerfil(perfil);
+    if (!escopo.administrativa && !escopo.svo) {
+      throw new AppError('Você não tem permissão para acessar este recurso', 403);
+    }
     const hoje = ultimoDiaDaSolicitacao({ data_saida_desejada: new Date() });
-    const indicadores = await dashboardModel.indicadores({ ...filtros, hoje });
+    const frotas: TipoFrota[] = [
+      ...(escopo.administrativa ? (['ADMINISTRATIVA'] as const) : []),
+      ...(escopo.svo ? (['SVO'] as const) : []),
+    ];
+    const indicadores = await dashboardModel.indicadores({ ...filtros, hoje, frotas });
+    const adm = <T>(valor: T) => (escopo.administrativa ? valor : null);
+    const svo = <T>(valor: T) => (escopo.svo ? valor : null);
+    const viagensAdm = escopo.administrativa ? indicadores.viagens_em_andamento_administrativa : 0;
+    const viagensSvo = escopo.svo ? indicadores.viagens_em_andamento_svo : 0;
 
     return {
       periodo: { inicio: filtros.inicio ?? null, fim: filtros.fim ?? null },
-      solicitacoes_pendentes: indicadores.solicitacoes_pendentes,
-      viagens_em_andamento: indicadores.viagens_em_andamento,
+      escopo,
+      solicitacoes_pendentes: adm(indicadores.solicitacoes_pendentes),
+      solicitacoes_aguardando_agendamento: adm(indicadores.solicitacoes_aguardando_agendamento),
+      ordens_svo_aguardando_alocacao: svo(indicadores.ordens_svo_aguardando_alocacao),
+      viagens_em_andamento: viagensAdm + viagensSvo,
+      viagens_em_andamento_por_frota: { administrativa: adm(viagensAdm), svo: svo(viagensSvo) },
       veiculos_disponiveis: {
         total: indicadores.veiculos_disponiveis,
-        administrativa: indicadores.veiculos_disponiveis_administrativa,
-        svo: indicadores.veiculos_disponiveis_svo,
+        administrativa: adm(indicadores.veiculos_disponiveis_administrativa),
+        svo: svo(indicadores.veiculos_disponiveis_svo),
       },
       alertas: {
         total: indicadores.veiculos_em_manutencao + indicadores.motoristas_cnh_impedida,

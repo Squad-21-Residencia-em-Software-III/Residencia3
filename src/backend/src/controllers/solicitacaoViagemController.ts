@@ -2,6 +2,7 @@ import type { Request, Response } from 'express';
 import { solicitacaoViagemService } from '../services/solicitacaoViagemService';
 import {
   criarSolicitacaoViagemSchema,
+  excluirSolicitacaoViagemSchema,
   listarSolicitacoesViagemSchema,
   recusarSolicitacaoViagemSchema,
 } from '../validators/solicitacaoViagemSchemas';
@@ -81,5 +82,13 @@ export const solicitacaoViagemController = {
     const gestor = usuarioAutenticado(req);
 
     res.json(await solicitacaoViagemService.recusar(id, gestor, motivo));
+  },
+
+  async excluir(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    const { motivo } = excluirSolicitacaoViagemSchema.parse(req.body ?? {});
+    const autor = usuarioAutenticado(req);
+
+    res.json(await solicitacaoViagemService.excluir(id, autor, motivo));
   },
 };

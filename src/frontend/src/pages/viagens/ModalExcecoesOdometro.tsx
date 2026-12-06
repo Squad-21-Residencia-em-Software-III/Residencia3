@@ -316,6 +316,7 @@ export function ModalExcecoesOdometro({
     <Modal
       gerenciarFoco
       bloquearFechamento={salvando}
+      fecharComEscape={pedido === null && emergenciaSelecionada === null}
       onClose={onClose}
       title={tipo === 'SVO' ? 'Pedidos sem foto · SVO' : 'Pedidos sem foto · Administrativo'}
     >

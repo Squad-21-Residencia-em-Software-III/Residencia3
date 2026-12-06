@@ -1,4 +1,5 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UsuariosPage from './UsuariosPage';
@@ -10,6 +11,8 @@ vi.mock('../services/api/usuariosApi', () => ({
     criar: vi.fn(),
     atualizar: vi.fn(),
     redefinirSenha: vi.fn(),
+    avaliarElegibilidadeRemocao: vi.fn(),
+    remover: vi.fn(),
   },
 }));
 
@@ -182,5 +185,88 @@ describe('UsuariosPage', () => {
 
     expect(await screen.findByText('A senha deve ter no máximo 72 caracteres.')).toBeInTheDocument();
     expect(usuariosApi.criar).not.toHaveBeenCalled();
+  });
+
+  it('SCRUM-408: exibe diagnóstico de arquivamento para conta com histórico, exige motivo/confirmação e suporta filtro de arquivados', async () => {
+    vi.mocked(usuariosApi.avaliarElegibilidadeRemocao).mockResolvedValueOnce({
+      usuario_id: 2,
+      pode_remover: true,
+      estrategia_permitida: 'ARQUIVAMENTO_DEFINITIVO',
+      bloqueios: [],
+      dependencias_historicas: [
+        { categoria: 'AUDITORIA', quantidade: 3, descricao: '3 registro(s) de auditoria' },
+      ],
+      possui_assinaturas_push: 1,
+    });
+    vi.mocked(usuariosApi.remover).mockResolvedValueOnce({
+      id: 2,
+      estrategia: 'ARQUIVAMENTO_DEFINITIVO',
+      removido_em: '2026-12-06T15:00:00.000Z',
+      sessoes_revogadas: true,
+      push_removidos: 1,
+    });
+
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <UsuariosPage />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Maria Souza')).toBeInTheDocument();
+    });
+
+    // Botão Remover na linha da Maria Souza (próprio admin fica desabilitado)
+    const botoesRemover = screen.getAllByRole('button', { name: 'Remover' });
+    expect(botoesRemover[0]).toBeDisabled();
+    expect(botoesRemover[1]).not.toBeDisabled();
+
+    await user.click(botoesRemover[1]!);
+    const modal = await screen.findByRole('dialog');
+    expect(await within(modal).findByText(/3 registro\(s\) de auditoria/)).toBeInTheDocument();
+
+    await user.type(within(modal).getByLabelText(/Motivo da remoção/), 'Servidor desligado definitivamente');
+    await user.click(within(modal).getByRole('checkbox'));
+    await user.click(within(modal).getByRole('button', { name: 'Confirmar arquivamento definitivo' }));
+
+    await waitFor(() => {
+      expect(usuariosApi.remover).toHaveBeenCalledWith(2, {
+        motivo: 'Servidor desligado definitivamente',
+        estrategia: 'ARQUIVAMENTO_DEFINITIVO',
+      });
+    });
+    expect(await screen.findByText(/arquivado definitivamente/i)).toBeInTheDocument();
+
+    // Filtro Arquivados / Removidos envia somente_removidos: true
+    fireEvent.change(screen.getByLabelText('Filtrar por perfil'), { target: { value: 'REMOVIDOS' } });
+    await waitFor(() => {
+      expect(usuariosApi.listar).toHaveBeenCalledWith(
+        expect.objectContaining({ somente_removidos: true, pagina: 1 }),
+      );
+    });
+  });
+  it('mantém o modal aberto e informa o conflito quando a desativação reversível falha', async () => {
+    vi.mocked(usuariosApi.avaliarElegibilidadeRemocao).mockResolvedValueOnce({
+      usuario_id: 2,
+      pode_remover: true,
+      estrategia_permitida: 'EXCLUSAO_FISICA',
+      bloqueios: [],
+      dependencias_historicas: [],
+      possui_assinaturas_push: 0,
+    });
+    vi.mocked(usuariosApi.atualizar).mockRejectedValueOnce(new Error('Há uma viagem administrativa agendada.'));
+    const user = userEvent.setup();
+    render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+
+    const botoes = await screen.findAllByRole('button', { name: 'Remover' });
+    await user.click(botoes[1]!);
+    const modal = await screen.findByRole('dialog');
+    await user.click(await within(modal).findByRole('button', { name: 'Use a desativação reversível' }));
+
+    expect(await within(modal).findByText('Há uma viagem administrativa agendada.')).toBeInTheDocument();
+    expect(modal).toBeInTheDocument();
+    expect(usuariosApi.atualizar).toHaveBeenCalledWith(2, { ativo: false });
+    expect(screen.queryByText(/desativado com sucesso/)).not.toBeInTheDocument();
   });
 });

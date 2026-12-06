@@ -168,4 +168,12 @@ export const solicitacoesSvoApi = {
     request<unknown>('PATCH', `/solicitacoes-svo/${id}/recusar`, {
       body: { motivo_recusa, ...(motivo_recusa_publico === undefined ? {} : { motivo_recusa_publico }) },
     }),
+
+  /** Exclusão lógica de solicitação SVO interna elegível sem perda de auditoria (SCRUM-317). */
+  excluir: (id: number, motivo: string) =>
+    request<{ id: number; excluida: true; excluida_em: string; excluida_por: number }>(
+      'DELETE',
+      `/solicitacoes-svo/${id}`,
+      { body: { motivo } },
+    ),
 };

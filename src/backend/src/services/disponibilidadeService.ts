@@ -10,7 +10,8 @@ import { INICIO_PLANEJADO_SQL, FIM_PLANEJADO_SQL } from '../models/periodoViagem
 const STATUS_VIAGEM_ATIVA = ['AGENDADA', 'EM_ANDAMENTO'];
 
 // Status que deixam o recurso indisponível em qualquer período
-export const STATUS_VEICULO_BLOQUEADO = ['MANUTENCAO'];
+// INATIVO (SCRUM-407): fora de circulação; não aparece como disponível nem é alocável
+export const STATUS_VEICULO_BLOQUEADO = ['MANUTENCAO', 'INATIVO'];
 export const STATUS_MOTORISTA_BLOQUEADO = ['INATIVO', 'AFASTADO'];
 
 // Fuso de referência para "fim do dia", independente do fuso do servidor ou da sessão do banco
@@ -120,6 +121,7 @@ export const disponibilidadeService = {
     // 2. Buscar a solicitação
     const solicitacao = await db('solicitacoes_viagem')
       .where({ id: solicitacaoId })
+      .whereNull('excluida_em')
       .first();
 
     if (!solicitacao) {
