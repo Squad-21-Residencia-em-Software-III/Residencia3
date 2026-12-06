@@ -164,13 +164,15 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setErroCarga(null);
     try {
       const resposta = await solicitacoesSvoApi.buscarPorId(id);
-      if (consulta === ultimaConsulta.current) setDetalhe(resposta);
+      if (consulta !== ultimaConsulta.current) return false;
+      setDetalhe(resposta);
+      return true;
     } catch (error) {
-      if (consulta !== ultimaConsulta.current) return;
-      if (invalidarAcesso(error)) return;
+      if (consulta !== ultimaConsulta.current || invalidarAcesso(error)) return false;
       if (error instanceof ApiError && error.status === 404) limparDadosExternos();
       setDetalhe(null);
       setErroCarga(mensagemDeErro(error));
+      return false;
     } finally {
       if (consulta === ultimaConsulta.current) setCarregando(false);
     }
@@ -370,16 +372,32 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     }
   }
 
-  function invalidarSnapshotExterno(error: unknown, id: number): boolean {
+  async function recarregarEstadoEProjecaoMascarada(id: number) {
+    const acao = ++ultimaAcao.current;
+    acaoAtiva.current = true;
+    setEnviando(true);
+    try {
+      if (await carregar(id) && acao === ultimaAcao.current) {
+        await recarregarDadosMascarados(id);
+      }
+    } finally {
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+      }
+    }
+  }
+
+  function invalidarSnapshotExterno(error: unknown, id: number, conflitoOperacional = false): boolean {
     if (!(error instanceof ApiError)) return false;
     const indisponivel = error.status === 404;
-    const desatualizado = error.status === 409 && error.codigo === 'VERSAO_DESATUALIZADA';
+    const desatualizado = error.status === 409 &&
+      (error.codigo === 'VERSAO_DESATUALIZADA' || conflitoOperacional);
     if (!indisponivel && !desatualizado) return false;
 
     limparDadosExternos();
     if (desatualizado) {
-      void carregar(id);
-      void recarregarDadosMascarados(id);
+      void recarregarEstadoEProjecaoMascarada(id);
     } else {
       setErroExterno(mensagemDeErro(error));
     }
@@ -425,7 +443,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       }
     } catch (error) {
       if (acao !== ultimaAcao.current || invalidarAcesso(error)) return;
-      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id, tipo !== 'DETALHES');
       if (!snapshotInvalidado) setErroExterno(mensagemDeErro(error));
       if (error instanceof ApiError && error.status === 409 && !snapshotInvalidado) void carregar(id);
     } finally {

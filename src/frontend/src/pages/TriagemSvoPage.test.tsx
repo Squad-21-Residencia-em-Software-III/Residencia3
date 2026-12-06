@@ -15,6 +15,7 @@ import type {
   ListaSolicitacoesSvo,
   OrdemSvo,
   SolicitacaoSvo,
+  SolicitacaoSvoDetalhada,
 } from '../types/solicitacaoSvo';
 
 vi.mock('../services/api/solicitacoesSvoApi', () => ({
@@ -769,6 +770,88 @@ describe('TriagemSvoPage', () => {
     expect(api.corrigirLocal).toHaveBeenCalledTimes(1);
     await userEvent.click(within(painel).getByRole('button', { name: 'Corrigir endereço' }));
     expect(within(painel).getByLabelText(/Local da ocorrência/)).toHaveValue('Rua C');
+  });
+
+  it.each(['LOCAL', 'AUTENTICIDADE'] as const)('descarta dados revelados antes de recarregar após 409 operacional em %s', async (fluxo) => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    const detalheAtualizado = promessaControlada<SolicitacaoSvoDetalhada>();
+    api.buscarPorId
+      .mockResolvedValueOnce({ ...externo, ordem: null })
+      .mockImplementationOnce(() => detalheAtualizado.promise);
+    api.detalhesExternos.mockResolvedValue(detalhesExternosSinteticos());
+    api.revelarDadosExternos
+      .mockResolvedValueOnce(respostaDocumentos(5, '00.ABC.123/0001-86', 'PRONT-88776655'))
+      .mockResolvedValueOnce({ solicitacao_id: 5, escopo: 'INFORMACOES_MEDICAS', informacoes_medicas: 'Nota clinica sintetica' });
+    if (fluxo === 'LOCAL') {
+      api.corrigirLocal.mockRejectedValueOnce(new ApiError('A solicitação não permite alteração de localização', 409));
+    } else {
+      api.registrarVerificacao.mockRejectedValueOnce(new ApiError('A solicitação não está em triagem', 409));
+    }
+
+    render(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    await confirmarRevelacao(painel, 'Consultar informações médicas');
+    expect(within(painel).getByText('00.ABC.123/0001-86')).toBeInTheDocument();
+    expect(within(painel).getByText('Nota clinica sintetica')).toBeInTheDocument();
+
+    if (fluxo === 'LOCAL') {
+      await userEvent.click(within(painel).getByRole('button', { name: 'Corrigir endereço' }));
+      await userEvent.click(within(painel).getByRole('button', { name: 'Salvar endereço' }));
+      await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
+      await waitFor(() => expect(api.corrigirLocal).toHaveBeenCalledTimes(1));
+    } else {
+      await userEvent.click(within(painel).getByRole('button', { name: 'Registrar conferência manual' }));
+      await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
+      await waitFor(() => expect(api.registrarVerificacao).toHaveBeenCalledWith(5, 2));
+    }
+
+    await waitFor(() => expect(api.buscarPorId).toHaveBeenCalledTimes(2));
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('PRONT-88776655')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Nota clinica sintetica')).not.toBeInTheDocument();
+    expect(api.detalhesExternos).toHaveBeenCalledTimes(1);
+
+    await act(async () => detalheAtualizado.resolve({ ...externo, ordem: null }));
+    expect(await within(painel).findByText('Dados atualizados. Confira a versão atual antes de decidir novamente.')).toBeInTheDocument();
+    expect(api.detalhesExternos).toHaveBeenCalledTimes(2);
+    expect(within(painel).getByText('**.***.123/0001-**')).toBeInTheDocument();
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Nota clinica sintetica')).not.toBeInTheDocument();
+    expect(within(painel).getByRole('button', { name: 'Revelar documentos completos' })).toBeInTheDocument();
+    expect(within(painel).getByRole('button', { name: 'Consultar informações médicas' })).toBeInTheDocument();
+  });
+
+  it.each([404, 403])('mantém as revelações descartadas quando a recarga protegida retorna %s', async (status) => {
+    const externo = solicitacao(5, { canal_origem: 'EXTERNA', registrante_id: null });
+    const indisponibilidade = status === 404 ? 'Dados externos indisponíveis' : 'Acesso revogado';
+    api.buscarPorId.mockResolvedValue({ ...externo, ordem: null });
+    api.detalhesExternos
+      .mockResolvedValueOnce(detalhesExternosSinteticos())
+      .mockRejectedValueOnce(new ApiError(indisponibilidade, status));
+    api.revelarDadosExternos
+      .mockResolvedValueOnce(respostaDocumentos(5, '00.ABC.123/0001-86', 'PRONT-88776655'))
+      .mockResolvedValueOnce({ solicitacao_id: 5, escopo: 'INFORMACOES_MEDICAS', informacoes_medicas: 'Nota clinica sintetica' });
+    api.registrarVerificacao.mockRejectedValueOnce(new ApiError('A solicitação não está em triagem', 409));
+
+    render(<DrawerTriagemSvo solicitacaoId={5} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+    await userEvent.click(await within(painel).findByRole('button', { name: 'Consultar detalhes externos' }));
+    await within(painel).findByText('Hospital Regional Sintetico');
+    await confirmarRevelacao(painel, 'Revelar documentos completos');
+    await confirmarRevelacao(painel, 'Consultar informações médicas');
+    await userEvent.click(within(painel).getByRole('button', { name: 'Registrar conferência manual' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Confirmar' }));
+
+    expect(await within(painel).findByText(indisponibilidade)).toBeInTheDocument();
+    expect(api.detalhesExternos).toHaveBeenCalledTimes(2);
+    expect(within(painel).queryByText('00.ABC.123/0001-86')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('PRONT-88776655')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Nota clinica sintetica')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Hospital Regional Sintetico')).not.toBeInTheDocument();
+    expect(within(painel).queryByText('Dados atualizados. Confira a versão atual antes de decidir novamente.')).not.toBeInTheDocument();
   });
 
   it('solicitação que não está em triagem não pode ser confirmada', async () => {
