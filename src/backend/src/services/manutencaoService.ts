@@ -123,7 +123,11 @@ export async function recalcularStatusVeiculo(
     .where({ veiculo_id: veiculoId, status: 'ALOCADA' })
     .first();
 
-  if (viagemAgendada || ordemAlocada) {
+  const deslocamentoPlanejado = await trx('deslocamentos_svo')
+    .where({ veiculo_id: veiculoId, status: 'PLANEJADO' })
+    .first('id');
+
+  if (viagemAgendada || ordemAlocada || deslocamentoPlanejado) {
     if (veiculo.status !== 'RESERVADO') {
       await trx('veiculos').where({ id: veiculoId }).update({ status: 'RESERVADO' });
     }

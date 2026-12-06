@@ -21,6 +21,7 @@ const STATUS: Record<StatusVeiculo, { rotulo: string; tom: BadgeTone }> = {
   RESERVADO: { rotulo: 'Reservado', tom: 'warning' },
   EM_USO: { rotulo: 'Em uso', tom: 'info' },
   MANUTENCAO: { rotulo: 'Manutenção', tom: 'danger' },
+  INATIVO: { rotulo: 'Inativo', tom: 'neutral' },
 };
 
 const partida = (v: Viagem) => (v.inicio_previsto ? new Date(v.inicio_previsto).getTime() : Infinity);

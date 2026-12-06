@@ -31,7 +31,8 @@ export const PERMISSOES = {
 
   // Solicitações de viagem administrativas
   'solicitacoes.acessar': [...GESTORES, SOLICITANTE],
-  'solicitacoes.criar': [ADMINISTRADOR, SOLICITANTE, GESTOR_SVO],
+  /** SCRUM-321: o Gestor de Frota também solicita (o back já aceitava) e pode aprovar a própria. */
+  'solicitacoes.criar': [ADMINISTRADOR, SOLICITANTE, GESTOR_FROTA, GESTOR_SVO],
   /** Lista as solicitações de todos (não só as próprias). O Gestor SVO vê só as dele. */
   'solicitacoes.listarTodas': [ADMINISTRADOR, GESTOR_FROTA],
   /** Aprovar e recusar: o Gestor SVO não analisa a frota administrativa. */

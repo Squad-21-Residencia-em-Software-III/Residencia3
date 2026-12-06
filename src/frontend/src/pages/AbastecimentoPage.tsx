@@ -588,7 +588,7 @@ export default function AbastecimentoPage() {
       {modalAberto && (
         <ModalAbastecimento
           // Cada perfil só abastece veículos da própria frota (o Administrador, nas duas)
-          filtrarVeiculo={(v) => podeNaFrota('abastecimentos.registrar', v.tipo_frota)}
+          filtrarVeiculo={(v) => v.status !== 'INATIVO' && podeNaFrota('abastecimentos.registrar', v.tipo_frota)}
           onClose={() => setModalAberto(false)}
           onSalvar={handleSalvarAbastecimento}
         />
