@@ -6,6 +6,7 @@ export interface ResultadoLogin {
   tipo: 'Bearer';
   expiraEm: string;
   sessaoExpiraEm?: string;
+  versaoAutorizacao?: number;
   usuario: Usuario;
 }
 
@@ -41,7 +42,7 @@ export const authApi = {
     const sessao = await request<ResultadoLogin>('PATCH', '/auth/senha', {
       body: { senhaAtual, novaSenha },
     });
-    if (sessao?.token) tokenStorage.set(sessao.token);
+    if (sessao?.token) tokenStorage.set(sessao.token, sessao.usuario, sessao.versaoAutorizacao);
     return sessao;
   },
 };

@@ -16,6 +16,7 @@ import {
   CODIGO_USUARIO_INATIVO,
   comTravaDeCookie,
   EVENTO_SESSAO_EXPIRADA,
+  EVENTO_AUTORIZACAO_ATUALIZADA,
   tokenStorage,
 } from '../services/api/http';
 import type { Perfil, Usuario } from '../types/usuario';
@@ -249,7 +250,7 @@ export function AuthProvider({
         setGeracaoSessao(resultado.geracaoConfirmada);
         setIgnorarSessaoNestaAba(false);
         setFalhaVerificacaoSessao(null);
-        tokenStorage.set(resultado.sessao.token);
+        tokenStorage.set(resultado.sessao.token, resultado.sessao.usuario, resultado.sessao.versaoAutorizacao);
         setUsuario(resultado.sessao.usuario);
       })
       .catch((erro: unknown) => {
@@ -325,8 +326,19 @@ export function AuthProvider({
       invalidarIndicadorCompartilhado(geracaoDestaAba);
       limparSessaoLocalAba();
     };
+    const aoAtualizarAutorizacao = (evento: Event) => {
+      const { detail } = evento as CustomEvent<Usuario>;
+      invalidarOperacoesPush();
+      invalidarGravacoesFilaAnteriores();
+      avancarSessao((versao) => versao + 1);
+      setUsuario(detail);
+    };
     window.addEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirarSessao);
-    return () => window.removeEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirarSessao);
+    window.addEventListener(EVENTO_AUTORIZACAO_ATUALIZADA, aoAtualizarAutorizacao);
+    return () => {
+      window.removeEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirarSessao);
+      window.removeEventListener(EVENTO_AUTORIZACAO_ATUALIZADA, aoAtualizarAutorizacao);
+    };
   }, [limparSessaoLocalAba]);
 
   // Sincronização multi-aba: distingue substituição de sessão no login vs. logout explícito,
@@ -420,7 +432,7 @@ export function AuthProvider({
     await comLimite(null, () => suspenderApresentacao(false)).catch(() => undefined);
     garantirAtual();
     setFalhaVerificacaoSessao(null);
-    tokenStorage.set(resultado.token);
+    tokenStorage.set(resultado.token, resultado.usuario, resultado.versaoAutorizacao);
     setRestauracaoPendente(false);
     setUsuario(resultado.usuario);
   }, []);

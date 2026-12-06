@@ -37,6 +37,7 @@ export interface ResultadoLogin {
   tipo: 'Bearer';
   expiraEm: string;
   sessaoExpiraEm: string;
+  versaoAutorizacao: number;
   usuario: Usuario;
 }
 
@@ -95,6 +96,7 @@ function emitirSessao(usuario: UsuarioComSenha, sessaoExp?: number, sid: string 
       tipo: 'Bearer',
       expiraEm: env.jwtExpiresIn,
       sessaoExpiraEm: new Date(fimDaSessao * 1000).toISOString(),
+      versaoAutorizacao: usuario.versao_autorizacao,
       usuario: semDadosSensiveis(usuario),
     },
     refreshToken: assinar(usuario, 'refresh', restante, fimDaSessao, sid),

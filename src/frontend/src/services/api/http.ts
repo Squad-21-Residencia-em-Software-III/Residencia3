@@ -7,14 +7,18 @@
  *   requisição uma única vez; se falhar, limpa a memória e dispara "auth:expirada".
  */
 
+import type { Usuario } from '../../types/usuario';
+
 const CHAVES_LEGADAS_STORAGE = ['fsph.token', 'fsph.refresh'];
 const PREFIXO_LEGADO_STORAGE = '@fsph:';
 export const EVENTO_SESSAO_EXPIRADA = 'auth:expirada';
+export const EVENTO_AUTORIZACAO_ATUALIZADA = 'auth:autorizacao-atualizada';
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api';
 
 let accessToken: string | null = null;
 let revisaoSessao = 0;
+let autorizacaoSessao: { usuarioId: number; versao?: number } | null = null;
 
 /** Remove tokens ou caches legados que possam ter ficado no navegador de versões anteriores. */
 export function limparResiduosArmazenamento(): void {
@@ -70,14 +74,16 @@ export const tokenStorage = {
       ouvintesDaSessao.delete(ouvinte);
     };
   },
-  set: (token: string) => {
+  set: (token: string, usuario?: Usuario, versaoAutorizacao?: number) => {
     revisaoSessao += 1;
     accessToken = token;
+    autorizacaoSessao = usuario ? { usuarioId: usuario.id, versao: versaoAutorizacao } : null;
     for (const ouvinte of ouvintesDaSessao) ouvinte();
   },
   clear: () => {
     revisaoSessao += 1;
     accessToken = null;
+    autorizacaoSessao = null;
     limparResiduosArmazenamento();
     for (const ouvinte of ouvintesDaSessao) ouvinte();
   },
@@ -113,8 +119,17 @@ async function renovarSessao(revisao: number): Promise<boolean> {
           signal: controle.signal,
         });
         if (!resposta.ok) return false;
-        const sessao = (await resposta.json().catch(() => null)) as { token?: string } | null;
+        const sessao = (await resposta.json().catch(() => null)) as {
+          token?: string; usuario?: Usuario; versaoAutorizacao?: number;
+        } | null;
         if (!sessao?.token || revisao !== revisaoSessao) return false;
+        if (autorizacaoSessao && sessao.usuario?.id !== autorizacaoSessao.usuarioId) return false;
+        if (autorizacaoSessao && sessao.usuario && sessao.versaoAutorizacao !== autorizacaoSessao.versao) {
+          limparResiduosArmazenamento();
+          tokenStorage.set(sessao.token, sessao.usuario, sessao.versaoAutorizacao);
+          window.dispatchEvent(new CustomEvent<Usuario>(EVENTO_AUTORIZACAO_ATUALIZADA, { detail: sessao.usuario }));
+          return true;
+        }
         accessToken = sessao.token;
         return true;
       } finally {
@@ -294,12 +309,14 @@ async function executarDownload(
     throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0);
   }
 
+  if (token && revisao !== revisaoSessao) throw cancelado();
   if (!resposta.ok) {
     const dados = await resposta.json().catch(() => null);
+    if (token && revisao !== revisaoSessao) throw cancelado();
     if (resposta.status === 401 && revisao === revisaoSessao) {
       const renovou = podeRenovar && !signal?.aborted && (await renovarUmaVez(revisao));
-      if (signal?.aborted) throw cancelado();
-      if (renovou && revisao === revisaoSessao) {
+      if (signal?.aborted || (token && revisao !== revisaoSessao)) throw cancelado();
+      if (renovou) {
         return executarDownload(caminho, query, false, signal);
       }
       if (revisao === revisaoSessao) {
@@ -327,7 +344,7 @@ async function executarDownload(
     if (signal?.aborted) throw cancelado();
     throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0);
   }
-  if (signal?.aborted) throw cancelado();
+  if (signal?.aborted || (token && revisao !== revisaoSessao)) throw cancelado();
   return {
     blob,
     filename: extrairNomeArquivo(resposta.headers.get('Content-Disposition')),
@@ -384,9 +401,13 @@ async function executar<T>(
     throw new ApiError('Não foi possível conectar ao servidor. Verifique sua conexão.', 0);
   }
 
+  const dados = resposta.status === 204 ? undefined : await resposta.json().catch(() => null);
+  if (enviouBearer && revisao !== revisaoSessao) {
+    const codigo = resposta.ok ? CODIGO_CANCELADO :
+      dados?.codigo === CODIGO_USUARIO_INATIVO ? CODIGO_USUARIO_INATIVO : undefined;
+    throw new ApiError('A sessão mudou durante a requisição.', resposta.ok ? 0 : resposta.status, [], codigo);
+  }
   if (resposta.status === 204) return undefined as T;
-
-  const dados = await resposta.json().catch(() => null);
 
   if (!resposta.ok) {
     const codigoErro = typeof dados?.codigo === 'string' ? dados.codigo : undefined;
@@ -411,10 +432,12 @@ async function executar<T>(
         window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
       } else if (resposta.status === 401) {
         const renovou = podeRenovar && !opcoes.signal?.aborted && (await renovarUmaVez(revisao));
-        if (renovou && revisao === revisaoSessao) {
-          if (!reenvioAutomaticoPermitido(opcoes.signal)) {
+        if (renovou) {
+          if (revisao !== revisaoSessao || !reenvioAutomaticoPermitido(opcoes.signal)) {
             throw new ApiError(
-              'Sessão renovada. A fila vai revalidar a operação antes de enviar.',
+              revisao !== revisaoSessao
+                ? 'A autorização foi atualizada. Tente a ação novamente.'
+                : 'Sessão renovada. A fila vai revalidar a operação antes de enviar.',
               0,
               [],
               CODIGO_SESSAO_RENOVADA,

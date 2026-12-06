@@ -26,12 +26,12 @@ function TelaCarregando() {
 
 /** Só deixa passar quem está logado. Senão, manda para /login lembrando a página pedida. */
 export function RotaProtegida() {
-  const { usuario, carregando } = useAuth();
+  const { usuario, carregando, versaoSessao } = useAuth();
   const location = useLocation();
 
   if (carregando) return <TelaCarregando />;
   if (!usuario) return <Navigate to="/login" replace state={{ de: location.pathname }} />;
-  return <Outlet />;
+  return <Outlet key={usuario.id + ':' + versaoSessao} />;
 }
 
 /** Só deixa passar quem tem um dos perfis. Se não tiver permissão, redireciona para a página 403. */
