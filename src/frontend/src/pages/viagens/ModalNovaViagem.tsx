@@ -300,14 +300,14 @@ export function ModalNovaViagem({
 
   if (!autorizado) {
     return (
-      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
+      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
         <Alert tone="warning">Seu perfil não tem permissão para agendar viagens.</Alert>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
+    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { ArrowLeft, ClipboardList, Plus, Wrench } from 'lucide-react';
 import {
@@ -45,6 +45,8 @@ const TIPO_MAP: Record<TipoManutencao, { label: string; tone: BadgeTone }> = {
   CORRETIVA: { label: 'Corretiva', tone: 'danger' },
 };
 
+type OperacaoManutencao = 'criacao' | 'inicio' | 'conclusao';
+
 export function ModalManutencoesVeiculo({
   veiculo,
   onClose,
@@ -54,6 +56,9 @@ export function ModalManutencoesVeiculo({
   const [manutencoes, setManutencoes] = useState<Manutencao[]>([]);
 
   const [modoCriacao, setModoCriacao] = useState<boolean>(false);
+  const [operacaoEmAndamento, setOperacaoEmAndamento] = useState<OperacaoManutencao | null>(null);
+  const operacaoEmAndamentoRef = useRef(false);
+  const emOperacao = operacaoEmAndamento !== null;
 
   // Formulário de Nova Manutenção
   const [tipo, setTipo] = useState<TipoManutencao>('PREVENTIVA');
@@ -110,27 +115,42 @@ export function ModalManutencoesVeiculo({
   };
 
   const handleConcluirManutencao = async (id: number) => {
+    if (operacaoEmAndamentoRef.current) return;
+    operacaoEmAndamentoRef.current = true;
+    setOperacaoEmAndamento('conclusao');
+    setErro('');
     try {
       await manutencoesApi.atualizarStatus(id, 'CONCLUIDA');
       await carregarManutencoes();
       onManutencaoSalva(`Manutenção concluída! Veículo ${veiculoAtual.placa} atualizado.`);
     } catch (err) {
       setErro(mensagemDeErro(err));
+    } finally {
+      operacaoEmAndamentoRef.current = false;
+      setOperacaoEmAndamento(null);
     }
   };
 
   const handleIniciarManutencao = async (id: number) => {
+    if (operacaoEmAndamentoRef.current) return;
+    operacaoEmAndamentoRef.current = true;
+    setOperacaoEmAndamento('inicio');
+    setErro('');
     try {
       await manutencoesApi.atualizarStatus(id, 'EM_ANDAMENTO');
       await carregarManutencoes();
       onManutencaoSalva(`Manutenção iniciada! Veículo ${veiculoAtual.placa} colocado em MANUTENÇÃO.`);
     } catch (err) {
       setErro(mensagemDeErro(err));
+    } finally {
+      operacaoEmAndamentoRef.current = false;
+      setOperacaoEmAndamento(null);
     }
   };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (operacaoEmAndamentoRef.current) return;
     setErro('');
 
     const custoNum = parseFloat(custo.replace(',', '.'));
@@ -150,6 +170,8 @@ export function ModalManutencoesVeiculo({
       return;
     }
 
+    operacaoEmAndamentoRef.current = true;
+    setOperacaoEmAndamento('criacao');
     try {
       await manutencoesApi.criar({
         veiculo_id: veiculoAtual.id,
@@ -171,11 +193,30 @@ export function ModalManutencoesVeiculo({
       onManutencaoSalva(`Manutenção ${tipo.toLowerCase()} registrada com sucesso!`);
     } catch (err) {
       setErro(mensagemDeErro(err));
+    } finally {
+      operacaoEmAndamentoRef.current = false;
+      setOperacaoEmAndamento(null);
     }
   };
 
+  const abrirFormulario = () => {
+    if (!operacaoEmAndamentoRef.current) setModoCriacao(true);
+  };
+
+  const voltarAoHistorico = () => {
+    if (!operacaoEmAndamentoRef.current) setModoCriacao(false);
+  };
+
   return (
-    <Modal title={`Manutenções — ${veiculoAtual.modelo}`} onClose={onClose} maxWidth="800px">
+    <Modal
+      title={`Manutenções — ${veiculoAtual.modelo}`}
+      onClose={() => {
+        if (!operacaoEmAndamentoRef.current) onClose();
+      }}
+      maxWidth="800px"
+      bloquearFechamento={emOperacao}
+      fecharComEscape={!modoCriacao}
+    >
       <div className="flex flex-col gap-5">
         {/* Cabeçalho do Veículo Selecionado */}
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface-alt p-3.5">
@@ -272,7 +313,8 @@ export function ModalManutencoesVeiculo({
                 type="button"
                 variant="primary"
                 size="sm"
-                onClick={() => setModoCriacao(true)}
+                onClick={abrirFormulario}
+                disabled={emOperacao}
               >
                 <Plus size={14} className="mr-1" /> Registrar Nova Manutenção
               </Button>
@@ -284,7 +326,7 @@ export function ModalManutencoesVeiculo({
                 title="Nenhuma manutenção registrada para este veículo."
                 description="Todas as manutenções preventivas e corretivas cadastradas aparecerão aqui."
                 action={
-                  <Button variant="primary" onClick={() => setModoCriacao(true)}>
+                  <Button variant="primary" onClick={abrirFormulario} disabled={emOperacao}>
                     <Plus size={14} className="mr-1" /> Registrar Primeira Manutenção
                   </Button>
                 }
@@ -344,9 +386,12 @@ export function ModalManutencoesVeiculo({
                                     size="sm"
                                     variant="primary"
                                     onClick={() => handleConcluirManutencao(m.id)}
+                                    disabled={emOperacao}
                                     title="Finalizar serviço e liberar o veículo"
                                   >
-                                    Concluir
+                                    {operacaoEmAndamento === 'conclusao'
+                                      ? 'Concluindo...'
+                                      : 'Concluir'}
                                   </Button>
                                 ) : m.status === 'AGENDADA' ? (
                                   <Button
@@ -354,9 +399,10 @@ export function ModalManutencoesVeiculo({
                                     size="sm"
                                     variant="primary"
                                     onClick={() => handleIniciarManutencao(m.id)}
+                                    disabled={emOperacao}
                                     title="Iniciar serviço e colocar veículo em manutenção"
                                   >
-                                    Iniciar
+                                    {operacaoEmAndamento === 'inicio' ? 'Iniciando...' : 'Iniciar'}
                                   </Button>
                                 ) : (
                                   <span className="text-xs font-semibold text-slate-400 select-none pr-2">
@@ -381,7 +427,8 @@ export function ModalManutencoesVeiculo({
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setModoCriacao(false)}
+                  onClick={voltarAoHistorico}
+                  disabled={emOperacao}
                   className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-slate-600 transition-colors hover:bg-surface-hover hover:text-slate-900"
                   title="Voltar ao histórico"
                   aria-label="Voltar ao histórico"
@@ -406,6 +453,7 @@ export function ModalManutencoesVeiculo({
                 <Select
                   label="Tipo de Manutenção *"
                   value={tipo}
+                  disabled={emOperacao}
                   onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                     setTipo(e.target.value as TipoManutencao)
                   }
@@ -419,6 +467,7 @@ export function ModalManutencoesVeiculo({
                   type="date"
                   value={dataManutencao}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => setDataManutencao(e.target.value)}
+                  disabled={emOperacao}
                   required
                 />
               </FormRow>
@@ -432,10 +481,16 @@ export function ModalManutencoesVeiculo({
                   step="0.01"
                   value={custo}
                   onChange={(e: ChangeEvent<HTMLInputElement>) => setCusto(e.target.value)}
+                  disabled={emOperacao}
                   required
                 />
 
-                <Select label="Status da Manutenção *" value={status} onChange={handleStatusChange}>
+                <Select
+                  label="Status da Manutenção *"
+                  value={status}
+                  onChange={handleStatusChange}
+                  disabled={emOperacao}
+                >
                   <option value="CONCLUIDA">Concluída (Finalizada)</option>
                   <option value="EM_ANDAMENTO">Em Andamento (Oficina / Parado)</option>
                   <option value="AGENDADA">Agendada (Planejada)</option>
@@ -446,6 +501,7 @@ export function ModalManutencoesVeiculo({
                 label="Descrição Detalhada do Serviço *"
                 value={descricao}
                 onChange={(e) => setDescricao(e.target.value)}
+                disabled={emOperacao}
                 placeholder="Ex: Troca de pastilhas de freio dianteiras, substituição de filtros e fluido de freio..."
                 rows={3}
                 required
@@ -466,11 +522,18 @@ export function ModalManutencoesVeiculo({
               ) : null}
 
               <ModalFooter>
-                <Button variant="outline" type="button" onClick={() => setModoCriacao(false)}>
+                <Button
+                  variant="outline"
+                  type="button"
+                  onClick={voltarAoHistorico}
+                  disabled={emOperacao}
+                >
                   Voltar ao Histórico
                 </Button>
-                <Button variant="primary" type="submit">
-                  Salvar Registro de Manutenção
+                <Button variant="primary" type="submit" disabled={emOperacao}>
+                  {operacaoEmAndamento === 'criacao'
+                    ? 'Salvando Manutenção...'
+                    : 'Salvar Registro de Manutenção'}
                 </Button>
               </ModalFooter>
             </ModalForm>

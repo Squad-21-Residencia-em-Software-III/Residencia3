@@ -1,10 +1,17 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModalAbastecimento } from './ModalAbastecimento';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { motoristasApi } from '../../services/api/motoristasApi';
 
 const mockUseAuth = vi.fn();
+
+function preencherAbastecimento() {
+  fireEvent.change(screen.getByLabelText(/Hodômetro/), { target: { value: '45200' } });
+  fireEvent.change(screen.getByLabelText(/Litros/), { target: { value: '45,5' } });
+  fireEvent.change(screen.getByLabelText(/Valor por Litro/), { target: { value: '6,19' } });
+  fireEvent.change(screen.getByLabelText(/Posto de Combustível/), { target: { value: 'Posto Central' } });
+}
 
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => mockUseAuth(),
@@ -76,6 +83,44 @@ describe('ModalAbastecimento', () => {
 
     const submitBtn = screen.getByRole('button', { name: /Salvar Abastecimento/i });
     expect(submitBtn).toBeDisabled();
+  });
+
+  it('bloqueia Escape e X durante o salvamento e fecha após sucesso', async () => {
+    vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({ id: 5, nome: 'João Motorista' });
+    let concluir!: () => void;
+    const onSalvar = vi.fn(() => new Promise<void>((resolve) => { concluir = resolve; }));
+    const onClose = vi.fn();
+    render(<ModalAbastecimento veiculoIdInicial="1" onClose={onClose} onSalvar={onSalvar} />);
+    await screen.findByText('João Motorista');
+    preencherAbastecimento();
+
+    fireEvent.click(screen.getByRole('button', { name: /Salvar Abastecimento/i }));
+    await waitFor(() => expect(onSalvar).toHaveBeenCalledOnce());
+    expect(screen.getByRole('button', { name: 'Fechar' })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    await act(async () => concluir());
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('mantém os dados após erro e Escape, mas permite fechar explicitamente pelo X', async () => {
+    vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({ id: 5, nome: 'João Motorista' });
+    const onClose = vi.fn();
+    render(<ModalAbastecimento veiculoIdInicial="1" onClose={onClose} onSalvar={vi.fn().mockRejectedValue(new Error('Falha ao salvar'))} />);
+    await screen.findByText('João Motorista');
+    preencherAbastecimento();
+    fireEvent.click(screen.getByRole('button', { name: /Salvar Abastecimento/i }));
+
+    expect(await screen.findByText('Falha ao salvar')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Hodômetro/)).toHaveValue(45200);
+    expect(screen.getByLabelText(/Posto de Combustível/)).toHaveValue('Posto Central');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Registrar Abastecimento' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 

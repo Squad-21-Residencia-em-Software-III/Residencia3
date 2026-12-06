@@ -301,7 +301,7 @@ export function ModalAnaliseSolicitacao({
 
   const rodape = (
     <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)}>
+      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)} disabled={processando}>
         Fechar
       </Button>
 
@@ -340,6 +340,8 @@ export function ModalAnaliseSolicitacao({
       telaInteira
       isOpen={aberto}
       onClose={() => fecharPainel(idSessao, contextoSessao)}
+      bloquearFechamento={processando}
+      fecharComEscape={!modoRecusa}
       width="max-w-[520px]"
       title={
         <div className="flex items-center gap-2.5">

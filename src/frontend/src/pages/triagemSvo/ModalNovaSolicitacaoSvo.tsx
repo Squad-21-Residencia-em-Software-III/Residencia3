@@ -94,7 +94,7 @@ export function ModalNovaSolicitacaoSvo({
   }
 
   return (
-    <Modal title="Nova solicitação SVO" maxWidth="560px" onClose={onClose} bloquearFechamento={enviando}>
+    <Modal title="Nova solicitação SVO" maxWidth="560px" onClose={onClose} bloquearFechamento={enviando} fecharComEscape={false}>
       <form onSubmit={enviar} className="grid gap-4">
         {erro && <Alert tone="danger">{erro}</Alert>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
