@@ -11,16 +11,16 @@ const concessaoSchema = z.strictObject({
 }).superRefine((concessao, ctx) => {
   const alcanceGlobal = concessao.alcance === 'GLOBAL';
   const operacaoGlobal = concessao.operacao === 'GLOBAL';
-  if (alcanceGlobal && !operacaoGlobal) {
-    ctx.addIssue({ code: 'custom', message: 'GLOBAL só pode ser combinado com GLOBAL' });
+  if ((alcanceGlobal && !operacaoGlobal) || (operacaoGlobal && !alcanceGlobal && concessao.alcance !== 'PROPRIO')) {
+    ctx.addIssue({ code: 'custom', message: 'Operação e alcance incompatíveis' });
   }
 });
 
-const listaConcessoesSchema = z.array(concessaoSchema).max(300, 'A classe excede o limite técnico de concessões')
+const listaConcessoesSchema = z.array(concessaoSchema)
   .superRefine((concessoes, ctx) => {
     const chaves = new Set<string>();
     concessoes.forEach((concessao, index) => {
-      const chave = concessao.codigo + '|' + concessao.operacao + '|' + concessao.alcance;
+      const chave = concessao.codigo + '|' + concessao.operacao;
       if (chaves.has(chave)) {
         ctx.addIssue({ code: 'custom', path: [index], message: 'Concessão duplicada para a mesma operação' });
       }
@@ -63,7 +63,7 @@ export const atualizarClasseAcessoSchema = z.strictObject({
 });
 
 export const estadoClasseAcessoSchema = z.strictObject({
-  estado: z.enum(['DESATIVADO', 'ARQUIVADO']),
+  estado: z.enum(['ATIVO', 'DESATIVADO', 'ARQUIVADO']),
 });
 
 export const atribuicaoClasseAcessoSchema = z.strictObject({

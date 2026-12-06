@@ -44,7 +44,7 @@ describe('Rotas de classes administrativas', () => {
     const resposta = await request(app).get('/api/classes-acesso/catalogo').set('Authorization', token);
 
     expect(resposta.status).toBe(200);
-    expect(classesAcessoService.catalogo).toHaveBeenCalledWith(41);
+    expect(classesAcessoService.catalogo).toHaveBeenCalledWith({ id: 41, token: 'token-teste' });
   });
 
   it('rejeita consulta inválida antes de chamar o serviço', async () => {

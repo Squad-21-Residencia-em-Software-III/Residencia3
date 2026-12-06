@@ -1,5 +1,5 @@
 import type { Request, Response } from 'express';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { usuarioService } from '../services/usuarioService';
 import { idParamSchema } from '../validators/comuns';
 import {
@@ -26,20 +26,20 @@ export const usuarioController = {
 
   async criar(req: Request, res: Response): Promise<void> {
     const dados = criarUsuarioSchema.parse(req.body);
-    const usuario = await usuarioService.criar(dados, usuarioAutenticado(req).id);
+    const usuario = await usuarioService.criar(dados, usuarioAutenticado(req).id, tokenDaRequisicao(req));
     res.status(201).location(`/api/usuarios/${usuario.id}`).json(usuario);
   },
 
   async atualizar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const dados = atualizarUsuarioSchema.parse(req.body);
-    res.json(await usuarioService.atualizar(id, dados, usuarioAutenticado(req).id));
+    res.json(await usuarioService.atualizar(id, dados, usuarioAutenticado(req).id, tokenDaRequisicao(req)));
   },
 
   async redefinirSenha(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const { senha } = redefinirSenhaSchema.parse(req.body);
-    await usuarioService.redefinirSenha(id, senha, usuarioAutenticado(req).id);
+    await usuarioService.redefinirSenha(id, senha, usuarioAutenticado(req).id, tokenDaRequisicao(req));
     res.status(204).send();
   },
 };

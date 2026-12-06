@@ -66,11 +66,11 @@ export const usuarioModel = {
     return conn<UsuarioComSenha>(TABELA).select(COLUNAS_PUBLICAS).where({ id }).first();
   },
 
-  async buscarPorIdComSenha(id: number, trx?: Knex.Transaction): Promise<UsuarioComSenha | undefined> {
+  async buscarPorIdComSenha(id: number, trx?: Knex.Transaction, bloquear = true): Promise<UsuarioComSenha | undefined> {
     const consulta = (trx ?? db)<UsuarioComSenha>(TABELA)
       .select(...COLUNAS_PUBLICAS, 'senha', 'versao_sessao')
       .where({ id });
-    return (trx ? consulta.forShare() : consulta).first();
+    return (trx && bloquear ? consulta.forShare() : consulta).first();
   },
 
   async buscarPorEmailComSenha(email: string): Promise<UsuarioComSenha | undefined> {

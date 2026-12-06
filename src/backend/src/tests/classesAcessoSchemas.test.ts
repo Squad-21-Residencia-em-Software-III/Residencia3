@@ -20,7 +20,7 @@ function grant(
 }
 
 describe('esquemas de classes RBAC', () => {
-  it('aceita somente tuplas de capacidade/operação/alcance distintas', () => {
+  it('rejeita dois alcances para a mesma capacidade e operação', () => {
     const entrada = criarClasseAcessoSchema.safeParse({
       nome: 'Fiscalização',
       concessoes: [
@@ -28,7 +28,14 @@ describe('esquemas de classes RBAC', () => {
         { codigo: 'veiculos.consultar', operacao: 'ADM', alcance: 'PROPRIO' },
       ],
     });
-    expect(entrada.success).toBe(true);
+    expect(entrada.success).toBe(false);
+    expect(criarClasseAcessoSchema.safeParse({
+      nome: 'Duas frotas',
+      concessoes: [
+        { codigo: 'veiculos.consultar', operacao: 'ADM', alcance: 'OPERACAO' },
+        { codigo: 'veiculos.consultar', operacao: 'SVO', alcance: 'OPERACAO' },
+      ],
+    }).success).toBe(true);
   });
 
   it('permite operação GLOBAL com alcance próprio, mas não alcance GLOBAL em outra operação', () => {

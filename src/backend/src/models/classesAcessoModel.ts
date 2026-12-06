@@ -1,4 +1,5 @@
 import type { Knex } from 'knex';
+import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { db } from '../config/database';
 
 export type EstadoClasseAcesso = 'ATIVO' | 'DESATIVADO' | 'ARQUIVADO';
@@ -30,7 +31,7 @@ export interface AtorRBAC {
 
 export interface PerfilAcessoRBAC {
   id: number;
-  codigo_legado: string | null;
+  codigo_legado: Perfil | null;
   nome: string;
   descricao: string;
   estado: EstadoClasseAcesso;
@@ -82,7 +83,7 @@ export const classesAcessoModel = {
       .where({ id });
     if (lock) query.forUpdate();
     const row = await query.first() as {
-      id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean;
+      id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean;
     } | undefined;
     return row ? {
       ...row, id: Number(row.id), perfil_acesso_id: Number(row.perfil_acesso_id),
@@ -120,7 +121,7 @@ export const classesAcessoModel = {
       .whereIn('id', unicos)
       .orderBy('id')
       .forUpdate() as Promise<Array<{
-        id: number; nome: string; perfil: string; perfil_acesso_id: number; ativo: boolean;
+        id: number; nome: string; perfil: Perfil; perfil_acesso_id: number; ativo: boolean;
       }>>;
   },
 
@@ -315,12 +316,12 @@ export const classesAcessoModel = {
   },
   async reatribuirUsuario(
     usuarioId: number,
-    perfil: string,
+    perfil: Perfil,
     perfilAcessoId: number,
     trx: Knex.Transaction,
   ) {
     const [row] = await trx('usuarios').where({ id: usuarioId })
-      .update({ perfil, perfil_acesso_id: perfilAcessoId })
+      .update({ perfil, perfil_acesso_id: perfilAcessoId, tipo_usuario: tipoUsuarioDoPerfil(perfil) })
       .returning(['id', 'nome', 'perfil', 'perfil_acesso_id', 'versao_autorizacao']) as Array<{
         id: number; nome: string; perfil: string; perfil_acesso_id: number; versao_autorizacao: number;
       }>;

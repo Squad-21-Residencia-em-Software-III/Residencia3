@@ -12,13 +12,14 @@ const LOOPBACK = ['127.0.0.1', 'localhost', '::1'];
 
 async function grants(db, role, ativos) {
   for (const tabela of ['perfis_acesso', 'permissoes', 'permissao_escopos', 'perfil_permissoes']) {
-    const sql = 'SELECT has_table_privilege(?, ?, ' + "'SELECT'" + ') AS leitura, ' +
-      'has_table_privilege(?, ?, ' + "'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'" + ') AS escrita';
-    const { rows: [acl] } = await db.raw(sql, [role, 'public.' + tabela, role, 'public.' + tabela]);
-    assert.deepEqual(acl, {
-      leitura: true,
-      escrita: tabela === 'perfil_permissoes' && ativos,
-    });
+    for (const privilegio of ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) {
+      const { rows: [{ permitido }] } = await db.raw(
+        'SELECT has_table_privilege(?, ?, ?) AS permitido', [role, 'public.' + tabela, privilegio],
+      );
+      assert.equal(permitido, privilegio === 'SELECT' ||
+        (ativos && tabela === 'perfil_permissoes' && ['INSERT', 'DELETE'].includes(privilegio)),
+      `${tabela}: ${privilegio}`);
+    }
   }
 
   const perfilSql = 'SELECT ' +
