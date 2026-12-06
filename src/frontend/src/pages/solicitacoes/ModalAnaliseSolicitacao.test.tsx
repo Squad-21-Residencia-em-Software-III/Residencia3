@@ -116,7 +116,7 @@ describe('ModalAnaliseSolicitacao - disponibilidade de veículos', () => {
 
     await user.click(screen.getByRole('button', { name: /Aprovar Solicitação/i }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Fechar painel' })).toBeDisabled())
-    expect(screen.getByRole('button', { name: 'Fechar' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Fechar' })).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
     expect(onClose).not.toHaveBeenCalled()
 
