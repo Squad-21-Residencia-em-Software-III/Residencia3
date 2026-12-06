@@ -94,7 +94,7 @@ export function ModalNovaSolicitacaoSvo({
   }
 
   return (
-    <Modal title="Nova solicitação SVO" maxWidth="560px" onClose={onClose} bloquearFechamento={enviando}>
+    <Modal title="Nova solicitação SVO" maxWidth="560px" onClose={onClose} bloquearFechamento={enviando} fecharComEscape={false}>
       <form onSubmit={enviar} className="grid gap-4">
         {erro && <Alert tone="danger">{erro}</Alert>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -163,9 +163,6 @@ export function ModalNovaSolicitacaoSvo({
         </div>
         <Textarea label="Finalidade Institucional *" placeholder="Descreva a finalidade da viagem" value={finalidade} onChange={(e) => setFinalidade(e.target.value)} required rows={3} maxLength={1500} disabled={enviando} />
         <ModalFooter>
-          <Button type="button" variant="ghost" onClick={onClose} disabled={enviando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={enviando}>
             {enviando ? 'Enviando...' : 'Registrar solicitação'}
           </Button>

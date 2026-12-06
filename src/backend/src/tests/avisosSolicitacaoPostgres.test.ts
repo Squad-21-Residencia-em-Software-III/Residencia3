@@ -32,7 +32,7 @@ async function conta(perfil: string, ativo = true): Promise<Conta> {
   return { id: u.id, token: `Bearer ${token}` };
 }
 
-const chamar = (metodo: 'post' | 'patch', u: Conta, caminho: string, corpo?: object) =>
+const chamar = (metodo: 'post' | 'patch' | 'delete', u: Conta, caminho: string, corpo?: object) =>
   request(app)[metodo](`/api/solicitacoes-viagem${caminho}`).set('Authorization', u.token).send(corpo);
 
 const CORPO = {
@@ -158,16 +158,61 @@ describe.skipIf(!habilitado)('Avisos das solicitações em PostgreSQL descartáv
       expect(await avisados(id, 'SOLICITACAO_APROVADA')).toEqual([]);
     });
 
-    it('decisão negada não avisa (própria, repetida, sem permissão)', async () => {
-      const propria = await criar(gestor);
-      expect((await chamar('patch', gestor, `/${propria}/aprovar`)).status).toBe(403);
-      expect(await avisados(propria, 'SOLICITACAO_APROVADA')).toEqual([]);
+    it.each([
+      ['gestor de frota', () => gestor],
+      ['administrador', () => administrador],
+    ])('autoaprovação legítima por %s aprova, audita, mantém aguardando agendamento e não avisa o decisor', async (_, contaAutor) => {
+      const autor = contaAutor();
+      const id = await criar(autor);
+
+      expect((await chamar('patch', autor, `/${id}/aprovar`)).status).toBe(200);
+
+      const registro = await db('solicitacoes_viagem').where({ id }).first();
+      expect(registro).toMatchObject({ status: 'APROVADA', solicitante_id: autor.id });
+      // Autoaprovação não cria viagem automaticamente; o fluxo de agendamento continua obrigatório
+      expect(await db('viagens_frota').where({ solicitacao_id: id })).toEqual([]);
+
+      const registrosAuditoria = await db('auditorias')
+        .where({ usuario_id: autor.id, modulo: 'SOLICITACOES_VIAGEM', acao: `APROVOU_SOLICITACAO_VIAGEM id=${id}` });
+      expect(registrosAuditoria).toHaveLength(1);
+
+      expect(await avisados(id, 'SOLICITACAO_APROVADA')).toEqual([]);
+      expect(await comPush(id, 'SOLICITACAO_APROVADA')).toEqual([]);
+
+      // Decisão repetida incompatível após autoaprovação continua bloqueada
+      expect((await chamar('patch', outroGestor, `/${id}/recusar`, { motivo: 'x' })).status).toBe(400);
+      expect((await db('solicitacoes_viagem').where({ id }).first()).status).toBe('APROVADA');
+      expect(await avisados(id, 'SOLICITACAO_RECUSADA')).toEqual([]);
+    });
+
+    it('decisão negada não altera estado, não audita decisão nem avisa (solicitante/SVO na própria, sem permissão, repetida, excluída)', async () => {
+      const propriaSolicitante = await criar(solicitante);
+      expect((await chamar('patch', solicitante, `/${propriaSolicitante}/aprovar`)).status).toBe(403);
+      expect((await db('solicitacoes_viagem').where({ id: propriaSolicitante }).first()).status).toBe('PENDENTE_APROVACAO');
+      expect(await db('auditorias').where({ modulo: 'SOLICITACOES_VIAGEM', acao: `APROVOU_SOLICITACAO_VIAGEM id=${propriaSolicitante}` })).toEqual([]);
+      expect(await avisados(propriaSolicitante, 'SOLICITACAO_APROVADA')).toEqual([]);
+
+      const propriaSvo = await criar(gestorSvo);
+      expect((await chamar('patch', gestorSvo, `/${propriaSvo}/aprovar`)).status).toBe(403);
+      expect((await db('solicitacoes_viagem').where({ id: propriaSvo }).first()).status).toBe('PENDENTE_APROVACAO');
+      expect(await avisados(propriaSvo, 'SOLICITACAO_APROVADA')).toEqual([]);
 
       const id = await criar(solicitante);
       expect((await chamar('patch', gestorSvo, `/${id}/aprovar`)).status).toBe(403);
+      expect((await db('solicitacoes_viagem').where({ id }).first()).status).toBe('PENDENTE_APROVACAO');
       expect((await chamar('patch', gestor, `/${id}/aprovar`)).status).toBe(200);
       expect((await chamar('patch', outroGestor, `/${id}/recusar`, { motivo: 'x' })).status).toBe(400);
+      expect((await db('solicitacoes_viagem').where({ id }).first()).status).toBe('APROVADA');
       expect(await avisados(id, 'SOLICITACAO_RECUSADA')).toEqual([]);
+
+      const excluida = await criar(solicitante);
+      expect((await chamar('delete', solicitante, `/${excluida}`, { motivo: 'Solicitação cancelada pelo autor' })).status).toBe(200);
+      expect((await chamar('patch', gestor, `/${excluida}/aprovar`)).status).toBe(404);
+      const registroExcluida = await db('solicitacoes_viagem').where({ id: excluida }).first();
+      expect(registroExcluida.status).toBe('PENDENTE_APROVACAO');
+      expect(registroExcluida.excluida_em).not.toBeNull();
+      expect(await db('auditorias').where({ modulo: 'SOLICITACOES_VIAGEM', acao: `APROVOU_SOLICITACAO_VIAGEM id=${excluida}` })).toEqual([]);
+      expect(await avisados(excluida, 'SOLICITACAO_APROVADA')).toEqual([]);
     });
 
     it('dois gestores ao mesmo tempo: uma decisão, um aviso', async () => {
@@ -244,6 +289,10 @@ describe.skipIf(!habilitado)('Avisos das solicitações em PostgreSQL descartáv
       });
       try {
         await expect(restrita('usuarios').select('email')).rejects.toMatchObject({ code: '42501' });
+        await expect(restrita('solicitacoes_viagem').select('motivo_exclusao')).rejects.toMatchObject({ code: '42501' });
+        await expect(
+          restrita('solicitacoes_viagem').where({ id }).update({ excluida_em: db.fn.now() }),
+        ).rejects.toMatchObject({ code: '42501' });
         await expect(restrita('notificacoes').where({ id: -1 }).del()).rejects.toMatchObject({ code: '42501' });
         await expect(restrita('notificacao_outbox').where({ id: -1 }).del()).rejects.toMatchObject({ code: '42501' });
         vi.spyOn(db, 'transaction').mockImplementation(((acao: never) => restrita.transaction(acao)) as never);

@@ -56,6 +56,13 @@ solicitacaoViagemRoutes.patch(
   solicitacaoViagemController.recusar
 );
 
+// Exclusão lógica da solicitação elegível sem perda de auditoria (SCRUM-317)
+solicitacaoViagemRoutes.delete(
+  '/:id',
+  autorizar(...PERFIS_SOLICITANTES),
+  solicitacaoViagemController.excluir
+);
+
 // Roteiro administrativo versionado com múltiplas paradas (SCRUM-281)
 solicitacaoViagemRoutes.get(
   '/:id/roteiro',

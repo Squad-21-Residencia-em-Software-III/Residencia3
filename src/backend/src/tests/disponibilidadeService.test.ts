@@ -46,7 +46,9 @@ describe('disponibilidadeService.consultar', () => {
   const mockSolicitacao = (dados: object | undefined) => {
     mockDb.mockImplementationOnce(() => ({
       where: () => ({
-        first: async () => dados,
+        whereNull: () => ({
+          first: async () => dados,
+        }),
       }),
     }));
   };
@@ -61,6 +63,7 @@ describe('disponibilidadeService.consultar', () => {
       for (const metodo of [
         'select',
         'where',
+        'whereNull',
         'whereNotIn',
         'whereIn',
         'whereRaw',
@@ -145,13 +148,13 @@ describe('disponibilidadeService.consultar', () => {
     });
   });
 
-  it('deve bloquear por status apenas veículos em manutenção', async () => {
+  it('deve bloquear por status apenas veículos em manutenção ou inativos (SCRUM-407)', async () => {
     await disponibilidadeService.consultar(1);
 
     expect(consultas).toContainEqual({
       tabela: 'veiculos as v',
       metodo: 'whereNotIn',
-      argumentos: ['v.status', ['MANUTENCAO']],
+      argumentos: ['v.status', ['MANUTENCAO', 'INATIVO']],
     });
   });
 
