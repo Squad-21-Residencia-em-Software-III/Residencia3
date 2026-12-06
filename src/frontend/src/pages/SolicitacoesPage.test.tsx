@@ -141,7 +141,7 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.getByText(/O prazo de agendamento terminou 30 minutos/)).toBeInTheDocument();
   });
 
-  it('Gestor de Frota analisa as pendentes, mas não cria solicitação', async () => {
+  it('Gestor de Frota analisa as pendentes e também cria solicitação (SCRUM-321)', async () => {
     sessao.perfil = 'GESTOR_FROTA';
     api.listar.mockResolvedValue([pendente]);
 
@@ -150,7 +150,16 @@ describe('SolicitacoesPage por perfil', () => {
     expect(await screen.findByRole('button', { name: 'Analisar' })).toBeInTheDocument();
     expect(api.listar).toHaveBeenCalled();
     expect(api.listarMinhas).not.toHaveBeenCalled();
-    expect(screen.queryByRole('button', { name: /Nova Solicitação/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Nova Solicitação/ })).toBeInTheDocument();
+  });
+
+  it('Gestor de Frota vê "Analisar" também na solicitação criada por ele (SCRUM-321)', async () => {
+    sessao.perfil = 'GESTOR_FROTA';
+    api.listar.mockResolvedValue([{ ...pendente, solicitante_id: 2, solicitante_nome: 'Carla Solicitante' }]);
+
+    abrir();
+
+    expect(await screen.findByRole('button', { name: 'Analisar' })).toBeInTheDocument();
   });
 
   it.each([
