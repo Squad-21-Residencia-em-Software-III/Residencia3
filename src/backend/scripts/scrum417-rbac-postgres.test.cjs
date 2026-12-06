@@ -17,7 +17,7 @@ async function grants(db, role, ativos) {
     const { rows: [acl] } = await db.raw(sql, [role, 'public.' + tabela, role, 'public.' + tabela]);
     assert.deepEqual(acl, {
       leitura: true,
-      escrita: ['perfis_acesso', 'perfil_permissoes'].includes(tabela) && ativos,
+      escrita: tabela === 'perfil_permissoes' && ativos,
     });
   }
 

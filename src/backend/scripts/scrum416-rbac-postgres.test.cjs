@@ -55,7 +55,7 @@ async function verificarAcls(db, role) {
     [role, tabela, role, tabela]);
     assert.deepEqual(acl, {
       leitura: true,
-      escrita: ['perfis_acesso', 'perfil_permissoes'].includes(tabela),
+      escrita: tabela === 'perfil_permissoes',
     });
   }
   for (const sequencia of ['perfis_acesso_id_seq', 'permissoes_id_seq']) {
