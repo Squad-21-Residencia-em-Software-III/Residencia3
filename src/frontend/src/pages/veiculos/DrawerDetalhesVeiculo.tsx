@@ -121,8 +121,9 @@ export function DrawerDetalhesVeiculo({
       (acc, a) => acc + Number(a.valor_total || 0),
       0,
     );
-    const ultimasManutencoes = [...manutencoes].slice(-3).reverse();
-    const ultimosAbastecimentos = [...abastecimentos].slice(-3).reverse();
+    // A API devolve do mais recente para o mais antigo (SCRUM-404)
+    const ultimasManutencoes = manutencoes.slice(0, 3);
+    const ultimosAbastecimentos = abastecimentos.slice(0, 3);
     const multasPendentes = multas.filter((m) => m.status_pagamento === 'PENDENTE');
 
     return {
