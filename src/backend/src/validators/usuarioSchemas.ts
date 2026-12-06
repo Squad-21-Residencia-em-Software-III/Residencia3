@@ -45,6 +45,31 @@ export const redefinirSenhaSchema = z.object({
   senha: senhaSchema,
 });
 
+export const ESTRATEGIAS_REMOCAO_USUARIO = [
+  'AUTOMATICA',
+  'EXCLUSAO_FISICA',
+  'ARQUIVAMENTO_DEFINITIVO',
+] as const;
+
+export type EstrategiaRemocaoUsuario = (typeof ESTRATEGIAS_REMOCAO_USUARIO)[number];
+
+export const removerUsuarioSchema = z.strictObject(
+  {
+    motivo: z
+      .string({ error: 'O motivo da remoção é obrigatório' })
+      .trim()
+      .min(5, 'O motivo da remoção deve ter entre 5 e 200 caracteres')
+      .max(200, 'O motivo da remoção deve ter entre 5 e 200 caracteres')
+      .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), 'O motivo da remoção contém caracteres inválidos'),
+    estrategia: z
+      .enum(ESTRATEGIAS_REMOCAO_USUARIO, {
+        error: 'Estratégia de remoção inválida',
+      })
+      .default('AUTOMATICA'),
+  },
+  { error: 'Campo não permitido na remoção de usuário' },
+);
+
 export const listarUsuariosSchema = z.object({
   pagina: z.coerce.number().int().min(1, 'A página deve ser maior ou igual a 1').default(1),
   limite: z.coerce.number().int().min(1).max(100, 'O limite máximo é 100').default(20),
@@ -54,8 +79,13 @@ export const listarUsuariosSchema = z.object({
     .enum(['true', 'false'], { error: 'O filtro ativo deve ser true ou false' })
     .transform((v) => v === 'true')
     .optional(),
+  somente_removidos: z
+    .enum(['true', 'false'], { error: 'O filtro somente_removidos deve ser true ou false' })
+    .transform((v) => v === 'true')
+    .optional(),
 });
 
 export type CriarUsuarioInput = z.infer<typeof criarUsuarioSchema>;
 export type AtualizarUsuarioInput = z.infer<typeof atualizarUsuarioSchema>;
 export type ListarUsuariosInput = z.infer<typeof listarUsuariosSchema>;
+export type RemoverUsuarioInput = z.infer<typeof removerUsuarioSchema>;
