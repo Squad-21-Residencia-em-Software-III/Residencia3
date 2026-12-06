@@ -24,7 +24,10 @@ type Erros = Partial<Record<Campo | 'geral', string>>;
 type ModalMotoristaProps = {
   onClose: () => void;
   onSalvo: (motorista: MotoristaGravado) => void;
-} & ({ modo: 'criar'; motoristaId?: never } | { modo: 'editar'; motoristaId: number });
+} & (
+  | { modo: 'criar'; motoristaId?: never; /** SCRUM-314: pré-seleciona o usuário vindo do aviso "sem CNH". */ usuarioInicialId?: number }
+  | { modo: 'editar'; motoristaId: number; usuarioInicialId?: never }
+);
 
 const ROTULO_TIPO = { MOTORISTA_FROTA: 'Frota Administrativa', MOTORISTA_SVO: 'SVO' } as const;
 const CAMPOS: Campo[] = ['usuario_id', 'numero_cnh', 'categoria_cnh', 'validade_cnh'];
@@ -48,7 +51,7 @@ export function ModalMotorista(props: ModalMotoristaProps) {
   return <FormularioMotorista key={props.motoristaId ?? 'criar'} {...props} />;
 }
 
-function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotoristaProps) {
+function FormularioMotorista({ modo, motoristaId, usuarioInicialId, onClose, onSalvo }: ModalMotoristaProps) {
   const idCategorias = useId();
   const gravacao = useRef(false);
   const montado = useRef(false);
@@ -84,6 +87,9 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
           if (consulta.signal.aborted) return;
           if (!Array.isArray(lista)) throw new Error('Não foi possível carregar os usuários elegíveis.');
           setElegiveis(lista);
+          if (usuarioInicialId != null && lista.some((u) => u.id === usuarioInicialId)) {
+            setUsuarioId(String(usuarioInicialId));
+          }
         } else {
           const detalhe = await motoristasApi.buscar(motoristaId, consulta.signal);
           if (consulta.signal.aborted) return;
@@ -111,7 +117,7 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
       consulta.abort();
       window.clearTimeout(timeout);
     };
-  }, [modo, motoristaId, tentativa]);
+  }, [modo, motoristaId, usuarioInicialId, tentativa]);
 
   const limparFormulario = () => {
     setOriginal(null);
@@ -366,9 +372,6 @@ function FormularioMotorista({ modo, motoristaId, onClose, onSalvo }: ModalMotor
 
         {/* Rodapé de ações */}
         <div className="mt-2 flex flex-wrap justify-end gap-2 border-t border-divider pt-3">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button variant="primary" type="submit" disabled={bloqueado}>
             {salvando ? 'Salvando...' : modo === 'criar' ? 'Cadastrar Motorista' : 'Salvar alterações'}
           </Button>

@@ -479,9 +479,6 @@ export function ModalNovaViagem({
         )}
 
         <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={!podeSalvar || salvando || Boolean(bloqueioSvo)}>
             {salvando ? 'Agendando...' : 'Agendar Viagem'}
           </Button>

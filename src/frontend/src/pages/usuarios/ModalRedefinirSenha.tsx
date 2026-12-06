@@ -99,9 +99,6 @@ export function ModalRedefinirSenha({ usuario, onClose, onSalvar }: ModalRedefin
         />
 
         <ModalFooter>
-          <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={salvando}>
             {salvando ? 'Salvando...' : 'Salvar Nova Senha'}
           </Button>

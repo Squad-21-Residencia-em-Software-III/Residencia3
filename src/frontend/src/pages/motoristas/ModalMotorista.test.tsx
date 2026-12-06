@@ -49,6 +49,18 @@ async function abrirCriacao() {
 }
 
 describe('ModalMotorista: cadastro', () => {
+  it('SCRUM-314: pré-seleciona o usuário vindo do aviso e ignora id que não é elegível', async () => {
+    const { unmount } = render(<ModalMotorista modo="criar" usuarioInicialId={6} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    await screen.findByRole('option', { name: 'Beto SVO' });
+    await waitFor(() => expect(campo(/Usuário motorista/).value).toBe('6'));
+    expect(campo(/Tipo de motorista/).value).toBe('SVO');
+    unmount();
+
+    render(<ModalMotorista modo="criar" usuarioInicialId={99} onClose={vi.fn()} onSalvo={vi.fn()} />);
+    await screen.findByRole('option', { name: 'Ana Frota' });
+    expect(campo(/Usuário motorista/).value).toBe('');
+  });
+
   it('envia usuário, número normalizado com zeros e categoria combinada, sem tipo nem status', async () => {
     const { onSalvo, onClose } = await abrirCriacao();
 
@@ -249,8 +261,9 @@ describe('ModalMotorista: recuperação e concorrência', () => {
     });
     expect(motoristasApi.atualizar).toHaveBeenCalledTimes(1);
     expect(campo(/Validade da CNH/)).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Fechar' })).toBeDisabled();
+    // SCRUM-325: o X é a única saída; não há "Cancelar" repetindo a mesma ação.
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(props.onClose).not.toHaveBeenCalled();
 
