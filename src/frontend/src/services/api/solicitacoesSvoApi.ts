@@ -82,6 +82,26 @@ export type RespostaRevelacaoDadosExternos =
   | RespostaRevelacaoDocumentos
   | RespostaRevelacaoInformacoesMedicas;
 
+export type CanalVerificacaoRecuperacaoSvo =
+  | 'TELEFONE_CADASTRADO'
+  | 'EMAIL_CADASTRADO'
+  | 'PRESENCIAL_DOCUMENTAL';
+
+export interface EmissaoRecuperacaoAcessoInput {
+  canal_verificacao: CanalVerificacaoRecuperacaoSvo;
+  identidade_verificada: true;
+  motivo: string;
+}
+
+export interface EmissaoRecuperacaoAcessoResposta {
+  solicitacao_id: number;
+  protocolo: string;
+  codigo_recuperacao: string;
+  canal_verificacao: CanalVerificacaoRecuperacaoSvo;
+  emitido_em: string;
+  expira_em: string;
+}
+
 // Trava de segurança contra paginação sem fim: acima disso a listagem falha de forma explícita
 const MAX_PAGINAS = 50;
 const POR_PAGINA = 100;
@@ -167,5 +187,15 @@ export const solicitacoesSvoApi = {
   recusar: (id: number, motivo_recusa: string, motivo_recusa_publico?: string) =>
     request<unknown>('PATCH', `/solicitacoes-svo/${id}/recusar`, {
       body: { motivo_recusa, ...(motivo_recusa_publico === undefined ? {} : { motivo_recusa_publico }) },
+    }),
+
+  /**
+   * Emite código temporário de uso único para recuperação assistida de acesso externo (SCRUM-322).
+   * Exige verificação explícita de identidade por canal institucional.
+   */
+  emitirRecuperacaoAcesso: (id: number, dados: EmissaoRecuperacaoAcessoInput) =>
+    request<EmissaoRecuperacaoAcessoResposta>('POST', `/solicitacoes-svo/${id}/recuperacao-acesso/emitir`, {
+      body: dados,
+      cache: 'no-store',
     }),
 };

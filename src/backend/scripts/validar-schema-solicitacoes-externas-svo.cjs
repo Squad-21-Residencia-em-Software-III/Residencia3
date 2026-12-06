@@ -9,6 +9,7 @@ const { DADOS, CREDENCIAIS } = require('../database/privilegiosSolicitacoesExter
 const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
 // A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
+const RECUPERACAO_322 = '20261206140000_scrum_322_recuperacao_acesso_svo_externo.js';
 const CNPJ_411 = '20261206000000_scrum_411_cnpj_portal_svo.js';
 const ALTERACOES_268 = '20261130160000_scrum_268_alteracoes_externas_svo.js';
 const SANEAMENTO_295 = '20261129100000_scrum_295_saneamento_diario.js';
@@ -327,6 +328,7 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: RECUPERACAO_322 });
       await db.migrate.down({ name: CNPJ_411 });
       await db.migrate.down({ name: ALTERACOES_268 });
       await db.migrate.down({ name: CONFERENCIAS_310 });

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarClock, CheckCircle2 } from 'lucide-react';
+import { CalendarClock, CheckCircle2, Copy, KeyRound } from 'lucide-react';
 import { Alert, Badge, Button, ConfirmDialog, Drawer, IdBadge, Textarea } from '../../components/ui';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { SeletorLocalMapa, type PendenciaSeletorLocal } from '../../components/mapas/SeletorLocalMapa';
@@ -9,10 +9,12 @@ import type { CoordenadaMapa } from '../../types/mapa';
 import { useAuth } from '../../contexts/AuthContext';
 import {
   solicitacoesSvoApi,
+  type CanalVerificacaoRecuperacaoSvo,
   type ComponentesLocalTriagem,
   type DetalhesExternosTriagem,
   type DocumentoSolicitanteMascarado,
   type DocumentoSolicitanteRevelado,
+  type EmissaoRecuperacaoAcessoResposta,
   type FinalidadeRevelacaoTriagem,
   type RespostaRevelacaoDocumentos,
   type RespostaRevelacaoInformacoesMedicas,
@@ -114,6 +116,14 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   const [coordenadas, setCoordenadas] = useState<CoordenadaMapa | null>(null);
   const [pendenciaMapa, setPendenciaMapa] = useState<PendenciaSeletorLocal>({ processando: false, coordenadasPendentes: false });
   const [confirmacaoExterna, setConfirmacaoExterna] = useState<'LOCAL' | 'AUTENTICIDADE' | null>(null);
+  const [modoRecuperacao, setModoRecuperacao] = useState(false);
+  const [canalRecuperacao, setCanalRecuperacao] = useState<CanalVerificacaoRecuperacaoSvo>('TELEFONE_CADASTRADO');
+  const [identidadeVerificada, setIdentidadeVerificada] = useState(false);
+  const [motivoRecuperacao, setMotivoRecuperacao] = useState('');
+  const [erroRecuperacao, setErroRecuperacao] = useState<string | null>(null);
+  const [confirmarRecuperacao, setConfirmarRecuperacao] = useState(false);
+  const [codigoRecuperacaoEmitido, setCodigoRecuperacaoEmitido] = useState<EmissaoRecuperacaoAcessoResposta | null>(null);
+  const [codigoCopiado, setCodigoCopiado] = useState(false);
 
 
   // Só a resposta da solicitação aberta por último é aplicada
@@ -138,6 +148,14 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     setDialogoAberto(false);
     setConfirmarRecusa(false);
     setErroExterno(null);
+    setModoRecuperacao(false);
+    setCanalRecuperacao('TELEFONE_CADASTRADO');
+    setIdentidadeVerificada(false);
+    setMotivoRecuperacao('');
+    setErroRecuperacao(null);
+    setConfirmarRecuperacao(false);
+    setCodigoRecuperacaoEmitido(null);
+    setCodigoCopiado(false);
   }, []);
 
   const invalidarAcesso = useCallback((error: unknown) => {
@@ -297,6 +315,94 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
       }
     }
     setConfirmarRecusa(true);
+  }
+
+  function prepararEmissaoRecuperacao() {
+    if (!identidadeVerificada) {
+      setErroRecuperacao('Confirme que a identidade do titular foi verificada pelos canais institucionais.');
+      return;
+    }
+    const limpo = motivoRecuperacao.trim();
+    if (limpo.length < 5 || limpo.length > 200) {
+      setErroRecuperacao('Informe um motivo entre 5 e 200 caracteres.');
+      document.getElementById('motivo-recuperacao-svo')?.focus();
+      return;
+    }
+    if (/[\u0000-\u001f\u007f]/.test(limpo)) {
+      setErroRecuperacao('O motivo contém caracteres inválidos.');
+      document.getElementById('motivo-recuperacao-svo')?.focus();
+      return;
+    }
+    setErroRecuperacao(null);
+    setConfirmarRecuperacao(true);
+  }
+
+  async function emitirCodigoRecuperacao() {
+    if (
+      !detalhe ||
+      detalhe.id !== solicitacaoId ||
+      !podeAnalisar ||
+      !chamadoExterno ||
+      detalhe.credencial_externa_revogada ||
+      acaoAtiva.current
+    ) {
+      return;
+    }
+    const limpo = motivoRecuperacao.trim();
+    if (!identidadeVerificada || limpo.length < 5 || limpo.length > 200 || /[\u0000-\u001f\u007f]/.test(limpo)) {
+      setConfirmarRecuperacao(false);
+      return;
+    }
+
+    const id = detalhe.id;
+    acaoAtiva.current = true;
+    const acao = ++ultimaAcao.current;
+    setEnviando(true);
+    setErroRecuperacao(null);
+    setCodigoRecuperacaoEmitido(null);
+
+    try {
+      const resposta = await solicitacoesSvoApi.emitirRecuperacaoAcesso(id, {
+        canal_verificacao: canalRecuperacao,
+        identidade_verificada: true,
+        motivo: limpo,
+      });
+      if (acao !== ultimaAcao.current) return;
+      if (resposta.solicitacao_id !== id || !resposta.codigo_recuperacao || !resposta.protocolo) {
+        throw new Error('Resposta inesperada ao emitir o código de recuperação.');
+      }
+      setCodigoRecuperacaoEmitido(resposta);
+      setModoRecuperacao(false);
+      setIdentidadeVerificada(false);
+      setMotivoRecuperacao('');
+      setCodigoCopiado(false);
+    } catch (error) {
+      if (acao !== ultimaAcao.current) return;
+      if (invalidarAcesso(error)) return;
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
+      if (error instanceof ApiError && error.status === 409) {
+        setModoRecuperacao(false);
+        if (!snapshotInvalidado) void carregar(id);
+      }
+      setErroRecuperacao(mensagemDeErro(error));
+    } finally {
+      if (acao === ultimaAcao.current) {
+        acaoAtiva.current = false;
+        setEnviando(false);
+        setConfirmarRecuperacao(false);
+      }
+    }
+  }
+
+  async function copiarCodigoRecuperacao() {
+    if (!codigoRecuperacaoEmitido) return;
+    try {
+      await navigator.clipboard?.writeText(codigoRecuperacaoEmitido.codigo_recuperacao);
+      setCodigoCopiado(true);
+      setTimeout(() => setCodigoCopiado(false), 2000);
+    } catch {
+      // Clipboard opcional
+    }
   }
 
   async function recusar() {
@@ -828,6 +934,156 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                 />
               )}
 
+            {chamadoExterno && podeAnalisar && (
+              <section
+                aria-labelledby="recuperacao-acesso-svo"
+                className="rounded-lg border border-divider p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 id="recuperacao-acesso-svo" className="text-sm font-bold text-slate-900">
+                    Recuperação assistida de acesso
+                  </h3>
+                  {!modoRecuperacao && !detalhe.credencial_externa_revogada && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={ocupado || carregando || modoRecusa || dialogoAberto}
+                      onClick={() => {
+                        setErroRecuperacao(null);
+                        setCodigoRecuperacaoEmitido(null);
+                        setModoRecuperacao(true);
+                      }}
+                    >
+                      <KeyRound size={14} className="mr-1.5" aria-hidden="true" />
+                      Emitir código de recuperação
+                    </Button>
+                  )}
+                </div>
+                {detalhe.credencial_externa_revogada ? (
+                  <Alert tone="warning" className="mt-3">
+                    O acesso externo desta solicitação foi revogado administrativamente. A emissão ordinária de código
+                    de recuperação permanece bloqueada.
+                  </Alert>
+                ) : (
+                  <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                    O portal público não possui envio automático por e-mail ou SMS. Após comprovar a identidade do
+                    solicitante pelos canais oficiais da FSPH, emita um código temporário (30 minutos, uso único) para que
+                    o próprio titular gere um novo segredo e revogue o anterior.
+                  </p>
+                )}
+
+                {erroRecuperacao && (
+                  <Alert tone="danger" className="mt-3">
+                    {erroRecuperacao}
+                  </Alert>
+                )}
+
+                {codigoRecuperacaoEmitido && (
+                  <div className="mt-3 grid gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+                    <p className="text-xs font-semibold text-emerald-900">
+                      Código temporário emitido (exibição única — informe apenas ao titular verificado):
+                    </p>
+                    <p className="text-xs text-slate-700">
+                      Protocolo: <strong className="font-mono">{codigoRecuperacaoEmitido.protocolo}</strong>
+                    </p>
+                    <p className="font-mono text-sm font-bold break-all text-slate-900">
+                      {codigoRecuperacaoEmitido.codigo_recuperacao}
+                    </p>
+                    <p className="text-[0.6875rem] text-slate-600">
+                      Expira em {formatarDataHora(codigoRecuperacaoEmitido.expira_em)} • Uso único (até 5 tentativas).
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      <Button size="sm" variant="outline" onClick={() => void copiarCodigoRecuperacao()}>
+                        <Copy size={13} className="mr-1" aria-hidden="true" />
+                        {codigoCopiado ? 'Código copiado' : 'Copiar código'}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setCodigoRecuperacaoEmitido(null)}>
+                        Ocultar código
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {modoRecuperacao && (
+                  <div className="mt-3 grid gap-3 rounded-lg border border-divider bg-slate-50 p-3">
+                    <div>
+                      <label
+                        htmlFor="canal-verificacao-svo"
+                        className="mb-1 block text-xs font-semibold text-slate-700"
+                      >
+                        Canal usado para comprovar a identidade *
+                      </label>
+                      <select
+                        id="canal-verificacao-svo"
+                        value={canalRecuperacao}
+                        onChange={(e) => setCanalRecuperacao(e.target.value as CanalVerificacaoRecuperacaoSvo)}
+                        disabled={ocupado}
+                        className="w-full rounded-md border border-divider bg-white px-3 py-2 text-sm text-slate-800"
+                      >
+                        <option value="TELEFONE_CADASTRADO">Telefone cadastrado na solicitação</option>
+                        <option value="EMAIL_CADASTRADO">E-mail institucional / cadastrado</option>
+                        <option value="PRESENCIAL_DOCUMENTAL">Atendimento presencial com documento</option>
+                      </select>
+                    </div>
+
+                    <label className="flex items-start gap-2 text-xs text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={identidadeVerificada}
+                        onChange={(e) => {
+                          setIdentidadeVerificada(e.target.checked);
+                          if (erroRecuperacao) setErroRecuperacao(null);
+                        }}
+                        disabled={ocupado}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        Confirmo que verifiquei a identidade e o vínculo do solicitante com esta solicitação pelos
+                        canais institucionais.
+                      </span>
+                    </label>
+
+                    <Textarea
+                      id="motivo-recuperacao-svo"
+                      label="Motivo da emissão * (5 a 200 caracteres):"
+                      value={motivoRecuperacao}
+                      onChange={(e) => {
+                        setMotivoRecuperacao(e.target.value);
+                        if (erroRecuperacao) setErroRecuperacao(null);
+                      }}
+                      maxLength={200}
+                      rows={2}
+                      className="bg-white text-[0.8125rem]"
+                      disabled={ocupado}
+                    />
+
+                    <div className="flex flex-wrap justify-end gap-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={ocupado}
+                        onClick={() => {
+                          setModoRecuperacao(false);
+                          setIdentidadeVerificada(false);
+                          setMotivoRecuperacao('');
+                          setErroRecuperacao(null);
+                        }}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        size="sm"
+                        disabled={ocupado}
+                        onClick={prepararEmissaoRecuperacao}
+                      >
+                        {enviando ? 'Emitindo...' : 'Confirmar emissão'}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
             <section
               aria-labelledby="ordem-coleta"
               className="rounded-lg border border-divider p-4"
@@ -988,6 +1244,15 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
         title="Confirmar recusa da solicitação"
         description="Confirma a recusa desta solicitação?"
         confirmLabel="Confirmar recusa"
+        isLoading={enviando}
+      />
+      <ConfirmDialog
+        isOpen={confirmarRecuperacao}
+        onClose={() => !ocupado && setConfirmarRecuperacao(false)}
+        onConfirm={emitirCodigoRecuperacao}
+        title="Emitir código temporário de recuperação?"
+        description="Qualquer código de recuperação anterior ainda pendente será invalidado. A emissão será registrada na auditoria sem gravar o código nem dados pessoais."
+        confirmLabel="Emitir código"
         isLoading={enviando}
       />
       <ConfirmDialog

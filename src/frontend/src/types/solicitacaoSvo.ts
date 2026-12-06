@@ -50,6 +50,8 @@ export interface OrdemSvo {
 export interface SolicitacaoSvoDetalhada extends SolicitacaoSvo {
   analise_iniciada_em?: string | null;
   possivel_duplicidade?: boolean;
+  /** Indica para o atendente autorizado se a credencial externa foi revogada administrativamente (SCRUM-322). */
+  credencial_externa_revogada?: boolean;
   pedido_cancelamento?: {
     cancelamento_status: 'PENDENTE' | 'ACEITO' | 'NEGADO';
     cancelamento_motivo: string | null;

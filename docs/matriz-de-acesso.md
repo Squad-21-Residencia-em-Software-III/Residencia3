@@ -66,7 +66,7 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /notificacoes/metricas`: totais da fila e dos aparelhos, sem dado pessoal (SCRUM-241) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/unidades/gestores` (consulta e associação) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `GET /dashboard` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
-| `/solicitacoes-svo` (todas, incluindo `GET /:id/detalhes-externos` mascarado e `POST /:id/detalhes-externos/revelar` auditado com `Cache-Control: private, no-store`, SCRUM-411) | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
+| `/solicitacoes-svo` (todas, incluindo `GET /:id/detalhes-externos` mascarado, `POST /:id/detalhes-externos/revelar` auditado com `Cache-Control: private, no-store`, SCRUM-411, e `POST /:id/recuperacao-acesso/emitir` para recuperação assistida, SCRUM-322) | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `GET /auditorias` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/notificacoes` (central In-App) | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ |
 
@@ -74,7 +74,7 @@ Rotas públicas: `GET /status`, `POST /auth/login`, `POST /auth/refresh` e `POST
 
 Rotas públicas do Portal SVO (atrás de flags independentes `PORTAL_SVO_ATIVO` e `ACOMPANHAMENTO_EXTERNO_SVO_ATIVO`, detalhadas em `docs/scrum-272-acesso-publico-interno.md`):
 - `POST /solicitacoes-svo/externas`: aberta a visitantes anônimos e a usuários autenticados sem permissão efetiva de solicitação SVO interna (grava `EXTERNA` com `registrante_id = null`, sem ampliar RBAC). `ADMINISTRADOR` e `GESTOR_SVO` associados à unidade SVO recebem `403` (`USAR_FLUXO_INTERNO_SVO`). Token inválido/expirado recebe `401` explícito e conta desativada recebe `403` (`USUARIO_INATIVO`). A mesma capacidade efetiva é exposta em `GET /auth/me` (`pode_registrar_svo_interno`) para orientar a guarda `RotaPortalSvo` no frontend.
-- `POST /solicitacoes-svo/externas/acompanhamento`, `GET /solicitacoes-svo/externas/acompanhamento/:protocolo` e `POST /solicitacoes-svo/externas/recuperar-comprovante`: operam por credencial/prova própria, independentes de sessão, e nunca liberam acesso às rotas internas `/solicitacoes-svo/*`.
+- `POST /solicitacoes-svo/externas/acompanhamento`, `GET /solicitacoes-svo/externas/acompanhamento/:protocolo`, `POST /solicitacoes-svo/externas/recuperar-comprovante` e `POST /solicitacoes-svo/externas/recuperar-acesso` (SCRUM-322): operam por credencial/código próprio (sempre no corpo ou cabeçalho, nunca na URL), independentes de sessão, e nunca liberam acesso às rotas internas `/solicitacoes-svo/*`.
 
 ## Regras por registro
 

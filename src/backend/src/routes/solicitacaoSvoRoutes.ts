@@ -60,3 +60,8 @@ solicitacaoSvoRoutes.post(
   '/:id/credencial-externa/revogar',
   acompanhamentoExternoSvoController.revogarCredencial
 );
+// Emissão assistida de código de recuperação de acesso com verificação de identidade (SCRUM-322)
+solicitacaoSvoRoutes.post(
+  '/:id/recuperacao-acesso/emitir',
+  acompanhamentoExternoSvoController.emitirRecuperacaoAcesso
+);
