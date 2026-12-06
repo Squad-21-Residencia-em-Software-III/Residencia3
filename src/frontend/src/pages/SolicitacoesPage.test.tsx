@@ -33,6 +33,7 @@ vi.mock('../services/api/solicitacoesApi', () => ({
     consultarDisponibilidade: vi.fn(),
     aprovar: vi.fn(),
     recusar: vi.fn(),
+    excluir: vi.fn(),
   },
 }));
 
@@ -152,6 +153,45 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.queryByRole('button', { name: /Nova Solicitação/ })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ['aprovadas', 'Unidade aprovada', 'Hospital Regional'],
+    ['pendentes', 'Hospital Regional', 'Unidade aprovada'],
+  ])('SCRUM-318: abre já filtrada por ?status=%s', async (parametro, visivel, oculto) => {
+    sessao.perfil = 'GESTOR_FROTA';
+    api.listar.mockResolvedValue([
+      pendente,
+      { ...pendente, id: 10, destino: 'Unidade aprovada', status: 'APROVADA' },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={[`/solicitacoes?status=${parametro}`]}>
+        <SolicitacoesPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(visivel)).toBeInTheDocument();
+    expect(screen.queryByText(oculto)).not.toBeInTheDocument();
+    // os filtros abrem para mostrar por que a lista está reduzida
+    expect(screen.getByLabelText('Filtrar por status')).toBeVisible();
+  });
+
+  it('SCRUM-318: ignora ?status desconhecido e mostra todas', async () => {
+    sessao.perfil = 'GESTOR_FROTA';
+    api.listar.mockResolvedValue([
+      pendente,
+      { ...pendente, id: 10, destino: 'Unidade aprovada', status: 'APROVADA' },
+    ]);
+
+    render(
+      <MemoryRouter initialEntries={['/solicitacoes?status=xyz']}>
+        <SolicitacoesPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Unidade aprovada')).toBeInTheDocument();
+    expect(screen.getByText('Hospital Regional')).toBeInTheDocument();
+  });
+
   describe('ordenação da tabela', () => {
     const lista: SolicitacaoViagem[] = [
       { ...pendente, id: 1, destino: 'Bravo', finalidade: 'Curso', data_saida_desejada: '2026-11-22T08:00:00' },
@@ -249,7 +289,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(await screen.findByText('Destino A'));
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /Aprovar Solicitação/ }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getByText('Destino B'));
       painel = await screen.findByRole('dialog');
       expect(within(painel).getByText('Solicitação #10')).toBeInTheDocument();
@@ -308,7 +348,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(within(painel).getByRole('button', { name: /^Recusar$/ }));
       await user.type(within(painel).getByLabelText(/Justificativa da Recusa/), 'Sem veículo');
       await user.click(within(painel).getByRole('button', { name: 'Confirmar Recusa' }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getByText('Destino B'));
       painel = await screen.findByRole('dialog');
 
@@ -335,7 +375,7 @@ describe('SolicitacoesPage por perfil', () => {
       await user.click(await screen.findByText('Destino A'));
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /Aprovar Solicitação/ }));
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Destino A')[0]);
       painel = await screen.findByRole('dialog');
       expect(within(painel).getByRole('button', { name: /Aprovar Solicitação/ })).toBeDisabled();
@@ -359,7 +399,7 @@ describe('SolicitacoesPage por perfil', () => {
       let painel = await screen.findByRole('dialog');
       await user.click(within(painel).getByRole('button', { name: /^Recusar$/ }));
       await user.type(within(painel).getByLabelText(/Justificativa da Recusa/), 'Justificativa antiga');
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Hospital Regional')[0]);
       painel = await screen.findByRole('dialog');
 
@@ -381,7 +421,7 @@ describe('SolicitacoesPage por perfil', () => {
       expect(await within(painel).findByText('Falha temporária da API')).toBeInTheDocument();
       expect(within(painel).getByRole('button', { name: /Aprovar Solicitação/ })).toBeEnabled();
 
-      await user.click(within(painel).getByRole('button', { name: 'Fechar' }));
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
       await user.click(screen.getAllByText('Hospital Regional')[0]);
       painel = await screen.findByRole('dialog');
 
@@ -411,6 +451,99 @@ describe('SolicitacoesPage por perfil', () => {
       expect(await within(screen.getByRole('dialog')).findByText('Aprovada')).toBeInTheDocument();
       expect(within(screen.getByRole('dialog')).queryByRole('button', { name: /^Recusar$/ })).not.toBeInTheDocument();
       expect(within(screen.getByRole('dialog')).queryByRole('button', { name: /Aprovar Solicitação/ })).not.toBeInTheDocument();
+    });
+
+    it('SCRUM-317: exclui logicamente solicitação elegível após motivo e confirmação, atualiza a lista e bloqueia APROVADA', async () => {
+      sessao.perfil = 'SOLICITANTE';
+      const propria: SolicitacaoViagem = { ...pendente, id: 70, solicitante_id: 2, status: 'PENDENTE_APROVACAO' };
+      const aprovada: SolicitacaoViagem = { ...pendente, id: 71, solicitante_id: 2, status: 'APROVADA', destino: 'Unidade Aprovada' };
+      let listaAtual = [propria, aprovada];
+      api.listarMinhas.mockImplementation(async () => listaAtual);
+      api.excluir.mockImplementation(async (id) => {
+        listaAtual = listaAtual.filter((s) => s.id !== id);
+        return { id, excluida: true, excluida_em: '2026-12-06T12:00:00Z', excluida_por: 2 };
+      });
+      const user = userEvent.setup();
+      abrir();
+
+      // Solicitação aprovada não oferece botão Excluir
+      await user.click(await screen.findByText('Unidade Aprovada'));
+      let painel = await screen.findByRole('dialog');
+      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+
+      // Solicitação própria pendente permite excluir com validação de motivo + diálogo de confirmação
+      await user.click(screen.getByText('Hospital Regional'));
+      painel = await screen.findByRole('dialog');
+      await user.click(within(painel).getByRole('button', { name: /^Excluir$/ }));
+      await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'abc');
+      await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+      expect(within(painel).getByText(/pelo menos 5 caracteres/)).toBeInTheDocument();
+      expect(api.excluir).not.toHaveBeenCalled();
+
+      await user.clear(within(painel).getByLabelText(/Motivo da exclusão/));
+      await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'Pedido cadastrado por engano');
+      await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+
+      const dialogo = await screen.findByRole('alertdialog');
+      await user.click(within(dialogo).getByRole('button', { name: 'Confirmar exclusão' }));
+
+      expect(api.excluir).toHaveBeenCalledWith(70, 'Pedido cadastrado por engano');
+      expect(await screen.findByText(/Solicitação #70 excluída da listagem/)).toBeInTheDocument();
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(within(screen.getByRole('table')).queryByText('Hospital Regional')).not.toBeInTheDocument();
+    });
+
+    it('SCRUM-317: oculta Excluir quando possui_vinculo_operacional=true mesmo sem viagem_id e limpa confirmação em 409', async () => {
+      sessao.perfil = 'GESTOR_FROTA';
+      const comHistorico: SolicitacaoViagem = {
+        ...pendente,
+        id: 72,
+        status: 'CANCELADA',
+        destino: 'Destino Com Histórico',
+        viagem_id: null,
+        possui_vinculo_operacional: true,
+      };
+      const semVinculo: SolicitacaoViagem = {
+        ...pendente,
+        id: 73,
+        status: 'CANCELADA',
+        destino: 'Destino Conflito 409',
+        viagem_id: null,
+        possui_vinculo_operacional: false,
+      };
+      let chamadas = 0;
+      api.listar.mockImplementation(async () => {
+        chamadas += 1;
+        return chamadas === 1
+          ? [comHistorico, semVinculo]
+          : [comHistorico, { ...semVinculo, possui_vinculo_operacional: true }];
+      });
+      api.excluir.mockRejectedValueOnce(new ApiError('Já existe viagem vinculada a esta solicitação.', 409));
+      const user = userEvent.setup();
+      abrir();
+
+      // Solicitação com vínculo histórico (viagem_id=null, possui_vinculo_operacional=true) não oferece Excluir
+      await user.click(await screen.findByText('Destino Com Histórico'));
+      let painel = await screen.findByRole('dialog');
+      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+
+      // Conflito 409 recarrega a lista, limpa o modo de exclusão/confirmação e remove o botão Excluir
+      await user.click(screen.getByText('Destino Conflito 409'));
+      painel = await screen.findByRole('dialog');
+      await user.click(within(painel).getByRole('button', { name: /^Excluir$/ }));
+      await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'Motivo válido para exclusão');
+      await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+      const dialogo = await screen.findByRole('alertdialog');
+      await user.click(within(dialogo).getByRole('button', { name: 'Confirmar exclusão' }));
+
+      await waitFor(() => expect(api.listar).toHaveBeenCalledTimes(2));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      painel = screen.getByRole('dialog');
+      expect(await within(painel).findByText('Já existe viagem vinculada a esta solicitação.')).toBeInTheDocument();
+      expect(within(painel).queryByLabelText(/Motivo da exclusão/)).not.toBeInTheDocument();
+      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
     });
   });
 });

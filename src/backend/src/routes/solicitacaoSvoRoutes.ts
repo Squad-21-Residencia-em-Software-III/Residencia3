@@ -54,6 +54,8 @@ solicitacaoSvoRoutes.patch('/:id/iniciar-analise', solicitacaoSvoController.inic
 solicitacaoSvoRoutes.patch('/:id/confirmar', solicitacaoSvoController.confirmar);
 // Recusa da solicitação em triagem com justificativa obrigatória (RF20)
 solicitacaoSvoRoutes.patch('/:id/recusar', solicitacaoSvoController.recusar);
+// Exclusão lógica de solicitação SVO interna elegível sem perda de auditoria (SCRUM-317)
+solicitacaoSvoRoutes.delete('/:id', solicitacaoSvoController.excluir);
 solicitacaoSvoRoutes.patch('/:id/pedido-cancelamento/decidir', cancelamentoExternoSvoController.decidir);
 // Revogação explícita da credencial externa de acompanhamento (SCRUM-266)
 solicitacaoSvoRoutes.post(

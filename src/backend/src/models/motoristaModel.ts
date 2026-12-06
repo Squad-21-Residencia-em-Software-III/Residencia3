@@ -91,6 +91,7 @@ export const motoristaModel = {
   async listar(filtros: ListarMotoristasFiltros, ultimoDia?: string): Promise<MotoristaResumoBruto[]> {
     const consulta = db('motoristas as m')
       .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
+      .whereNull('u.removido_em')
       .select(
         'm.id',
         'm.usuario_id',

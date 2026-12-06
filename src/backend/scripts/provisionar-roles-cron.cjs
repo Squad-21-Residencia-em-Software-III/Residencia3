@@ -92,7 +92,7 @@ async function provisionarRolesCron({ env = process.env, criarConexao = knex } =
       await trx.raw('GRANT CONNECT ON DATABASE ?? TO ??', [dbName, expUser]);
       await trx.raw('GRANT USAGE ON SCHEMA public TO ??', [expUser]);
       await trx.raw(
-        'GRANT SELECT (id, status, data_saida_desejada), UPDATE (status) ON TABLE public.solicitacoes_viagem TO ??',
+        'GRANT SELECT (id, status, data_saida_desejada, excluida_em), UPDATE (status) ON TABLE public.solicitacoes_viagem TO ??',
         [expUser]
       );
       await trx.raw('GRANT SELECT (id, solicitacao_id, status) ON TABLE public.viagens_frota TO ??', [

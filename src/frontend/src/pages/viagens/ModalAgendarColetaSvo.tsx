@@ -399,7 +399,7 @@ export function ModalAgendarColetaSvo({
   };
 
   return (
-    <Modal title={viagemReprogramar ? 'Reagendar coleta SVO' : 'Agendar coleta SVO'} onClose={onClose} gerenciarFoco bloquearFechamento={salvando} maxWidth="600px">
+    <Modal title={viagemReprogramar ? 'Reagendar coleta SVO' : 'Agendar coleta SVO'} onClose={onClose} gerenciarFoco bloquearFechamento={salvando} fecharComEscape={false} maxWidth="600px">
       <form onSubmit={handleSubmit} noValidate>
         <fieldset className="min-w-0" disabled={salvando || aguardandoDesignacoes}>
         {erroDesignacoes && <Alert tone="danger" className="mb-4">{erroDesignacoes}</Alert>}
@@ -651,9 +651,6 @@ export function ModalAgendarColetaSvo({
         </section>}
 
         <ModalFooter>
-          <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
-            Cancelar
-          </Button>
           {conflitos ? (
             <Button
               type="button"

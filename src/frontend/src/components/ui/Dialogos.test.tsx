@@ -141,6 +141,51 @@ describe('Modal', () => {
     expect(abrir).toHaveFocus();
   });
 
+  it('o X fecha por mouse e toque', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    const abrir = screen.getByRole('button', { name: 'Abrir formulário' });
+    await user.click(abrir);
+    await user.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(aoFechar).toHaveBeenCalledOnce();
+
+    await user.click(abrir);
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button', { name: 'Fechar' }) });
+    expect(aoFechar).toHaveBeenCalledTimes(2);
+  });
+
+  it('o X fecha pelo teclado', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    await user.click(screen.getByRole('button', { name: 'Abrir formulário' }));
+    screen.getByRole('button', { name: 'Fechar' }).focus();
+    await user.keyboard('{Enter}');
+
+    expect(aoFechar).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('oculta só o Cancelar do rodapé automático quando solicitado', () => {
+    render(
+      <Modal
+        isOpen
+        title="Registrar multa"
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        confirmLabel="Registrar multa"
+        hideCancelButton
+      >
+        <p>Dados da multa</p>
+      </Modal>,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Registrar multa' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Fechar' })).toBeInTheDocument();
+  });
+
   it('com dois diálogos, Escape fecha só o de cima', async () => {
     const user = userEvent.setup();
     function Empilhados() {
@@ -171,6 +216,55 @@ describe('Modal', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Formulário' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Excluir' })).toHaveFocus();
+  });
+
+  it('clicar no fundo, mesmo várias vezes, não fecha nem apaga o que foi digitado; o X fecha (SCRUM-324)', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    await user.click(screen.getByRole('button', { name: 'Abrir formulário' }));
+    await user.type(screen.getByRole('textbox', { name: 'Destino' }), 'HEMOSE');
+    const fundo = screen.getByRole('dialog').parentElement as HTMLElement;
+    await user.click(fundo);
+    await user.click(fundo);
+    await user.pointer({ keys: '[TouchA]', target: fundo });
+    expect(aoFechar).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Destino' })).toHaveValue('HEMOSE');
+
+    await user.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('o X também fecha pelo teclado', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(<ComModal aoFechar={aoFechar} />);
+    await user.click(screen.getByRole('button', { name: 'Abrir formulário' }));
+    screen.getByRole('button', { name: 'Fechar' }).focus();
+    await user.keyboard('{Enter}');
+    expect(aoFechar).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape não descarta um formulário protegido e o X continua funcionando por toque', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(
+      <Modal isOpen title="Editar solicitação" onClose={aoFechar} fecharComEscape={false}>
+        <label>
+          Destino
+          <input defaultValue="Unidade Norte" />
+        </label>
+      </Modal>,
+    );
+
+    const destino = screen.getByRole('textbox', { name: 'Destino' });
+    await user.keyboard('{Escape}');
+    expect(destino).toHaveValue('Unidade Norte');
+    expect(aoFechar).not.toHaveBeenCalled();
+
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button', { name: 'Fechar' }) });
+    expect(aoFechar).toHaveBeenCalledOnce();
   });
 
   it('com o fechamento bloqueado (envio em andamento), Escape não fecha', async () => {
@@ -304,6 +398,28 @@ describe('Drawer', () => {
 
     await user.keyboard('{Escape}');
     expect(abrir).toHaveFocus();
+  });
+
+  it('clicar no fundo não fecha o painel; o X fecha (SCRUM-324)', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(<ComDrawer />);
+    await user.click(screen.getByRole('button', { name: 'Ver detalhes' }));
+    await screen.findByRole('dialog', { name: 'Viagem 12' });
+    const fundo = document.querySelector('[data-fundo-dialogo]') as HTMLElement;
+    await waitFor(() => expect(fundo.className).toContain('pointer-events-auto'));
+    await user.click(fundo);
+    expect(screen.getByRole('dialog', { name: 'Viagem 12' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Fechar painel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Viagem 12' })).not.toBeInTheDocument());
+  });
+
+  it('bloqueia Escape e o X durante uma operação', async () => {
+    const onClose = vi.fn();
+    render(<Drawer isOpen bloquearFechamento title="Salvando viagem" onClose={onClose}><p>Aguarde.</p></Drawer>);
+
+    expect(screen.getByRole('button', { name: 'Fechar painel' })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

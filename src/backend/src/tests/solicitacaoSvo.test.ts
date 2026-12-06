@@ -18,7 +18,7 @@ vi.mock('../models/solicitacaoSvoModel', () => ({
   STATUS_SOLICITACAO_SVO: ['EM_TRIAGEM', 'CONFIRMADA', 'EM_ANDAMENTO', 'CONCLUIDA', 'RECUSADA', 'CANCELADA'],
   solicitacaoSvoModel: {
     cadastrar: vi.fn(), listar: vi.fn(), buscarPorId: vi.fn(), buscarParaAtualizar: vi.fn(),
-    buscarOrdemAtiva: vi.fn(), confirmar: vi.fn(), recusar: vi.fn(), gerarOrdem: vi.fn(),
+    buscarOrdemAtiva: vi.fn(), possuiOrdemVinculada: vi.fn(), confirmar: vi.fn(), recusar: vi.fn(), gerarOrdem: vi.fn(),
   },
 }));
 
@@ -67,6 +67,7 @@ beforeEach(() => {
   vi.mocked(model.buscarPorId).mockResolvedValue(solicitacao);
   vi.mocked(model.buscarParaAtualizar).mockResolvedValue(solicitacao);
   vi.mocked(model.buscarOrdemAtiva).mockResolvedValue(undefined);
+  vi.mocked(model.possuiOrdemVinculada).mockResolvedValue(false);
   vi.mocked(model.confirmar).mockResolvedValue(confirmada);
   vi.mocked(model.recusar).mockResolvedValue(recusada);
   vi.mocked(model.gerarOrdem).mockResolvedValue(ordem);
@@ -94,7 +95,12 @@ describe('BL27 — análise SVO', () => {
   it('expõe os dados da ocorrência e a ordem atual para análise', async () => {
     const resposta = await request(app).get('/api/solicitacoes-svo/7').set('Authorization', token);
     expect(resposta.status).toBe(200);
-    expect(resposta.body).toEqual({ ...solicitacao, ordem: null, analise_iniciada_em: null });
+    expect(resposta.body).toEqual({
+      ...solicitacao,
+      ordem: null,
+      possui_vinculo_operacional: false,
+      analise_iniciada_em: null,
+    });
     vi.mocked(model.buscarPorId).mockResolvedValue(confirmada);
     vi.mocked(model.buscarOrdemAtiva).mockResolvedValue(ordem);
     const confirmadaResposta = await request(app).get('/api/solicitacoes-svo/7').set('Authorization', token);

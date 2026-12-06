@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
 import type { NovoAbastecimentoInput } from '../../types/abastecimento';
@@ -33,6 +33,7 @@ export function ModalAbastecimento({
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const [motoristas, setMotoristas] = useState<MotoristaIdentificacao[]>([]);
   const [salvando, setSalvando] = useState(false);
+  const submissaoEmAndamento = useRef(false);
 
   const [veiculoId, setVeiculoId] = useState<string>(veiculoIdInicial || '');
   const [motoristaId, setMotoristaId] = useState<string>('');
@@ -112,6 +113,7 @@ export function ModalAbastecimento({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (submissaoEmAndamento.current) return;
     setErro('');
 
     const vId = Number(veiculoId);
@@ -156,6 +158,7 @@ export function ModalAbastecimento({
     const valorTotal = Number((l * vl).toFixed(2));
 
     try {
+      submissaoEmAndamento.current = true;
       setSalvando(true);
       await onSalvar({
         veiculo_id: vId,
@@ -171,12 +174,13 @@ export function ModalAbastecimento({
     } catch (err) {
       setErro(mensagemDeErro(err));
     } finally {
+      submissaoEmAndamento.current = false;
       setSalvando(false);
     }
   };
 
   return (
-    <Modal title="Registrar Abastecimento" onClose={onClose}>
+    <Modal title="Registrar Abastecimento" onClose={onClose} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -278,9 +282,6 @@ export function ModalAbastecimento({
         )}
 
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button
             variant="primary"
             type="submit"

@@ -1,13 +1,24 @@
 import { request } from './http';
 
+/**
+ * SCRUM-400: o back devolve só a operação do perfil (Administrador: as duas; Gestor de Frota:
+ * administrativa; Gestor SVO: SVO). Indicador fora do escopo vem como null ("não se aplica").
+ */
 export interface DashboardData {
   periodo: { inicio: string | null; fim: string | null };
-  solicitacoes_pendentes: number;
+  escopo?: { administrativa: boolean; svo: boolean };
+  solicitacoes_pendentes: number | null;
+  /** SCRUM-318: aprovadas que ainda não viraram viagem (opcional até o back subir). */
+  solicitacoes_aguardando_agendamento?: number | null;
+  /** Ordens de coleta SVO esperando veículo e equipe. */
+  ordens_svo_aguardando_alocacao?: number | null;
+  /** Deslocamentos físicos em curso; coleta compartilhada conta uma vez. */
   viagens_em_andamento: number;
+  viagens_em_andamento_por_frota?: { administrativa: number | null; svo: number | null };
   veiculos_disponiveis: {
     total: number;
-    administrativa: number;
-    svo: number;
+    administrativa: number | null;
+    svo: number | null;
   };
   alertas: {
     total: number;
