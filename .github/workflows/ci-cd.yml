@@ -1,4 +1,3 @@
-
 name: CI - Verificacao do Projeto
 
 on:
@@ -222,6 +221,14 @@ jobs:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 
+      - name: Validar Central de Operações em PostgreSQL com a role restrita (SCRUM-400)
+        run: npx vitest run src/tests/dashboardPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          DASHBOARD_POSTGRES_TESTS: '1'
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
       - name: Validar agenda temporal e NO_LOCAL em PostgreSQL
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
@@ -238,6 +245,12 @@ jobs:
           export POSTGRES_TEST_CONTAINER_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$POSTGRES_CONTAINER")"
           npm run migrate
           npx vitest run src/tests/agendaSvoPostgres.test.ts src/tests/chegadaColetaSvoPostgres.test.ts --no-file-parallelism
+
+      - name: Validar edição de veículos com compromissos e concorrência SVO em PostgreSQL
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          VEICULO_EDICAO_POSTGRES_TESTS: '1'
+        run: npx vitest run src/tests/veiculoEdicaoPostgres.test.ts --no-file-parallelism
 
       - name: Validar localização de unidades por HTTP no PostgreSQL com a role restrita
         env:
@@ -280,6 +293,7 @@ jobs:
           DB_ROLE: app
           MULTAS_VINCULOS_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/multaVinculoPostgres.test.ts --no-file-parallelism
+
       - name: Validar conferências de multas em PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
@@ -289,6 +303,7 @@ jobs:
           DB_ROLE: app
           MULTAS_CONFERENCIAS_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/multaConferenciaPostgres.test.ts --no-file-parallelism
+
       - name: Validar histórico geográfico e retenção em PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
