@@ -1,7 +1,7 @@
 import { solicitacaoSvoExternaSchema } from '../validators/solicitacaoSvoExternaSchemas';
 import type { NextFunction, Request, Response } from 'express';
 import { AppError } from '../errors/AppError';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import {
   MENSAGEM_CREDENCIAL_EXTERNA_INVALIDA,
   MENSAGEM_RECUPERACAO_ACESSO_INVALIDA,
@@ -152,11 +152,12 @@ export const acompanhamentoExternoSvoController = {
     const { id } = idParamSchema.parse(req.params);
     const { motivo } = revogarCredencialExternaSchema.parse(req.body ?? {});
     const autor = usuarioAutenticado(req);
+    const tokenOperacional = tokenDaRequisicao(req);
 
     const resultado = await acompanhamentoExternoSvoService.revogarCredencial(
       id,
       motivo,
-      autor
+      { ...autor, tokenOperacional }
     );
 
     res.status(200).json(resultado);
@@ -167,12 +168,13 @@ export const acompanhamentoExternoSvoController = {
     const { id } = idParamSchema.parse(req.params);
     const dados = emitirRecuperacaoAcessoSchema.parse(req.body ?? {});
     const autor = usuarioAutenticado(req);
+    const tokenOperacional = tokenDaRequisicao(req);
 
     const resultado =
       await acompanhamentoExternoSvoService.emitirCodigoRecuperacaoAssistida(
         id,
         dados,
-        autor
+        { ...autor, tokenOperacional }
       );
 
     res.status(201).json(resultado);

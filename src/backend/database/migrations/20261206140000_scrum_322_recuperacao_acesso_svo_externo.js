@@ -139,6 +139,7 @@ exports.up = async (knex) => {
         SELECT 1
           FROM ${SOLICITACOES} s
           JOIN ${DADOS} d ON d.solicitacao_id = s.id
+          JOIN ${CREDENCIAIS} c ON c.solicitacao_id = s.id
          WHERE s.id = NEW.solicitacao_id
            AND s.canal_origem = 'EXTERNA'
            AND d.anonimizado_em IS NULL
@@ -147,8 +148,18 @@ exports.up = async (knex) => {
              (s.status NOT IN ('CONCLUIDA', 'RECUSADA', 'CANCELADA') AND d.consulta_publica_expira_em IS NULL)
              OR d.consulta_publica_expira_em > NEW.emitido_em
            )
+           AND NOT COALESCE(
+             (
+               SELECT (cr.revogada_em IS NOT NULL AND cr.revogada_motivo IS DISTINCT FROM 'ROTACIONADA_POR_RECUPERACAO')
+                 FROM ${CREDENCIAIS_ROTACIONADAS} cr
+                WHERE cr.solicitacao_id = c.solicitacao_id
+                ORDER BY cr.sequencia DESC
+                LIMIT 1
+             ),
+             (c.revogada_em IS NOT NULL AND c.revogada_motivo IS DISTINCT FROM 'ROTACIONADA_POR_RECUPERACAO')
+           )
       ) THEN
-        RAISE EXCEPTION 'SCRUM-322: recuperação indisponível para solicitação interna, retida ou fora do prazo público.'
+        RAISE EXCEPTION 'SCRUM-322: recuperação indisponível para solicitação interna, retida, fora do prazo público ou com credencial revogada administrativamente.'
           USING ERRCODE = '23514';
       END IF;
       RETURN NEW;
@@ -194,12 +205,29 @@ exports.up = async (knex) => {
         SELECT 1
           FROM ${RECUPERACOES_ACESSO} r
           JOIN ${CREDENCIAIS} c ON c.solicitacao_id = r.solicitacao_id
+          JOIN ${SOLICITACOES} s ON s.id = r.solicitacao_id
+          JOIN ${DADOS} d ON d.solicitacao_id = r.solicitacao_id
          WHERE r.id = NEW.recuperacao_id
            AND r.solicitacao_id = NEW.solicitacao_id
            AND r.usado_em IS NOT NULL
            AND c.revogada_em IS NOT NULL
+           AND c.revogada_motivo = 'ROTACIONADA_POR_RECUPERACAO'
+           AND s.canal_origem = 'EXTERNA'
+           AND d.anonimizado_em IS NULL
+           AND d.expurgado_em IS NULL
+           AND (
+             (s.status NOT IN ('CONCLUIDA', 'RECUSADA', 'CANCELADA') AND d.consulta_publica_expira_em IS NULL)
+             OR d.consulta_publica_expira_em > NEW.emitida_em
+           )
+           AND NOT EXISTS (
+             SELECT 1
+               FROM ${CREDENCIAIS_ROTACIONADAS} cr_ant
+              WHERE cr_ant.solicitacao_id = NEW.solicitacao_id
+                AND cr_ant.revogada_em IS NOT NULL
+                AND cr_ant.revogada_motivo IS DISTINCT FROM 'ROTACIONADA_POR_RECUPERACAO'
+           )
       ) THEN
-        RAISE EXCEPTION 'SCRUM-322: credencial rotacionada exige recuperação concluída e revogação da credencial anterior.'
+        RAISE EXCEPTION 'SCRUM-322: credencial rotacionada exige recuperação concluída, solicitação elegível e ausência de revogação administrativa.'
           USING ERRCODE = '23514';
       END IF;
       RETURN NEW;

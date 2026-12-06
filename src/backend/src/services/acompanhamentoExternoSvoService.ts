@@ -15,12 +15,15 @@ import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import {
   acompanhamentoExternoSvoModel,
   type RegistroAcompanhamentoExternoRow,
 } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
+import { unidadeModel } from '../models/unidadeModel';
+import { authService } from './authService';
 import {
   LABELS_STATUS_PUBLICO_ACOMPANHAMENTO_SVO,
   chaveIdempotenciaCriacaoSchema,
@@ -1027,12 +1030,58 @@ export const acompanhamentoExternoSvoService = {
   },
 
   /**
+   * Revalida dentro da mesma transação (ordem canônica usuarios FOR SHARE -> gestores_unidades FOR SHARE)
+   * que a conta, o perfil, a sessão e a associação à unidade SVO seguem vigentes até o commit.
+   */
+  async revalidarAutoridadeAtendenteSvo(
+    trx: Knex.Transaction,
+    autor: { id: number; perfil: Perfil; tokenOperacional?: string }
+  ): Promise<void> {
+    if (autor.tokenOperacional) {
+      await trx('usuarios').where({ id: autor.id }).forShare().first('id');
+      const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx);
+      if (
+        atual.id !== autor.id ||
+        (atual.perfil !== PERFIS.ADMINISTRADOR && atual.perfil !== PERFIS.GESTOR_SVO)
+      ) {
+        throw new AppError(
+          'Você não tem permissão para executar esta operação externa SVO',
+          403
+        );
+      }
+      if (
+        atual.perfil === PERFIS.GESTOR_SVO &&
+        !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, atual.id, trx, true))
+      ) {
+        throw new AppError('Você não está associado à unidade SVO', 403);
+      }
+      return;
+    }
+
+    if (
+      autor.perfil !== PERFIS.ADMINISTRADOR &&
+      autor.perfil !== PERFIS.GESTOR_SVO
+    ) {
+      throw new AppError(
+        'Você não tem permissão para executar esta operação externa SVO',
+        403
+      );
+    }
+    if (
+      autor.perfil === PERFIS.GESTOR_SVO &&
+      !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, autor.id, trx, true))
+    ) {
+      throw new AppError('Você não está associado à unidade SVO', 403);
+    }
+  },
+
+  /**
    * Revoga explicitamente a credencial externa de uma solicitacao SVO (uso interno por GESTOR_SVO ou ADMINISTRADOR).
    */
   async revogarCredencial(
     solicitacaoId: number,
     motivo: string,
-    autor: { id: number; perfil: Perfil }
+    autor: { id: number; perfil: Perfil; tokenOperacional?: string }
   ): Promise<{ solicitacao_id: number; revogada_em: string }> {
     if (
       autor.perfil !== PERFIS.ADMINISTRADOR &&
@@ -1045,6 +1094,8 @@ export const acompanhamentoExternoSvoService = {
     }
 
     return db.transaction(async (trx) => {
+      await this.revalidarAutoridadeAtendenteSvo(trx, autor);
+
       const revogada = await acompanhamentoExternoSvoModel.revogarCredencial(
         solicitacaoId,
         motivo.trim(),
@@ -1082,7 +1133,7 @@ export const acompanhamentoExternoSvoService = {
   async emitirCodigoRecuperacaoAssistida(
     solicitacaoId: number,
     input: EmitirRecuperacaoAcessoInput,
-    autor: { id: number; perfil: Perfil },
+    autor: { id: number; perfil: Perfil; tokenOperacional?: string },
     opcoes?: { agora?: Date }
   ): Promise<{
     solicitacao_id: number;
@@ -1103,6 +1154,8 @@ export const acompanhamentoExternoSvoService = {
     }
 
     return db.transaction(async (trx) => {
+      await this.revalidarAutoridadeAtendenteSvo(trx, autor);
+
       const elegibilidade =
         await acompanhamentoExternoSvoModel.buscarDadosElegibilidadeRecuperacao(
           solicitacaoId,
@@ -1117,6 +1170,14 @@ export const acompanhamentoExternoSvoService = {
           'Solicitação externa indisponível após o ciclo de retenção de dados.',
           404,
           'SOLICITACAO_RETIDA'
+        );
+      }
+
+      if (elegibilidade.credencial_revogada_administrativamente) {
+        throw new AppError(
+          'O acesso externo desta solicitação foi revogado administrativamente e não pode ser restabelecido pela recuperação ordinária.',
+          409,
+          'CREDENCIAL_EXTERNA_REVOGADA'
         );
       }
 
@@ -1255,6 +1316,7 @@ export const acompanhamentoExternoSvoService = {
         Boolean(recuperacao.protocolo) &&
         recuperacao.anonimizado_em === null &&
         recuperacao.expurgado_em === null &&
+        !recuperacao.credencial_revogada_administrativamente &&
         dentroDaJanelaPublica(
           recuperacao.status_solicitacao,
           recuperacao.encerrado_operacional_em,

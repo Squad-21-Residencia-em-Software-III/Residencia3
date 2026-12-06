@@ -1219,4 +1219,20 @@ describe('TriagemSvoPage: chamados externos (SCRUM-270)', () => {
     await waitFor(() => expect(within(painel).queryByText('ABCD-EFGH-JKLM-NPQR-STUV')).not.toBeInTheDocument());
     expect(within(painel).queryByRole('button', { name: 'Emitir código de recuperação' })).not.toBeInTheDocument();
   });
+
+  it('SCRUM-322: informa revogação administrativa ao atendente e bloqueia emissão ordinária de recuperação', async () => {
+    api.buscarPorId.mockResolvedValue({
+      ...externa(15),
+      ordem: null,
+      credencial_externa_revogada: true,
+    });
+
+    render(<DrawerTriagemSvo solicitacaoId={15} onClose={vi.fn()} onAtualizada={vi.fn()} />);
+    const painel = await screen.findByRole('dialog');
+
+    expect(
+      await within(painel).findByText(/O acesso externo desta solicitação foi revogado administrativamente/i),
+    ).toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: 'Emitir código de recuperação' })).not.toBeInTheDocument();
+  });
 });

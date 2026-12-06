@@ -4,12 +4,13 @@ import { ipKeyGenerator } from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
 import knex, { type Knex } from 'knex';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { auditoriaModel } from '../models/auditoriaModel';
 import {
   limitarTentativasAcompanhamentoExterno,
   limitarTentativasRecuperacaoAcesso,
@@ -53,7 +54,7 @@ describe.skipIf(!habilitado)('SCRUM-322 — Recuperação assistida de acesso SV
         password: process.env.POSTGRES_MIGRATION_PASSWORD || process.env.POSTGRES_PASSWORD,
         ssl: false,
       },
-      pool: { min: 0, max: 2 },
+      pool: { min: 0, max: 4 },
     });
 
     if (process.env.POSTGRES_APP_USER) {
@@ -367,5 +368,334 @@ describe.skipIf(!habilitado)('SCRUM-322 — Recuperação assistida de acesso SV
         motivo: 'Tentativa após retenção de dados',
       });
     expect(emitirRetida.status).toBe(404);
+  });
+
+  it('elimina inversão de locks (emissão × resgate nas duas ordens, revogação × resgate, retenção × resgate), protege revogação administrativa, revalida autoridade e audita transacionalmente', async () => {
+    const resetLimites = async () => {
+      await db('limites_portal_svo').delete();
+      for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
+        await limitarTentativasAcompanhamentoExterno.resetKey(ipKeyGenerator(ip));
+        await limitarTentativasRecuperacaoAcesso.resetKey(ipKeyGenerator(ip));
+      }
+    };
+
+    const aguardarBloqueioNoPostgres = async () => {
+      const inicio = Date.now();
+      while (Date.now() - inicio < 1500) {
+        const { rows } = await adminDb.raw(
+          "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' LIMIT 1",
+        );
+        if (rows.length > 0) return true;
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      return false;
+    };
+
+    const emailA = `conca-${nonce()}@exemplo.invalid`;
+    const telA = '(79) 99222-1111';
+    const criadaA = await criarExterna(emailA, telA);
+
+    // 1A. Ordem A controlada por barreira: emissão trava cadeia canônica primeiro -> resgate aguarda -> emissão vence e resgate falha 401 sem 40P01
+    const em1 = await request(app)
+      .post(`/api/solicitacoes-svo/${criadaA.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`)
+      .send({
+        canal_verificacao: 'TELEFONE_CADASTRADO',
+        identidade_verificada: true,
+        motivo: 'Emissão 1 para disputa ordem A',
+      });
+    expect(em1.status).toBe(201);
+    const cod1 = em1.body.codigo_recuperacao as string;
+
+    let liberarTravaA!: () => void;
+    const travaAAdquirida = new Promise<void>((r) => { liberarTravaA = r; });
+    let liberarCommitA!: () => void;
+    const aguardarCommitA = new Promise<void>((r) => { liberarCommitA = r; });
+    const txEmissaoA = adminDb.transaction(async (trx) => {
+      await trx.raw("SET LOCAL lock_timeout = '4s'");
+      await trx('solicitacoes_svo').where({ id: criadaA.id }).forShare().first('id');
+      await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: criadaA.id }).forShare().first('solicitacao_id');
+      await trx('solicitacoes_svo_credenciais_externas').where({ solicitacao_id: criadaA.id }).forUpdate().first('solicitacao_id');
+      await trx('solicitacoes_svo_recuperacoes_acesso')
+        .where({ solicitacao_id: criadaA.id })
+        .whereNull('usado_em')
+        .whereNull('cancelado_em')
+        .update({ cancelado_em: trx.fn.now(), cancelado_motivo: 'SUBSTITUIDO_POR_NOVA_EMISSAO' });
+      liberarTravaA();
+      await aguardarCommitA;
+    });
+    await travaAAdquirida;
+    const pResgOrdA = request(app)
+      .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+      .send({ codigo_recuperacao: cod1, contato_confirmacao: emailA });
+    await aguardarBloqueioNoPostgres();
+    liberarCommitA();
+    const [, resResgOrdA] = await Promise.all([txEmissaoA, pResgOrdA]);
+    expect(resResgOrdA.status).toBe(401);
+
+    // 1B. Ordem B (disputa HTTP real emissão × resgate): zero 40P01, máximo 1 credencial ativa
+    await resetLimites();
+    const em2 = await request(app)
+      .post(`/api/solicitacoes-svo/${criadaA.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`)
+      .send({
+        canal_verificacao: 'EMAIL_CADASTRADO',
+        identidade_verificada: true,
+        motivo: 'Emissão 2 para disputa concorrente HTTP',
+      });
+    expect(em2.status).toBe(201);
+    const cod2 = em2.body.codigo_recuperacao as string;
+
+    const [resEm3, resResg2] = await Promise.all([
+      request(app)
+        .post(`/api/solicitacoes-svo/${criadaA.id}/recuperacao-acesso/emitir`)
+        .set('Authorization', `Bearer ${tokenGestorSvo}`)
+        .send({
+          canal_verificacao: 'PRESENCIAL_DOCUMENTAL',
+          identidade_verificada: true,
+          motivo: 'Emissão concorrente com resgate do código 2',
+        }),
+      request(app)
+        .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+        .send({ codigo_recuperacao: cod2, contato_confirmacao: emailA }),
+    ]);
+    expect(resEm3.status).toBe(201);
+    expect([200, 401]).toContain(resResg2.status);
+    const ativasAposDisputa = await adminDb('solicitacoes_svo_credenciais_rotacionadas')
+      .where({ solicitacao_id: criadaA.id })
+      .whereNull('revogada_em');
+    expect(ativasAposDisputa.length).toBeLessThanOrEqual(1);
+
+    // 2. Recuperação legítima seguida de segunda recuperação sobre credencial já rotacionada + alteração de contato
+    await resetLimites();
+    const resg3 = await request(app)
+      .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+      .send({ codigo_recuperacao: resEm3.body.codigo_recuperacao, contato_confirmacao: emailA });
+    expect(resg3.status).toBe(200);
+    const credAnterior = resg3.body.credencial as string;
+    const seqAnterior = resg3.body.sequencia as number;
+
+    const em4 = await request(app)
+      .post(`/api/solicitacoes-svo/${criadaA.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`)
+      .send({
+        canal_verificacao: 'PRESENCIAL_DOCUMENTAL',
+        identidade_verificada: true,
+        motivo: 'Recuperação subsequente de credencial rotacionada ativa',
+      });
+    expect(em4.status).toBe(201);
+
+    const emailAtualizado = `novo-${nonce()}@exemplo.invalid`;
+    await adminDb('solicitacoes_svo_dados_externos')
+      .where({ solicitacao_id: criadaA.id })
+      .update({ email_solicitante: emailAtualizado });
+
+    expect(
+      (
+        await request(app)
+          .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+          .send({ codigo_recuperacao: em4.body.codigo_recuperacao, contato_confirmacao: emailA })
+      ).status,
+    ).toBe(401);
+
+    const resg4 = await request(app)
+      .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+      .send({ codigo_recuperacao: em4.body.codigo_recuperacao, contato_confirmacao: emailAtualizado });
+    expect(resg4.status).toBe(200);
+    expect(resg4.body.sequencia).toBe(seqAnterior + 1);
+
+    // Credencial anterior foi revogada; nova credencial funciona
+    expect(
+      (
+        await request(app)
+          .post('/api/solicitacoes-svo/externas/acompanhamento')
+          .send({ protocolo: criadaA.protocolo, credencial: credAnterior })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await request(app)
+          .post('/api/solicitacoes-svo/externas/acompanhamento')
+          .send({ protocolo: criadaA.protocolo, credencial: resg4.body.credencial })
+      ).status,
+    ).toBe(200);
+
+    // 3. Revogação administrativa após rotação × resgate concorrente + bloqueio pós-revogação (API 409 e trigger 23514)
+    await resetLimites();
+    const em5 = await request(app)
+      .post(`/api/solicitacoes-svo/${criadaA.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`)
+      .send({
+        canal_verificacao: 'PRESENCIAL_DOCUMENTAL',
+        identidade_verificada: true,
+        motivo: 'Código emitido antes de revogação administrativa',
+      });
+    expect(em5.status).toBe(201);
+
+    const [resRev, resResg5] = await Promise.all([
+      request(app)
+        .post(`/api/solicitacoes-svo/${criadaA.id}/credencial-externa/revogar`)
+        .set('Authorization', `Bearer ${tokenGestorSvo}`)
+        .send({ motivo: 'Suspensão administrativa por suspeita de exposição' }),
+      request(app)
+        .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+        .send({ codigo_recuperacao: em5.body.codigo_recuperacao, contato_confirmacao: emailAtualizado }),
+    ]);
+    expect(resRev.status).toBe(200);
+    expect([200, 401]).toContain(resResg5.status);
+    // Se o resgate completou antes da revogação entrar na fila, a revogação seguinte revogou a nova credencial
+    if (resResg5.status === 200) {
+      expect(
+        (
+          await request(app)
+            .post('/api/solicitacoes-svo/externas/acompanhamento')
+            .send({ protocolo: criadaA.protocolo, credencial: resResg5.body.credencial })
+        ).status,
+      ).toBe(401);
+    }
+
+    const detalheRev = await request(app)
+      .get(`/api/solicitacoes-svo/${criadaA.id}`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`);
+    expect(detalheRev.status).toBe(200);
+    expect(detalheRev.body.credencial_externa_revogada).toBe(true);
+
+    const emissaoAposRev = await request(app)
+      .post(`/api/solicitacoes-svo/${criadaA.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`)
+      .send({
+        canal_verificacao: 'PRESENCIAL_DOCUMENTAL',
+        identidade_verificada: true,
+        motivo: 'Tentativa ordinária após revogação administrativa',
+      });
+    expect(emissaoAposRev.status).toBe(409);
+    expect(emissaoAposRev.body.codigo).toBe('CREDENCIAL_EXTERNA_REVOGADA');
+
+    await expect(
+      adminDb('solicitacoes_svo_recuperacoes_acesso').insert({
+        solicitacao_id: criadaA.id,
+        codigo_digest: 'c'.repeat(64),
+        versao_chave: 1,
+        canal_verificacao: 'PRESENCIAL_DOCUMENTAL',
+        motivo: 'Tentativa SQL direta após revogação administrativa',
+        emitido_por: gestorSvoId,
+        emitido_em: new Date(),
+        expira_em: new Date(Date.now() + 30 * 60_000),
+      }),
+    ).rejects.toMatchObject({ code: '23514' });
+
+    // 4. Operações paralelas em solicitações distintas, rollback de auditoria e perda de autoridade do atendente
+    await resetLimites();
+    const emailB = `concb-${nonce()}@exemplo.invalid`;
+    const emailC = `concc-${nonce()}@exemplo.invalid`;
+    const criadaB = await criarExterna(emailB, '(79) 99333-2222');
+    const criadaC = await criarExterna(emailC, '(79) 99444-3333');
+
+    const [emB, emC] = await Promise.all([
+      request(app)
+        .post(`/api/solicitacoes-svo/${criadaB.id}/recuperacao-acesso/emitir`)
+        .set('Authorization', `Bearer ${tokenGestorSvo}`)
+        .send({
+          canal_verificacao: 'EMAIL_CADASTRADO',
+          identidade_verificada: true,
+          motivo: 'Emissão paralela solicitação B',
+        }),
+      request(app)
+        .post(`/api/solicitacoes-svo/${criadaC.id}/recuperacao-acesso/emitir`)
+        .set('Authorization', `Bearer ${tokenGestorSvo}`)
+        .send({
+          canal_verificacao: 'EMAIL_CADASTRADO',
+          identidade_verificada: true,
+          motivo: 'Emissão paralela solicitação C',
+        }),
+    ]);
+    expect(emB.status).toBe(201);
+    expect(emC.status).toBe(201);
+
+    const spyAudit = vi.spyOn(auditoriaModel, 'registrar').mockRejectedValueOnce(new Error('Falha auditoria 322'));
+    const falhaAudit = await request(app)
+      .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+      .send({ codigo_recuperacao: emB.body.codigo_recuperacao, contato_confirmacao: emailB });
+    spyAudit.mockRestore();
+    expect(falhaAudit.status).toBe(500);
+    expect(
+      await adminDb('solicitacoes_svo_credenciais_rotacionadas').where({ solicitacao_id: criadaB.id }),
+    ).toHaveLength(0);
+
+    const resgBPosRollback = await request(app)
+      .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+      .send({ codigo_recuperacao: emB.body.codigo_recuperacao, contato_confirmacao: emailB });
+    expect(resgBPosRollback.status).toBe(200);
+
+    // Gestor sem associação SVO e conta com sessão revogada são negados sem emitir código
+    const [gestorSemUnidade] = await adminDb('usuarios')
+      .insert({
+        nome: `Gestor Sem SVO ${nonce()}`,
+        email: `semsvo-${nonce()}@exemplo.invalid`,
+        senha: 'hash',
+        perfil: PERFIS.GESTOR_SVO,
+        tipo_usuario: PERFIS.GESTOR_SVO,
+        ativo: true,
+      })
+      .returning(['id', 'versao_sessao']);
+    idsUsuarios.push(gestorSemUnidade.id);
+    const tokenSemUnidade = assinar(gestorSemUnidade.id, PERFIS.GESTOR_SVO, gestorSemUnidade.versao_sessao);
+    expect(
+      (
+        await request(app)
+          .post(`/api/solicitacoes-svo/${criadaC.id}/recuperacao-acesso/emitir`)
+          .set('Authorization', `Bearer ${tokenSemUnidade}`)
+          .send({
+            canal_verificacao: 'TELEFONE_CADASTRADO',
+            identidade_verificada: true,
+            motivo: 'Tentativa sem vínculo SVO',
+          })
+      ).status,
+    ).toBe(403);
+
+    // 5. Retenção (expurgo) concorrente com resgate em criadaC: sem 40P01 e sem credencial sobrevivente
+    await resetLimites();
+    const [resExpurgo, resResgC] = await Promise.all([
+      adminDb.transaction(async (trx) => {
+        await trx.raw("SET LOCAL lock_timeout = '4s'");
+        await trx('solicitacoes_svo').where({ id: criadaC.id }).forUpdate().first('id');
+        await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: criadaC.id }).forUpdate().first('solicitacao_id');
+        await trx('solicitacoes_svo_recuperacoes_tentativa').where({ solicitacao_id: criadaC.id }).del();
+        await trx('solicitacoes_svo_credenciais_externas').where({ solicitacao_id: criadaC.id }).del();
+        const passado = new Date(Date.now() - 400 * 86400_000);
+        await trx('solicitacoes_svo').where({ id: criadaC.id }).update({
+          criado_em: passado, status: 'CANCELADA', local_ocorrencia: 'Endereço removido', dados_solicitante: 'Solicitação externa',
+        });
+        await trx('solicitacoes_svo_dados_externos').where({ solicitacao_id: criadaC.id }).update({
+          criado_em: passado, nome_solicitante: null, telefone_solicitante: null, email_solicitante: null,
+          cpf_solicitante: null, cnpj_solicitante: null, nome_instituicao: null, nome_falecido: null,
+          documento_falecido: null, numero_imovel: null, complemento_ocorrencia: null, ponto_referencia: null,
+          latitude_ocorrencia: null, longitude_ocorrencia: null, descricao_ocorrencia: null, informacoes_medicas: null,
+          data_hora_ocorrencia: null, motivo_recusa_publico: null, analise_iniciada_em: null, analise_iniciada_por: null,
+          cancelamento_status: null, cancelamento_solicitado_em: null, cancelamento_motivo: null,
+          cancelamento_decidido_em: null, cancelamento_decidido_por: null, cancelamento_justificativa_decisao: null,
+          cancelamento_mensagem_publica: null, encerrado_operacional_em: passado,
+          retencao_ate: new Date(Date.now() - 86400_000), expurgado_em: trx.fn.now(),
+          expurgado_por: gestorSvoId, expurgo_motivo: 'RETENCAO_CONCORRENTE_322',
+        });
+        return 'EXPURGADA';
+      }),
+      request(app)
+        .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+        .send({ codigo_recuperacao: emC.body.codigo_recuperacao, contato_confirmacao: emailC }),
+    ]);
+    expect(resExpurgo).toBe('EXPURGADA');
+    expect([200, 401]).toContain(resResgC.status);
+    expect(await adminDb('solicitacoes_svo_recuperacoes_acesso').where({ solicitacao_id: criadaC.id })).toHaveLength(0);
+    expect(await adminDb('solicitacoes_svo_credenciais_rotacionadas').where({ solicitacao_id: criadaC.id })).toHaveLength(0);
+    if (resResgC.status === 200) {
+      expect(
+        (
+          await request(app)
+            .post('/api/solicitacoes-svo/externas/acompanhamento')
+            .send({ protocolo: criadaC.protocolo, credencial: resResgC.body.credencial })
+        ).status,
+      ).toBe(401);
+    }
   });
 });

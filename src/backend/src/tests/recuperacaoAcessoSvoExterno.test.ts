@@ -65,10 +65,16 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
       await limitarTentativasRecuperacaoAcesso.resetKey(ipKeyGenerator(ip));
     }
     vi.spyOn(db, 'transaction').mockImplementation((async (fn: (trx: unknown) => Promise<unknown>) => {
-      const trx = {
+      const tabela = vi.fn(() => ({
+        where: vi.fn(() => ({
+          forShare: vi.fn(() => ({ first: vi.fn(async () => ({ id: 1 })) })),
+          forUpdate: vi.fn(() => ({ first: vi.fn(async () => ({ id: 1 })) })),
+        })),
+      }));
+      const trx = Object.assign(tabela, {
         isTransaction: true,
         raw: vi.fn().mockResolvedValue({ rows: [{ agora: Math.floor(Date.now() / 1000) }], rowCount: 1 }),
-      };
+      });
       return fn(trx);
     }) as never);
     vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValue(true);
@@ -92,6 +98,7 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
         expurgado_em: null,
         encerrado_operacional_em: null,
         consulta_publica_expira_em: null,
+        credencial_revogada_administrativamente: false,
         verificada_em: new Date('2026-12-06T12:00:00Z'),
       });
       vi.mocked(acompanhamentoExternoSvoModel.cancelarRecuperacoesAtivas).mockResolvedValue(0);
@@ -150,6 +157,7 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
         expurgado_em: new Date('2026-12-01T00:00:00Z'),
         encerrado_operacional_em: new Date('2025-11-01T00:00:00Z'),
         consulta_publica_expira_em: new Date('2025-12-01T00:00:00Z'),
+        credencial_revogada_administrativamente: false,
         verificada_em: new Date('2026-12-06T12:00:00Z'),
       });
       const retida = await request(app)
@@ -172,6 +180,7 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
         expurgado_em: null,
         encerrado_operacional_em: new Date('2026-10-01T00:00:00Z'),
         consulta_publica_expira_em: new Date('2026-10-31T00:00:00Z'),
+        credencial_revogada_administrativamente: false,
         verificada_em: new Date('2026-12-06T12:00:00Z'),
       });
       const expirada = await request(app)
@@ -184,6 +193,29 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
         });
       expect(expirada.status).toBe(409);
       expect(expirada.body.codigo).toBe('PRAZO_ACOMPANHAMENTO_ENCERRADO');
+
+      vi.mocked(acompanhamentoExternoSvoModel.buscarDadosElegibilidadeRecuperacao).mockResolvedValueOnce({
+        solicitacao_id: 77,
+        canal_origem: 'EXTERNA',
+        protocolo: 'SVO-20261206-ABCDEFGHJKLM',
+        status_solicitacao: 'EM_TRIAGEM',
+        anonimizado_em: null,
+        expurgado_em: null,
+        encerrado_operacional_em: null,
+        consulta_publica_expira_em: null,
+        credencial_revogada_administrativamente: true,
+        verificada_em: new Date('2026-12-06T12:00:00Z'),
+      });
+      const revogada = await request(app)
+        .post('/api/solicitacoes-svo/77/recuperacao-acesso/emitir')
+        .set('Authorization', 'Bearer token')
+        .send({
+          canal_verificacao: 'PRESENCIAL_DOCUMENTAL',
+          identidade_verificada: true,
+          motivo: 'Tentativa após revogação administrativa',
+        });
+      expect(revogada.status).toBe(409);
+      expect(revogada.body.codigo).toBe('CREDENCIAL_EXTERNA_REVOGADA');
     });
 
     it('bloqueia perfis não autorizados (403) e GESTOR_SVO sem associação à unidade SVO (403)', async () => {
@@ -234,6 +266,7 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
       expurgado_em: null,
       encerrado_operacional_em: null,
       consulta_publica_expira_em: null,
+      credencial_revogada_administrativamente: false,
       verificada_em: new Date('2026-12-06T12:05:00Z'),
     });
 

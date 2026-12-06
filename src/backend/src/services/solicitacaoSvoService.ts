@@ -35,6 +35,7 @@ export type SolicitacaoSvoDetalhada = SolicitacaoSvo & {
   ordem: OrdemSvo | null;
   analise_iniciada_em: string | null;
   possivel_duplicidade?: boolean;
+  credencial_externa_revogada?: boolean;
   versao_dados?: number;
   cancelamento_status?: string | null;
   cancelamento_pendente?: boolean;
@@ -129,13 +130,16 @@ export const solicitacaoSvoService = {
     if (!solicitacao) {
       throw new AppError('Solicitação SVO não encontrada', 404);
     }
-    const [ordem, analiseIniciadaEm, possivelDuplicidade] = await Promise.all([
+    const [ordem, analiseIniciadaEm, possivelDuplicidade, credencialExternaRevogada] = await Promise.all([
       solicitacaoSvoModel.buscarOrdemAtiva(id),
       solicitacao.canal_origem === 'EXTERNA'
         ? acompanhamentoExternoSvoModel.buscarInicioAnalise(id)
         : Promise.resolve(null),
       solicitacao.canal_origem === 'EXTERNA'
         ? solicitacaoSvoModel.temPossivelDuplicidadeExterna(id)
+        : Promise.resolve(undefined),
+      solicitacao.canal_origem === 'EXTERNA'
+        ? acompanhamentoExternoSvoModel.credencialRevogadaAdministrativamente(id)
         : Promise.resolve(undefined),
     ]);
     const indicadores = solicitacao.canal_origem === 'EXTERNA' ? (await indicadoresExternos([id])).get(id) : undefined;
@@ -146,6 +150,7 @@ export const solicitacaoSvoService = {
       ordem: ordem ?? null,
       analise_iniciada_em: analiseIniciadaEm,
       ...(possivelDuplicidade === undefined ? {} : { possivel_duplicidade: possivelDuplicidade }),
+      ...(credencialExternaRevogada === undefined ? {} : { credencial_externa_revogada: credencialExternaRevogada }),
       ...indicadores,
       ...(pedido ? { pedido_cancelamento: pedido } : {}),
     };

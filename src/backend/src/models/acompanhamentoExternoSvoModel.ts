@@ -100,6 +100,7 @@ export interface ElegibilidadeRecuperacaoAcessoRow {
   expurgado_em: Date | string | null;
   encerrado_operacional_em: Date | string | null;
   consulta_publica_expira_em: Date | string | null;
+  credencial_revogada_administrativamente: boolean;
   verificada_em: Date;
 }
 
@@ -131,6 +132,7 @@ export interface RecuperacaoAcessoAtivaRow {
   expurgado_em: Date | string | null;
   encerrado_operacional_em: Date | string | null;
   consulta_publica_expira_em: Date | string | null;
+  credencial_revogada_administrativamente: boolean;
   verificada_em: Date;
 }
 
@@ -140,6 +142,53 @@ export interface CredencialRotacionadaEmitidaRow {
   sequencia: number;
   versao_credencial: number;
   emitida_em: Date | string;
+}
+
+const MOTIVO_REVOGACAO_ROTACAO = 'ROTACIONADA_POR_RECUPERACAO';
+
+// Diferencia rotação técnica de recuperação de uma revogação administrativa deliberada
+// considerando a credencial mais recente (rotacionada ou raiz).
+const SQL_CREDENCIAL_REVOGADA_ADMINISTRATIVAMENTE = `COALESCE(
+  (
+    SELECT (cr.revogada_em IS NOT NULL AND cr.revogada_motivo IS DISTINCT FROM '${MOTIVO_REVOGACAO_ROTACAO}')
+      FROM solicitacoes_svo_credenciais_rotacionadas AS cr
+     WHERE cr.solicitacao_id = c.solicitacao_id
+     ORDER BY cr.sequencia DESC
+     LIMIT 1
+  ),
+  (c.revogada_em IS NOT NULL AND c.revogada_motivo IS DISTINCT FROM '${MOTIVO_REVOGACAO_ROTACAO}')
+)`;
+
+/**
+ * Ordem canônica de travamento para operações sobre credenciais externas SVO:
+ *   solicitacoes_svo (FOR SHARE)
+ *     -> solicitacoes_svo_dados_externos (FOR SHARE)
+ *     -> solicitacoes_svo_credenciais_externas (FOR UPDATE, incondicional por solicitacao_id)
+ *
+ * Alinhada com retencao_fase3, triagemExternaSvoService, correcaoExternaSvoService e
+ * cancelamentoExternoSvoService, eliminando inversão de locks (40P01) entre emissão,
+ * resgate, revogação (inclusive após rotação) e retenção.
+ */
+async function travarCadeiaExternaCanonica(
+  solicitacaoId: number,
+  conexao: Knex
+): Promise<boolean> {
+  const sol = await conexao('solicitacoes_svo')
+    .where({ id: solicitacaoId })
+    .forShare()
+    .first('id');
+  if (!sol) return false;
+
+  await conexao('solicitacoes_svo_dados_externos')
+    .where({ solicitacao_id: solicitacaoId })
+    .forShare()
+    .first('solicitacao_id');
+
+  const cred = await conexao('solicitacoes_svo_credenciais_externas')
+    .where({ solicitacao_id: solicitacaoId })
+    .forUpdate()
+    .first('solicitacao_id');
+  return Boolean(cred);
 }
 
 const COLUNAS_RETORNO_EMISSAO = [
@@ -352,6 +401,13 @@ export const acompanhamentoExternoSvoModel = {
     conexao: Knex,
     credencialRotacionadaId?: number | null
   ): Promise<boolean> {
+    // Mantém a ordem canônica credenciais_externas (FOR UPDATE) -> credenciais_rotacionadas (FOR UPDATE)
+    const credencialRaiz = await conexao('solicitacoes_svo_credenciais_externas')
+      .where({ solicitacao_id: solicitacaoId })
+      .forUpdate()
+      .first<{ solicitacao_id: number; revogada_em: Date | string | null }>('solicitacao_id', 'revogada_em');
+    if (!credencialRaiz) return false;
+
     if (credencialRotacionadaId != null) {
       const rotacionada = await conexao('solicitacoes_svo_credenciais_rotacionadas')
         .where({ id: credencialRotacionadaId, solicitacao_id: solicitacaoId })
@@ -359,13 +415,8 @@ export const acompanhamentoExternoSvoModel = {
         .forUpdate()
         .first('solicitacao_id');
       if (!rotacionada) return false;
-    } else {
-      const credencial = await conexao('solicitacoes_svo_credenciais_externas')
-        .where({ solicitacao_id: solicitacaoId })
-        .whereNull('revogada_em')
-        .forUpdate()
-        .first('solicitacao_id');
-      if (!credencial) return false;
+    } else if (credencialRaiz.revogada_em !== null) {
+      return false;
     }
 
     const registro = await conexao('solicitacoes_svo_dados_externos as d')
@@ -444,6 +495,22 @@ export const acompanhamentoExternoSvoModel = {
     agora: Date | undefined,
     conexao: Knex = db
   ): Promise<CredencialExternaRevogadaRow | undefined> {
+    // Serializa na ordem canônica mesmo quando a credencial raiz já foi revogada por rotação anterior
+    if (conexao.isTransaction) {
+      const existe = await travarCadeiaExternaCanonica(solicitacaoId, conexao);
+      if (!existe) return undefined;
+    }
+
+    // Cancela códigos de recuperação pendentes antes da revogação das credenciais (ordem 5 -> 6)
+    await conexao('solicitacoes_svo_recuperacoes_acesso')
+      .where({ solicitacao_id: solicitacaoId })
+      .whereNull('usado_em')
+      .whereNull('cancelado_em')
+      .update({
+        cancelado_em: conexao.raw('GREATEST(emitido_em, COALESCE(?::timestamptz, clock_timestamp()))', [agora ?? null]),
+        cancelado_motivo: 'CREDENCIAL_REVOGADA',
+      });
+
     const [atualizada] = await conexao<CredencialExternaRevogadaRow>(
       'solicitacoes_svo_credenciais_externas'
     )
@@ -468,15 +535,6 @@ export const acompanhamentoExternoSvoModel = {
       })
       .returning([...COLUNAS_RETORNO_REVOGACAO]);
 
-    await conexao('solicitacoes_svo_recuperacoes_acesso')
-      .where({ solicitacao_id: solicitacaoId })
-      .whereNull('usado_em')
-      .whereNull('cancelado_em')
-      .update({
-        cancelado_em: conexao.raw('GREATEST(emitido_em, COALESCE(?::timestamptz, clock_timestamp()))', [agora ?? null]),
-        cancelado_motivo: 'CREDENCIAL_REVOGADA',
-      });
-
     await conexao('solicitacoes_svo_recuperacoes_tentativa')
       .where({ solicitacao_id: solicitacaoId })
       .whereNull('descartada_em')
@@ -498,14 +556,24 @@ export const acompanhamentoExternoSvoModel = {
       .first(...COLUNAS_RETORNO_REVOGACAO);
   },
 
+  async credencialRevogadaAdministrativamente(
+    solicitacaoId: number,
+    conexao: Knex = db
+  ): Promise<boolean> {
+    const linha = await conexao('solicitacoes_svo_credenciais_externas as c')
+      .where({ 'c.solicitacao_id': solicitacaoId })
+      .first<{ revogada: boolean }>(
+        conexao.raw(`${SQL_CREDENCIAL_REVOGADA_ADMINISTRATIVAMENTE} AS revogada`)
+      );
+    return Boolean(linha?.revogada);
+  },
+
   async buscarDadosElegibilidadeRecuperacao(
     solicitacaoId: number,
     trx: Knex.Transaction
   ): Promise<ElegibilidadeRecuperacaoAcessoRow | undefined> {
-    await trx('solicitacoes_svo_credenciais_externas')
-      .where({ solicitacao_id: solicitacaoId })
-      .forUpdate()
-      .first('solicitacao_id');
+    const existe = await travarCadeiaExternaCanonica(solicitacaoId, trx);
+    if (!existe) return undefined;
 
     return trx('solicitacoes_svo as s')
       .innerJoin('solicitacoes_svo_dados_externos as d', 'd.solicitacao_id', 's.id')
@@ -520,6 +588,7 @@ export const acompanhamentoExternoSvoModel = {
         'd.expurgado_em',
         'd.encerrado_operacional_em',
         'd.consulta_publica_expira_em',
+        trx.raw(`${SQL_CREDENCIAL_REVOGADA_ADMINISTRATIVAMENTE} AS credencial_revogada_administrativamente`),
         trx.raw('clock_timestamp() AS verificada_em')
       );
   },
@@ -563,21 +632,30 @@ export const acompanhamentoExternoSvoModel = {
     digests: string[],
     trx: Knex.Transaction
   ): Promise<RecuperacaoAcessoAtivaRow | undefined> {
-    const alvo = await trx('solicitacoes_svo_recuperacoes_acesso')
+    // 1. Leitura inicial SEM lock apenas para descobrir a solicitação alvo (nunca autoriza a operação).
+    const descoberta = await trx('solicitacoes_svo_recuperacoes_acesso')
+      .whereIn('codigo_digest', digests)
+      .first<{ id: number; solicitacao_id: number }>('id', 'solicitacao_id');
+    if (!descoberta) return undefined;
+
+    // 2. Adquire locks na ordem canônica: solicitacoes_svo -> dados_externos -> credenciais_externas -> recuperacoes_acesso.
+    // Elimina inversão de locks entre emissão, resgate, revogação e retenção Fase 3.
+    const cadeiaAtiva = await travarCadeiaExternaCanonica(descoberta.solicitacao_id, trx);
+    if (!cadeiaAtiva) return undefined;
+
+    const bloqueada = await trx('solicitacoes_svo_recuperacoes_acesso')
+      .where({ id: descoberta.id, solicitacao_id: descoberta.solicitacao_id })
       .whereIn('codigo_digest', digests)
       .forUpdate()
-      .first<{ id: number; solicitacao_id: number }>('id', 'solicitacao_id');
-    if (!alvo) return undefined;
+      .first<{ id: number }>('id');
+    if (!bloqueada) return undefined;
 
-    await trx('solicitacoes_svo_credenciais_externas')
-      .where({ solicitacao_id: alvo.solicitacao_id })
-      .forUpdate()
-      .first('solicitacao_id');
-
+    // 3. Releitura definitiva sob todos os locks (estado vigente de solicitação, contato, janela e revogação).
     return trx('solicitacoes_svo_recuperacoes_acesso as r')
       .innerJoin('solicitacoes_svo as s', 's.id', 'r.solicitacao_id')
       .innerJoin('solicitacoes_svo_dados_externos as d', 'd.solicitacao_id', 'r.solicitacao_id')
-      .where('r.id', alvo.id)
+      .innerJoin('solicitacoes_svo_credenciais_externas as c', 'c.solicitacao_id', 'r.solicitacao_id')
+      .where({ 'r.id': bloqueada.id, 'r.solicitacao_id': descoberta.solicitacao_id })
       .first<RecuperacaoAcessoAtivaRow>(
         'r.id',
         'r.solicitacao_id',
@@ -598,6 +676,7 @@ export const acompanhamentoExternoSvoModel = {
         'd.expurgado_em',
         'd.encerrado_operacional_em',
         'd.consulta_publica_expira_em',
+        trx.raw(`${SQL_CREDENCIAL_REVOGADA_ADMINISTRATIVAMENTE} AS credencial_revogada_administrativamente`),
         trx.raw('clock_timestamp() AS verificada_em')
       );
   },

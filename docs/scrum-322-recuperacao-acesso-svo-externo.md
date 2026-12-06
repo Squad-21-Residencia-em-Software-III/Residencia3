@@ -37,13 +37,37 @@ Foi adotado o fluxo de **recuperação assistida por atendente autorizado com ve
    - sob lock `FOR UPDATE` em transação única: marca `usado_em`, **revoga imediatamente a credencial anterior** (inicial e/ou rotacionada anterior com motivo `ROTACIONADA_POR_RECUPERACAO`), descarta eventual envelope pendente de criação, grava o digest `HMAC-SHA-256` da **nova credencial secreta de 256 bits** em `solicitacoes_svo_credenciais_rotacionadas`, audita `CONCLUIU_RECUPERACAO_ACESSO_SVO_EXTERNO solicitacao_id=<id> sequencia=<n>` (sem segredo e sem contato) e devolve `{ protocolo, credencial, emitida_em, versao_credencial, sequencia }` **uma única vez** com `no-store`.
 3. O novo segredo passa a autorizar imediatamente acompanhamento (`POST`/`GET`), correção (`POST /correcao`) e pedido de cancelamento (`POST /pedido-cancelamento`); o segredo anterior deixa de autorizar imediatamente.
 
-## 3. Segurança, menor privilégio e retenção (LGPD)
+## 3. Concorrência, ordem canônica de locks, revogação administrativa e autoridade
+
+- **Ordem canônica de locks (elimina inversão de locks / `40P01`):**
+  1. *(Operações internas)* `usuarios (FOR SHARE)` → `gestores_unidades (FOR SHARE)` — revalida na mesma transação conta ativa, perfil vigente, sessão (`usuarioDoToken`) e associação à unidade SVO (`estaAssociadoPorNome(..., true)`), impedindo emissão/revogação por atendente que perdeu autoridade concorrentemente;
+  2. `solicitacoes_svo (FOR SHARE / FOR UPDATE)`;
+  3. `solicitacoes_svo_dados_externos (FOR SHARE / FOR UPDATE)`;
+  4. `solicitacoes_svo_credenciais_externas (FOR UPDATE)` — trava **incondicional** por `solicitacao_id`, mesmo quando a credencial raiz já foi rotacionada (`revogada_em IS NOT NULL`);
+  5. `solicitacoes_svo_recuperacoes_acesso (FOR UPDATE)`;
+  6. `solicitacoes_svo_credenciais_rotacionadas (FOR UPDATE)`.
+  - No resgate público (`POST /api/solicitacoes-svo/externas/recuperar-acesso`), o código é localizado inicialmente por digest **sem lock** apenas para descobrir `solicitacao_id`; essa leitura inicial nunca autoriza a operação. Em seguida, a transação adquire os locks na ordem canônica (`2 → 3 → 4 → 5 → 6`) e relê sob lock o código, contato atual cadastrado (`email_solicitante` / `telefone_solicitante`), estado de retenção, janela pública de 30 dias e status de revogação antes de rotacionar.
+  - A ordem é totalmente compatível com `retencao_fase3.aplicar('externa')` (que trava `solicitacoes_svo` e `solicitacoes_svo_dados_externos` em `FOR UPDATE` antes de apagar `solicitacoes_svo_credenciais_externas` em cascata), `triagemExternaSvoService`, `correcaoExternaSvoService` e `cancelamentoExternoSvoService`, sem lock global (operações em solicitações distintas correm em paralelo).
+- **Distinção entre rotação técnica e revogação administrativa deliberada:**
+  - A rotação durante recuperação grava `revogada_motivo = 'ROTACIONADA_POR_RECUPERACAO'` (motivo técnico reservado, bloqueado para uso manual via endpoint de revogação).
+  - Qualquer revogação administrativa explícita (`POST /api/solicitacoes-svo/:id/credencial-externa/revogar`) cancela códigos de recuperação pendentes (`CREDENCIAL_REVOGADA`), revoga a credencial ativa (raiz ou rotacionada) com o motivo administrativo e **impede emissão e resgate ordinários** (`409 CREDENCIAL_EXTERNA_REVOGADA` para o atendente, `401 RECUPERACAO_ACESSO_INVALIDA` genérico para o público, e reforço nos triggers `validar_emissao_recuperacao_acesso_svo` e `validar_credencial_rotacionada_svo`).
+  - Recuperações subsequentes de uma credencial ativa já rotacionada continuam permitidas (a credencial mais recente está ativa).
+  - **Decisão institucional pendente documentada:** por padrão seguro, acesso revogado administrativamente não é restabelecido por recuperação ordinária. Caso a instituição aprove futuramente um fluxo de restabelecimento pós-revogação administrativa, deverá existir ação explícita, autorizada e auditada separadamente.
+- **Conferência institucional de identidade:** a declaração `identidade_verificada: true` registra responsabilidade operacional do atendente autorizado pelos canais oficiais; o sistema não realiza verificação biométrica/documental automatizada nem envia SMS/e-mail inexistente.
+
+## 4. Segurança, menor privilégio e retenção (LGPD)
 - **Menor privilégio (`frotas_app`):** nas novas tabelas `solicitacoes_svo_recuperacoes_acesso` e `solicitacoes_svo_credenciais_rotacionadas`, a role da aplicação possui apenas `SELECT`, `INSERT` e `UPDATE` restrito por coluna, **sem `UPDATE` em `codigo_digest`/`segredo_digest`**, sem `DELETE` e sem `TRUNCATE`.
-- **Retenção Fase 3 (`SCRUM-295`):** ambas as tabelas referenciam `solicitacoes_svo_credenciais_externas(solicitacao_id) ON DELETE CASCADE`, garantindo que o expurgo autorizado da rotina de retenção elimine automaticamente códigos de recuperação e credenciais rotacionadas, sem reaparecimento posterior.
-- **Armazenamento no cliente:** código, contato e novo segredo existem apenas em memória da página, nunca em URL, `localStorage` ou `sessionStorage`, e são limpos ao fechar, iniciar nova consulta ou sair da tela.
+- **Retenção Fase 3 (`SCRUM-295`):** ambas as tabelas referenciam `solicitacoes_svo_credenciais_externas(solicitacao_id) ON DELETE CASCADE`, garantindo que o expurgo autorizado da rotina de retenção elimine automaticamente códigos de recuperação e credenciais rotacionadas, sem reaparecimento posterior e sem estender a janela pública de 30 dias.
+- **Armazenamento no cliente:** código, contato e novo segredo existem apenas em memória da página (descartados ao fechar, trocar registro/sessão ou perder acesso), nunca em URL, `localStorage` ou `sessionStorage`.
 - **Roll-forward:** a migration `20261206140000_scrum_322_recuperacao_acesso_svo_externo.js` bloqueia `down()` caso existam registros de recuperação ou credenciais rotacionadas persistidos.
 
-## 4. Evolução futura com provedor institucional de entrega
+## 5. Inventário de capacidade para RBAC dinâmico (`SCRUM-414` / `SCRUM-418`)
+
+| Capacidade funcional | Rota backend | Perfis atualmente autorizados | Escopo / sensibilidade |
+| :--- | :--- | :--- | :--- |
+| Emissão assistida de código de recuperação de acesso externo SVO | `POST /api/solicitacoes-svo/:id/recuperacao-acesso/emitir` | `ADMINISTRADOR`, `GESTOR_SVO` (associado à unidade SVO, com revalidação transacional de conta, sessão e vínculo) | Alta sensibilidade: inicia rotação de acesso a solicitação externa. Exige `identidade_verificada: true`, canal institucional e motivo (5–200 chars); não amplia acesso a documentos/dados médicos protegidos. |
+
+## 6. Evolução futura com provedor institucional de entrega
 Caso a FSPH venha a homologar infraestrutura institucional de e-mail transacional (com SPF/DKIM/DMARC, TLS obrigatório e controle de entrega) ou SMS corporativo:
 1. Aprovar institucionalmente o canal, atualização do aviso de privacidade e retenção de logs do provedor;
 2. Conectar um adaptador de entrega à emissão do código de uso único preservando expiração curta, limite de tentativas, anti-enumeração, revogação da credencial anterior e auditoria sem conteúdo sensível.

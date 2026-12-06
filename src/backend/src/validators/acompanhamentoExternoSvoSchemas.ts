@@ -113,7 +113,11 @@ export const revogarCredencialExternaSchema = z.strictObject(
       .string({ error: 'O motivo da revogação é obrigatório' })
       .trim()
       .min(3, 'O motivo da revogação deve ter pelo menos 3 caracteres')
-      .max(120, 'O motivo da revogação deve ter no máximo 120 caracteres'),
+      .max(120, 'O motivo da revogação deve ter no máximo 120 caracteres')
+      .refine(
+        (valor) => valor.toUpperCase() !== 'ROTACIONADA_POR_RECUPERACAO',
+        'Motivo reservado para rotação técnica de recuperação'
+      ),
   },
   { error: 'Campo não permitido na revogação da credencial externa' }
 );

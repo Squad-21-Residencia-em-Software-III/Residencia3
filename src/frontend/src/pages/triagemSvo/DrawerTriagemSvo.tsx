@@ -338,7 +338,16 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
   }
 
   async function emitirCodigoRecuperacao() {
-    if (!detalhe || detalhe.id !== solicitacaoId || !podeAnalisar || !chamadoExterno || acaoAtiva.current) return;
+    if (
+      !detalhe ||
+      detalhe.id !== solicitacaoId ||
+      !podeAnalisar ||
+      !chamadoExterno ||
+      detalhe.credencial_externa_revogada ||
+      acaoAtiva.current
+    ) {
+      return;
+    }
     const limpo = motivoRecuperacao.trim();
     if (!identidadeVerificada || limpo.length < 5 || limpo.length > 200 || /[\u0000-\u001f\u007f]/.test(limpo)) {
       setConfirmarRecuperacao(false);
@@ -370,7 +379,11 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
     } catch (error) {
       if (acao !== ultimaAcao.current) return;
       if (invalidarAcesso(error)) return;
-      invalidarSnapshotExterno(error, id);
+      const snapshotInvalidado = invalidarSnapshotExterno(error, id);
+      if (error instanceof ApiError && error.status === 409) {
+        setModoRecuperacao(false);
+        if (!snapshotInvalidado) void carregar(id);
+      }
       setErroRecuperacao(mensagemDeErro(error));
     } finally {
       if (acao === ultimaAcao.current) {
@@ -930,7 +943,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                   <h3 id="recuperacao-acesso-svo" className="text-sm font-bold text-slate-900">
                     Recuperação assistida de acesso
                   </h3>
-                  {!modoRecuperacao && (
+                  {!modoRecuperacao && !detalhe.credencial_externa_revogada && (
                     <Button
                       size="sm"
                       variant="outline"
@@ -946,11 +959,18 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada }: Drawe
                     </Button>
                   )}
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                  O portal público não possui envio automático por e-mail ou SMS. Após comprovar a identidade do
-                  solicitante pelos canais oficiais da FSPH, emita um código temporário (30 minutos, uso único) para que
-                  o próprio titular gere um novo segredo e revogue o anterior.
-                </p>
+                {detalhe.credencial_externa_revogada ? (
+                  <Alert tone="warning" className="mt-3">
+                    O acesso externo desta solicitação foi revogado administrativamente. A emissão ordinária de código
+                    de recuperação permanece bloqueada.
+                  </Alert>
+                ) : (
+                  <p className="mt-2 text-xs leading-relaxed text-slate-600">
+                    O portal público não possui envio automático por e-mail ou SMS. Após comprovar a identidade do
+                    solicitante pelos canais oficiais da FSPH, emita um código temporário (30 minutos, uso único) para que
+                    o próprio titular gere um novo segredo e revogue o anterior.
+                  </p>
+                )}
 
                 {erroRecuperacao && (
                   <Alert tone="danger" className="mt-3">
