@@ -48,6 +48,7 @@ export interface ResultadoExclusaoSolicitacaoViagem {
 export interface SolicitacaoViagemDetalhada extends SolicitacaoViagem {
   unidade_nome: string | null;
   solicitante_nome: string;
+  possui_vinculo_operacional?: boolean;
 }
 
 // Solicitação vista pelo próprio solicitante, com o agendamento vigente (se houver)
@@ -58,6 +59,7 @@ export interface SolicitacaoViagemDoSolicitante extends SolicitacaoViagem {
   veiculo_placa: string | null;
   veiculo_modelo: string | null;
   motorista_nome: string | null;
+  possui_vinculo_operacional?: boolean;
 }
 
 export interface FiltrosSolicitacoesViagem {
@@ -128,6 +130,7 @@ export const solicitacaoViagemModel = {
           WHERE vf.solicitacao_id = sv.id AND vf.status <> 'CANCELADA' ORDER BY vf.id DESC LIMIT 1) AS inicio_planejado`))
         .select(db.raw(`(SELECT ${FIM_PLANEJADO_SQL} FROM viagens_frota vf
           WHERE vf.solicitacao_id = sv.id AND vf.status <> 'CANCELADA' ORDER BY vf.id DESC LIMIT 1) AS fim_planejado`))
+        .select(db.raw('EXISTS (SELECT 1 FROM viagens_frota vf_ex WHERE vf_ex.solicitacao_id = sv.id) AS possui_vinculo_operacional'))
         .orderBy([{ column: 'sv.data_saida_desejada' }, { column: 'sv.id' }])
         .limit(filtros.limite)
         .offset((filtros.pagina - 1) * filtros.limite),
@@ -176,7 +179,8 @@ export const solicitacaoViagemModel = {
           'viagem.fim_planejado',
           'viagem.placa as veiculo_placa',
           'viagem.modelo as veiculo_modelo',
-          'viagem.motorista_nome as motorista_nome'
+          'viagem.motorista_nome as motorista_nome',
+          db.raw('EXISTS (SELECT 1 FROM viagens_frota vf_ex WHERE vf_ex.solicitacao_id = sv.id) AS possui_vinculo_operacional')
         )
         .orderBy([
           { column: 'sv.data_saida_desejada', order: 'desc' },

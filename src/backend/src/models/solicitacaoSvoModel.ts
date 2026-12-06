@@ -128,8 +128,8 @@ export const solicitacaoSvoModel = {
       .first(...COLUNAS_SOLICITACAO_SVO, 'excluida_em', 'excluida_por');
   },
 
-  async possuiOrdemVinculada(solicitacaoId: number, trx: Knex.Transaction): Promise<boolean> {
-    const ordem = await trx('ordens_svo')
+  async possuiOrdemVinculada(solicitacaoId: number, conexao: Knex = db): Promise<boolean> {
+    const ordem = await conexao('ordens_svo')
       .where({ solicitacao_id: solicitacaoId })
       .first('id');
     return Boolean(ordem);

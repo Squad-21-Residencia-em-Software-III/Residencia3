@@ -161,6 +161,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
     setMensagemCancelamento('');
     setModoRecusa(false);
     setModoExclusao(false);
+    setConfirmarExclusao(false);
     setMotivoExclusao('');
     setErroMotivoExclusao(null);
     setErroExclusao(null);
@@ -211,6 +212,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
     setErroRecusa(null);
     setRecusadaAgora(false);
     setModoExclusao(false);
+    setConfirmarExclusao(false);
     setMotivoExclusao('');
     setErroMotivoExclusao(null);
     setErroExclusao(null);
@@ -618,7 +620,15 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
     detalhe !== null &&
     !chamadoExterno &&
     ['EM_TRIAGEM', 'RECUSADA', 'CANCELADA'].includes(detalhe.status) &&
-    !detalhe.ordem;
+    !detalhe.ordem &&
+    !detalhe.possui_vinculo_operacional;
+
+  useLayoutEffect(() => {
+    if (podeExcluirInterna) return;
+    setModoExclusao(false);
+    setConfirmarExclusao(false);
+    setErroMotivoExclusao(null);
+  }, [podeExcluirInterna]);
   // Uma única trava para as ações concorrentes do mesmo chamado (confirmar, recusar, excluir, iniciar análise)
   const ocupado = enviando || iniciandoAnalise;
 

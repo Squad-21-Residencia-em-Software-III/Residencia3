@@ -35,6 +35,7 @@ async function indicadoresExternos(ids: number[]) {
 // Solicitação com a ordem de coleta ativa, quando houver (BL27)
 export type SolicitacaoSvoDetalhada = SolicitacaoSvo & {
   ordem: OrdemSvo | null;
+  possui_vinculo_operacional?: boolean;
   analise_iniciada_em: string | null;
   possivel_duplicidade?: boolean;
   versao_dados?: number;
@@ -156,8 +157,9 @@ export const solicitacaoSvoService = {
     if (!solicitacao) {
       throw new AppError('Solicitação SVO não encontrada', 404);
     }
-    const [ordem, analiseIniciadaEm, possivelDuplicidade] = await Promise.all([
+    const [ordem, possuiVinculo, analiseIniciadaEm, possivelDuplicidade] = await Promise.all([
       solicitacaoSvoModel.buscarOrdemAtiva(id),
+      solicitacaoSvoModel.possuiOrdemVinculada(id),
       solicitacao.canal_origem === 'EXTERNA'
         ? acompanhamentoExternoSvoModel.buscarInicioAnalise(id)
         : Promise.resolve(null),
@@ -171,6 +173,7 @@ export const solicitacaoSvoService = {
     return {
       ...solicitacao,
       ordem: ordem ?? null,
+      possui_vinculo_operacional: Boolean(possuiVinculo || ordem),
       analise_iniciada_em: analiseIniciadaEm,
       ...(possivelDuplicidade === undefined ? {} : { possivel_duplicidade: possivelDuplicidade }),
       ...indicadores,

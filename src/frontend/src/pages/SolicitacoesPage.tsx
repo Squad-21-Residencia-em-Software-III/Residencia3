@@ -360,6 +360,7 @@ function SolicitacoesAdministrativas() {
       podeExcluirPermissao &&
       (podeAnalisar || solicitacao.solicitante_id === usuario?.id) &&
       ['PENDENTE_APROVACAO', 'RECUSADA', 'CANCELADA', 'EXPIRADA'].includes(solicitacao.status) &&
+      !solicitacao.possui_vinculo_operacional &&
       !solicitacao.viagem_id,
     );
 

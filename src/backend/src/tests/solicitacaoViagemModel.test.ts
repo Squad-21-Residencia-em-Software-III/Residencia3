@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 type Chamada = [metodo: string, argumentos: unknown[]];
 
 const { dbMock, estado } = vi.hoisted(() => ({
-  dbMock: vi.fn(),
+  dbMock: Object.assign(vi.fn(), { raw: vi.fn((sql: string) => sql) }),
   estado: { chamadas: [] as Chamada[][], dados: [] as unknown[], total: '0' },
 }));
 
@@ -42,6 +42,7 @@ describe('solicitacaoViagemModel.listarDoSolicitante', () => {
     vi.resetAllMocks();
     estado.chamadas = [];
     dbMock.mockImplementation(() => criarConsulta([]));
+    dbMock.raw.mockImplementation((sql: string) => sql);
   });
 
   it('filtra pelo solicitante e pelo status, com paginação', async () => {
@@ -73,6 +74,10 @@ describe('solicitacaoViagemModel.listarDoSolicitante', () => {
     const consultaDados = estado.chamadas[1];
     const joinRaw = consultaDados.find(([metodo]) => metodo === 'joinRaw');
     expect(String(joinRaw?.[1][0])).toMatch(/LEFT JOIN LATERAL[\s\S]*vf\.solicitacao_id = sv\.id[\s\S]*<> 'CANCELADA'/);
+    const selectChamada = consultaDados.find(([metodo]) => metodo === 'select');
+    expect(selectChamada?.[1]).toEqual(
+      expect.arrayContaining([expect.stringMatching(/EXISTS \(SELECT 1 FROM viagens_frota.*possui_vinculo_operacional/)]),
+    );
     expect(consultaDados.filter(([metodo]) => metodo === 'where')).toEqual([['where', ['sv.solicitante_id', 7]]]);
   });
 });

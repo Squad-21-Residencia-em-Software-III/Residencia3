@@ -1214,4 +1214,46 @@ describe('TriagemSvoPage: chamados externos (SCRUM-270)', () => {
     expect(await within(painel).findByText('Portal público')).toBeInTheDocument();
     expect(within(painel).queryByText('Não informado')).not.toBeInTheDocument();
   });
+
+  it('SCRUM-317: oculta Excluir em SVO interna com possui_vinculo_operacional=true mesmo com ordem=null e limpa modo em 409', async () => {
+    const internaHist = solicitacao(12, { status: 'CANCELADA', canal_origem: 'INTERNA' });
+    const internaConflito = solicitacao(13, { status: 'EM_TRIAGEM', canal_origem: 'INTERNA' });
+    api.listar.mockResolvedValue(lista([internaHist, internaConflito]));
+    let buscas13 = 0;
+    api.buscarPorId.mockImplementation(async (id: number) => {
+      if (id === 12) {
+        return { ...internaHist, ordem: null, possui_vinculo_operacional: true };
+      }
+      buscas13 += 1;
+      return {
+        ...internaConflito,
+        ordem: null,
+        possui_vinculo_operacional: buscas13 > 1,
+      };
+    });
+    api.excluir.mockRejectedValueOnce(new ApiError('Já existe ordem vinculada a esta solicitação SVO.', 409));
+
+    const user = userEvent.setup();
+    render(<TriagemSvoPage />);
+
+    // Ordem histórica/cancelada (ordem=null, possui_vinculo_operacional=true) não oferece Excluir
+    let painel = await abrirSolicitacao(12);
+    expect(await within(painel).findByText('Interna')).toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+    await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+
+    // Conflito 409 recarrega detalhe, invalida formulário/confirmação e oculta Excluir
+    painel = await abrirSolicitacao(13);
+    await user.click(await within(painel).findByRole('button', { name: /^Excluir$/ }));
+    await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'Motivo válido SVO interno');
+    await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+    const dialogo = await screen.findByRole('alertdialog');
+    await user.click(within(dialogo).getByRole('button', { name: 'Confirmar exclusão' }));
+
+    await waitFor(() => expect(buscas13).toBeGreaterThanOrEqual(2));
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(await within(painel).findByText('Já existe ordem vinculada a esta solicitação SVO.')).toBeInTheDocument();
+    expect(within(painel).queryByLabelText(/Motivo da exclusão/)).not.toBeInTheDocument();
+    expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+  });
 });

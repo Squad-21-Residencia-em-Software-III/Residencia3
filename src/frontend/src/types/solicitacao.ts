@@ -39,6 +39,8 @@ export interface SolicitacaoViagem {
   unidade_id?: number | null; // nula nas solicitações anteriores à escolha de unidade
   unidade_nome?: string | null; // join com unidades.nome
   viagem_id?: number | null; // preenchido em /minhas quando houver viagem ativa
+  /** Indica se existe qualquer viagem vinculada (ativa ou histórica/cancelada), bloqueando exclusão lógica (SCRUM-317). */
+  possui_vinculo_operacional?: boolean;
 }
 
 export type NovaSolicitacaoInput = Omit<SolicitacaoViagem, 'id' | 'status' | 'motivo_recusa'>;

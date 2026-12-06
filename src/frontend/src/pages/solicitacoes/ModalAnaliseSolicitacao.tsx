@@ -15,7 +15,7 @@ import {
 import { Alert, Avatar, Badge, Button, ConfirmDialog, Drawer, IdBadge, PlacaMercosul, Textarea } from '../../components/ui';
 import { erroDaJustificativa } from '../../utils/justificativaRecusa';
 import type { BadgeTone } from '../../components/ui';
-import { mensagemDeErro } from '../../services/api/http';
+import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { solicitacoesApi } from '../../services/api/solicitacoesApi';
 import type {
   DisponibilidadeSolicitacao,
@@ -212,6 +212,13 @@ export function ModalAnaliseSolicitacao({
     setErroDisponibilidade(null);
   }, [solicitacao?.status]);
 
+  useLayoutEffect(() => {
+    if (podeExcluir) return;
+    setModoExclusao(false);
+    setConfirmarExclusaoAberto(false);
+    setErroMotivoExclusao(null);
+  }, [podeExcluir]);
+
   const iniciarOperacao = (id: number) => {
     if (operacoesPendentesRef.current.has(id)) return false;
     const proximas = new Set(operacoesPendentesRef.current);
@@ -342,7 +349,7 @@ export function ModalAnaliseSolicitacao({
   };
 
   const handleConfirmarExclusao = async () => {
-    if (!onExcluir) return;
+    if (!onExcluir || !podeExcluir) return;
     const id = solicitacao.id;
     const idOperacao = idSessao;
     const contextoOperacao = contextoSessao;
@@ -364,6 +371,9 @@ export function ModalAnaliseSolicitacao({
     } catch (error) {
       if (sessaoEstaAtiva(idOperacao, contextoOperacao)) {
         setConfirmarExclusaoAberto(false);
+        if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
+          setModoExclusao(false);
+        }
         setErro(mensagemDeErro(error));
       }
     } finally {

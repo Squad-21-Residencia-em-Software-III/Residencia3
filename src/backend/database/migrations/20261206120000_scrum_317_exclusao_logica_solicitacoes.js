@@ -106,26 +106,36 @@ exports.up = async (knex) => {
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
     AS $$
+    DECLARE
+      v_excluida_em TIMESTAMPTZ;
     BEGIN
       IF TG_TABLE_NAME = 'viagens_frota' AND NEW.solicitacao_id IS NOT NULL THEN
-        IF EXISTS (
-          SELECT 1 FROM solicitacoes_viagem
-          WHERE id = NEW.solicitacao_id AND excluida_em IS NOT NULL
-        ) THEN
+        -- FOR SHARE conflita com FOR NO KEY UPDATE/FOR UPDATE do UPDATE de excluida_em,
+        -- eliminando write-skew MVCC entre exclusão lógica e criação/reassociação de vínculo
+        -- sem introduzir lock global nem alterar a ordem canônica solicitação -> viagem.
+        SELECT excluida_em INTO v_excluida_em
+          FROM solicitacoes_viagem
+         WHERE id = NEW.solicitacao_id
+         FOR SHARE;
+        IF v_excluida_em IS NOT NULL THEN
           RAISE EXCEPTION 'Não é possível vincular viagem a uma solicitação excluída logicamente.'
             USING ERRCODE = '23514';
         END IF;
       ELSIF TG_TABLE_NAME = 'ordens_svo' AND NEW.solicitacao_id IS NOT NULL THEN
-        IF EXISTS (
-          SELECT 1 FROM solicitacoes_svo
-          WHERE id = NEW.solicitacao_id AND excluida_em IS NOT NULL
-        ) THEN
+        SELECT excluida_em INTO v_excluida_em
+          FROM solicitacoes_svo
+         WHERE id = NEW.solicitacao_id
+         FOR SHARE;
+        IF v_excluida_em IS NOT NULL THEN
           RAISE EXCEPTION 'Não é possível vincular ordem de coleta a uma solicitação SVO excluída logicamente.'
             USING ERRCODE = '23514';
         END IF;
       END IF;
       RETURN NEW;
     END $$;
+
+    REVOKE ALL ON FUNCTION proteger_exclusao_logica_solicitacoes() FROM PUBLIC;
+    REVOKE ALL ON FUNCTION impedir_vinculo_solicitacao_excluida() FROM PUBLIC;
 
     CREATE TRIGGER trg_proteger_exclusao_logica_solicitacao_viagem
       BEFORE INSERT OR UPDATE ON solicitacoes_viagem
@@ -142,6 +152,38 @@ exports.up = async (knex) => {
     CREATE TRIGGER trg_impedir_ordem_solicitacao_svo_excluida
       BEFORE INSERT OR UPDATE OF solicitacao_id ON ordens_svo
       FOR EACH ROW EXECUTE FUNCTION impedir_vinculo_solicitacao_excluida();
+
+    -- Propaga somente SELECT (excluida_em) para roles restritas de expiração já provisionadas
+    -- em bancos existentes (upgrade antes do reprovisionamento), sem ampliar outros privilégios.
+    DO $$
+    DECLARE
+      v_role name;
+    BEGIN
+      FOR v_role IN
+        SELECT DISTINCT r.rolname
+          FROM pg_roles r
+          JOIN information_schema.column_privileges cp_sel
+            ON cp_sel.grantee = r.rolname
+           AND cp_sel.table_schema = current_schema()
+           AND cp_sel.table_name = 'solicitacoes_viagem'
+           AND cp_sel.column_name = 'data_saida_desejada'
+           AND cp_sel.privilege_type = 'SELECT'
+          JOIN information_schema.column_privileges cp_upd
+            ON cp_upd.grantee = r.rolname
+           AND cp_upd.table_schema = current_schema()
+           AND cp_upd.table_name = 'solicitacoes_viagem'
+           AND cp_upd.column_name = 'status'
+           AND cp_upd.privilege_type = 'UPDATE'
+         WHERE NOT r.rolsuper
+           AND NOT has_table_privilege(r.oid, format('%I.solicitacoes_viagem', current_schema()), 'SELECT')
+      LOOP
+        EXECUTE format(
+          'GRANT SELECT (excluida_em) ON TABLE %I.solicitacoes_viagem TO %I',
+          current_schema(),
+          v_role
+        );
+      END LOOP;
+    END $$;
   `);
 };
 
