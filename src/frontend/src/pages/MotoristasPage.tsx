@@ -329,7 +329,8 @@ function ListagemMotoristas() {
                     <td>{m.categoria_cnh}</td>
                     <td>
                       <span className="flex items-center gap-2">
-                        {formatarData(m.validade_cnh)}
+                        {/* SCRUM-327: a tabela base usa wrap-anywhere; sem isto a data quebrava em "31/12/2" + "030" */}
+                        <span className="whitespace-nowrap">{formatarData(m.validade_cnh)}</span>
                         {/* SCRUM-309: validade fora dos limites aparece como "Cadastro incompleto" (revise validade) */}
                         <IndicadorCnh indicacao={m.situacao_cnh} />
                       </span>
