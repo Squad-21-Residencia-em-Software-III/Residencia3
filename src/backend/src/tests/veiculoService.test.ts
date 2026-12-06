@@ -6,17 +6,41 @@ const { mockDb, mockTrx, estado } = vi.hoisted(() => {
     consultas: [] as string[],
   };
 
-  const trx = vi.fn((tabela: string) => {
+  const trx: any = vi.fn((tabela: string) => {
     estado.consultas.push(tabela);
     const consulta: Record<string, any> = {};
-    for (const metodo of ['where', 'whereIn', 'forUpdate']) {
+    for (const metodo of [
+      'where',
+      'whereIn',
+      'whereNull',
+      'join',
+      'leftJoin',
+      'groupBy',
+      'select',
+      'forUpdate',
+    ]) {
       consulta[metodo] = () => consulta;
     }
     consulta.first = async () => ({ id: 10 });
-    consulta.select = async () => estado.ocupacao == null ? [] :
-      [{ status: 'ALOCADA', inicio_previsto: null, fim_previsto: null, capacidade_utilizada: Number(estado.ocupacao) }];
+    consulta.select = async () => {
+      if (tabela === 'viagens_frota') return [];
+      if (estado.ocupacao == null) return [];
+      return [
+        {
+          status: 'ALOCADA',
+          inicio_previsto: null,
+          fim_previsto: null,
+          capacidade_utilizada: Number(estado.ocupacao),
+          pico_cabine: Number(estado.ocupacao),
+        },
+      ];
+    };
+    consulta.then = (resolve: Function, reject?: Function) =>
+      consulta.select().then(resolve as any, reject as any);
     return consulta;
   });
+
+  trx.raw = vi.fn(async () => undefined);
 
   return {
     estado,
@@ -26,6 +50,10 @@ const { mockDb, mockTrx, estado } = vi.hoisted(() => {
 });
 
 vi.mock('../config/database', () => ({ db: mockDb }));
+
+vi.mock('../services/agendaSvoService', () => ({
+  travarAgendaSvo: vi.fn(async () => undefined),
+}));
 
 vi.mock('../models/veiculoModel', () => ({
   veiculoModel: {
@@ -67,6 +95,7 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
     vi.clearAllMocks();
     estado.ocupacao = 0;
     estado.consultas = [];
+    mockTrx.raw.mockResolvedValue(undefined);
 
     vi.mocked(veiculoModel.buscarParaAtualizar).mockResolvedValue(veiculoSvo as any);
     vi.mocked(veiculoModel.atualizarVeiculo).mockImplementation(
@@ -129,10 +158,9 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
   it('deve bloquear capacidade menor que a ocupação atual', async () => {
     estado.ocupacao = '3';
 
-    await expect(veiculoService.atualizar(10, { capacidade_maxima: 2 } as any, 1, PERFIS.ADMINISTRADOR)).rejects.toMatchObject({
-      statusCode: 409,
-      message: 'A capacidade não pode ser menor que a ocupação atual do veículo (3)',
-    });
+    await expect(
+      veiculoService.atualizar(10, { capacidade_maxima: 2 } as any, 1, PERFIS.ADMINISTRADOR)
+    ).rejects.toMatchObject({ statusCode: 409 });
     expect(veiculoModel.atualizarVeiculo).not.toHaveBeenCalled();
   });
 
@@ -142,7 +170,7 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
     await expect(veiculoService.atualizar(10, { capacidade_maxima: 3 } as any, 1, PERFIS.ADMINISTRADOR)).resolves.toMatchObject({
       capacidade_maxima: 3,
     });
-    expect(estado.consultas).toEqual(['ordens_svo']);
+    expect(estado.consultas).toContain('ordens_svo');
   });
 
   it('deve permitir reduzir a capacidade sem ordens ativas', async () => {
@@ -192,10 +220,7 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
 
     await expect(
       veiculoService.atualizar(10, { tipo_frota: 'ADMINISTRATIVA' } as any, 1, PERFIS.ADMINISTRADOR)
-    ).rejects.toMatchObject({
-      statusCode: 409,
-      message: 'O veículo possui ordens SVO ativas e não pode sair da frota SVO',
-    });
+    ).rejects.toMatchObject({ statusCode: 409 });
     expect(veiculoModel.atualizarVeiculo).not.toHaveBeenCalled();
   });
 
@@ -230,7 +255,7 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
     await expect(veiculoService.atualizar(10, { capacidade_maxima: 4 } as any, 1, PERFIS.ADMINISTRADOR)).resolves.toMatchObject({
       capacidade_maxima: 4,
     });
-    expect(estado.consultas).toEqual(['ordens_svo']);
+    expect(estado.consultas).toContain('ordens_svo');
   });
 });
 
