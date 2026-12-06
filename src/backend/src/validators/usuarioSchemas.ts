@@ -2,6 +2,10 @@ import { z } from 'zod';
 import { LISTA_PERFIS } from '../constants/perfis';
 import { emailSchema, senhaSchema } from './comuns';
 
+const emailDeCadastroSchema = emailSchema.refine(
+  (email) => !email.endsWith('@arquivado.fsph.invalid'), 'Domínio de e-mail reservado',
+);
+
 const nomeSchema = z
   .string({ error: 'O nome é obrigatório' })
   .trim()
@@ -12,20 +16,20 @@ const perfilSchema = z.enum(LISTA_PERFIS, { error: `Perfil inválido. Valores ac
 
 export const criarUsuarioSchema = z.object({
   nome: nomeSchema,
-  email: emailSchema,
+  email: emailDeCadastroSchema,
   senha: senhaSchema,
   perfil: perfilSchema,
 });
 
 export const criarIntegranteSvoSchema = criarUsuarioSchema.omit({ perfil: true }).strict();
-export const atualizarIntegranteSvoSchema = z.strictObject({ nome: nomeSchema.optional(), email: emailSchema.optional() })
+export const atualizarIntegranteSvoSchema = z.strictObject({ nome: nomeSchema.optional(), email: emailDeCadastroSchema.optional() })
   .refine((dados) => Object.keys(dados).length > 0, { message: 'Informe nome ou e-mail' });
 
 export const atualizarUsuarioSchema = z
   .strictObject(
     {
       nome: nomeSchema.optional(),
-      email: emailSchema.optional(),
+      email: emailDeCadastroSchema.optional(),
       perfil: perfilSchema.optional(),
       ativo: z.boolean({ error: 'O campo ativo deve ser true ou false' }).optional(),
     },

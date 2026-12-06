@@ -64,8 +64,8 @@ async function registrarTentativaRecusada(usuarioId: number | null, acao: string
 const agoraEmSegundos = () => Math.floor(Date.now() / 1000);
 
 function semDadosSensiveis(usuario: UsuarioComSenha): Usuario {
-  const { senha: _hash, versao_sessao: _versao, ...usuarioPublico } = usuario;
-  return usuarioPublico;
+  const { id, nome, email, tipo_usuario, perfil, ativo } = usuario;
+  return { id, nome, email, tipo_usuario, perfil, ativo };
 }
 
 function assinar(usuario: UsuarioComSenha, typ: TipoToken, expiraEm: number, sessaoExp: number, sid: string): string {

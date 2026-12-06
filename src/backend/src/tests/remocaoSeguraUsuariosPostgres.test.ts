@@ -245,6 +245,16 @@ describe.skipIf(!habilitado)('SCRUM-408 — Remoção segura de usuários em Pos
       ).status,
     ).toBe(401);
 
+    const emailReservado = `removido+${contaHist.id}@arquivado.fsph.invalid`;
+    const loginArquivado = await request(app).post('/api/auth/login')
+      .set('Origin', 'http://localhost:5173')
+      .send({ email: emailReservado, senha: 'SenhaHist@408' });
+    expect(loginArquivado.status).toBe(401);
+    const cadastroReservado = await request(app).post('/api/usuarios')
+      .set('Authorization', `Bearer ${tokenAdmin}`)
+      .send({ nome: 'Cadastro reservado', email: emailReservado, senha: 'SenhaForte@408', perfil: PERFIS.SOLICITANTE });
+    expect(cadastroReservado.status).toBe(400);
+
     // Reativação via API (409) e via SQL direto (trigger 23514) bloqueadas
     const reativar = await request(app)
       .patch(`/api/usuarios/${contaHist.id}`)

@@ -75,7 +75,7 @@ exports.up = async (knex) => {
         SELECT usuario_id INTO usuario FROM motoristas WHERE id = usuario;
         IF usuario IS NULL THEN RETURN NEW; END IF;
       END IF;
-      SELECT ativo AND removido_em IS NULL INTO elegivel FROM usuarios WHERE id = usuario FOR SHARE;
+      SELECT removido_em IS NULL INTO elegivel FROM usuarios WHERE id = usuario FOR SHARE;
       IF NOT FOUND THEN
         RAISE EXCEPTION 'SCRUM-408: conta não encontrada para novo vínculo'
           USING ERRCODE = '23503', CONSTRAINT = 'usuario_disponivel_para_vinculo';
