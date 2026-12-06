@@ -7,6 +7,7 @@ import {
   criarUsuarioSchema,
   listarUsuariosSchema,
   redefinirSenhaSchema,
+  removerUsuarioSchema,
 } from '../validators/usuarioSchemas';
 
 export const usuarioController = {
@@ -41,5 +42,16 @@ export const usuarioController = {
     const { senha } = redefinirSenhaSchema.parse(req.body);
     await usuarioService.redefinirSenha(id, senha, usuarioAutenticado(req).id);
     res.status(204).send();
+  },
+
+  async avaliarElegibilidadeRemocao(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    res.json(await usuarioService.avaliarElegibilidadeRemocao(id, usuarioAutenticado(req).id));
+  },
+
+  async remover(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    const dados = removerUsuarioSchema.parse(req.body ?? {});
+    res.json(await usuarioService.remover(id, dados, usuarioAutenticado(req).id));
   },
 };
