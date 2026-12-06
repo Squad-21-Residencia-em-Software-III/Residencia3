@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, Eye } from 'lucide-react';
 import {
@@ -132,7 +132,7 @@ export default function SolicitacoesPage() {
 
 function SolicitacoesAdministrativas() {
   const navigate = useNavigate();
-  const { usuario } = useAuth();
+  const { usuario, geracaoSessao, versaoSessao } = useAuth();
   const { pode } = usePermissao();
   // Gestores veem as solicitações encaminhadas; os demais, só as próprias (GET /minhas)
   const verTodas = pode('solicitacoes.listarTodas');
@@ -140,6 +140,18 @@ function SolicitacoesAdministrativas() {
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
   const nomeUsuario = usuario?.nome ?? '';
+  const contextoListagem = JSON.stringify([
+    geracaoSessao,
+    versaoSessao,
+    usuario?.id,
+    usuario?.perfil,
+    verTodas,
+    nomeUsuario,
+  ]);
+  const contextoListagemRef = useRef(contextoListagem);
+  const idRecarregamentoRef = useRef(0);
+  const idFeedbackRef = useRef(0);
+  const sequenciaSessaoAnaliseRef = useRef(0);
 
   const [solicitacoes, setSolicitacoes] = useState<SolicitacaoViagem[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -160,13 +172,37 @@ function SolicitacoesAdministrativas() {
     ordenacao.coluna === coluna ? ordenacao.direcao : undefined;
 
   const [modalNovaAberto, setModalNovaAberto] = useState(false);
-  const [solicitacaoEmAnalise, setSolicitacaoEmAnalise] = useState<SolicitacaoViagem | null>(null);
+  const [selecaoAnalise, setSelecaoAnalise] = useState<{
+    idSessao: number;
+    contexto: string;
+    solicitacao: SolicitacaoViagem;
+  } | null>(null);
+  const solicitacaoEmAnalise = selecaoAnalise?.contexto === contextoListagem
+    ? solicitacoes.find((s) => s.id === selecaoAnalise.solicitacao.id) ?? null
+    : null;
+  const idSessaoAnalise = solicitacaoEmAnalise ? selecaoAnalise?.idSessao ?? null : null;
   useMarcarReferenciaLida('SOLICITACAO_VIAGEM', solicitacaoEmAnalise?.id);
 
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
 
+  useLayoutEffect(() => {
+    if (contextoListagemRef.current === contextoListagem) return;
+    contextoListagemRef.current = contextoListagem;
+    idRecarregamentoRef.current += 1;
+    idFeedbackRef.current += 1;
+    setSolicitacoes([]);
+    setErroCarga(null);
+    setCarregando(true);
+    setSelecaoAnalise(null);
+    setMensagemSucesso(null);
+    setMensagemErro(null);
+  }, [contextoListagem]);
+
   const exibirFeedback = (msg: string, isError = false) => {
+    if (contextoListagemRef.current !== contextoListagem) return;
+    const contexto = contextoListagem;
+    const idFeedback = ++idFeedbackRef.current;
     if (isError) {
       setMensagemErro(msg);
       setMensagemSucesso(null);
@@ -175,33 +211,63 @@ function SolicitacoesAdministrativas() {
       setMensagemErro(null);
     }
     setTimeout(() => {
+      if (contextoListagemRef.current !== contexto || idFeedbackRef.current !== idFeedback) return;
       setMensagemSucesso(null);
       setMensagemErro(null);
     }, 4000);
   };
 
   const recarregar = useCallback(async () => {
+    const contexto = contextoListagem;
+    if (contextoListagemRef.current !== contexto) return;
+    const idRecarregamento = ++idRecarregamentoRef.current;
+    const aindaAtual = () =>
+      contextoListagemRef.current === contexto && idRecarregamentoRef.current === idRecarregamento;
     try {
-      setSolicitacoes(
-        verTodas
-          ? await solicitacoesApi.listar()
-          : // /minhas não devolve o nome do solicitante: é o próprio usuário
-            (await solicitacoesApi.listarMinhas()).map((s) => ({
-              ...s,
-              solicitante_nome: s.solicitante_nome ?? nomeUsuario,
-            })),
-      );
+      const resultado = verTodas
+        ? await solicitacoesApi.listar()
+        : // /minhas não devolve o nome do solicitante: é o próprio usuário
+          (await solicitacoesApi.listarMinhas()).map((s) => ({
+            ...s,
+            solicitante_nome: s.solicitante_nome ?? nomeUsuario,
+          }));
+      if (!aindaAtual()) return;
+      setSolicitacoes(resultado);
       setErroCarga(null);
     } catch (error) {
+      if (!aindaAtual()) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (aindaAtual()) setCarregando(false);
     }
-  }, [verTodas, nomeUsuario]);
+  }, [contextoListagem, verTodas, nomeUsuario]);
 
   useEffect(() => {
     void recarregar();
   }, [recarregar]);
+
+  useEffect(() => {
+    if (
+      !selecaoAnalise ||
+      solicitacoes.some((s) => s.id === selecaoAnalise.solicitacao.id)
+    ) {
+      return;
+    }
+    setSelecaoAnalise((atual) =>
+      atual?.idSessao === selecaoAnalise.idSessao ? null : atual,
+    );
+  }, [selecaoAnalise, solicitacoes]);
+
+  const abrirAnalise = (solicitacao: SolicitacaoViagem) => {
+    setSelecaoAnalise({
+      idSessao: ++sequenciaSessaoAnaliseRef.current,
+      contexto: contextoListagem,
+      solicitacao,
+    });
+  };
+  const fecharAnalise = (idSessao: number) => {
+    setSelecaoAnalise((atual) => (atual?.idSessao === idSessao ? null : atual));
+  };
 
   const totais = useMemo(
     () => ({
@@ -249,20 +315,36 @@ function SolicitacoesAdministrativas() {
 
   // Ações de Decisão: os erros da API são exibidos dentro do modal que disparou a ação
   const handleAprovar = async (id: number) => {
-    await solicitacoesApi.aprovar(id);
+    const contexto = contextoListagem;
+    try {
+      await solicitacoesApi.aprovar(id);
+    } catch (error) {
+      await recarregar();
+      throw error;
+    }
     await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${id} aprovada com sucesso! Liberada para agendamento.`);
   };
 
   const handleRecusar = async (id: number, motivo: string) => {
-    await solicitacoesApi.recusar(id, motivo);
+    const contexto = contextoListagem;
+    try {
+      await solicitacoesApi.recusar(id, motivo);
+    } catch (error) {
+      await recarregar();
+      throw error;
+    }
     await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${id} foi recusada.`);
   };
 
   const handleSalvarNova = async (nova: NovaSolicitacaoApiInput) => {
+    const contexto = contextoListagem;
     const criada = await solicitacoesApi.criar(nova);
     await recarregar();
+    if (contextoListagemRef.current !== contexto) return;
     exibirFeedback(`Solicitação #${criada.id} cadastrada com sucesso! Aguardando análise.`);
   };
 
@@ -407,7 +489,7 @@ function SolicitacoesAdministrativas() {
               ordenadas.map((s) => (
                 <tr
                   key={s.id}
-                  onClick={() => setSolicitacaoEmAnalise(s)}
+                  onClick={() => abrirAnalise(s)}
                   data-selecionada={solicitacaoEmAnalise?.id === s.id || undefined}
                   className="cursor-pointer data-selecionada:!bg-primary-soft"
                   title="Clique para ver os detalhes da solicitação"
@@ -469,7 +551,7 @@ function SolicitacoesAdministrativas() {
                         size="sm"
                         variant="primary"
                         className="whitespace-nowrap"
-                        onClick={() => setSolicitacaoEmAnalise(s)}
+                        onClick={() => abrirAnalise(s)}
                       >
                         Analisar
                       </Button>
@@ -487,7 +569,7 @@ function SolicitacoesAdministrativas() {
                         size="sm"
                         variant="outline"
                         className="whitespace-nowrap"
-                        onClick={() => setSolicitacaoEmAnalise(s)}
+                        onClick={() => abrirAnalise(s)}
                       >
                         <Eye size={14} className="mr-1" /> Detalhes
                       </Button>
@@ -506,7 +588,9 @@ function SolicitacoesAdministrativas() {
       {/* Painel lateral: montado sempre, para animar a abertura e o fechamento */}
       <ModalAnaliseSolicitacao
         solicitacao={solicitacaoEmAnalise}
-        onClose={() => setSolicitacaoEmAnalise(null)}
+        idSessao={idSessaoAnalise}
+        contextoSessao={JSON.stringify([contextoListagem, podeAnalisar])}
+        onClose={fecharAnalise}
         podeDecidir={podeAnalisar}
         onAprovar={handleAprovar}
         onRecusar={handleRecusar}

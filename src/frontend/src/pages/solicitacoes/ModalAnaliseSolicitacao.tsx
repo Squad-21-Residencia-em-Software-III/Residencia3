@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -29,7 +29,9 @@ import { SecaoRoteiroAdministrativo } from './SecaoRoteiroAdministrativo';
 interface ModalAnaliseSolicitacaoProps {
   /** Solicitação exibida no painel lateral; null fecha o painel (com animação). */
   solicitacao: SolicitacaoViagem | null;
-  onClose: () => void;
+  idSessao?: number | null;
+  contextoSessao?: string;
+  onClose: (idSessao: number) => void;
   onAprovar: (id: number) => Promise<void>;
   /** Toda recusa exige justificativa (até 200 caracteres). */
   onRecusar: (id: number, motivo: string) => Promise<void>;
@@ -77,6 +79,8 @@ function formatarDataHora(iso?: string | null): string {
 
 export function ModalAnaliseSolicitacao({
   solicitacao: solicitacaoProp,
+  idSessao: idSessaoProp,
+  contextoSessao = '',
   onClose,
   onAprovar,
   onRecusar,
@@ -84,36 +88,109 @@ export function ModalAnaliseSolicitacao({
   podeDecidir = true,
   onRoteiroRevisado,
 }: ModalAnaliseSolicitacaoProps) {
+  const idSessao = idSessaoProp === undefined ? solicitacaoProp?.id ?? null : idSessaoProp;
   // Depois de uma revisão do roteiro aqui, o trajeto do topo mostra a versão nova
   const [trajetoRevisado, setTrajetoRevisado] = useState<{ id: number; origem: string; destino: string } | null>(null);
   const [modoRecusa, setModoRecusa] = useState(false);
   const [motivoRecusa, setMotivoRecusa] = useState('');
   const [erroMotivo, setErroMotivo] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [processando, setProcessando] = useState(false);
   const [disponibilidade, setDisponibilidade] = useState<DisponibilidadeSolicitacao | null>(null);
   const [carregandoDisponibilidade, setCarregandoDisponibilidade] = useState(false);
   const [erroDisponibilidade, setErroDisponibilidade] = useState<string | null>(null);
   // Incrementado por "Tentar novamente" para repetir a consulta sem fechar o modal.
   const [tentativaDisponibilidade, setTentativaDisponibilidade] = useState(0);
+  const [operacoesPendentes, setOperacoesPendentes] = useState<ReadonlySet<number>>(() => new Set());
+  const operacoesPendentesRef = useRef(new Set<number>());
 
-  // Mantém a última solicitação enquanto o painel anima o fechamento
-  const [ultima, setUltima] = useState<SolicitacaoViagem | null>(solicitacaoProp);
-  if (solicitacaoProp && solicitacaoProp !== ultima) {
-    if (solicitacaoProp.id !== ultima?.id) {
-      // Outra solicitação: descarta a recusa em andamento e a disponibilidade anterior
-      setModoRecusa(false);
-      setMotivoRecusa('');
-      setErroMotivo(null);
-      setErro(null);
-      setProcessando(false);
-      setDisponibilidade(null);
-      setErroDisponibilidade(null);
-    }
-    setUltima(solicitacaoProp);
+  // Mantém os dados visíveis até o Drawer terminar a animação de fechamento.
+  const ultimaRef = useRef<{
+    idSessao: number;
+    contextoSessao: string;
+    solicitacao: SolicitacaoViagem;
+  } | null>(
+    solicitacaoProp && idSessao !== null
+      ? { idSessao, contextoSessao, solicitacao: solicitacaoProp }
+      : null,
+  );
+  if (
+    solicitacaoProp &&
+    idSessao !== null &&
+    (ultimaRef.current?.idSessao !== idSessao ||
+      ultimaRef.current.contextoSessao !== contextoSessao ||
+      ultimaRef.current.solicitacao !== solicitacaoProp)
+  ) {
+    ultimaRef.current = { idSessao, contextoSessao, solicitacao: solicitacaoProp };
   }
-  const solicitacao = solicitacaoProp ?? ultima;
-  const aberto = solicitacaoProp !== null;
+  const selecaoVisual =
+    solicitacaoProp && idSessao !== null
+      ? { idSessao, contextoSessao, solicitacao: solicitacaoProp }
+      : ultimaRef.current?.contextoSessao === contextoSessao
+        ? ultimaRef.current
+        : null;
+  const solicitacao = selecaoVisual?.solicitacao ?? null;
+  const idSessaoVisual = selecaoVisual?.idSessao ?? null;
+  const contextoVisual = selecaoVisual?.contextoSessao ?? contextoSessao;
+  const aberto = solicitacaoProp !== null && idSessao !== null;
+  const sessaoAtivaRef = useRef({ idSessao, contextoSessao });
+  const statusRef = useRef(solicitacao?.status ?? null);
+
+  const sessaoEstaAtiva = useCallback(
+    (idEsperado: number | null, contextoEsperado: string) =>
+      idEsperado !== null &&
+      sessaoAtivaRef.current.idSessao === idEsperado &&
+      sessaoAtivaRef.current.contextoSessao === contextoEsperado,
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (
+      sessaoAtivaRef.current.idSessao === idSessao &&
+      sessaoAtivaRef.current.contextoSessao === contextoSessao
+    ) {
+      return;
+    }
+    sessaoAtivaRef.current = { idSessao, contextoSessao };
+    if (idSessao === null) return;
+    setTrajetoRevisado(null);
+    setModoRecusa(false);
+    setMotivoRecusa('');
+    setErroMotivo(null);
+    setErro(null);
+    setDisponibilidade(null);
+    setCarregandoDisponibilidade(false);
+    setErroDisponibilidade(null);
+    setTentativaDisponibilidade(0);
+  }, [contextoSessao, idSessao]);
+
+  useLayoutEffect(() => {
+    const status = solicitacao?.status ?? null;
+    if (statusRef.current === status) return;
+    statusRef.current = status;
+    setModoRecusa(false);
+    setMotivoRecusa('');
+    setErroMotivo(null);
+    setErro(null);
+    setDisponibilidade(null);
+    setCarregandoDisponibilidade(false);
+    setErroDisponibilidade(null);
+  }, [solicitacao?.status]);
+
+  const iniciarOperacao = (id: number) => {
+    if (operacoesPendentesRef.current.has(id)) return false;
+    const proximas = new Set(operacoesPendentesRef.current);
+    proximas.add(id);
+    operacoesPendentesRef.current = proximas;
+    setOperacoesPendentes(proximas);
+    return true;
+  };
+  const encerrarOperacao = (id: number) => {
+    if (!operacoesPendentesRef.current.has(id)) return;
+    const proximas = new Set(operacoesPendentesRef.current);
+    proximas.delete(id);
+    operacoesPendentesRef.current = proximas;
+    setOperacoesPendentes(proximas);
+  };
 
   // Consulta de disponibilidade no período pretendido (SCRUM-73).
   // A API libera essa rota somente para o Gestor de Frota.
@@ -123,59 +200,97 @@ export function ModalAnaliseSolicitacao({
   const solicitacaoId = solicitacao?.id;
 
   useEffect(() => {
-    if (!solicitacaoId || !podeConsultarDisponibilidade) return;
+    if (!aberto || !solicitacaoId || !podeConsultarDisponibilidade) {
+      setCarregandoDisponibilidade(false);
+      return;
+    }
     let ativo = true;
+    const aindaAtual = () => ativo && sessaoEstaAtiva(idSessao, contextoSessao);
     setCarregandoDisponibilidade(true);
+    setDisponibilidade(null);
     setErroDisponibilidade(null);
     solicitacoesApi
       .consultarDisponibilidade(solicitacaoId)
       .then((resultado) => {
-        if (ativo) setDisponibilidade(resultado);
+        if (aindaAtual()) setDisponibilidade(resultado);
       })
       .catch((error) => {
-        if (!ativo) return;
+        if (!aindaAtual()) return;
         setDisponibilidade(null);
         setErroDisponibilidade(mensagemDeErro(error));
       })
       .finally(() => {
-        if (ativo) setCarregandoDisponibilidade(false);
+        if (aindaAtual()) setCarregandoDisponibilidade(false);
       });
     return () => {
       ativo = false;
     };
-  }, [solicitacaoId, podeConsultarDisponibilidade, tentativaDisponibilidade]);
+  }, [
+    aberto,
+    contextoSessao,
+    idSessao,
+    podeConsultarDisponibilidade,
+    sessaoEstaAtiva,
+    solicitacaoId,
+    solicitacao?.status,
+    tentativaDisponibilidade,
+  ]);
 
   if (!solicitacao) return null;
   const trajeto = trajetoRevisado?.id === solicitacao.id ? trajetoRevisado : solicitacao;
+  const processando = operacoesPendentes.has(solicitacao.id);
+
+  const fecharPainel = (
+    idEsperado: number | null = idSessao,
+    contextoEsperado = contextoSessao,
+  ) => {
+    if (idEsperado === null || !sessaoEstaAtiva(idEsperado, contextoEsperado)) return false;
+    sessaoAtivaRef.current = { idSessao: null, contextoSessao: contextoEsperado };
+    onClose(idEsperado);
+    return true;
+  };
 
   const handleConfirmarAprovacao = async () => {
+    const id = solicitacao.id;
+    const idOperacao = idSessao;
+    const contextoOperacao = contextoSessao;
+    if (!sessaoEstaAtiva(idOperacao, contextoOperacao) || !iniciarOperacao(id)) return;
     setErro(null);
-    setProcessando(true);
     try {
-      await onAprovar(solicitacao.id);
-      onClose();
+      await onAprovar(id);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) {
+        fecharPainel(idOperacao, contextoOperacao);
+      }
     } catch (error) {
-      setErro(mensagemDeErro(error));
-      setProcessando(false);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) setErro(mensagemDeErro(error));
+    } finally {
+      encerrarOperacao(id);
     }
   };
 
   const handleConfirmarRecusa = async () => {
+    const id = solicitacao.id;
+    const idOperacao = idSessao;
+    const contextoOperacao = contextoSessao;
+    if (!sessaoEstaAtiva(idOperacao, contextoOperacao)) return;
     const motivoLimpo = motivoRecusa.trim();
     const erroJustificativa = erroDaJustificativa(motivoRecusa);
     if (erroJustificativa) {
       setErroMotivo(erroJustificativa);
       return;
     }
+    if (!iniciarOperacao(id)) return;
     setErroMotivo(null);
     setErro(null);
-    setProcessando(true);
     try {
-      await onRecusar(solicitacao.id, motivoLimpo);
-      onClose();
+      await onRecusar(id, motivoLimpo);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) {
+        fecharPainel(idOperacao, contextoOperacao);
+      }
     } catch (error) {
-      setErro(mensagemDeErro(error));
-      setProcessando(false);
+      if (sessaoEstaAtiva(idOperacao, contextoOperacao)) setErro(mensagemDeErro(error));
+    } finally {
+      encerrarOperacao(id);
     }
   };
 
@@ -186,13 +301,17 @@ export function ModalAnaliseSolicitacao({
 
   const rodape = (
     <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" onClick={onClose}>
+      <Button variant="ghost" onClick={() => fecharPainel(idSessao, contextoSessao)}>
         Fechar
       </Button>
 
       {solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && (
         <>
-          <Button variant="danger-outline" onClick={() => setModoRecusa(true)}>
+          <Button
+            variant="danger-outline"
+            onClick={() => setModoRecusa(true)}
+            disabled={processando}
+          >
             <XCircle size={15} className="mr-1.5" />
             Recusar
           </Button>
@@ -207,8 +326,7 @@ export function ModalAnaliseSolicitacao({
         <Button
           variant="primary"
           onClick={() => {
-            onClose();
-            onAgendar(solicitacao);
+            if (fecharPainel(idSessao, contextoSessao)) onAgendar(solicitacao);
           }}
         >
           Agendar Viagem <ArrowRight size={14} className="ml-1.5" />
@@ -221,7 +339,7 @@ export function ModalAnaliseSolicitacao({
     <Drawer
       telaInteira
       isOpen={aberto}
-      onClose={onClose}
+      onClose={() => fecharPainel(idSessao, contextoSessao)}
       width="max-w-[520px]"
       title={
         <div className="flex items-center gap-2.5">
@@ -289,13 +407,22 @@ export function ModalAnaliseSolicitacao({
         {/* Roteiro versionado com paradas (SCRUM-282 / API da SCRUM-281) */}
         {editorParadasDisponivel() && (
           <SecaoRoteiroAdministrativo
-            key={solicitacao.id}
+            key={JSON.stringify([idSessaoVisual, solicitacao.id, contextoVisual])}
             solicitacaoId={solicitacao.id}
             statusSolicitacao={solicitacao.status}
             podeRevisar={podeDecidir}
             onRevisado={(roteiro) => {
-              setTrajetoRevisado({ id: roteiro.solicitacaoId, origem: roteiro.origem.endereco, destino: roteiro.destino.endereco });
-              onRoteiroRevisado?.();
+              if (
+                roteiro.solicitacaoId === solicitacao.id &&
+                sessaoEstaAtiva(idSessaoVisual, contextoVisual)
+              ) {
+                setTrajetoRevisado({
+                  id: roteiro.solicitacaoId,
+                  origem: roteiro.origem.endereco,
+                  destino: roteiro.destino.endereco,
+                });
+              }
+              if (contextoVisual === contextoSessao) onRoteiroRevisado?.();
             }}
           />
         )}
@@ -325,7 +452,7 @@ export function ModalAnaliseSolicitacao({
             </Button>
           </Alert>
         )}
-        {disponibilidade && (
+        {podeConsultarDisponibilidade && disponibilidade && (
           <div
             className={cn(
               'rounded-md border px-4 py-3',
@@ -434,7 +561,7 @@ export function ModalAnaliseSolicitacao({
         )}
 
         {/* 6. Modo de Recusa com Justificativa (SCRUM-74) */}
-        {modoRecusa && (
+        {modoRecusa && solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && (
           <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
             <Textarea
               id="motivo-recusa-input"
