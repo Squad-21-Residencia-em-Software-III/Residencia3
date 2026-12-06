@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 // Os serviços destas suítes são simulados; os registros consultados pelo controle de frota também.
-vi.mock('../config/database', () => ({ db: () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }) }));
+vi.mock('../config/database', () => ({ db: Object.assign(
+  () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }),
+  { transaction: (executar: (trx: unknown) => unknown) => executar({}) },
+) }));
 
 import { PERFIS, type Perfil } from '../constants/perfis';
 
@@ -11,6 +14,19 @@ vi.mock('../services/authService', () => ({
     usuarioDoToken: vi.fn(),
   },
 }));
+
+vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  buscarAtor: async () => {
+    const { id } = await authService.usuarioDoToken('token-teste');
+    return { id, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 };
+  },
+  buscarConcessoes: async () => {
+    const { perfil } = await authService.usuarioDoToken('token-teste');
+    const adm = { codigo: 'manutencoes.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
+    if (perfil === 'ADMINISTRADOR') return [adm, { ...adm, operacao: 'SVO' }];
+    return perfil === 'GESTOR_FROTA' ? [adm] : [];
+  },
+} }));
 
 vi.mock('../services/manutencaoService', () => ({
   manutencaoService: {
@@ -195,7 +211,7 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
       expect(resposta.status).toBe(200);
       expect(resposta.body).toHaveLength(1);
       expect(resposta.body[0].veiculo_placa).toBe('IAI-2026');
-      expect(manutencaoService.listarPorVeiculo).toHaveBeenCalledWith(1);
+      expect(manutencaoService.listarPorVeiculo).toHaveBeenCalledWith(1, expect.anything(), {});
     });
 
     it('deve retornar 403 se o perfil for GESTOR_SVO', async () => {
@@ -243,7 +259,9 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
           data_fim: '2026-12-31',
           busca: 'oleo',
         },
-        expect.objectContaining({ id: 9, perfil: PERFIS.GESTOR_FROTA })
+        expect.objectContaining({ id: 9,
+          concessoes: [expect.objectContaining({ codigo: 'manutencoes.consultar', operacao: 'ADM' })],
+        }), {}
       );
     });
 
@@ -251,7 +269,7 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
       autenticarComo(PERFIS.ADMINISTRADOR);
       vi.mocked(manutencaoService.listar).mockResolvedValueOnce(pagina as never);
       await request(app).get('/api/manutencoes').set('Authorization', token);
-      expect(manutencaoService.listar).toHaveBeenCalledWith({ pagina: 1, limite: 100 }, expect.anything());
+      expect(manutencaoService.listar).toHaveBeenCalledWith({ pagina: 1, limite: 100 }, expect.anything(), {});
     });
 
     it.each([

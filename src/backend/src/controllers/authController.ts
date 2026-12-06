@@ -36,6 +36,7 @@ const ACOES_INTEGRADAS = new Set([
   'abastecimentos.consultar',
   'auditoria.consultar',
   'documentos.consultar_vencimentos',
+  'manutencoes.consultar',
   'notificacoes.consultar_metricas',
   'usuarios.consultar',
   'unidades.consultar',

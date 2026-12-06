@@ -37,16 +37,18 @@ vi.mock('../models/classesAcessoModel', () => ({
       const criarAdm = { codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' };
       const criarSvo = { ...veiculosSvo[0], codigo: criarAdm.codigo };
       const abastecimentosAdm = { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
+      const manutencaoAdm = { ...abastecimentosAdm, codigo: 'manutencoes.consultar' };
+      const manutencaoSvo = { ...manutencaoAdm, operacao: 'SVO' };
       const abastecimentosSvo = { ...abastecimentosAdm, operacao: 'SVO' };
       const unidades = { codigo: 'unidades.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' };
       const unidadesAdmin = ['unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico']
         .map((codigo) => ({ ...unidades, codigo }));
       return perfil === 'ADMINISTRADOR' ? [
         { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' },
-        documento, criarAdm, criarSvo, ...veiculosSvo, abastecimentosAdm, abastecimentosSvo, unidades, ...unidadesAdmin,
+        documento, criarAdm, criarSvo, ...veiculosSvo, abastecimentosAdm, abastecimentosSvo, manutencaoAdm, manutencaoSvo, unidades, ...unidadesAdmin,
         { codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true, bloqueada: false },
         { codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false, bloqueada: false },
-      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm, abastecimentosAdm, unidades]
+      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm, abastecimentosAdm, manutencaoAdm, unidades]
         : perfil === 'GESTOR_SVO' ? [criarSvo, ...veiculosSvo, unidades]
         : perfil === 'MOTORISTA_FROTA' ? [{ ...abastecimentosAdm, alcance: 'VINCULADO' }, unidades]
         : perfil === 'MOTORISTA_SVO' ? [{ ...abastecimentosSvo, alcance: 'VINCULADO' }, unidades]
@@ -128,6 +130,7 @@ const MATRIZ: Regra[] = [
   ['put', '/api/veiculos/1', [A, GF, GS], true],
 
   ['post', '/api/abastecimentos', [A, GF, MF, MS]],
+  ['get', '/api/abastecimentos', [A, GF, MF, MS]],
   ['get', '/api/abastecimentos/veiculo/1', [A, GF, MF, MS]],
 
   ['get', '/api/solicitacoes-viagem', [A, GF]],
@@ -139,6 +142,7 @@ const MATRIZ: Regra[] = [
   ['delete', '/api/solicitacoes-viagem/1', [A, S, GF, GS]],
 
   ['post', '/api/manutencoes', [A, GF]],
+  ['get', '/api/manutencoes', [A, GF]],
   ['get', '/api/manutencoes/veiculo/1', [A, GF]],
   ['put', '/api/manutencoes/1', [A, GF]],
   ['patch', '/api/manutencoes/1/status', [A, GF]],
