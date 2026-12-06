@@ -21,6 +21,8 @@ abastecimentoRoutes.post(
   restringirFrotaAdministrativa('veiculo-body'), abastecimentoController.criar
 );
 
+abastecimentoRoutes.get('/', abastecimentoController.listar);
+
 abastecimentoRoutes.get(
   '/veiculo/:veiculoId', abastecimentoController.listarPorVeiculo
 );

@@ -18,10 +18,15 @@ vi.mock('../services/authService', () => ({
 
 vi.mock('../models/classesAcessoModel', () => ({
   classesAcessoModel: {
-    buscarAtor: async () => ({ id: 1, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 }),
+    buscarAtor: async () => {
+      const { id } = await authService.usuarioDoToken('token-teste');
+      return { id, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 };
+    },
     buscarConcessoes: async () => {
       const { perfil } = await authService.usuarioDoToken('token-teste');
-      return perfil === 'MOTORISTA_FROTA' ? [{ codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'VINCULADO' }] : [];
+      const adm = { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
+      if (perfil === 'ADMINISTRADOR') return [adm, { ...adm, operacao: 'SVO' }];
+      return perfil === 'MOTORISTA_FROTA' ? [{ ...adm, alcance: 'VINCULADO' }] : [];
     },
   },
 }));
@@ -30,6 +35,7 @@ vi.mock('../services/abastecimentoService', () => ({
   abastecimentoService: {
     criar: vi.fn(),
     listarPorVeiculo: vi.fn(),
+    listar: vi.fn(),
   },
 }));
 
@@ -189,6 +195,60 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
 
       expect(resposta.status).toBe(400);
       expect(abastecimentoService.listarPorVeiculo).not.toHaveBeenCalled();
+    });
+  });
+// SCRUM-404: histórico consolidado e paginado
+  describe('GET /api/abastecimentos', () => {
+    const pagina = { dados: [{ id: 1 }], paginacao: { pagina: 2, limite: 50, total: 51, totalPaginas: 2 } };
+
+    it('repassa paginação e filtros validados ao service, com o autor', async () => {
+      autenticarComo(PERFIS.MOTORISTA_FROTA, 9);
+      vi.mocked(abastecimentoService.listar).mockResolvedValueOnce(pagina as never);
+      const resposta = await request(app)
+        .get('/api/abastecimentos?pagina=2&limite=50&veiculo_id=1&data_inicio=2026-01-01&data_fim=2026-01-31&busca=Shell')
+        .set('Authorization', token);
+      expect(resposta.status).toBe(200);
+      expect(resposta.body).toEqual(pagina);
+      expect(abastecimentoService.listar).toHaveBeenCalledWith(
+        {
+          pagina: 2,
+          limite: 50,
+          veiculo_id: 1,
+          data_inicio: '2026-01-01',
+          data_fim: '2026-01-31',
+          busca: 'Shell',
+        },
+        expect.objectContaining({ id: 9,
+          concessoes: [expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })],
+        }), {}
+      );
+    });
+
+    it('usa página 1 e limite 100 por padrão', async () => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(abastecimentoService.listar).mockResolvedValueOnce(pagina as never);
+      await request(app).get('/api/abastecimentos').set('Authorization', token);
+      expect(abastecimentoService.listar).toHaveBeenCalledWith({ pagina: 1, limite: 100 }, expect.anything(), {});
+    });
+
+    it.each([
+      'limite=501',
+      'pagina=0',
+      'veiculo_id=x',
+      'extra=1',
+      'data_inicio=2026-02-30',
+      'data_inicio=2026-05-10&data_fim=2026-05-01',
+    ])('rejeita %s', async (q) => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      const resposta = await request(app).get(`/api/abastecimentos?${q}`).set('Authorization', token);
+      expect(resposta.status).toBe(400);
+      expect(abastecimentoService.listar).not.toHaveBeenCalled();
+    });
+
+    it('recusa perfil sem acesso', async () => {
+      autenticarComo(PERFIS.SOLICITANTE);
+      const resposta = await request(app).get('/api/abastecimentos').set('Authorization', token);
+      expect(resposta.status).toBe(403);
     });
   });
 });

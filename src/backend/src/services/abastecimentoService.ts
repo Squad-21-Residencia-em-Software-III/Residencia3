@@ -8,6 +8,11 @@ import {
   type AbastecimentoComPreco,
 } from '../models/abastecimentoModel';
 import type { CriarAbastecimentoInput } from '../validators/abastecimentoSchemas';
+import type {
+  HistoricoAbastecimentoQuery,
+  Paginado,
+  ResumoAbastecimentos,
+} from '../validators/historicoPaginadoSchema';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import type { Usuario } from '../models/usuarioModel';
 import { veiculoModel } from '../models/veiculoModel';
@@ -38,6 +43,36 @@ async function resolverAutor(
     return { id: autor, perfil: usuario?.perfil };
   }
   return { id: autor.id, perfil: autor.perfil };
+}
+
+const CONSULTAR = 'abastecimentos.consultar';
+const FROTAS = { ADM: 'ADMINISTRATIVA', SVO: 'SVO' } as const;
+
+async function frotaDoVeiculoAutorizado(veiculoId: number, ator: AutorizacaoAtual, trx: Knex.Transaction) {
+  const veiculo = await trx('veiculos').where({ id: veiculoId }).first('tipo_frota');
+  if (!veiculo) throw new AppError('Veículo não encontrado', 404);
+
+  const operacao = veiculo.tipo_frota === 'SVO' ? 'SVO' :
+    veiculo.tipo_frota === 'ADMINISTRATIVA' ? 'ADM' : undefined;
+  if (!operacao) throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
+
+  const alcance = ator.concessoes.find((c) => c.codigo === CONSULTAR && c.operacao === operacao)?.alcance;
+  if (alcance === 'VINCULADO') {
+    const motorista = await trx('motoristas').where({ usuario_id: ator.id }).first('tipo_motorista');
+    if (!motorista) throw new AppError('Usuário não possui vínculo ativo como motorista', 403);
+
+    const tipoMotorista = operacao === 'SVO' ? 'SVO' : 'FROTA';
+    if (motorista.tipo_motorista !== tipoMotorista) {
+      throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
+    }
+    await garantirVeiculoVinculado(ator.id, veiculoId, trx);
+  }
+
+  const unidadeAssociada = operacao === 'SVO' && alcance === 'UNIDADES' && await vinculacaoUnidadeSvo(ator, trx);
+  if (!permiteCapacidade(ator, CONSULTAR, { operacao, vinculado: alcance === 'VINCULADO', unidadeAssociada })) {
+    throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
+  }
+  return FROTAS[operacao];
 }
 
 export const abastecimentoService = {
@@ -183,30 +218,42 @@ export const abastecimentoService = {
     ator: AutorizacaoAtual,
     trx: Knex.Transaction,
   ): Promise<AbastecimentoComPreco[]> {
-    const codigo = 'abastecimentos.consultar';
-    const veiculo = await trx('veiculos').where({ id: veiculoId }).first('tipo_frota');
-    if (!veiculo) throw new AppError('Veículo não encontrado', 404);
-
-    const operacao = veiculo.tipo_frota === 'SVO' ? 'SVO' :
-      veiculo.tipo_frota === 'ADMINISTRATIVA' ? 'ADM' : undefined;
-    if (!operacao) throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
-
-    const alcance = ator.concessoes.find((c) => c.codigo === codigo && c.operacao === operacao)?.alcance;
-    if (alcance === 'VINCULADO') {
-      const motorista = await trx('motoristas').where({ usuario_id: ator.id }).first('tipo_motorista');
-      if (!motorista) throw new AppError('Usuário não possui vínculo ativo como motorista', 403);
-
-      const tipoMotorista = operacao === 'SVO' ? 'SVO' : 'FROTA';
-      if (motorista.tipo_motorista !== tipoMotorista) {
-        throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
-      }
-      await garantirVeiculoVinculado(ator.id, veiculoId, trx);
-    }
-
-    const unidadeAssociada = operacao === 'SVO' && alcance === 'UNIDADES' && await vinculacaoUnidadeSvo(ator, trx);
-    if (!permiteCapacidade(ator, codigo, { operacao, vinculado: alcance === 'VINCULADO', unidadeAssociada })) {
-      throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
-    }
+    await frotaDoVeiculoAutorizado(veiculoId, ator, trx);
     return abastecimentoModel.listarPorVeiculo(veiculoId, undefined, trx);
+  },
+
+  async listar(
+    query: HistoricoAbastecimentoQuery,
+    ator: AutorizacaoAtual,
+    trx: Knex.Transaction,
+  ): Promise<Paginado<AbastecimentoComPreco, ResumoAbastecimentos>> {
+    let tiposFrota: string[];
+    if (query.veiculo_id) {
+      tiposFrota = [await frotaDoVeiculoAutorizado(query.veiculo_id, ator, trx)];
+    } else {
+      const unidadeAssociada = ator.concessoes.some((c) =>
+        c.codigo === CONSULTAR && c.operacao === 'SVO' && c.alcance === 'UNIDADES'
+      ) && await vinculacaoUnidadeSvo(ator, trx);
+      tiposFrota = (['ADM', 'SVO'] as const)
+        .filter((operacao) => permiteCapacidade(ator, CONSULTAR, {
+          operacao, unidadeAssociada: operacao === 'SVO' && unidadeAssociada,
+        }))
+        .map((operacao) => FROTAS[operacao]);
+      if (tiposFrota.length === 0) {
+        if (ator.concessoes.some((c) => c.codigo === CONSULTAR && c.alcance === 'VINCULADO')) {
+          throw new AppError('Informe o veículo para consultar o histórico', 400);
+        }
+        throw new AppError('Você não tem permissão para acessar este recurso', 403);
+      }
+    }
+    return abastecimentoModel.listarPaginado({
+      pagina: query.pagina,
+      limite: query.limite,
+      ...(query.veiculo_id ? { veiculoId: query.veiculo_id } : {}),
+      ...(query.data_inicio ? { dataInicio: query.data_inicio } : {}),
+      ...(query.data_fim ? { dataFim: query.data_fim } : {}),
+      ...(query.busca ? { busca: query.busca } : {}),
+      tiposFrota,
+    }, trx);
   },
 };
