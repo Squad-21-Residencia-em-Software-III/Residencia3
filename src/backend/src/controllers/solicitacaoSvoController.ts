@@ -25,8 +25,9 @@ export const solicitacaoSvoController = {
   },
 
   async buscarPorId(req: Request, res: Response): Promise<void> {
+    res.set('Cache-Control', 'private, no-store');
     const { id } = idParamSchema.parse(req.params);
-    res.set('Cache-Control', 'private, no-store').json(await solicitacaoSvoService.buscarPorId(id));
+    res.json(await solicitacaoSvoService.buscarPorId(id));
   },
 
   async iniciarAnalise(req: Request, res: Response): Promise<void> {

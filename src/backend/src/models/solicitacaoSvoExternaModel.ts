@@ -32,7 +32,8 @@ export const solicitacaoSvoExternaModel = {
     await trx('solicitacoes_svo_dados_externos').insert({
       solicitacao_id: solicitacaoId,
       nome_solicitante: d.nome_solicitante,
-      cpf_solicitante: d.cpf_solicitante,
+      cpf_solicitante: d.cpf_solicitante ?? null,
+      cnpj_solicitante: d.cnpj_solicitante ?? null,
       tipo_solicitante: d.tipo_solicitante,
       nome_instituicao: d.nome_instituicao ?? null,
       nome_falecido: d.nome_falecido,
