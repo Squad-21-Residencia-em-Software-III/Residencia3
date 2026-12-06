@@ -119,7 +119,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
   };
 
   return (
-    <Modal onClose={fechar} bloquearFechamento={salvando} title="Nova Solicitação de Viagem" maxWidth={comParadas ? '720px' : '560px'}>
+    <Modal onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false} title="Nova Solicitação de Viagem" maxWidth={comParadas ? '720px' : '560px'}>
       <form onSubmit={handleSubmit} className="grid gap-4">
         {erro && <Alert tone="danger">{erro}</Alert>}
 

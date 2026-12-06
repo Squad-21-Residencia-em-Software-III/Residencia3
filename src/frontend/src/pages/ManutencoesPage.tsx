@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useCallback } from 'react';
+import { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   Alert,
@@ -95,9 +95,13 @@ export default function ManutencoesPage() {
   const [statusEditar, setStatusEditar] = useState<StatusManutencao>('CONCLUIDA');
   const [descricaoEditar, setDescricaoEditar] = useState<string>('');
   const [erroEditar, setErroEditar] = useState<string>('');
+  const [salvandoFormulario, setSalvandoFormulario] = useState(false);
+  const salvandoFormularioRef = useRef(false);
 
   // Diálogo de Exclusão
   const [manutencaoExcluir, setManutencaoExcluir] = useState<Manutencao | null>(null);
+  const [excluindo, setExcluindo] = useState(false);
+  const excluindoRef = useRef(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
 
@@ -223,6 +227,7 @@ export default function ManutencoesPage() {
 
   const handleSubmitEditar = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (salvandoFormularioRef.current) return;
     if (!manutencaoEditar) return;
     setErroEditar('');
 
@@ -236,6 +241,8 @@ export default function ManutencoesPage() {
       return;
     }
 
+    salvandoFormularioRef.current = true;
+    setSalvandoFormulario(true);
     try {
       await manutencoesApi.atualizar(manutencaoEditar.id, {
         tipo_manutencao: tipoEditar,
@@ -250,11 +257,16 @@ export default function ManutencoesPage() {
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       setErroEditar(mensagemDeErro(err));
+    } finally {
+      salvandoFormularioRef.current = false;
+      setSalvandoFormulario(false);
     }
   };
 
   const handleConfirmarExclusao = async () => {
-    if (!manutencaoExcluir) return;
+    if (!manutencaoExcluir || excluindoRef.current) return;
+    excluindoRef.current = true;
+    setExcluindo(true);
     try {
       await manutencoesApi.excluir(manutencaoExcluir.id);
       await carregarDados();
@@ -263,12 +275,15 @@ export default function ManutencoesPage() {
     } catch (err) {
       setFeedback(mensagemDeErro(err));
     } finally {
+      excluindoRef.current = false;
+      setExcluindo(false);
       setManutencaoExcluir(null);
     }
   };
 
   const handleSubmitNova = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (salvandoFormularioRef.current) return;
     setErroForm('');
 
     const vId = Number(veiculoIdForm);
@@ -290,6 +305,8 @@ export default function ManutencoesPage() {
       return;
     }
 
+    salvandoFormularioRef.current = true;
+    setSalvandoFormulario(true);
     try {
       const payload: NovaManutencaoInput = {
         veiculo_id: vId,
@@ -310,6 +327,9 @@ export default function ManutencoesPage() {
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       setErroForm(mensagemDeErro(err));
+    } finally {
+      salvandoFormularioRef.current = false;
+      setSalvandoFormulario(false);
     }
   };
 
@@ -589,7 +609,14 @@ export default function ManutencoesPage() {
 
       {/* Modal de Nova Manutenção */}
       {modalAberto && (
-        <Modal title="Nova Manutenção" onClose={() => setModalAberto(false)}>
+        <Modal
+          title="Nova Manutenção"
+          onClose={() => {
+            if (!salvandoFormularioRef.current) setModalAberto(false);
+          }}
+          bloquearFechamento={salvandoFormulario}
+          fecharComEscape={false}
+        >
           <ModalForm onSubmit={handleSubmitNova}>
             {erroForm && <Alert tone="danger">{erroForm}</Alert>}
 
@@ -598,6 +625,7 @@ export default function ManutencoesPage() {
                 label="Veículo *"
                 value={veiculoIdForm}
                 onChange={(e: ChangeEvent<HTMLSelectElement>) => setVeiculoIdForm(e.target.value)}
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="">
@@ -618,6 +646,7 @@ export default function ManutencoesPage() {
                 onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                   setTipoForm(e.target.value as TipoManutencao)
                 }
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="PREVENTIVA">Preventiva (Revisão periódica)</option>
@@ -631,6 +660,7 @@ export default function ManutencoesPage() {
                 type="date"
                 value={dataForm}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setDataForm(e.target.value)}
+                disabled={salvandoFormulario}
                 required
               />
 
@@ -639,6 +669,7 @@ export default function ManutencoesPage() {
                 type="text"
                 value={custoForm}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setCustoForm(e.target.value)}
+                disabled={salvandoFormulario}
                 placeholder="Ex: 450,00"
                 required
               />
@@ -650,6 +681,7 @@ export default function ManutencoesPage() {
               onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                 setStatusForm(e.target.value as StatusManutencao)
               }
+              disabled={salvandoFormulario}
               required
             >
               <option value="CONCLUIDA">Concluída (Serviço finalizado)</option>
@@ -661,14 +693,15 @@ export default function ManutencoesPage() {
               label="Descrição Detalhada do Serviço *"
               value={descricaoForm}
               onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setDescricaoForm(e.target.value)}
+              disabled={salvandoFormulario}
               placeholder="Ex: Troca de pastilhas de freio dianteiras, óleo do motor e alinhamento/balanceamento."
               rows={3}
               required
             />
 
             <ModalFooter>
-              <Button variant="primary" type="submit">
-                Registrar Manutenção
+              <Button variant="primary" type="submit" disabled={salvandoFormulario}>
+                {salvandoFormulario ? 'Registrando...' : 'Registrar Manutenção'}
               </Button>
             </ModalFooter>
           </ModalForm>
@@ -679,7 +712,11 @@ export default function ManutencoesPage() {
       {manutencaoEditar && (
         <Modal
           title={`Editar Manutenção #${manutencaoEditar.id}`}
-          onClose={() => setManutencaoEditar(null)}
+          onClose={() => {
+            if (!salvandoFormularioRef.current) setManutencaoEditar(null);
+          }}
+          bloquearFechamento={salvandoFormulario}
+          fecharComEscape={false}
         >
           <ModalForm onSubmit={handleSubmitEditar}>
             {erroEditar && <Alert tone="danger">{erroEditar}</Alert>}
@@ -691,6 +728,7 @@ export default function ManutencoesPage() {
                 onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                   setTipoEditar(e.target.value as TipoManutencao)
                 }
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="PREVENTIVA">Preventiva (Revisão periódica)</option>
@@ -702,6 +740,7 @@ export default function ManutencoesPage() {
                 type="date"
                 value={dataEditar}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setDataEditar(e.target.value)}
+                disabled={salvandoFormulario}
                 required
               />
             </FormRow>
@@ -712,6 +751,7 @@ export default function ManutencoesPage() {
                 type="text"
                 value={custoEditar}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setCustoEditar(e.target.value)}
+                disabled={salvandoFormulario}
                 placeholder="Ex: 450,00"
                 required
               />
@@ -722,6 +762,7 @@ export default function ManutencoesPage() {
                 onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                   setStatusEditar(e.target.value as StatusManutencao)
                 }
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="AGENDADA">Agendada (Planejada)</option>
@@ -733,16 +774,15 @@ export default function ManutencoesPage() {
             <Textarea
               label="Descrição Detalhada do Serviço *"
               value={descricaoEditar}
-              onChange={(e: ChangeEvent<HTMLTextAreaElement>) =>
-                setDescricaoEditar(e.target.value)
-              }
+              onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setDescricaoEditar(e.target.value)}
+              disabled={salvandoFormulario}
               rows={3}
               required
             />
 
             <ModalFooter>
-              <Button variant="primary" type="submit">
-                Salvar Alterações
+              <Button variant="primary" type="submit" disabled={salvandoFormulario}>
+                {salvandoFormulario ? 'Salvando...' : 'Salvar Alterações'}
               </Button>
             </ModalFooter>
           </ModalForm>
@@ -756,8 +796,11 @@ export default function ManutencoesPage() {
           title="Excluir Registro de Manutenção"
           confirmLabel="Excluir"
           variant="danger"
-          onClose={() => setManutencaoExcluir(null)}
+          onClose={() => {
+            if (!excluindoRef.current) setManutencaoExcluir(null);
+          }}
           onConfirm={handleConfirmarExclusao}
+          isLoading={excluindo}
           description={
             <span>
               Tem certeza que deseja excluir o registro de manutenção{' '}

@@ -1,41 +1,43 @@
 import { hojeCivil } from '../constants/cnh';
+import { PERFIS, type Perfil } from '../constants/perfis';
 import {
-  DIAS_ALERTA_VENCIMENTO,
   documentoModel,
-  type DocumentoComVencimento,
+  type PaginaVencimentos,
+  type StatusVencimento,
+  type TipoFrota,
 } from '../models/documentoModel';
 
-export type StatusVencimento =
-  | 'VENCIDO'
-  | 'PROXIMO_VENCIMENTO'
-  | 'VALIDO'
-  | 'REVISAO_CADASTRAL';
+export type { StatusVencimento };
+export type DocumentoComAlerta = PaginaVencimentos['itens'][number];
 
-export interface DocumentoComAlerta extends DocumentoComVencimento {
-  status_vencimento: StatusVencimento;
+/**
+ * SCRUM-403: cada gestor vê só os documentos da própria operação, como nas listas de veículos e
+ * motoristas. O Gestor de Frota fica na administrativa; o Administrador vê as duas.
+ */
+export function frotasDoPerfil(perfil: Perfil): TipoFrota[] {
+  if (perfil === PERFIS.GESTOR_FROTA) return ['ADMINISTRATIVA'];
+  if (perfil === PERFIS.GESTOR_SVO) return ['SVO'];
+  if (perfil === PERFIS.ADMINISTRADOR) return ['ADMINISTRATIVA', 'SVO'];
+  return [];
 }
 
-function definirStatus(dias: number | null): StatusVencimento {
-  if (dias === null) return 'REVISAO_CADASTRAL';
-  if (dias < 0) {
-    return 'VENCIDO';
-  }
-
-  if (dias <= DIAS_ALERTA_VENCIMENTO) {
-    return 'PROXIMO_VENCIMENTO';
-  }
-
-  return 'VALIDO';
+export interface FiltrosVencimentos {
+  situacao?: StatusVencimento | 'ALERTAS';
+  pagina?: number;
+  limite?: number;
 }
 
 export const documentoService = {
-  async listarVencimentos(agora: Date = new Date()): Promise<DocumentoComAlerta[]> {
+  async listarVencimentos(
+    autor: { perfil: Perfil },
+    filtros: FiltrosVencimentos = {},
+    agora: Date = new Date()
+  ): Promise<PaginaVencimentos> {
     // Dia civil em Brasília, o mesmo da lista de motoristas e das operações
-    const documentos = await documentoModel.listarVencimentos(hojeCivil(agora));
-
-    return documentos.map((documento) => ({
-      ...documento,
-      status_vencimento: definirStatus(documento.dias_para_vencimento),
-    }));
+    return documentoModel.listarVencimentos({
+      hoje: hojeCivil(agora),
+      frotas: frotasDoPerfil(autor.perfil),
+      ...filtros,
+    });
   },
 };

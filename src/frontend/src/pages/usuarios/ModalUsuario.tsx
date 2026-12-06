@@ -130,7 +130,7 @@ export function ModalUsuario({
   const tipoPrevisao = tipoUsuarioDoPerfil(perfil);
 
   return (
-    <Modal title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'} onClose={fechar} bloquearFechamento={salvando}>
+    <Modal title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'} onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">

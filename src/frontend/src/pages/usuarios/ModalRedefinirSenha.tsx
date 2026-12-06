@@ -58,7 +58,7 @@ export function ModalRedefinirSenha({ usuario, onClose, onSalvar }: ModalRedefin
   };
 
   return (
-    <Modal title="Redefinir Senha do Usuário" onClose={() => { if (!envioAtivo.current) onClose(); }} bloquearFechamento={salvando}>
+    <Modal title="Redefinir Senha do Usuário" onClose={() => { if (!envioAtivo.current) onClose(); }} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         <span role="status" className="sr-only">{salvando ? 'Salvando nova senha.' : ''}</span>
         {erro && (

@@ -7,6 +7,13 @@ import { motoristasApi } from '../../services/api/motoristasApi';
 
 const mockUseAuth = vi.fn();
 
+function preencherAbastecimento() {
+  fireEvent.change(screen.getByLabelText(/Hodômetro/), { target: { value: '45200' } });
+  fireEvent.change(screen.getByLabelText(/Litros/), { target: { value: '45,5' } });
+  fireEvent.change(screen.getByLabelText(/Valor por Litro/), { target: { value: '6,19' } });
+  fireEvent.change(screen.getByLabelText(/Posto de Combustível/), { target: { value: 'Posto Central' } });
+}
+
 vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => mockUseAuth(),
 }));
@@ -79,7 +86,7 @@ describe('ModalAbastecimento', () => {
     expect(submitBtn).toBeDisabled();
   });
 
-  it('bloqueia fechamento e duplicidade durante o registro, preserva dados no erro e permite nova tentativa', async () => {
+  it('bloqueia fechamento e duplicidade, preserva dados no erro e permite nova tentativa', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     let rejeitarPrimeiroEnvio: ((erro: Error) => void) | undefined;
@@ -90,13 +97,9 @@ describe('ModalAbastecimento', () => {
       .mockResolvedValueOnce(undefined);
     vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({ id: 5, nome: 'João Motorista' });
 
-    render(<ModalAbastecimento onClose={onClose} onSalvar={onSalvar} />);
-    await waitFor(() => expect(screen.getByText('João Motorista')).toBeInTheDocument());
-    await user.selectOptions(screen.getByLabelText(/Veículo/), '1');
-    await user.type(screen.getByLabelText(/Hodômetro/), '45200');
-    await user.type(screen.getByLabelText(/Litros/), '45,5');
-    await user.type(screen.getByLabelText(/Valor por Litro/), '6,19');
-    await user.type(screen.getByLabelText(/Posto de Combustível/), 'Posto BR');
+    render(<ModalAbastecimento veiculoIdInicial="1" onClose={onClose} onSalvar={onSalvar} />);
+    await screen.findByText('João Motorista');
+    preencherAbastecimento();
 
     const salvar = screen.getByRole('button', { name: /Salvar Abastecimento/i });
     await user.click(salvar);
@@ -105,17 +108,22 @@ describe('ModalAbastecimento', () => {
     expect(salvar).toBeDisabled();
 
     await user.keyboard('{Escape}');
-    await user.click(screen.getByRole('dialog').parentElement!);
+    const fundo = screen.getByRole('dialog').parentElement!;
+    await user.click(fundo);
+    await user.pointer({ keys: '[TouchA]', target: fundo });
     fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
     expect(onClose).not.toHaveBeenCalled();
     expect(onSalvar).toHaveBeenCalledOnce();
 
-    await act(async () => rejeitarPrimeiroEnvio?.(new Error('Falha temporária.')));
-    expect(await screen.findByText('Falha temporária.')).toBeInTheDocument();
+    await act(async () => rejeitarPrimeiroEnvio?.(new Error('Falha ao salvar')));
+    expect(await screen.findByText('Falha ao salvar')).toBeInTheDocument();
     expect(screen.getByLabelText(/Hodômetro/)).toHaveValue(45200);
     expect(screen.getByLabelText(/Litros/)).toHaveValue('45,5');
     expect(screen.getByLabelText(/Valor por Litro/)).toHaveValue('6,19');
-    expect(screen.getByLabelText(/Posto de Combustível/)).toHaveValue('Posto BR');
+    expect(screen.getByLabelText(/Posto de Combustível/)).toHaveValue('Posto Central');
+    await user.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Registrar Abastecimento' })).toBeInTheDocument();
     expect(fechar).toBeEnabled();
     expect(salvar).toBeEnabled();
 
@@ -128,8 +136,27 @@ describe('ModalAbastecimento', () => {
       quilometragem: 45200,
       litros: 45.5,
       valor_total: 281.65,
-      posto_combustivel: 'Posto BR',
+      posto_combustivel: 'Posto Central',
     }));
+  });
+
+  it('bloqueia Escape após erro e permite fechar explicitamente pelo X', async () => {
+    vi.mocked(motoristasApi.buscarMeuPerfil).mockResolvedValue({ id: 5, nome: 'João Motorista' });
+    const onClose = vi.fn();
+    render(<ModalAbastecimento veiculoIdInicial="1" onClose={onClose} onSalvar={vi.fn().mockRejectedValue(new Error('Falha ao salvar'))} />);
+    await screen.findByText('João Motorista');
+    preencherAbastecimento();
+    fireEvent.click(screen.getByRole('button', { name: /Salvar Abastecimento/i }));
+
+    expect(await screen.findByText('Falha ao salvar')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Hodômetro/)).toHaveValue(45200);
+    expect(screen.getByLabelText(/Posto de Combustível/)).toHaveValue('Posto Central');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Registrar Abastecimento' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });
 

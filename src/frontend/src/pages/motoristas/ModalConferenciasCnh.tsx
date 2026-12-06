@@ -210,7 +210,7 @@ export function ModalConferenciasCnh({ motoristaId, podeRegistrar, leituraCadast
   const recortado = historico && historico.total_registros > historico.historico.length;
 
   return createPortal(
-    <Modal title="Conferências da CNH" onClose={fechar} maxWidth="680px" bloquearFechamento={salvando}>
+    <Modal title="Conferências da CNH" onClose={fechar} maxWidth="680px" bloquearFechamento={salvando} fecharComEscape={!podeRegistrar}>
       {carga === 'carregando' && <p role="status">Carregando conferências…</p>}
       {erros.geral && <Alert tone="danger" className="mb-3">{erros.geral}</Alert>}
       {aviso && <Alert tone={aviso === 'Conferência registrada.' ? 'success' : 'warning'} className="mb-3">{aviso}</Alert>}
