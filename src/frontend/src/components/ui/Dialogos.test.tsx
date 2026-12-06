@@ -201,6 +201,27 @@ describe('Modal', () => {
     expect(aoFechar).toHaveBeenCalledTimes(1);
   });
 
+  it('Escape não descarta um formulário protegido e o X continua funcionando por toque', async () => {
+    const user = userEvent.setup();
+    const aoFechar = vi.fn();
+    render(
+      <Modal isOpen title="Editar solicitação" onClose={aoFechar} fecharComEscape={false}>
+        <label>
+          Destino
+          <input defaultValue="Unidade Norte" />
+        </label>
+      </Modal>,
+    );
+
+    const destino = screen.getByRole('textbox', { name: 'Destino' });
+    await user.keyboard('{Escape}');
+    expect(destino).toHaveValue('Unidade Norte');
+    expect(aoFechar).not.toHaveBeenCalled();
+
+    await user.pointer({ keys: '[TouchA]', target: screen.getByRole('button', { name: 'Fechar' }) });
+    expect(aoFechar).toHaveBeenCalledOnce();
+  });
+
   it('com o fechamento bloqueado (envio em andamento), Escape não fecha', async () => {
     const user = userEvent.setup();
     const aoFechar = vi.fn();
@@ -345,6 +366,15 @@ describe('Drawer', () => {
     expect(screen.getByRole('dialog', { name: 'Viagem 12' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Fechar painel' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Viagem 12' })).not.toBeInTheDocument());
+  });
+
+  it('bloqueia Escape e o X durante uma operação', async () => {
+    const onClose = vi.fn();
+    render(<Drawer isOpen bloquearFechamento title="Salvando viagem" onClose={onClose}><p>Aguarde.</p></Drawer>);
+
+    expect(screen.getByRole('button', { name: 'Fechar painel' })).toBeDisabled();
+    await userEvent.keyboard('{Escape}');
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

@@ -15,6 +15,8 @@ export interface DrawerProps {
   className?: string;
   width?: string;
   telaInteira?: boolean;
+  bloquearFechamento?: boolean;
+  fecharComEscape?: boolean;
 }
 
 export function Drawer({
@@ -27,6 +29,8 @@ export function Drawer({
   className,
   width = 'max-w-lg',
   telaInteira = false,
+  bloquearFechamento = false,
+  fecharComEscape = true,
 }: DrawerProps) {
   const [mounted, setMounted] = useState(isOpen);
   const [visible, setVisible] = useState(false);
@@ -59,7 +63,13 @@ export function Drawer({
 
   // Foco dentro do painel, Escape só no de cima e foco de volta para quem abriu (SCRUM-306). Solto já no
   // início da animação de fechar
-  const contexto = useDialogoAcessivel({ aberto: mounted && isOpen, dialogo: painel, camada, aoFechar: onClose });
+  const contexto = useDialogoAcessivel({
+    aberto: mounted && isOpen,
+    dialogo: painel,
+    camada,
+    aoFechar: onClose,
+    fecharComEscape: fecharComEscape && !bloquearFechamento,
+  });
 
   if (!mounted) return null;
 
@@ -118,7 +128,8 @@ export function Drawer({
             onClick={onClose}
             aria-label="Fechar painel"
             data-fechar-dialogo
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-slate-400 transition-colors hover:bg-surface-hover hover:text-slate-700 [[data-layout=motorista]_&]:size-11"
+            disabled={bloquearFechamento}
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-slate-400 transition-colors hover:bg-surface-hover hover:text-slate-700 disabled:opacity-60 [[data-layout=motorista]_&]:size-11"
           >
             <CloseIcon size={16} />
           </button>

@@ -109,7 +109,7 @@ export function ModalVeiculo({
   const isEdicao = Boolean(veiculoParaEditar);
 
   return (
-    <Modal title={isEdicao ? `Editar Veículo — ${veiculoParaEditar?.placa}` : 'Cadastrar Veículo'} onClose={fechar} bloquearFechamento={salvando}>
+    <Modal title={isEdicao ? `Editar Veículo — ${veiculoParaEditar?.placa}` : 'Cadastrar Veículo'} onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit} noValidate>
         {erro && (
           <Alert tone="danger" className="mb-4">

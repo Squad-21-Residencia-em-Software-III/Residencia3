@@ -20,6 +20,7 @@ type ModalProps = {
   gerenciarFoco?: boolean;
   ajustarAoTeclado?: boolean;
   bloquearFechamento?: boolean;
+  fecharComEscape?: boolean;
   /** Abre presa à parte de baixo da tela, ao alcance do polegar. */
   folhaInferior?: boolean;
   /** `alertdialog` para confirmações que interrompem (ex.: excluir). */
@@ -40,6 +41,7 @@ export function Modal({
   gerenciarFoco = true,
   ajustarAoTeclado = true,
   bloquearFechamento = false,
+  fecharComEscape = true,
   folhaInferior = false,
   papel = 'dialog',
   descricaoId,
@@ -77,7 +79,7 @@ export function Modal({
     dialogo,
     camada: fundo,
     aoFechar: onClose,
-    fecharComEscape: !bloquearFechamento,
+    fecharComEscape: fecharComEscape && !bloquearFechamento,
     gerenciarFoco,
   });
 
