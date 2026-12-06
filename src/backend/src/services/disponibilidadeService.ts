@@ -120,6 +120,7 @@ export const disponibilidadeService = {
     // 2. Buscar a solicitação
     const solicitacao = await db('solicitacoes_viagem')
       .where({ id: solicitacaoId })
+      .whereNull('excluida_em')
       .first();
 
     if (!solicitacao) {

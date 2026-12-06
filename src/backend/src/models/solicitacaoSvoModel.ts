@@ -39,6 +39,15 @@ export interface SolicitacaoSvo extends NovaSolicitacaoSvo {
   criado_em?: Date | string;
   confirmado_por?: number | null;
   confirmado_em?: Date | null;
+  excluida_em?: Date | string | null;
+  excluida_por?: number | null;
+  motivo_exclusao?: string | null;
+}
+
+export interface ResultadoExclusaoSolicitacaoSvo {
+  id: number;
+  excluida_em: Date | string;
+  excluida_por: number;
 }
 
 // Projeção operacional da fila interna. Dados protegidos ficam nas tabelas externas.
@@ -67,7 +76,7 @@ export const solicitacaoSvoModel = {
   },
 
   async listar(filtros: ListarSolicitacoesSvoInput): Promise<{ dados: SolicitacaoSvo[]; total: number }> {
-    const consulta = db<SolicitacaoSvo>('solicitacoes_svo');
+    const consulta = db<SolicitacaoSvo>('solicitacoes_svo').whereNull('excluida_em');
 
     if (filtros.status) {
       consulta.where({ status: filtros.status });
@@ -87,7 +96,10 @@ export const solicitacaoSvoModel = {
   },
 
   async buscarPorId(id: number): Promise<SolicitacaoSvo | undefined> {
-    return db<SolicitacaoSvo>('solicitacoes_svo').where({ id }).first(...COLUNAS_SOLICITACAO_SVO);
+    return db<SolicitacaoSvo>('solicitacoes_svo')
+      .where({ id })
+      .whereNull('excluida_em')
+      .first(...COLUNAS_SOLICITACAO_SVO);
   },
 
   async temPossivelDuplicidadeExterna(id: number): Promise<boolean> {
@@ -110,7 +122,35 @@ export const solicitacaoSvoModel = {
   },
 
   async buscarParaAtualizar(id: number, trx: Knex.Transaction): Promise<SolicitacaoSvo | undefined> {
-    return trx<SolicitacaoSvo>('solicitacoes_svo').where({ id }).forUpdate().first(...COLUNAS_SOLICITACAO_SVO);
+    return trx<SolicitacaoSvo>('solicitacoes_svo')
+      .where({ id })
+      .forUpdate()
+      .first(...COLUNAS_SOLICITACAO_SVO, 'excluida_em', 'excluida_por');
+  },
+
+  async possuiOrdemVinculada(solicitacaoId: number, trx: Knex.Transaction): Promise<boolean> {
+    const ordem = await trx('ordens_svo')
+      .where({ solicitacao_id: solicitacaoId })
+      .first('id');
+    return Boolean(ordem);
+  },
+
+  async marcarExcluida(
+    id: number,
+    autorId: number,
+    motivo: string,
+    trx: Knex.Transaction,
+  ): Promise<ResultadoExclusaoSolicitacaoSvo | undefined> {
+    const [atualizada] = await trx('solicitacoes_svo')
+      .where({ id })
+      .whereNull('excluida_em')
+      .update({
+        excluida_em: trx.fn.now(),
+        excluida_por: autorId,
+        motivo_exclusao: motivo,
+      })
+      .returning(['id', 'excluida_em', 'excluida_por']);
+    return atualizada;
   },
 
   async buscarOrdemAtiva(solicitacaoId: number, conexao: Knex = db): Promise<OrdemSvo | undefined> {

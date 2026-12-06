@@ -58,6 +58,7 @@ export const dashboardModel = {
         SELECT COUNT(*) AS solicitacoes_pendentes
         FROM solicitacoes_viagem sv
         WHERE sv.status = 'PENDENTE_APROVACAO'
+          AND sv.excluida_em IS NULL
           AND ${NO_PERIODO('sv.data_saida_desejada')}
       ) s
       CROSS JOIN (

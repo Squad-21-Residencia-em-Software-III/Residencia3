@@ -34,6 +34,15 @@ export interface SolicitacaoViagem extends Omit<NovaSolicitacaoViagem, 'unidade_
   motivo_recusa?: string | null;
   inicio_planejado?: Date | null;
   fim_planejado?: Date | null;
+  excluida_em?: Date | string | null;
+  excluida_por?: number | null;
+  motivo_exclusao?: string | null;
+}
+
+export interface ResultadoExclusaoSolicitacaoViagem {
+  id: number;
+  excluida_em: Date | string;
+  excluida_por: number;
 }
 
 export interface SolicitacaoViagemDetalhada extends SolicitacaoViagem {
@@ -72,6 +81,7 @@ export const solicitacaoViagemModel = {
   async buscarAprovadasVencidas(trx: Knex.Transaction, limite: number): Promise<{ id: number }[]> {
     return trx('solicitacoes_viagem as sv')
       .select('sv.id')
+      .whereNull('sv.excluida_em')
       .where('sv.status', 'APROVADA')
       .where('sv.data_saida_desejada', '<=', trx.raw(`transaction_timestamp() - ${TOLERANCIA_SQL}`))
       .whereNotExists(
@@ -101,10 +111,12 @@ export const solicitacaoViagemModel = {
   async listar(
     filtros: FiltrosSolicitacoesViagem
   ): Promise<{ dados: SolicitacaoViagemDetalhada[]; total: number }> {
-    const consulta = db('solicitacoes_viagem as sv').modify((q) => {
-      if (filtros.status) q.where('sv.status', filtros.status);
-      if (filtros.unidadeIds) q.whereIn('sv.unidade_id', filtros.unidadeIds);
-    });
+    const consulta = db('solicitacoes_viagem as sv')
+      .whereNull('sv.excluida_em')
+      .modify((q) => {
+        if (filtros.status) q.where('sv.status', filtros.status);
+        if (filtros.unidadeIds) q.whereIn('sv.unidade_id', filtros.unidadeIds);
+      });
 
     const [dados, contagem] = await Promise.all([
       consulta
@@ -132,6 +144,7 @@ export const solicitacaoViagemModel = {
   ): Promise<{ dados: SolicitacaoViagemDoSolicitante[]; total: number }> {
     const consulta = db('solicitacoes_viagem as sv')
       .where('sv.solicitante_id', solicitanteId)
+      .whereNull('sv.excluida_em')
       .modify((q) => {
         if (filtros.status) q.where('sv.status', filtros.status);
       });
@@ -222,5 +235,30 @@ export const solicitacaoViagemModel = {
       .returning(COLUNAS_SOLICITACAO);
 
     return solicitacao;
+  },
+
+  async possuiViagemVinculada(id: number, trx: Knex.Transaction): Promise<boolean> {
+    const viagem = await trx('viagens_frota')
+      .where({ solicitacao_id: id })
+      .first('id');
+    return Boolean(viagem);
+  },
+
+  async marcarExcluida(
+    id: number,
+    autorId: number,
+    motivo: string,
+    trx: Knex.Transaction,
+  ): Promise<ResultadoExclusaoSolicitacaoViagem | undefined> {
+    const [atualizada] = await trx('solicitacoes_viagem')
+      .where({ id })
+      .whereNull('excluida_em')
+      .update({
+        excluida_em: trx.fn.now(),
+        excluida_por: autorId,
+        motivo_exclusao: motivo,
+      })
+      .returning(['id', 'excluida_em', 'excluida_por']);
+    return atualizada;
   },
 };
