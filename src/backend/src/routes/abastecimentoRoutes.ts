@@ -22,12 +22,5 @@ abastecimentoRoutes.post(
 );
 
 abastecimentoRoutes.get(
-  '/veiculo/:veiculoId',
-  autorizar(
-    PERFIS.ADMINISTRADOR,
-    PERFIS.GESTOR_FROTA,
-    PERFIS.MOTORISTA_FROTA,
-    PERFIS.MOTORISTA_SVO
-  ),
-  restringirFrotaAdministrativa('veiculo-param'), abastecimentoController.listarPorVeiculo
+  '/veiculo/:veiculoId', abastecimentoController.listarPorVeiculo
 );

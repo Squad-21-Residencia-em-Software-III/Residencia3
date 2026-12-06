@@ -36,10 +36,16 @@ vi.mock('../models/classesAcessoModel', () => ({
       }));
       const criarAdm = { codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' };
       const criarSvo = { ...veiculosSvo[0], codigo: criarAdm.codigo };
-      return perfil === 'ADMINISTRADOR' ? [documento, criarAdm, criarSvo, ...veiculosSvo,
+      const abastecimentosAdm = { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
+      const abastecimentosSvo = { ...abastecimentosAdm, operacao: 'SVO' };
+      return perfil === 'ADMINISTRADOR' ? [documento, criarAdm, criarSvo, ...veiculosSvo, abastecimentosAdm, abastecimentosSvo,
         { codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true, bloqueada: false },
         { codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false, bloqueada: false },
-      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm] : perfil === 'GESTOR_SVO' ? [criarSvo, ...veiculosSvo] : [];
+      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm, abastecimentosAdm]
+        : perfil === 'GESTOR_SVO' ? [criarSvo, ...veiculosSvo]
+        : perfil === 'MOTORISTA_FROTA' ? [{ ...abastecimentosAdm, alcance: 'VINCULADO' }]
+        : perfil === 'MOTORISTA_SVO' ? [{ ...abastecimentosSvo, alcance: 'VINCULADO' }]
+        : [];
     },
   },
 }));

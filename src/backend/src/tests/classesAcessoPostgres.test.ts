@@ -88,16 +88,17 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     }
     ({ db } = await import('../config/database.js'));
     ({ authService: auth } = await import('../services/authService.js'));
-    const [{ classesAcessoRoutes }, { usuarioRoutes }, { errorHandler }, { senhaService }, { viagemRoutes }, { authRoutes }, { auditoriaRoutes }, { documentoRoutes }, { notificacaoPushRoutes }, { veiculoRoutes }] = await Promise.all([
+    const [{ classesAcessoRoutes }, { usuarioRoutes }, { errorHandler }, { senhaService }, { viagemRoutes }, { authRoutes }, { auditoriaRoutes }, { documentoRoutes }, { notificacaoPushRoutes }, { veiculoRoutes }, { abastecimentoRoutes }] = await Promise.all([
       import('../routes/classesAcessoRoutes.js'), import('../routes/usuarioRoutes.js'),
       import('../middlewares/errorHandler.js'), import('../services/senhaService.js'),
       import('../routes/viagemRoutes.js'), import('../routes/authRoutes.js'), import('../routes/auditoriaRoutes.js'),
       import('../routes/documentoRoutes.js'), import('../routes/notificacaoPushRoutes.js'), import('../routes/veiculoRoutes.js'),
+      import('../routes/abastecimentoRoutes.js'),
     ]);
     api = request(express().use(express.json())
       .use('/api/auth', authRoutes).use(base, classesAcessoRoutes).use('/api/usuarios', usuarioRoutes).use('/api/viagens', viagemRoutes).use('/api/auditorias', auditoriaRoutes)
       .use('/api/documentos', documentoRoutes).use('/api/notificacoes', notificacaoPushRoutes)
-      .use('/api/veiculos', veiculoRoutes).use(errorHandler));
+      .use('/api/veiculos', veiculoRoutes).use('/api/abastecimentos', abastecimentoRoutes).use(errorHandler));
     owner = knex({ client: 'pg', connection: {
       host: POSTGRES_HOST, database: POSTGRES_DB, port: Number(process.env.POSTGRES_PORT ?? 5432),
       user: POSTGRES_USER, password: process.env.POSTGRES_PASSWORD,
@@ -148,6 +149,30 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     expect(await registro(alvo.id)).toMatchObject({ perfil_acesso_id: id, ativo: false });
     expect(await classe(id)).toMatchObject({ estado: 'ATIVO' });
     await atribuir(alvo.id, legadas.SOLICITANTE).expect(200);
+  });
+
+  it('restringe a consulta de abastecimentos à frota concedida e ao vínculo do motorista', async () => {
+    const gestor = await conta('GESTOR_FROTA');
+    const motorista = await conta('MOTORISTA_FROTA');
+    const gestorToken = (await login(gestor.email)).resposta.token;
+    const motoristaToken = (await login(motorista.email)).resposta.token;
+    const dados = { modelo: 'Veículo sintético para abastecimentos', capacidade_maxima: 2, km_atual: 0 };
+    const cadastro = (extras: object) => api.post('/api/veiculos').auth(admin.token, { type: 'bearer' })
+      .send({ ...dados, ...extras }).expect(201);
+    const adm = (await cadastro({ placa: 'QAW4A19', tipo_frota: 'ADMINISTRATIVA' })).body;
+    const svo = (await cadastro({ placa: 'QAW4A20', tipo_frota: 'SVO', lotacao_cabine: 2 })).body;
+    const abastecimentos = (id: number, token: string) =>
+      api.get('/api/abastecimentos/veiculo/' + id).auth(token, { type: 'bearer' });
+    await abastecimentos(adm.id, gestorToken).expect(200, []);
+    await abastecimentos(svo.id, gestorToken).expect(403);
+    await abastecimentos(svo.id, admin.token).expect(200, []);
+    await abastecimentos(adm.id, motoristaToken).expect(403);
+    await owner('motoristas').insert({
+      usuario_id: motorista.id, numero_cnh: '25864913704', categoria_cnh: 'B',
+      validade_cnh: '2099-12-31', tipo_motorista: 'FROTA', status: 'DISPONIVEL',
+    });
+    const semVinculo = await abastecimentos(adm.id, motoristaToken).expect(403);
+    expect(semVinculo.body.erro).toContain('veículo não está vinculado');
   });
 
   it('reserva a reatribuição efetiva ao Administrador original mesmo em classes sem concessões', async () => {
