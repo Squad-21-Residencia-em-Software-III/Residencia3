@@ -1,4 +1,3 @@
-
 name: CI - Verificacao do Projeto
 
 on:
@@ -245,6 +244,23 @@ jobs:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 
+      - name: Validar documentos e vencimentos de veículos em PostgreSQL com a role restrita (SCRUM-402/403)
+        run: npx vitest run src/tests/documentosVeiculoPostgres.test.ts src/tests/documentosVencimentosPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          DOCUMENTOS_VEICULO_POSTGRES_TESTS: '1'
+          DOCUMENTOS_POSTGRES_TESTS: '1'
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+      - name: Validar concorrência de abastecimentos em PostgreSQL com a role restrita (SCRUM-406)
+        run: npx vitest run src/tests/abastecimentoConcorrenciaPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          ABASTECIMENTOS_POSTGRES_TESTS: '1'
+          DB_ROLE: app
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
       - name: Validar agenda temporal e NO_LOCAL em PostgreSQL
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
@@ -261,6 +277,21 @@ jobs:
           export POSTGRES_TEST_CONTAINER_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$POSTGRES_CONTAINER")"
           npm run migrate
           npx vitest run src/tests/agendaSvoPostgres.test.ts src/tests/chegadaColetaSvoPostgres.test.ts --no-file-parallelism
+
+      - name: Validar edição de veículos com compromissos e concorrência SVO em PostgreSQL
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          VEICULO_EDICAO_POSTGRES_TESTS: '1'
+        run: npx vitest run src/tests/veiculoEdicaoPostgres.test.ts --no-file-parallelism
+
+      - name: Validar inativação e reativação de veículos em PostgreSQL com a role restrita (SCRUM-407)
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          SITUACAO_VEICULO_POSTGRES_TESTS: '1'
+          DB_ROLE: app
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+        run: npx vitest run src/tests/situacaoVeiculoPostgres.test.ts --no-file-parallelism
 
       - name: Validar localização de unidades por HTTP no PostgreSQL com a role restrita
         env:
@@ -303,6 +334,7 @@ jobs:
           DB_ROLE: app
           MULTAS_VINCULOS_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/multaVinculoPostgres.test.ts --no-file-parallelism
+
       - name: Validar conferências de multas em PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production
@@ -312,6 +344,7 @@ jobs:
           DB_ROLE: app
           MULTAS_CONFERENCIAS_POSTGRES_TESTS: '1'
         run: npx vitest run src/tests/multaConferenciaPostgres.test.ts --no-file-parallelism
+
       - name: Validar histórico geográfico e retenção em PostgreSQL com a role restrita
         env:
           JWT_SECRET: ci-test-only-secret-not-for-production

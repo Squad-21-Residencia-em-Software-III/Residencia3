@@ -231,7 +231,7 @@ async function bloquearVeiculo(trx: Knex.Transaction, id: number) {
     throw new AppError('Veículo não encontrado', 404);
   }
   if (STATUS_VEICULO_BLOQUEADO.includes(veiculo.status)) {
-    throw new AppError('O veículo está em manutenção', 400);
+    throw new AppError(veiculo.status === 'INATIVO' ? 'O veículo está inativo' : 'O veículo está em manutenção', 400);
   }
   return veiculo;
 }
