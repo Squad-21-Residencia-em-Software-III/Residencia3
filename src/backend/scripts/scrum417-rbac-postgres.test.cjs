@@ -15,7 +15,10 @@ async function grants(db, role, ativos) {
     const sql = 'SELECT has_table_privilege(?, ?, ' + "'SELECT'" + ') AS leitura, ' +
       'has_table_privilege(?, ?, ' + "'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'" + ') AS escrita';
     const { rows: [acl] } = await db.raw(sql, [role, 'public.' + tabela, role, 'public.' + tabela]);
-    assert.deepEqual(acl, { leitura: true, escrita: tabela === 'perfil_permissoes' && ativos });
+    assert.deepEqual(acl, {
+      leitura: true,
+      escrita: ['perfis_acesso', 'perfil_permissoes'].includes(tabela) && ativos,
+    });
   }
 
   const perfilSql = 'SELECT ' +

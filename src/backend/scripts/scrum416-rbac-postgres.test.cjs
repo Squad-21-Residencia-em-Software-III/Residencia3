@@ -53,13 +53,16 @@ async function verificarAcls(db, role) {
       has_table_privilege(?, ?, 'SELECT') AS leitura,
       has_table_privilege(?, ?, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') AS escrita`,
     [role, tabela, role, tabela]);
-    assert.deepEqual(acl, { leitura: true, escrita: false });
+    assert.deepEqual(acl, {
+      leitura: true,
+      escrita: ['perfis_acesso', 'perfil_permissoes'].includes(tabela),
+    });
   }
   for (const sequencia of ['perfis_acesso_id_seq', 'permissoes_id_seq']) {
     const { rows: [acl] } = await db.raw(
       "SELECT has_sequence_privilege(?, ?, 'USAGE, SELECT, UPDATE') AS acesso", [role, sequencia],
     );
-    assert.equal(acl.acesso, false);
+    assert.equal(acl.acesso, sequencia === 'perfis_acesso_id_seq');
   }
 }
 

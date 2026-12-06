@@ -120,7 +120,7 @@ jobs:
           node --test ../../scripts/audit-ci.test.cjs
           node ../../scripts/audit-ci.cjs
 
-      - name: Migrar PostgreSQL descartável e validar privilégios de solicitações externas SVO
+      - name: Migrar PostgreSQL descartável e validar privilégios RBAC e SVO
         env:
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
@@ -132,6 +132,7 @@ jobs:
           npm run db:validar-solicitacoes-externas-svo
           npm run db:validar-localizacao-unidades
           node --test scripts/scrum416-rbac-postgres.test.cjs
+          node --test scripts/scrum417-rbac-postgres.test.cjs
 
       - name: Compilar backend
         run: npm run build
