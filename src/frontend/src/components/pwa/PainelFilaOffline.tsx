@@ -279,9 +279,6 @@ export function PainelFilaOffline() {
             )}
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="ghost" size="sm" onClick={fecharPainel}>
-              Fechar
-            </Button>
             {ativo && itens.some((i) => i.status === 'PENDENTE') && (
               <Button
                 type="button"

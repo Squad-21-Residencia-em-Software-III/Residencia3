@@ -186,7 +186,13 @@ function GestaoUsuarios() {
           senha: dados.senha || '',
           perfil: dados.perfil,
         });
-        exibirFeedback(`Usuário "${dados.nome}" cadastrado com sucesso.`);
+        // SCRUM-314: o perfil de motorista só entra na lista de Motoristas depois da CNH.
+        const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
+        exibirFeedback(
+          motorista
+            ? `Usuário "${dados.nome}" cadastrado com sucesso. Para aparecer em Motoristas e ser escalado, cadastre a CNH em Motoristas.`
+            : `Usuário "${dados.nome}" cadastrado com sucesso.`,
+        );
       }
       setUsuarioEditando(null);
       carregarUsuarios();
