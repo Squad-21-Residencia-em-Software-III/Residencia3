@@ -66,6 +66,12 @@ A suíte HTTP verifica o bloqueio de atribuição delegada em classes com conces
 
 ## Continuidade
 
+Durante a compatibilidade, classes legadas aparecem para delegados apenas com os metadados mínimos da lista. Detalhe, impacto nominal, edição, duplicação e mudança de estado exigem o Administrador original, mesmo quando as concessões registradas estão vazias. Ações sobre classes personalizadas continuam sujeitas à autoridade efetiva.
+
+A troca de perfil pelo endpoint legado e a atribuição pela API de classes gravam o mesmo evento estruturado `REATRIBUIR_CLASSE_USUARIO`, com ator, conta, classes, tuplas antes/depois e versão de autorização. Uma falha nesse registro reverte a mudança e os vínculos na mesma transação.
+
+Os testes de reprogramação disputam o lock da conta nas duas ordens. No ADM a reserva já existente impede a troca de perfil em ambas. No SVO a inclusão de um novo integrante só vence quando a reprogramação obtém o lock primeiro. Uma ordem concluída mantém a proteção enquanto o deslocamento físico compartilhado estiver vigente.
+
 A SCRUM-418 deve validar equivalência do catálogo por rota, campo, operação, vínculo e replay, apresentar os pré-requisitos funcionais comprovados de cada capacidade e coordenar a remoção da FK legada. Nessa etapa também será preciso conciliar as capacidades de exclusão de solicitações (SCRUM-317), recuperação assistida SVO (SCRUM-322) e indicadores do painel (SCRUM-318) após as respectivas integrações.
 
 Na integração com a SCRUM-408, distinga contas inativas de contas definitivamente removidas. A política de troca de classe de contas removidas precisa ser definida na integração, preservando IDs e histórico, impedindo reativação e alterações indevidas de senha e mantendo versões independentes, ordem de locks e a proteção do último administrador. A SCRUM-326 deve preservar unicidade e os vínculos operacionais no cadastro por classes.

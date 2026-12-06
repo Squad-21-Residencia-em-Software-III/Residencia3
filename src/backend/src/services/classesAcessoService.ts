@@ -1,3 +1,4 @@
+import { auditarReatribuicao } from './auditoriaReatribuicao';
 import type { Knex } from 'knex';
 import { authService } from './authService';
 import { manterVinculosNaTransicao } from './transicaoPerfilUsuario';
@@ -184,8 +185,8 @@ function perfilDentroDaAutoridade(ator: AtorComConcessoes, concessoes: Array<Pic
   );
 }
 
-function exigirPerfilDentroDaAutoridade(ator: AtorComConcessoes, concessoes: ConcessaoRBAC[]): void {
-  if (perfilDentroDaAutoridade(ator, concessoes)) return;
+function exigirPerfilDentroDaAutoridade(ator: AtorComConcessoes, classe: PerfilAcessoRBAC, concessoes: ConcessaoRBAC[]): void {
+  if ((ator.administradorOriginal || classe.codigo_legado === null) && perfilDentroDaAutoridade(ator, concessoes)) return;
   logarNegacao(ator.id, 'classe.fora_da_autoridade');
   throw new AppError('Classe não encontrada', 404);
 }
@@ -319,7 +320,7 @@ export const classesAcessoService = {
       return {
         dados: dados.map((classe) => {
           const grants = porClasse.get(classe.id) ?? [];
-          const visivel = perfilDentroDaAutoridade(ator, grants);
+          const visivel = (ator.administradorOriginal || classe.codigo_legado === null) && perfilDentroDaAutoridade(ator, grants);
           const original = classe.codigo_legado === ADMIN_ORIGINAL;
           return {
             id: classe.id, codigo_legado: classe.codigo_legado, nome: classe.nome,
@@ -354,7 +355,7 @@ export const classesAcessoService = {
       const classe = await classesAcessoModel.buscarPerfil(id, trx);
       if (!classe) throw new AppError('Classe não encontrada', 404);
       const grants = await classesAcessoModel.buscarConcessoes(id, trx);
-      exigirPerfilDentroDaAutoridade(ator, grants);
+      exigirPerfilDentroDaAutoridade(ator, classe, grants);
       return { classe: await respostaClasse(classe, grants, trx) };
     }, { isolationLevel: 'repeatable read', readOnly: true });
   },
@@ -365,7 +366,7 @@ export const classesAcessoService = {
       exigirCapacidade(ator, 'consultar');
       const classe = await classesAcessoModel.buscarPerfil(id, trx);
       if (!classe) throw new AppError('Classe não encontrada', 404);
-      exigirPerfilDentroDaAutoridade(ator, await classesAcessoModel.buscarConcessoes(id, trx));
+      exigirPerfilDentroDaAutoridade(ator, classe, await classesAcessoModel.buscarConcessoes(id, trx));
       const resultado = await classesAcessoModel.listarUsuariosVinculados(id, paginacao.pagina, paginacao.limite, trx);
       return {
         classe: { id: classe.id, nome: classe.nome, estado: classe.estado },
@@ -399,7 +400,7 @@ export const classesAcessoService = {
       const origem = perfis.get(origemId)!;
       if (origem.estado !== 'ATIVO') throw conflito('Somente classes ativas podem ser duplicadas');
       const antes = await classesAcessoModel.buscarConcessoes(origemId, trx);
-      exigirPerfilDentroDaAutoridade(ator, antes);
+      exigirPerfilDentroDaAutoridade(ator, origem, antes);
       const omitidas = antes.filter((c) => c.modulo === 'classes' || c.reservada || c.bloqueada);
       const copiadas = antes.filter((c) => c.modulo !== 'classes' && !c.reservada && !c.bloqueada);
       if (!concessoesDentroDaAutoridade(ator, copiadas)) throw new AppError('A configuração excede a autoridade efetiva do ator', 403, 'AUTORIDADE_INSUFICIENTE');
@@ -444,7 +445,7 @@ export const classesAcessoService = {
       if (!ator.administradorOriginal && id === ator.perfilAcessoId && dados.concessoes !== undefined) {
         throw new AppError('Você não pode alterar as concessões da própria classe', 403, 'AUTOELEVACAO_BLOQUEADA');
       }
-      exigirPerfilDentroDaAutoridade(ator, antes);
+      exigirPerfilDentroDaAutoridade(ator, classe, antes);
       if (dados.concessoes !== undefined && dados.versaoEsperada !== classe.versao_permissoes) {
         throw conflito('A classe foi alterada por outra operação. Recarregue os dados antes de editar.', 'VERSAO_DESATUALIZADA');
       }
@@ -500,7 +501,7 @@ export const classesAcessoService = {
       const classe = perfis.get(id)!;
       if (classe.codigo_legado === ADMIN_ORIGINAL) throw new AppError('A classe Administrador original não pode ser desativada ou arquivada', 422, 'CLASSE_PROTEGIDA');
       const grants = await classesAcessoModel.buscarConcessoes(id, trx);
-      exigirPerfilDentroDaAutoridade(ator, grants);
+      exigirPerfilDentroDaAutoridade(ator, classe, grants);
       if (classe.estado === 'ARQUIVADO' && estado !== 'ARQUIVADO') throw conflito('Uma classe arquivada não pode ser reativada');
       if (classe.estado === estado) return { classe: await respostaClasse(classe, grants, trx) };
 
@@ -543,8 +544,8 @@ export const classesAcessoService = {
       }
       const grantsOrigem = await classesAcessoModel.buscarConcessoes(origem.id, trx);
       const grantsDestino = await classesAcessoModel.buscarConcessoes(destino.id, trx);
-      exigirPerfilDentroDaAutoridade(ator, grantsOrigem);
-      exigirPerfilDentroDaAutoridade(ator, grantsDestino);
+      exigirPerfilDentroDaAutoridade(ator, origem, grantsOrigem);
+      exigirPerfilDentroDaAutoridade(ator, destino, grantsDestino);
 
       if (usuarioId === ator.id) throw new AppError('Você não pode alterar a própria classe de acesso', 422, 'AUTO_REATRIBUICAO');
       if (!destino.codigo_legado) {
@@ -560,18 +561,8 @@ export const classesAcessoService = {
       await manterVinculosNaTransicao(trx, usuarioId, origem.codigo_legado, destino.codigo_legado);
       const atualizado = await classesAcessoModel.reatribuirUsuario(usuarioId, destino.codigo_legado, destino.id, trx);
       if (!atualizado) throw new AppError('Usuário não encontrado', 404);
-      await auditar(trx, ator, 'REATRIBUIR_CLASSE_USUARIO', {
-        usuario: { id: atualizado.id, nome: atualizado.nome },
-        classe_antes: snapshot(origem, grantsOrigem),
-        classe_depois: snapshot(destino, grantsDestino),
-        concessoes: {
-          antes: grantsOrigem.map(({ codigo, operacao, alcance }) => ({ codigo, operacao, alcance })),
-          depois: grantsDestino.map(({ codigo, operacao, alcance }) => ({ codigo, operacao, alcance })),
-        },
-        versao_autorizacao: atualizado.versao_autorizacao,
-        versao_sessao_preservada: true,
-        renovacao_refresh_depende_da_scrum_418: true,
-      });
+      await auditarReatribuicao(trx, { id: ator.id, nome: ator.nome, perfil_acesso_id: ator.perfilAcessoId },
+        atualizado, origem.id);
       return {
         usuario: {
           id: atualizado.id, nome: atualizado.nome, perfil: atualizado.perfil,

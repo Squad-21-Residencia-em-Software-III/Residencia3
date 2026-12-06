@@ -157,14 +157,18 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     for (const id of [origem, destino]) {
       await editar(id, { concessoes: [], versaoEsperada: (await classe(id)).versao_permissoes }).expect(200);
     }
-    await delegar(classeDelegada, ['classes.atribuir', 'classes.consultar', 'classes.consultar_catalogo'], versao).expect(200);
+    await delegar(classeDelegada, [
+      'classes.atribuir', 'classes.consultar', 'classes.consultar_catalogo',
+      'classes.editar', 'classes.duplicar', 'classes.arquivar',
+    ], versao).expect(200);
     const token = (await login(delegado.email)).resposta.token;
     const antes = await registro(alvo.id);
     const totalAuditoria = () => owner('auditorias').where({ acao: 'REATRIBUIR_CLASSE_USUARIO' }).count('* as total').first();
     const auditoria = await totalAuditoria();
     const negada = await atribuir(alvo.id, destino, token).expect(403);
     expect(negada.body.codigo).toBe('ATRIBUICAO_DELEGADA_INDISPONIVEL');
-    const noop = await atribuir(alvo.id, origem, token).expect(200);
+    await atribuir(alvo.id, origem, token).expect(404);
+    const noop = await atribuir(alvo.id, origem).expect(200);
     expect(noop.body.usuario.versao_autorizacao).toBe(antes.versao_autorizacao);
     expect(await registro(alvo.id)).toEqual(antes);
     expect(await totalAuditoria()).toEqual(auditoria);
@@ -181,9 +185,17 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     }));
     const lista = await ler('?limite=100', token).expect(200);
     expect(lista.body.dados).toContainEqual(expect.objectContaining({
-      id: destino, concessoes_visiveis: true, acoes: expect.objectContaining({ atribuir: false }),
+      id: destino, concessoes_visiveis: false, acoes: expect.objectContaining({ atribuir: false }),
     }));
-    await ler('/' + destino, token).expect(200);
+    await ler('/' + destino, token).expect(404);
+    await ler('/' + destino + '/impacto', token).expect(404);
+    const classeOculta = await classe(destino);
+    await editar(destino, { nome: 'Alteração negada' }, token).expect(404);
+    await api.post(base + '/' + destino + '/duplicar').auth(token, { type: 'bearer' })
+      .send({ nome: 'Duplicação negada' }).expect(404);
+    await api.patch(base + '/' + destino + '/estado').auth(token, { type: 'bearer' })
+      .send({ estado: 'ARQUIVADO' }).expect(404);
+    expect(await classe(destino)).toEqual(classeOculta);
     await atribuir(alvo.id, destino).expect(200);
     await delegar(classeDelegada, [], versao + 1).expect(200);
     await ler('/' + destino, token).expect(401);
@@ -217,6 +229,21 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
       const viagem = await owner('viagens_frota').where({ solicitacao_id: pedido.id }).first();
       if (agendarPrimeiro) {
         expect(viagem).toMatchObject({ motorista_id: m.id, status: 'AGENDADA' });
+        for (const reprogramarPrimeiro of [true, false]) {
+          const atual = await owner('viagens_frota').where({ id: viagem.id }).first();
+          const reprogramar = api.patch('/api/viagens/administrativas/' + viagem.id + '/reprogramar')
+            .auth(admin.token, { type: 'bearer' }).send({
+              tipo_operacao: 'ADMINISTRATIVA', versao_programacao: atual.versao_programacao, chave_idempotencia: randomUUID(),
+              inicio_previsto: reprogramarPrimeiro ? '2098-03-11T08:00:00-03:00' : '2098-03-12T08:00:00-03:00',
+              fim_previsto: reprogramarPrimeiro ? '2098-03-11T18:00:00-03:00' : '2098-03-12T18:00:00-03:00',
+            });
+          const mudarPerfil = atribuir(condutor.id, legadas.SOLICITANTE);
+          const respostas = await disputarClasse(
+            reprogramarPrimeiro ? reprogramar : mudarPerfil, reprogramarPrimeiro ? mudarPerfil : reprogramar, condutor.id,
+          );
+          expect(respostas.map((r) => r.status)).toEqual(reprogramarPrimeiro ? [200, 409] : [409, 200]);
+          expect(respostas[reprogramarPrimeiro ? 1 : 0].body.codigo).toBe('VINCULO_OPERACIONAL_ATIVO');
+        }
         await owner('viagens_frota').where({ id: viagem.id }).update({ status: 'CANCELADA' });
         await atribuir(condutor.id, legadas.SOLICITANTE).expect(200);
         expect(await owner('viagens_frota').where({ id: viagem.id }).first()).toMatchObject({ motorista_id: m.id });
@@ -295,6 +322,24 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
         const impedirCondutor = await atribuir(condutor.id, legadas.SOLICITANTE).expect(409);
         expect(impedirCondutor.body.codigo).toBe('VINCULO_OPERACIONAL_ATIVO');
 
+        for (const reprogramarPrimeiro of [false, true]) {
+          const substituto = await conta('INTEGRANTE_SVO');
+          await db('equipes_svo_integrantes').insert({ equipe_id: equipe.id, usuario_id: substituto.id });
+          const reprogramar = api.post('/api/viagens/ordens-svo/' + ordem.id + '/reprogramar')
+            .auth(admin.token, { type: 'bearer' }).send({
+              tipo_operacao: 'SVO', solicitacao_id: pedido.id, veiculo_id: v.id, motorista_id: m.id,
+              equipe_id: equipe.id, integrantes_ids: [integrante.id, substituto.id],
+              inicio_previsto: data(200), fim_previsto: data(260),
+            });
+          const mudarPerfil = atribuir(substituto.id, legadas.SOLICITANTE);
+          const [primeira, segunda] = await disputarClasse(
+            reprogramarPrimeiro ? reprogramar : mudarPerfil, reprogramarPrimeiro ? mudarPerfil : reprogramar, substituto.id,
+          );
+          expect([primeira.status, segunda.status]).toEqual([200, 409]);
+          if (reprogramarPrimeiro) expect(segunda.body.codigo).toBe('VINCULO_OPERACIONAL_ATIVO');
+          else expect(segunda.body.erro).toMatch(/vínculo ativo/);
+        }
+
         const [deslocamento] = await owner('deslocamentos_svo').insert({
           motorista_id: m.id, veiculo_id: v.id, iniciado_por: admin.id,
           status: 'EM_CURSO', km_inicial: 10, data_hora_saida: data(0),
@@ -302,7 +347,7 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
         await owner('deslocamentos_svo_ordens').insert({
           deslocamento_svo_id: deslocamento.id, ordem_svo_id: ordem.id, vinculado_por: admin.id,
         });
-        await owner('ordens_svo').where({ id: ordem.id }).update({ status: 'CANCELADA' });
+        await owner('ordens_svo').where({ id: ordem.id }).update({ status: 'CONCLUIDA', data_hora_saida: data(0), data_hora_conclusao: data(1), km_inicial: 10, km_final: 11 });
         const emCurso = await atribuir(integrante.id, legadas.SOLICITANTE).expect(409);
         expect(emCurso.body.codigo).toBe('VINCULO_OPERACIONAL_ATIVO');
         await owner('deslocamentos_svo').where({ id: deslocamento.id }).update({ status: 'CANCELADO' });
@@ -336,6 +381,8 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
       ['CRIAR_CLASSE_ACESSO', () => criar({ nome: 'Criação para rollback' })],
       ['DUPLICAR_CLASSE_ACESSO', criarCopia],
       ['REATRIBUIR_CLASSE_USUARIO', () => atribuir(alvo.id, destino)],
+      ['REATRIBUIR_CLASSE_USUARIO', () => api.patch('/api/usuarios/' + alvo.id)
+        .auth(admin.token, { type: 'bearer' }).send({ perfil: 'GESTOR_SVO' })],
       ['ALTERAR_DELEGACAO_CLASSES', async () => delegar(idDelegacao, ['classes.consultar'], (await classe(idDelegacao)).versao_permissoes)],
       ['DESATIVAR_CLASSE_ACESSO', () => estado(id, 'DESATIVADO')],
       ['REATIVAR_CLASSE_ACESSO', () => estado(id, 'ATIVO')],
@@ -348,12 +395,21 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
       await owner.raw(`ALTER TABLE auditorias ADD CONSTRAINT qa_bloquear_rbac CHECK (acao <> '${acao}') NOT VALID`);
       try {
         const resposta = await executar();
-        expect(resposta.status, acao).toBe(409);
+        expect(resposta.status, acao).toBe(resposta.request.url.includes('/api/usuarios/') ? 500 : 409);
         expect(await retrato(), acao).toEqual(antes);
       } finally {
         await owner.raw('ALTER TABLE auditorias DROP CONSTRAINT qa_bloquear_rbac');
       }
     }
+    await api.patch('/api/usuarios/' + alvo.id).auth(admin.token, { type: 'bearer' })
+      .send({ perfil: 'GESTOR_SVO' }).expect(200);
+    const evento = await owner('auditorias').where({ acao: 'REATRIBUIR_CLASSE_USUARIO' }).orderBy('id', 'desc').first();
+    expect(evento.detalhes_rbac).toMatchObject({
+      ator: { id: admin.id, nome: (await registro(admin.id)).nome },
+      usuario: { id: alvo.id, nome: alvo.nome },
+      classe_antes: { id: legadas.SOLICITANTE },
+      classe_depois: { id: destino },
+    });
   });
 
   it('nega DDL, escrita no catálogo e alterações da identidade técnica à role da aplicação', async () => {

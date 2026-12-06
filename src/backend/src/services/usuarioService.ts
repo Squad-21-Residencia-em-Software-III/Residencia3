@@ -1,3 +1,4 @@
+import { auditarReatribuicao } from './auditoriaReatribuicao';
 import type { Knex } from 'knex';
 import { authService } from './authService';
 import { db } from '../config/database';
@@ -52,7 +53,7 @@ async function bloquearMutacaoLegada(
   if (autor.id !== autorId || !perfilValido || !autorizado) {
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
   }
-  return alvo;
+  return { alvo, autor: bloqueado };
 }
 
 async function criarUsuario(dados: CriarUsuarioInput, autorId: number, token: string, cadastroSvo: boolean): Promise<Usuario> {
@@ -138,11 +139,17 @@ export const usuarioService = {
     }
 
     return db.transaction(async (trx) => {
-      const alvo = await bloquearMutacaoLegada(trx, autorId, token, dados.perfil, id);
+      const { alvo, autor } = await bloquearMutacaoLegada(trx, autorId, token, dados.perfil, id);
       if (dados.perfil && alvo) await manterVinculosNaTransicao(trx, id, alvo.perfil, dados.perfil);
       const usuario = await usuarioModel.atualizar(id, alteracoes, trx);
       if (!usuario) {
         throw new AppError('Usuário não encontrado', 404);
+      }
+      if (alvo && dados.perfil && alvo.perfil !== dados.perfil && autor) {
+        const atualizado = await classesAcessoModel.buscarUsuario(id, trx);
+        if (!atualizado) throw new Error('Usuário ausente após reatribuição');
+        await auditarReatribuicao(trx, autor, atualizado, alvo.perfil_acesso_id);
+        return usuario;
       }
       await auditoriaModel.registrar(
         {
