@@ -393,4 +393,64 @@ describe('Edição de veículo — bloqueio por compromissos, cabine e frota', (
     expect(estado.auditorias).toHaveLength(1);
     expect(estado.travaAgendaChamada).toBeGreaterThanOrEqual(1);
   });
+
+  it('protege veículo pelo deslocamento efetivo PLANEJADO/EM_CURSO mesmo com ordem terminal e sem duplicar vínculos históricos', async () => {
+    // Ordem CANCELADA sem veiculo_id próprio, mas vinculada ao deslocamento PLANEJADO do veículo 1
+    estado.ordens_svo.push({
+      id: 40,
+      veiculo_id: null,
+      status: 'CANCELADA',
+      capacidade_utilizada: 2,
+      inicio_previsto: null,
+      fim_previsto: null,
+    });
+    estado.ordens_svo_integrantes.push(
+      { id: 10, ordem_id: 40, usuario_id: 201, revogado_em: null },
+      { id: 11, ordem_id: 40, usuario_id: 202, revogado_em: null }
+    );
+    estado.deslocamentos_svo.push(
+      { id: 100, veiculo_id: 1, status: 'CONCLUIDO' },
+      { id: 101, veiculo_id: 1, status: 'CANCELADO' },
+      { id: 102, veiculo_id: 1, status: 'PLANEJADO' }
+    );
+    estado.deslocamentos_svo_ordens.push(
+      { id: 1, deslocamento_svo_id: 100, ordem_svo_id: 40 },
+      { id: 2, deslocamento_svo_id: 101, ordem_svo_id: 40 },
+      { id: 3, deslocamento_svo_id: 102, ordem_svo_id: 40 }
+    );
+
+    // Bloqueia conversão SVO -> ADM enquanto deslocamento PLANEJADO estiver vigente
+    await expect(
+      veiculoService.atualizar(1, { tipo_frota: 'ADMINISTRATIVA' }, 99, PERFIS.ADMINISTRADOR)
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // Bloqueia redução de capacidade abaixo de 2 (sem duplicar pelos 3 vínculos)
+    await expect(
+      veiculoService.atualizar(1, { capacidade_maxima: 1 }, 99, PERFIS.ADMINISTRADOR)
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // Permite reduzir capacidade para exatamente 2 (prova que não duplicou ocupação)
+    const capAtualizada = await veiculoService.atualizar(
+      1,
+      { capacidade_maxima: 2 },
+      99,
+      PERFIS.ADMINISTRADOR
+    );
+    expect(capAtualizada.capacidade_maxima).toBe(2);
+
+    // Bloqueia redução de cabine abaixo de 3 (motorista + 2 integrantes)
+    await expect(
+      veiculoService.atualizar(1, { lotacao_cabine: 2 }, 99, PERFIS.ADMINISTRADOR)
+    ).rejects.toMatchObject({ statusCode: 409 });
+
+    // Após encerramento do deslocamento, libera conversão
+    estado.deslocamentos_svo[2].status = 'CONCLUIDO';
+    const convertido = await veiculoService.atualizar(
+      1,
+      { tipo_frota: 'ADMINISTRATIVA' },
+      99,
+      PERFIS.ADMINISTRADOR
+    );
+    expect(convertido.tipo_frota).toBe('ADMINISTRATIVA');
+  });
 });

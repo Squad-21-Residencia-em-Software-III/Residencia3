@@ -23,7 +23,7 @@ const { mockDb, mockTrx, estado } = vi.hoisted(() => {
     }
     consulta.first = async () => ({ id: 10 });
     consulta.select = async () => {
-      if (tabela === 'viagens_frota') return [];
+      if (tabela !== 'ordens_svo') return [];
       if (estado.ocupacao == null) return [];
       return [
         {

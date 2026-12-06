@@ -506,4 +506,124 @@ describe('Concorrência de edição de veículo vs alocação SVO em PostgreSQL'
     );
     expect(kmAtualizado.km_atual).toBe(650);
   });
+
+  it('protege veículo por deslocamento PLANEJADO sem contar deslocamento histórico encerrado e libera após cancelamento', async () => {
+    const c = await criarCenarioBase({ capacidadeMaxima: 4, lotacaoCabine: 2 });
+
+    await db('ordens_svo')
+      .where({ id: c.ordemId })
+      .update({
+        veiculo_id: null,
+        motorista_id: c.motoristaId,
+        status: 'CANCELADA',
+        capacidade_utilizada: 2,
+      });
+
+    const [ordemHistorica] = await db('ordens_svo')
+      .insert({
+        solicitacao_id: c.solicitacaoId,
+        veiculo_id: c.veiculoId,
+        motorista_id: c.motoristaId,
+        status: 'CONCLUIDA',
+        capacidade_utilizada: 2,
+      })
+      .returning('*');
+
+    await db('ordens_svo_integrantes').insert({
+      ordem_id: c.ordemId,
+      equipe_id: c.equipeId,
+      usuario_id: c.integranteId,
+      designado_por: c.gestorSvoId,
+      revogado_em: null,
+      revogado_por: null,
+    });
+
+    const saidaPassada = instante(-120);
+    const conclusaoPassada = instante(-60);
+    const [historicoConcluido] = await db('deslocamentos_svo')
+      .insert({
+        veiculo_id: c.veiculoId,
+        motorista_id: c.motoristaId,
+        status: 'CONCLUIDO',
+        data_hora_saida: saidaPassada,
+        iniciado_por: c.gestorSvoId,
+        km_inicial: 400,
+        data_hora_conclusao: conclusaoPassada,
+        finalizado_por: c.gestorSvoId,
+        km_final: 420,
+      })
+      .returning('*');
+    const [planejado] = await db('deslocamentos_svo')
+      .insert({
+        veiculo_id: c.veiculoId,
+        motorista_id: c.motoristaId,
+        status: 'PLANEJADO',
+        data_hora_saida: null,
+        iniciado_por: null,
+        km_inicial: null,
+        data_hora_conclusao: null,
+        finalizado_por: null,
+        km_final: null,
+      })
+      .returning('*');
+    deslocamentosCriadosIds.push(historicoConcluido.id, planejado.id);
+
+    await db('deslocamentos_svo_ordens').insert([
+      {
+        deslocamento_svo_id: historicoConcluido.id,
+        ordem_svo_id: ordemHistorica.id,
+        vinculado_por: c.gestorSvoId,
+      },
+      {
+        deslocamento_svo_id: planejado.id,
+        ordem_svo_id: c.ordemId,
+        vinculado_por: c.gestorSvoId,
+      },
+    ]);
+
+    try {
+      await expect(
+        veiculoService.atualizar(
+          c.veiculoId,
+          { tipo_frota: 'ADMINISTRATIVA' },
+          c.adminId,
+          PERFIS.ADMINISTRADOR
+        )
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      await expect(
+        veiculoService.atualizar(
+          c.veiculoId,
+          { capacidade_maxima: 1 },
+          c.adminId,
+          PERFIS.ADMINISTRADOR
+        )
+      ).rejects.toMatchObject({ statusCode: 409 });
+
+      const ajustadoExato = await veiculoService.atualizar(
+        c.veiculoId,
+        { capacidade_maxima: 2 },
+        c.adminId,
+        PERFIS.ADMINISTRADOR
+      );
+      expect(ajustadoExato.capacidade_maxima).toBe(2);
+
+      await db('deslocamentos_svo')
+        .where({ id: planejado.id })
+        .update({ status: 'CANCELADO' });
+
+      const convertido = await veiculoService.atualizar(
+        c.veiculoId,
+        { tipo_frota: 'ADMINISTRATIVA' },
+        c.adminId,
+        PERFIS.ADMINISTRADOR
+      );
+      expect(convertido.tipo_frota).toBe('ADMINISTRATIVA');
+    } finally {
+      await limparSeguro(() =>
+        db('deslocamentos_svo_ordens').where({ ordem_svo_id: ordemHistorica.id }).del()
+      );
+      await limparSeguro(() => db('ordens_svo').where({ id: ordemHistorica.id }).del());
+    }
+  });
 });

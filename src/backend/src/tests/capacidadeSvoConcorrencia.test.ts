@@ -384,7 +384,7 @@ describe('Concorrência entre edição da capacidade e alocação SVO (BL30)', (
     await darVez();
 
     // A alocação (trx2) está bloqueada na trava do veículo: a ordem segue aguardando alocação
-    expect(banco.eventos).toEqual(['trx1:travou veiculo 10', 'trx1:soma ordens_svo', 'trx1:soma ordens_svo', 'trx1:update veiculos']);
+    expect(banco.eventos).toEqual(['trx1:travou veiculo 10', 'trx1:soma ordens_svo', 'trx1:update veiculos']);
     expect(banco.tabelas.ordens_svo.find((o) => o.id === 2)).toMatchObject({ status: 'AGUARDANDO_ALOCACAO', veiculo_id: null });
 
     // 3. A edição termina; a nova alocação excede a capacidade reduzida.

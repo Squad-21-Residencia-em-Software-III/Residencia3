@@ -11,10 +11,14 @@ import {
   type VeiculoConsultaBasica,
 } from '../models/veiculoModel';
 import type { CriarVeiculoInput, AtualizarVeiculoInput } from '../validators/veiculoSchemas';
+import {
+  ORDENS_SVO_COM_RESERVA,
+  ordemSvoEmCurso,
+} from '../constants/statusOrdemSvo';
 import { travarAgendaSvo } from './agendaSvoService';
 
-const ORDENS_SVO_ATIVAS = ['ALOCADA', 'EM_DESLOCAMENTO', 'NO_LOCAL'];
-const VIAGENS_ADM_ATIVAS = ['AGENDADA', 'EM_ANDAMENTO'];
+const DESLOCAMENTOS_SVO_ATIVOS = ['PLANEJADO', 'EM_CURSO'] as const;
+const VIAGENS_ADM_ATIVAS = ['AGENDADA', 'EM_ANDAMENTO'] as const;
 
 interface CompromissoTemporal {
   inicio: Date | string | null;
@@ -56,69 +60,109 @@ function calcularPicoSimultaneo(itens: CompromissoTemporal[]): number {
   return baseEmCurso + picoEventos;
 }
 
-function isKnexReal(query: any): boolean {
-  return Boolean(query && query.client && typeof query.client.queryBuilder === 'function');
+interface OrdemSvoCompromisso {
+  id: number;
+  status: string;
+  inicio_previsto: Date | null;
+  fim_previsto: Date | null;
+  capacidade_utilizada: number;
+  emCurso: boolean;
 }
 
-async function ocupacaoSvo(trx: Knex.Transaction, veiculoId: number): Promise<number> {
-  const query: any = trx('ordens_svo');
-  if (isKnexReal(query)) {
-    query
-      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'ordens_svo.id')
-      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
-        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
-      })
-      .where('ordens_svo.veiculo_id', veiculoId)
-      .andWhere(function (this: any) {
-        this.whereIn('ordens_svo.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
-      })
-      .select(
-        'ordens_svo.status',
-        'ordens_svo.inicio_previsto',
-        'ordens_svo.fim_previsto',
-        'ordens_svo.capacidade_utilizada',
-        trx.raw("(dsvo.id IS NOT NULL AND dsvo.status = 'EM_CURSO') as deslocamento_em_curso")
-      );
-  } else {
-    query
-      .where({ veiculo_id: veiculoId })
-      .whereIn('status', ORDENS_SVO_ATIVAS)
-      .select('status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada');
+interface CompromissosSvoVeiculo {
+  ordens: OrdemSvoCompromisso[];
+  deslocamentosAtivos: { id: number; status: string }[];
+}
+
+async function buscarCompromissosSvoVeiculo(
+  trx: Knex.Transaction,
+  veiculoId: number
+): Promise<CompromissosSvoVeiculo> {
+  const deslocamentosAtivos: { id: number; status: string }[] = await trx('deslocamentos_svo')
+    .where({ veiculo_id: veiculoId })
+    .whereIn('status', [...DESLOCAMENTOS_SVO_ATIVOS])
+    .select('id', 'status');
+
+  const vinculosAtivos: { ordem_svo_id: number; deslocamento_svo_id: number }[] =
+    deslocamentosAtivos.length > 0
+      ? await trx('deslocamentos_svo_ordens')
+          .whereIn(
+            'deslocamento_svo_id',
+            deslocamentosAtivos.map((d) => Number(d.id))
+          )
+          .select('ordem_svo_id', 'deslocamento_svo_id')
+      : [];
+
+  const statusDeslocamentoPorId = new Map(
+    deslocamentosAtivos.map((d) => [Number(d.id), d.status])
+  );
+  const ordemIdsEmCursoPorDeslocamento = new Set<number>();
+  const ordemIdsDeDeslocamentosAtivos = new Set<number>();
+
+  for (const v of vinculosAtivos) {
+    const ordemId = Number(v.ordem_svo_id);
+    ordemIdsDeDeslocamentosAtivos.add(ordemId);
+    if (statusDeslocamentoPorId.get(Number(v.deslocamento_svo_id)) === 'EM_CURSO') {
+      ordemIdsEmCursoPorDeslocamento.add(ordemId);
+    }
   }
 
-  const ordens: {
+  const ordensPorVeiculo: {
+    id: number;
     status: string;
     inicio_previsto: Date | null;
     fim_previsto: Date | null;
     capacidade_utilizada: number;
-    deslocamento_em_curso?: boolean | string | number | null;
-  }[] = await query;
+  }[] = await trx('ordens_svo')
+    .where({ veiculo_id: veiculoId })
+    .whereIn('status', [...ORDENS_SVO_COM_RESERVA])
+    .select('id', 'status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada');
 
-  return calcularPicoSimultaneo(
-    ordens.map((ordem) => {
-      const deslocamentoAtivo =
-        ordem.deslocamento_em_curso === true ||
-        ordem.deslocamento_em_curso === 't' ||
-        ordem.deslocamento_em_curso === 1;
-      return {
-        inicio: ordem.inicio_previsto,
-        fim: ordem.fim_previsto,
-        emCurso:
-          deslocamentoAtivo ||
-          ordem.status === 'EM_DESLOCAMENTO' ||
-          ordem.status === 'NO_LOCAL',
-        peso: Number(ordem.capacidade_utilizada) || 0,
-      };
-    })
+  const idsJaCarregados = new Set(
+    ordensPorVeiculo.map((o) => Number(o.id)).filter((id) => Number.isFinite(id))
   );
+  const idsFaltantes = [...ordemIdsDeDeslocamentosAtivos].filter(
+    (id) => !idsJaCarregados.has(id)
+  );
+
+  const ordensPorDeslocamento: typeof ordensPorVeiculo =
+    idsFaltantes.length > 0
+      ? await trx('ordens_svo')
+          .whereIn('id', idsFaltantes)
+          .select('id', 'status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada')
+      : [];
+
+  const ordensUnicas = new Map<number, OrdemSvoCompromisso>();
+  const todas = [...ordensPorVeiculo, ...ordensPorDeslocamento];
+  for (let idx = 0; idx < todas.length; idx += 1) {
+    const ordem = todas[idx];
+    const chave = ordem.id != null && Number.isFinite(Number(ordem.id)) ? Number(ordem.id) : -(idx + 1);
+    if (ordensUnicas.has(chave)) continue;
+    ordensUnicas.set(chave, {
+      id: chave,
+      status: ordem.status,
+      inicio_previsto: ordem.inicio_previsto,
+      fim_previsto: ordem.fim_previsto,
+      capacidade_utilizada: Number(ordem.capacidade_utilizada) || 0,
+      emCurso: ordemSvoEmCurso(ordem.status) || ordemIdsEmCursoPorDeslocamento.has(chave),
+    });
+  }
+
+  return {
+    ordens: [...ordensUnicas.values()],
+    deslocamentosAtivos,
+  };
 }
 
-interface LinhaDesignacaoCabine {
-  usuario_id: number;
-  status: string;
-  inicio_previsto: Date | null;
-  fim_previsto: Date | null;
-  deslocamento_em_curso?: boolean | string | number | null;
+function ocupacaoSvo(ordens: OrdemSvoCompromisso[]): number {
+  return calcularPicoSimultaneo(
+    ordens.map((ordem) => ({
+      inicio: ordem.inicio_previsto,
+      fim: ordem.fim_previsto,
+      emCurso: ordem.emCurso,
+      peso: ordem.capacidade_utilizada,
+    }))
+  );
 }
 
 /**
@@ -128,36 +172,18 @@ interface LinhaDesignacaoCabine {
  */
 async function picoIntegrantesUnicosCabineSvo(
   trx: Knex.Transaction,
-  veiculoId: number
+  ordens: OrdemSvoCompromisso[]
 ): Promise<number> {
-  const query: any = trx('ordens_svo_integrantes as d').join('ordens_svo as o', 'o.id', 'd.ordem_id');
-  if (isKnexReal(query)) {
-    query
-      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
-      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
-        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
-      })
-      .where('o.veiculo_id', veiculoId)
-      .whereNull('d.revogado_em')
-      .andWhere(function (this: any) {
-        this.whereIn('o.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
-      })
-      .select(
-        'd.usuario_id',
-        'o.status',
-        'o.inicio_previsto',
-        'o.fim_previsto',
-        trx.raw("(dsvo.id IS NOT NULL AND dsvo.status = 'EM_CURSO') as deslocamento_em_curso")
-      );
-  } else {
-    query
-      .where('o.veiculo_id', veiculoId)
-      .whereIn('o.status', ORDENS_SVO_ATIVAS)
-      .whereNull('d.revogado_em')
-      .select('d.usuario_id', 'o.status', 'o.inicio_previsto', 'o.fim_previsto');
-  }
+  if (!ordens.length) return 0;
 
-  const linhas: LinhaDesignacaoCabine[] = await query;
+  const ordemPorId = new Map(ordens.map((o) => [o.id, o]));
+  const linhas: { usuario_id: number; ordem_id: number }[] = await trx('ordens_svo_integrantes')
+    .whereIn(
+      'ordem_id',
+      ordens.map((o) => o.id)
+    )
+    .whereNull('revogado_em')
+    .select('usuario_id', 'ordem_id');
 
   if (!linhas.length) return 0;
 
@@ -165,20 +191,16 @@ async function picoIntegrantesUnicosCabineSvo(
   const intervalosPorUsuario = new Map<number, { inicioMs: number; fimMs: number }[]>();
 
   for (const linha of linhas) {
-    const uid = Number(linha.usuario_id);
-    const emCurso =
-      linha.deslocamento_em_curso === true ||
-      linha.deslocamento_em_curso === 't' ||
-      linha.deslocamento_em_curso === 1 ||
-      linha.status === 'EM_DESLOCAMENTO' ||
-      linha.status === 'NO_LOCAL';
+    const ordem = ordemPorId.get(Number(linha.ordem_id));
+    if (!ordem) continue;
 
-    const inicioMs = linha.inicio_previsto ? new Date(linha.inicio_previsto).getTime() : NaN;
-    const fimMs = linha.fim_previsto ? new Date(linha.fim_previsto).getTime() : NaN;
+    const uid = Number(linha.usuario_id);
+    const inicioMs = ordem.inicio_previsto ? new Date(ordem.inicio_previsto).getTime() : NaN;
+    const fimMs = ordem.fim_previsto ? new Date(ordem.fim_previsto).getTime() : NaN;
     const intervaloValido =
       Number.isFinite(inicioMs) && Number.isFinite(fimMs) && fimMs > inicioMs;
 
-    if (emCurso || !intervaloValido) {
+    if (ordem.emCurso || !intervaloValido) {
       usuariosEmCurso.add(uid);
     } else {
       const lista = intervalosPorUsuario.get(uid) ?? [];
@@ -252,64 +274,10 @@ async function validarCompromissosEdicaoVeiculo(
 
   const viagensAdmCompromissos = await trx('viagens_frota')
     .where({ veiculo_id: veiculo.id })
-    .whereIn('status', VIAGENS_ADM_ATIVAS)
+    .whereIn('status', [...VIAGENS_ADM_ATIVAS])
     .select('id', 'status', 'inicio_previsto', 'fim_previsto');
 
-  const ordensQuery: any = trx('ordens_svo');
-  if (isKnexReal(ordensQuery)) {
-    ordensQuery
-      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'ordens_svo.id')
-      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
-        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
-      })
-      .where('ordens_svo.veiculo_id', veiculo.id)
-      .andWhere(function (this: any) {
-        this.whereIn('ordens_svo.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
-      })
-      .select(
-        'ordens_svo.id',
-        'ordens_svo.status',
-        'ordens_svo.inicio_previsto',
-        'ordens_svo.fim_previsto',
-        'ordens_svo.capacidade_utilizada'
-      );
-  } else {
-    ordensQuery
-      .where({ veiculo_id: veiculo.id })
-      .whereIn('status', ORDENS_SVO_ATIVAS)
-      .select('id', 'status', 'inicio_previsto', 'fim_previsto', 'capacidade_utilizada');
-  }
-  const ordensSvoAtivas = await ordensQuery;
-
-  const deslocamentoSvoEmCurso = await trx('deslocamentos_svo')
-    .where({ veiculo_id: veiculo.id, status: 'EM_CURSO' })
-    .first('id');
-
-  const designacoesQuery: any = trx('ordens_svo_integrantes as d').join(
-    'ordens_svo as o',
-    'o.id',
-    'd.ordem_id'
-  );
-  if (isKnexReal(designacoesQuery)) {
-    designacoesQuery
-      .leftJoin('deslocamentos_svo_ordens as v', 'v.ordem_svo_id', 'o.id')
-      .leftJoin('deslocamentos_svo as dsvo', function (this: any) {
-        this.on('dsvo.id', '=', 'v.deslocamento_svo_id').andOnVal('dsvo.status', '=', 'EM_CURSO');
-      })
-      .where('o.veiculo_id', veiculo.id)
-      .whereNull('d.revogado_em')
-      .andWhere(function (this: any) {
-        this.whereIn('o.status', ORDENS_SVO_ATIVAS).orWhereNotNull('dsvo.id');
-      })
-      .select('d.id');
-  } else {
-    designacoesQuery
-      .where('o.veiculo_id', veiculo.id)
-      .whereIn('o.status', ORDENS_SVO_ATIVAS)
-      .whereNull('d.revogado_em')
-      .select('d.id');
-  }
-  const designacoesAtivas = await designacoesQuery.first();
+  const compromissosSvo = await buscarCompromissosSvoVeiculo(trx, veiculo.id);
 
   // 1. Conversão de frota em qualquer direção
   if (mudaFrota) {
@@ -324,9 +292,8 @@ async function validarCompromissosEdicaoVeiculo(
 
     if (veiculo.tipo_frota === 'SVO' && tipoFrotaFinal === 'ADMINISTRATIVA') {
       if (
-        ordensSvoAtivas.length > 0 ||
-        Boolean(deslocamentoSvoEmCurso) ||
-        Boolean(designacoesAtivas)
+        compromissosSvo.ordens.length > 0 ||
+        compromissosSvo.deslocamentosAtivos.length > 0
       ) {
         throw new AppError(
           'Não é possível converter veículo SVO para frota administrativa enquanto houver ordens, deslocamentos ou designações ativas',
@@ -339,7 +306,7 @@ async function validarCompromissosEdicaoVeiculo(
   // 2. Validação de capacidade máxima (passageiros na frota administrativa / corpos na frota SVO)
   if (mudaCapacidade) {
     if (tipoFrotaFinal === 'SVO' || veiculo.tipo_frota === 'SVO') {
-      const ocupacao = await ocupacaoSvo(trx, veiculo.id);
+      const ocupacao = ocupacaoSvo(compromissosSvo.ordens);
       if (capacidadeFinal < ocupacao) {
         throw new AppError(
           `A capacidade máxima (${capacidadeFinal}) não pode ser menor que a ocupação simultânea atual do veículo (${ocupacao})`,
@@ -362,7 +329,7 @@ async function validarCompromissosEdicaoVeiculo(
 
   // 3. Validação de lotação da cabine (motorista + integrantes únicos designados)
   if (mudaCabine || (mudaFrota && tipoFrotaFinal === 'SVO')) {
-    const picoIntegrantes = await picoIntegrantesUnicosCabineSvo(trx, veiculo.id);
+    const picoIntegrantes = await picoIntegrantesUnicosCabineSvo(trx, compromissosSvo.ordens);
     const vagasNecessarias = picoIntegrantes > 0 ? picoIntegrantes + 1 : 0;
 
     if (
