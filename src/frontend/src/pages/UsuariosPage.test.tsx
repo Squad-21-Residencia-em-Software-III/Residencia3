@@ -141,4 +141,46 @@ describe('UsuariosPage', () => {
       expect(screen.getAllByRole('button', { name: /Tentar novamente/i }).length).toBeGreaterThan(0);
     });
   });
+
+  it('SCRUM-326: depois de criar, mostra o novo usuário mesmo com busca e filtro ativos', async () => {
+    vi.mocked(usuariosApi.criar).mockResolvedValueOnce({
+      id: 30, nome: 'Nova Pessoa', email: 'nova.pessoa@exemplo.com', tipo_usuario: 'SOLICITANTE', perfil: 'SOLICITANTE', ativo: true,
+    });
+    render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+    await screen.findByText('Carlos Silva');
+
+    fireEvent.change(screen.getByLabelText('Filtrar por perfil'), { target: { value: 'ADMINISTRADOR' } });
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    await waitFor(() => expect(usuariosApi.listar).toHaveBeenCalledWith(expect.objectContaining({ perfil: 'ADMINISTRADOR' })));
+
+    fireEvent.click(screen.getByRole('button', { name: /Novo Usuário/ }));
+    fireEvent.change(screen.getByLabelText(/Nome Completo/), { target: { value: 'Nova Pessoa' } });
+    fireEvent.change(screen.getByLabelText(/E-mail Institucional/), { target: { value: 'Nova.Pessoa@exemplo.com' } });
+    fireEvent.change(screen.getByLabelText(/Perfil de Acesso/), { target: { value: 'SOLICITANTE' } });
+    fireEvent.change(screen.getByLabelText(/^Senha Inicial/), { target: { value: 'Teste@2026x' } });
+    fireEvent.change(screen.getByLabelText(/Confirmar Senha Inicial/), { target: { value: 'Teste@2026x' } });
+    vi.mocked(usuariosApi.listar).mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar Usuário' }));
+
+    await waitFor(() => expect(usuariosApi.criar).toHaveBeenCalledWith(expect.objectContaining({ email: 'nova.pessoa@exemplo.com', perfil: 'SOLICITANTE' })));
+    await waitFor(() =>
+      expect(usuariosApi.listar).toHaveBeenCalledWith({ pagina: 1, limite: 50, busca: 'nova.pessoa@exemplo.com', perfil: undefined, ativo: undefined }),
+    );
+    expect(await screen.findByText(/Usuário "Nova Pessoa" cadastrado com sucesso/)).toBeInTheDocument();
+  });
+
+  it('SCRUM-326: senha acima de 72 caracteres é barrada antes de enviar, como no servidor', async () => {
+    render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+    await screen.findByText('Carlos Silva');
+    fireEvent.click(screen.getByRole('button', { name: /Novo Usuário/ }));
+    fireEvent.change(screen.getByLabelText(/Nome Completo/), { target: { value: 'Nova Pessoa' } });
+    fireEvent.change(screen.getByLabelText(/E-mail Institucional/), { target: { value: 'nova@exemplo.com' } });
+    const longa = 'Aa1!' + 'x'.repeat(70);
+    fireEvent.change(screen.getByLabelText(/^Senha Inicial/), { target: { value: longa } });
+    fireEvent.change(screen.getByLabelText(/Confirmar Senha Inicial/), { target: { value: longa } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar Usuário' }));
+
+    expect(await screen.findByText('A senha deve ter no máximo 72 caracteres.')).toBeInTheDocument();
+    expect(usuariosApi.criar).not.toHaveBeenCalled();
+  });
 });

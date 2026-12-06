@@ -72,8 +72,10 @@ export const PERMISSOES = {
   // Disponibilidade da frota por data e horário
   'agenda.acessar': GESTORES,
 
-  // Veículos: consulta para todos (Solicitante em versão reduzida); cadastro para os gestores
-  'veiculos.acessar': [...GESTORES, SOLICITANTE, ...MOTORISTAS],
+  // Veículos: consulta para gestores e motoristas (estes só os vinculados); cadastro para os gestores.
+  // SCRUM-326: o Solicitante não consulta `GET /veiculos` (docs/matriz-de-acesso.md); o menu o
+  // levava a uma tela que só respondia 403.
+  'veiculos.acessar': [...GESTORES, ...MOTORISTAS],
   /** Placa, km, histórico e demais dados do veículo. */
   'veiculos.detalhes': [...GESTORES, ...MOTORISTAS],
   /** Cadastrar e editar: cada gestor só na própria frota (`podeNaFrota`). */

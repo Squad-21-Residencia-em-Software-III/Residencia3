@@ -12,6 +12,8 @@ interface ModalRedefinirSenhaProps {
 
 function validarSenhaForte(senha: string): string | null {
   if (senha.length < 8) return 'A nova senha deve ter no mínimo 8 caracteres.';
+  // Mesmo teto do servidor (senhaSchema): acima disso a API recusa.
+  if (senha.length > 72) return 'A nova senha deve ter no máximo 72 caracteres.';
   if (!/[A-Z]/.test(senha)) return 'A nova senha deve conter ao menos uma letra maiúscula.';
   if (!/[a-z]/.test(senha)) return 'A nova senha deve conter ao menos uma letra minúscula.';
   if (!/[0-9]/.test(senha)) return 'A nova senha deve conter ao menos um número.';

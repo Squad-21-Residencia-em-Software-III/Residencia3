@@ -27,6 +27,8 @@ interface ModalUsuarioProps {
 
 function validarSenhaForte(senha: string): string | null {
   if (senha.length < 8) return 'A senha deve ter no mínimo 8 caracteres.';
+  // Mesmo teto do servidor (senhaSchema): acima disso a API recusa.
+  if (senha.length > 72) return 'A senha deve ter no máximo 72 caracteres.';
   if (!/[A-Z]/.test(senha)) return 'A senha deve conter ao menos uma letra maiúscula.';
   if (!/[a-z]/.test(senha)) return 'A senha deve conter ao menos uma letra minúscula.';
   if (!/[0-9]/.test(senha)) return 'A senha deve conter ao menos um número.';
@@ -189,7 +191,7 @@ export function ModalUsuario({
             <Input
               label="Senha Inicial *"
               type="password"
-              placeholder="Mínimo 8 dígitos (ex: Senha@123)"
+              placeholder="Mínimo de 8 caracteres"
               value={senha}
               onChange={(e: ChangeEvent<HTMLInputElement>) => setSenha(e.target.value)}
               required

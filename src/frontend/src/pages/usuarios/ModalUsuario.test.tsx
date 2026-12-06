@@ -21,7 +21,7 @@ describe('ModalUsuario', () => {
     fireEvent.change(screen.getByLabelText(/E-mail Institucional \*/i), {
       target: { value: 'novo@teste.com' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Mínimo 8 dígitos (ex: Senha@123)'), {
+    fireEvent.change(screen.getByPlaceholderText('Mínimo de 8 caracteres'), {
       target: { value: 'Senha@123' },
     });
     fireEvent.change(screen.getByPlaceholderText('Digite a mesma senha'), {
@@ -56,7 +56,7 @@ describe('ModalUsuario', () => {
     fireEvent.change(screen.getByLabelText(/E-mail Institucional \*/i), {
       target: { value: 'novo@teste.com' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Mínimo 8 dígitos (ex: Senha@123)'), {
+    fireEvent.change(screen.getByPlaceholderText('Mínimo de 8 caracteres'), {
       target: { value: 'Senha@123' },
     });
     fireEvent.change(screen.getByPlaceholderText('Digite a mesma senha'), {
