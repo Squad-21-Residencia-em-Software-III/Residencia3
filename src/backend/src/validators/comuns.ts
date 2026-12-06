@@ -10,6 +10,10 @@ export const senhaSchema = z
   .string({ error: 'A senha é obrigatória' })
   .min(8, 'A senha deve ter no mínimo 8 caracteres')
   .max(72, 'A senha deve ter no máximo 72 caracteres')
+  .refine(
+    (senha) => Buffer.byteLength(senha, 'utf8') <= 72,
+    'A senha deve ter no máximo 72 bytes (caracteres acentuados ou símbolos podem ocupar mais espaço)',
+  )
   .regex(/[A-Za-z]/, 'A senha deve conter ao menos uma letra')
   .regex(/\d/, 'A senha deve conter ao menos um número');
 
