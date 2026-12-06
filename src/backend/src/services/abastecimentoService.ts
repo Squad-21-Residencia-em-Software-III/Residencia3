@@ -127,6 +127,23 @@ export const abastecimentoService = {
     };
 
     return db.transaction(async (trx) => {
+      // SCRUM-406: serializa os lançamentos do mesmo veículo. Sem a trava, duas gravações simultâneas
+      // liam o mesmo "último abastecimento" e ambas passavam pela regra de km (ex.: 1.500 e 1.200 depois
+      // de 1.000), deixando o histórico incoerente. Mesma trava de linha usada por viagens e pela fila SVO
+      // (veiculos FOR UPDATE); veículos diferentes não se bloqueiam. O estado é relido depois da trava.
+      const veiculoTravado = await trx('veiculos')
+        .where({ id: dados.veiculo_id })
+        .forUpdate()
+        .first('id', 'status');
+
+      if (!veiculoTravado) {
+        throw new AppError('Veículo não encontrado', 404);
+      }
+
+      if (veiculoTravado.status === 'INATIVO') {
+        throw new AppError('Não é permitido abastecer veículo inativo', 400);
+      }
+
       const ultimoAbastecimento = await trx('abastecimentos')
         .where({ veiculo_id: dados.veiculo_id })
         .orderBy('quilometragem', 'desc')
