@@ -20,19 +20,22 @@ export const documentoController = {
   // SCRUM-402: documentos de um veículo (cadastro, consulta e renovação)
   async listarDoVeiculo(req: Request, res: Response): Promise<void> {
     const { veiculoId } = veiculoDocumentoParamsSchema.parse(req.params);
+    const autor = usuarioAutenticado(req);
     res.set('Cache-Control', 'no-store');
-    res.json(await documentoVeiculoService.listar(veiculoId));
+    res.json(await documentoVeiculoService.listar(veiculoId, { perfil: autor.perfil }));
   },
 
   async criarNoVeiculo(req: Request, res: Response): Promise<void> {
     const { veiculoId } = veiculoDocumentoParamsSchema.parse(req.params);
     const dados = criarDocumentoVeiculoSchema.parse(req.body);
-    res.status(201).json(await documentoVeiculoService.criar(veiculoId, dados, usuarioAutenticado(req).id));
+    const autor = usuarioAutenticado(req);
+    res.status(201).json(await documentoVeiculoService.criar(veiculoId, dados, { id: autor.id, perfil: autor.perfil }));
   },
 
   async renovarNoVeiculo(req: Request, res: Response): Promise<void> {
     const { veiculoId, id } = documentoParamsSchema.parse(req.params);
     const dados = renovarDocumentoVeiculoSchema.parse(req.body);
-    res.json(await documentoVeiculoService.renovar(veiculoId, id, dados, usuarioAutenticado(req).id));
+    const autor = usuarioAutenticado(req);
+    res.json(await documentoVeiculoService.renovar(veiculoId, id, dados, { id: autor.id, perfil: autor.perfil }));
   },
 };

@@ -30,7 +30,7 @@ describe('/api/documentos/veiculos/:veiculoId', () => {
     const r = await request(app).get('/api/documentos/veiculos/7').set('Authorization', token);
     expect(r.status).toBe(200);
     expect(r.headers['cache-control']).toBe('no-store');
-    expect(documentoVeiculoService.listar).toHaveBeenCalledWith(7);
+    expect(documentoVeiculoService.listar).toHaveBeenCalledWith(7, { perfil: PERFIS.GESTOR_FROTA });
   });
 
   it('cadastra com o corpo validado e o autor do token', async () => {
@@ -38,14 +38,14 @@ describe('/api/documentos/veiculos/:veiculoId', () => {
     const r = await request(app).post('/api/documentos/veiculos/7').set('Authorization', token)
       .send({ tipo: '  CRLV   2027 ', data_vencimento: '2027-01-31' });
     expect(r.status).toBe(201);
-    expect(documentoVeiculoService.criar).toHaveBeenCalledWith(7, { tipo: 'CRLV 2027', data_vencimento: '2027-01-31' }, 3);
+    expect(documentoVeiculoService.criar).toHaveBeenCalledWith(7, { tipo: 'CRLV 2027', data_vencimento: '2027-01-31' }, { id: 3, perfil: PERFIS.GESTOR_FROTA });
   });
 
   it('renova pelo id do documento dentro do veículo', async () => {
     vi.mocked(documentoVeiculoService.renovar).mockResolvedValueOnce({ id: 4 } as never);
     const r = await request(app).put('/api/documentos/veiculos/7/4').set('Authorization', token).send({ data_vencimento: '2028-02-29' });
     expect(r.status).toBe(200);
-    expect(documentoVeiculoService.renovar).toHaveBeenCalledWith(7, 4, { data_vencimento: '2028-02-29' }, 3);
+    expect(documentoVeiculoService.renovar).toHaveBeenCalledWith(7, 4, { data_vencimento: '2028-02-29' }, { id: 3, perfil: PERFIS.GESTOR_FROTA });
   });
 
   it.each([
