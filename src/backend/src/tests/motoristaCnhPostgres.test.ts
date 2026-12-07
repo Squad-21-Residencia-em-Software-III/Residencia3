@@ -8,6 +8,7 @@ import { db } from '../config/database';
 import { env } from '../config/env';
 import { configMotoristas } from '../config/motoristas';
 import { normalizarCnh, sqlCnhCanonica } from '../constants/cnh';
+import { classesAcessoModel } from '../models/classesAcessoModel';
 import { motoristaModel } from '../models/motoristaModel';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel';
@@ -295,8 +296,8 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
     await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
     const dados = await corpo('MOTORISTA_SVO');
-    const original = motoristaModel.travarAutorAtivo;
-    vi.spyOn(motoristaModel, 'travarAutorAtivo').mockImplementationOnce(async (...args) => {
+    const original = classesAcessoModel.travarAutorParaAutorizacao;
+    vi.spyOn(classesAcessoModel, 'travarAutorParaAutorizacao').mockImplementationOnce(async (...args) => {
       await db('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
       return original(...args);
     });
