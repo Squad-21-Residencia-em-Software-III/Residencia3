@@ -403,7 +403,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
       {!acessoRevogado && <details className="mt-3 text-sm" onToggle={(e) => setHistoricoAberto((e.currentTarget as HTMLDetailsElement).open)}>
         <summary className="cursor-pointer font-semibold text-text-secondary">Histórico de conferências</summary>
         <div aria-live="polite" className="mt-2">
-          {erroHistorico && <p className="text-rose-700">Não foi possível carregar o histórico: {erroHistorico}</p>}
+          {erroHistorico && <p className="text-danger-strong">Não foi possível carregar o histórico: {erroHistorico}</p>}
           {!erroHistorico && historico === null && <p className="text-text-muted">Carregando…</p>}
           {historico?.length === 0 && <p className="text-text-muted">Nenhuma conferência registrada.</p>}
           {historico && historico.length > 0 && (

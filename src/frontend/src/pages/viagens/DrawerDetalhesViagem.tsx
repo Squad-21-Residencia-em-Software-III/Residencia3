@@ -319,16 +319,16 @@ export function DrawerDetalhesViagem({
             />
           )}
         {/* 1. Card de Partida e Destino (Fundo suave estilizado) */}
-        <div className="rounded-2xl border border-blue-100 bg-[#f4f8fe] p-5">
+        <div className="rounded-2xl border border-info/25 bg-[#f4f8fe] p-5">
           <div className="grid grid-cols-2 items-start gap-4">
             <div>
               <span className="text-[0.6875rem] font-bold tracking-wide text-primary">Partida</span>
-              <div className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900">
+              <div className="mt-1 font-display text-2xl font-bold tracking-tight text-text">
                 {formatarHoraCurta(dataHoraPartida)}
               </div>
               {viagem.origem && (
-                <div className="mt-1 flex items-center gap-1 text-xs text-slate-500">
-                  <MapPin size={12} className="shrink-0 text-slate-400" />
+                <div className="mt-1 flex items-center gap-1 text-xs text-text-muted">
+                  <MapPin size={12} className="shrink-0 text-text-subtle" />
                   <span className="truncate" title={viagem.origem}>
                     {viagem.origem}
                   </span>
@@ -339,13 +339,13 @@ export function DrawerDetalhesViagem({
             <div className="text-right">
               <span className="text-[0.6875rem] font-bold tracking-wide text-primary">Destino</span>
               <div
-                className="mt-1 line-clamp-2 font-display text-base leading-snug font-bold text-slate-900"
+                className="mt-1 line-clamp-2 font-display text-base leading-snug font-bold text-text"
                 title={viagem.destino ?? '—'}
               >
                 {viagem.destino ?? '—'}
               </div>
               {viagem.data_hora_efetiva_chegada && (
-                <div className="mt-1 text-xs font-semibold text-emerald-700">
+                <div className="mt-1 text-xs font-semibold text-success">
                   Chegada: {formatarHoraCurta(viagem.data_hora_efetiva_chegada)}
                 </div>
               )}
@@ -356,7 +356,7 @@ export function DrawerDetalhesViagem({
         {/* 2. Equipe e Veículo */}
         {!somentePropria && (
           <div>
-            <h3 className="mb-3 font-display text-xs font-bold tracking-wider text-slate-400 uppercase">
+            <h3 className="mb-3 font-display text-xs font-bold tracking-wider text-text-subtle uppercase">
               Equipe e Veículo
             </h3>
 
@@ -365,10 +365,10 @@ export function DrawerDetalhesViagem({
               <div className="flex items-center gap-3">
                 <Avatar name={viagem.motorista_nome} size={36} />
                 <div className="min-w-0">
-                  <div className="text-[0.6875rem] leading-none font-medium text-slate-400">
+                  <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
                     Motorista
                   </div>
-                  <div className="mt-1 truncate font-display text-sm font-bold text-slate-900">
+                  <div className="mt-1 truncate font-display text-sm font-bold text-text">
                     {viagem.motorista_nome}
                   </div>
                 </div>
@@ -378,10 +378,10 @@ export function DrawerDetalhesViagem({
               <div className="flex items-center gap-3">
                 <Avatar name={viagem.solicitante_nome ?? 'Solicitante'} size={36} />
                 <div className="min-w-0">
-                  <div className="text-[0.6875rem] leading-none font-medium text-slate-400">
+                  <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
                     Solicitante
                   </div>
-                  <div className="mt-1 truncate font-display text-sm font-bold text-slate-900">
+                  <div className="mt-1 truncate font-display text-sm font-bold text-text">
                     {viagem.solicitante_nome ?? '—'}
                   </div>
                 </div>
@@ -391,12 +391,12 @@ export function DrawerDetalhesViagem({
               <div className="flex items-center gap-3">
                 <PlacaMercosul placa={viagem.veiculo_placa} />
                 <div className="min-w-0">
-                  <div className="text-[0.6875rem] leading-none font-medium text-slate-400">
+                  <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
                     Veículo
                   </div>
-                  <div className="mt-1 truncate text-sm font-bold text-slate-900">
+                  <div className="mt-1 truncate text-sm font-bold text-text">
                     {viagem.veiculo_modelo}{' '}
-                    <span className="font-normal text-slate-400">· Frota Institucional</span>
+                    <span className="font-normal text-text-subtle">· Frota Institucional</span>
                   </div>
                 </div>
               </div>
@@ -406,30 +406,30 @@ export function DrawerDetalhesViagem({
 
         {/* 3. Finalidade Institucional (se houver) */}
         {viagem.tipo_operacao === 'ADMINISTRATIVA' && viagem.material_sensivel && (
-          <p className="text-sm font-semibold text-amber-700">Material sensível</p>
+          <p className="text-sm font-semibold text-warning">Material sensível</p>
         )}
         {viagem.finalidade && (
-          <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3.5">
-            <div className="text-[0.625rem] font-bold tracking-wider text-slate-400 uppercase">
+          <div className="rounded-xl border border-divider bg-surface-alt/80 p-3.5">
+            <div className="text-[0.625rem] font-bold tracking-wider text-text-subtle uppercase">
               Finalidade Institucional
             </div>
-            <p className="mt-1 text-xs leading-relaxed text-slate-700">{viagem.finalidade}</p>
+            <p className="mt-1 text-xs leading-relaxed text-text-strong">{viagem.finalidade}</p>
           </div>
         )}
 
-        {!somentePropria && <div className="h-px w-full bg-slate-100" />}
+        {!somentePropria && <div className="h-px w-full bg-neutral-bg" />}
 
         {/* 4. Odômetro e Duração */}
         {!somentePropria && (
           <div>
-            <h3 className="mb-3 font-display text-xs font-bold tracking-wider text-slate-400 uppercase">
+            <h3 className="mb-3 font-display text-xs font-bold tracking-wider text-text-subtle uppercase">
               Odômetro e Duração
             </h3>
 
             <div className="grid grid-cols-3 gap-2">
               <div>
-                <div className="text-xs text-slate-400">Km inicial</div>
-                <div className="mt-1 text-sm font-bold text-slate-900">
+                <div className="text-xs text-text-subtle">Km inicial</div>
+                <div className="mt-1 text-sm font-bold text-text">
                   {viagem.km_inicial !== null
                     ? `${viagem.km_inicial.toLocaleString('pt-BR')} km`
                     : 'Aguardando saída'}
@@ -437,22 +437,22 @@ export function DrawerDetalhesViagem({
               </div>
 
               <div>
-                <div className="text-xs text-slate-400">Km final</div>
-                <div className="mt-1 text-sm font-bold text-slate-900">
+                <div className="text-xs text-text-subtle">Km final</div>
+                <div className="mt-1 text-sm font-bold text-text">
                   {viagem.km_final !== null && viagem.km_final !== undefined
                     ? `${viagem.km_final.toLocaleString('pt-BR')} km`
                     : 'Em aberto'}
                 </div>
                 {kmRodados !== null && (
-                  <span className="text-[0.6875rem] font-bold text-emerald-600">
+                  <span className="text-[0.6875rem] font-bold text-success">
                     {kmRodados} km rodados
                   </span>
                 )}
               </div>
 
               <div>
-                <div className="text-xs text-slate-400">Duração</div>
-                <div className="mt-1 text-sm font-bold text-slate-900">
+                <div className="text-xs text-text-subtle">Duração</div>
+                <div className="mt-1 text-sm font-bold text-text">
                   {duracao
                     ? duracao
                     : viagem.status === 'NO_LOCAL'
@@ -468,7 +468,7 @@ export function DrawerDetalhesViagem({
 
         {exibirHistorico && (
           <>
-            <div className="h-px w-full bg-slate-100" />
+            <div className="h-px w-full bg-neutral-bg" />
             {/* A chave zera o histórico ao trocar a autorização ou a viagem */}
             <HistoricoGeograficoViagem
               key={`${usuario?.id}:${usuario?.perfil}:${versaoSessao}:${viagem.tipo_operacao}:${chaveViagem(viagem)}`}

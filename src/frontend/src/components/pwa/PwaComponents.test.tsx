@@ -1,6 +1,9 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '../../contexts/AuthContext';
+import { TemaProvider } from '../../contexts/TemaContext';
 import { BannerOffline } from './BannerOffline';
 import { ModalPreferenciasPwa } from './ModalPreferenciasPwa';
 
@@ -67,7 +70,13 @@ describe('Componentes PWA', () => {
       value: { getCurrentPosition },
     });
 
-    render(<ModalPreferenciasPwa isOpen={true} onClose={vi.fn()} />);
+    render(
+      <MemoryRouter initialEntries={['/acompanhar']}>
+        <AuthProvider pathname="/acompanhar">
+          <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
 
     expect(screen.getByText('Online')).toBeInTheDocument();
     expect(screen.getByText('Alertas neste aparelho')).toBeInTheDocument();
@@ -112,7 +121,13 @@ describe('Componentes PWA', () => {
       value: { getCurrentPosition },
     });
 
-    render(<ModalPreferenciasPwa isOpen={true} onClose={vi.fn()} />);
+    render(
+      <MemoryRouter initialEntries={['/acompanhar']}>
+        <AuthProvider pathname="/acompanhar">
+          <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
 
     const botoesAtivar = screen.getAllByRole('button', { name: 'Ativar' });
     expect(botoesAtivar).toHaveLength(2);

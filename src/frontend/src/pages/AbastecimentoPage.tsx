@@ -442,13 +442,13 @@ export default function AbastecimentoPage() {
             <tbody>
               {carregando ? (
                 <tr>
-                  <td colSpan={7} className="p-9 text-center text-slate-500">
+                  <td colSpan={7} className="p-9 text-center text-text-muted">
                     Carregando registros da API...
                   </td>
                 </tr>
               ) : erroCarga ? (
                 <tr>
-                  <td colSpan={7} className="p-9 text-center text-rose-600">
+                  <td colSpan={7} className="p-9 text-center text-danger">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                       <Button
@@ -463,7 +463,7 @@ export default function AbastecimentoPage() {
                 </tr>
               ) : abastecimentos.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-9 text-center text-slate-500">
+                  <td colSpan={7} className="p-9 text-center text-text-muted">
                     Nenhum abastecimento encontrado.
                   </td>
                 </tr>
@@ -474,26 +474,26 @@ export default function AbastecimentoPage() {
                       <IdBadge id={`ABS-${String(a.id).padStart(4, '0')}`} />
                     </td>
                     <td>
-                      <span className="text-[0.8125rem] whitespace-nowrap text-slate-500">
+                      <span className="text-[0.8125rem] whitespace-nowrap text-text-muted">
                         {new Date(a.data_abastecimento).toLocaleDateString('pt-BR')}
                       </span>
                     </td>
                     <td>
                       <div>
-                        <div className="font-semibold whitespace-nowrap text-slate-900">{a.veiculo_placa ?? 'N/D'}</div>
-                        <div className="text-[0.6875rem] text-slate-500">{a.veiculo_modelo ?? ''}</div>
+                        <div className="font-semibold whitespace-nowrap text-text">{a.veiculo_placa ?? 'N/D'}</div>
+                        <div className="text-[0.6875rem] text-text-muted">{a.veiculo_modelo ?? ''}</div>
                       </div>
                     </td>
                     <td>
-                      <span className="text-[0.8125rem] text-slate-700">{a.motorista_nome ?? 'N/D'}</span>
+                      <span className="text-[0.8125rem] text-text-strong">{a.motorista_nome ?? 'N/D'}</span>
                     </td>
                     <td>
-                      <span className="font-medium whitespace-nowrap text-slate-800">
+                      <span className="font-medium whitespace-nowrap text-text">
                         {Number(a.litros).toLocaleString('pt-BR', { minimumFractionDigits: 1 })} L
                       </span>
                     </td>
                     <td>
-                      <span className="font-semibold whitespace-nowrap text-slate-900">
+                      <span className="font-semibold whitespace-nowrap text-text">
                         {Number(a.valor_total).toLocaleString('pt-BR', {
                           style: 'currency',
                           currency: 'BRL',
@@ -501,7 +501,7 @@ export default function AbastecimentoPage() {
                       </span>
                     </td>
                     <td>
-                      <span className="text-xs text-slate-500">{a.posto_combustivel ?? '—'}</span>
+                      <span className="text-xs text-text-muted">{a.posto_combustivel ?? '—'}</span>
                     </td>
                   </tr>
                 ))
@@ -520,37 +520,37 @@ export default function AbastecimentoPage() {
         {/* Coluna 3: Painéis Analíticos Auxiliares (consolidados no servidor sobre todo o conjunto filtrado) */}
         <div className="flex flex-col gap-6">
           <Card>
-            <div className="border-b border-slate-100 p-4">
-              <h3 className="text-sm font-semibold text-slate-900">Eficiência por Veículo</h3>
-              <p className="mt-0.5 text-xs text-slate-500">Média calculada de consumo (km/L)</p>
+            <div className="border-b border-divider p-4">
+              <h3 className="text-sm font-semibold text-text">Eficiência por Veículo</h3>
+              <p className="mt-0.5 text-xs text-text-muted">Média calculada de consumo (km/L)</p>
             </div>
             <div className="flex flex-col gap-3 p-4">
               {consumoPorVeiculo.length === 0 ? (
-                <p className="py-4 text-center text-xs text-slate-400">
+                <p className="py-4 text-center text-xs text-text-subtle">
                   Requer pelo menos 2 abastecimentos registrados por veículo para o cálculo de km/L.
                 </p>
               ) : (
                 consumoPorVeiculo.map((item) => (
                   <div key={item.veiculoId} className="flex flex-col gap-1">
                     <div className="flex flex-wrap justify-between gap-x-2 text-xs">
-                      <span className="font-medium text-slate-800">{item.placa}</span>
+                      <span className="font-medium text-text">{item.placa}</span>
                       <span
                         className={cn(
                           'font-semibold',
-                          item.belowTarget ? 'text-rose-700' : 'text-emerald-700',
+                          item.belowTarget ? 'text-danger-strong' : 'text-success',
                         )}
                       >
                         {item.value} km/L · {item.belowTarget ? 'Abaixo da meta' : 'Na meta ou acima'}
                       </span>
                     </div>
                     <div
-                      className="barra-indicador h-1.5 w-full overflow-hidden rounded-full bg-slate-100"
+                      className="barra-indicador h-1.5 w-full overflow-hidden rounded-full bg-neutral-bg"
                       aria-hidden="true"
                     >
                       <div
                         className={cn(
                           'h-full rounded-full transition-all',
-                          item.belowTarget ? 'bg-rose-500' : 'bg-emerald-500',
+                          item.belowTarget ? 'bg-danger' : 'bg-success',
                         )}
                         style={{ width: item.width }}
                       />
@@ -562,18 +562,18 @@ export default function AbastecimentoPage() {
           </Card>
 
           <Card>
-            <div className="border-b border-slate-100 p-4">
-              <h3 className="text-sm font-semibold text-slate-900">Distribuição por Frota</h3>
-              <p className="mt-0.5 text-xs text-slate-500">Consumo segmentado de combustível</p>
+            <div className="border-b border-divider p-4">
+              <h3 className="text-sm font-semibold text-text">Distribuição por Frota</h3>
+              <p className="mt-0.5 text-xs text-text-muted">Consumo segmentado de combustível</p>
             </div>
             <div className="flex flex-col gap-3 p-4">
               {distribuicaoPorFrota.map((cat) => (
                 <div key={cat.label} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className={cn('h-2 w-2 shrink-0 rounded-full', cat.dotClass)} aria-hidden="true" />
-                    <span className="text-slate-700">{cat.label}</span>
+                    <span className="text-text-strong">{cat.label}</span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2 font-medium whitespace-nowrap text-slate-900">
+                  <div className="flex shrink-0 items-center gap-2 font-medium whitespace-nowrap text-text">
                     <span>{cat.value}</span>
                     <Badge tone="neutral">{cat.share}</Badge>
                   </div>

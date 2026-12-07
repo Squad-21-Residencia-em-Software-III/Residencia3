@@ -1,7 +1,12 @@
 import { StrictMode } from 'react';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '../../contexts/AuthContext';
+import { TemaProvider } from '../../contexts/TemaContext';
+import { SeletorTema } from '../tema/SeletorTema';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ESTILO_MAPA_DARK_URL,
   ESTILO_MAPA_LIBERTY_URL,
   PIN_FSPH_URL,
   validarUrlEstiloMapa,
@@ -27,6 +32,8 @@ describe('config/mapas', () => {
 describe('MapaBase', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    localStorage.clear();
+    delete document.documentElement.dataset.theme;
   });
 
   it('renderiza mapa com estilo Liberty, atribuições obrigatórias e pin FSPH quando WebGL está disponível', async () => {
@@ -78,10 +85,12 @@ describe('MapaBase', () => {
   it('reporta uma falha de inicialização uma vez', async () => {
     vi.spyOn(suporteWebgl, 'verificarSuporteWebgl').mockReturnValue(true);
     const onIndisponivel = vi.fn();
-    render(<StrictMode><MapaBase onIndisponivel={onIndisponivel} /></StrictMode>);
+    const { rerender } = render(<StrictMode><MapaBase onIndisponivel={onIndisponivel} /></StrictMode>);
     fireEvent.click(await screen.findByRole('button', { name: 'Falhar inicialização' }));
     expect(screen.getByRole('status')).toHaveTextContent('Mapa indisponível no momento');
     expect(onIndisponivel).toHaveBeenCalledExactlyOnceWith('erro');
+    rerender(<StrictMode><MapaBase tema="escuro" onIndisponivel={onIndisponivel} /></StrictMode>);
+    expect(await screen.findByTestId('mock-maplibre')).toHaveAttribute('data-map-style', ESTILO_MAPA_DARK_URL);
   });
 
   it.each([true, false])('aguarda tiles e mantém mapa funcional após falha isolada (carregou: %s)', async (carregou) => {
@@ -143,16 +152,33 @@ describe('MapaBase', () => {
   it.each([true, false])('acompanha a troca de estilo sem desmontar o mapa (carregou: %s)', async (carregou) => {
     vi.spyOn(suporteWebgl, 'verificarSuporteWebgl').mockReturnValue(true);
     const onIndisponivel = vi.fn();
-    const { rerender } = render(<MapaBase onIndisponivel={onIndisponivel} />);
+    render(
+      <MemoryRouter initialEntries={['/acompanhar']}>
+        <AuthProvider pathname="/acompanhar">
+          <TemaProvider>
+            <SeletorTema />
+            <MapaBase
+              onIndisponivel={onIndisponivel}
+              marcadorPadrao={{ latitude: -10.94, longitude: -37.07, titulo: 'Pin sintético' }}
+            >
+              <span>Rota sintética</span>
+            </MapaBase>
+          </TemaProvider>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
     const carregarMapa = await screen.findByRole('button', { name: 'Carregar mapa e tile' });
+    const mapa = screen.getByTestId('mock-maplibre');
+    const pin = screen.getByAltText('Pin sintético');
+    const rota = screen.getByText('Rota sintética');
     fireEvent.click(carregarMapa);
     vi.useFakeTimers();
-    vi.stubEnv('VITE_MAPA_ESTILO_URL', 'https://tiles.openfreemap.org/styles/positron');
     try {
-      rerender(<MapaBase tema="escuro" onIndisponivel={onIndisponivel} />);
-      expect(screen.getByTestId('mock-maplibre')).toHaveAttribute(
-        'data-map-style', 'https://tiles.openfreemap.org/styles/positron',
-      );
+      fireEvent.click(screen.getByRole('radio', { name: 'Escuro' }));
+      expect(mapa).toHaveAttribute('data-map-style', ESTILO_MAPA_DARK_URL);
+      expect(screen.getByTestId('mock-maplibre')).toBe(mapa);
+      expect(screen.getByAltText('Pin sintético')).toBe(pin);
+      expect(screen.getByText('Rota sintética')).toBe(rota);
       if (carregou) fireEvent.click(carregarMapa);
       act(() => { vi.advanceTimersByTime(LIMITE_CARREGAMENTO_MAPA_MS); });
       if (carregou) {
@@ -162,7 +188,6 @@ describe('MapaBase', () => {
         expect(onIndisponivel).toHaveBeenCalledExactlyOnceWith('erro');
       }
     } finally {
-      vi.unstubAllEnvs();
       vi.useRealTimers();
     }
   });

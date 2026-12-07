@@ -52,7 +52,7 @@ export function HistoricoVinculoMulta({ multaId, versao }: Props) {
         Histórico de decisões do vínculo
       </summary>
       <div aria-live="polite" className="mt-2">
-        {erro && <p className="text-rose-700">Não foi possível carregar o histórico: {erro}</p>}
+        {erro && <p className="text-danger-strong">Não foi possível carregar o histórico: {erro}</p>}
         {!erro && itens === null && <p className="text-text-muted">Carregando…</p>}
         {itens?.length === 0 && <p className="text-text-muted">Nenhuma decisão registrada.</p>}
         {itens && itens.length > 0 && (

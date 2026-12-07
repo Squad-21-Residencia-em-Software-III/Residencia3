@@ -49,7 +49,7 @@ export default function MotoristaViagens() {
           className={cn(
             'min-h-12 min-w-0 flex-1 rounded-lg border px-1 text-sm font-semibold',
             aba === id
-              ? 'border-primary bg-primary text-white'
+              ? 'border-primary bg-action-primary text-on-action'
               : 'border-border bg-surface text-text-strong active:bg-surface-hover',
           )}
         >

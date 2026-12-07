@@ -453,7 +453,7 @@ export function ModalMulta({
               ))}
             </Select>
             {multa && (
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-text-muted">
                 {trocouVeiculo
                   ? veiculoSelecionado
                     ? `Ao salvar a troca de veículo, a placa da multa passará a ser ${veiculoSelecionado.placa}.`
@@ -528,7 +528,7 @@ export function ModalMulta({
           )}
         </div>
         {precisaoData !== 'INSTANTE' && (
-          <p role="status" className="mt-2 text-sm text-amber-800">
+          <p role="status" className="mt-2 text-sm text-warning">
             Horário não informado ou não determinável neste registro. Não serão sugeridos motoristas por viagens. Informe um horário conhecido ou escolha uma decisão manual justificada.
           </p>
         )}

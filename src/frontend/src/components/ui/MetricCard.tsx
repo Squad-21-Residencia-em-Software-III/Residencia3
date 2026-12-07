@@ -15,7 +15,7 @@ const metricCardVariants = cva("p-5 transition-all duration-150", {
       neutral: "",
     },
     isClickable: {
-      true: "cursor-pointer select-none hover:border-slate-300 hover:shadow-sm",
+      true: "cursor-pointer select-none hover:border-border-strong hover:shadow-sm",
       false: "",
     },
     isActive: {
@@ -25,12 +25,12 @@ const metricCardVariants = cva("p-5 transition-all duration-150", {
   },
   compoundVariants: [
     { tone: "primary", isActive: true, className: "border-primary" },
-    { tone: "success", isActive: true, className: "border-emerald-600" },
-    { tone: "warning", isActive: true, className: "border-amber-600" },
-    { tone: "danger", isActive: true, className: "border-rose-600" },
-    { tone: "info", isActive: true, className: "border-blue-600" },
+    { tone: "success", isActive: true, className: "border-success" },
+    { tone: "warning", isActive: true, className: "border-warning" },
+    { tone: "danger", isActive: true, className: "border-danger" },
+    { tone: "info", isActive: true, className: "border-info" },
     { tone: "purple", isActive: true, className: "border-purple" },
-    { tone: "neutral", isActive: true, className: "border-slate-400" },
+    { tone: "neutral", isActive: true, className: "border-border-strong" },
   ],
   defaultVariants: {
     tone: "primary",
@@ -45,12 +45,12 @@ const metricValueVariants = cva(
     variants: {
       tone: {
         primary: "text-primary",
-        success: "text-emerald-700",
-        warning: "text-amber-700",
-        danger: "text-rose-700",
-        info: "text-blue-700",
+        success: "text-success",
+        warning: "text-warning",
+        danger: "text-danger-strong",
+        info: "text-info",
         purple: "text-purple",
-        neutral: "text-slate-800",
+        neutral: "text-text",
       },
     },
     defaultVariants: {
@@ -64,13 +64,13 @@ const metricIconVariants = cva(
   {
     variants: {
       tone: {
-        primary: "bg-blue-50 text-primary",
-        success: "bg-emerald-50 text-emerald-700",
-        warning: "bg-amber-50 text-amber-700",
-        danger: "bg-rose-50 text-rose-700",
-        info: "bg-blue-50 text-blue-700",
+        primary: "bg-primary-soft text-primary",
+        success: "bg-success-bg text-success",
+        warning: "bg-warning-bg text-warning",
+        danger: "bg-danger-soft text-danger-strong",
+        info: "bg-info-bg text-info",
         purple: "bg-purple-bg text-purple",
-        neutral: "bg-slate-100 text-slate-600",
+        neutral: "bg-neutral-bg text-neutral",
       },
     },
     defaultVariants: {
@@ -129,7 +129,7 @@ export function MetricCard({
           <span
             className={cn(
               "font-semibold",
-              trend.isPositive ? "text-emerald-600" : "text-rose-600",
+              trend.isPositive ? "text-success" : "text-danger",
             )}
           >
             {trend.value}

@@ -310,10 +310,10 @@ export function AcoesSolicitacaoExterna({
 
       {acoes.podeCorrigir && (
         <section aria-labelledby={`${idCorrecao}-titulo`}>
-          <h2 id={`${idCorrecao}-titulo`} className="text-sm font-semibold text-slate-900">
+          <h2 id={`${idCorrecao}-titulo`} className="text-sm font-semibold text-text">
             Corrigir contato ou local
           </h2>
-          <p className="mt-1 text-xs text-slate-600">
+          <p className="mt-1 text-xs text-text-muted">
             Enquanto o chamado está em análise, você pode trocar o telefone, o e-mail ou o endereço. Por segurança, os dados
             atuais não aparecem aqui: preencha só o que quer trocar.
           </p>
@@ -366,10 +366,10 @@ export function AcoesSolicitacaoExterna({
 
       {acoes.podePedirCancelamento && (
         <section aria-labelledby={`${idCancelamento}-titulo`}>
-          <h2 id={`${idCancelamento}-titulo`} className="text-sm font-semibold text-slate-900">
+          <h2 id={`${idCancelamento}-titulo`} className="text-sm font-semibold text-text">
             Pedir cancelamento
           </h2>
-          <p className="mt-1 text-xs text-slate-600">
+          <p className="mt-1 text-xs text-text-muted">
             O pedido vai para a equipe, que decide. Até lá, o chamado continua ativo.
           </p>
           {aberta !== 'cancelamento' ? (

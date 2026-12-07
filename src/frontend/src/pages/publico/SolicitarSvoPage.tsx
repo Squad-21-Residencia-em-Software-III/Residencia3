@@ -814,7 +814,7 @@ export default function SolicitarSvoPage() {
                   <span
                     className={cn(
                       'inline-flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-bold transition-all',
-                      ativa && 'border-primary bg-primary text-white ring-4 ring-primary/15',
+                      ativa && 'border-primary bg-action-primary text-on-action ring-4 ring-primary/15',
                       concluida && 'border-primary bg-primary-soft text-primary',
                       !ativa && !concluida && 'border-border-strong bg-surface text-text-muted',
                     )}

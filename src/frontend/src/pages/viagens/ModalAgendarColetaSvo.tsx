@@ -411,11 +411,11 @@ export function ModalAgendarColetaSvo({
         )}
 
         <div className="mb-4 rounded-lg border border-divider bg-surface-alt p-3.5 text-sm">
-          <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
+          <div className="flex flex-wrap items-center gap-2 font-semibold text-text">
             {ordem.ordem_id !== null && <IdBadge id={`Ordem #${ordem.ordem_id}`} />}
             <span>Solicitação SVO #{ordem.solicitacao_id}</span>
           </div>
-          <p className="mt-1 text-slate-600">{ordem.local_ocorrencia}</p>
+          <p className="mt-1 text-text-muted">{ordem.local_ocorrencia}</p>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -510,7 +510,7 @@ export function ModalAgendarColetaSvo({
           <legend className="font-semibold">Integrantes da coleta</legend>
           {lotacaoCabine == null
             ? erro !== CABINE_NAO_CADASTRADA && <Alert tone="warning">{CABINE_NAO_CADASTRADA}</Alert>
-            : <p className="text-sm text-slate-600">Vagas para integrantes: {maxIntegrantes} (uma vaga é reservada ao motorista).</p>}
+            : <p className="text-sm text-text-muted">Vagas para integrantes: {maxIntegrantes} (uma vaga é reservada ao motorista).</p>}
           {carregandoIntegrantes && <p>Carregando integrantes...</p>}
           {erroIntegrantes && <Alert tone="danger">{erroIntegrantes}</Alert>}
           {erroDisponibilidade && <Alert tone="danger">{erroDisponibilidade}</Alert>}
@@ -541,7 +541,7 @@ export function ModalAgendarColetaSvo({
         {conflitos && (
           <div
             role="alert"
-            className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-900"
+            className="mt-4 rounded-lg border border-warning/35 bg-warning-bg p-3.5 text-sm text-warning"
           >
             <p className="flex items-center gap-1.5 font-bold">
               <AlertTriangle size={15} /> Intervalo menor que 20 minutos

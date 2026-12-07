@@ -27,6 +27,7 @@ import {
 } from '../services/offline/filaOfflineDb';
 import { notificarMudancaFilaEntreAbas } from '../services/offline/motorFilaOffline';
 import { comLimite, invalidarOperacoesPush } from '../utils/operacoesPush';
+import { CHAVE_SESSAO_CONHECIDA, limparContaTemaInicial, salvarContaTemaInicial } from '../utils/preferenciasTema';
 import { ehRotaPublicaAnonima, ehRotaPublicaComSessaoConhecida } from '../utils/rotasPublicas';
 
 const CANAL_AUTENTICACAO = 'fsph_auth';
@@ -37,7 +38,7 @@ const CHAVE_LOGOUT = 'fsph.auth.logout-pendente';
  * perfil ou dados pessoais): serve exclusivamente para decidir se uma verificação controlada
  * via cookie HttpOnly é necessária em `/solicitar-svo` e proteger a propriedade entre abas.
  */
-export const CHAVE_SESSAO_CONHECIDA = 'fsph.auth.sessao-ativa';
+export { CHAVE_SESSAO_CONHECIDA };
 
 const FORMATO_GERACAO = /^[\w-]{1,80}$/;
 
@@ -122,6 +123,7 @@ function invalidarIndicadorCompartilhado(geracaoAlvo: string | null): void {
     const atual = localStorage.getItem(CHAVE_SESSAO_CONHECIDA)?.trim() ?? null;
     if (atual === geracaoAlvo) {
       localStorage.removeItem(CHAVE_SESSAO_CONHECIDA);
+      limparContaTemaInicial(geracaoAlvo);
       geracaoSessaoEmMemoria = null;
     }
   } catch {
@@ -250,6 +252,7 @@ export function AuthProvider({
         setIgnorarSessaoNestaAba(false);
         setFalhaVerificacaoSessao(null);
         tokenStorage.set(resultado.sessao.token);
+        salvarContaTemaInicial(resultado.sessao.usuario.id, resultado.geracaoConfirmada);
         setUsuario(resultado.sessao.usuario);
       })
       .catch((erro: unknown) => {
@@ -421,6 +424,7 @@ export function AuthProvider({
     garantirAtual();
     setFalhaVerificacaoSessao(null);
     tokenStorage.set(resultado.token);
+    salvarContaTemaInicial(resultado.usuario.id, novaGeracao);
     setRestauracaoPendente(false);
     setUsuario(resultado.usuario);
   }, []);

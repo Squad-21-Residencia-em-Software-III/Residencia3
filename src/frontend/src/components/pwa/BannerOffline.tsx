@@ -13,7 +13,7 @@ export function BannerOffline() {
     <div
       role="status"
       aria-live="polite"
-      className="flex items-center justify-center gap-2 border-b border-amber-300 bg-warning-bg px-3 py-1.5 text-xs font-medium text-warning"
+      className="flex items-center justify-center gap-2 border-b border-warning/35 bg-warning-bg px-3 py-1.5 text-xs font-medium text-warning"
     >
       <WifiOff size={14} className="shrink-0" aria-hidden="true" />
       <span>

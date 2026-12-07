@@ -236,7 +236,7 @@ export function Pagination({
                   className={cn(
                     'inline-flex h-8 min-w-[32px] items-center justify-center rounded-lg px-2 text-xs font-semibold transition-all duration-150',
                     isActive
-                      ? 'border border-primary bg-primary text-white shadow-2xs'
+                      ? 'border border-primary bg-action-primary text-on-action shadow-2xs'
                       : 'border border-transparent bg-transparent text-text-secondary hover:border-border hover:bg-surface hover:text-text',
                   )}
                 >

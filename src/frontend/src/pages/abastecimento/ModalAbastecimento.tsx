@@ -205,8 +205,8 @@ export function ModalAbastecimento({
 
           {isMotorista ? (
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Motorista</label>
-              <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800">
+              <label className="mb-1 block text-xs font-semibold text-text-strong">Motorista</label>
+              <div className="rounded-lg border border-border bg-surface-alt px-3 py-2 text-sm text-text">
                 {usuario?.nome ?? 'Motorista Atual'}
               </div>
             </div>
@@ -276,8 +276,8 @@ export function ModalAbastecimento({
         />
 
         {valorTotalCalculado && (
-          <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-right text-xs text-slate-600">
-            Total Estimado: <strong className="text-sm font-semibold text-slate-800">{valorTotalCalculado}</strong>
+          <div className="rounded-md border border-border bg-surface-alt p-3 text-right text-xs text-text-muted">
+            Total Estimado: <strong className="text-sm font-semibold text-text">{valorTotalCalculado}</strong>
           </div>
         )}
 

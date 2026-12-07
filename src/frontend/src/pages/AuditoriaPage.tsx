@@ -146,7 +146,7 @@ export default function AuditoriaPage() {
             <tbody>
               {registros.length === 0 ? (
                 <tr>
-                  <td colSpan={colunas} className="p-9 text-center text-slate-500">
+                  <td colSpan={colunas} className="p-9 text-center text-text-muted">
                     {mensagemVazia}
                   </td>
                 </tr>
@@ -160,7 +160,7 @@ export default function AuditoriaPage() {
                     <td className="whitespace-nowrap" title={r.modulo}>
                       {LABELS_MODULO_AUDITORIA[r.modulo] ?? r.modulo}
                     </td>
-                    <td className="font-mono text-xs break-all text-slate-700">{r.acao}</td>
+                    <td className="font-mono text-xs break-all text-text-strong">{r.acao}</td>
                     {comFotos && (
                       <td className="whitespace-nowrap">
                         {(() => {

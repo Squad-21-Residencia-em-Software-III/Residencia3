@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { BrowserRouter, useLocation } from 'react-router-dom';
 import { AcessibilidadeProvider } from './contexts/AcessibilidadeContext';
+import { TemaProvider } from './contexts/TemaContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { FilaOfflineProvider } from './contexts/FilaOfflineContext';
 import { NotificacoesProvider } from './contexts/NotificacoesContext';
@@ -17,7 +18,7 @@ import { AppRoutes } from './routes';
 
 const acoesPublicas = {
   saltoConteudo: <SaltoConteudo />,
-  preferencias: <BotaoAcessibilidade superficie="clara" formato="circular" />,
+  preferencias: <BotaoAcessibilidade superficie="clara" formato="circular" mostrarTema />,
 };
 
 export default function App() {
@@ -29,11 +30,13 @@ export default function App() {
             <NotificacoesProvider>
               <BannerOffline />
               <BarraFilaOffline />
-              <AcessibilidadeProvider>
-                <AcoesPublicasContext.Provider value={acoesPublicas}>
-                  <AppRoutes />
-                </AcoesPublicasContext.Provider>
-              </AcessibilidadeProvider>
+              <TemaProvider>
+                <AcessibilidadeProvider>
+                  <AcoesPublicasContext.Provider value={acoesPublicas}>
+                    <AppRoutes />
+                  </AcoesPublicasContext.Provider>
+                </AcessibilidadeProvider>
+              </TemaProvider>
               <BridgeNotificacoesSw />
               <ToastNotificacao />
               <PromptAtualizacaoPwa />

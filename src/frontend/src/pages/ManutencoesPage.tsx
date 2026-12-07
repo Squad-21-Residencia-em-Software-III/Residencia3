@@ -608,13 +608,13 @@ export default function ManutencoesPage() {
           <tbody>
             {carregando ? (
               <tr>
-                <td colSpan={8} className="p-9 text-center text-slate-500">
+                <td colSpan={8} className="p-9 text-center text-text-muted">
                   Carregando manutenções da API...
                 </td>
               </tr>
             ) : erroCarga ? (
               <tr>
-                <td colSpan={8} className="p-9 text-center text-rose-600">
+                <td colSpan={8} className="p-9 text-center text-danger">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                     <Button variant="outline" size="sm" onClick={recarregarLista}>
@@ -641,7 +641,7 @@ export default function ManutencoesPage() {
                   <td>
                     <div className="flex flex-col gap-1">
                       <PlacaMercosul placa={m.veiculo_placa || 'IAI-0000'} size="sm" />
-                      <span className="text-[0.6875rem] text-slate-500">{m.veiculo_modelo}</span>
+                      <span className="text-[0.6875rem] text-text-muted">{m.veiculo_modelo}</span>
                     </div>
                   </td>
                   <td>
@@ -650,22 +650,22 @@ export default function ManutencoesPage() {
                     </Badge>
                   </td>
                   <td>
-                    <span className="text-xs whitespace-nowrap text-slate-600">
+                    <span className="text-xs whitespace-nowrap text-text-muted">
                       {new Date(m.data_manutencao).toLocaleDateString('pt-BR')}
                     </span>
                   </td>
                   <td className="max-w-xs">
-                    <div className="truncate font-medium text-slate-800" title={m.descricao}>
+                    <div className="truncate font-medium text-text" title={m.descricao}>
                       {m.descricao}
                     </div>
                     {m.fornecedor_nome && (
-                      <div className="text-[0.6875rem] text-slate-500 truncate">
+                      <div className="text-[0.6875rem] text-text-muted truncate">
                         Oficina: {m.fornecedor_nome}
                       </div>
                     )}
                   </td>
                   <td>
-                    <span className="font-semibold whitespace-nowrap text-slate-900">
+                    <span className="font-semibold whitespace-nowrap text-text">
                       {Number(m.custo || 0).toLocaleString('pt-BR', {
                         style: 'currency',
                         currency: 'BRL',
@@ -719,7 +719,7 @@ export default function ManutencoesPage() {
                           </Button>
                         </>
                       ) : (
-                        <span className="text-xs text-slate-400">—</span>
+                        <span className="text-xs text-text-subtle">—</span>
                       )}
                     </div>
                   </td>

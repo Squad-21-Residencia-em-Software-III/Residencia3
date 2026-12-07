@@ -18,6 +18,7 @@ html {
   --color-text-subtle: color-mix(in oklab, var(--color-text) 80%, var(--color-surface));
   --color-border: color-mix(in oklab, var(--color-text) 60%, var(--color-surface));
   --color-border-strong: color-mix(in oklab, var(--color-text) 75%, var(--color-surface));
+  --color-control-border: var(--color-border-strong);
   --color-divider: color-mix(in oklab, var(--color-text) 45%, var(--color-surface));
   --color-row-divider: color-mix(in oklab, var(--color-text) 40%, var(--color-surface));
   --color-card-border: color-mix(in oklab, var(--color-text) 60%, var(--color-surface));
