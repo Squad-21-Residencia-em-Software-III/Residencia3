@@ -112,21 +112,30 @@ function formatarDataHora(iso?: string | null): string {
 export default function SolicitacoesPage() {
   const { usuario } = useAuth();
   const { pode } = usePermissao();
+  const podeAdm =
+    pode('solicitacoes.criar') ||
+    pode('solicitacoes.listarTodas') ||
+    pode('solicitacoes.analisar') ||
+    pode('solicitacoes.excluir');
+  const podeSvo = pode('triagemSvo.acessar');
   const abas: TipoFrota[] =
-    usuario?.perfil === 'GESTOR_SVO'
+    usuario?.perfil === 'GESTOR_SVO' && podeSvo && podeAdm
       ? ['SVO', 'ADMINISTRATIVA']
-      : pode('triagemSvo.acessar')
-        ? ['ADMINISTRATIVA', 'SVO']
-        : ['ADMINISTRATIVA'];
+      : [
+          ...(podeAdm ? (['ADMINISTRATIVA'] as const) : []),
+          ...(podeSvo ? (['SVO'] as const) : []),
+        ];
   const { ativa, mudar } = useAbaOperacao(abas);
   if (!ativa) return null;
   return (
     <div className="grid w-full min-w-0 gap-5">
       <SeletorOperacao operacoes={abas} ativa={ativa} onChange={mudar} />
-      <div hidden={ativa !== 'ADMINISTRATIVA'} className="animate-tab-fade">
-        <SolicitacoesAdministrativas />
-      </div>
-      {pode('triagemSvo.acessar') && ativa === 'SVO' && (
+      {podeAdm && (
+        <div hidden={ativa !== 'ADMINISTRATIVA'} className="animate-tab-fade">
+          <SolicitacoesAdministrativas />
+        </div>
+      )}
+      {podeSvo && ativa === 'SVO' && (
         <div className="animate-tab-fade">
           <TriagemSvoPage />
         </div>

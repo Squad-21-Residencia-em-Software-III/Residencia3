@@ -1,5 +1,6 @@
 import { sqlFinalCnh, VALIDADE_CNH_MAXIMA, VALIDADE_CNH_MINIMA } from '../constants/cnh';
 import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
+import type { Knex } from 'knex';
 import { db } from '../config/database';
 
 export const LIMITE_MAXIMO_DOCUMENTOS = 200;
@@ -120,7 +121,7 @@ function bindingsDoEscopo(consulta: ConsultaVencimentos): (string | number)[] {
 }
 
 export const documentoModel = {
-  async listarVencimentos(consulta: ConsultaVencimentos): Promise<PaginaVencimentos> {
+  async listarVencimentos(consulta: ConsultaVencimentos, conexao: Knex = db): Promise<PaginaVencimentos> {
     const limite = normalizarLimite(consulta.limite);
     const pagina = consulta.pagina && consulta.pagina > 0 ? Math.floor(consulta.pagina) : 1;
     const situacao = consulta.situacao ?? null;
@@ -132,8 +133,7 @@ export const documentoModel = {
 
     // A data é formatada no SQL porque o pg converte DATE em Date com fuso,
     // o que serializa como ISO e pode deslocar o dia no front
-    const [itens, contagens] = await Promise.all([
-      db.raw<{ rows: DocumentoComVencimento[] }>(
+    const itens = await conexao.raw<{ rows: DocumentoComVencimento[] }>(
         `
         ${DOCUMENTOS_NO_ESCOPO}
         SELECT
@@ -155,8 +155,8 @@ export const documentoModel = {
         LIMIT ? OFFSET ?
         `,
         [...bindingsDoEscopo(consulta), situacao, situacao, situacao, limite, (pagina - 1) * limite]
-      ),
-      db.raw<{ rows: { tipo_documento: string; status_vencimento: StatusVencimento; total: string }[] }>(
+      );
+    const contagens = await conexao.raw<{ rows: { tipo_documento: string; status_vencimento: StatusVencimento; total: string }[] }>(
         `
         ${DOCUMENTOS_NO_ESCOPO}
         SELECT tipo_documento, status_vencimento, COUNT(*) AS total
@@ -164,8 +164,7 @@ export const documentoModel = {
         GROUP BY tipo_documento, status_vencimento
         `,
         bindingsDoEscopo(consulta)
-      ),
-    ]);
+      );
 
     const resumo: ResumoVencimentos = { total: 0, por_status: zerado(), cnh: zerado() };
     for (const linha of contagens.rows) {

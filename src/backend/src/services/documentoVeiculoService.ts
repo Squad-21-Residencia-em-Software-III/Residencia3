@@ -1,7 +1,8 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { hojeCivil } from '../constants/cnh';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import { autorizarNaFrota } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { DIAS_ALERTA_VENCIMENTO } from '../models/documentoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -20,7 +21,7 @@ export interface DocumentoVeiculo {
 
 export interface AutorDocumento {
   id: number;
-  perfil: Perfil;
+  perfil?: Perfil;
 }
 
 // O pg converte DATE em Date com fuso; a data sai do SQL já como texto civil.
@@ -40,17 +41,14 @@ function comSituacao(linha: Omit<DocumentoVeiculo, 'dias_para_vencimento' | 'sta
 const normalizarTipo = (tipo: string) => tipo.replace(/\s+/g, ' ').trim();
 const chaveDoTipo = (tipo: string) => normalizarTipo(tipo).toLocaleLowerCase('pt-BR');
 
-function validarPerfilDocumentos(perfil: Perfil): void {
-  if (perfil !== PERFIS.ADMINISTRADOR && perfil !== PERFIS.GESTOR_FROTA) {
-    throw new AppError('Você não tem permissão para acessar este recurso', 403);
-  }
-}
-
-function validarCompetenciaFrota(perfil: Perfil, tipoFrota: string): void {
-  validarPerfilDocumentos(perfil);
-  if (perfil === PERFIS.GESTOR_FROTA && tipoFrota !== 'ADMINISTRATIVA') {
-    throw new AppError('Acesso não autorizado a veículo SVO', 403);
-  }
+async function validarCompetenciaFrota(
+  trx: Knex.Transaction,
+  autorId: number,
+  codigo: string,
+  tipoFrota: string,
+): Promise<void> {
+  const mensagem = tipoFrota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para acessar este recurso';
+  await autorizarNaFrota(trx, autorId, codigo, tipoFrota, mensagem);
 }
 
 // A trava no veículo serializa cadastros/renovações concorrentes e revalida a frota após conversão concorrente.
@@ -69,21 +67,16 @@ async function garantirTipoUnico(trx: Knex.Transaction, veiculoId: number, tipo:
 }
 
 export const documentoVeiculoService = {
-  async listar(veiculoId: number, autor: Pick<AutorDocumento, 'perfil'>, agora: Date = new Date()): Promise<DocumentoVeiculo[]> {
-    validarPerfilDocumentos(autor.perfil);
+  async listar(veiculoId: number, autor: AutorDocumento, agora: Date = new Date()): Promise<DocumentoVeiculo[]> {
     const linhas = await db.transaction(async (trx) => {
       const veiculo = await trx('veiculos').where({ id: veiculoId }).forShare().first('id', 'tipo_frota');
       if (!veiculo) throw new AppError('Veículo não encontrado', 404);
-      validarCompetenciaFrota(autor.perfil, veiculo.tipo_frota);
+      await validarCompetenciaFrota(trx, autor.id, 'documentos.consultar_veiculo', veiculo.tipo_frota);
 
-      const consulta = trx('documentos_veiculo as d')
+      return trx('documentos_veiculo as d')
         .join('veiculos as v', 'v.id', 'd.veiculo_id')
-        .where('d.veiculo_id', veiculoId);
-      if (autor.perfil === PERFIS.GESTOR_FROTA) {
-        consulta.andWhere('v.tipo_frota', 'ADMINISTRATIVA');
-      }
-
-      return consulta
+        .where('d.veiculo_id', veiculoId)
+        .andWhere('v.tipo_frota', veiculo.tipo_frota)
         .select([
           'd.id',
           'd.veiculo_id',
@@ -98,11 +91,10 @@ export const documentoVeiculoService = {
   },
 
   async criar(veiculoId: number, dados: CriarDocumentoVeiculoInput, autor: AutorDocumento): Promise<DocumentoVeiculo> {
-    validarPerfilDocumentos(autor.perfil);
     const tipoNormalizado = normalizarTipo(dados.tipo);
     return db.transaction(async (trx) => {
       const veiculo = await travarVeiculo(trx, veiculoId);
-      validarCompetenciaFrota(autor.perfil, veiculo.tipo_frota);
+      await validarCompetenciaFrota(trx, autor.id, 'documentos.criar_veiculo', veiculo.tipo_frota);
       await garantirTipoUnico(trx, veiculoId, tipoNormalizado);
       const [criado] = await trx('documentos_veiculo')
         .insert({ veiculo_id: veiculoId, tipo: tipoNormalizado, data_vencimento: dados.data_vencimento })
@@ -117,10 +109,9 @@ export const documentoVeiculoService = {
   },
 
   async renovar(veiculoId: number, id: number, dados: RenovarDocumentoVeiculoInput, autor: AutorDocumento): Promise<DocumentoVeiculo> {
-    validarPerfilDocumentos(autor.perfil);
     return db.transaction(async (trx) => {
       const veiculo = await travarVeiculo(trx, veiculoId);
-      validarCompetenciaFrota(autor.perfil, veiculo.tipo_frota);
+      await validarCompetenciaFrota(trx, autor.id, 'documentos.renovar_veiculo', veiculo.tipo_frota);
       const atual = await trx('documentos_veiculo').where({ id, veiculo_id: veiculoId }).forUpdate()
         .first(colunas());
       if (!atual) throw new AppError('Documento não encontrado neste veículo', 404);

@@ -4,7 +4,7 @@ import { Alert, Button, Modal, ModalFooter, Textarea } from '../../components/ui
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { usuariosApi } from '../../services/api/usuariosApi';
 import {
-  LABELS_PERFIS,
+  nomeClasseDoUsuario,
   type ElegibilidadeRemocaoUsuario,
   type ResultadoRemocaoUsuario,
   type Usuario,
@@ -162,7 +162,7 @@ export function ModalRemoverUsuario({
             {usuario.nome} <span className="font-normal text-text-muted">(#{usuario.id})</span>
           </div>
           <div className="mt-0.5 text-xs text-text-muted">
-            {usuario.email} • Perfil: {LABELS_PERFIS[usuario.perfil]}
+            {usuario.email} • Classe: {nomeClasseDoUsuario(usuario)}
           </div>
         </div>
 

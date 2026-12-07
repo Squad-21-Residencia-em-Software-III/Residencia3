@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { categoriaPermitida } from '../constants/categoriasNotificacao';
+import { categoriaPermitidaNaAutorizacao } from '../constants/categoriasNotificacao';
+import { carregarAutorizacao } from '../services/autorizacaoService';
 import { notificacaoModel } from './notificacaoModel';
 import { escopoDasNotificacoes } from '../services/notificacaoService';
 
@@ -130,15 +131,20 @@ export const notificacaoOutboxModel = {
 
   /** Conferido na hora do envio: o usuário pode ter mudado a escolha depois de o aviso ser criado. */
   async destino(
-    { usuario_id, categoria, payload_push }: ItemFilaPush,
-    conexao: Knex = db
+    item: ItemFilaPush,
+    conexao?: Knex,
   ): Promise<MotivoIgnorado | AssinaturaAtiva[]> {
-    const usuario = await conexao('usuarios').where({ id: usuario_id, ativo: true }).first('id', 'perfil');
+    if (!conexao) {
+      return db.transaction((trx) => this.destino(item, trx), { isolationLevel: 'repeatable read', readOnly: true });
+    }
+    const { usuario_id, categoria, payload_push } = item;
+    const usuario = await conexao('usuarios').where({ id: usuario_id, ativo: true }).whereNull('removido_em').first('id', 'perfil');
     if (!usuario) return 'USUARIO_INATIVO';
+    const ator = await carregarAutorizacao(usuario.id, conexao).catch(() => null);
+    if (!ator) return 'ACESSO_REVOGADO';
     const escopo = await escopoDasNotificacoes(usuario, conexao);
     if (!(await notificacaoModel.podeEntregar(escopo, payload_push.notificacao_id, conexao))) return 'ACESSO_REVOGADO';
-    // A categoria e a autorização por registro usam o perfil atual.
-    if (!categoriaPermitida(usuario.perfil, categoria)) return 'CATEGORIA_DESLIGADA';
+    if (!categoriaPermitidaNaAutorizacao(ator, categoria)) return 'CATEGORIA_DESLIGADA';
     // Sem escolha registrada, a categoria fica desligada (padrão da SCRUM-236)
     const ligada = await conexao('preferencias_notificacao')
       .where({ usuario_id, categoria, canal: 'WEB_PUSH', habilitado: true })
@@ -153,11 +159,18 @@ export const notificacaoOutboxModel = {
 
   /** O resultado de um envio só altera a assinatura que efetivamente o recebeu. */
   async registrarEnvio(
-    { id, geracao_vinculo, p256dh, auth }: AssinaturaAtiva,
+    assinatura: AssinaturaAtiva,
     resultado: 'sucesso' | 'expirada' | 'falha',
     statusHttp: number | null,
-    conexao: Knex = db
+    conexao?: Knex,
   ): Promise<void> {
+    if (!conexao) {
+      return db.transaction((trx) => this.registrarEnvio(assinatura, resultado, statusHttp, trx));
+    }
+    const { id, geracao_vinculo, p256dh, auth } = assinatura;
+    // Inserções e o gatilho de limite travam a conta antes de alterar a assinatura.
+    await conexao('usuarios').where('id', conexao('push_subscriptions').where({ id }).select('usuario_id'))
+      .forUpdate().first('id');
     const agora = conexao.raw(AGORA);
     const campos = {
       sucesso: { falhas_consecutivas: 0, ultimo_sucesso_em: agora },

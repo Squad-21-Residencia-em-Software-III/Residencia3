@@ -1,3 +1,4 @@
+import type { Knex } from 'knex';
 
 import {
   auditoriaModel,
@@ -16,10 +17,11 @@ export interface ListaAuditoriasPaginada {
 
 export const auditoriaService = {
   async listar(
-    pagina = 1,
-    limite = 20
+    pagina: number,
+    limite: number,
+    conexao: Knex.Transaction
   ): Promise<ListaAuditoriasPaginada> {
-    const { dados, total } = await auditoriaModel.listar(pagina, limite);
+    const { dados, total } = await auditoriaModel.listar(pagina, limite, conexao);
 
     return {
       dados,

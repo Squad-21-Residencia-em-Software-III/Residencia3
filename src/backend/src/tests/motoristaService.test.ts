@@ -7,6 +7,18 @@ vi.mock('../models/auditoriaModel', () => ({
   MODULOS_AUDITORIA: { MOTORISTAS: 'MOTORISTAS' },
 }));
 vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      2: 'GESTOR_FROTA',
+      3: 'GESTOR_SVO',
+      4: 'SOLICITANTE',
+      5: 'MOTORISTA_FROTA',
+    }),
+  };
+});
 vi.mock('../models/motoristaModel', () => ({
   motoristaModel: {
     travarUsuarioElegivel: vi.fn(),

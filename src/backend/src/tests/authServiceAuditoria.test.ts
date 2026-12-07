@@ -42,6 +42,7 @@ const usuario = (ativo = true) =>
     tipo_usuario: 'GESTOR_FROTA',
     ativo,
     versao_sessao: 1,
+    versao_autorizacao: 1,
   }) as unknown as UsuarioComSenha;
 
 const credenciais = { email: 'gestor@exemplo.com', senha: 'Senha123' };

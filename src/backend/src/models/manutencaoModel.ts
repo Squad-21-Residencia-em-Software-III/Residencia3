@@ -213,9 +213,10 @@ export const manutencaoModel = {
 
   async listarPorVeiculo(
     veiculoId: number,
-    limite = LIMITE_MAXIMO_MANUTENCOES
+    limite = LIMITE_MAXIMO_MANUTENCOES,
+    conexao: Knex = db,
   ): Promise<ManutencaoDetalhada[]> {
-    const registros = await db('manutencoes')
+    const registros = await conexao('manutencoes')
       .leftJoin('fornecedores', 'manutencoes.fornecedor_id', 'fornecedores.id')
       .leftJoin('veiculos', 'manutencoes.veiculo_id', 'veiculos.id')
       .where('manutencoes.veiculo_id', veiculoId)

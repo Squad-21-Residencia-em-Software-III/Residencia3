@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { autorizarNaFrota, permiteCapacidade, type AutorizacaoAtual } from './autorizacaoService';
 import type {
   HistoricoManutencaoQuery,
   Paginado,
@@ -27,6 +27,20 @@ async function garantirVeiculoExiste(veiculoId: number, conexao: Knex = db) {
     throw new AppError('Veículo não encontrado', 404);
   }
   return veiculo;
+}
+
+function frotasConsultaveis(ator: AutorizacaoAtual) {
+  const frota = { ADM: 'ADMINISTRATIVA', SVO: 'SVO' } as const;
+  return (['ADM', 'SVO'] as const)
+    .filter((operacao) => permiteCapacidade(ator, 'manutencoes.consultar', { operacao }))
+    .map((operacao) => frota[operacao]);
+}
+
+async function exigirFrotaDoVeiculo(veiculoId: number, tiposFrota: string[], trx: Knex.Transaction) {
+  const veiculo = await garantirVeiculoExiste(veiculoId, trx);
+  if (!tiposFrota.includes(veiculo.tipo_frota)) {
+    throw new AppError('Acesso não autorizado ao histórico deste veículo', 403);
+  }
 }
 
 async function buscarManutencaoParaAlterar(trx: Knex.Transaction, id: number) {
@@ -154,9 +168,14 @@ export const manutencaoService = {
     }
 
     return db.transaction(async (trx) => {
-      if (!(await veiculoModel.buscarParaAtualizar(dados.veiculo_id, trx))) {
+      const veiculo = await veiculoModel.buscarParaAtualizar(dados.veiculo_id, trx);
+      if (!veiculo) {
         throw new AppError('Veículo não encontrado', 404);
       }
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.criar', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para cadastrar manutenção',
+      );
       await validarInicioManutencao(trx, dados.veiculo_id, dados.status);
 
       const manutencao = await manutencaoModel.cadastrar(
@@ -194,6 +213,12 @@ export const manutencaoService = {
   ): Promise<Manutencao> {
     return db.transaction(async (trx) => {
       const atual = await buscarManutencaoParaAlterar(trx, id);
+      const veiculo = await trx('veiculos').where({ id: atual.veiculo_id }).first('tipo_frota');
+      if (!veiculo) throw new AppError('Veículo não encontrado', 404);
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.editar', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para editar manutenção',
+      );
       if (dados.fornecedor_id !== undefined && dados.fornecedor_id !== null) {
         const fornecedor = await trx('fornecedores').where({ id: dados.fornecedor_id }).first('id');
         if (!fornecedor) throw new AppError('Fornecedor/Oficina não encontrado', 404);
@@ -228,6 +253,12 @@ export const manutencaoService = {
   ): Promise<Manutencao> {
     return db.transaction(async (trx) => {
       const atual = await buscarManutencaoParaAlterar(trx, id);
+      const veiculo = await trx('veiculos').where({ id: atual.veiculo_id }).first('tipo_frota');
+      if (!veiculo) throw new AppError('Veículo não encontrado', 404);
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.mudar_status', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para alterar status da manutenção',
+      );
       await validarInicioManutencao(trx, atual.veiculo_id, novoStatus);
 
       const atualizada = await manutencaoModel.atualizarStatus(id, novoStatus, trx);
@@ -254,6 +285,12 @@ export const manutencaoService = {
   async excluir(id: number, autorId: number): Promise<void> {
     await db.transaction(async (trx) => {
       const manutencao = await buscarManutencaoParaAlterar(trx, id);
+      const veiculo = await trx('veiculos').where({ id: manutencao.veiculo_id }).first('tipo_frota');
+      if (!veiculo) throw new AppError('Veículo não encontrado', 404);
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.excluir', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para excluir manutenção',
+      );
       await manutencaoModel.excluir(id, trx);
       await recalcularStatusVeiculo(trx, manutencao.veiculo_id);
 
@@ -268,42 +305,33 @@ export const manutencaoService = {
     });
   },
 
-  async listarPorVeiculo(veiculoId: number): Promise<ManutencaoDetalhada[]> {
-    await garantirVeiculoExiste(veiculoId);
-    return manutencaoModel.listarPorVeiculo(veiculoId);
+  async listarPorVeiculo(
+    veiculoId: number, ator: AutorizacaoAtual, trx: Knex.Transaction,
+  ): Promise<ManutencaoDetalhada[]> {
+    await exigirFrotaDoVeiculo(veiculoId, frotasConsultaveis(ator), trx);
+    return manutencaoModel.listarPorVeiculo(veiculoId, undefined, trx);
   },
 
-  // SCRUM-404: histórico consolidado, filtrado, agregado e paginado; Gestor de Frota só na frota administrativa.
-  // Transação READ ONLY REPEATABLE READ evita divergência entre validação de frota, resumo e página.
   async listar(
     query: HistoricoManutencaoQuery,
-    autor: { perfil: Perfil }
+    ator: AutorizacaoAtual,
+    trx: Knex.Transaction,
   ): Promise<Paginado<ManutencaoDetalhada, ResumoManutencoes>> {
-    return db.transaction(
-      async (trx) => {
-        if (query.veiculo_id) {
-          const veiculo = await garantirVeiculoExiste(query.veiculo_id, trx);
-          if (autor.perfil !== PERFIS.ADMINISTRADOR && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
-            throw new AppError('Acesso não autorizado a veículo SVO', 403);
-          }
-        }
-
-        return manutencaoModel.listarPaginado(
-          {
-            pagina: query.pagina,
-            limite: query.limite,
-            ...(query.veiculo_id ? { veiculoId: query.veiculo_id } : {}),
-            ...(query.tipo_manutencao ? { tipoManutencao: query.tipo_manutencao } : {}),
-            ...(query.status ? { status: query.status } : {}),
-            ...(query.data_inicio ? { dataInicio: query.data_inicio } : {}),
-            ...(query.data_fim ? { dataFim: query.data_fim } : {}),
-            ...(query.busca ? { busca: query.busca } : {}),
-            tiposFrota: autor.perfil === PERFIS.ADMINISTRADOR ? null : ['ADMINISTRATIVA'],
-          },
-          trx
-        );
-      },
-      { isolationLevel: 'repeatable read', readOnly: true }
-    );
+    const tiposFrota = frotasConsultaveis(ator);
+    if (tiposFrota.length === 0) {
+      throw new AppError('Você não tem permissão para acessar este recurso', 403);
+    }
+    if (query.veiculo_id) await exigirFrotaDoVeiculo(query.veiculo_id, tiposFrota, trx);
+    return manutencaoModel.listarPaginado({
+      pagina: query.pagina,
+      limite: query.limite,
+      ...(query.veiculo_id ? { veiculoId: query.veiculo_id } : {}),
+      ...(query.tipo_manutencao ? { tipoManutencao: query.tipo_manutencao } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.data_inicio ? { dataInicio: query.data_inicio } : {}),
+      ...(query.data_fim ? { dataFim: query.data_fim } : {}),
+      ...(query.busca ? { busca: query.busca } : {}),
+      tiposFrota,
+    }, trx);
   },
 };

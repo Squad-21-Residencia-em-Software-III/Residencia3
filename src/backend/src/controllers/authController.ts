@@ -11,7 +11,8 @@ import {
   opcoesCookieRefresh,
 } from '../config/cookieSessao';
 import { AppError } from '../errors/AppError';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
+import { consultarComAutorizacao, permiteCapacidade, vinculacaoUnidadeSvo } from '../services/autorizacaoService';
 import { possuiPermissaoInternaSvo } from '../middlewares/verificarAcessoPortalSvo';
 import { authService, type SessaoEmitida } from '../services/authService';
 import { alterarSenhaSchema, loginSchema } from '../validators/authSchemas';
@@ -66,6 +67,54 @@ export const authController = {
       ...usuario,
       pode_registrar_svo_interno: podeRegistrarSvoInterno,
     });
+  },
+
+  async autorizacao(req: Request, res: Response): Promise<void> {
+    const resposta = await consultarComAutorizacao(tokenDaRequisicao(req), async (ator, trx) => {
+      const candidatas = ator.concessoes.filter((c) => !c.bloqueada && (!c.reservada || ator.administradorOriginal));
+      const unidadeAssociada = candidatas.some((c) => c.operacao === 'SVO' && c.alcance === 'UNIDADES') &&
+        await vinculacaoUnidadeSvo(ator, trx);
+      const capacidades = [];
+      const condicionadas = [];
+      const operacoesSet = new Set<string>();
+      for (const { codigo, modulo, operacao, alcance, reservada } of candidatas) {
+        const acao = { codigo, modulo, operacao, alcance, reservada };
+        const proprioDireto = alcance === 'PROPRIO' && (
+          modulo === 'notificacoes' || codigo === 'motoristas.consultar_proprio' ||
+          codigo === 'solicitacoes_adm.criar' || codigo === 'solicitacoes_adm.consultar_proprias' ||
+          codigo === 'solicitacoes_adm.consultar_proprias_motorista' || codigo === 'viagens.consultar_proprias'
+        );
+        if (permiteCapacidade(ator, codigo, {
+          operacao,
+          unidadeAssociada: operacao === 'SVO' ? unidadeAssociada : (alcance === 'UNIDADES' ? true : undefined),
+          titularId: proprioDireto ? ator.id : undefined,
+        })) {
+          capacidades.push(acao);
+          operacoesSet.add(operacao);
+        } else if (alcance === 'VINCULADO' || alcance === 'PROPRIO') {
+          condicionadas.push({ ...acao, motivo: 'CONTEXTO_DO_RECURSO' });
+          operacoesSet.add(operacao);
+        } else if (alcance === 'UNIDADES') {
+          condicionadas.push({ ...acao, motivo: 'UNIDADE_NAO_ASSOCIADA' });
+        }
+      }
+      return {
+        modo: 'RBAC_DINAMICO',
+        versao_autorizacao: ator.versaoAutorizacao,
+        classe: {
+          id: ator.perfilAcessoId,
+          nome: ator.nomeClasse,
+          codigo_legado: ator.codigoLegado,
+          versao_permissoes: ator.versaoPermissoes,
+          protegida: ator.administradorOriginal,
+        },
+        operacoes: [...operacoesSet],
+        associado_svo: unidadeAssociada,
+        capacidades,
+        condicionadas,
+      };
+    });
+    res.set('Cache-Control', 'private, no-store').json(resposta);
   },
 
   async alterarSenha(req: Request, res: Response): Promise<void> {

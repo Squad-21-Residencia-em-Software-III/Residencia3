@@ -3,7 +3,10 @@ import type { Knex } from 'knex';
 import { z } from 'zod';
 import { db } from '../config/database';
 import { env } from '../config/env';
-import { PERFIS } from '../constants/perfis';
+import {
+  carregarAutorizacaoTravada,
+  concessaoDaOperacao,
+} from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import type { ParadaRoteiroAdministrativo } from '../models/roteiroAdministrativoModel';
@@ -179,20 +182,24 @@ async function validarSessaoApresentacaoSobLock(
     return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
   }
 
-  // Revalida conta, perfil e versão da sessão do motorista sob lock (captura desativação e revogação por troca de senha).
+  // Revalida conta ativa, classe ativa e versão da sessão do motorista sob lock (captura desativação e revogação).
   const contaMotorista = await trx('usuarios')
     .where({ id: ctx.motoristaUsuarioId })
     .forShare()
-    .first<{ id: number; ativo: boolean; perfil: string; versao_sessao: number }>(
+    .first<{ id: number; ativo: boolean; versao_sessao: number; removido_em: Date | null }>(
       'id',
       'ativo',
-      'perfil',
       'versao_sessao',
+      'removido_em',
     );
+  const motoristaValido = contaMotorista?.ativo && !contaMotorista.removido_em && Boolean(
+    await trx('motoristas')
+      .where({ id: ctx.viagem.motorista_id, usuario_id: ctx.motoristaUsuarioId, tipo_motorista: 'FROTA' })
+      .forShare().first('id'),
+  );
   if (
     !contaMotorista ||
-    !contaMotorista.ativo ||
-    contaMotorista.perfil !== PERFIS.MOTORISTA_FROTA ||
+    !motoristaValido ||
     Number(contaMotorista.versao_sessao) !== Number(pedido.sessao_apresentacao_versao)
   ) {
     return { valida: false, motivo: 'SESSAO_APRESENTACAO_INVALIDA' };
@@ -292,7 +299,11 @@ export const paradaAdministrativaService = {
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
       const sessao = await revalidarSessaoOperacionalGps(trx, autor);
-      if (autor.perfil !== PERFIS.MOTORISTA_FROTA || ctx.motoristaUsuarioId !== autor.id) throw new AppError('Motorista sem vínculo com a viagem.', 403);
+      const ator = await carregarAutorizacaoTravada(autor.id, trx);
+      const ehMotoristaProximidade = ctx.motoristaUsuarioId === autor.id
+        && Boolean(concessaoDaOperacao(ator, 'paradas_adm.consultar_proximidade', 'ADM'))
+        && Boolean(await trx('motoristas').where({ id: ctx.viagem.motorista_id, usuario_id: autor.id, tipo_motorista: 'FROTA' }).forShare().first('id'));
+      if (!ehMotoristaProximidade) throw new AppError('Motorista sem vínculo com a viagem.', 403);
       if (!sessao) throw new AppError('Sessão operacional necessária.', 401);
       const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
       const agoraMs = new Date(agora).getTime();
@@ -314,9 +325,12 @@ export const paradaAdministrativaService = {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
       const sessao = await revalidarSessaoOperacionalGps(trx, autor);
 
-      const ehMotorista = autor.perfil === PERFIS.MOTORISTA_FROTA && ctx.motoristaUsuarioId === autor.id;
+      const atorSolicitacao = await carregarAutorizacaoTravada(autor.id, trx);
+      const concessaoSolicitacao = concessaoDaOperacao(atorSolicitacao, 'paradas_adm.solicitar_confirmacao', 'ADM');
+      const ehMotorista = Boolean(concessaoSolicitacao) && ctx.motoristaUsuarioId === autor.id
+        && Boolean(await trx('motoristas').where({ id: ctx.viagem.motorista_id, usuario_id: autor.id, tipo_motorista: 'FROTA' }).forShare().first('id'));
       const ehGestor =
-        (autor.perfil === PERFIS.ADMINISTRADOR || autor.perfil === PERFIS.GESTOR_FROTA) &&
+        Boolean(concessaoSolicitacao) && concessaoSolicitacao!.alcance !== 'VINCULADO' &&
         (await gestorCompetenteGps(trx, autor.id, { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'SAIDA' }));
       if (!ehMotorista && !ehGestor) {
         throw new AppError('Usuário sem permissão para solicitar confirmação desta parada.', 403);
@@ -464,10 +478,6 @@ export const paradaAdministrativaService = {
     if (!env.recursosOperacionais.flags.multiplasParadas) {
       throw new AppError('O controle de paradas está desativado neste ambiente.', 404, 'RECURSO_DESATIVADO');
     }
-    if (autor.perfil !== PERFIS.MOTORISTA_FROTA) {
-      throw new AppError('Apenas o motorista administrativo designado pode decidir a parada.', 403, 'PARADA_MOTORISTA_INDEVIDO');
-    }
-
     const entradaComParada = typeof entrada === 'object' && entrada !== null
       ? { ...(entrada as object), paradaId }
       : entrada;
@@ -477,6 +487,13 @@ export const paradaAdministrativaService = {
     return db.transaction(async (trx) => {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
       const sessao = await revalidarSessaoOperacionalGps(trx, autor);
+      const atorDecisao = await carregarAutorizacaoTravada(autor.id, trx);
+      const ehMotoristaDecisao = Boolean(concessaoDaOperacao(atorDecisao, 'paradas_adm.decidir_confirmacao', 'ADM'))
+        && ctx.motoristaUsuarioId === autor.id
+        && Boolean(await trx('motoristas').where({ id: ctx.viagem.motorista_id, usuario_id: autor.id, tipo_motorista: 'FROTA' }).forShare().first('id'));
+      if (!ehMotoristaDecisao) {
+        throw new AppError('Apenas o motorista administrativo designado pode decidir a parada.', 403, 'PARADA_MOTORISTA_INDEVIDO');
+      }
       if (!sessao) {
         throw new AppError('Sessão operacional necessária para decidir a parada.', 401);
       }
@@ -676,9 +693,12 @@ export const paradaAdministrativaService = {
       const ctx = await carregarContextoParada(trx, viagemId, paradaId);
       const sessao = await revalidarSessaoOperacionalGps(trx, autor);
 
-      const ehMotorista = autor.perfil === PERFIS.MOTORISTA_FROTA && ctx.motoristaUsuarioId === autor.id;
+      const atorPermanencia = await carregarAutorizacaoTravada(autor.id, trx);
+      const concessaoPermanencia = concessaoDaOperacao(atorPermanencia, 'paradas_adm.avaliar_permanencia', 'ADM');
+      const ehMotorista = Boolean(concessaoPermanencia) && ctx.motoristaUsuarioId === autor.id
+        && Boolean(await trx('motoristas').where({ id: ctx.viagem.motorista_id, usuario_id: autor.id, tipo_motorista: 'FROTA' }).forShare().first('id'));
       const ehGestor =
-        (autor.perfil === PERFIS.ADMINISTRADOR || autor.perfil === PERFIS.GESTOR_FROTA) &&
+        Boolean(concessaoPermanencia) && concessaoPermanencia!.alcance !== 'VINCULADO' &&
         (await gestorCompetenteGps(trx, autor.id, { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'SAIDA' }));
       if (!ehMotorista && !ehGestor) {
         throw new AppError('Usuário sem permissão para avaliar permanência desta parada.', 403);
@@ -890,7 +910,7 @@ export const paradaAdministrativaService = {
       };
       const autorEvidenciaGps: AutorMarcoGps = ehMotorista
         ? autor
-        : { id: ctx.motoristaUsuarioId, perfil: PERFIS.MOTORISTA_FROTA };
+        : { id: ctx.motoristaUsuarioId };
       const recibo = await registrarCheckpointParadaAdministrativa(
         trx,
         viagemId,

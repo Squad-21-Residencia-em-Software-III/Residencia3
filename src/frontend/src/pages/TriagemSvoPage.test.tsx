@@ -163,7 +163,10 @@ describe('TriagemSvoPage', () => {
     render(<TriagemSvoPage />);
 
     expect(await screen.findByText('Rua 2, Aracaju')).toBeInTheDocument();
-    expect(api.listar).toHaveBeenCalledWith({ pagina: 1, limite: 20, status: 'EM_TRIAGEM' });
+    expect(api.listar).toHaveBeenCalledWith(
+      { pagina: 1, limite: 20, status: 'EM_TRIAGEM' },
+      expect.any(AbortSignal),
+    );
     expect(screen.queryByText('Material sensível')).not.toBeInTheDocument();
     expect(screen.getAllByText('Aguardando análise').length).toBeGreaterThan(0);
   });
@@ -184,12 +187,18 @@ describe('TriagemSvoPage', () => {
     const filtro = screen.getByRole('combobox', { name: 'Filtrar por status' });
     await userEvent.selectOptions(filtro, 'CONFIRMADA');
     await waitFor(() =>
-      expect(api.listar).toHaveBeenLastCalledWith({ pagina: 1, limite: 20, status: 'CONFIRMADA' }),
+      expect(api.listar).toHaveBeenLastCalledWith(
+        { pagina: 1, limite: 20, status: 'CONFIRMADA' },
+        expect.any(AbortSignal),
+      ),
     );
 
     await userEvent.selectOptions(filtro, 'TODAS');
     await waitFor(() =>
-      expect(api.listar).toHaveBeenLastCalledWith({ pagina: 1, limite: 20, status: undefined }),
+      expect(api.listar).toHaveBeenLastCalledWith(
+        { pagina: 1, limite: 20, status: undefined },
+        expect.any(AbortSignal),
+      ),
     );
   });
 

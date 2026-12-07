@@ -15,7 +15,8 @@ const pedido = {
 /** Consultas de destinatário: devolve sempre o usuário 7; `pedidos` responde a consulta da expiração. */
 const trx = () => {
   const consulta = {
-    whereIn: () => consulta, where: () => consulta, orderBy: () => consulta,
+    join: () => consulta, whereIn: () => consulta, where: () => consulta, whereNull: () => consulta,
+    andWhere: () => consulta, distinct: () => consulta, orderBy: () => consulta,
     pluck: async () => [7], select: async () => [{ id: 12, solicitante_id: 7 }],
   };
   return vi.fn(() => consulta);

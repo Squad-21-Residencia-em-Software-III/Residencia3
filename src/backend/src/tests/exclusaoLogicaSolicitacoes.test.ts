@@ -17,6 +17,11 @@ vi.mock('../config/database', () => ({
 vi.mock('../services/authService', () => ({
   authService: { usuarioDoToken: vi.fn() },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: { estaAssociadoPorNome: vi.fn(async () => associadoAoSvo.valor) },
@@ -58,6 +63,7 @@ vi.mock('../models/solicitacaoSvoModel', () => ({
 }));
 
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { solicitacaoSvoModel } from '../models/solicitacaoSvoModel';
 import { solicitacaoViagemModel } from '../models/solicitacaoViagemModel';
@@ -66,14 +72,14 @@ import { solicitacaoSvoService } from '../services/solicitacaoSvoService';
 import { solicitacaoViagemService } from '../services/solicitacaoViagemService';
 
 const autenticarComo = (id: number, perfil: Perfil) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({
     id,
     nome: 'Usuário Sintético',
     email: 'sintetico@exemplo.invalid',
     perfil,
     tipo_usuario: perfil,
     ativo: true,
-  } as never);
+  }) as never);
 
 describe('SCRUM-317 — Exclusão lógica de solicitações (ADM e SVO)', () => {
   beforeEach(() => {

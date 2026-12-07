@@ -9,6 +9,11 @@ vi.mock('../services/authService', () => ({
     alterarPropriaSenha: vi.fn(),
   },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 import { app } from '../app';
 import { env } from '../config/env';

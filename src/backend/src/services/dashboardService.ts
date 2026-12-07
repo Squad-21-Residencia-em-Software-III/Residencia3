@@ -3,6 +3,7 @@ import { DIAS_AVISO_CNH } from '../constants/situacaoCnh';
 import { AppError } from '../errors/AppError';
 import { dashboardModel, type TipoFrota } from '../models/dashboardModel';
 import type { ConsultarDashboardInput } from '../validators/dashboardSchemas';
+import { permiteCapacidade, type AutorizacaoAtual } from './autorizacaoService';
 import { ultimoDiaDaSolicitacao } from './disponibilidadeService';
 
 /**
@@ -45,9 +46,24 @@ export function escopoDoPerfil(perfil: Perfil): { administrativa: boolean; svo: 
   return { administrativa: false, svo: false };
 }
 
+export function escopoDaAutorizacao(
+  ator: AutorizacaoAtual,
+  associadoSvo: boolean,
+): { administrativa: boolean; svo: boolean } {
+  return {
+    administrativa: permiteCapacidade(ator, 'dashboard.indicadores', { operacao: 'ADM' }),
+    svo: permiteCapacidade(ator, 'dashboard.indicadores', { operacao: 'SVO', unidadeAssociada: associadoSvo }),
+  };
+}
+
 export const dashboardService = {
-  async consultar(filtros: ConsultarDashboardInput, perfil: Perfil): Promise<Dashboard> {
-    const escopo = escopoDoPerfil(perfil);
+  async consultar(
+    filtros: ConsultarDashboardInput,
+    autor: Perfil | { ator: AutorizacaoAtual; associadoSvo: boolean },
+  ): Promise<Dashboard> {
+    const escopo = typeof autor === 'string'
+      ? escopoDoPerfil(autor)
+      : escopoDaAutorizacao(autor.ator, autor.associadoSvo);
     if (!escopo.administrativa && !escopo.svo) {
       throw new AppError('Você não tem permissão para acessar este recurso', 403);
     }

@@ -6,6 +6,8 @@ import { app } from '../app';
 import { configNotificacoes } from '../config/notificacoes';
 import { db } from '../config/database';
 import { env } from '../config/env';
+import { authService } from '../services/authService';
+import { senhaService } from '../services/senhaService';
 
 // Acesso ao registro de origem do aviso (SCRUM-226), conferido a cada leitura. Só executa num banco descartável
 // explicitamente identificado, depois de `npm run migrate`.
@@ -232,8 +234,14 @@ describe.skipIf(!habilitado)('Acesso ao registro do aviso em PostgreSQL descart�
     const u = await motorista('MOTORISTA_SVO');
     await avisar(u, naOrdem(await ordem(u.motoristaId)));
     expect((await ver(u))[0]).toMatchObject(INTEIRO);
+    const senha = 'ContaSintetica@D49';
+    const [credencial] = await db('usuarios').where({ id: u.id })
+      .update({ senha: await senhaService.gerarHash(senha) }).returning('email');
+    const anterior = await authService.login({ senha, email: credencial.email });
     await db('usuarios').where({ id: u.id }).update({ perfil: 'INTEGRANTE_SVO', tipo_usuario: 'INTEGRANTE_SVO' });
-    expect((await ver(u))[0]).toMatchObject(REVOGADO);
+    await listar({ ...u, token: 'Bearer ' + anterior.resposta.token }).expect(401);
+    const atual = await authService.renovarSessao(anterior.refreshToken);
+    expect((await ver({ ...u, token: 'Bearer ' + atual.resposta.token }))[0]).toMatchObject(REVOGADO);
   });
 
   it('a referência de outra operação não dá acesso, nem ao Administrador', async () => {

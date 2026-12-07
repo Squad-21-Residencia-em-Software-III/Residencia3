@@ -26,7 +26,7 @@ export interface EscopoNotificacoes {
   usuarioId: number;
   operacoes: OperacaoNotificacao[];
   /** Como o usuário acessa cada tipo de registro; sem o tipo, não acessa. */
-  acesso: Partial<Record<ReferenciaNotificacao, VinculoComRegistro>>;
+  acesso: Partial<Record<ReferenciaNotificacao, VinculoComRegistro[]>>;
 }
 
 /** `em` é texto com microssegundos: em `Date` a precisão cai para milissegundos e a página seguinte repetiria itens. */
@@ -80,13 +80,17 @@ const TABELAS_COM_EXCLUSAO_LOGICA: Partial<Record<ReferenciaNotificacao, string>
 /** Aviso sem registro de origem é livre. Tipo desconhecido, ou que o perfil não acessa, ou origem excluída logicamente, não é. */
 function temAcessoSql({ acesso }: EscopoNotificacoes): string {
   const casos = (Object.keys(PROVAS) as ReferenciaNotificacao[]).map((tipo) => {
-    const vinculo = acesso[tipo];
-    const prova = vinculo === undefined ? undefined : PROVAS[tipo][vinculo];
+    const vinculos = acesso[tipo] ?? [];
     const tabelaExclusao = TABELAS_COM_EXCLUSAO_LOGICA[tipo];
     const condicaoGestao = tabelaExclusao
       ? `NOT EXISTS (SELECT 1 FROM ${tabelaExclusao} r WHERE r.id = notificacoes.referencia_id AND r.excluida_em IS NOT NULL)`
       : 'true';
-    const condicao = vinculo === 'gestao' ? condicaoGestao : prova ? `EXISTS (${prova})` : 'false';
+    const condicoes = vinculos.flatMap((vinculo) => {
+      if (vinculo === 'gestao') return [condicaoGestao];
+      const prova = PROVAS[tipo][vinculo];
+      return prova ? ['EXISTS (' + prova + ')'] : [];
+    });
+    const condicao = condicoes.length ? '(' + condicoes.join(' OR ') + ')' : 'false';
     return `WHEN referencia_tipo = '${tipo}' AND operacao = '${OPERACAO_DA_REFERENCIA[tipo]}' THEN ${condicao}`;
   });
   return `CASE WHEN referencia_tipo IS NULL THEN true ${casos.join(' ')} ELSE false END`;
@@ -135,7 +139,16 @@ export const notificacaoModel = {
     if (cursor) consulta.whereRaw('(criado_em, id) < (?::timestamptz, ?::integer)', [cursor.em, cursor.id]);
     if (apenasNaoLidas) consulta.whereNull('lida_em');
 
-    const linhas: (Notificacao & { tem_acesso: boolean; cursor_em: string })[] = await consulta;
+    const linhas: (Notificacao & { tem_acesso: boolean; cursor_em: string })[] = await conexao
+      .from(consulta.as('pagina'))
+      .select('id', 'tipo', 'operacao', 'lida_em', 'criado_em', 'tem_acesso', 'cursor_em')
+      .select(conexao.raw(`CASE WHEN tem_acesso THEN titulo ELSE '' END AS titulo,
+        CASE WHEN tem_acesso THEN mensagem ELSE '' END AS mensagem,
+        CASE WHEN tem_acesso THEN severidade ELSE 'info' END AS severidade,
+        CASE WHEN tem_acesso THEN referencia_tipo END AS referencia_tipo,
+        CASE WHEN tem_acesso THEN referencia_id END AS referencia_id,
+        CASE WHEN tem_acesso THEN url_destino ELSE '/' END AS url_destino`))
+      .orderBy([{ column: 'criado_em', order: 'desc' }, { column: 'id', order: 'desc' }]);
     const pagina = linhas.slice(0, limite);
     const ultima = pagina[pagina.length - 1];
     return {

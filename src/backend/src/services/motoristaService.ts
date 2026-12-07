@@ -6,12 +6,15 @@ import { env } from '../config/env';
 import { cnhVencida, hojeCivil, normalizarCnh, validarEstruturaCnh } from '../constants/cnh';
 import { dataCivilDoBanco, indicarCnh, mensagemCnhVencidaNoPeriodo, type IndicacaoCnh } from '../constants/situacaoCnh';
 import { PERFIS, type Perfil } from '../constants/perfis';
-import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import { conferenciaCnhModel } from '../models/conferenciaCnhModel';
 import { resumirConferencia, type ResumoConferenciaCnh } from './conferenciaCnhResumo';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
-import { unidadeModel } from '../models/unidadeModel';
+import {
+  carregarAutorizacaoTravada,
+  frotasGerenciaisAutorizadas,
+  vinculacaoUnidadeSvo,
+} from './autorizacaoService';
 import {
   motoristaModel,
   type AlteracoesCnh,
@@ -26,7 +29,7 @@ import type { AtualizarMotoristaInput, CriarMotoristaInput, ListarMotoristasFilt
 
 export interface AutorMotorista {
   id: number;
-  perfil: Perfil;
+  perfil?: Perfil;
 }
 
 export interface MotoristaGravado extends Omit<MotoristaComNome, 'numero_cnh'> {
@@ -80,21 +83,33 @@ export function tiposGerenciaveis(perfil: Perfil): TipoMotorista[] {
   return [];
 }
 
-export async function conferirAutor(autor: AutorMotorista, trx: Knex.Transaction): Promise<TipoMotorista[]> {
-  const tipos = tiposGerenciaveis(autor.perfil);
-  if (!tipos.length || !(await motoristaModel.travarAutorAtivo(autor.id, autor.perfil, trx))) {
-    throw new AppError('Você não tem permissão para acessar este recurso', 403);
-  }
-  if (autor.perfil === PERFIS.GESTOR_SVO && !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, autor.id, trx, true))) {
-    throw new AppError('Você não está associado à unidade SVO', 403);
+export async function conferirAutor(
+  autor: AutorMotorista,
+  trx: Knex.Transaction,
+  codigo = 'motoristas.consultar_cnh',
+  travar = false,
+): Promise<TipoMotorista[]> {
+  const ator = await carregarAutorizacaoTravada(autor.id, trx);
+  const frotas = await frotasGerenciaisAutorizadas(trx, ator, codigo, travar);
+  const tipos: TipoMotorista[] = [
+    ...(frotas.includes('ADMINISTRATIVA') ? (['FROTA'] as const) : []),
+    ...(frotas.includes('SVO') ? (['SVO'] as const) : []),
+  ];
+  if (!tipos.length) {
+    const faltaUnidadeSvo = ator.concessoes.some((c) => c.codigo === codigo && c.operacao === 'SVO' && c.alcance === 'UNIDADES')
+      && !(await vinculacaoUnidadeSvo(ator, trx, travar));
+    throw new AppError(
+      faltaUnidadeSvo ? 'Você não está associado à unidade SVO' : 'Você não tem permissão para acessar este recurso',
+      403,
+    );
   }
   return tipos;
 }
 
-/** Tipos que o autor pode consultar, sem 403: a lista operacional não depende da conferência. */
+/** Tipos que o autor pode consultar conferências, sem 403: a lista operacional não depende da conferência. */
 async function tiposConsultaveis(autor: AutorMotorista, trx: Knex.Transaction): Promise<TipoMotorista[]> {
   try {
-    return await conferirAutor(autor, trx);
+    return await conferirAutor(autor, trx, 'motoristas.consultar_conferencias');
   } catch (erro) {
     if (erro instanceof AppError && erro.statusCode === 403) return [];
     throw erro;
@@ -192,14 +207,14 @@ export const motoristaService = {
 
   async listarUsuariosElegiveis(autor: AutorMotorista): Promise<UsuarioElegivel[]> {
     return db.transaction(async (trx) => {
-      const tipos = await conferirAutor(autor, trx);
+      const tipos = await conferirAutor(autor, trx, 'motoristas.consultar_elegiveis');
       return motoristaModel.listarUsuariosElegiveis(tipos, trx);
     });
   },
 
   async buscarDetalhe(id: number, autor: AutorMotorista): Promise<MotoristaDetalhe> {
     return db.transaction(async (trx) => {
-      const tipos = await conferirAutor(autor, trx);
+      const tipos = await conferirAutor(autor, trx, 'motoristas.consultar_cnh');
       const motorista = await motoristaModel.buscarDetalhe(id, tipos, trx);
       if (!motorista) throw motoristaNaoEncontrado();
       return {
@@ -214,7 +229,7 @@ export const motoristaService = {
   async criar(dados: CriarMotoristaInput, autor: AutorMotorista): Promise<MotoristaGravado> {
     try {
       return await db.transaction(async (trx) => {
-        const tipos = await conferirAutor(autor, trx);
+        const tipos = await conferirAutor(autor, trx, 'motoristas.criar', true);
         const usuario = await motoristaModel.travarUsuarioElegivel(dados.usuario_id, tipos, trx);
         const tipo = usuario ? TIPO_DO_PERFIL[usuario.perfil as Perfil] : undefined;
         if (!usuario || !tipo) throw usuarioNaoElegivel();
@@ -246,7 +261,7 @@ export const motoristaService = {
   async atualizar(id: number, dados: AtualizarMotoristaInput, autor: AutorMotorista, versaoEsperada: string | undefined): Promise<MotoristaGravado> {
     try {
       return await db.transaction(async (trx) => {
-        const tipos = await conferirAutor(autor, trx);
+        const tipos = await conferirAutor(autor, trx, 'motoristas.editar', true);
         const atual = await motoristaModel.buscarDetalhe(id, tipos, trx, true);
         if (!atual) throw motoristaNaoEncontrado();
         exigirVersaoCnh(atual, versaoEsperada, 'editar');

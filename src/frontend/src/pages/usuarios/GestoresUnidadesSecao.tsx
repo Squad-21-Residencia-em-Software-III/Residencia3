@@ -3,7 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { Badge, Button, Card, ConfirmDialog, Select } from '../../components/ui';
 import { ApiError } from '../../services/api/http';
 import { unidadesApi } from '../../services/api/unidadesApi';
-import { LABELS_PERFIS, type Usuario } from '../../types/usuario';
+import { nomeClasseDoUsuario, type Usuario } from '../../types/usuario';
 import {
   LABELS_TIPO_UNIDADE,
   PERFIS_GESTORES_POR_UNIDADE,
@@ -67,12 +67,16 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
   const candidatosPorUnidade = useMemo(() => {
     const mapa = new Map<number, Usuario[]>();
     for (const u of unidades) {
-      // Só perfis que a unidade aceita (ex.: Gestor SVO apenas no SVO) e que ainda não estão associados
+      // Mantém filtro de perfis legados e inclui contas de classe personalizada retornadas pela API
       const perfisAceitos = PERFIS_GESTORES_POR_UNIDADE[u.nome] ?? [];
       const jaAssociados = new Set(u.gestores.map((g) => g.id));
       mapa.set(
         u.id,
-        candidatos.filter((c) => perfisAceitos.includes(c.perfil) && !jaAssociados.has(c.id)),
+        candidatos.filter(
+          (c) =>
+            !jaAssociados.has(c.id) &&
+            (perfisAceitos.includes(c.perfil) || c.perfil === 'PERSONALIZADO'),
+        ),
       );
     }
     return mapa;
@@ -203,7 +207,7 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
                       </option>
                       {disponiveis.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.nome} — {LABELS_PERFIS[c.perfil]}
+                          {c.nome} — {nomeClasseDoUsuario(c)}
                         </option>
                       ))}
                     </Select>

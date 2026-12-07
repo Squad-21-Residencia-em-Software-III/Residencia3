@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import jwt from 'jsonwebtoken';
+import knex, { type Knex } from 'knex';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from '../app';
@@ -16,11 +17,13 @@ const habilitado = process.env.METRICAS_NOTIFICACOES_POSTGRES_TESTS === '1';
 const nonce = () => randomBytes(8).toString('hex');
 const ROTA = '/api/notificacoes/metricas';
 
+let fixtures: Knex;
+
 interface Pessoa { id: number; email: string; token: string }
 
 async function pessoa(perfil: Perfil): Promise<Pessoa> {
   const email = `${nonce()}@testes.invalid`;
-  const [u] = await db('usuarios').insert({
+  const [u] = await fixtures('usuarios').insert({
     nome: 'Teste métricas', email, senha: 'hash-de-teste', perfil, tipo_usuario: tipoUsuarioDoPerfil(perfil),
   }).returning(['id', 'versao_sessao']);
   const token = jwt.sign(
@@ -35,7 +38,7 @@ const consultar = (p: Pessoa) => request(app).get(ROTA).set({ Authorization: `Be
 
 async function aparelho(usuario_id: number) {
   const endpoint = `https://fcm.googleapis.com/fcm/send/${nonce()}`;
-  const [linha] = await db('push_subscriptions')
+  const [linha] = await fixtures('push_subscriptions')
     .insert({ usuario_id, endpoint, p256dh: nonce(), auth: nonce() })
     .returning(['id', 'endpoint']);
   return linha as { id: number; endpoint: string };
@@ -47,19 +50,24 @@ describe.skipIf(!habilitado)('Métricas dos avisos (SCRUM-241) em PostgreSQL des
     if (process.env.POSTGRES_HOST !== '127.0.0.1' || process.env.POSTGRES_DB !== 'frotas_teste') {
       throw new Error('A suíte exige PostgreSQL descartável em 127.0.0.1/frotas_teste');
     }
+    const { POSTGRES_HOST, POSTGRES_PORT, POSTGRES_DB, POSTGRES_USER, POSTGRES_PASSWORD,
+      POSTGRES_MIGRATION_USER, POSTGRES_MIGRATION_PASSWORD } = process.env;
+    fixtures = knex({ client: 'pg', connection: { host: POSTGRES_HOST, port: Number(POSTGRES_PORT ?? 5432),
+      database: POSTGRES_DB, user: POSTGRES_MIGRATION_USER ?? POSTGRES_USER,
+      password: POSTGRES_MIGRATION_PASSWORD ?? POSTGRES_PASSWORD, ssl: false } });
   });
   beforeEach(async () => {
     configNotificacoes.ativas = true;
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     // A suíte está sozinha no banco: fila limpa a cada caso
-    await db('notificacao_outbox').del();
+    await fixtures('notificacao_outbox').del();
   });
   afterEach(() => {
     configNotificacoes.ativas = false;
     vi.restoreAllMocks();
   });
   afterAll(async () => {
-    await db.destroy();
+    await Promise.all([db.destroy(), fixtures?.destroy()]);
   });
 
   it('resume a fila, os aparelhos e os avisos da janela, sem dado pessoal', async () => {
@@ -67,7 +75,7 @@ describe.skipIf(!habilitado)('Métricas dos avisos (SCRUM-241) em PostgreSQL des
     const usuario = await pessoa('SOLICITANTE');
     const antes = (await consultar(admin)).body;
 
-    await db.transaction(async (trx) => {
+    await fixtures.transaction(async (trx) => {
       for (let i = 0; i < 8; i += 1) {
         await publicarNotificacao(trx, {
           tipo: 'SOLICITACAO_APROVADA', operacao: 'Administrativo', titulo: 'Solicitação aprovada',
@@ -78,11 +86,11 @@ describe.skipIf(!habilitado)('Métricas dos avisos (SCRUM-241) em PostgreSQL des
         });
       }
     });
-    const ids: number[] = await db('notificacao_outbox').where({ usuario_id: usuario.id }).orderBy('id').pluck('id');
+    const ids: number[] = await fixtures('notificacao_outbox').where({ usuario_id: usuario.id }).orderBy('id').pluck('id');
     expect(ids).toHaveLength(8);
-    const agora = db.raw('clock_timestamp()');
+    const agora = fixtures.raw('clock_timestamp()');
     const encerrar = (id: number, status: string, ultimo_erro: string | null) =>
-      db('notificacao_outbox').where({ id }).update({ status, ultimo_erro, processado_em: agora });
+      fixtures('notificacao_outbox').where({ id }).update({ status, ultimo_erro, processado_em: agora });
     await encerrar(ids[0], 'ENVIADO', null);
     await encerrar(ids[1], 'ENVIADO', 'ENTREGA_PARCIAL');
     await encerrar(ids[2], 'IGNORADO', 'CATEGORIA_DESLIGADA');
@@ -91,17 +99,17 @@ describe.skipIf(!habilitado)('Métricas dos avisos (SCRUM-241) em PostgreSQL des
     // Com cara de código, mas fora da lista: também vira OUTRO
     await encerrar(ids[6], 'FALHA_DEFINITIVA', 'CODIGO_INVENTADO');
     await encerrar(ids[7], 'FALHA_DEFINITIVA', 'HTTP_503');
-    await db('notificacao_outbox').where({ id: ids[4] }).update({ criado_em: db.raw(`clock_timestamp() - interval '2 hours'`) });
+    await fixtures('notificacao_outbox').where({ id: ids[4] }).update({ criado_em: fixtures.raw(`clock_timestamp() - interval '2 hours'`) });
     // Fora da janela de 24 h
-    await db('notificacao_outbox').where({ id: ids[5] }).update({
+    await fixtures('notificacao_outbox').where({ id: ids[5] }).update({
       status: 'IGNORADO', ultimo_erro: 'PRAZO_ENCERRADO',
-      criado_em: db.raw(`clock_timestamp() - interval '31 hours'`), processado_em: db.raw(`clock_timestamp() - interval '30 hours'`),
+      criado_em: fixtures.raw(`clock_timestamp() - interval '31 hours'`), processado_em: fixtures.raw(`clock_timestamp() - interval '30 hours'`),
     });
 
     const ativos = [await aparelho(usuario.id), await aparelho(usuario.id), await aparelho(admin.id)];
     const expirado = await aparelho(usuario.id);
-    await db('push_subscriptions').where({ id: expirado.id })
-      .update({ status: 'EXPIRADA', ativa: false, expirada_em: db.raw('clock_timestamp()') });
+    await fixtures('push_subscriptions').where({ id: expirado.id })
+      .update({ status: 'EXPIRADA', ativa: false, expirada_em: fixtures.raw('clock_timestamp()') });
 
     const resposta = await consultar(admin);
     expect(resposta.status).toBe(200);

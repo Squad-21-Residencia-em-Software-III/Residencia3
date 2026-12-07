@@ -105,7 +105,9 @@ async function avisos(conexao: Knex) {
 
 export const metricasNotificacoes = {
   async obter(conexao: Knex = db): Promise<MetricasNotificacoes> {
-    const [resumoFila, resumoAparelhos, resumoAvisos] = await Promise.all([fila(conexao), aparelhos(conexao), avisos(conexao)]);
+    const resumoFila = await fila(conexao);
+    const resumoAparelhos = await aparelhos(conexao);
+    const resumoAvisos = await avisos(conexao);
     return {
       gerado_em: new Date().toISOString(),
       janela_horas: JANELA_HORAS,

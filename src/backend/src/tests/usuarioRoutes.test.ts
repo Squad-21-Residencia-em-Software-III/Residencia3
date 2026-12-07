@@ -10,6 +10,15 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
+vi.mock('../config/database', () => ({ db: {
+  transaction: (executar: (trx: unknown) => unknown) => executar({}),
+} }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
+
 vi.mock('../services/usuarioService', () => ({
   usuarioService: {
     listarPerfis: vi.fn().mockReturnValue([
@@ -76,7 +85,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         busca: 'carlos',
         perfil: 'ADMINISTRADOR',
         ativo: true,
-      });
+      }, {});
     });
 
     it('deve retornar 403 para usuários que não sejam Administrador', async () => {
@@ -156,7 +165,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         .send({ nome: 'Maria Silva', ativo: false });
 
       expect(resposta.status).toBe(200);
-      expect(usuarioService.atualizar).toHaveBeenCalledWith(2, { nome: 'Maria Silva', ativo: false }, 1);
+      expect(usuarioService.atualizar).toHaveBeenCalledWith(2, { nome: 'Maria Silva', ativo: false }, 1, expect.any(String));
     });
 
     it('deve rejeitar tentativa de alteração de senha nesta rota (strictObject)', async () => {
@@ -178,7 +187,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         .send({ senha: 'NovaSenha@456' });
 
       expect(resposta.status).toBe(204);
-      expect(usuarioService.redefinirSenha).toHaveBeenCalledWith(2, 'NovaSenha@456', 1);
+      expect(usuarioService.redefinirSenha).toHaveBeenCalledWith(2, 'NovaSenha@456', 1, expect.any(String));
     });
 
     it('deve retornar 400 se a nova senha for fraca', async () => {

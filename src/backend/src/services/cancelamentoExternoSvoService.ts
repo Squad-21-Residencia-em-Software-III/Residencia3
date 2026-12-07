@@ -1,5 +1,6 @@
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import { autorizarOperacaoSvo } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSvoModel';
 import { alteracaoExternaSvoModel } from '../models/alteracaoExternaSvoModel';
@@ -65,11 +66,11 @@ export const cancelamentoExternoSvoService = {
   },
 
   async decidir(id: number, entrada: DecisaoCancelamentoExternoSvoInput, autor: Autor) {
-    if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_SVO) throw new AppError('Acesso não permitido', 403);
     const dados = decisaoCancelamentoExternoSvoSchema.parse(entrada);
     return db.transaction(async (trx) => {
       // O lock da agenda precede os locks das linhas, como nas transições operacionais SVO.
       await travarAgendaSvo(trx);
+      await autorizarOperacaoSvo(trx, autor.id, 'solicitacoes_svo.decidir_cancelamento', 'Acesso não permitido');
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao) throw new AppError('Solicitação SVO não encontrada', 404);
       if (solicitacao.canal_origem !== 'EXTERNA') throw conflito('Solicitação sem pedido externo');

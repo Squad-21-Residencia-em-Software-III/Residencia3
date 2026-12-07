@@ -10,6 +10,7 @@ import { limitarConsultasPesadas, limitarPorTipoDeOperacao } from './middlewares
 import { limitarTempoRequisicao } from './middlewares/limitarTempoRequisicao';
 import { ehEnvioDeFotoOdometro } from './routes/evidenciaOdometroRoutes';
 import { routes } from './routes';
+import { executarEmContextoHttp } from './services/contextoSessao';
 import { acordarFilaPushDeCarona } from './services/filaPush';
 
 z.config(z.locales.pt());
@@ -40,7 +41,7 @@ app.use(['/api/dashboard', '/api/auditorias'], limitarConsultasPesadas);
 app.use(express.json({ limit: '100kb' }));
 app.use('/api', (_req, _res, next) => {
   acordarFilaPushDeCarona();
-  next();
+  executarEmContextoHttp(() => next());
 });
 app.use('/api', routes);
 

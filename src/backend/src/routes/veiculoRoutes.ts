@@ -1,53 +1,26 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { situacaoVeiculoController } from '../controllers/situacaoVeiculoController';
 import { veiculoController } from '../controllers/veiculoController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 
 export const veiculoRoutes = Router();
 
+veiculoRoutes.get('/svo/disponiveis', veiculoController.listarVeiculosSvoDisponiveis);
+veiculoRoutes.get('/svo/ocupacao', veiculoController.listarOcupacaoSvo);
+
+veiculoRoutes.post('/', veiculoController.criar);
+
 veiculoRoutes.use(autenticar);
-// O Gestor SVO só consulta a frota se estiver associado à unidade SVO
-veiculoRoutes.use(exigirAssociacaoSvo);
-
-veiculoRoutes.get(
-  '/svo/disponiveis',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO),
-  veiculoController.listarVeiculosSvoDisponiveis
-);
-
-veiculoRoutes.get(
-  '/svo/ocupacao',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO),
-  veiculoController.listarOcupacaoSvo
-);
 
 veiculoRoutes.get(
   '/',
-  autorizar(
-    PERFIS.ADMINISTRADOR,
-    PERFIS.GESTOR_FROTA,
-    PERFIS.GESTOR_SVO,
-    PERFIS.MOTORISTA_FROTA,
-    PERFIS.MOTORISTA_SVO
-  ),
-  veiculoController.listar
+  exigirCapacidade('veiculos.consultar'),
+  veiculoController.listar,
 );
 
-veiculoRoutes.post(
-  '/',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO),
-  veiculoController.criar
-);
+veiculoRoutes.put('/:id', exigirCapacidade('veiculos.editar'), veiculoController.atualizar);
 
-veiculoRoutes.put(
-  '/:id',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO),
-  veiculoController.atualizar
-);
-
-// SCRUM-407: inativar e reativar. A frota de cada gestor é conferida no service, com o veículo travado.
-const gestoresDeVeiculos = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO);
-veiculoRoutes.patch('/:id/inativar', gestoresDeVeiculos, situacaoVeiculoController.inativar);
-veiculoRoutes.patch('/:id/reativar', gestoresDeVeiculos, situacaoVeiculoController.reativar);
+// SCRUM-407: inativar e reativar. A frota é conferida na transação com o veículo travado.
+veiculoRoutes.patch('/:id/inativar', exigirCapacidade('veiculos.inativar'), situacaoVeiculoController.inativar);
+veiculoRoutes.patch('/:id/reativar', exigirCapacidade('veiculos.reativar'), situacaoVeiculoController.reativar);

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { PERFIS } from '../constants/perfis';
+import { PERFIS, type Perfil } from '../constants/perfis';
 
 // SCRUM-404: o service decide a frota da consulta consolidada dentro de transação REPEATABLE READ READ ONLY;
 // o motorista precisa do veículo vinculado.
@@ -34,10 +34,33 @@ vi.mock('../models/veiculoModel', () => ({
   veiculoModel: { idsVinculadosAoUsuarioMotorista: vi.fn(async () => [7]) },
 }));
 
+vi.mock('../services/authService', () => ({ authService: {
+  usuarioDoToken: async () => ({ id: 1 }),
+} }));
+vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  buscarAtor: async () => ({ id: 1, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 }),
+  buscarConcessoes: async () => {
+    const adm = { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
+    const manutencao = { ...adm, codigo: 'manutencoes.consultar' };
+    if (perfilConsultando === PERFIS.ADMINISTRADOR) {
+      return [adm, manutencao, { ...adm, operacao: 'SVO' }, { ...manutencao, operacao: 'SVO' }];
+    }
+    return perfilConsultando === PERFIS.MOTORISTA_FROTA ? [{ ...adm, alcance: 'VINCULADO' }] : [adm, manutencao];
+  },
+} }));
+
 import { abastecimentoModel } from '../models/abastecimentoModel';
 import { manutencaoModel } from '../models/manutencaoModel';
 import { abastecimentoService } from '../services/abastecimentoService';
 import { manutencaoService } from '../services/manutencaoService';
+import { consultarComAutorizacao } from '../services/autorizacaoService';
+import type { HistoricoAbastecimentoQuery, HistoricoManutencaoQuery } from '../validators/historicoPaginadoSchema';
+
+let perfilConsultando: Perfil;
+function consultarAbastecimentos(query: HistoricoAbastecimentoQuery, { perfil }: { id: number; perfil: Perfil }) {
+  perfilConsultando = perfil;
+  return consultarComAutorizacao('token-teste', (ator, trx) => abastecimentoService.listar(query, ator, trx));
+}
 
 const base = { pagina: 1, limite: 100 };
 
@@ -49,7 +72,7 @@ beforeEach(() => {
 
 describe('abastecimentoService.listar', () => {
   it('Administrador: todas as frotas; Gestor de Frota: só a administrativa, em transação REPEATABLE READ READ ONLY', async () => {
-    await abastecimentoService.listar(
+    await consultarAbastecimentos(
       { ...base, data_inicio: '2026-01-01', data_fim: '2026-01-31', busca: 'Shell' },
       { id: 1, perfil: PERFIS.ADMINISTRADOR }
     );
@@ -63,12 +86,12 @@ describe('abastecimentoService.listar', () => {
         dataInicio: '2026-01-01',
         dataFim: '2026-01-31',
         busca: 'Shell',
-        tiposFrota: null,
+        tiposFrota: ['ADMINISTRATIVA', 'SVO'],
       },
       trxMock
     );
 
-    await abastecimentoService.listar(base, { id: 2, perfil: PERFIS.GESTOR_FROTA });
+    await consultarAbastecimentos(base, { id: 2, perfil: PERFIS.GESTOR_FROTA });
     expect(abastecimentoModel.listarPaginado).toHaveBeenLastCalledWith(
       { ...base, tiposFrota: ['ADMINISTRATIVA'] },
       trxMock
@@ -78,15 +101,15 @@ describe('abastecimentoService.listar', () => {
   it('Gestor de Frota recebe 403 se o veículo informado for SVO (proteção contra conversão concorrente)', async () => {
     veiculo.mockResolvedValue({ id: 7, tipo_frota: 'SVO' });
     await expect(
-      abastecimentoService.listar({ ...base, veiculo_id: 7 }, { id: 2, perfil: PERFIS.GESTOR_FROTA })
+      consultarAbastecimentos({ ...base, veiculo_id: 7 }, { id: 2, perfil: PERFIS.GESTOR_FROTA })
     ).rejects.toMatchObject({ statusCode: 403 });
     expect(abastecimentoModel.listarPaginado).not.toHaveBeenCalled();
   });
 
   it('motorista: exige o veículo e o vínculo antes de consultar e restringe tiposFrota à sua frota', async () => {
     const autor = { id: 5, perfil: PERFIS.MOTORISTA_FROTA };
-    await expect(abastecimentoService.listar(base, autor)).rejects.toMatchObject({ statusCode: 400 });
-    await abastecimentoService.listar({ ...base, veiculo_id: 7 }, autor);
+    await expect(consultarAbastecimentos(base, autor)).rejects.toMatchObject({ statusCode: 400 });
+    await consultarAbastecimentos({ ...base, veiculo_id: 7 }, autor);
     expect(abastecimentoModel.listarPaginado).toHaveBeenLastCalledWith(
       { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA'] },
       trxMock
@@ -94,7 +117,7 @@ describe('abastecimentoService.listar', () => {
 
     veiculo.mockResolvedValue({ id: 8, tipo_frota: 'ADMINISTRATIVA' });
     await expect(
-      abastecimentoService.listar({ ...base, veiculo_id: 8 }, autor)
+      consultarAbastecimentos({ ...base, veiculo_id: 8 }, autor)
     ).rejects.toMatchObject({ statusCode: 403 });
     expect(abastecimentoModel.listarPaginado).toHaveBeenCalledTimes(1);
   });
@@ -102,14 +125,19 @@ describe('abastecimentoService.listar', () => {
   it('veículo inexistente responde 404', async () => {
     veiculo.mockResolvedValue(undefined);
     await expect(
-      abastecimentoService.listar({ ...base, veiculo_id: 99 }, { id: 1, perfil: PERFIS.ADMINISTRADOR })
+      consultarAbastecimentos({ ...base, veiculo_id: 99 }, { id: 1, perfil: PERFIS.ADMINISTRADOR })
     ).rejects.toMatchObject({ statusCode: 404 });
   });
 });
 
+function consultarManutencoes(query: HistoricoManutencaoQuery, { perfil }: { perfil: Perfil }) {
+  perfilConsultando = perfil;
+  return consultarComAutorizacao('token-teste', (ator, trx) => manutencaoService.listar(query, ator, trx));
+}
+
 describe('manutencaoService.listar', () => {
   it('aplica a frota do perfil e repassa todos os filtros em transação consistente', async () => {
-    await manutencaoService.listar(
+    await consultarManutencoes(
       {
         ...base,
         tipo_manutencao: 'CORRETIVA',
@@ -137,9 +165,9 @@ describe('manutencaoService.listar', () => {
       trxMock
     );
 
-    await manutencaoService.listar({ ...base, veiculo_id: 7 }, { perfil: PERFIS.ADMINISTRADOR });
+    await consultarManutencoes({ ...base, veiculo_id: 7 }, { perfil: PERFIS.ADMINISTRADOR });
     expect(manutencaoModel.listarPaginado).toHaveBeenLastCalledWith(
-      { ...base, veiculoId: 7, tiposFrota: null },
+      { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA', 'SVO'] },
       trxMock
     );
   });
@@ -147,7 +175,7 @@ describe('manutencaoService.listar', () => {
   it('Gestor de Frota recebe 403 se o veículo informado for SVO', async () => {
     veiculo.mockResolvedValue({ id: 7, tipo_frota: 'SVO' });
     await expect(
-      manutencaoService.listar({ ...base, veiculo_id: 7 }, { perfil: PERFIS.GESTOR_FROTA })
+      consultarManutencoes({ ...base, veiculo_id: 7 }, { perfil: PERFIS.GESTOR_FROTA })
     ).rejects.toMatchObject({ statusCode: 403 });
     expect(manutencaoModel.listarPaginado).not.toHaveBeenCalled();
   });

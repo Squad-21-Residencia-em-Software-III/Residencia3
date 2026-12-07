@@ -1,5 +1,5 @@
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import type { Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { hojeNoFusoLocal, partesNoFusoLocal } from '../exportadores/formatacao';
 import { gerarPdf } from '../exportadores/pdfExportador';
@@ -8,11 +8,18 @@ import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { roteiroAdministrativoModel } from '../models/roteiroAdministrativoModel';
 import { viagemModel, type StatusViagem, type ViagemDetalhada } from '../models/viagemModel';
 import type { TipoOperacao } from '../validators/viagemSchemas';
-import { garantirAcesso } from './viagemService';
+import {
+  carregarAutorizacao,
+  concessaoDaOperacao,
+  operacaoDaFrota,
+  vinculacaoUnidadeSvo,
+  type AutorizacaoAtual,
+} from './autorizacaoService';
 
 export interface AutorFicha {
   id: number;
   perfil: Perfil;
+  autorizacao?: AutorizacaoAtual;
 }
 
 export interface FichaViagemExportada {
@@ -37,11 +44,6 @@ const ROTULO_PARADA: Record<string, string> = {
   PENDENTE: 'pendente',
   REALIZADA: 'realizada',
   NAO_REALIZADA: 'não realizada',
-};
-
-const MOTORISTA_DA_OPERACAO: Partial<Record<Perfil, TipoOperacao>> = {
-  [PERFIS.MOTORISTA_FROTA]: 'ADMINISTRATIVA',
-  [PERFIS.MOTORISTA_SVO]: 'SVO',
 };
 
 function dataHora(valor: Date | string | null | undefined): string {
@@ -79,19 +81,24 @@ function linhasDoCampo(campo: string, valor: string): Record<string, unknown>[] 
   return partes.map((parte, i) => ({ campo: i === 0 ? campo : `${campo} (continuação)`, valor: parte }));
 }
 
-// Somente a titularidade decide o acesso do motorista; fora dela a viagem "não existe" para ele.
+// Autorização centralizada + titularidade: fora da titularidade a viagem "não existe" para alcance VINCULADO.
 async function buscarNoEscopo(tipo: TipoOperacao, id: number, autor: AutorFicha) {
-  const operacaoDoMotorista = MOTORISTA_DA_OPERACAO[autor.perfil];
-  if (operacaoDoMotorista) {
-    if (operacaoDoMotorista !== tipo) throw new AppError('Você não tem permissão para esta viagem', 403);
-  } else {
-    garantirAcesso(autor.perfil, tipo);
+  const autorizacao = autor.autorizacao ?? await carregarAutorizacao(autor.id, db);
+  const operacao = operacaoDaFrota(tipo);
+  if (!operacao) throw new AppError('Você não tem permissão para esta viagem', 403);
+  const concessao = concessaoDaOperacao(autorizacao, 'viagens.consultar', operacao);
+  if (!concessao) throw new AppError('Você não tem permissão para esta viagem', 403);
+  if (operacao === 'SVO' && concessao.alcance === 'UNIDADES') {
+    const associado = await vinculacaoUnidadeSvo(autorizacao, db);
+    if (!associado) {
+      throw new AppError('Você não tem permissão para esta viagem', 403);
+    }
   }
 
   const viagem = await viagemModel.buscarPorId(tipo, id);
   if (!viagem) throw new AppError('Viagem não encontrada', 404);
 
-  if (operacaoDoMotorista) {
+  if (concessao.alcance === 'VINCULADO') {
     const vinculado = await db('motoristas').where({ id: viagem.motorista_id, usuario_id: autor.id }).first('id');
     if (!vinculado) throw new AppError('Viagem não encontrada', 404);
   }

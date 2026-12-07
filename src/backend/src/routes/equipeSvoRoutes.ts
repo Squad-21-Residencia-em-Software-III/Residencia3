@@ -1,34 +1,24 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { equipeSvoController } from '../controllers/equipeSvoController';
 import { gestaoEquipesSvoController } from '../controllers/gestaoEquipesSvoController';
 import { integrantesSvoController } from '../controllers/integrantesSvoController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 
 export const equipeSvoRoutes = Router();
 
-// Somente usuários autorizados podem consultar equipes SVO
+// Cada ação das equipes e integrantes SVO exige a capacidade efetiva da classe (SCRUM-418)
 equipeSvoRoutes.use(autenticar);
-equipeSvoRoutes.use(
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO),
-  exigirAssociacaoSvo,
-);
 
-// Consulta das equipes disponíveis para o período
-equipeSvoRoutes.get(
-  '/disponibilidade',
-  equipeSvoController.consultarDisponibilidade
-);
-
-equipeSvoRoutes.get('/', gestaoEquipesSvoController.listar);
-equipeSvoRoutes.post('/', gestaoEquipesSvoController.criar);
-equipeSvoRoutes.get('/integrantes', integrantesSvoController.listar);
-equipeSvoRoutes.post('/integrantes', integrantesSvoController.criar);
-equipeSvoRoutes.patch('/integrantes/:id', integrantesSvoController.atualizar);
-equipeSvoRoutes.get('/:id/integrantes/disponibilidade', integrantesSvoController.disponibilidade);
-equipeSvoRoutes.get('/:id/integrantes', integrantesSvoController.listarEquipe);
-equipeSvoRoutes.put('/:id/integrantes/:usuarioId', integrantesSvoController.vincular);
-equipeSvoRoutes.delete('/:id/integrantes/:usuarioId', integrantesSvoController.desvincular);
-equipeSvoRoutes.get('/:id', gestaoEquipesSvoController.buscar);
-equipeSvoRoutes.patch('/:id', gestaoEquipesSvoController.atualizar);
+equipeSvoRoutes.get('/disponibilidade', exigirCapacidade('equipes_svo.consultar_disponibilidade'), equipeSvoController.consultarDisponibilidade);
+equipeSvoRoutes.get('/', exigirCapacidade('equipes_svo.consultar'), gestaoEquipesSvoController.listar);
+equipeSvoRoutes.post('/', exigirCapacidade('equipes_svo.criar'), gestaoEquipesSvoController.criar);
+equipeSvoRoutes.get('/integrantes', exigirCapacidade('equipes_svo.consultar_integrantes'), integrantesSvoController.listar);
+equipeSvoRoutes.post('/integrantes', exigirCapacidade('equipes_svo.criar_integrante'), integrantesSvoController.criar);
+equipeSvoRoutes.patch('/integrantes/:id', exigirCapacidade('equipes_svo.editar_integrante'), integrantesSvoController.atualizar);
+equipeSvoRoutes.get('/:id/integrantes/disponibilidade', exigirCapacidade('equipes_svo.consultar_integrantes_disponiveis'), integrantesSvoController.disponibilidade);
+equipeSvoRoutes.get('/:id/integrantes', exigirCapacidade('equipes_svo.consultar_integrantes'), integrantesSvoController.listarEquipe);
+equipeSvoRoutes.put('/:id/integrantes/:usuarioId', exigirCapacidade('equipes_svo.vincular_integrante'), integrantesSvoController.vincular);
+equipeSvoRoutes.delete('/:id/integrantes/:usuarioId', exigirCapacidade('equipes_svo.desvincular_integrante'), integrantesSvoController.desvincular);
+equipeSvoRoutes.get('/:id', exigirCapacidade('equipes_svo.consultar'), gestaoEquipesSvoController.buscar);
+equipeSvoRoutes.patch('/:id', exigirCapacidade('equipes_svo.editar'), gestaoEquipesSvoController.atualizar);

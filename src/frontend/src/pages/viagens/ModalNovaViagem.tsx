@@ -1,7 +1,6 @@
 import { useRef, useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Modal, Select } from '../../components/ui';
-import { useAuth } from '../../contexts/AuthContext';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { equipesSvoApi } from '../../services/api/equipesSvoApi';
 import { solicitacoesApi } from '../../services/api/solicitacoesApi';
@@ -13,7 +12,7 @@ import type { Motorista, StatusMotorista } from '../../types/motorista';
 import { AGUARDANDO_CNH_NO_PERIODO, impedimentoNoPeriodoAdministrativo, motivoImpedimentoCnh } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, StatusVeiculo, Veiculo } from '../../types/veiculo';
 import type { DisponibilidadeSolicitacao, SolicitacaoViagem } from '../../types/solicitacao';
-import { operacoesAgendaveis } from '../../utils/permissoes';
+import { usePermissao } from '../../utils/permissoes';
 import { periodoConsultaEquipes } from '../../utils/periodoEquipesSvo';
 import type { NovaViagemInput, TipoOperacaoViagem } from '../../types/viagem';
 import { motivoBloqueioSvo, OcupacaoVeiculoSvoPainel, rotuloOcupacao } from './OcupacaoVeiculoSvo';
@@ -58,8 +57,8 @@ export function ModalNovaViagem({
   onClose,
   onSalvar,
 }: ModalNovaViagemProps) {
-  const { usuario } = useAuth();
-  const tiposPermitidos = tiposPermitidosProp ?? operacoesAgendaveis(usuario?.perfil);
+  const { operacoesAgendaveis } = usePermissao();
+  const tiposPermitidos = tiposPermitidosProp ?? operacoesAgendaveis();
   const autorizado = tiposPermitidos.length > 0;
   // Gestor SVO só aloca ordens SVO; Gestor de Frota só agenda viagens administrativas
   const tipoInicial: TipoOperacaoViagem = tiposPermitidos[0] ?? 'ADMINISTRATIVA';

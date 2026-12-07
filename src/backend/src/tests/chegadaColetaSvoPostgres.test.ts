@@ -150,8 +150,9 @@ describe.skipIf(!habilitado)('Chegada SVO com PostgreSQL descartável e autentic
     expect((await db('ordens_svo').where({ id: proxima.id }).first()).liberada_em).toBeNull();
     await db.transaction((trx) => recalcularStatusVeiculo(trx, r.veiculo.id));
     expect((await db('veiculos').where({ id: r.veiculo.id }).first()).status).toBe('EM_USO');
+    const admin = await usuario('ADMINISTRADOR');
     await expect(manutencaoService.criar({ veiculo_id: r.veiculo.id, tipo_manutencao: 'PREVENTIVA',
-      data_manutencao: '2099-01-01', status: 'EM_ANDAMENTO' }, r.condutor.id)).rejects.toMatchObject({ statusCode: 409 });
+      data_manutencao: '2099-01-01', status: 'EM_ANDAMENTO' }, admin.id)).rejects.toMatchObject({ statusCode: 409 });
     expect(await db('manutencoes').where({ veiculo_id: r.veiculo.id })).toHaveLength(0);
     const gestor = await usuario('GESTOR_SVO');
     const consulta = await request(app).get(`/api/equipes-svo/disponibilidade?inicio=${instante(1).toISOString()}&fim=${instante(20).toISOString()}`)
@@ -200,7 +201,9 @@ describe.skipIf(!habilitado)('Chegada SVO com PostgreSQL descartável e autentic
       await trx.raw('CREATE SCHEMA ??', [schema]);
       await trx.raw('SET LOCAL search_path TO ??', [schema]);
       const pasta = path.resolve(__dirname, '../../database/migrations');
-      const nomes = (await readdir(pasta)).filter((n) => n.endsWith('.js')).sort();
+      // Este cenário reverte o histórico anterior ao RBAC em um schema sintético.
+      const ultima = '20261206000000_scrum_411_cnpj_portal_svo.js';
+      const nomes = (await readdir(pasta)).filter((n) => n.endsWith('.js') && n <= ultima).sort();
       const primeira = '20261117220000_bl31_status_coleta_svo.js';
       const segunda = '20261118010000_bl31_indices_status_no_local.js';
       for (const nome of nomes.filter((n) => n < primeira)) await require(path.join(pasta, nome)).up(trx);

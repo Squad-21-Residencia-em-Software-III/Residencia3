@@ -11,6 +11,11 @@ vi.mock('../config/database', () => ({
   db: vi.fn(() => ({ where: () => ({ first: motoristaVinculado }) })),
 }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn() } }));
 vi.mock('../models/viagemModel', () => ({
   viagemModel: {
@@ -152,24 +157,30 @@ describe('GET /api/viagens/administrativas/:id/ficha', () => {
 
 describe('fichaViagemService.exportar (escopo)', () => {
   it('Gestor de Frota não exporta ordem SVO, nem consulta o registro', async () => {
+    autenticarComo(PERFIS.GESTOR_FROTA, 3);
     await expect(fichaViagemService.exportar('SVO', 42, { id: 3, perfil: PERFIS.GESTOR_FROTA })).rejects.toMatchObject({ statusCode: 403 });
     expect(viagemModel.buscarPorId).not.toHaveBeenCalled();
   });
 
   it('Gestor SVO não exporta viagem administrativa', async () => {
+    autenticarComo(PERFIS.GESTOR_SVO, 4);
     await expect(fichaViagemService.exportar('ADMINISTRATIVA', 42, { id: 4, perfil: PERFIS.GESTOR_SVO })).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('motorista exporta só a própria viagem; a de outro titular responde como inexistente', async () => {
+    autenticarComo(PERFIS.MOTORISTA_FROTA, 5);
     vi.mocked(viagemModel.buscarPorId).mockResolvedValue(viagemAdm);
     await expect(fichaViagemService.exportar('ADMINISTRATIVA', 42, { id: 5, perfil: PERFIS.MOTORISTA_FROTA })).resolves.toMatchObject({ contentType: 'application/pdf' });
 
     motoristaVinculado.mockResolvedValue(undefined);
+    autenticarComo(PERFIS.MOTORISTA_FROTA, 99);
     await expect(fichaViagemService.exportar('ADMINISTRATIVA', 42, { id: 99, perfil: PERFIS.MOTORISTA_FROTA })).rejects.toMatchObject({ statusCode: 404 });
+    autenticarComo(PERFIS.MOTORISTA_FROTA, 5);
     await expect(fichaViagemService.exportar('SVO', 42, { id: 5, perfil: PERFIS.MOTORISTA_FROTA })).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('o mesmo id em SVO diferencia capacidade utilizada de corpos, lotação da cabine, equipe e deslocamento sem usar Ocupantes', async () => {
+    autenticarComo(PERFIS.ADMINISTRADOR, 1);
     vi.mocked(viagemModel.buscarPorId).mockResolvedValue({
       ...ordemSvo,
       solicitacao_id: null as unknown as number,

@@ -50,6 +50,29 @@ const { mockDb, mockTrx, estado } = vi.hoisted(() => {
 });
 
 vi.mock('../config/database', () => ({ db: mockDb }));
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      2: 'GESTOR_FROTA',
+      3: 'GESTOR_SVO',
+      100: 'MOTORISTA_FROTA',
+      101: 'MOTORISTA_SVO',
+    }),
+  };
+});
+
+vi.mock('../services/autorizacaoService', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../services/autorizacaoService')>();
+  return { ...original, vinculacaoUnidadeSvo: async () => true,
+    carregarAutorizacaoDaSessao: async (token: string) => ({ id: 1, ativo: true, estadoClasse: 'ATIVO',
+      concessoes: (token === 'ADMINISTRADOR' ? ['ADM', 'SVO'] : token === 'GESTOR_SVO' ? ['SVO'] :
+        token === 'GESTOR_FROTA' ? ['ADM'] : []).map((operacao) => ({ codigo: 'veiculos.criar', operacao,
+        alcance: token === 'GESTOR_SVO' ? 'UNIDADES' : 'OPERACAO' })) }),
+  };
+});
 
 vi.mock('../services/agendaSvoService', () => ({
   travarAgendaSvo: vi.fn(async () => undefined),
@@ -104,23 +127,23 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
   });
 
   it('impede gestor de frota de alterar SVO e gestor SVO de alterar veículo administrativo', async () => {
-    await expect(veiculoService.atualizar(10, { modelo: 'Teste' }, 1, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.atualizar(10, { modelo: 'Teste' }, 2, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
     vi.mocked(veiculoModel.buscarParaAtualizar).mockResolvedValue({ ...veiculoSvo, tipo_frota: 'ADMINISTRATIVA' } as any);
-    await expect(veiculoService.atualizar(10, { tipo_frota: 'SVO', lotacao_cabine: 2 }, 1, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.atualizar(10, { tipo_frota: 'SVO', lotacao_cabine: 2 }, 3, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
     expect(veiculoModel.atualizarVeiculo).not.toHaveBeenCalled();
     expect(auditoriaModel.registrar).not.toHaveBeenCalled();
   });
 
   it('permite gestor SVO atualizar SVO e impede alteração da frota', async () => {
-    await expect(veiculoService.atualizar(10, { modelo: 'Novo' }, 1, PERFIS.GESTOR_SVO)).resolves.toMatchObject({ modelo: 'Novo' });
-    await expect(veiculoService.atualizar(10, { tipo_frota: 'ADMINISTRATIVA' }, 1, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.atualizar(10, { modelo: 'Novo' }, 3, PERFIS.GESTOR_SVO)).resolves.toMatchObject({ modelo: 'Novo' });
+    await expect(veiculoService.atualizar(10, { tipo_frota: 'ADMINISTRATIVA' }, 3, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('nega cadastro de frota incompatível e perfil sem competência', async () => {
     const dados = { placa: 'ABC1D23', modelo: 'Van', tipo_frota: 'SVO' as const, capacidade_maxima: 2, lotacao_cabine: 2, km_atual: 0 };
-    await expect(veiculoService.criar(dados, 1, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
-    await expect(veiculoService.criar({ ...dados, tipo_frota: 'ADMINISTRATIVA' }, 1, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
-    await expect(veiculoService.criar(dados, 1, PERFIS.SOLICITANTE)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.criar(dados, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.criar({ ...dados, tipo_frota: 'ADMINISTRATIVA' }, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.criar(dados, PERFIS.SOLICITANTE)).rejects.toMatchObject({ statusCode: 403 });
     expect(veiculoModel.cadastrarVeiculo).not.toHaveBeenCalled();
   });
 
@@ -146,7 +169,7 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
         lotacao_cabine: 3,
         km_atual: 100,
       },
-      1, PERFIS.ADMINISTRADOR
+      PERFIS.ADMINISTRADOR
     );
 
     expect(resultado).toMatchObject({
@@ -262,10 +285,13 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
 describe('veiculoService.listar (veículos vinculados ao motorista)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it.each(['MOTORISTA_FROTA', 'MOTORISTA_SVO'] as const)('%s recebe só os veículos das próprias viagens ativas', async (perfil) => {
-    await veiculoService.listar({ id: 100, perfil });
+  it.each([
+    [100, 'MOTORISTA_FROTA'],
+    [101, 'MOTORISTA_SVO'],
+  ] as const)('%s recebe só os veículos das próprias viagens ativas', async (id, perfil) => {
+    await veiculoService.listar({ id, perfil });
 
-    expect(veiculoModel.idsVinculadosAoUsuarioMotorista).toHaveBeenCalledWith(100);
+    expect(veiculoModel.idsVinculadosAoUsuarioMotorista).toHaveBeenCalledWith(id);
     expect(veiculoModel.listarVeiculos).toHaveBeenCalledWith([4, 9]);
   });
 
@@ -277,8 +303,12 @@ describe('veiculoService.listar (veículos vinculados ao motorista)', () => {
     expect(veiculoModel.listarVeiculos).toHaveBeenCalledWith([]);
   });
 
-  it.each(['ADMINISTRADOR', 'GESTOR_FROTA', 'GESTOR_SVO'] as const)('%s recebe a consulta adequada ao perfil', async (perfil) => {
-    await veiculoService.listar({ id: 1, perfil });
+  it.each([
+    [1, 'ADMINISTRADOR'],
+    [2, 'GESTOR_FROTA'],
+    [3, 'GESTOR_SVO'],
+  ] as const)('%s recebe a consulta adequada ao perfil', async (id, perfil) => {
+    await veiculoService.listar({ id, perfil });
 
     expect(veiculoModel.idsVinculadosAoUsuarioMotorista).not.toHaveBeenCalled();
     if (perfil === 'ADMINISTRADOR') expect(veiculoModel.listarVeiculos).toHaveBeenCalledWith();

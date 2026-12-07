@@ -119,9 +119,10 @@ export const solicitacoesSvoApi = {
     material_sensivel?: boolean;
   }) => request<SolicitacaoSvo>('POST', '/solicitacoes-svo', { body: dados }),
   /** Uma página das solicitações, da mais recente para a mais antiga. */
-  listar: ({ pagina = 1, limite = 20, status }: FiltrosSolicitacoesSvo = {}) =>
+  listar: ({ pagina = 1, limite = 20, status }: FiltrosSolicitacoesSvo = {}, signal?: AbortSignal) =>
     request<ListaSolicitacoesSvo>('GET', '/solicitacoes-svo', {
       query: { pagina, limite, status },
+      signal,
     }),
 
   /**

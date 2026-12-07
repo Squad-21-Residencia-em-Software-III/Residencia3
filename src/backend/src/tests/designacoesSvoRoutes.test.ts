@@ -10,6 +10,11 @@ const { consulta } = vi.hoisted(() => ({ consulta: vi.fn() }));
 vi.mock('../config/database', () => ({ db: consulta }));
 vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn() } }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 const endpoint = '/api/viagens/ordens-svo/12/designacoes';
 function autenticarComo(perfil: Perfil) {
