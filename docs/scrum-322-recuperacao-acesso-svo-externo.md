@@ -16,9 +16,11 @@ Foi adotado o fluxo de **recuperação assistida por atendente autorizado com ve
 1. O solicitante que perdeu o protocolo ou o segredo entra em contato pelos canais oficiais da FSPH/SVO.
 2. Um atendente autorizado (`ADMINISTRADOR` ou `GESTOR_SVO` associado à unidade SVO) confirma a identidade e o vínculo do titular e aciona **Recuperação assistida de acesso → Emitir código de recuperação** no painel de triagem (`POST /api/solicitacoes-svo/:id/recuperacao-acesso/emitir`).
 3. O servidor valida:
-   - autorização (perfil + associação à unidade SVO);
-   - que a solicitação é `EXTERNA`, não foi anonimizada nem expurgada pelo ciclo de retenção (`anonimizado_em IS NULL AND expurgado_em IS NULL`) e ainda está dentro da janela pública de 30 dias após encerramento operacional;
-   - declaração explícita `identidade_verificada: true`, canal de verificação (`TELEFONE_CADASTRADO`, `EMAIL_CADASTRADO` ou `PRESENCIAL_DOCUMENTAL`) e motivo (5–200 caracteres, sem caracteres de controle).
+   - autorização (perfil + associação à unidade SVO), com revalidação transacional de conta ativa, sessão e vínculo (`SCRUM-408`: contas removidas ou inativas são rejeitadas);
+   - que a solicitação é `EXTERNA`, não foi excluída logicamente (`excluida_em IS NULL`, defesa em profundidade com `SCRUM-317`), não foi anonimizada nem expurgada pelo ciclo de retenção (`anonimizado_em IS NULL AND expurgado_em IS NULL`) e ainda está dentro da janela pública de 30 dias após encerramento operacional;
+   - limite persistente antiabuso de **no máximo 5 emissões em 60 minutos por solicitação** (`429 LIMITE_EMISSOES_RECUPERACAO_ATINGIDO`);
+   - declaração explícita `identidade_verificada: true`, canal de verificação (`TELEFONE_CADASTRADO`, `EMAIL_CADASTRADO` ou `PRESENCIAL_DOCUMENTAL`) e motivo operacional (5–200 caracteres, sem caracteres de controle). **Política de privacidade do campo `motivo`:** registrar apenas justificativa operacional sucinta (ex.: perda do comprovante); **não registrar CPF, CNPJ, telefone, e-mail, endereço ou dados pessoais sensíveis**.
+   - configuração obrigatória do segredo HMAC vigente (`CREDENCIAL_EXTERNA_SVO_SEGREDO` / `env.credencialExternaSvo`): sem fallback criptográfico inseguro em caso de ausência.
 4. Na mesma transação:
    - cancela eventual código anterior ainda aberto (`SUBSTITUIDO_POR_NOVA_EMISSAO`);
    - gera código temporário aleatório de alta entropia (100 bits, alfabeto sem ambiguidade, formato `XXXX-XXXX-XXXX-XXXX-XXXX`), gravando apenas o digest `HMAC-SHA-256` em `solicitacoes_svo_recuperacoes_acesso` com validade de **30 minutos**, **uso único** e limite de **5 tentativas falhas**;
@@ -59,7 +61,13 @@ Foi adotado o fluxo de **recuperação assistida por atendente autorizado com ve
 - **Menor privilégio (`frotas_app`):** nas novas tabelas `solicitacoes_svo_recuperacoes_acesso` e `solicitacoes_svo_credenciais_rotacionadas`, a role da aplicação possui apenas `SELECT`, `INSERT` e `UPDATE` restrito por coluna, **sem `UPDATE` em `codigo_digest`/`segredo_digest`**, sem `DELETE` e sem `TRUNCATE`.
 - **Retenção Fase 3 (`SCRUM-295`):** ambas as tabelas referenciam `solicitacoes_svo_credenciais_externas(solicitacao_id) ON DELETE CASCADE`, garantindo que o expurgo autorizado da rotina de retenção elimine automaticamente códigos de recuperação e credenciais rotacionadas, sem reaparecimento posterior e sem estender a janela pública de 30 dias.
 - **Armazenamento no cliente:** código, contato e novo segredo existem apenas em memória da página (descartados ao fechar, trocar registro/sessão ou perder acesso), nunca em URL, `localStorage` ou `sessionStorage`.
-- **Roll-forward:** a migration `20261206140000_scrum_322_recuperacao_acesso_svo_externo.js` bloqueia `down()` caso existam registros de recuperação ou credenciais rotacionadas persistidos.
+- **Roll-forward e implantação em bancos já migrados (nota para DBA / Gabriel Arruda):**
+  - A migration `20261206140000_scrum_322_recuperacao_acesso_svo_externo.js` é estritamente aditiva e bloqueia `down()` caso existam registros de recuperação ou credenciais rotacionadas persistidos (estratégia obrigatória de **roll-forward**).
+  - Seu timestamp (`20261206140000`) é posterior à `20261206120000_scrum_317_exclusao_logica_solicitacoes.js` (garantindo a coluna `solicitacoes_svo.excluida_em`) e anterior às migrations `20261206160000` / `20261206170000` (`SCRUM-408`) e `20261206190000` (`SCRUM-407`) já aplicadas na `develop`.
+  - Em bancos que já aplicaram a `develop` atual, `npm run migrate` (`knex migrate:latest`) detecta e aplica automaticamente a migration pendente `20261206140000` sem reexecutar nem reverter migrations posteriores, seguida de `npm run db:provisionar-app-user` para garantir os privilégios granulares da role de aplicação (`frotas_app`).
+- **Privacidade e integração com entregas recentes (`SCRUM-317`, `SCRUM-408`, `SCRUM-411`):**
+  - A emissão e o resgate não ampliam permissões de triagem, mantêm CPF/CNPJ mascarados nas consultas comuns e preservam a revelação auditada da `SCRUM-411`.
+  - Nenhum dado pessoal de terceiros é utilizado como mecanismo de acesso; códigos, segredos, digests reutilizáveis, CPF/CNPJ, telefones e e-mails não são gravados em logs ou auditoria.
 
 ## 5. Inventário de capacidade para RBAC dinâmico (`SCRUM-414` / `SCRUM-418`)
 

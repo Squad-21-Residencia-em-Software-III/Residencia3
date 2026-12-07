@@ -46,6 +46,8 @@ export const JANELA_RECUPERACAO_TENTATIVA_MS = 15 * 60 * 1000;
 // Janela curta do código assistido de recuperação de acesso (30 minutos, uso único, máx. 5 tentativas - SCRUM-322)
 export const JANELA_CODIGO_RECUPERACAO_MS = 30 * 60 * 1000;
 export const MAX_TENTATIVAS_CODIGO_RECUPERACAO = 5;
+export const MAX_EMISSOES_RECUPERACAO_POR_HORA = 5;
+export const JANELA_LIMITE_EMISSOES_MINUTOS = 60;
 
 export const MENSAGEM_CREDENCIAL_EXTERNA_INVALIDA =
   'Não foi possível consultar a solicitação com os dados informados. Verifique o protocolo e a credencial secreta.';
@@ -666,6 +668,12 @@ export const acompanhamentoExternoSvoService = {
     }
 
     const versaoAtual = env.credencialExternaSvo.versaoAtual;
+    if (!obterSegredoCredencialPorVersao(versaoAtual)) {
+      throw new AppError(
+        'Configuração de chave indisponível para emitir credencial externa',
+        500
+      );
+    }
     const payloadDigest = calcularDigestPayloadCriacao(input.payloadNormalizado);
     const provaDigest = provaTentativa
       ? calcularDigestProvaTentativa(chaveIdempotencia, provaTentativa, versaoAtual)
@@ -1197,6 +1205,29 @@ export const acompanhamentoExternoSvoService = {
         );
       }
 
+      const emissoesRecentes =
+        await acompanhamentoExternoSvoModel.contarEmissoesRecentesRecuperacao(
+          solicitacaoId,
+          JANELA_LIMITE_EMISSOES_MINUTOS,
+          referencia,
+          trx
+        );
+      if (emissoesRecentes >= MAX_EMISSOES_RECUPERACAO_POR_HORA) {
+        throw new AppError(
+          'Limite de emissões de código de recuperação atingido para esta solicitação. Aguarde antes de emitir novamente.',
+          429,
+          'LIMITE_EMISSOES_RECUPERACAO_ATINGIDO'
+        );
+      }
+
+      const versaoChave = env.credencialExternaSvo.versaoAtual;
+      if (!obterSegredoCredencialPorVersao(versaoChave)) {
+        throw new AppError(
+          'Configuração de chave indisponível para emitir código de recuperação',
+          500
+        );
+      }
+
       await acompanhamentoExternoSvoModel.cancelarRecuperacoesAtivas(
         solicitacaoId,
         'SUBSTITUIDO_POR_NOVA_EMISSAO',
@@ -1205,7 +1236,6 @@ export const acompanhamentoExternoSvoService = {
       );
 
       const codigoRecuperacao = gerarCodigoRecuperacaoAcesso();
-      const versaoChave = env.credencialExternaSvo.versaoAtual;
       const codigoDigest = calcularDigestCodigoRecuperacao(codigoRecuperacao, versaoChave);
       const emitidoEm = referencia;
       const expiraEm = new Date(emitidoEm.getTime() + JANELA_CODIGO_RECUPERACAO_MS);
@@ -1287,11 +1317,15 @@ export const acompanhamentoExternoSvoService = {
         );
 
       const digestEsperado = recuperacao?.codigo_digest ?? DIGEST_FICTICIO_ANTI_ENUMERACAO;
+      const versaoChaveCodigo = recuperacao?.versao_chave ?? env.credencialExternaSvo.versaoAtual;
       const digestParaVersao = calcularDigestCodigoRecuperacao(
         codigo,
-        recuperacao?.versao_chave ?? env.credencialExternaSvo.versaoAtual
+        versaoChaveCodigo
       );
-      const codigoConfere = compararDigestsTempoConstante(digestParaVersao, digestEsperado);
+      const chaveCodigoDisponivel = Boolean(obterSegredoCredencialPorVersao(versaoChaveCodigo));
+      const codigoConfere =
+        chaveCodigoDisponivel &&
+        compararDigestsTempoConstante(digestParaVersao, digestEsperado);
       const contatoConfere = contatoConfereComCadastro(
         contatoLimpo,
         recuperacao?.email_solicitante,
@@ -1340,6 +1374,12 @@ export const acompanhamentoExternoSvoService = {
 
       const novaCredencial = gerarSegredoCredencialExterna();
       const versaoCredencial = env.credencialExternaSvo.versaoAtual;
+      if (!obterSegredoCredencialPorVersao(versaoCredencial)) {
+        throw new AppError(
+          'Configuração de chave indisponível para concluir rotação da credencial externa',
+          500
+        );
+      }
       const segredoDigest = calcularDigestCredencialExterna(
         novaCredencial,
         'HMAC-SHA-256',

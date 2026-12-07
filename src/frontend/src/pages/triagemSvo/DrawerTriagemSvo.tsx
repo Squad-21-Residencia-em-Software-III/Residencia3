@@ -1150,7 +1150,8 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                       />
                       <span>
                         Confirmo que verifiquei a identidade e o vínculo do solicitante com esta solicitação pelos
-                        canais institucionais.
+                        canais institucionais (responsabilidade do atendimento autorizado; o sistema não valida
+                        identidade automaticamente).
                       </span>
                     </label>
 
@@ -1167,6 +1168,10 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                       className="bg-white text-[0.8125rem]"
                       disabled={ocupado}
                     />
+                    <p className="-mt-1 text-[0.6875rem] text-slate-500">
+                      Registre apenas a justificativa operacional (ex.: perda do comprovante). Não inclua CPF, CNPJ,
+                      telefone, e-mail ou dados pessoais sensíveis.
+                    </p>
 
                     <div className="flex flex-wrap justify-end gap-2">
                       <Button

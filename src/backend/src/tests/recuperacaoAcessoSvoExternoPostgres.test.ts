@@ -698,4 +698,106 @@ describe.skipIf(!habilitado)('SCRUM-322 — Recuperação assistida de acesso SV
       ).toBe(401);
     }
   });
+
+  it('valida alteração concorrente de contato, limite de emissões abusivas e bloqueio de usuário removido (SCRUM-408)', async () => {
+    const emailAntigo = `antigo-${nonce()}@exemplo.invalid`;
+    const emailNovo = `novo-${nonce()}@exemplo.invalid`;
+    const criada = await criarExterna(emailAntigo, '(79) 99111-2233');
+
+    // 1. Alteração de contato via POST /correcao + resgate concorrente usando contato antigo:
+    // o resgate revalida o contato vigente após adquirir os locks canônicos.
+    const em = await request(app)
+      .post(`/api/solicitacoes-svo/${criada.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`)
+      .send({
+        canal_verificacao: 'EMAIL_CADASTRADO',
+        identidade_verificada: true,
+        motivo: 'Conferência antes de alteração de contato.',
+      });
+    expect(em.status).toBe(201);
+
+    const [resCorr, resResgAntigo] = await Promise.all([
+      request(app)
+        .post('/api/solicitacoes-svo/externas/correcao')
+        .set({ 'Idempotency-Key': `corr-322-${nonce()}` })
+        .send({
+          protocolo: criada.protocolo,
+          credencial: criada.credencialInicial,
+          versao: 1,
+          email_solicitante: emailNovo,
+        }),
+      request(app)
+        .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+        .send({ codigo_recuperacao: em.body.codigo_recuperacao, contato_confirmacao: emailAntigo }),
+    ]);
+    // Nenhuma operação falha com 500 ou deadlock: se a correção venceu primeiro, o resgate com contato antigo falha (401)
+    // e o resgate com o contato atualizado deve funcionar; se o resgate venceu primeiro, a correção com credencial antiga falha (401).
+    expect([200, 401]).toContain(resCorr.status);
+    expect([200, 401]).toContain(resResgAntigo.status);
+    if (resCorr.status === 200) {
+      expect(resResgAntigo.status).toBe(401);
+      const resResgNovo = await request(app)
+        .post('/api/solicitacoes-svo/externas/recuperar-acesso')
+        .send({ codigo_recuperacao: em.body.codigo_recuperacao, contato_confirmacao: emailNovo });
+      expect(resResgNovo.status).toBe(200);
+      expect(resResgNovo.body.protocolo).toBe(criada.protocolo);
+    }
+
+    // 2. Conta institucional removida logicamente (SCRUM-408) não pode emitir código
+    const [removido] = await adminDb('usuarios')
+      .insert({
+        nome: `Gestor Removido ${nonce()}`,
+        email: `removido-${nonce()}@exemplo.invalid`,
+        senha: 'hash',
+        perfil: PERFIS.GESTOR_SVO,
+        tipo_usuario: PERFIS.GESTOR_SVO,
+        ativo: true,
+      })
+      .returning(['id', 'versao_sessao']);
+    idsUsuarios.push(removido.id);
+    const tokenRemovido = assinar(removido.id, PERFIS.GESTOR_SVO, removido.versao_sessao);
+    await adminDb('usuarios')
+      .where({ id: removido.id })
+      .update({
+        ativo: false,
+        email: `removido+${removido.id}@arquivado.fsph.invalid`,
+        removido_em: adminDb.fn.now(),
+        removido_por: gestorSvoId,
+        motivo_remocao: 'Desligamento sintético SCRUM-408',
+        email_removido_sha256: 'a'.repeat(64),
+      });
+    const respRemovido = await request(app)
+      .post(`/api/solicitacoes-svo/${criada.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenRemovido}`)
+      .send({
+        canal_verificacao: 'PRESENCIAL_DOCUMENTAL',
+        identidade_verificada: true,
+        motivo: 'Tentativa com conta removida.',
+      });
+    expect(respRemovido.status).toBe(401);
+
+    // 3. Limite persistente de emissões abusivas (máx. 5 em 60 min por solicitação -> 6ª retorna 429)
+    const criadaLimite = await criarExterna(`limite-${nonce()}@exemplo.invalid`, '(79) 99222-3344');
+    for (let i = 0; i < 5; i += 1) {
+      const r = await request(app)
+        .post(`/api/solicitacoes-svo/${criadaLimite.id}/recuperacao-acesso/emitir`)
+        .set('Authorization', `Bearer ${tokenGestorSvo}`)
+        .send({
+          canal_verificacao: 'TELEFONE_CADASTRADO',
+          identidade_verificada: true,
+          motivo: `Emissão válida #${i + 1} dentro do limite.`,
+        });
+      expect(r.status).toBe(201);
+    }
+    const sexta = await request(app)
+      .post(`/api/solicitacoes-svo/${criadaLimite.id}/recuperacao-acesso/emitir`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`)
+      .send({
+        canal_verificacao: 'TELEFONE_CADASTRADO',
+        identidade_verificada: true,
+        motivo: 'Sexta emissão abusiva no intervalo de 60 minutos.',
+      });
+    expect(sexta.status).toBe(429);
+    expect(sexta.body.codigo).toBe('LIMITE_EMISSOES_RECUPERACAO_ATINGIDO');
+  });
 });

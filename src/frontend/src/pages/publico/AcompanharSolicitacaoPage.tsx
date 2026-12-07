@@ -453,8 +453,9 @@ export default function AcompanharSolicitacaoPage() {
             <h2 className="font-display text-lg font-bold text-slate-900">Recuperar acesso à solicitação</h2>
             <p className="mt-1 text-sm leading-relaxed text-slate-600">
               Por segurança e proteção de dados (LGPD), o sistema não recupera o segredo antigo e não envia códigos
-              automáticos por e-mail ou SMS. Solicite um código temporário de uso único junto aos canais oficiais do
-              SVO/FSPH após conferência de identidade e conclua a emissão de uma nova credencial abaixo.
+              automáticos por e-mail ou SMS. Solicite um código temporário junto ao atendimento autorizado da FSPH/SVO
+              após conferência de identidade e conclua a emissão de uma nova credencial abaixo. O código tem validade de
+              30 minutos, uso único e limite de 5 tentativas.
             </p>
 
             {acessoRecuperado ? (

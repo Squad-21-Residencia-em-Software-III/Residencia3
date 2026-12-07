@@ -33,6 +33,7 @@ vi.mock('../models/auditoriaModel', () => ({
 vi.mock('../models/acompanhamentoExternoSvoModel', () => ({
   acompanhamentoExternoSvoModel: {
     buscarDadosElegibilidadeRecuperacao: vi.fn(),
+    contarEmissoesRecentesRecuperacao: vi.fn(),
     cancelarRecuperacoesAtivas: vi.fn(),
     inserirRecuperacaoAcesso: vi.fn(),
     buscarRecuperacaoPorDigestsParaAtualizar: vi.fn(),
@@ -79,6 +80,7 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
     }) as never);
     vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValue(true);
     vi.mocked(auditoriaModel.registrar).mockResolvedValue(undefined as never);
+    vi.mocked(acompanhamentoExternoSvoModel.contarEmissoesRecentesRecuperacao).mockResolvedValue(0);
   });
 
   afterEach(() => {
@@ -408,6 +410,53 @@ describe('SCRUM-322 — Recuperação assistida de acesso SVO externo (unitário
         });
       expect(desativado.status).toBe(404);
       expect(desativado.body.codigo).toBe('RECURSO_DESATIVADO');
+    });
+
+    it('bloqueia emissões abusivas (429) e recusa emissão sem configuração criptográfica obrigatória (500)', async () => {
+      autenticarComo(12, PERFIS.GESTOR_SVO);
+      vi.mocked(acompanhamentoExternoSvoModel.buscarDadosElegibilidadeRecuperacao).mockResolvedValue({
+        solicitacao_id: 77,
+        canal_origem: 'EXTERNA',
+        protocolo: 'SVO-20261206-ABCDEFGHJKLM',
+        status_solicitacao: 'EM_TRIAGEM',
+        anonimizado_em: null,
+        expurgado_em: null,
+        encerrado_operacional_em: null,
+        consulta_publica_expira_em: null,
+        credencial_revogada_administrativamente: false,
+        verificada_em: new Date('2026-12-06T12:00:00Z'),
+      });
+      vi.mocked(acompanhamentoExternoSvoModel.contarEmissoesRecentesRecuperacao).mockResolvedValueOnce(5);
+
+      const abuso = await request(app)
+        .post('/api/solicitacoes-svo/77/recuperacao-acesso/emitir')
+        .set('Authorization', 'Bearer token')
+        .send({
+          canal_verificacao: 'TELEFONE_CADASTRADO',
+          identidade_verificada: true,
+          motivo: 'Tentativa repetida além do limite por hora.',
+        });
+      expect(abuso.status).toBe(429);
+      expect(abuso.body.codigo).toBe('LIMITE_EMISSOES_RECUPERACAO_ATINGIDO');
+      expect(acompanhamentoExternoSvoModel.inserirRecuperacaoAcesso).not.toHaveBeenCalled();
+
+      const configOriginal = env.credencialExternaSvo;
+      try {
+        env.credencialExternaSvo = { ...configOriginal, segredoAtual: '' };
+        vi.mocked(acompanhamentoExternoSvoModel.contarEmissoesRecentesRecuperacao).mockResolvedValueOnce(0);
+        const semChave = await request(app)
+          .post('/api/solicitacoes-svo/77/recuperacao-acesso/emitir')
+          .set('Authorization', 'Bearer token')
+          .send({
+            canal_verificacao: 'TELEFONE_CADASTRADO',
+            identidade_verificada: true,
+            motivo: 'Teste de falha segura sem segredo configurado.',
+          });
+        expect(semChave.status).toBe(500);
+        expect(acompanhamentoExternoSvoModel.inserirRecuperacaoAcesso).not.toHaveBeenCalled();
+      } finally {
+        env.credencialExternaSvo = configOriginal;
+      }
     });
   });
 });

@@ -142,6 +142,7 @@ exports.up = async (knex) => {
           JOIN ${CREDENCIAIS} c ON c.solicitacao_id = s.id
          WHERE s.id = NEW.solicitacao_id
            AND s.canal_origem = 'EXTERNA'
+           AND s.excluida_em IS NULL
            AND d.anonimizado_em IS NULL
            AND d.expurgado_em IS NULL
            AND (
@@ -213,6 +214,7 @@ exports.up = async (knex) => {
            AND c.revogada_em IS NOT NULL
            AND c.revogada_motivo = 'ROTACIONADA_POR_RECUPERACAO'
            AND s.canal_origem = 'EXTERNA'
+           AND s.excluida_em IS NULL
            AND d.anonimizado_em IS NULL
            AND d.expurgado_em IS NULL
            AND (

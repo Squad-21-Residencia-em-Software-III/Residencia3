@@ -282,6 +282,7 @@ export const acompanhamentoExternoSvoModel = {
         's.canal_origem': 'EXTERNA',
         's.protocolo': protocolo,
       })
+      .whereNull('s.excluida_em')
       .whereNull('d.anonimizado_em')
       .whereNull('d.expurgado_em')
       .first<RegistroAcompanhamentoExternoRow>(
@@ -361,6 +362,7 @@ export const acompanhamentoExternoSvoModel = {
           WHERE cr.id = ?
             AND cr.solicitacao_id = ?
             AND d.solicitacao_id = cr.solicitacao_id
+            AND s.excluida_em IS NULL
             AND d.anonimizado_em IS NULL
             AND d.expurgado_em IS NULL
             AND cr.revogada_em IS NULL
@@ -382,6 +384,7 @@ export const acompanhamentoExternoSvoModel = {
          JOIN solicitacoes_svo AS s ON s.id = d.solicitacao_id
         WHERE c.solicitacao_id = ?
           AND d.solicitacao_id = c.solicitacao_id
+          AND s.excluida_em IS NULL
           AND d.anonimizado_em IS NULL
           AND d.expurgado_em IS NULL
           AND c.revogada_em IS NULL
@@ -422,6 +425,7 @@ export const acompanhamentoExternoSvoModel = {
     const registro = await conexao('solicitacoes_svo_dados_externos as d')
       .join('solicitacoes_svo as s', 's.id', 'd.solicitacao_id')
       .where('d.solicitacao_id', solicitacaoId)
+      .whereNull('s.excluida_em')
       .whereNull('d.anonimizado_em')
       .whereNull('d.expurgado_em')
       .whereRaw(`(
@@ -579,6 +583,7 @@ export const acompanhamentoExternoSvoModel = {
       .innerJoin('solicitacoes_svo_dados_externos as d', 'd.solicitacao_id', 's.id')
       .innerJoin('solicitacoes_svo_credenciais_externas as c', 'c.solicitacao_id', 's.id')
       .where({ 's.id': solicitacaoId, 's.canal_origem': 'EXTERNA' })
+      .whereNull('s.excluida_em')
       .first<ElegibilidadeRecuperacaoAcessoRow>(
         's.id as solicitacao_id',
         's.canal_origem',
@@ -591,6 +596,21 @@ export const acompanhamentoExternoSvoModel = {
         trx.raw(`${SQL_CREDENCIAL_REVOGADA_ADMINISTRATIVAMENTE} AS credencial_revogada_administrativamente`),
         trx.raw('clock_timestamp() AS verificada_em')
       );
+  },
+
+  async contarEmissoesRecentesRecuperacao(
+    solicitacaoId: number,
+    janelaMinutos: number,
+    referencia: Date,
+    trx: Knex.Transaction
+  ): Promise<number> {
+    const limiteInicio = new Date(referencia.getTime() - janelaMinutos * 60 * 1000);
+    const linha = await trx('solicitacoes_svo_recuperacoes_acesso')
+      .where({ solicitacao_id: solicitacaoId })
+      .where('emitido_em', '>=', limiteInicio)
+      .count<{ total: string | number }>('* as total')
+      .first();
+    return Number(linha?.total ?? 0);
   },
 
   async cancelarRecuperacoesAtivas(
@@ -656,6 +676,7 @@ export const acompanhamentoExternoSvoModel = {
       .innerJoin('solicitacoes_svo_dados_externos as d', 'd.solicitacao_id', 'r.solicitacao_id')
       .innerJoin('solicitacoes_svo_credenciais_externas as c', 'c.solicitacao_id', 'r.solicitacao_id')
       .where({ 'r.id': bloqueada.id, 'r.solicitacao_id': descoberta.solicitacao_id })
+      .whereNull('s.excluida_em')
       .first<RecuperacaoAcessoAtivaRow>(
         'r.id',
         'r.solicitacao_id',
