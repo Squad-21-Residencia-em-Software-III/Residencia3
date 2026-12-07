@@ -26,6 +26,7 @@ import { PainelRoteiroSvo, type AcessoRoteiroSvo } from './PainelRoteiroSvo';
 import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePermissao } from '../../utils/permissoes';
+import { viagensApi } from '../../services/api/viagensApi';
 import { SecaoRoteiroAdministrativo } from '../solicitacoes/SecaoRoteiroAdministrativo';
 import { SecaoDispensasGpsGestor } from './SecaoDispensasGpsGestor';
 
@@ -112,11 +113,14 @@ export function DrawerDetalhesViagem({
   const gestorSvo = podeNaFrota('viagens.cancelar', 'SVO');
   const [viagemState, setViagemState] = useState<Viagem | null>(viagemProp);
   const [revisaoRoteiro, setRevisaoRoteiro] = useState(0);
+  const [baixandoFicha, setBaixandoFicha] = useState(false);
+  const [erroFicha, setErroFicha] = useState<string | null>(null);
 
   useEffect(() => {
     if (viagemProp) {
       setViagemState(viagemProp);
     }
+    setErroFicha(null);
   }, [viagemProp]);
 
   const viagem = viagemProp ?? viagemState;
@@ -206,12 +210,22 @@ export function DrawerDetalhesViagem({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    // Ação mantida como esboço visual de download
+                  disabled={baixandoFicha}
+                  aria-busy={baixandoFicha}
+                  onClick={async () => {
+                    setErroFicha(null);
+                    setBaixandoFicha(true);
+                    try {
+                      await viagensApi.baixarFicha(viagem);
+                    } catch (erro) {
+                      setErroFicha(erro instanceof Error ? erro.message : 'Não foi possível baixar a ficha.');
+                    } finally {
+                      setBaixandoFicha(false);
+                    }
                   }}
                   title="Baixar Ficha da Viagem em PDF"
                 >
-                  <Download size={13} className="mr-1" /> Baixar Ficha
+                  <Download size={13} className="mr-1" /> {baixandoFicha ? 'Gerando…' : 'Baixar Ficha'}
                 </Button>
               )}
 
@@ -276,6 +290,7 @@ export function DrawerDetalhesViagem({
     >
       {mensagemSucesso && <Alert tone="success">{mensagemSucesso}</Alert>}
       {mensagemErro && <Alert tone="danger">{mensagemErro}</Alert>}
+      {erroFicha && <Alert tone="danger">Ficha não baixada: {erroFicha}</Alert>}
       <div className="flex flex-col gap-6">
         {viagemProp?.tipo_operacao === 'SVO' && acessoRoteiroSvo && (
           <PainelRoteiroSvo key={viagemProp.id} ordem={viagemProp} acesso={acessoRoteiroSvo} />

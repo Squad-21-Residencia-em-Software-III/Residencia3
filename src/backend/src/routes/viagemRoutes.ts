@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { registrarRotasGps } from './marcoGpsRoutes';
+import { fichaViagemController } from '../controllers/fichaViagemController';
 import { historicoGeograficoController } from '../controllers/historicoGeograficoController';
 import { roteiroSvoController } from '../controllers/roteiroSvoController';
 import { viagemController } from '../controllers/viagemController';
@@ -55,6 +56,17 @@ viagemRoutes.get(
   historicoGeograficoController.svo.exportar,
 );
 
+// Ficha da viagem em PDF (SCRUM-398): capacidade viagens.consultar na operação (titularidade conferida no service).
+viagemRoutes.get(
+  '/administrativas/:id/ficha',
+  exigirCapacidadeNaOperacao('viagens.consultar', 'ADM'),
+  fichaViagemController.administrativa,
+);
+viagemRoutes.get(
+  '/svo/:id/ficha',
+  exigirCapacidadeNaOperacao('viagens.consultar', 'SVO'),
+  fichaViagemController.svo,
+);
 const mapasSvoAtivo = exigirRecursoAtivo('mapasSvo');
 viagemRoutes.get('/deslocamentos-svo/sede', mapasSvoAtivo, exigirCapacidade('coletas_svo.consultar_sede'), roteiroSvoController.sede);
 viagemRoutes.get('/ordens-svo/:id/roteiro', exigirCapacidade('coletas_svo.consultar_roteiro'), roteiroSvoController.consultarPorOrdem);
