@@ -39,7 +39,9 @@ const ACOES_INTEGRADAS = new Set([
   'gps.consultar_captura',
   'gps.sincronizar_posicoes',
   'manutencoes.consultar',
+  'notificacoes.consultar',
   'notificacoes.consultar_metricas',
+  'notificacoes.marcar_lidas',
   'relatorios.consultar',
   'relatorios.exportar_abastecimentos',
   'relatorios.exportar_manutencoes',
@@ -103,7 +105,9 @@ export const authController = {
         const acao = { codigo, modulo, operacao, alcance, reservada };
         if (codigo === 'classes.atribuir' && !ator.administradorOriginal) {
           condicionadas.push({ ...acao, motivo: 'ATRIBUICAO_DELEGADA_INDISPONIVEL' });
-        } else if (permiteCapacidade(ator, codigo, { operacao, unidadeAssociada })) {
+        } else if (permiteCapacidade(ator, codigo, {
+          operacao, unidadeAssociada, titularId: modulo === 'notificacoes' ? ator.id : undefined,
+        })) {
           capacidades.push(acao);
         } else if (alcance === 'VINCULADO' || alcance === 'PROPRIO') {
           condicionadas.push({ ...acao, motivo: 'CONTEXTO_DO_RECURSO' });

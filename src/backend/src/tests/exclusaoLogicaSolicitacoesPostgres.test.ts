@@ -735,9 +735,9 @@ describe.skipIf(!habilitado)('SCRUM-317 — Exclusão lógica em PostgreSQL desc
       });
 
       // Badge operacional exclui os avisos de registros excluídos (mantendo o aviso sem origem)
-      const escopoSol = await escopoDasNotificacoes({ id: solicitanteId, perfil: PERFIS.SOLICITANTE });
+      const escopoSol = await escopoDasNotificacoes({ id: solicitanteId });
       expect(await notificacaoModel.contarElegiveisParaBadge(escopoSol, ['SOLICITACOES'])).toBe(1);
-      const escopoSvo = await escopoDasNotificacoes({ id: gestorSvoId, perfil: PERFIS.GESTOR_SVO });
+      const escopoSvo = await escopoDasNotificacoes({ id: gestorSvoId });
       expect(await notificacaoModel.contarElegiveisParaBadge(escopoSvo, ['SVO'])).toBe(0);
 
       // Outbox push pendente é ignorado com ACESSO_REVOGADO antes da entrega

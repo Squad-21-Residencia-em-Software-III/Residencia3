@@ -130,14 +130,18 @@ export const notificacaoOutboxModel = {
 
   /** Conferido na hora do envio: o usuário pode ter mudado a escolha depois de o aviso ser criado. */
   async destino(
-    { usuario_id, categoria, payload_push }: ItemFilaPush,
-    conexao: Knex = db
+    item: ItemFilaPush,
+    conexao?: Knex,
   ): Promise<MotivoIgnorado | AssinaturaAtiva[]> {
+    if (!conexao) {
+      return db.transaction((trx) => this.destino(item, trx), { isolationLevel: 'repeatable read', readOnly: true });
+    }
+    const { usuario_id, categoria, payload_push } = item;
     const usuario = await conexao('usuarios').where({ id: usuario_id, ativo: true }).first('id', 'perfil');
     if (!usuario) return 'USUARIO_INATIVO';
     const escopo = await escopoDasNotificacoes(usuario, conexao);
     if (!(await notificacaoModel.podeEntregar(escopo, payload_push.notificacao_id, conexao))) return 'ACESSO_REVOGADO';
-    // A categoria e a autorização por registro usam o perfil atual.
+    // A preferência de categoria ainda segue a compatibilidade dos canais legados.
     if (!categoriaPermitida(usuario.perfil, categoria)) return 'CATEGORIA_DESLIGADA';
     // Sem escolha registrada, a categoria fica desligada (padrão da SCRUM-236)
     const ligada = await conexao('preferencias_notificacao')

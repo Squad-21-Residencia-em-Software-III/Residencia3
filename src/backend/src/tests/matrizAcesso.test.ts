@@ -43,7 +43,7 @@ vi.mock('../models/classesAcessoModel', () => ({
       const unidades = { codigo: 'unidades.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' };
       const unidadesAdmin = ['unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico']
         .map((codigo) => ({ ...unidades, codigo }));
-      return perfil === 'ADMINISTRADOR' ? [
+      const legadas = perfil === 'ADMINISTRADOR' ? [
         { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' },
         documento, criarAdm, criarSvo, ...veiculosSvo, abastecimentosAdm, abastecimentosSvo, manutencaoAdm, manutencaoSvo, unidades, ...unidadesAdmin,
         { codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true, bloqueada: false },
@@ -54,6 +54,8 @@ vi.mock('../models/classesAcessoModel', () => ({
         : perfil === 'MOTORISTA_SVO' ? [{ ...abastecimentosSvo, alcance: 'VINCULADO' }, unidades]
         : perfil === 'SOLICITANTE' ? [unidades]
         : [];
+      return [...legadas, ...['notificacoes.consultar', 'notificacoes.marcar_lidas']
+        .map((codigo) => ({ codigo, operacao: 'GLOBAL', alcance: 'PROPRIO' }))];
     },
   },
 }));
@@ -68,7 +70,7 @@ vi.mock('../services/documentoService', () => ({ documentoService: stubDeService
 vi.mock('../services/manutencaoService', () => ({ manutencaoService: stubDeService() }));
 vi.mock('../services/motoristaService', () => ({ motoristaService: stubDeService() }));
 vi.mock('../services/multaService', () => ({ multaService: stubDeService() }));
-vi.mock('../services/notificacaoService', () => ({ notificacaoService: stubDeService() }));
+vi.mock('../services/notificacaoService', () => ({ notificacaoService: stubDeService(), escopoDosAvisos: async () => ({}) }));
 vi.mock('../services/solicitacaoSvoService', () => ({ solicitacaoSvoService: stubDeService() }));
 vi.mock('../services/triagemExternaSvoService', () => ({
   triagemExternaSvoService: stubDeService(),
