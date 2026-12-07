@@ -1,6 +1,7 @@
 /*
- * GERADO por scripts/gerar-paletas.mjs (SCRUM-307). Não editar à mão.
- * Redefine as variáveis de cor dos status (Tailwind e tokens do projeto) quando a pessoa escolhe uma paleta.
+ * GERADO por scripts/gerar-paletas.mjs (SCRUM-307 e SCRUM-303). Não editar à mão.
+ * Redefine as variáveis de cor dos status (Tailwind e tokens do projeto) quando a pessoa escolhe uma paleta,
+ * preservando contraste tanto no tema claro quanto no tema escuro (dark-graphite-blue).
  * Nenhum filtro é aplicado à página: fotos do odômetro, documentos e mapas-base ficam com as cores reais.
  */
 
@@ -297,4 +298,35 @@
   --color-purple-950: oklch(17.1% 0.099 285.0);
   --color-purple: oklch(42.1% 0.234 285.0);
   --color-purple-bg: oklch(97.7% 0.011 285.0);
+}
+
+:root[data-theme='dark-graphite-blue'][data-paleta='protanopia'],
+:root[data-theme='dark-graphite-blue'][data-paleta='deuteranopia'] {
+  --color-success: oklch(80.0% 0.104 245.0);
+  --color-success-bg: oklch(80.0% 0.104 245.0 / 0.14);
+  --color-danger: oklch(62.9% 0.178 0.0);
+  --color-danger-strong: oklch(70.6% 0.152 0.0);
+  --color-danger-bg: oklch(62.9% 0.178 0.0 / 0.14);
+  --color-danger-soft: oklch(62.9% 0.178 0.0 / 0.08);
+  --color-warning: oklch(83.7% 0.094 45.0);
+  --color-warning-bg: oklch(83.7% 0.094 45.0 / 0.14);
+  --color-info: oklch(75.0% 0.123 230.0);
+  --color-info-bg: oklch(75.0% 0.123 230.0 / 0.16);
+  --color-purple: oklch(74.0% 0.130 270.0);
+  --color-purple-bg: oklch(74.0% 0.130 270.0 / 0.15);
+}
+
+:root[data-theme='dark-graphite-blue'][data-paleta='tritanopia'] {
+  --color-success: oklch(80.0% 0.164 165.0);
+  --color-success-bg: oklch(80.0% 0.164 165.0 / 0.14);
+  --color-danger: oklch(62.9% 0.178 15.0);
+  --color-danger-strong: oklch(70.6% 0.152 15.0);
+  --color-danger-bg: oklch(62.9% 0.178 15.0 / 0.14);
+  --color-danger-soft: oklch(62.9% 0.178 15.0 / 0.08);
+  --color-warning: oklch(83.7% 0.094 45.0);
+  --color-warning-bg: oklch(83.7% 0.094 45.0 / 0.14);
+  --color-info: oklch(75.0% 0.123 300.0);
+  --color-info-bg: oklch(75.0% 0.123 300.0 / 0.16);
+  --color-purple: oklch(74.0% 0.137 285.0);
+  --color-purple-bg: oklch(74.0% 0.137 285.0 / 0.15);
 }

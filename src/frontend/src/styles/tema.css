@@ -1,0 +1,60 @@
+/*
+ * Tema escuro grafite azulado (SCRUM-299 / SCRUM-303).
+ * Redefine apenas os tokens já existentes no @theme de styles/global.css (exceto a tela de login).
+ * Ordem de precedência (main.tsx): global.css → tema.css → acessibilidade.css → paletas.css.
+ */
+
+:root[data-theme='dark-graphite-blue'] {
+  color-scheme: dark;
+
+  /* Marca */
+  --color-primary: #2b74d9;
+  --color-primary-hover: #3b82e6;
+  --color-primary-soft: rgba(59, 130, 246, 0.16);
+  --color-navy-800: #2b374b;
+  --color-navy-900: #1a2230;
+  --color-navy-950: #161c26;
+  --color-input-dark: #11161f;
+
+  /* Texto */
+  --color-text: #eaf0f7;
+  --color-text-secondary: #cbd5e3;
+  --color-text-strong: #dce3ee;
+  --color-text-muted: #96a4b8;
+  --color-text-subtle: #6b7a90;
+
+  /* Status */
+  --color-success: #4ade80;
+  --color-success-bg: rgba(74, 222, 128, 0.13);
+  --color-warning: #fbbf24;
+  --color-warning-bg: rgba(251, 191, 36, 0.13);
+  --color-info: #6cb4f8;
+  --color-info-bg: rgba(108, 180, 248, 0.15);
+  --color-danger: #e05252;
+  --color-danger-strong: #f07575;
+  --color-danger-bg: rgba(239, 68, 68, 0.15);
+  --color-danger-soft: rgba(239, 68, 68, 0.09);
+  --color-neutral: #98a6ba;
+  --color-neutral-bg: rgba(152, 166, 186, 0.12);
+  --color-purple: #b197fc;
+  --color-purple-bg: rgba(167, 139, 250, 0.15);
+
+  /* Superfícies (grafite com subtom azulado) */
+  --color-page-bg: #161c26;
+  --color-surface: #1e2633;
+  --color-surface-alt: #252f40;
+  --color-surface-hover: #2d394d;
+  --color-border: #2e3a4e;
+  --color-border-strong: #40506b;
+  --color-divider: #263042;
+  --color-row-divider: #222b3b;
+  --color-card-border: #2a3548;
+
+  /* Sidebar chapada, sem degradê, preservando o token existente */
+  --background-image-sidebar: linear-gradient(180deg, #1a2230 0%, #1a2230 100%);
+
+  /* Sombras */
+  --shadow-card: 0 1px 3px rgba(5, 10, 20, 0.42), 0 4px 16px rgba(5, 10, 20, 0.26);
+  --shadow-menu: 0 8px 24px rgba(5, 10, 20, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-modal: 0 24px 60px rgba(5, 10, 20, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}

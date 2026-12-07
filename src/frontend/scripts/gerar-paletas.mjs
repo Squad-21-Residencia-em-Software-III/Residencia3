@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const raiz = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const temaTailwind = fs.readFileSync(path.join(raiz, 'node_modules/tailwindcss/theme.css'), 'utf8');
 const cssGlobal = fs.readFileSync(path.join(raiz, 'src/styles/global.css'), 'utf8');
+const cssTema = fs.readFileSync(path.join(raiz, 'src/styles/tema.css'), 'utf8');
 
 const FAMILIAS = {
   sucesso: ['green', 'emerald', 'teal'],
@@ -95,6 +96,17 @@ for (const [, nome, L, C, H] of temaTailwind.matchAll(/--color-([a-z]+)-(\d+):\s
 }
 const tokens = {};
 for (const [, nome, hex] of cssGlobal.matchAll(/--color-([a-z-]+):\s*(#[0-9a-fA-F]{6});/g)) tokens[nome] = hexParaOklch(hex);
+const tokensEscuro = {};
+for (const [, nome, hex] of cssTema.matchAll(/--color-([a-z-]+):\s*(#[0-9a-fA-F]{6});/g)) tokensEscuro[nome] = hexParaOklch(hex);
+
+const BG_ALFA_ESCURO = {
+  'success-bg': 0.14,
+  'warning-bg': 0.14,
+  'info-bg': 0.16,
+  'danger-bg': 0.14,
+  'danger-soft': 0.08,
+  'purple-bg': 0.15,
+};
 
 function blocos() {
   return PALETAS.map(({ paletas, ...categorias }) => {
@@ -117,13 +129,40 @@ function blocos() {
   });
 }
 
+function blocosEscuros() {
+  return PALETAS.map(({ paletas, ...categorias }) => {
+    const linhas = [];
+    for (const [categoria, [matiz]] of Object.entries(categorias)) {
+      const tokenPrincipal = Object.keys(TOKENS[categoria])[0];
+      const [LBase, CBase] = tokensEscuro[tokenPrincipal];
+      for (const [token, forte] of Object.entries(TOKENS[categoria])) {
+        if (forte) {
+          const [L, C] = tokensEscuro[token];
+          linhas.push(`  --color-${token}: ${oklch(caber([L, C, matiz]))};`);
+        } else {
+          const alfa = BG_ALFA_ESCURO[token] ?? 0.14;
+          const [L, C, h] = caber([LBase, CBase, matiz]);
+          linhas.push(`  --color-${token}: oklch(${(limita(L) * 100).toFixed(1)}% ${C.toFixed(3)} ${h.toFixed(1)} / ${alfa});`);
+        }
+      }
+    }
+    const seletores = paletas
+      .map((paleta) => `:root[data-theme='dark-graphite-blue'][data-paleta='${paleta}']`)
+      .join(',\n');
+    return `${seletores} {\n${linhas.join('\n')}\n}`;
+  });
+}
+
 const saida = `/*
- * GERADO por scripts/gerar-paletas.mjs (SCRUM-307). Não editar à mão.
- * Redefine as variáveis de cor dos status (Tailwind e tokens do projeto) quando a pessoa escolhe uma paleta.
+ * GERADO por scripts/gerar-paletas.mjs (SCRUM-307 e SCRUM-303). Não editar à mão.
+ * Redefine as variáveis de cor dos status (Tailwind e tokens do projeto) quando a pessoa escolhe uma paleta,
+ * preservando contraste tanto no tema claro quanto no tema escuro (dark-graphite-blue).
  * Nenhum filtro é aplicado à página: fotos do odômetro, documentos e mapas-base ficam com as cores reais.
  */
 
 ${blocos().join('\n\n')}
+
+${blocosEscuros().join('\n\n')}
 `;
 fs.writeFileSync(path.join(raiz, 'src/styles/paletas.css'), saida);
 console.log(`paletas.css gerado (${saida.length} bytes)`);
