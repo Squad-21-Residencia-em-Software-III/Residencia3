@@ -127,7 +127,8 @@ function continuidadeConfigurada(): number | undefined {
 async function revalidarUsuarioAtivo(trx: Knex.Transaction, autor: AutorHistorico): Promise<AutorizacaoAtual> {
   try {
     return await carregarAutorizacaoTravada(autor.id, trx);
-  } catch {
+  } catch (erro) {
+    if (erro instanceof AppError && (erro.statusCode === 401 || erro.statusCode === 409)) throw erro;
     throw new AppError(
       'Usuário inativo ou perfil alterado durante a operação.',
       403,

@@ -90,7 +90,7 @@ function mesmoEnvio(existente: ConferenciaPorChave, motoristaId: number, autorId
 }
 
 async function motoristaNoEscopo(id: number, autor: AutorMotorista, trx: Knex.Transaction, travar: boolean): Promise<MotoristaComNome> {
-  const tipos = await conferirAutor(autor, trx, travar ? 'motoristas.registrar_conferencia' : 'motoristas.consultar_conferencias');
+  const tipos = await conferirAutor(autor, trx, travar ? 'motoristas.registrar_conferencia' : 'motoristas.consultar_conferencias', travar);
   const motorista = await motoristaModel.buscarDetalhe(id, tipos, trx, travar);
   if (!motorista) throw motoristaNaoEncontrado();
   return motorista;

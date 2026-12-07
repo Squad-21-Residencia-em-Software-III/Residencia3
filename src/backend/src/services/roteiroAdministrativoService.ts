@@ -78,7 +78,10 @@ export async function garantirGestorRoteiroAdministrativo(
   unidadeId: number | null,
   codigo = 'solicitacoes_adm.editar_roteiro',
 ): Promise<void> {
-  const ator = await carregarAutorizacaoTravada(autor.id, trx).catch(() => null);
+  const ator = await carregarAutorizacaoTravada(autor.id, trx).catch((erro) => {
+    if (erro instanceof AppError && (erro.statusCode === 401 || erro.statusCode === 409)) throw erro;
+    return null;
+  });
   if (!ator || !possuiConcessao(ator, codigo)) {
     throw new AppError('Você não tem permissão para gerenciar o roteiro administrativo.', 403);
   }
@@ -353,7 +356,10 @@ export const roteiroAdministrativoService = {
   async consultar(solicitacaoId: number, autor: AutorRoteiroAdm) {
     exigirMultiplasParadasAtivo();
     return db.transaction(async (trx) => {
-      const ator = await carregarAutorizacaoTravada(autor.id, trx).catch(() => null);
+      const ator = await carregarAutorizacaoTravada(autor.id, trx).catch((erro) => {
+        if (erro instanceof AppError && (erro.statusCode === 401 || erro.statusCode === 409)) throw erro;
+        return null;
+      });
       if (!ator) {
         throw new AppError('Usuário sem acesso autorizado.', 403);
       }

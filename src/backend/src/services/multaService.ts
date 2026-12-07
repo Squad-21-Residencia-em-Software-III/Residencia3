@@ -130,10 +130,13 @@ async function validarMotoristaNoEscopo(
   return motorista.tipo_motorista;
 }
 
-async function validarAutor(trx: Knex.Transaction, id: number, codigo: string): Promise<CompetenciaMulta> {
-  const ator = await carregarAutorizacaoTravada(id, trx).catch(() => null);
+async function validarAutor(trx: Knex.Transaction, id: number, codigo: string, travar = false): Promise<CompetenciaMulta> {
+  const ator = await carregarAutorizacaoTravada(id, trx).catch((erro) => {
+    if (erro instanceof AppError && (erro.statusCode === 401 || erro.statusCode === 409)) throw erro;
+    return null;
+  });
   if (!ator) throw new AppError('Sem permissão para gerenciar multas', 403);
-  const frotas = await frotasGerenciaisAutorizadas(trx, ator, codigo);
+  const frotas = await frotasGerenciaisAutorizadas(trx, ator, codigo, travar);
   if (!frotas.length) throw new AppError('Sem permissão para gerenciar multas', 403);
   return { frotas, restricao: restricaoDasFrotas(frotas) };
 }
@@ -243,8 +246,8 @@ export interface ResultadoConferenciaMulta {
 }
 
 /** Bloqueia a multa e confere autor, veículo e vínculo no escopo da classe. */
-async function multaNoEscopo(trx: Knex.Transaction, id: number, autorId: number, codigo: string) {
-  const competencia = await validarAutor(trx, autorId, codigo);
+async function multaNoEscopo(trx: Knex.Transaction, id: number, autorId: number, codigo: string, travar = false) {
+  const competencia = await validarAutor(trx, autorId, codigo, travar);
   const multa = await multaModel.buscarParaAtualizar(id, trx);
   if (!multa) throw new AppError('Multa não encontrada', 404);
   await bloquearVinculos(trx, competencia, multa, multa.veiculo_id, multa.motorista_id, false);
@@ -304,7 +307,7 @@ export const multaService = {
   async decidirVinculo(id: number, dados: DecidirVinculoInput, autorId: number, _perfil?: Perfil): Promise<Multa> {
     dados = decidirVinculoSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, 'multas.vincular_motorista');
+      const competencia = await validarAutor(trx, autorId, 'multas.vincular_motorista', true);
       const multa = await multaModel.buscarParaAtualizar(id, trx);
       if (!multa) throw new AppError('Multa não encontrada', 404);
       const veiculo = await bloquearVinculos(trx, competencia, multa, multa.veiculo_id, dados.motorista_id, true);
@@ -335,7 +338,7 @@ export const multaService = {
   async criar(dados: CriarMultaInput, autorId: number, _perfil?: Perfil): Promise<Multa> {
     const { vinculo, ...dadosMulta } = criarMultaSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, 'multas.criar');
+      const competencia = await validarAutor(trx, autorId, 'multas.criar', true);
       const veiculo = await validarVeiculoNoEscopo(trx, dadosMulta.veiculo_id, competencia);
       const placaVeiculo = normalizarIdentificacaoMulta(veiculo.placa) || null;
 
@@ -392,7 +395,7 @@ export const multaService = {
   ): Promise<Multa> {
     dados = atualizarMultaSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, 'multas.editar');
+      const competencia = await validarAutor(trx, autorId, 'multas.editar', true);
       const multaExistente = await multaModel.buscarParaAtualizar(id, trx);
       if (!multaExistente) {
         throw new AppError('Multa não encontrada', 404);
@@ -483,7 +486,7 @@ export const multaService = {
 
   async excluir(id: number, autorId: number, _perfil?: Perfil): Promise<void> {
     await db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, 'multas.excluir');
+      const competencia = await validarAutor(trx, autorId, 'multas.excluir', true);
       const multaExistente = await multaModel.buscarParaAtualizar(id, trx);
       if (!multaExistente) {
         throw new AppError('Multa não encontrada', 404);
@@ -572,7 +575,7 @@ export const multaService = {
   ): Promise<ResultadoConferenciaMulta> {
     dados = registrarConferenciaSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const { multa, competencia } = await multaNoEscopo(trx, id, autorId, 'multas.registrar_conferencia');
+      const { multa, competencia } = await multaNoEscopo(trx, id, autorId, 'multas.registrar_conferencia', true);
       const hash = createHash('sha256').update(JSON.stringify({
         multa: id, fonte: dados.fonte, resultado: dados.resultado,
         situacao_fonte: dados.situacao_fonte ?? null, consultado_em: dados.consultado_em,

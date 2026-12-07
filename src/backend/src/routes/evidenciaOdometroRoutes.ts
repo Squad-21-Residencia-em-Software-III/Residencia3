@@ -7,6 +7,7 @@ import { autenticar } from '../middlewares/autenticar';
 import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 import { criarLimitadorConcorrencia } from '../middlewares/limitarConcorrencia';
 import { criarLimitadorTempo } from '../middlewares/limitarTempoRequisicao';
+import { executarComSessaoAutenticada, lerContextoSessao } from '../services/contextoSessao';
 import {
   armazenamentoConfigurado,
   MENSAGEM_ARMAZENAMENTO_DESATIVADO,
@@ -33,8 +34,16 @@ const receberArquivo = multer({
 }).single('arquivo');
 
 function receberFoto(req: Request, res: Response, next: NextFunction): void {
+  const continuarComSessao = (erro?: unknown) => {
+    if (erro) return next(erro);
+    if (req.usuario) {
+      executarComSessaoAutenticada(lerContextoSessao(req.usuario), () => next());
+      return;
+    }
+    next();
+  };
   receberArquivo(req, res, (erro: unknown) => {
-    if (!erro) return next();
+    if (!erro) return continuarComSessao();
     if (erro instanceof multer.MulterError) {
       return next(
         erro.code === 'LIMIT_FILE_SIZE'

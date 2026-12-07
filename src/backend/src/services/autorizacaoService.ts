@@ -4,6 +4,11 @@ import { unidadeModel } from '../models/unidadeModel';
 import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
 import {
+  lerContextoSessao,
+  obterEstadoContextoSessao,
+  type ContextoSessaoAutenticada,
+} from './contextoSessao';
+import {
   classesAcessoModel,
   type AlcanceRBAC,
   type AtorRBAC,
@@ -42,16 +47,53 @@ export async function carregarAutorizacao(id: number, conn: ConexaoRBAC): Promis
   };
 }
 
+export interface OpcoesAutorizacaoTravada {
+  sessao?: ContextoSessaoAutenticada;
+  token?: string;
+}
+
+async function resolverSessaoDaRequisicao(
+  id: number,
+  trx: Knex.Transaction,
+  opcoes?: OpcoesAutorizacaoTravada,
+): Promise<ContextoSessaoAutenticada | undefined> {
+  let sessao = opcoes?.sessao;
+  if (!sessao && opcoes?.token) {
+    const { authService } = await import('./authService.js');
+    sessao = lerContextoSessao(await authService.usuarioDoToken(opcoes.token, trx, false));
+  }
+  const estado = obterEstadoContextoSessao();
+  if (!sessao) sessao = estado?.sessao;
+  if (!sessao && estado?.http && !estado.autenticacaoSimulada) {
+    throw new AppError('Token inválido ou expirado', 401);
+  }
+  if (sessao) {
+    if (sessao.usuarioId !== id || sessao.sessaoExp <= Math.floor(Date.now() / 1000)) {
+      throw new AppError('Token inválido ou expirado', 401);
+    }
+  }
+  return sessao;
+}
+
 export async function carregarAutorizacaoDaSessao(token: string, trx: Knex.Transaction, bloquear = true) {
   const { authService } = await import('./authService.js');
-  const usuario = await authService.usuarioDoToken(token, trx, bloquear);
+  const usuario = await authService.usuarioDoToken(token, trx, false);
+  const sessao = lerContextoSessao(usuario);
+  if (bloquear && typeof classesAcessoModel.travarAutorParaAutorizacao === 'function') {
+    return carregarAutorizacaoTravada(usuario.id, trx, sessao ? { sessao } : undefined);
+  }
   return carregarAutorizacao(usuario.id, trx);
 }
 
 // Revalida a autoridade vigente dentro da mutação. Trava a classe antes da conta, a mesma ordem das
-// edições administrativas, e garante que a classe travada é exatamente a classe vigente da conta.
-export async function carregarAutorizacaoTravada(id: number, trx: Knex.Transaction): Promise<AutorizacaoAtual> {
-  await classesAcessoModel.travarAutorParaAutorizacao(id, trx);
+// edições administrativas, garante consistência da classe e valida a versão da sessão sob trava.
+export async function carregarAutorizacaoTravada(
+  id: number,
+  trx: Knex.Transaction,
+  opcoes?: OpcoesAutorizacaoTravada,
+): Promise<AutorizacaoAtual> {
+  const sessao = await resolverSessaoDaRequisicao(id, trx, opcoes);
+  await classesAcessoModel.travarAutorParaAutorizacao(id, trx, sessao);
   return carregarAutorizacao(id, trx);
 }
 
@@ -74,10 +116,11 @@ export async function autorizarOperacaoSvo(
   usuarioId: number,
   codigo: string,
   mensagem?: string,
+  tokenOperacional?: string,
 ): Promise<AutorizacaoAtual> {
   const emTransacao = typeof (conn as Knex.Transaction).commit === 'function';
   const ator = emTransacao
-    ? await carregarAutorizacaoTravada(usuarioId, conn as Knex.Transaction)
+    ? await carregarAutorizacaoTravada(usuarioId, conn as Knex.Transaction, tokenOperacional ? { token: tokenOperacional } : undefined)
     : await carregarAutorizacao(usuarioId, conn);
   const concessao = concessaoDaOperacao(ator, codigo, 'SVO');
   const unidadeAssociada = concessao?.alcance === 'UNIDADES'
@@ -183,11 +226,12 @@ export async function frotasGerenciaisAutorizadas(
   conn: ConexaoRBAC,
   ator: AutorizacaoAtual,
   codigo: string,
+  travar = false,
 ): Promise<('ADMINISTRATIVA' | 'SVO')[]> {
   const frotas: ('ADMINISTRATIVA' | 'SVO')[] = [];
   if (permiteCapacidade(ator, codigo, { operacao: 'ADM' })) frotas.push('ADMINISTRATIVA');
   const precisaSvo = ator.concessoes.some((c) => c.codigo === codigo && c.operacao === 'SVO' && c.alcance === 'UNIDADES');
-  const unidadeAssociada = precisaSvo ? await vinculacaoUnidadeSvo(ator, conn) : undefined;
+  const unidadeAssociada = precisaSvo ? await vinculacaoUnidadeSvo(ator, conn, travar) : undefined;
   if (permiteCapacidade(ator, codigo, { operacao: 'SVO', unidadeAssociada })) frotas.push('SVO');
   return frotas;
 }

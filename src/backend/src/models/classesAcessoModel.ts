@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
+import type { ContextoSessaoAutenticada } from '../services/contextoSessao';
 
 export type EstadoClasseAcesso = 'ATIVO' | 'DESATIVADO' | 'ARQUIVADO';
 export type OperacaoRBAC = 'ADM' | 'SVO' | 'GLOBAL';
@@ -58,18 +59,40 @@ const PERFIL_COLUNAS = [
 ];
 
 export const classesAcessoModel = {
-  async travarAutorParaAutorizacao(id: number, trx: Knex.Transaction): Promise<void> {
+  async travarAutorParaAutorizacao(
+    id: number,
+    trx: Knex.Transaction,
+    sessao?: ContextoSessaoAutenticada,
+  ): Promise<void> {
     const inicial = await trx('usuarios')
       .where({ id })
       .first<{ perfil_acesso_id: number } | undefined>('perfil_acesso_id');
-    if (!inicial) throw new AppError('Usuário não autorizado', 403);
+    if (!inicial) throw new AppError(sessao ? 'Token inválido ou expirado' : 'Usuário não autorizado', sessao ? 401 : 403);
     // Ordem canônica anti-deadlock: trava a classe (perfis_acesso) antes da conta (usuarios).
     await trx('perfis_acesso').where({ id: inicial.perfil_acesso_id }).forShare().first('id');
     const travada = await trx('usuarios')
       .where({ id })
       .forShare()
-      .first<{ perfil_acesso_id: number } | undefined>('perfil_acesso_id');
-    if (!travada) throw new AppError('Usuário não autorizado', 403);
+      .first<{
+        perfil_acesso_id: number;
+        ativo: boolean;
+        removido_em: Date | string | null;
+        versao_sessao: number;
+        versao_autorizacao: number;
+      } | undefined>('perfil_acesso_id', 'ativo', 'removido_em', 'versao_sessao', 'versao_autorizacao');
+    if (!travada) throw new AppError(sessao ? 'Token inválido ou expirado' : 'Usuário não autorizado', sessao ? 401 : 403);
+    if (sessao) {
+      if (
+        travada.removido_em ||
+        Number(travada.versao_sessao) !== sessao.versaoSessao ||
+        (sessao.versaoAutorizacao !== undefined && Number(travada.versao_autorizacao ?? 1) !== sessao.versaoAutorizacao)
+      ) {
+        throw new AppError('Token inválido ou expirado', 401);
+      }
+      if (!travada.ativo) {
+        throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403, 'USUARIO_INATIVO');
+      }
+    }
     if (Number(travada.perfil_acesso_id) !== Number(inicial.perfil_acesso_id)) {
       throw new AppError(
         'A classe de acesso da conta foi alterada durante a operação. Tente novamente.',

@@ -9,6 +9,7 @@ import { env } from '../config/env';
 import { configMotoristas } from '../config/motoristas';
 import { normalizarCnh, sqlCnhCanonica } from '../constants/cnh';
 import { classesAcessoModel } from '../models/classesAcessoModel';
+import { motoristaModel } from '../models/motoristaModel';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel';
 import { usarBancoComExclusividade } from './exclusividadeNoBanco';
@@ -303,6 +304,56 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
 
     expect((await criar(gestor, dados)).status).toBe(403);
     expect(await db('motoristas').where({ usuario_id: dados.usuario_id })).toHaveLength(0);
+  });
+
+  it('trava a associação SVO na escrita: revogação concorrente bloqueia (403) e operação que trava antes conclui sem deadlock', async () => {
+    const gestor = await conta('GESTOR_SVO');
+    const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
+    await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
+
+    // Caso 1: revogação inicia DELETE antes do lock compartilhado em vinculacaoUnidadeSvo -> escrita espera e falha com 403
+    const dadosPerdedor = await corpo('MOTORISTA_SVO');
+    const trxRevogacao = await db.transaction();
+    try {
+      await trxRevogacao('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
+      const promessaBloqueada = criar(gestor, dadosPerdedor);
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await trxRevogacao.commit();
+
+      expect((await promessaBloqueada).status).toBe(403);
+      expect(await db('motoristas').where({ usuario_id: dadosPerdedor.usuario_id })).toHaveLength(0);
+    } catch (erro) {
+      if (!trxRevogacao.isCompleted()) await trxRevogacao.rollback();
+      throw erro;
+    }
+
+    // Caso 2: operação adquire FOR SHARE antes -> conclui consistentemente (201) antes da revogação e próximas são negadas (403)
+    await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
+    const dadosVencedor = await corpo('MOTORISTA_SVO');
+    let liberou = false;
+    const liberacao = new Promise<void>((resolve) => {
+      const original = motoristaModel.travarNumeroCnh;
+      vi.spyOn(motoristaModel, 'travarNumeroCnh').mockImplementationOnce(
+        async (...args: Parameters<typeof motoristaModel.travarNumeroCnh>) => {
+          liberou = true;
+          resolve();
+          await new Promise((r) => setTimeout(r, 150));
+          return original.apply(motoristaModel, args);
+        },
+      );
+    });
+
+    const promessaCriacao = criar(gestor, dadosVencedor);
+    await Promise.race([
+      liberacao,
+      promessaCriacao.then((r) => {
+        if (!liberou) throw new Error(`Criação terminou antes de travarNumeroCnh: status=${r.status} body=${JSON.stringify(r.body)}`);
+      }),
+    ]);
+    const promessaDesassociacao = db('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
+    const [resCriacao] = await Promise.all([promessaCriacao, promessaDesassociacao]);
+    expect(resCriacao.status).toBe(201);
+    expect((await criar(gestor, await corpo('MOTORISTA_SVO'))).status).toBe(403);
   });
 
   it('falha de auditoria em uma edição desfaz o PATCH', async () => {

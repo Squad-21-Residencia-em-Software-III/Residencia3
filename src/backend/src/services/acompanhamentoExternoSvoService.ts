@@ -1046,12 +1046,12 @@ export const acompanhamentoExternoSvoService = {
     mensagem = 'Você não tem permissão para executar esta operação externa SVO',
   ): Promise<void> {
     if (autor.tokenOperacional) {
-      const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx);
+      const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx, false);
       if (atual.id !== autor.id) {
         throw new AppError(mensagem, 403);
       }
     }
-    await autorizarOperacaoSvo(trx, autor.id, codigo, mensagem);
+    await autorizarOperacaoSvo(trx, autor.id, codigo, mensagem, autor.tokenOperacional);
   },
 
   /**

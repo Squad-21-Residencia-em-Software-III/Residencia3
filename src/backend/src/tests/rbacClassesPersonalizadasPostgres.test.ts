@@ -81,19 +81,21 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
     if (owner) await owner.destroy();
   });
 
-  it('Cenário A: classe combinada ADM + SVO (com nome semelhante a Administrador) respeita unidade SVO e não concede privilégios implícitos', async () => {
+  it('Cenário A: classe combinada ADM + SVO (com nome semelhante a Administrador) executa escrita nas duas frotas, respeita unidade SVO e auditoria sem privilégios implícitos', async () => {
     const criada = await api()
       .post('/api/classes-acesso')
       .auth(adminToken, { type: 'bearer' })
       .send({
         nome: 'Administrador Auxiliar Combinado ' + randomUUID().slice(0, 6),
-        descricao: 'Combina consulta ADM e consulta SVO por unidade, sem escrita nem auditoria',
+        descricao: 'Combina consulta e escrita gerencial ADM e SVO por unidade, sem auditoria ou administração global',
         concessoes: [
           { codigo: 'veiculos.consultar', operacao: 'ADM', alcance: 'OPERACAO' },
           { codigo: 'veiculos.consultar', operacao: 'SVO', alcance: 'UNIDADES' },
           { codigo: 'dashboard.indicadores', operacao: 'ADM', alcance: 'OPERACAO' },
           { codigo: 'dashboard.indicadores', operacao: 'SVO', alcance: 'UNIDADES' },
+          { codigo: 'solicitacoes_adm.aprovar', operacao: 'ADM', alcance: 'OPERACAO' },
           { codigo: 'solicitacoes_svo.consultar', operacao: 'SVO', alcance: 'UNIDADES' },
+          { codigo: 'solicitacoes_svo.iniciar_analise', operacao: 'SVO', alcance: 'UNIDADES' },
           { codigo: 'multas.consultar', operacao: 'ADM', alcance: 'OPERACAO' },
         ],
       })
@@ -136,6 +138,70 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
     await api().get('/api/notificacoes/metricas').auth(token, { type: 'bearer' }).expect(403);
     await api().post('/api/veiculos').auth(token, { type: 'bearer' }).send({}).expect(403);
 
+    // Prepara registros ADM e SVO para comprovar operações gerenciais de escrita nas duas frotas
+    const solicitanteBase = await criarContaLegada('SOLICITANTE', 'Solicitante Combinado');
+    const [solAdm] = await owner('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitanteBase.id,
+        origem: 'Sede FSPH',
+        destino: 'Unidade Regional Combinada',
+        finalidade: 'Comprovação escrita ADM do gestor combinado',
+        data_saida_desejada: new Date(Date.now() + 3_600_000),
+        data_chegada_desejada: new Date(Date.now() + 7_200_000),
+        status: 'PENDENTE_APROVACAO',
+      })
+      .returning('id');
+    const solAdmId = Number(solAdm.id);
+
+    const solSvoId = await owner.transaction(async (trx) => {
+      const [solSvo] = await trx('solicitacoes_svo')
+        .insert({
+          registrante_id: null,
+          canal_origem: 'EXTERNA',
+          protocolo: `SVO-COMB-${randomUUID().slice(0, 8).toUpperCase()}`,
+          dados_solicitante: 'Solicitação externa',
+          local_ocorrencia: 'Rua Combinada Sintetica, Aracaju',
+          material_sensivel: false,
+          status: 'EM_TRIAGEM',
+        })
+        .returning('id');
+      await trx('solicitacoes_svo_dados_externos').insert({
+        solicitacao_id: Number(solSvo.id),
+        nome_solicitante: 'Titular Combinado Sintetico',
+        cpf_solicitante: '52998224725',
+        tipo_solicitante: 'PESSOA_FISICA',
+        nome_falecido: 'Falecido Combinado Sintetico',
+        telefone_solicitante: '79999990000',
+        email_solicitante: 'combinado-externo@rbac420.invalid',
+        numero_imovel: '100',
+        descricao_ocorrencia: 'Comprovação escrita SVO do gestor combinado.',
+        data_hora_ocorrencia: new Date('2026-12-06T10:00:00-03:00'),
+        ciencia_aviso_privacidade: true,
+        versao_aviso_privacidade: '2026-11-v1',
+      });
+      await trx('solicitacoes_svo_credenciais_externas').insert({
+        solicitacao_id: Number(solSvo.id),
+        segredo_digest: 'a'.repeat(64),
+        algoritmo_digest: 'HMAC-SHA-256',
+        versao_credencial: 1,
+        chave_idempotencia_criacao: randomUUID(),
+        payload_criacao_digest: 'b'.repeat(64),
+      });
+      return Number(solSvo.id);
+    });
+
+    // Escrita ADM autorizada funciona e persiste autoria e auditoria; escrita SVO permanece bloqueada sem associação
+    await api().patch(`/api/solicitacoes-viagem/${solAdmId}/aprovar`).auth(token, { type: 'bearer' }).expect(200);
+    expect((await owner('solicitacoes_viagem').where({ id: solAdmId }).first('status'))?.status).toBe('APROVADA');
+    expect(await owner('auditorias').where({ usuario_id: usuarioId, modulo: 'SOLICITACOES_VIAGEM' })
+      .whereLike('acao', `APROVOU_SOLICITACAO_VIAGEM id=${solAdmId}%`)).toHaveLength(1);
+
+    await api().patch(`/api/solicitacoes-viagem/${solAdmId}/recusar`).auth(token, { type: 'bearer' })
+      .send({ motivo_recusa: 'Sem permissão' }).expect(403);
+    await api().patch(`/api/solicitacoes-svo/${solSvoId}/iniciar-analise`).auth(token, { type: 'bearer' }).expect(403);
+    expect((await owner('solicitacoes_svo_dados_externos').where({ solicitacao_id: solSvoId })
+      .first('analise_iniciada_em'))?.analise_iniciada_em).toBeNull();
+
     // Associa a conta personalizada à unidade SVO via API oficial
     await api()
       .post(`/api/unidades/${unidadeSvoId}/gestores`)
@@ -143,10 +209,22 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
       .send({ gestor_id: usuarioId })
       .expect(201);
 
-    // Agora SVO passa a responder 200 com a mesma conta personalizada
+    // Agora consulta e escrita gerencial SVO passam a funcionar com persistência e autoria corretas
     const authDepois = await api().get('/api/auth/autorizacao').auth(token, { type: 'bearer' }).expect(200);
     expect(authDepois.body.associado_svo).toBe(true);
     await api().get('/api/solicitacoes-svo').auth(token, { type: 'bearer' }).expect(200);
+    await api().patch(`/api/solicitacoes-svo/${solSvoId}/iniciar-analise`).auth(token, { type: 'bearer' }).expect(200);
+
+    const dadosSvo = await owner('solicitacoes_svo_dados_externos')
+      .where({ solicitacao_id: solSvoId }).first('analise_iniciada_em', 'analise_iniciada_por');
+    expect(dadosSvo?.analise_iniciada_em).not.toBeNull();
+    expect(Number(dadosSvo?.analise_iniciada_por)).toBe(usuarioId);
+    expect(await owner('auditorias').where({ usuario_id: usuarioId, modulo: 'SOLICITACOES_SVO' })
+      .whereLike('acao', `INICIOU_ANALISE_SOLICITACAO_EXTERNA_SVO id=${solSvoId}%`)).toHaveLength(1);
+
+    // Ações não concedidas permanecem bloqueadas e classe personalizada não gera identidade de motorista
+    await api().patch(`/api/solicitacoes-svo/${solSvoId}/confirmar`).auth(token, { type: 'bearer' }).expect(403);
+    expect(await owner('motoristas').where({ usuario_id: usuarioId })).toHaveLength(0);
   });
 
   it('Cenários B e C: classe somente leitura bloqueia mutações e classe vazia nega tudo por padrão (deny-by-default)', async () => {
@@ -569,6 +647,45 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
       });
     } catch (erro) {
       if (!trxReatribuicao.isCompleted()) await trxReatribuicao.rollback();
+      throw erro;
+    }
+  });
+
+  it('Cenário J: requisição HTTP cuja sessão foi revogada concorrentemente é bloqueada sob trava (401) mesmo mantendo classe e permissões', async () => {
+    const gestor = await criarContaLegada('GESTOR_FROTA', 'Gestor Sessao Concorrente');
+    const solicitante = await criarContaLegada('SOLICITANTE', 'Solicitante Sessao Concorrente');
+    const [solicitacao] = await owner('solicitacoes_viagem')
+      .insert({
+        solicitante_id: solicitante.id,
+        origem: 'Sede FSPH',
+        destino: 'Hospital Concorrente',
+        finalidade: 'Teste de revogação concorrente de sessão',
+        data_saida_desejada: new Date(Date.now() + 3_600_000),
+        data_chegada_desejada: new Date(Date.now() + 7_200_000),
+        status: 'PENDENTE_APROVACAO',
+      })
+      .returning('id');
+    const solId = Number(solicitacao.id);
+    const token = (await login(gestor.email)).resposta.token;
+
+    // Segura lock exclusivo no registro alvo para interceptar a requisição HTTP após passar pelo middleware autenticar
+    const trxTravaAlvo = await owner.transaction();
+    try {
+      await trxTravaAlvo('solicitacoes_viagem').where({ id: solId }).forUpdate().first('id');
+      const promessaAprovacao = api().patch(`/api/solicitacoes-viagem/${solId}/aprovar`).auth(token, { type: 'bearer' });
+      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      // Troca a senha mantendo exatamente a mesma classe e permissões, incrementando versao_sessao
+      await auth.alterarPropriaSenha(gestor.id, { senhaAtual: senha, novaSenha: 'NovaSenhaForte!2026' });
+      await trxTravaAlvo.commit();
+
+      const resp = await promessaAprovacao;
+      expect(resp.status).toBe(401);
+      expect((await owner('solicitacoes_viagem').where({ id: solId }).first('status'))?.status).toBe('PENDENTE_APROVACAO');
+      expect(await owner('auditorias').where({ usuario_id: gestor.id, modulo: 'SOLICITACOES_VIAGEM' })
+        .whereLike('acao', `APROVOU_SOLICITACAO_VIAGEM id=${solId}%`)).toHaveLength(0);
+    } catch (erro) {
+      if (!trxTravaAlvo.isCompleted()) await trxTravaAlvo.rollback();
       throw erro;
     }
   });

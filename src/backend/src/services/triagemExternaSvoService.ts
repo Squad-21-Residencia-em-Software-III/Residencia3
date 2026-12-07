@@ -132,12 +132,12 @@ export const correcaoLocalTriagemSchema = z.strictObject({
 });
 
 async function verificarAcesso(trx: Knex.Transaction, autor: Autor, codigo: string) {
-  // A sessão continua sendo validada no token; a autoridade vem da classe e da unidade vigentes.
-  const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx);
+  // A sessão continua sendo validada no token sob trava; a autoridade vem da classe e da unidade vigentes.
+  const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx, false);
   if (atual.id !== autor.id) {
     throw new AppError('Você não tem permissão para analisar solicitações SVO', 403);
   }
-  await autorizarOperacaoSvo(trx, autor.id, codigo, 'Você não tem permissão para analisar solicitações SVO');
+  await autorizarOperacaoSvo(trx, autor.id, codigo, 'Você não tem permissão para analisar solicitações SVO', autor.tokenOperacional);
 }
 
 export const triagemExternaSvoService = {

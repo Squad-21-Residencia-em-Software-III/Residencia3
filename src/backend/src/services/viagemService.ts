@@ -35,6 +35,7 @@ import {
   vinculacaoUnidadeSvo,
 } from './autorizacaoService';
 import { concluirOperacao, deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
+import { executarComSessaoTerceiro } from './contextoSessao';
 import {
   gestorCompetenteGps,
   gravarMarcoGps,
@@ -569,34 +570,49 @@ export async function registrarCheckpointParadaAdministrativa(
   gps: EntradaMarcoGps,
   opcoes?: { sessaoValidada?: SessaoOperacionalValidada; auditorId?: number },
 ) {
-  await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
-  const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);
-  await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem, 'paradas_adm.decidir_confirmacao');
-  if (gps.versao === null) throw new AppError('Informe a versão da parada.', 422, 'GPS_MARCO_CONFLITO');
-  const marco = { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'PARADA', paradaId, versao: gps.versao } as const;
-  await validarParadaDoMarco(trx, marco);
-  const parada = await trx('solicitacoes_viagem_paradas')
-    .where({ id: paradaId, solicitacao_id: viagem.solicitacao_id }).forShare().first('estado');
-  if (parada?.estado !== 'REALIZADA') {
-    throw new AppError('A decisão operacional da parada é necessária.', 409, 'GPS_PARADA_SEM_DECISAO');
+  const executar = async () => {
+    await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
+    const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);
+    await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem, 'paradas_adm.decidir_confirmacao');
+    if (gps.versao === null) throw new AppError('Informe a versão da parada.', 422, 'GPS_MARCO_CONFLITO');
+    const marco = { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'PARADA', paradaId, versao: gps.versao } as const;
+    await validarParadaDoMarco(trx, marco);
+    const parada = await trx('solicitacoes_viagem_paradas')
+      .where({ id: paradaId, solicitacao_id: viagem.solicitacao_id }).forShare().first('estado');
+    if (parada?.estado !== 'REALIZADA') {
+      throw new AppError('A decisão operacional da parada é necessária.', 409, 'GPS_PARADA_SEM_DECISAO');
+    }
+    const recibo = await prepararReenvioMarco(
+      trx,
+      autor,
+      viagem,
+      'ADMINISTRATIVA:PARADA:' + viagemId + ':' + paradaId,
+      gps,
+      undefined,
+      undefined,
+      opcoes?.sessaoValidada,
+    );
+    if (recibo?.existente) return recibo.existente;
+    if (viagem.status !== 'EM_ANDAMENTO') throw new AppError('A viagem precisa estar em andamento.', 409);
+    const anterior = await trx('checkpoints_gps').where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId }).first('id');
+    if (anterior) throw new AppError('Parada já possui checkpoint.', 409, 'GPS_MARCO_CONFLITO');
+    const checkpointId = await gravarMarcoGps(trx, marco, autor, viagem, gps, true, viagem.data_hora_efetiva_saida);
+    await registrarAuditoria(trx, opcoes?.auditorId ?? autor.id, 'REGISTROU_CHECKPOINT_PARADA viagem=' + viagemId + ' parada=' + paradaId);
+    return recibo!.confirmar(checkpointId);
+  };
+
+  if (opcoes?.sessaoValidada && opcoes?.auditorId !== undefined) {
+    // O disparo por gestor já teve a sessão HTTP revalidada no chamador; valida sob lock a sessão do motorista titular.
+    return executarComSessaoTerceiro(
+      {
+        usuarioId: autor.id,
+        versaoSessao: opcoes.sessaoValidada.versao,
+        sessaoExp: Math.floor(opcoes.sessaoValidada.expiraEm / 1000),
+      },
+      executar,
+    );
   }
-  const recibo = await prepararReenvioMarco(
-    trx,
-    autor,
-    viagem,
-    'ADMINISTRATIVA:PARADA:' + viagemId + ':' + paradaId,
-    gps,
-    undefined,
-    undefined,
-    opcoes?.sessaoValidada,
-  );
-  if (recibo?.existente) return recibo.existente;
-  if (viagem.status !== 'EM_ANDAMENTO') throw new AppError('A viagem precisa estar em andamento.', 409);
-  const anterior = await trx('checkpoints_gps').where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId }).first('id');
-  if (anterior) throw new AppError('Parada já possui checkpoint.', 409, 'GPS_MARCO_CONFLITO');
-  const checkpointId = await gravarMarcoGps(trx, marco, autor, viagem, gps, true, viagem.data_hora_efetiva_saida);
-  await registrarAuditoria(trx, opcoes?.auditorId ?? autor.id, 'REGISTROU_CHECKPOINT_PARADA viagem=' + viagemId + ' parada=' + paradaId);
-  return recibo!.confirmar(checkpointId);
+  return executar();
 }
 
 export const viagemService = {

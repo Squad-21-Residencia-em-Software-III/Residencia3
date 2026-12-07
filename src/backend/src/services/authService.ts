@@ -8,6 +8,7 @@ import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { usuarioModel, type Usuario, type UsuarioComSenha } from '../models/usuarioModel';
 import type { AlterarSenhaInput, LoginInput } from '../validators/authSchemas';
+import { anexarContextoSessao } from './contextoSessao';
 import { HASH_FICTICIO, senhaService } from './senhaService';
 
 // Política de sessão (docs/seguranca-sessoes.md): somente HS256, emissor e público fixos
@@ -196,7 +197,14 @@ export const authService = {
 
   // Usuário e perfil vêm sempre do banco, nunca do payload do token
   async usuarioDoToken(token: string, trx?: Knex.Transaction, bloquear = true): Promise<Usuario> {
-    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx, bloquear));
+    const payload = verificar(token, 'access');
+    const usuario = semDadosSensiveis(await usuarioDaSessao(payload, trx, bloquear));
+    return anexarContextoSessao(usuario, {
+      usuarioId: usuario.id,
+      versaoSessao: payload.sv,
+      versaoAutorizacao: payload.av ?? 1,
+      sessaoExp: payload.sessao_exp,
+    });
   },
 
   async sessaoDeCaptura(token: string, trx?: Knex.Transaction, bloquear = true) {

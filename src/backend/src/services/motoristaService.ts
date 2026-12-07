@@ -87,16 +87,17 @@ export async function conferirAutor(
   autor: AutorMotorista,
   trx: Knex.Transaction,
   codigo = 'motoristas.consultar_cnh',
+  travar = false,
 ): Promise<TipoMotorista[]> {
   const ator = await carregarAutorizacaoTravada(autor.id, trx);
-  const frotas = await frotasGerenciaisAutorizadas(trx, ator, codigo);
+  const frotas = await frotasGerenciaisAutorizadas(trx, ator, codigo, travar);
   const tipos: TipoMotorista[] = [
     ...(frotas.includes('ADMINISTRATIVA') ? (['FROTA'] as const) : []),
     ...(frotas.includes('SVO') ? (['SVO'] as const) : []),
   ];
   if (!tipos.length) {
     const faltaUnidadeSvo = ator.concessoes.some((c) => c.codigo === codigo && c.operacao === 'SVO' && c.alcance === 'UNIDADES')
-      && !(await vinculacaoUnidadeSvo(ator, trx, true));
+      && !(await vinculacaoUnidadeSvo(ator, trx, travar));
     throw new AppError(
       faltaUnidadeSvo ? 'Você não está associado à unidade SVO' : 'Você não tem permissão para acessar este recurso',
       403,
@@ -228,7 +229,7 @@ export const motoristaService = {
   async criar(dados: CriarMotoristaInput, autor: AutorMotorista): Promise<MotoristaGravado> {
     try {
       return await db.transaction(async (trx) => {
-        const tipos = await conferirAutor(autor, trx, 'motoristas.criar');
+        const tipos = await conferirAutor(autor, trx, 'motoristas.criar', true);
         const usuario = await motoristaModel.travarUsuarioElegivel(dados.usuario_id, tipos, trx);
         const tipo = usuario ? TIPO_DO_PERFIL[usuario.perfil as Perfil] : undefined;
         if (!usuario || !tipo) throw usuarioNaoElegivel();
@@ -260,7 +261,7 @@ export const motoristaService = {
   async atualizar(id: number, dados: AtualizarMotoristaInput, autor: AutorMotorista, versaoEsperada: string | undefined): Promise<MotoristaGravado> {
     try {
       return await db.transaction(async (trx) => {
-        const tipos = await conferirAutor(autor, trx, 'motoristas.editar');
+        const tipos = await conferirAutor(autor, trx, 'motoristas.editar', true);
         const atual = await motoristaModel.buscarDetalhe(id, tipos, trx, true);
         if (!atual) throw motoristaNaoEncontrado();
         exigirVersaoCnh(atual, versaoEsperada, 'editar');

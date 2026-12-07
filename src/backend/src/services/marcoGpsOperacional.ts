@@ -48,11 +48,11 @@ export async function revalidarSessaoOperacionalGps(
   trx: Knex.Transaction,
   autor: AutorMarcoGps,
 ): Promise<SessaoOperacionalValidada | undefined> {
+  await carregarAutorizacaoTravada(autor.id, trx);
   const conta = await trx('usuarios').where({ id: autor.id }).forShare().first('ativo', 'versao_sessao', 'removido_em');
   if (!conta?.ativo || conta.removido_em) throw new AppError('Perfil operacional inválido.', 403);
-  await carregarAutorizacaoTravada(autor.id, trx);
   if (!autor.tokenOperacional) return undefined;
-  const sessao = await authService.sessaoDeCaptura(autor.tokenOperacional, trx);
+  const sessao = await authService.sessaoDeCaptura(autor.tokenOperacional, trx, false);
   if (sessao.usuario.id !== autor.id || sessao.versao !== conta.versao_sessao) {
     throw new AppError('Sessão operacional inválida.', 401);
   }
