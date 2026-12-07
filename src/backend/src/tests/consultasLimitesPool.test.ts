@@ -5,6 +5,7 @@ const { dbMock, criarChainMock } = vi.hoisted(() => {
     const chain: Record<string, any> = {
       where: vi.fn(),
       whereIn: vi.fn(),
+      whereNull: vi.fn(),
       leftJoin: vi.fn(),
       joinRaw: vi.fn(),
       as: vi.fn(),
@@ -17,6 +18,7 @@ const { dbMock, criarChainMock } = vi.hoisted(() => {
     };
     chain.where.mockReturnValue(chain);
     chain.whereIn.mockReturnValue(chain);
+    chain.whereNull.mockReturnValue(chain);
     chain.leftJoin.mockReturnValue(chain);
     chain.joinRaw.mockReturnValue(chain);
     chain.as.mockReturnValue(chain);
@@ -73,6 +75,8 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
 
     await abastecimentoModel.listarPorVeiculo(10);
 
+    // O histórico do veículo não traz abastecimentos excluídos logicamente
+    expect(chainPadrao.whereNull).toHaveBeenCalledWith('excluido_em');
     expect(chainPadrao.orderBy).toHaveBeenNthCalledWith(1, 'data_abastecimento', 'desc');
     expect(chainPadrao.orderBy).toHaveBeenNthCalledWith(2, 'id', 'desc');
     expect(chainPadrao.limit).toHaveBeenCalledWith(LIMITE_MAXIMO_ABASTECIMENTOS);

@@ -228,6 +228,11 @@ Controlo de consumo de combustível da frota.
 | `litros` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `valor_total` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `posto_combustivel` | Varchar(150) | NULLABLE | Nome comercial da estação de serviço. |
+| `excluido_em` | Timestamptz | NULLABLE | Quando o registro foi excluído logicamente. Nulo enquanto ativo. |
+| `excluido_por` | Integer | FOREIGN KEY, NULLABLE | Usuário que excluiu (RESTRICT). |
+| `motivo_exclusao` | Varchar(200) | NULLABLE | Motivo da exclusão (5 a 200 caracteres, sem caracteres de controle). |
+
+Os três campos de exclusão são preenchidos juntos ou ficam todos nulos. Excluído, o abastecimento sai das listagens, totais, consumo e relatórios e não pode mais ser alterado nem reativado; o veículo de um abastecimento nunca muda (gatilho `trg_proteger_abastecimento_excluido`).
 
 ## 14. Tabela: `viagens_frota`
 Execução efetiva das deslocações administrativas aprovadas.

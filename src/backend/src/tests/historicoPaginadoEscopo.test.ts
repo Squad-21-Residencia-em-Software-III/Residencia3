@@ -64,13 +64,14 @@ describe('abastecimentoService.listar', () => {
         dataFim: '2026-01-31',
         busca: 'Shell',
         tiposFrota: null,
+        ordenacao: { coluna: 'data', direcao: 'desc' },
       },
       trxMock
     );
 
     await abastecimentoService.listar(base, { id: 2, perfil: PERFIS.GESTOR_FROTA });
     expect(abastecimentoModel.listarPaginado).toHaveBeenLastCalledWith(
-      { ...base, tiposFrota: ['ADMINISTRATIVA'] },
+      { ...base, tiposFrota: ['ADMINISTRATIVA'], ordenacao: { coluna: 'data', direcao: 'desc' } },
       trxMock
     );
   });
@@ -88,7 +89,7 @@ describe('abastecimentoService.listar', () => {
     await expect(abastecimentoService.listar(base, autor)).rejects.toMatchObject({ statusCode: 400 });
     await abastecimentoService.listar({ ...base, veiculo_id: 7 }, autor);
     expect(abastecimentoModel.listarPaginado).toHaveBeenLastCalledWith(
-      { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA'] },
+      { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA'], ordenacao: { coluna: 'data', direcao: 'desc' } },
       trxMock
     );
 
@@ -133,13 +134,14 @@ describe('manutencaoService.listar', () => {
         dataFim: '2026-02-28',
         busca: 'freio',
         tiposFrota: ['ADMINISTRATIVA'],
+        ordenacao: { coluna: 'data', direcao: 'desc' },
       },
       trxMock
     );
 
     await manutencaoService.listar({ ...base, veiculo_id: 7 }, { perfil: PERFIS.ADMINISTRADOR });
     expect(manutencaoModel.listarPaginado).toHaveBeenLastCalledWith(
-      { ...base, veiculoId: 7, tiposFrota: null },
+      { ...base, veiculoId: 7, tiposFrota: null, ordenacao: { coluna: 'data', direcao: 'desc' } },
       trxMock
     );
   });

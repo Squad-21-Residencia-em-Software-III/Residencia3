@@ -34,6 +34,10 @@ const { mockDb, consultas, dbState } = vi.hoisted(() => {
         queries.push({ tabela, metodo: 'forUpdate', args: [] });
         return builder;
       },
+      whereNull: (coluna: string) => {
+        queries.push({ tabela, metodo: 'whereNull', args: [coluna] });
+        return builder;
+      },
       orderBy: (col: string, dir: string) => {
         queries.push({ tabela, metodo: 'orderBy', args: [col, dir] });
         return builder;

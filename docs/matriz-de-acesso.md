@@ -34,7 +34,8 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /veiculos/svo/disponiveis`, `/svo/ocupacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `POST /veiculos`, `PUT /veiculos/:id` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
 | `PATCH /veiculos/:id/inativar`, `/reativar` (SCRUM-407) | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
-| `POST /abastecimentos`, `GET /abastecimentos` (consolidado, filtrado, agregado e paginado no servidor, SCRUM-404), `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | 🔗⁶ | ❌ | 🔗¹ | 🔗¹ | ❌ |
+| `POST /abastecimentos`, `GET /abastecimentos` (consolidado, filtrado, agregado, ordenado por coluna e paginado no servidor, SCRUM-404), `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | 🔗⁶ | ❌ | 🔗¹ | 🔗¹ | ❌ |
+| `PATCH /abastecimentos/:id` (edição sem troca de veículo), `DELETE /abastecimentos/:id` (exclusão lógica com motivo) | ✅ | ❌ | 🔗⁶ | ❌ | 🔗¹ ¹⁰ | 🔗¹ ¹⁰ | ❌ |
 | `GET /solicitacoes-viagem` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/minhas` | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ |
 | `POST /solicitacoes-viagem` | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
@@ -91,6 +92,7 @@ Rotas públicas do Portal SVO (atrás de flags independentes `PORTAL_SVO_ATIVO` 
 8. **Notificações.** Cada usuário, inclusive o Integrante SVO, só lista, conta e marca os próprios avisos, e só os da operação que o perfil alcança. O Gestor SVO precisa da associação para os avisos SVO. Aviso de outra pessoa responde 404. O conteúdo exige acesso atual ao registro de origem; sem ele, só aparece que houve um aviso (`docs/scrum-226-api-notificacoes.md`). Implementação: `notificacaoService`.
 
 9. **Designação individual SVO.** O Integrante SVO usa a consulta pessoal para designações vigentes e histórico autorizado. A associação à equipe ajuda a organizar a escala. O acesso à coleta depende da designação individual.
+10. **Edição e exclusão de abastecimentos.** O motorista só edita ou exclui os abastecimentos que ele registrou, e só enquanto o veículo estiver vinculado a ele (regra 1); não troca o condutor. O Gestor de Frota altera os da frota administrativa e o Administrador, todos. O veículo não é editável: para trocá-lo, exclui-se o registro e lança-se de novo. Na edição, a quilometragem precisa ficar entre a do lançamento anterior e a do seguinte do mesmo veículo. A exclusão é lógica: exige motivo (5 a 200 caracteres), grava autor e data, e o registro sai das listagens, dos totais, do consumo (km/L) e dos relatórios, sem poder ser alterado ou reativado. Edição e exclusão ficam na auditoria. Implementação: `abastecimentoService.atualizar` e `abastecimentoService.excluir`.
 
 Outras proteções que já existiam:
 

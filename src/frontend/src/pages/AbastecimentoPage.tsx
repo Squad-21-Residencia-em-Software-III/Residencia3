@@ -11,11 +11,17 @@ import {
   MetricCard,
   Pagination,
   SearchInput,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
 } from '../components/ui';
-import type { Abastecimento, NovoAbastecimentoInput } from '../types/abastecimento';
+import type { SortDirection } from '../components/ui';
+import type {
+  Abastecimento,
+  ColunaOrdenacaoAbastecimento,
+  NovoAbastecimentoInput,
+} from '../types/abastecimento';
 import type { Veiculo } from '../types/veiculo';
 import { veiculosApi } from '../services/api/veiculosApi';
 import {
@@ -26,10 +32,17 @@ import type { PaginacaoHistorico } from '../services/api/historicoPaginado';
 import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { cn } from '../utils/cn';
 import { ModalAbastecimento } from './abastecimento/ModalAbastecimento';
+import { DrawerDetalhesAbastecimento } from './abastecimento/DrawerDetalhesAbastecimento';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
 import { usePermissao } from '../utils/permissoes';
+import { useAuth } from '../contexts/AuthContext';
+import { PERFIS } from '../types/usuario';
 
 const ITENS_POR_PAGINA = 20;
+
+type OrdenacaoAbastecimentos = { coluna: ColunaOrdenacaoAbastecimento; direcao: SortDirection };
+// Padrão: os abastecimentos mais recentes primeiro. A ordenação é feita no servidor (lista paginada).
+const ORDENACAO_PADRAO: OrdenacaoAbastecimentos = { coluna: 'data', direcao: 'desc' };
 const DEBOUNCE_BUSCA_MS = 250;
 
 const RESUMO_VAZIO: ResumoAbastecimentos = {
@@ -56,9 +69,14 @@ const PAGINACAO_INICIAL: PaginacaoHistorico = {
 export default function AbastecimentoPage() {
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('abastecimentos.registrar');
+  const { usuario } = useAuth();
+  // SCRUM-404: o motorista só consulta o histórico de um veículo vinculado a ele, nunca "todos"
+  const exigeVeiculo =
+    usuario?.perfil === PERFIS.MOTORISTA_FROTA || usuario?.perfil === PERFIS.MOTORISTA_SVO;
 
   const [abastecimentos, setAbastecimentos] = useState<Abastecimento[]>([]);
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
+  const [veiculosCarregados, setVeiculosCarregados] = useState(false);
   const [paginacao, setPaginacao] = useState<PaginacaoHistorico>(PAGINACAO_INICIAL);
   const [resumo, setResumo] = useState<ResumoAbastecimentos>(RESUMO_VAZIO);
   const [carregando, setCarregando] = useState(true);
@@ -74,6 +92,21 @@ export default function AbastecimentoPage() {
   const [dataFim, setDataFim] = useState('');
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoAbastecimentos>(ORDENACAO_PADRAO);
+  const [detalhes, setDetalhes] = useState<Abastecimento | null>(null);
+  const [editando, setEditando] = useState<Abastecimento | null>(null);
+
+  // 1º clique numa coluna: crescente; cliques seguintes alternam. Volta para a 1ª página.
+  const alternarOrdenacao = (coluna: ColunaOrdenacaoAbastecimento) => {
+    setOrdenacao((atual) =>
+      atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' : 'asc' }
+        : { coluna, direcao: 'asc' },
+    );
+    setPaginaAtual(1);
+  };
+  const direcaoDe = (coluna: ColunaOrdenacaoAbastecimento) =>
+    ordenacao.coluna === coluna ? ordenacao.direcao : undefined;
 
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
@@ -139,6 +172,7 @@ export default function AbastecimentoPage() {
   useEffect(() => {
     let ativo = true;
     setAvisoVeiculos(null);
+    setVeiculosCarregados(false);
     veiculosApi
       .listar()
       .then((lista) => {
@@ -148,15 +182,38 @@ export default function AbastecimentoPage() {
         if (ativo) {
           setAvisoVeiculos('Não foi possível carregar a lista de veículos para o filtro.');
         }
+      })
+      .finally(() => {
+        if (ativo) setVeiculosCarregados(true);
       });
     return () => {
       ativo = false;
     };
   }, [revisaoSessao]);
 
+  // Motorista: abre (e volta, ao limpar os filtros) no primeiro veículo vinculado a ele.
+  // A API de veículos já devolve ao motorista só os vinculados.
+  useEffect(() => {
+    if (exigeVeiculo && filtroVeiculo === 'TODOS' && veiculos.length > 0) {
+      setFiltroVeiculo(String(veiculos[0].id));
+    }
+  }, [exigeVeiculo, filtroVeiculo, veiculos]);
+
+  const semVeiculoParaConsultar = exigeVeiculo && filtroVeiculo === 'TODOS';
+
   // Consulta paginada, filtrada e consolidada diretamente no backend.
   useEffect(() => {
     if (periodoInvalido) {
+      setCarregando(false);
+      return;
+    }
+    if (semVeiculoParaConsultar) {
+      // Sem veículo escolhido a API recusa a consulta do motorista: não há o que pedir ainda
+      requisicaoIdRef.current += 1;
+      setAbastecimentos([]);
+      setPaginacao(PAGINACAO_INICIAL);
+      setResumo(RESUMO_VAZIO);
+      setErroCarga(null);
       setCarregando(false);
       return;
     }
@@ -178,6 +235,8 @@ export default function AbastecimentoPage() {
           data_inicio: dataInicio || undefined,
           data_fim: dataFim || undefined,
           busca: buscaAplicada.trim() || undefined,
+          ordenar: ordenacao.coluna,
+          direcao: ordenacao.direcao,
         },
         { signal: controller.signal },
       )
@@ -202,21 +261,22 @@ export default function AbastecimentoPage() {
     return () => {
       controller.abort();
     };
-  }, [paginaAtual, filtroVeiculo, dataInicio, dataFim, buscaAplicada, recarga, periodoInvalido, revisaoSessao]);
+  }, [paginaAtual, filtroVeiculo, dataInicio, dataFim, buscaAplicada, recarga, periodoInvalido, revisaoSessao, semVeiculoParaConsultar, ordenacao]);
 
   const opcoesFiltroVeiculo = useMemo(
     () => [
-      { value: 'TODOS', label: 'Todos os Veículos' },
+      ...(exigeVeiculo ? [] : [{ value: 'TODOS', label: 'Todos os Veículos' }]),
       ...veiculos.map((v) => ({
         value: String(v.id),
         label: `${v.placa} — ${v.modelo}`,
       })),
     ],
-    [veiculos],
+    [veiculos, exigeVeiculo],
   );
 
+  // Para o motorista o veículo é sempre escolhido: não conta como filtro ativo
   const temFiltroAtivo = Boolean(
-    busca.trim() || filtroVeiculo !== 'TODOS' || dataInicio || dataFim,
+    busca.trim() || (!exigeVeiculo && filtroVeiculo !== 'TODOS') || dataInicio || dataFim,
   );
 
   const limparFiltros = () => {
@@ -294,6 +354,31 @@ export default function AbastecimentoPage() {
       subtituloMedia: temConsumo ? 'Meta: > 8.5 km/L' : 'Requer 2+ registros por veículo',
     };
   }, [resumo]);
+
+  const handleAtualizarAbastecimento = async (original: Abastecimento, dados: NovoAbastecimentoInput) => {
+    try {
+      await abastecimentosApi.atualizar(original.id, {
+        data_abastecimento: dados.data_abastecimento,
+        quilometragem: dados.quilometragem,
+        litros: dados.litros,
+        valor_total: dados.valor_total,
+        posto_combustivel: dados.posto_combustivel?.trim(),
+        // O motorista não troca o condutor: só envia quando o gestor muda
+        ...(dados.motorista_id !== original.motorista_id ? { motorista_id: dados.motorista_id } : {}),
+      });
+      exibirFeedback(`Abastecimento ABS-${String(original.id).padStart(4, '0')} atualizado com sucesso!`);
+      setRecarga((n) => n + 1);
+    } catch (error) {
+      exibirFeedback(mensagemDeErro(error), true);
+      throw error;
+    }
+  };
+
+  const handleExcluirAbastecimento = async (id: number, motivo: string) => {
+    await abastecimentosApi.excluir(id, motivo);
+    exibirFeedback(`Abastecimento ABS-${String(id).padStart(4, '0')} excluído.`);
+    setRecarga((n) => n + 1);
+  };
 
   const handleSalvarAbastecimento = async (novo: NovoAbastecimentoInput) => {
     try {
@@ -430,17 +515,17 @@ export default function AbastecimentoPage() {
           <Table>
             <thead>
               <tr>
-                <th>Código</th>
-                <th>Data</th>
-                <th>Veículo</th>
-                <th>Condutor</th>
-                <th>Volume (L)</th>
-                <th>Valor Total</th>
-                <th>Posto</th>
+                <SortableHeader label="Código" direction={direcaoDe('codigo')} onSort={() => alternarOrdenacao('codigo')} />
+                <SortableHeader label="Data" direction={direcaoDe('data')} onSort={() => alternarOrdenacao('data')} />
+                <SortableHeader label="Veículo" direction={direcaoDe('veiculo')} onSort={() => alternarOrdenacao('veiculo')} />
+                <SortableHeader label="Condutor" direction={direcaoDe('condutor')} onSort={() => alternarOrdenacao('condutor')} />
+                <SortableHeader label="Volume (L)" direction={direcaoDe('litros')} onSort={() => alternarOrdenacao('litros')} />
+                <SortableHeader label="Valor Total" direction={direcaoDe('valor_total')} onSort={() => alternarOrdenacao('valor_total')} />
+                <SortableHeader label="Posto" direction={direcaoDe('posto')} onSort={() => alternarOrdenacao('posto')} />
               </tr>
             </thead>
             <tbody>
-              {carregando ? (
+              {carregando || (semVeiculoParaConsultar && !veiculosCarregados) ? (
                 <tr>
                   <td colSpan={7} className="p-9 text-center text-text-muted">
                     Carregando registros da API...
@@ -461,6 +546,13 @@ export default function AbastecimentoPage() {
                     </div>
                   </td>
                 </tr>
+              ) : semVeiculoParaConsultar ? (
+                <tr>
+                  <td colSpan={7} className="p-9 text-center text-text-muted">
+                    Nenhum veículo vinculado a você. O histórico de abastecimentos aparece aqui
+                    quando houver um veículo atribuído.
+                  </td>
+                </tr>
               ) : abastecimentos.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-9 text-center text-text-muted">
@@ -469,7 +561,13 @@ export default function AbastecimentoPage() {
                 </tr>
               ) : (
                 abastecimentos.map((a) => (
-                  <tr key={a.id}>
+                  <tr
+                    key={a.id}
+                    onClick={() => setDetalhes(a)}
+                    data-selecionada={detalhes?.id === a.id || undefined}
+                    className="cursor-pointer data-selecionada:!bg-primary-soft"
+                    title="Clique para ver os detalhes do abastecimento"
+                  >
                     <td>
                       <IdBadge id={`ABS-${String(a.id).padStart(4, '0')}`} />
                     </td>
@@ -583,6 +681,26 @@ export default function AbastecimentoPage() {
           </Card>
         </div>
       </div>
+
+      {/* Painel lateral com os detalhes; Editar e Excluir quando a API permite */}
+      <DrawerDetalhesAbastecimento
+        abastecimento={detalhes}
+        onClose={() => setDetalhes(null)}
+        onEditar={(registro) => {
+          setDetalhes(null);
+          setEditando(registro);
+        }}
+        onExcluir={handleExcluirAbastecimento}
+      />
+
+      {editando && (
+        <ModalAbastecimento
+          key={editando.id}
+          abastecimento={editando}
+          onClose={() => setEditando(null)}
+          onSalvar={(dados) => handleAtualizarAbastecimento(editando, dados)}
+        />
+      )}
 
       {/* Modal de Novo Abastecimento */}
       {modalAberto && (
