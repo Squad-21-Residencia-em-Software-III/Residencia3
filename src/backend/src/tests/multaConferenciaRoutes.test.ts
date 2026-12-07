@@ -75,12 +75,25 @@ describe('Acompanhamento e conferência de multas (/api/multas)', () => {
       });
     });
 
+    it.each(['codigo_asc', 'condutor_desc', 'descricao_asc', 'pontos_desc', 'status_asc', 'verificacao_desc', 'infracao_desc'])(
+      'aceita a ordenação por coluna %s',
+      async (ordenar) => {
+        vi.mocked(multaService.listar).mockResolvedValueOnce([]);
+        const resposta = await request(app).get('/api/multas').query({ ordenar }).set('Authorization', token);
+        expect(resposta.status).toBe(200);
+        expect(multaService.listar).toHaveBeenCalledWith(1, PERFIS.GESTOR_FROTA, { ordenar });
+      },
+    );
+
     it.each([
       [{ situacao_vencimento: 'ATRASADA' }, 'situacao_vencimento'],
       [{ situacao_verificacao: 'PAGA' }, 'situacao_verificacao'],
       [{ de: '2026-02-30' }, 'de'],
       [{ de: '2026-11-30', ate: '2026-11-01' }, 'ate'],
       [{ ordenar: 'placa' }, 'ordenar'],
+      [{ ordenar: 'm.id' }, 'ordenar'],
+      [{ ordenar: 'pontos_up' }, 'ordenar'],
+      [{ ordenar: 'vencimento_desc' }, 'ordenar'],
       [{ pagina: '0' }, 'pagina'],
     ])('rejeita filtro inválido %j', async (query, campo) => {
       const resposta = await request(app).get('/api/multas').query(query).set('Authorization', token);

@@ -15,6 +15,7 @@ import type { Veiculo } from '../../types/veiculo';
 import type { Manutencao } from '../../types/manutencao';
 import type { Abastecimento } from '../../types/abastecimento';
 import type { Multa } from '../../types/multa';
+import { ApiError } from '../../services/api/http';
 import { manutencoesApi } from '../../services/api/manutencoesApi';
 import { abastecimentosApi } from '../../services/api/abastecimentosApi';
 import { multasApi } from '../../services/api/multasApi';
@@ -33,6 +34,7 @@ interface DrawerDetalhesVeiculoProps {
   onEditar?: (veiculo: Veiculo) => void;
   /** Inativar ou reativar (SCRUM-407); só para quem gerencia a frota do veículo. */
   onAlterarSituacao?: (veiculo: Veiculo) => void;
+  onAccessLost?: (erro: unknown) => void;
 }
 
 const ROTULO_STATUS: Record<string, string> = {
@@ -69,6 +71,7 @@ export function DrawerDetalhesVeiculo({
   onNovaMulta,
   onEditar,
   onAlterarSituacao,
+  onAccessLost,
 }: DrawerDetalhesVeiculoProps) {
   const navigate = useNavigate();
   const { pode, podeVerDetalhesDaFrota } = usePermissao();
@@ -115,6 +118,20 @@ export function DrawerDetalhesVeiculo({
 
     if (requisicaoHistoricoRef.current !== requisicaoId) return;
 
+    const falhaAutorizacao = [mRes, aRes, muRes].find(
+      (res): res is PromiseRejectedResult =>
+        res.status === 'rejected' &&
+        res.reason instanceof ApiError &&
+        (res.reason.status === 401 || res.reason.status === 403),
+    );
+    if (falhaAutorizacao) {
+      setManutencoes([]);
+      setAbastecimentos([]);
+      setMultas([]);
+      onAccessLost?.(falhaAutorizacao.reason);
+      return;
+    }
+
     if (mRes.status === 'fulfilled') {
       setManutencoes(mRes.value);
     } else {
@@ -132,7 +149,7 @@ export function DrawerDetalhesVeiculo({
     } else {
       setErroMultas('Falha ao consultar multas do veículo.');
     }
-  }, [veiculoState, veManutencoes, veAbastecimentos, veMultas]);
+  }, [veiculoState, veManutencoes, veAbastecimentos, veMultas, onAccessLost]);
 
   useEffect(() => {
     void carregarDadosHistorico();

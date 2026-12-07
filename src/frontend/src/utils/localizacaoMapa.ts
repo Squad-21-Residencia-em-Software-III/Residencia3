@@ -8,12 +8,12 @@ export interface DefinicaoUnidadeInstitucional {
 }
 
 export const UNIDADES_INSTITUCIONAIS: readonly DefinicaoUnidadeInstitucional[] = [
-  { codigo: 'HEMOSE', rotulo: 'HEMOSE', nomeCompleto: 'HEMOSE (Centro de Hemoterapia de Sergipe)' },
-  { codigo: 'SVO', rotulo: 'SVO', nomeCompleto: 'SVO (Serviço de Verificação de Óbitos)' },
+  { codigo: 'HEMOSE', rotulo: 'HEMOSE', nomeCompleto: 'HEMOSE — Centro de Hemoterapia de Sergipe' },
+  { codigo: 'SVO', rotulo: 'SVO', nomeCompleto: 'SVO — Serviço de Verificação de Óbitos' },
   {
     codigo: 'LACEN',
     rotulo: 'LACEN',
-    nomeCompleto: 'LACEN (Laboratório Central de Saúde Pública)',
+    nomeCompleto: 'LACEN — Laboratório Central de Saúde Pública',
   },
 ] as const;
 

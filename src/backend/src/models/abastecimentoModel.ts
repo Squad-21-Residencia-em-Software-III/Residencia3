@@ -3,6 +3,8 @@ import type { Knex } from 'knex';
 import { db } from '../config/database';
 import {
   escaparPadraoIlike,
+  type ColunaOrdenacaoAbastecimento,
+  type DirecaoOrdenacao,
   type EficienciaVeiculoResumo,
   type FiltroHistorico,
   type Paginado,
@@ -31,7 +33,35 @@ export interface NovoAbastecimento {
 
 export interface Abastecimento extends NovoAbastecimento {
   id: number;
+  /** Identidade interna do lançador; removida antes de qualquer resposta pública. */
+  registrado_por_id?: number | null;
+  excluido_em?: Date | string | null;
+  excluido_por?: number | null;
+  motivo_exclusao?: string | null;
 }
+
+export type CamposEditaveisAbastecimento = Partial<
+  Pick<
+    NovoAbastecimento,
+    'motorista_id' | 'data_abastecimento' | 'quilometragem' | 'litros' | 'valor_total' | 'posto_combustivel'
+  >
+>;
+
+export interface OrdenacaoAbastecimentos {
+  coluna: ColunaOrdenacaoAbastecimento;
+  direcao: DirecaoOrdenacao;
+}
+
+// Expressão SQL de cada coluna ordenável. Nulos (condutor/posto ausentes) ficam sempre no fim.
+const EXPRESSAO_ORDENACAO: Record<ColunaOrdenacaoAbastecimento, string> = {
+  codigo: 'a.id',
+  data: 'a.data_abastecimento',
+  veiculo: 'v.placa',
+  condutor: 'u.nome',
+  litros: 'a.litros',
+  valor_total: 'a.valor_total',
+  posto: 'a.posto_combustivel',
+};
 
 export interface AbastecimentoComPreco extends Abastecimento {
   preco_por_litro: number;
@@ -76,6 +106,8 @@ function aplicarFiltrosAbastecimento(
   query: Knex.QueryBuilder,
   filtro: Pick<FiltroHistorico, 'veiculoId' | 'tiposFrota' | 'dataInicio' | 'dataFim' | 'busca'>
 ): void {
+  // Abastecimentos excluídos logicamente não entram em listagem, totais nem consumo.
+  query.whereNull('a.excluido_em');
   // Restrições de escopo aplicadas antes de qualquer filtro de consulta.
   if (filtro.tiposFrota) {
     query.whereIn('v.tipo_frota', filtro.tiposFrota);
@@ -113,7 +145,7 @@ function aplicarFiltrosAbastecimento(
 export const abastecimentoModel = {
   // SCRUM-404: consulta consolidada, filtrada, agregada e paginada no servidor (com snapshot transacional opcional).
   async listarPaginado(
-    filtro: FiltroHistorico,
+    filtro: FiltroHistorico & { ordenacao?: OrdenacaoAbastecimentos },
     trx?: Knex.Transaction
   ): Promise<Paginado<AbastecimentoComPreco, ResumoAbastecimentos>> {
     const conexao = trx || db;
@@ -251,16 +283,31 @@ export const abastecimentoModel = {
       .leftJoin('usuarios as u', 'u.id', 'm.usuario_id');
     aplicarFiltrosAbastecimento(queryPagina, filtro);
 
+    // Coluna e direção vêm de enum validado; a expressão sai do mapa, nunca da requisição
+    const { coluna, direcao } = filtro.ordenacao ?? { coluna: 'data', direcao: 'desc' };
+    const sentido = direcao === 'asc' ? 'ASC' : 'DESC';
+    queryPagina.orderByRaw(`${EXPRESSAO_ORDENACAO[coluna]} ${sentido} NULLS LAST`);
+    // Desempate estável: o mais recente primeiro
+    if (coluna !== 'data' && coluna !== 'codigo') queryPagina.orderBy('a.data_abastecimento', 'desc');
+    if (coluna !== 'codigo') queryPagina.orderBy('a.id', 'desc');
+
     const linhas = await queryPagina
       .select(
-        'a.*',
+        'a.id',
+        'a.veiculo_id',
+        'a.motorista_id',
+        'a.fornecedor_id',
+        'a.data_abastecimento',
+        'a.quilometragem',
+        'a.litros',
+        'a.valor_total',
+        'a.posto_combustivel',
+        'a.registrado_por_id',
         'v.placa as veiculo_placa',
         'v.modelo as veiculo_modelo',
         'v.tipo_frota as veiculo_tipo_frota',
         'u.nome as motorista_nome'
       )
-      .orderBy('a.data_abastecimento', 'desc')
-      .orderBy('a.id', 'desc')
       .limit(limite)
       .offset(offset);
 
@@ -269,15 +316,18 @@ export const abastecimentoModel = {
 
   async cadastrar(
     dados: NovoAbastecimento,
+    registradoPorId: number,
     trx?: Knex.Transaction
   ): Promise<AbastecimentoComPreco> {
     const conexao = trx || db;
 
     const [abastecimento] = await conexao('abastecimentos')
-      .insert(dados)
+      .insert({ ...dados, registrado_por_id: registradoPorId })
       .returning('*');
 
-    return calcularPrecoPorLitro(abastecimento);
+    const publico = { ...abastecimento };
+    delete publico.registrado_por_id;
+    return calcularPrecoPorLitro(publico);
   },
 
   async listarPorVeiculo(
@@ -287,11 +337,75 @@ export const abastecimentoModel = {
   ): Promise<AbastecimentoComPreco[]> {
     const abastecimentos: Abastecimento[] = await conexao('abastecimentos')
       .where({ veiculo_id: veiculoId })
+      .whereNull('excluido_em')
       .orderBy('data_abastecimento', 'desc')
       .orderBy('id', 'desc')
       .limit(normalizarLimite(limite));
 
-    return abastecimentos.map(calcularPrecoPorLitro);
+    return abastecimentos.map((abastecimento) => {
+      const publico = { ...abastecimento };
+      delete publico.registrado_por_id;
+      return calcularPrecoPorLitro(publico);
+    });
+  },
+
+  /** Trava o abastecimento para edição ou exclusão (depois da trava do veículo, como no cadastro). */
+  async buscarParaAtualizar(id: number, trx: Knex.Transaction): Promise<Abastecimento | undefined> {
+    return trx('abastecimentos').where({ id }).forUpdate().first();
+  },
+
+  /**
+   * Faixa de quilometragem que um abastecimento pode ter sem quebrar a sequência do veículo: o cadastro
+   * exige km >= à do último lançado, então, entre os ativos, a km cresce com o id.
+   */
+  async faixaQuilometragem(
+    veiculoId: number,
+    abastecimentoId: number,
+    trx: Knex.Transaction
+  ): Promise<{ minima: number | null; maxima: number | null }> {
+    const [faixa] = await trx('abastecimentos')
+      .where({ veiculo_id: veiculoId })
+      .whereNull('excluido_em')
+      .whereNot({ id: abastecimentoId })
+      .select<{ minima: string | number | null; maxima: string | number | null }[]>(
+        trx.raw('MAX(quilometragem) FILTER (WHERE id < ?) AS minima', [abastecimentoId]),
+        trx.raw('MIN(quilometragem) FILTER (WHERE id > ?) AS maxima', [abastecimentoId])
+      );
+    return {
+      minima: faixa?.minima != null ? Number(faixa.minima) : null,
+      maxima: faixa?.maxima != null ? Number(faixa.maxima) : null,
+    };
+  },
+
+  async atualizar(
+    id: number,
+    campos: CamposEditaveisAbastecimento,
+    trx: Knex.Transaction
+  ): Promise<AbastecimentoComPreco> {
+    if (Object.keys(campos).length === 0) {
+      throw new Error('atualizar não aceita campos vazios; o serviço deve tratar a operação idempotente');
+    }
+    const [abastecimento] = await trx('abastecimentos')
+      .where({ id })
+      .whereNull('excluido_em')
+      .update(campos)
+      .returning('*');
+    const publico = { ...abastecimento };
+    delete publico.registrado_por_id;
+    return calcularPrecoPorLitro(publico);
+  },
+
+  async marcarExcluido(
+    id: number,
+    autorId: number,
+    motivo: string,
+    trx: Knex.Transaction
+  ): Promise<Abastecimento | undefined> {
+    const [abastecimento] = await trx('abastecimentos')
+      .where({ id })
+      .whereNull('excluido_em')
+      .update({ excluido_em: trx.fn.now(), excluido_por: autorId, motivo_exclusao: motivo })
+      .returning('*');
+    return abastecimento;
   },
 };
-  

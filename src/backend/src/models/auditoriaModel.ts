@@ -33,6 +33,7 @@ export interface RegistroAuditoria {
   usuario_id: number | null;
   acao: string;
   modulo: ModuloAuditoria;
+  detalhes?: Record<string, unknown> | null;
   detalhes_rbac?: Record<string, unknown>;
 }
 
@@ -70,8 +71,9 @@ export const auditoriaModel = {
       consulta.whereIn('id', idsFiltro);
     }
 
-    const dados = await consulta.clone()
-      .select('id', 'usuario_id', 'acao', 'modulo', 'data_hora')
+    const dados = await consulta
+      .clone()
+      .select('id', 'usuario_id', 'acao', 'modulo', 'data_hora', 'detalhes')
       .orderBy('data_hora', 'desc')
       .orderBy('id', 'desc')
       .limit(limite)

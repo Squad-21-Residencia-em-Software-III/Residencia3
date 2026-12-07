@@ -1,8 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { AcessibilidadeProvider } from '../contexts/AcessibilidadeContext';
+import { TemaProvider } from '../contexts/TemaContext';
+import { carregarTema, salvarTema } from '../utils/preferenciasTema';
 import LoginPage from './LoginPage';
 
 vi.mock('../contexts/AuthContext', () => ({
@@ -28,12 +30,19 @@ afterEach(() => {
 function renderizar() {
   return render(
     <MemoryRouter initialEntries={['/login']}>
-      <AcessibilidadeProvider>
-        <LoginPage />
-      </AcessibilidadeProvider>
+      <TemaProvider>
+        <AcessibilidadeProvider>
+          <LoginPage />
+        </AcessibilidadeProvider>
+      </TemaProvider>
     </MemoryRouter>,
   );
 }
+
+beforeEach(() => {
+  localStorage.clear();
+  delete document.documentElement.dataset.theme;
+});
 
 describe('LoginPage — atalhos públicos SVO', () => {
   it('exibe os atalhos públicos para solicitar e acompanhar SVO sem exigir autenticação', () => {
@@ -51,5 +60,32 @@ describe('LoginPage — atalhos públicos SVO', () => {
     renderizar();
 
     expect(screen.queryByRole('navigation', { name: 'Acesso público SVO' })).not.toBeInTheDocument();
+  });
+
+  it('abre no tema escuro original por padrão e permite alternar entre claro, escuro e automático sem alterar contas', () => {
+    salvarTema(42, 'claro');
+    renderizar();
+
+    // Sem preferência de visitante: abre na identidade escura original
+    expect(document.documentElement.dataset.theme).toBe('dark-graphite-blue');
+    expect(screen.getByRole('main')).toHaveClass('bg-[#0b1228]');
+    // Alto contraste só atua no login escuro, por classe e marcador consumidos em acessibilidade.css
+    expect(screen.getByRole('main')).toHaveClass('login-escuro');
+    expect(document.querySelector('[data-login-card]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Acessibilidade' }));
+    fireEvent.click(screen.getByRole('radio', { name: /Claro/ }));
+    expect(carregarTema(42)).toBe('claro');
+    expect(carregarTema(null)).toBe('claro');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Automático/ }));
+    expect(carregarTema(null)).toBe('sistema');
+
+    fireEvent.click(screen.getByRole('radio', { name: /Claro/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+
+    expect(document.documentElement.dataset.theme).toBeUndefined();
+    expect(screen.getByRole('main')).toHaveClass('bg-page-bg');
+    expect(screen.getAllByRole('img', { name: /FSPH/ }).length).toBeGreaterThan(0);
   });
 });

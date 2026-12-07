@@ -27,9 +27,21 @@ export interface ResumoManutencoes {
   };
 }
 
+/** Colunas que a API de manutenções sabe ordenar (sempre no servidor). */
+export type ColunaOrdenacaoManutencao =
+  | 'codigo'
+  | 'veiculo'
+  | 'tipo'
+  | 'data'
+  | 'descricao'
+  | 'custo'
+  | 'status';
+
 export interface FiltrosManutencoes extends FiltrosHistoricoBase {
   tipo_manutencao?: TipoManutencao;
   status?: StatusManutencao;
+  ordenar?: ColunaOrdenacaoManutencao;
+  direcao?: 'asc' | 'desc';
 }
 
 export type PaginaManutencoes = PaginaHistorico<Manutencao, ResumoManutencoes>;
@@ -72,6 +84,8 @@ export const manutencoesApi = {
         data_inicio: filtros.data_inicio,
         data_fim: filtros.data_fim,
         busca: filtros.busca?.trim() || undefined,
+        ordenar: filtros.ordenar,
+        direcao: filtros.direcao,
       },
       opcoes.signal,
     ),

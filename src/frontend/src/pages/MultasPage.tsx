@@ -10,9 +10,11 @@ import {
   MetricCard,
   Pagination,
   SearchInput,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
+  type SortDirection,
 } from '../components/ui';
 import {
   LABELS_ORIGEM_VERIFICACAO,
@@ -22,6 +24,7 @@ import {
   LABELS_STATUS_MULTA,
 } from '../types/multa';
 import type {
+  ColunaOrdenacaoMultas,
   DecisaoVinculoInput,
   FiltrosMultas,
   Multa,
@@ -39,32 +42,21 @@ import { motoristasApi } from '../services/api/motoristasApi';
 import { documentosApi, type PaginaVencimentos } from '../services/api/documentosApi';
 import { ApiError, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { ModalMulta } from './multas/ModalMulta';
+import { DrawerDetalhesMulta } from './multas/DrawerDetalhesMulta';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
-import { FUSO_MULTAS } from '../utils/dataMulta';
+import {
+  formatarDataCivilMulta as dataCivil,
+  formatarDataHoraMulta as formatarDataHora,
+} from '../utils/dataMulta';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
 import { TOM_SITUACAO_VENCIMENTO, TOM_SITUACAO_VERIFICACAO } from '../utils/conferenciaMulta';
 
-function formatarDataHora(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return (
-      d.toLocaleDateString('pt-BR', { timeZone: FUSO_MULTAS, day: '2-digit', month: '2-digit', year: 'numeric' }) +
-      ' ' +
-      d.toLocaleTimeString('pt-BR', { timeZone: FUSO_MULTAS, hour: '2-digit', minute: '2-digit' })
-    );
-  } catch {
-    return iso;
-  }
-}
 
 function brl(valor: number): string {
   return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function dataCivil(iso: string): string {
-  return iso.slice(0, 10).split('-').reverse().join('/');
-}
 
 const ORDENACOES: { value: OrdenacaoMultas; label: string }[] = [
   { value: 'infracao_desc', label: 'Infração mais recente' },
@@ -73,14 +65,37 @@ const ORDENACOES: { value: OrdenacaoMultas; label: string }[] = [
   { value: 'valor_desc', label: 'Maior valor' },
 ];
 
+const ROTULO_COLUNA: Record<ColunaOrdenacaoMultas, string> = {
+  codigo: 'ID',
+  infracao: 'Data/Hora',
+  veiculo: 'Veículo',
+  condutor: 'Condutor',
+  descricao: 'Infração / Órgão',
+  valor: 'Valor',
+  pontos: 'Pontos',
+  status: 'Status',
+  verificacao: 'Verificação',
+};
+
+/** Coluna e direção de uma ordenação por coluna (`vencimento_asc` não corresponde a uma coluna). */
+function colunaDaOrdenacao(ordenar: OrdenacaoMultas): { coluna: ColunaOrdenacaoMultas; direcao: SortDirection } | null {
+  if (ordenar === 'vencimento_asc') return null;
+  const separador = ordenar.lastIndexOf('_');
+  return {
+    coluna: ordenar.slice(0, separador) as ColunaOrdenacaoMultas,
+    direcao: ordenar.slice(separador + 1) as SortDirection,
+  };
+}
+
 /** Rótulo de filtro com a contagem do escopo calculada pela API (quando disponível). */
 function comContagem(rotulo: string, contagem?: number): string {
   return contagem === undefined ? rotulo : `${rotulo} (${contagem})`;
 }
 
 export default function MultasPage() {
-  const { usuario, versaoSessao } = useAuth();
-  return <MultasPageInterna key={`${usuario?.id ?? ''}:${usuario?.perfil ?? ''}:${versaoSessao}`} />;
+  const { usuario, geracaoSessao } = useAuth();
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  return <MultasPageInterna key={chaveSessao} />;
 }
 
 function carregarDependencias() {
@@ -111,6 +126,27 @@ function MultasPageInterna() {
   const [filtroVerificacao, setFiltroVerificacao] = useState<'' | SituacaoVerificacao>('');
   const [filtroOrigem, setFiltroOrigem] = useState<'' | OrigemVerificacao>('');
   const [ordenar, setOrdenar] = useState<OrdenacaoMultas>('infracao_desc');
+  // 1º clique numa coluna: crescente; cliques seguintes alternam. A paginação volta para a 1ª página.
+  const ordenacaoColuna = colunaDaOrdenacao(ordenar);
+  const alternarOrdenacao = (coluna: ColunaOrdenacaoMultas) => {
+    const direcao = ordenacaoColuna?.coluna === coluna && ordenacaoColuna.direcao === 'asc' ? 'desc' : 'asc';
+    setOrdenar(`${coluna}_${direcao}`);
+  };
+  const direcaoDe = (coluna: ColunaOrdenacaoMultas) =>
+    ordenacaoColuna?.coluna === coluna ? ordenacaoColuna.direcao : undefined;
+  // O select mostra também a ordenação escolhida pelos cabeçalhos, quando não é uma das predefinidas.
+  const opcoesOrdenacao = ORDENACOES.some((o) => o.value === ordenar) || !ordenacaoColuna
+    ? ORDENACOES
+    : [
+        ...ORDENACOES,
+        {
+          value: ordenar,
+          label: `${ROTULO_COLUNA[ordenacaoColuna.coluna]} (${ordenacaoColuna.direcao === 'asc' ? 'crescente' : 'decrescente'})`,
+        },
+      ];
+  // Painel de detalhes: guarda só o id e lê o registro da lista atual, para refletir recargas.
+  const [detalhesId, setDetalhesId] = useState<number | null>(null);
+  const [drawerEpoch, setDrawerEpoch] = useState(0);
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
   useEffect(() => { setPagina(1); }, [filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, ordenar, de, ate]);
@@ -160,6 +196,7 @@ function MultasPageInterna() {
             requisicao === requisicaoAtual.current && revisao === tokenStorage.revisao()) {
           requisicaoAtual.current++; controller.abort(); dependencias.current = null;
           setMultas([]); setResumo(null); setResumoDocumentos(null); setModalAberto(false); setMultaEditando(undefined);
+          setDetalhesId(null); setMultaExcluir(null); setDrawerEpoch((n) => n + 1);
           setErroCarga('Acesso revogado. Revalide sua sessão para continuar.'); setCarregando(false);
         }
         throw erro;
@@ -222,11 +259,13 @@ function MultasPageInterna() {
     } catch (err) {
       if (requisicao !== requisicaoAtual.current || revisao !== tokenStorage.revisao()) return;
       const msg = mensagemDeErro(err);
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      const acessoNegado = err instanceof ApiError && (err.status === 401 || err.status === 403);
+      if (acessoNegado) {
         setMultas([]); setResumo(null); setResumoDocumentos(null); setModalAberto(false); setMultaEditando(undefined);
+        setDetalhesId(null); setMultaExcluir(null); setDrawerEpoch((n) => n + 1);
       }
       setErroCarga(msg);
-      exibirFeedback(msg, true);
+      if (!acessoNegado) exibirFeedback(msg, true);
     } finally {
       if (requisicao === requisicaoAtual.current && revisao === tokenStorage.revisao()) setCarregando(false);
     }
@@ -273,6 +312,7 @@ function MultasPageInterna() {
   const listagemLimitada = Boolean(resumo && resumo.total_filtrado > multas.length);
 
   const filtradas = multas;
+  const detalhes = detalhesId === null ? null : (multas.find((m) => m.id === detalhesId) ?? null);
 
   const temFiltro = Boolean(busca || filtroStatus || filtroVencimento || filtroVerificacao || filtroOrigem || de || ate);
 
@@ -296,6 +336,22 @@ function MultasPageInterna() {
     setModalAberto(true);
   };
 
+  const invalidarEstadoProtegido = (erro: unknown): boolean => {
+    if (!(erro instanceof ApiError) || (erro.status !== 401 && erro.status !== 403)) return false;
+    requisicaoAtual.current++;
+    cancelamento.current?.abort();
+    dependencias.current = null;
+    setMultas([]);
+    setResumo(null);
+    setResumoDocumentos(null);
+    setDetalhesId(null);
+    setMultaExcluir(null);
+    setModalAberto(false);
+    setMultaEditando(undefined);
+    setDrawerEpoch((n) => n + 1);
+    setFeedback(null);
+    return true;
+  };
   const handleSalvar = async (dados: NovaMultaInput): Promise<Multa> => {
     try {
       let salva: Multa;
@@ -315,6 +371,7 @@ function MultasPageInterna() {
       carregarDados();
       return salva;
     } catch (error) {
+      if (invalidarEstadoProtegido(error)) throw error;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -327,6 +384,7 @@ function MultasPageInterna() {
       carregarDados();
       return atualizada;
     } catch (error) {
+      if (invalidarEstadoProtegido(error)) throw error;
       carregarDados();
       throw error;
     }
@@ -339,7 +397,7 @@ function MultasPageInterna() {
       exibirFeedback(`Multa MLT-${String(multaExcluir.id).padStart(4, '0')} excluída com sucesso.`);
       carregarDados();
     } catch (error) {
-      exibirFeedback(mensagemDeErro(error), true);
+      if (!invalidarEstadoProtegido(error)) exibirFeedback(mensagemDeErro(error), true);
     } finally {
       setMultaExcluir(null);
     }
@@ -479,7 +537,7 @@ function MultasPageInterna() {
             aria-label="Ordenar multas"
             value={ordenar}
             onChange={(val) => setOrdenar(val as OrdenacaoMultas)}
-            options={ORDENACOES}
+            options={opcoesOrdenacao}
           />
 
           <div className="flex items-center gap-2 text-xs text-text-muted">
@@ -511,15 +569,14 @@ function MultasPageInterna() {
         <Table>
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Data/Hora</th>
-              <th>Veículo</th>
-              <th>Condutor</th>
-              <th>Infração / Órgão</th>
-              <th>Valor</th>
-              <th>Pontos</th>
-              <th>Status</th>
-              <th>Verificação</th>
+              {(Object.keys(ROTULO_COLUNA) as ColunaOrdenacaoMultas[]).map((coluna) => (
+                <SortableHeader
+                  key={coluna}
+                  label={ROTULO_COLUNA[coluna]}
+                  direction={direcaoDe(coluna)}
+                  onSort={() => alternarOrdenacao(coluna)}
+                />
+              ))}
               <th>Ações</th>
             </tr>
           </thead>
@@ -549,9 +606,30 @@ function MultasPageInterna() {
               </tr>
             ) : (
               filtradas.map((m) => (
-                <tr key={m.id}>
+                <tr
+                  key={m.id}
+                  onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setDetalhesId(m.id);
+                    }}
+                  data-selecionada={detalhesId === m.id || undefined}
+                  className="cursor-pointer data-selecionada:!bg-primary-soft"
+                  title="Clique para ver os detalhes da multa"
+                >
                   <td>
-                    <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
+                    <button
+                      type="button"
+                      aria-label={`Ver detalhes da multa MLT-${String(m.id).padStart(4, '0')}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={detalhesId === m.id}
+                      className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDetalhesId(m.id);
+                      }}
+                    >
+                      <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
+                    </button>
                   </td>
                   <td>
                     <div className="text-[0.8125rem] whitespace-nowrap text-text-strong">{formatarDataHora(m.data_infracao)}</div>
@@ -645,7 +723,7 @@ function MultasPageInterna() {
                       <span className="text-xs text-text-subtle">—</span>
                     )}
                   </td>
-                  <td className="whitespace-nowrap">
+                  <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
                       {podeGerenciar(m) ? (
                         <>
@@ -679,6 +757,22 @@ function MultasPageInterna() {
 
         {resumo ? <Pagination currentPage={pagina} pageSize={200} totalItems={resumo.total_filtrado} onPageChange={setPagina} /> : <p role="status">Contagem indisponível; tente recarregar.</p>}
       </Card>
+
+      {/* Painel lateral com os detalhes; Editar e Excluir para quem gerencia a multa */}
+      <DrawerDetalhesMulta
+        key={drawerEpoch}
+        multa={detalhes}
+        podeGerenciar={detalhes ? podeGerenciar(detalhes) : false}
+        onClose={() => setDetalhesId(null)}
+        onEditar={(m) => {
+          setDetalhesId(null);
+          abrirEdicao(m);
+        }}
+        onExcluir={(m) => {
+          setDetalhesId(null);
+          setMultaExcluir(m);
+        }}
+      />
 
       {modalAberto && (
         <ModalMulta

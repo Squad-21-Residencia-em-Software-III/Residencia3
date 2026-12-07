@@ -27,6 +27,8 @@ vi.mock('../services/abastecimentoService', () => ({
     criar: vi.fn(),
     listarPorVeiculo: vi.fn(),
     listar: vi.fn(),
+    atualizar: vi.fn(),
+    excluir: vi.fn(),
   },
 }));
 
@@ -208,6 +210,8 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
           data_inicio: '2026-01-01',
           data_fim: '2026-01-31',
           busca: 'Shell',
+          ordenar: 'data',
+          direcao: 'desc',
         },
         expect.objectContaining({ id: 9,
           concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })]),
@@ -219,7 +223,11 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
       autenticarComo(PERFIS.ADMINISTRADOR);
       vi.mocked(abastecimentoService.listar).mockResolvedValueOnce(pagina as never);
       await request(app).get('/api/abastecimentos').set('Authorization', token);
-      expect(abastecimentoService.listar).toHaveBeenCalledWith({ pagina: 1, limite: 100 }, expect.anything(), {});
+      expect(abastecimentoService.listar).toHaveBeenCalledWith(
+        { pagina: 1, limite: 100, ordenar: 'data', direcao: 'desc' },
+        expect.anything(),
+        {}
+      );
     });
 
     it.each([
@@ -239,6 +247,109 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
     it('recusa perfil sem acesso', async () => {
       autenticarComo(PERFIS.SOLICITANTE);
       const resposta = await request(app).get('/api/abastecimentos').set('Authorization', token);
+      expect(resposta.status).toBe(403);
+    });
+  });
+
+  describe('ordenação de GET /api/abastecimentos', () => {
+    it('repassa coluna e direção validadas', async () => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(abastecimentoService.listar).mockResolvedValueOnce({
+        dados: [],
+        paginacao: { pagina: 1, limite: 100, total: 0, totalPaginas: 0 },
+      } as never);
+      const resposta = await request(app)
+        .get('/api/abastecimentos?ordenar=valor_total&direcao=asc')
+        .set('Authorization', token);
+      expect(resposta.status).toBe(200);
+      expect(abastecimentoService.listar).toHaveBeenCalledWith(
+        expect.objectContaining({ ordenar: 'valor_total', direcao: 'asc' }),
+        expect.anything(),
+        {}
+      );
+    });
+
+    it.each(['ordenar=a.id;drop', 'ordenar=senha', 'direcao=up'])('rejeita %s', async (q) => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      const resposta = await request(app).get(`/api/abastecimentos?${q}`).set('Authorization', token);
+      expect(resposta.status).toBe(400);
+      expect(abastecimentoService.listar).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('PATCH /api/abastecimentos/:id', () => {
+    it('repassa os campos validados e o autor ao serviço', async () => {
+      vi.mocked(abastecimentoService.atualizar).mockResolvedValueOnce({ id: 5 } as never);
+      const resposta = await request(app)
+        .patch('/api/abastecimentos/5')
+        .set('Authorization', token)
+        .send({ litros: 40, posto_combustivel: '  Posto Novo  ' });
+      expect(resposta.status).toBe(200);
+      expect(abastecimentoService.atualizar).toHaveBeenCalledWith(
+        5,
+        { litros: 40, posto_combustivel: 'Posto Novo' },
+        { id: 1, perfil: PERFIS.MOTORISTA_FROTA }
+      );
+    });
+
+    it.each([
+      ['corpo vazio', {}],
+      ['troca de veículo', { veiculo_id: 2 }],
+      ['litros zerados', { litros: 0 }],
+      ['posto em branco', { posto_combustivel: '   ' }],
+    ])('rejeita %s', async (_caso, corpo) => {
+      const resposta = await request(app).patch('/api/abastecimentos/5').set('Authorization', token).send(corpo);
+      expect(resposta.status).toBe(400);
+      expect(abastecimentoService.atualizar).not.toHaveBeenCalled();
+    });
+
+    it('rejeita id inválido', async () => {
+      const resposta = await request(app).patch('/api/abastecimentos/abc').set('Authorization', token).send({ litros: 1 });
+      expect(resposta.status).toBe(400);
+    });
+
+    it.each([PERFIS.SOLICITANTE, PERFIS.GESTOR_SVO])('recusa %s', async (perfil) => {
+      autenticarComo(perfil);
+      const resposta = await request(app).patch('/api/abastecimentos/5').set('Authorization', token).send({ litros: 1 });
+      expect(resposta.status).toBe(403);
+      expect(abastecimentoService.atualizar).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('DELETE /api/abastecimentos/:id', () => {
+    it('exclui logicamente com o motivo', async () => {
+      autenticarComo(PERFIS.GESTOR_FROTA);
+      vi.mocked(abastecimentoService.excluir).mockResolvedValueOnce({
+        id: 5, excluido: true, excluido_em: '2026-12-07T10:00:00Z', excluido_por: 1,
+      });
+      const resposta = await request(app)
+        .delete('/api/abastecimentos/5')
+        .set('Authorization', token)
+        .send({ motivo: 'Lançado em duplicidade' });
+      expect(resposta.status).toBe(200);
+      expect(resposta.body).toMatchObject({ id: 5, excluido: true });
+      expect(abastecimentoService.excluir).toHaveBeenCalledWith(5, 'Lançado em duplicidade', {
+        id: 1,
+        perfil: PERFIS.GESTOR_FROTA,
+      });
+    });
+
+    it.each([
+      ['sem motivo', {}],
+      ['motivo curto', { motivo: 'abc' }],
+      ['motivo longo', { motivo: 'x'.repeat(201) }],
+    ])('rejeita %s', async (_caso, corpo) => {
+      const resposta = await request(app).delete('/api/abastecimentos/5').set('Authorization', token).send(corpo);
+      expect(resposta.status).toBe(400);
+      expect(abastecimentoService.excluir).not.toHaveBeenCalled();
+    });
+
+    it('recusa Solicitante', async () => {
+      autenticarComo(PERFIS.SOLICITANTE);
+      const resposta = await request(app)
+        .delete('/api/abastecimentos/5')
+        .set('Authorization', token)
+        .send({ motivo: 'Lançado em duplicidade' });
       expect(resposta.status).toBe(403);
     });
   });

@@ -526,7 +526,7 @@ describe('SeletorLocalMapa', () => {
     fireEvent.click(screen.getByRole('button', { name: 'LACEN' }));
     await waitFor(() => {
       expect(screen.getByRole('combobox')).toHaveValue(
-        'LACEN (Laboratório Central de Saúde Pública)',
+        'LACEN — Laboratório Central de Saúde Pública',
       );
     });
     expect(
@@ -552,7 +552,7 @@ describe('SeletorLocalMapa', () => {
       if (modo === 'clique') await user.click(opcao);
       else await user.keyboard('{ArrowDown}{Enter}');
       expect(onSelecaoSpy).toHaveBeenCalledWith(expect.objectContaining({
-        endereco: 'HEMOSE (Centro de Hemoterapia de Sergipe)', coordenadas: { latitude: 0, longitude: 0 },
+        endereco: 'HEMOSE — Centro de Hemoterapia de Sergipe', coordenadas: { latitude: 0, longitude: 0 },
       }));
     });
 
@@ -582,7 +582,7 @@ describe('SeletorLocalMapa', () => {
 
       fireEvent.click(screen.getByRole('button', { name: 'HEMOSE' }));
 
-      await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('HEMOSE (Centro de Hemoterapia de Sergipe)'));
+      await waitFor(() => expect(screen.getByRole('combobox')).toHaveValue('HEMOSE — Centro de Hemoterapia de Sergipe'));
       expect(onSelecaoSpy).toHaveBeenCalledWith(expect.objectContaining({
         coordenadas: { latitude: 0, longitude: 0 }, origem: 'unidade',
       }));

@@ -63,6 +63,7 @@ Registo de ações realizadas no sistema (logs de segurança).
 | `acao` | Varchar(255) | NOT NULL | Descrição da ação executada. |
 | `modulo` | Varchar(100) | NOT NULL | Módulo afetado pela ação. |
 | `data_hora` | Timestamptz | DEFAULT now() | Data e hora exatas da operação (com fuso horário). |
+| `detalhes` | JSONB | NULLABLE | Detalhes estruturados antes/depois para auditorias que precisam preservar os valores alterados. |
 
 ## 6. Tabela: `motoristas`
 Registo detalhado das habilitações dos utilizadores com perfil de condução.
@@ -223,13 +224,19 @@ Controlo de consumo de combustível da frota.
 | :--- | :--- | :--- | :--- |
 | `id` | Integer / Serial | PRIMARY KEY | Identificador do abastecimento. |
 | `veiculo_id` | Integer | FOREIGN KEY | Veículo abastecido (RESTRICT). |
-| `motorista_id` | Integer | FOREIGN KEY | Motorista que conduzia (RESTRICT). |
+| `motorista_id` | Integer | FOREIGN KEY | Motorista associado ao abastecimento, que pode ser diferente de quem o lançou (RESTRICT). |
+| `registrado_por_id` | Integer | FOREIGN KEY, NULLABLE legado | Usuário autenticado que lançou o registro (`usuarios.id`, `ON DELETE RESTRICT`); novos registros exigem este campo e o valor é imutável. Backfill só usa uma auditoria de criação inequívoca; legado ambíguo permanece nulo. |
 | `fornecedor_id` | Integer | FOREIGN KEY | Empresa que forneceu o combustível (RESTRICT). |
 | `data_abastecimento`| Date | NOT NULL | Data do evento. |
 | `quilometragem` | Integer | NOT NULL | CHECK: `>= 0`. |
 | `litros` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `valor_total` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `posto_combustivel` | Varchar(150) | NULLABLE | Nome comercial da estação de serviço. |
+| `excluido_em` | Timestamptz | NULLABLE | Quando o registro foi excluído logicamente. Nulo enquanto ativo. |
+| `excluido_por` | Integer | FOREIGN KEY, NULLABLE | Usuário que excluiu (RESTRICT). |
+| `motivo_exclusao` | Varchar(200) | NULLABLE | Motivo da exclusão (5 a 200 caracteres, sem caracteres de controle). |
+
+Os três campos de exclusão são preenchidos juntos ou ficam todos nulos. Excluído, o abastecimento sai das listagens, totais, consumo e relatórios e não pode mais ser alterado nem reativado; o veículo de um abastecimento nunca muda (gatilho `trg_proteger_abastecimento_excluido`).
 
 ## 14. Tabela: `viagens_frota`
 Execução efetiva das deslocações administrativas aprovadas.

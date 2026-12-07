@@ -77,7 +77,7 @@ interface FalhaEnvio {
 }
 
 const MENSAGEM_JANELA_EXPIRADA =
-  'O prazo de verificação automática terminou. A solicitação anterior pode já ter sido registrada. Antes de enviar novamente, confirme pelos canais oficiais da FSPH ((79) 3234-6070 ou ouvidoria.fsph@fsph.se.gov.br).';
+  'O prazo para verificar esta tentativa expirou e o registro da solicitação não foi confirmado. Antes de enviar novamente, confirme pelos canais oficiais da FSPH ((79) 3234-6070 ou ouvidoria.fsph@fsph.se.gov.br).';
 
 /**
  * Formulário público de solicitação de atendimento SVO em 3 etapas, sem exigência de login.
@@ -362,7 +362,7 @@ export default function SolicitarSvoPage() {
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A resposta demorou mais que o esperado. Como o servidor pode já ter registrado o chamado, clique em "Verificar envio" para confirmar com a mesma tentativa, sem duplicar.',
+            'Não foi possível confirmar se a solicitação foi registrada. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para consultar novamente, sem gerar outra solicitação automaticamente.',
         });
         return;
       }
@@ -376,7 +376,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem antes de tentar novamente.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva. Os dados preenchidos foram preservados e nenhum novo envio será feito automaticamente.',
           });
           return;
         }
@@ -430,7 +430,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'Esta solicitação já foi enviada com dados diferentes. Nenhuma nova solicitação foi criada; confirme abaixo se deseja encerrar esta verificação.',
+              'Foram identificados dados diferentes nesta tentativa de envio. Nenhuma nova solicitação foi criada automaticamente.',
           });
           return;
         }
@@ -440,7 +440,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Não foi possível confirmar se o chamado foi gravado devido a uma instabilidade na conexão ou no servidor. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+              'Não foi possível confirmar o registro da solicitação. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para tentar novamente.',
           });
           return;
         }
@@ -450,7 +450,7 @@ export default function SolicitarSvoPage() {
       setFalhaEnvio({
         tipo: 'ambigua',
         mensagem:
-          'Ocorreu uma falha inesperada ao enviar. Clique em "Verificar envio" para confirmar se o registro já foi concluído.',
+          'Não foi possível confirmar o registro da solicitação. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para consultar novamente.',
       });
     } finally {
       clearTimeout(prazoRef.current);
@@ -501,7 +501,7 @@ export default function SolicitarSvoPage() {
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A verificação demorou mais que o esperado. Seus dados continuam preservados; clique em "Verificar envio" para tentar novamente.',
+            'A verificação excedeu o tempo esperado. A tentativa de envio foi preservada. Selecione "Verificar envio" para tentar novamente.',
         });
         return;
       }
@@ -514,7 +514,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem regressiva; sua solicitação continua salva e não será duplicada.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva. Os dados da tentativa foram preservados para nova verificação, sem gerar outra solicitação automaticamente.',
           });
           return;
         }
@@ -543,7 +543,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'O servidor indicou conflito de idempotência para esta tentativa. Nenhuma nova chave foi gerada automaticamente.',
+              'Foram identificados dados diferentes nesta tentativa de envio. Nenhuma nova solicitação foi criada automaticamente.',
           });
           return;
         }
@@ -559,7 +559,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'recuperacaoNaoConfirmada',
             mensagem:
-              'Não foi encontrado comprovante recuperável para esta tentativa. Se o envio anterior não concluiu no servidor, você pode reenviar esta mesma tentativa (a chave original será reutilizada para evitar duplicação).',
+              'Ainda não há confirmação do registro desta tentativa. Selecione "Reenviar esta mesma tentativa" para tentar novamente sem criar um envio diferente.',
           });
           return;
         }
@@ -569,7 +569,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Houve uma instabilidade ao verificar o envio. Sua solicitação continua preservada; clique em "Verificar envio" para tentar novamente.',
+              'Não foi possível confirmar o registro da solicitação. Os dados da tentativa foram preservados. Selecione "Verificar envio" para tentar novamente.',
           });
           return;
         }
@@ -579,7 +579,7 @@ export default function SolicitarSvoPage() {
       setFalhaEnvio({
         tipo: 'ambigua',
         mensagem:
-          'Não foi possível confirmar o resultado da tentativa anterior. Tente "Verificar envio" novamente.',
+          'Não foi possível confirmar o registro da solicitação. Os dados da tentativa foram preservados. Selecione "Verificar envio" para tentar novamente.',
       });
     } finally {
       clearTimeout(prazoRef.current);
@@ -637,7 +637,7 @@ export default function SolicitarSvoPage() {
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A resposta demorou mais que o esperado. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+            'Não foi possível confirmar se a solicitação foi registrada. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para consultar novamente, sem gerar outra solicitação automaticamente.',
         });
         return;
       }
@@ -650,7 +650,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem regressiva; sua solicitação continua preservada.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva. Os dados da tentativa foram preservados e nenhum novo envio será feito automaticamente.',
           });
           return;
         }
@@ -679,7 +679,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'Esta solicitação já foi enviada com dados diferentes. Nenhuma nova solicitação foi criada.',
+              'Foram identificados dados diferentes nesta tentativa de envio. Nenhuma nova solicitação foi criada automaticamente.',
           });
           return;
         }
@@ -703,7 +703,7 @@ export default function SolicitarSvoPage() {
           }
           setFalhaEnvio({
             tipo: 'ambigua',
-            mensagem: `O servidor rejeitou o reenvio (${erro.mensagemCompleta}), mas o envio anterior continua sem confirmação. Você pode verificar novamente esta mesma tentativa ou usar a opção de descarte informado abaixo.`,
+            mensagem: 'Não foi possível confirmar o registro desta tentativa. Selecione "Verificar envio" para consultar novamente. Para iniciar outro envio, leia as orientações abaixo e confirme que deseja encerrar esta verificação.',
           });
           return;
         }
@@ -713,7 +713,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Instabilidade ao reenviar. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+              'Não foi possível confirmar o registro da solicitação após uma instabilidade. Os dados da tentativa foram preservados. Selecione "Verificar envio" para consultar novamente.',
           });
           return;
         }

@@ -206,3 +206,69 @@ describe('VeiculosPage', () => {
     expect(screen.queryByText('Rabecão')).not.toBeInTheDocument();
   });
 });
+
+describe('VeiculosPage: ordenação da tabela', () => {
+  const veiculo = (id: number, placa: string, modelo: string, status: string, km: number, capacidade: number) => ({
+    id,
+    placa,
+    modelo,
+    tipo_frota: 'ADMINISTRATIVA' as const,
+    status: status as 'DISPONIVEL',
+    capacidade_maxima: capacidade,
+    km_atual: km,
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    sessao.perfil = 'GESTOR_FROTA';
+    vi.mocked(veiculosApi.listar).mockResolvedValue([
+      veiculo(1, 'CCC3C33', 'Spin', 'EM_USO', 30000, 7),
+      veiculo(2, 'BBB2B22', 'Ducato', 'MANUTENCAO', 10000, 15),
+      veiculo(3, 'DDD4D44', 'Onix', 'DISPONIVEL', 20000, 5),
+      veiculo(4, 'AAA1A11', 'Gol', 'DISPONIVEL', 5000, 5),
+      veiculo(5, 'EEE5E55', 'Hilux', 'RESERVADO', 40000, 5),
+    ]);
+  });
+
+  const placasNaOrdem = () =>
+    screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((linha) => linha.textContent?.match(/[A-Z]{3}\d[A-Z]\d{2}/)?.[0]);
+
+  function abrir() {
+    render(<MemoryRouter><VeiculosPage /></MemoryRouter>);
+  }
+
+  it('abre ordenada por status, com os disponíveis primeiro', async () => {
+    abrir();
+    await screen.findByText('Spin');
+    expect(placasNaOrdem()).toEqual(['AAA1A11', 'DDD4D44', 'EEE5E55', 'CCC3C33', 'BBB2B22']);
+    expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveAttribute('aria-sort', 'ascending');
+  });
+
+  it('alterna crescente e decrescente ao clicar no cabeçalho, sem ordenar Ações', async () => {
+    const user = userEvent.setup();
+    abrir();
+    await screen.findByText('Spin');
+
+    const km = screen.getByRole('button', { name: /Km Atual/ });
+    await user.click(km);
+    expect(placasNaOrdem()).toEqual(['AAA1A11', 'BBB2B22', 'DDD4D44', 'CCC3C33', 'EEE5E55']);
+    await user.click(km);
+    expect(placasNaOrdem()).toEqual(['EEE5E55', 'CCC3C33', 'DDD4D44', 'BBB2B22', 'AAA1A11']);
+
+    await user.click(screen.getByRole('button', { name: /^Modelo/ }));
+    expect(placasNaOrdem()).toEqual(['BBB2B22', 'AAA1A11', 'EEE5E55', 'DDD4D44', 'CCC3C33']);
+
+    // Empate na capacidade: pela placa
+    await user.click(screen.getByRole('button', { name: /Passageiros/ }));
+    expect(placasNaOrdem()).toEqual(['AAA1A11', 'DDD4D44', 'EEE5E55', 'CCC3C33', 'BBB2B22']);
+
+    await user.click(screen.getByRole('button', { name: /^Placa/ }));
+    expect(placasNaOrdem()).toEqual(['AAA1A11', 'BBB2B22', 'CCC3C33', 'DDD4D44', 'EEE5E55']);
+
+    expect(screen.getByRole('columnheader', { name: 'Ações' })).not.toHaveAttribute('aria-sort');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+});

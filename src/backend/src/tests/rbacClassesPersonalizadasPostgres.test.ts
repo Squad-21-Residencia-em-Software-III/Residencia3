@@ -724,4 +724,89 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
       throw erro;
     }
   });
+
+  it('Cenário K: abastecimentos — classes personalizadas (vazia, somente leitura, edição sem exclusão, combinada ADM+SVO) e revogação de sessão', async () => {
+    const [vAdm] = await owner('veiculos').insert({
+      placa: ('RA' + randomUUID().slice(0, 5)).toUpperCase(),
+      modelo: 'Fiorino RBAC', tipo_frota: 'ADMINISTRATIVA', capacidade_maxima: 2, lotacao_cabine: 2, status: 'DISPONIVEL', km_atual: 100,
+    }).returning('id');
+    const [vSvo] = await owner('veiculos').insert({
+      placa: ('RS' + randomUUID().slice(0, 5)).toUpperCase(),
+      modelo: 'Rabecão RBAC', tipo_frota: 'SVO', capacidade_maxima: 4, lotacao_cabine: 3, status: 'DISPONIVEL', km_atual: 200,
+    }).returning('id');
+    const motAdmUser = await criarContaLegada('MOTORISTA_FROTA', 'Mot ADM K');
+    const motSvoUser = await criarContaLegada('MOTORISTA_SVO', 'Mot SVO K');
+    const [motAdm] = await owner('motoristas').insert({
+      usuario_id: motAdmUser.id, numero_cnh: String(Math.floor(Math.random() * 1e11)).padStart(11, '0'),
+      categoria_cnh: 'B', validade_cnh: '2099-12-31', tipo_motorista: 'FROTA', status: 'DISPONIVEL',
+    }).returning('id');
+    const [motSvo] = await owner('motoristas').insert({
+      usuario_id: motSvoUser.id, numero_cnh: String(Math.floor(Math.random() * 1e11)).padStart(11, '0'),
+      categoria_cnh: 'B', validade_cnh: '2099-12-31', tipo_motorista: 'SVO', status: 'DISPONIVEL',
+    }).returning('id');
+    const [absAdm] = await owner('abastecimentos').insert({
+      veiculo_id: vAdm.id, motorista_id: motAdm.id, registrado_por_id: adminId,
+      data_abastecimento: '2026-12-01', quilometragem: 150, litros: 20, valor_total: 120, posto_combustivel: 'Posto ADM',
+    }).returning('id');
+    const [absSvo] = await owner('abastecimentos').insert({
+      veiculo_id: vSvo.id, motorista_id: motSvo.id, registrado_por_id: adminId,
+      data_abastecimento: '2026-12-01', quilometragem: 250, litros: 30, valor_total: 180, posto_combustivel: 'Posto SVO',
+    }).returning('id');
+
+    const criarClasse = async (nome: string, concessoes: Array<{ codigo: string; operacao: string; alcance: string }>) => {
+      const resp = await api().post('/api/classes-acesso').auth(adminToken, { type: 'bearer' })
+        .send({ nome: `${nome} ${randomUUID().slice(0, 6)}`, descricao: nome, concessoes }).expect(201);
+      return resp.body.classe;
+    };
+    const criarUsuarioNaClasse = async (classeId: number, prefixo: string) => {
+      const email = `${prefixo}.${randomUUID().slice(0, 8)}@rbac420.invalid`;
+      const resp = await api().post('/api/usuarios').auth(adminToken, { type: 'bearer' })
+        .send({ nome: prefixo, email, senha, perfil_acesso_id: classeId }).expect(201);
+      return { id: resp.body.id as number, token: (await login(email)).resposta.token };
+    };
+
+    // 1. Classe vazia: negada em consulta, criação, edição e exclusão
+    const classeVazia = await criarClasse('Vazia Abast', []);
+    const userVazio = await criarUsuarioNaClasse(classeVazia.id, 'vazio-abast');
+    await api().get('/api/abastecimentos').auth(userVazio.token, { type: 'bearer' }).expect(403);
+    await api().patch(`/api/abastecimentos/${absAdm.id}`).auth(userVazio.token, { type: 'bearer' }).send({ litros: 21 }).expect(403);
+    await api().delete(`/api/abastecimentos/${absAdm.id}`).auth(userVazio.token, { type: 'bearer' }).send({ motivo: 'Sem permissão' }).expect(403);
+
+    // 2. Classe somente leitura: consulta vê pode_alterar=false; mutações respondem 403
+    const classeLeitura = await criarClasse('Leitura Abast', [
+      { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' },
+    ]);
+    const userLeitura = await criarUsuarioNaClasse(classeLeitura.id, 'leitura-abast');
+    const listaLeitura = await api().get(`/api/abastecimentos?veiculo_id=${vAdm.id}`).auth(userLeitura.token, { type: 'bearer' }).expect(200);
+    expect(listaLeitura.body.dados[0]).toMatchObject({ id: absAdm.id, pode_alterar: false, pode_editar: false, pode_excluir: false });
+    await api().patch(`/api/abastecimentos/${absAdm.id}`).auth(userLeitura.token, { type: 'bearer' }).send({ litros: 22 }).expect(403);
+    await api().delete(`/api/abastecimentos/${absAdm.id}`).auth(userLeitura.token, { type: 'bearer' }).send({ motivo: 'Somente leitura' }).expect(403);
+
+    // 3. Classe combinada ADM+SVO com edição ADM/OPERACAO e SVO/UNIDADES (sem exclusão): exige vínculo SVO e nega DELETE
+    const classeCombinada = await criarClasse('Edita Abast Combinado', [
+      { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' },
+      { codigo: 'abastecimentos.consultar', operacao: 'SVO', alcance: 'UNIDADES' },
+      { codigo: 'abastecimentos.editar', operacao: 'ADM', alcance: 'OPERACAO' },
+      { codigo: 'abastecimentos.editar', operacao: 'SVO', alcance: 'UNIDADES' },
+    ]);
+    const userCombinado = await criarUsuarioNaClasse(classeCombinada.id, 'comb-abast');
+
+    const listaAntes = await api().get(`/api/abastecimentos?veiculo_id=${vAdm.id}`).auth(userCombinado.token, { type: 'bearer' }).expect(200);
+    expect(listaAntes.body.dados[0]).toMatchObject({ id: absAdm.id, pode_editar: true, pode_excluir: false, pode_alterar: true });
+    await api().patch(`/api/abastecimentos/${absAdm.id}`).auth(userCombinado.token, { type: 'bearer' }).send({ litros: 23 }).expect(200);
+    await api().delete(`/api/abastecimentos/${absAdm.id}`).auth(userCombinado.token, { type: 'bearer' }).send({ motivo: 'Sem capacidade excluir' }).expect(403);
+    // Sem associação à unidade SVO: 403 em SVO
+    await api().patch(`/api/abastecimentos/${absSvo.id}`).auth(userCombinado.token, { type: 'bearer' }).send({ litros: 31 }).expect(403);
+
+    // Associa à unidade SVO -> libera edição SVO; depois edita classe removendo permissão -> revoga sessão antiga (401)
+    await api().post(`/api/unidades/${unidadeSvoId}/gestores`).auth(adminToken, { type: 'bearer' })
+      .send({ gestor_id: userCombinado.id }).expect(201);
+    await api().patch(`/api/abastecimentos/${absSvo.id}`).auth(userCombinado.token, { type: 'bearer' }).send({ litros: 32 }).expect(200);
+
+    await api().patch(`/api/classes-acesso/${classeCombinada.id}`).auth(adminToken, { type: 'bearer' }).send({
+      versaoEsperada: classeCombinada.versao_permissoes,
+      concessoes: [{ codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' }],
+    }).expect(200);
+    await api().patch(`/api/abastecimentos/${absAdm.id}`).auth(userCombinado.token, { type: 'bearer' }).send({ litros: 24 }).expect(401);
+  });
 });

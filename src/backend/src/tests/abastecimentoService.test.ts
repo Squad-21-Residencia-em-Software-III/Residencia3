@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Knex } from 'knex';
 import type { AutorizacaoAtual } from '../services/autorizacaoService';
 import { PERFIS } from '../constants/perfis';
+import { auditoriaModel } from '../models/auditoriaModel.js';
 
 type RegistroConsulta = {
   tabela: string;
@@ -34,6 +35,10 @@ const { mockDb, consultas, dbState } = vi.hoisted(() => {
       },
       forUpdate: () => {
         queries.push({ tabela, metodo: 'forUpdate', args: [] });
+        return builder;
+      },
+      whereNull: (coluna: string) => {
+        queries.push({ tabela, metodo: 'whereNull', args: [coluna] });
         return builder;
       },
       orderBy: (col: string, dir: string) => {
@@ -99,6 +104,8 @@ vi.mock('../models/abastecimentoModel', () => ({
       ...dados,
       preco_por_litro: Number((dados.valor_total / dados.litros).toFixed(3)),
     })),
+    buscarParaAtualizar: vi.fn(async () => dbState.ultimoAbastecimento),
+    atualizar: vi.fn(),
     listarPorVeiculo: vi.fn(async (veiculoId: number) => [
       {
         id: 1,
@@ -209,7 +216,7 @@ describe('abastecimentoService', () => {
 
       expect(resultado).toBeDefined();
       expect(resultado.id).toBe(99);
-      expect(abastecimentoModel.cadastrar).toHaveBeenCalledWith(dadosBase, expect.anything());
+      expect(abastecimentoModel.cadastrar).toHaveBeenCalledWith(dadosBase, autor.id, expect.anything());
     });
 
     it('deve usar o motorista do token e ignorar motorista_id do body para MOTORISTA_FROTA', async () => {
@@ -223,6 +230,7 @@ describe('abastecimentoService', () => {
       expect(resultado).toBeDefined();
       expect(abastecimentoModel.cadastrar).toHaveBeenCalledWith(
         expect.objectContaining({ motorista_id: 10 }),
+        autor.id,
         expect.anything()
       );
     });
@@ -289,6 +297,7 @@ describe('abastecimentoService', () => {
       expect(resultado).toBeDefined();
       expect(abastecimentoModel.cadastrar).toHaveBeenCalledWith(
         expect.objectContaining({ veiculo_id: 2, motorista_id: 20 }),
+        autor.id,
         expect.anything()
       );
     });
@@ -374,6 +383,53 @@ describe('abastecimentoService', () => {
 
       const trava = consultas.findIndex((c) => c.tabela === 'veiculos' && c.metodo === 'forUpdate');
       expect(trava).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  describe('atualizar', () => {
+    it('não grava nem audita quando os campos enviados equivalem aos valores atuais', async () => {
+      dbState.ultimoAbastecimento = {
+        id: 70,
+        veiculo_id: 1,
+        motorista_id: 10,
+        registrado_por_id: 999,
+        data_abastecimento: '2026-12-01',
+        quilometragem: 1000,
+        litros: '30.00',
+        valor_total: '180.00',
+        posto_combustivel: 'Posto Sintético',
+        excluido_em: null,
+      };
+
+      const resultado = await abastecimentoService.atualizar(70, {
+        motorista_id: 10,
+        litros: 30,
+        posto_combustivel: ' Posto Sintético ',
+      }, { id: 999, perfil: PERFIS.GESTOR_FROTA });
+
+      expect(resultado.litros).toBe('30.00');
+      expect(abastecimentoModel.atualizar).not.toHaveBeenCalled();
+      expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+    });
+    it('nega edição de registro legado sem autoria comprovada, mesmo com motorista associado', async () => {
+      dbState.ultimoAbastecimento = {
+        id: 70,
+        veiculo_id: 1,
+        motorista_id: 10,
+        registrado_por_id: null,
+        data_abastecimento: '2026-12-01',
+        quilometragem: 1000,
+        litros: 30,
+        valor_total: 180,
+        posto_combustivel: 'Posto Sintético',
+        excluido_em: null,
+      };
+
+      await expect(abastecimentoService.atualizar(70, { litros: 31 }, {
+        id: 100,
+        perfil: PERFIS.MOTORISTA_FROTA,
+      })).rejects.toMatchObject({ statusCode: 403 });
+      expect(abastecimentoModel.atualizar).not.toHaveBeenCalled();
     });
   });
 
