@@ -169,7 +169,7 @@ describe.skipIf(!habilitado)('documentos do veículo (PostgreSQL)', () => {
 
   it('bloqueia serviço diretamente para perfis sem competência', async () => {
     for (const perfil of [PERFIS.SOLICITANTE, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_FROTA]) {
-      await expect(documentoVeiculoService.listar(adm.id, { perfil })).rejects.toMatchObject({ statusCode: 403 });
+      await expect(documentoVeiculoService.listar(adm.id, { id: solicitante.id, perfil })).rejects.toMatchObject({ statusCode: 403 });
       await expect(documentoVeiculoService.criar(adm.id, { tipo: 'IPVA', data_vencimento: somarDias(5) }, { id: solicitante.id, perfil })).rejects.toMatchObject({ statusCode: 403 });
     }
   });

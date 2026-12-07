@@ -1,9 +1,7 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { documentoController } from '../controllers/documentoController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
-import { restringirFrotaAdministrativa } from '../middlewares/restringirFrotaAdministrativa';
+import { exigirCapacidade, restringirFrotaPorCapacidade } from '../middlewares/exigirCapacidade';
 
 export const documentoRoutes = Router();
 
@@ -11,10 +9,22 @@ documentoRoutes.get('/vencimentos', documentoController.listarVencimentos);
 
 documentoRoutes.use(autenticar);
 
-// SCRUM-402: documentos do veículo. Mesma matriz dos alertas de vencimento; o Gestor de Frota
-// só atua na frota administrativa. Não há exclusão: a renovação troca o vencimento e audita o anterior.
-const gestoresDeDocumentos = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA);
-const daFrota = restringirFrotaAdministrativa('veiculo-param');
-documentoRoutes.get('/veiculos/:veiculoId', gestoresDeDocumentos, daFrota, documentoController.listarDoVeiculo);
-documentoRoutes.post('/veiculos/:veiculoId', gestoresDeDocumentos, daFrota, documentoController.criarNoVeiculo);
-documentoRoutes.put('/veiculos/:veiculoId/:id', gestoresDeDocumentos, daFrota, documentoController.renovarNoVeiculo);
+// SCRUM-402 / SCRUM-418: documentos do veículo com competência por frota validada na borda e sob lock no service.
+documentoRoutes.get(
+  '/veiculos/:veiculoId',
+  exigirCapacidade('documentos.consultar_veiculo'),
+  restringirFrotaPorCapacidade('documentos.consultar_veiculo', 'veiculo-param'),
+  documentoController.listarDoVeiculo,
+);
+documentoRoutes.post(
+  '/veiculos/:veiculoId',
+  exigirCapacidade('documentos.criar_veiculo'),
+  restringirFrotaPorCapacidade('documentos.criar_veiculo', 'veiculo-param'),
+  documentoController.criarNoVeiculo,
+);
+documentoRoutes.put(
+  '/veiculos/:veiculoId/:id',
+  exigirCapacidade('documentos.renovar_veiculo'),
+  restringirFrotaPorCapacidade('documentos.renovar_veiculo', 'veiculo-param'),
+  documentoController.renovarNoVeiculo,
+);

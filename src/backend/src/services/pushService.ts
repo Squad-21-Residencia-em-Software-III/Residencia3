@@ -2,11 +2,17 @@ import { identificarVinculoPush } from './vinculoNotificacaoPush';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
-import { categoriaPermitida, categoriasDoPerfil } from '../constants/categoriasNotificacao';
+import {
+  categoriaPermitida,
+  categoriaPermitidaNaAutorizacao,
+  categoriasDaAutorizacao,
+  categoriasDoPerfil,
+} from '../constants/categoriasNotificacao';
+import type { AutorizacaoAtual } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { pushAssinaturaModel } from '../models/pushAssinaturaModel';
 
-type AutorPush = { id: number; perfil: string };
+type AutorPush = { id: number; perfil: string; autorizacao?: AutorizacaoAtual };
 
 // Alertas no aparelho (SCRUM-237, contrato em docs/scrum-238-contrato-push.md). Sempre o usuário da sessão:
 // nenhuma rota aceita id de usuário do cliente. Nada aqui altera os avisos dentro do sistema.
@@ -89,20 +95,25 @@ export const pushService = {
     await pushAssinaturaModel.cancelar(usuario.id, endpoint, conexao);
   },
 
-  /** Só as categorias do perfil. Sem escolha registrada, desligada (padrão da SCRUM-236). */
+  /** Só as categorias autorizadas pela classe atual. Sem escolha registrada, desligada (padrão da SCRUM-236). */
   async preferencias(usuario: AutorPush, conexao: Knex = db): Promise<{ categorias: CategoriaPreferencia[] }> {
     const salvas = await pushAssinaturaModel.preferencias(usuario.id, conexao);
+    const permitidas = usuario.autorizacao ? categoriasDaAutorizacao(usuario.autorizacao) : categoriasDoPerfil(usuario.perfil);
     return {
-      categorias: categoriasDoPerfil(usuario.perfil).map(({ codigo, titulo, descricao }) => ({
+      categorias: permitidas.map(({ codigo, titulo, descricao }) => ({
         codigo, titulo, descricao, push: salvas.get(codigo) ?? false,
       })),
     };
   },
 
   async salvarPreferencia(usuario: AutorPush, codigo: string, push: boolean, conexao: Knex): Promise<CategoriaPreferencia> {
-    if (!categoriaPermitida(usuario.perfil, codigo)) throw new AppError('Categoria de alerta não encontrada', 404);
+    const permitida = usuario.autorizacao
+      ? categoriaPermitidaNaAutorizacao(usuario.autorizacao, codigo)
+      : categoriaPermitida(usuario.perfil, codigo);
+    if (!permitida) throw new AppError('Categoria de alerta não encontrada', 404);
     await pushAssinaturaModel.salvarPreferencia(usuario.id, codigo, push, conexao);
-    const { titulo, descricao } = categoriasDoPerfil(usuario.perfil).find((c) => c.codigo === codigo)!;
+    const permitidas = usuario.autorizacao ? categoriasDaAutorizacao(usuario.autorizacao) : categoriasDoPerfil(usuario.perfil);
+    const { titulo, descricao } = permitidas.find((c) => c.codigo === codigo)!;
     return { codigo, titulo, descricao, push };
   },
 };

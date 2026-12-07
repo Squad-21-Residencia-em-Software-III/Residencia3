@@ -1,8 +1,7 @@
 import type { Knex } from 'knex';
 import { configNotificacoes } from '../config/notificacoes';
-import { PERFIS } from '../constants/perfis';
+import { usuariosComCapacidade } from './autorizacaoService';
 import { ORDENS_SVO_EM_CURSO } from '../constants/statusOrdemSvo';
-import { UNIDADES } from '../constants/unidades';
 import type { ExcecaoOdometroRow } from '../models/excecaoOdometroModel';
 import type { SolicitacaoSvo } from '../models/solicitacaoSvoModel';
 import { deslocamentoDaOrdem, evidenciaDaFase } from './evidenciaOdometroTransicao';
@@ -31,27 +30,19 @@ type FaseOdometro = 'SAIDA' | 'CHEGADA';
 const NOME_FASE: Record<FaseOdometro, string> = { SAIDA: 'saída', CHEGADA: 'chegada' };
 
 async function listarAudienciaSvoAtiva(trx: Knex.Transaction): Promise<number[]> {
-  return trx('usuarios as u')
-    .leftJoin('gestores_unidades as gu', 'gu.usuario_id', 'u.id')
-    .leftJoin('unidades as un', function () {
-      this.on('un.id', '=', 'gu.unidade_id').andOnVal('un.nome', '=', UNIDADES.SVO);
-    })
-    .where('u.ativo', true)
-    .andWhere(function () {
-      this.where('u.perfil', PERFIS.ADMINISTRADOR).orWhere(function () {
-        this.where('u.perfil', PERFIS.GESTOR_SVO).whereNotNull('un.id');
-      });
-    })
-    .distinct().orderBy('u.id').pluck('u.id');
+  return usuariosComCapacidade(trx, 'solicitacoes_svo.consultar', 'SVO', {
+    apenasAlcances: ['OPERACAO', 'UNIDADES'],
+    exigirUnidadeSvo: true,
+  });
 }
 
-// Só gestores SVO ativos e associados à unidade SVO (quem decide os pedidos sem foto do SVO)
+// Gestores SVO ativos com permissão de decidir exceções sem foto na operação SVO
 async function listarGestoresSvoAssociados(trx: Knex.Transaction): Promise<number[]> {
-  return trx('usuarios as u')
-    .join('gestores_unidades as gu', 'gu.usuario_id', 'u.id')
-    .join('unidades as un', 'un.id', 'gu.unidade_id')
-    .where({ 'u.ativo': true, 'u.perfil': PERFIS.GESTOR_SVO, 'un.nome': UNIDADES.SVO })
-    .distinct().orderBy('u.id').pluck('u.id');
+  return usuariosComCapacidade(trx, 'odometro.decidir_excecao', 'SVO', {
+    apenasAlcances: ['OPERACAO', 'UNIDADES'],
+    exigirUnidadeSvo: true,
+    excluirCodigoLegado: ['ADMINISTRADOR'],
+  });
 }
 
 function listaDeOrdens(ids: number[]): string {
@@ -83,15 +74,18 @@ const horario = (data: Date | null) => (data ? FORMATO_HORARIO.format(data) : nu
 
 export async function equipeDaOrdem(trx: Knex.Transaction, ordemId: number): Promise<EquipeDaOrdem> {
   const ordem = await trx('ordens_svo as o')
-    .leftJoin('motoristas as m', 'm.id', 'o.motorista_id')
+    .leftJoin('motoristas as m', function () {
+      this.on('m.id', '=', 'o.motorista_id').andOnVal('m.tipo_motorista', '=', 'SVO');
+    })
     .leftJoin('usuarios as u', function () {
-      this.on('u.id', '=', 'm.usuario_id').andOnVal('u.perfil', '=', PERFIS.MOTORISTA_SVO);
+      this.on('u.id', '=', 'm.usuario_id').andOnVal('u.ativo', '=', true);
     })
     .where('o.id', ordemId)
     .first('o.inicio_previsto', 'o.fim_previsto', 'o.veiculo_id', 'o.motorista_id', 'o.equipe_id', 'u.id as motorista_usuario_id');
   const designacoes: { id: number; usuario_id: number }[] = await trx('ordens_svo_integrantes as d')
     .join('usuarios as u', 'u.id', 'd.usuario_id')
-    .where({ 'd.ordem_id': ordemId, 'u.perfil': PERFIS.INTEGRANTE_SVO })
+    .where({ 'd.ordem_id': ordemId, 'u.ativo': true })
+    .whereNull('u.removido_em')
     .whereNull('d.revogado_em')
     .orderBy('d.usuario_id')
     .select('d.id', 'd.usuario_id');
@@ -328,7 +322,7 @@ export const notificacaoSvoService = {
         'e.tipo_operacao': 'SVO', 'e.fase': fase, 'e.status': 'PENDENTE',
         'e.motorista_id': deslocamento.motorista_id, 'o.motorista_id': deslocamento.motorista_id,
         'e.veiculo_id': deslocamento.veiculo_id, 'o.veiculo_id': deslocamento.veiculo_id,
-        'u.ativo': true, 'u.perfil': PERFIS.MOTORISTA_SVO,
+        'u.ativo': true, 'm.tipo_motorista': 'SVO',
       })
       .whereNull('e.encerrada_em')
       .whereIn('o.status', [...ORDENS_SVO_EM_CURSO])
@@ -353,8 +347,11 @@ export const notificacaoSvoService = {
     trx: Knex.Transaction,
   ): Promise<void> {
     if (!configNotificacoes.ativas) return;
-    const ativo = await trx('usuarios')
-      .where({ id: excecao.solicitada_por, perfil: PERFIS.MOTORISTA_SVO, ativo: true }).first('id');
+    const ativo = await trx('usuarios as u')
+      .join('motoristas as m', 'm.usuario_id', 'u.id')
+      .where({ 'u.id': excecao.solicitada_por, 'u.ativo': true, 'm.tipo_motorista': 'SVO' })
+      .whereNull('u.removido_em')
+      .first('u.id');
     if (!ativo) return;
     const aprovada = decisao === 'APROVADA';
     await publicarNotificacao(trx, {

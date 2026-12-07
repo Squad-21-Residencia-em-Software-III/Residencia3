@@ -28,6 +28,7 @@ export interface AtorRBAC {
   codigoLegado: string | null;
   estadoClasse: EstadoClasseAcesso;
   versaoPermissoes: number;
+  versaoAutorizacao?: number;
 }
 
 export interface PerfilAcessoRBAC {
@@ -67,6 +68,7 @@ export const classesAcessoModel = {
         codigoLegado: 'c.codigo_legado',
         estadoClasse: 'c.estado',
         versaoPermissoes: 'c.versao_permissoes',
+        versaoAutorizacao: 'u.versao_autorizacao',
       })
       .where('u.id', id)
       .whereNull('u.removido_em')
@@ -77,6 +79,7 @@ export const classesAcessoModel = {
       id: Number(row.id),
       perfilAcessoId: Number(row.perfilAcessoId),
       versaoPermissoes: Number(row.versaoPermissoes),
+      versaoAutorizacao: Number(row.versaoAutorizacao ?? 1),
     };
   },
 

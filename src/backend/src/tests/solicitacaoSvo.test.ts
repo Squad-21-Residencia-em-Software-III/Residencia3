@@ -14,6 +14,11 @@ vi.mock('../models/unidadeModel', async (importOriginal) => {
 
 vi.mock('../config/database', () => ({ db: { transaction } }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../models/solicitacaoSvoModel', () => ({
   STATUS_SOLICITACAO_SVO: ['EM_TRIAGEM', 'CONFIRMADA', 'EM_ANDAMENTO', 'CONCLUIDA', 'RECUSADA', 'CANCELADA'],
   solicitacaoSvoModel: {

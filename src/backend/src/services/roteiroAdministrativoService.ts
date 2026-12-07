@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
-import { PERFIS } from '../constants/perfis';
+import { carregarAutorizacao, carregarAutorizacaoTravada, permiteCapacidade, possuiConcessao } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import {
@@ -23,7 +23,7 @@ import {
   type RoteiroAdministrativo,
 } from './roteiroAdministrativo';
 
-type AutorRoteiroAdm = Pick<Usuario, 'id' | 'perfil'>;
+type AutorRoteiroAdm = Pick<Usuario, 'id'>;
 type CalcularMapa = ReturnType<typeof criarMapasService>['rota'];
 
 const mapas = criarMapasService({
@@ -76,26 +76,18 @@ export async function garantirGestorRoteiroAdministrativo(
   trx: Knex.Transaction,
   autor: AutorRoteiroAdm,
   unidadeId: number | null,
+  codigo = 'solicitacoes_adm.editar_roteiro',
 ): Promise<void> {
-  const conta = await trx('usuarios')
-    .where({ id: autor.id })
-    .forShare()
-    .first<{ ativo: boolean; perfil: string }>('ativo', 'perfil');
-  if (
-    !conta?.ativo ||
-    conta.perfil !== autor.perfil ||
-    (conta.perfil !== PERFIS.ADMINISTRADOR && conta.perfil !== PERFIS.GESTOR_FROTA)
-  ) {
+  const ator = await carregarAutorizacaoTravada(autor.id, trx).catch(() => null);
+  if (!ator || !possuiConcessao(ator, codigo)) {
     throw new AppError('Você não tem permissão para gerenciar o roteiro administrativo.', 403);
   }
-  if (conta.perfil === PERFIS.GESTOR_FROTA) {
-    const vinculo = unidadeId !== null && await trx('gestores_unidades')
-      .where({ unidade_id: unidadeId, usuario_id: autor.id })
-      .forShare()
-      .first('unidade_id');
-    if (!vinculo) {
-      throw new AppError('Você não tem autorização para gerenciar o roteiro desta unidade.', 403);
-    }
+  const vinculo = unidadeId !== null && await trx('gestores_unidades')
+    .where({ unidade_id: unidadeId, usuario_id: autor.id })
+    .forShare()
+    .first('unidade_id');
+  if (!permiteCapacidade(ator, codigo, { operacao: 'ADM', unidadeAssociada: Boolean(vinculo) })) {
+    throw new AppError('Você não tem autorização para gerenciar o roteiro desta unidade.', 403);
   }
 }
 
@@ -361,11 +353,8 @@ export const roteiroAdministrativoService = {
   async consultar(solicitacaoId: number, autor: AutorRoteiroAdm) {
     exigirMultiplasParadasAtivo();
     return db.transaction(async (trx) => {
-      const conta = await trx('usuarios')
-        .where({ id: autor.id })
-        .forShare()
-        .first<{ ativo: boolean; perfil: string }>('ativo', 'perfil');
-      if (!conta?.ativo || conta.perfil !== autor.perfil) {
+      const ator = await carregarAutorizacaoTravada(autor.id, trx).catch(() => null);
+      if (!ator) {
         throw new AppError('Usuário sem acesso autorizado.', 403);
       }
 
@@ -383,21 +372,21 @@ export const roteiroAdministrativoService = {
         .orderBy('id', 'desc')
         .first();
 
-      let autorizado = conta.perfil === PERFIS.ADMINISTRADOR || solicitacao.solicitante_id === autor.id;
-      if (!autorizado && conta.perfil === PERFIS.GESTOR_FROTA && solicitacao.unidade_id !== null) {
-        autorizado = Boolean(
-          await trx('gestores_unidades')
-            .where({ unidade_id: solicitacao.unidade_id, usuario_id: autor.id })
-            .first('unidade_id'),
-        );
-      }
-      if (!autorizado && conta.perfil === PERFIS.MOTORISTA_FROTA && viagem) {
-        autorizado = Boolean(
-          await trx('motoristas')
-            .where({ id: viagem.motorista_id, usuario_id: autor.id })
-            .first('id'),
-        );
-      }
+      // A concessão da classe define o alcance; titularidade e vínculo são fatos do registro persistido.
+      const unidadeAssociada = solicitacao.unidade_id !== null && Boolean(
+        await trx('gestores_unidades')
+          .where({ unidade_id: solicitacao.unidade_id, usuario_id: autor.id })
+          .first('unidade_id'),
+      );
+      const vinculado = viagem ? Boolean(
+        await trx('motoristas')
+          .where({ id: viagem.motorista_id, usuario_id: autor.id })
+          .first('id'),
+      ) : false;
+      const titularId = solicitacao.solicitante_id;
+      const autorizado = permiteCapacidade(ator, 'solicitacoes_adm.consultar_roteiro', {
+        operacao: 'ADM', titularId, unidadeAssociada, vinculado,
+      }) || permiteCapacidade(ator, 'solicitacoes_adm.consultar_proprias', { operacao: 'ADM', titularId });
       if (!autorizado) {
         throw new AppError('Você não tem permissão para consultar este roteiro administrativo.', 403);
       }
@@ -422,7 +411,7 @@ export const roteiroAdministrativoService = {
       if (!solicitacao) {
         throw new AppError('Solicitação de viagem não encontrada', 404);
       }
-      await garantirGestorRoteiroAdministrativo(trx, autor, solicitacao.unidade_id);
+      await garantirGestorRoteiroAdministrativo(trx, autor, solicitacao.unidade_id, 'solicitacoes_adm.consultar_versoes');
       return roteiroAdministrativoModel.listarVersoesPorSolicitacao(solicitacaoId, trx);
     });
   },
@@ -434,7 +423,7 @@ export const roteiroAdministrativoService = {
     calcular: CalcularMapa = mapas.rota,
   ) {
     exigirMultiplasParadasAtivo();
-    if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_FROTA) {
+    if (!possuiConcessao(await carregarAutorizacao(autor.id, db), 'solicitacoes_adm.editar_roteiro')) {
       throw new AppError('Você não tem permissão para revisar o roteiro administrativo.', 403);
     }
     const revisao = revisaoRoteiroAdministrativoSchema.parse(entrada);

@@ -3,83 +3,55 @@ import { solicitacaoViagemController } from '../controllers/solicitacaoViagemCon
 import { disponibilidadeController } from '../controllers/disponibilidadeController';
 import { roteiroAdministrativoController } from '../controllers/roteiroAdministrativoController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 import { exigirRecursoAtivo } from '../middlewares/exigirRecursoAtivo';
-import { PERFIS, PERFIS_SOLICITANTES } from '../constants/perfis';
 
 export const solicitacaoViagemRoutes = Router();
 
-// Exige autenticação para acessar as rotas
+// Exige autenticação; cada rota exige a capacidade efetiva da classe (SCRUM-418).
 solicitacaoViagemRoutes.use(autenticar);
 
-// Perfis autorizados a listar e analisar solicitações de viagem administrativas
-// GESTOR_SVO acompanha apenas suas próprias solicitações em /minhas
-const ANALISTAS_ADMINISTRATIVOS = [PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA];
-
 // Lista as solicitações administrativas encaminhadas para análise
-solicitacaoViagemRoutes.get(
-  '/',
-  autorizar(...ANALISTAS_ADMINISTRATIVOS),
-  solicitacaoViagemController.listar
-);
+solicitacaoViagemRoutes.get('/', exigirCapacidade('solicitacoes_adm.consultar'), solicitacaoViagemController.listar);
 
-// Lista as solicitações do próprio usuário, com o status da aprovação, motivo de recusa e agendamento
-solicitacaoViagemRoutes.get(
-  '/minhas',
-  solicitacaoViagemController.listarMinhas
-);
+// Solicitações do próprio usuário, com status, motivo de recusa e agendamento
+solicitacaoViagemRoutes.get('/minhas', exigirCapacidade('solicitacoes_adm.consultar_proprias'), solicitacaoViagemController.listarMinhas);
 
 // Registra uma nova solicitação de viagem
-solicitacaoViagemRoutes.post(
-  '/',
-  autorizar(...PERFIS_SOLICITANTES),
-  solicitacaoViagemController.criar
-);
+solicitacaoViagemRoutes.post('/', exigirCapacidade('solicitacoes_adm.criar'), solicitacaoViagemController.criar);
 
-// Consulta a disponibilidade para uma solicitação (RF16: Gestor de Frota e Administrador)
+// Consulta a disponibilidade para uma solicitação (RF16)
 solicitacaoViagemRoutes.get(
   '/:id/disponibilidade',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  disponibilidadeController.consultar
+  exigirCapacidade('solicitacoes_adm.disponibilidade'),
+  disponibilidadeController.consultar,
 );
 
-// Aprova ou recusa uma solicitação pendente (somente Administrador ou Gestor de Frota)
-solicitacaoViagemRoutes.patch(
-  '/:id/aprovar',
-  autorizar(...ANALISTAS_ADMINISTRATIVOS),
-  solicitacaoViagemController.aprovar
-);
-
-solicitacaoViagemRoutes.patch(
-  '/:id/recusar',
-  autorizar(...ANALISTAS_ADMINISTRATIVOS),
-  solicitacaoViagemController.recusar
-);
+// Aprova ou recusa uma solicitação pendente
+solicitacaoViagemRoutes.patch('/:id/aprovar', exigirCapacidade('solicitacoes_adm.aprovar'), solicitacaoViagemController.aprovar);
+solicitacaoViagemRoutes.patch('/:id/recusar', exigirCapacidade('solicitacoes_adm.recusar'), solicitacaoViagemController.recusar);
 
 // Exclusão lógica da solicitação elegível sem perda de auditoria (SCRUM-317)
-solicitacaoViagemRoutes.delete(
-  '/:id',
-  autorizar(...PERFIS_SOLICITANTES),
-  solicitacaoViagemController.excluir
-);
+solicitacaoViagemRoutes.delete('/:id', exigirCapacidade('solicitacoes_adm.excluir'), solicitacaoViagemController.excluir);
 
 // Roteiro administrativo versionado com múltiplas paradas (SCRUM-281)
 solicitacaoViagemRoutes.get(
   '/:id/roteiro',
   exigirRecursoAtivo('multiplasParadas'),
-  roteiroAdministrativoController.consultar
+  exigirCapacidade('solicitacoes_adm.consultar_roteiro'),
+  roteiroAdministrativoController.consultar,
 );
 
 solicitacaoViagemRoutes.get(
   '/:id/roteiro/versoes',
   exigirRecursoAtivo('multiplasParadas'),
-  autorizar(...ANALISTAS_ADMINISTRATIVOS),
-  roteiroAdministrativoController.historico
+  exigirCapacidade('solicitacoes_adm.consultar_versoes'),
+  roteiroAdministrativoController.historico,
 );
 
 solicitacaoViagemRoutes.put(
   '/:id/roteiro',
   exigirRecursoAtivo('multiplasParadas'),
-  autorizar(...ANALISTAS_ADMINISTRATIVOS),
-  roteiroAdministrativoController.revisar
+  exigirCapacidade('solicitacoes_adm.editar_roteiro'),
+  roteiroAdministrativoController.revisar,
 );

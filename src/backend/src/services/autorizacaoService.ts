@@ -5,6 +5,7 @@ import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
 import {
   classesAcessoModel,
+  type AlcanceRBAC,
   type AtorRBAC,
   type ConcessaoRBAC,
   type ConexaoRBAC,
@@ -19,7 +20,7 @@ export interface AutorizacaoAtual extends AtorRBAC {
 }
 
 // Os vínculos vêm de consultas do domínio sobre o recurso persistido.
-interface RecursoAutorizavel {
+export interface RecursoAutorizavel {
   operacao: OperacaoRBAC;
   titularId?: number;
   vinculado?: boolean;
@@ -45,6 +46,53 @@ export async function carregarAutorizacaoDaSessao(token: string, trx: Knex.Trans
   const { authService } = await import('./authService.js');
   const usuario = await authService.usuarioDoToken(token, trx, bloquear);
   return carregarAutorizacao(usuario.id, trx);
+}
+
+// Revalida a autoridade vigente dentro da mutação. Trava a classe antes da conta, a mesma ordem das
+// edições administrativas, para que D50 e reatribuições concorrentes sejam vistos ou aguardem.
+export async function carregarAutorizacaoTravada(id: number, trx: Knex.Transaction): Promise<AutorizacaoAtual> {
+  const tabelaUsuarios = typeof trx === 'function' ? trx('usuarios') : undefined;
+  if (tabelaUsuarios && typeof tabelaUsuarios.where === 'function') {
+    const conta = await tabelaUsuarios.where({ id }).first<{ perfil_acesso_id: number } | undefined>('perfil_acesso_id');
+    if (conta) await trx('perfis_acesso').where({ id: conta.perfil_acesso_id }).forShare().first('id');
+    await trx('usuarios').where({ id }).forShare().first('id');
+  }
+  return carregarAutorizacao(id, trx);
+}
+
+export async function autorizarNaTransacao(
+  trx: Knex.Transaction,
+  usuarioId: number,
+  codigo: string,
+  recurso: RecursoAutorizavel,
+  mensagem?: string,
+): Promise<AutorizacaoAtual> {
+  const ator = await carregarAutorizacaoTravada(usuarioId, trx);
+  exigirCapacidade(ator, codigo, recurso, mensagem);
+  return ator;
+}
+
+// Autoriza uma ação da operação SVO com a associação vigente à unidade quando o alcance exige.
+// Em transação, trava classe e conta antes de decidir.
+export async function autorizarOperacaoSvo(
+  conn: ConexaoRBAC,
+  usuarioId: number,
+  codigo: string,
+  mensagem?: string,
+): Promise<AutorizacaoAtual> {
+  const emTransacao = typeof (conn as Knex.Transaction).commit === 'function';
+  const ator = emTransacao
+    ? await carregarAutorizacaoTravada(usuarioId, conn as Knex.Transaction)
+    : await carregarAutorizacao(usuarioId, conn);
+  const concessao = concessaoDaOperacao(ator, codigo, 'SVO');
+  const unidadeAssociada = concessao?.alcance === 'UNIDADES'
+    ? await vinculacaoUnidadeSvo(ator, conn, emTransacao)
+    : undefined;
+  if (concessao?.alcance === 'UNIDADES' && !unidadeAssociada) {
+    throw new AppError('Você não está associado à unidade SVO', 403);
+  }
+  exigirCapacidade(ator, codigo, { operacao: 'SVO', unidadeAssociada }, mensagem);
+  return ator;
 }
 
 export function consultarComAutorizacao<T>(
@@ -78,6 +126,77 @@ export function permiteCapacidade(
   }
 }
 
+const NEGATIVA = 'Você não tem permissão para acessar este recurso';
+
+// Operações de frota (ADM/SVO) em que a classe do ator tem alguma concessão da ação.
+export function operacoesConcedidas(ator: AutorizacaoAtual, codigo: string): ('ADM' | 'SVO')[] {
+  const operacoes = ator.concessoes
+    .filter((c) => c.codigo === codigo && (c.operacao === 'ADM' || c.operacao === 'SVO'))
+    .map((c) => c.operacao as 'ADM' | 'SVO');
+  return [...new Set(operacoes)];
+}
+
+export function possuiConcessao(ator: AutorizacaoAtual, codigo: string): boolean {
+  return ator.concessoes.some((c) => c.codigo === codigo);
+}
+
+export function concessaoDaOperacao(ator: AutorizacaoAtual, codigo: string, operacao: OperacaoRBAC): ConcessaoRBAC | undefined {
+  return ator.concessoes.find((c) => c.codigo === codigo && c.operacao === operacao);
+}
+
+// Negação por padrão: lança 403 sem revelar a configuração da classe.
+export function exigirCapacidade(
+  ator: AutorizacaoAtual,
+  codigo: string,
+  recurso: RecursoAutorizavel,
+  mensagem: string = NEGATIVA,
+): void {
+  if (!permiteCapacidade(ator, codigo, recurso)) throw new AppError(mensagem, 403);
+}
+
+export function operacaoDaFrota(tipoFrota: string): 'ADM' | 'SVO' | null {
+  return tipoFrota === 'ADMINISTRATIVA' ? 'ADM' : tipoFrota === 'SVO' ? 'SVO' : null;
+}
+
+// Autoriza uma ação ligada a uma frota persistida (ADMINISTRATIVA -> ADM, SVO -> SVO).
+export async function autorizarNaFrota(
+  conn: ConexaoRBAC,
+  usuarioId: number,
+  codigo: string,
+  tipoFrota: string,
+  mensagem: string = NEGATIVA,
+): Promise<AutorizacaoAtual> {
+  const operacao = operacaoDaFrota(tipoFrota);
+  if (!operacao) throw new AppError(mensagem, 403);
+  const emTransacao = typeof (conn as Knex.Transaction).commit === 'function';
+  const ator = emTransacao
+    ? await carregarAutorizacaoTravada(usuarioId, conn as Knex.Transaction)
+    : await carregarAutorizacao(usuarioId, conn);
+  const concessao = concessaoDaOperacao(ator, codigo, operacao);
+  const unidadeAssociada = operacao === 'SVO' && concessao?.alcance === 'UNIDADES'
+    ? await vinculacaoUnidadeSvo(ator, conn, emTransacao)
+    : undefined;
+  if (operacao === 'SVO' && concessao?.alcance === 'UNIDADES' && !unidadeAssociada) {
+    throw new AppError('Você não está associado à unidade SVO', 403);
+  }
+  exigirCapacidade(ator, codigo, { operacao, unidadeAssociada }, mensagem);
+  return ator;
+}
+
+// Frotas em que a classe do ator possui acesso gerencial (OPERACAO ou UNIDADES válida).
+export async function frotasGerenciaisAutorizadas(
+  conn: ConexaoRBAC,
+  ator: AutorizacaoAtual,
+  codigo: string,
+): Promise<('ADMINISTRATIVA' | 'SVO')[]> {
+  const frotas: ('ADMINISTRATIVA' | 'SVO')[] = [];
+  if (permiteCapacidade(ator, codigo, { operacao: 'ADM' })) frotas.push('ADMINISTRATIVA');
+  const precisaSvo = ator.concessoes.some((c) => c.codigo === codigo && c.operacao === 'SVO' && c.alcance === 'UNIDADES');
+  const unidadeAssociada = precisaSvo ? await vinculacaoUnidadeSvo(ator, conn) : undefined;
+  if (permiteCapacidade(ator, codigo, { operacao: 'SVO', unidadeAssociada })) frotas.push('SVO');
+  return frotas;
+}
+
 export function exigirCapacidadeGlobal(ator: AutorizacaoAtual, codigo: string): void {
   if (!permiteCapacidade(ator, codigo, { operacao: 'GLOBAL' })) {
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
@@ -88,6 +207,48 @@ export function exigirCapacidadePropria(ator: AutorizacaoAtual, codigo: string):
   if (!permiteCapacidade(ator, codigo, { operacao: 'GLOBAL', titularId: ator.id })) {
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
   }
+}
+
+// IDs de usuários ativos (não removidos) cuja classe ativa possui a capacidade e operação informadas.
+export async function usuariosComCapacidade(
+  conn: ConexaoRBAC,
+  codigo: string,
+  operacao: OperacaoRBAC,
+  opcoes?: {
+    apenasAlcances?: AlcanceRBAC[];
+    somenteIds?: number[];
+    exigirUnidadeSvo?: boolean;
+    excluirCodigoLegado?: string[];
+  },
+): Promise<number[]> {
+  const q = conn('usuarios as u')
+    .join('perfis_acesso as pa', 'pa.id', 'u.perfil_acesso_id')
+    .join('perfil_permissoes as pp', 'pp.perfil_acesso_id', 'pa.id')
+    .join('permissoes as p', 'p.id', 'pp.permissao_id')
+    .where({
+      'u.ativo': true,
+      'pa.estado': 'ATIVO',
+      'p.codigo': codigo,
+      'pp.operacao': operacao,
+      'p.bloqueada': false,
+    })
+    .whereNull('u.removido_em')
+    .andWhere((w) => w.where('p.reservada', false).orWhere('pa.codigo_legado', ADMIN_ORIGINAL));
+  if (opcoes?.apenasAlcances?.length) q.whereIn('pp.alcance', opcoes.apenasAlcances);
+  if (opcoes?.somenteIds?.length) q.whereIn('u.id', opcoes.somenteIds);
+  if (opcoes?.excluirCodigoLegado?.length) {
+    q.andWhere((w) => w.whereNull('pa.codigo_legado').orWhereNotIn('pa.codigo_legado', opcoes.excluirCodigoLegado!));
+  }
+  if (opcoes?.exigirUnidadeSvo) {
+    q.andWhere((w) => w.whereNot('pp.alcance', 'UNIDADES').orWhereExists(
+      conn('gestores_unidades as gu')
+        .join('unidades as un', 'un.id', 'gu.unidade_id')
+        .whereRaw('gu.usuario_id = u.id')
+        .where('un.nome', UNIDADES.SVO),
+    ));
+  }
+  const rows = await q.distinct('u.id').orderBy('u.id').pluck('u.id');
+  return rows.map(Number);
 }
 
 export function vinculacaoUnidadeSvo(ator: AutorizacaoAtual, conexao: ConexaoRBAC, travar = false): Promise<boolean> {

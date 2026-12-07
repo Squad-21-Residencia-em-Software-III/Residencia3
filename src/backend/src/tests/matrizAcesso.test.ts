@@ -23,45 +23,24 @@ const { stubDeService, associadoAoSvo } = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
-vi.mock('../models/classesAcessoModel', () => ({
-  classesAcessoModel: {
-    buscarAtor: async () => {
-      const { id, perfil, ativo } = await authService.usuarioDoToken('token-teste');
-      return { id, ativo, estadoClasse: 'ATIVO', codigoLegado: perfil, perfilAcessoId: id };
+vi.mock('../models/classesAcessoModel', async () => {
+  const { concessoesLegadasDoPerfil } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: {
+      buscarAtor: async () => {
+        const { id, perfil, ativo } = await authService.usuarioDoToken('token-teste');
+        return {
+          id, nome: perfil, perfilLegado: perfil, ativo, estadoClasse: 'ATIVO',
+          codigoLegado: perfil, perfilAcessoId: id, nomeClasse: perfil, versaoPermissoes: 1, versaoAutorizacao: 1,
+        };
+      },
+      buscarConcessoes: async () => {
+        const { perfil } = await authService.usuarioDoToken('token-teste');
+        return concessoesLegadasDoPerfil(perfil);
+      },
     },
-    buscarConcessoes: async () => {
-      const { perfil } = await authService.usuarioDoToken('token-teste');
-      const documento = { codigo: 'documentos.consultar_vencimentos', operacao: 'ADM', alcance: 'OPERACAO' };
-      const veiculosSvo = ['veiculos.disponiveis', 'veiculos.ocupacao'].map((codigo) => ({
-        codigo, operacao: 'SVO', alcance: perfil === 'ADMINISTRADOR' ? 'OPERACAO' : 'UNIDADES',
-      }));
-      const criarAdm = { codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' };
-      const criarSvo = { ...veiculosSvo[0], codigo: criarAdm.codigo };
-      const abastecimentosAdm = { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
-      const manutencaoAdm = { ...abastecimentosAdm, codigo: 'manutencoes.consultar' };
-      const manutencaoSvo = { ...manutencaoAdm, operacao: 'SVO' };
-      const abastecimentosSvo = { ...abastecimentosAdm, operacao: 'SVO' };
-      const unidades = { codigo: 'unidades.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' };
-      const unidadesAdmin = ['unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico',
-          'unidades.editar_localizacao', 'unidades.associar_gestor', 'unidades.remover_gestor']
-        .map((codigo) => ({ ...unidades, codigo }));
-      const legadas = perfil === 'ADMINISTRADOR' ? [
-        { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' },
-        documento, criarAdm, criarSvo, ...veiculosSvo, abastecimentosAdm, abastecimentosSvo, manutencaoAdm, manutencaoSvo, unidades, ...unidadesAdmin,
-        { codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true, bloqueada: false },
-        { codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false, bloqueada: false },
-      ] : perfil === 'GESTOR_FROTA' ? [documento, criarAdm, abastecimentosAdm, manutencaoAdm, unidades]
-        : perfil === 'GESTOR_SVO' ? [criarSvo, ...veiculosSvo, unidades]
-        : perfil === 'MOTORISTA_FROTA' ? [{ ...abastecimentosAdm, alcance: 'VINCULADO' }, unidades]
-        : perfil === 'MOTORISTA_SVO' ? [{ ...abastecimentosSvo, alcance: 'VINCULADO' }, unidades]
-        : perfil === 'SOLICITANTE' ? [unidades]
-        : [];
-      return [...legadas, ...['notificacoes.consultar', 'notificacoes.marcar_lidas', 'notificacoes.assinar_push', 'notificacoes.cancelar_push',
-        'notificacoes.consultar_push', 'notificacoes.consultar_preferencias', 'notificacoes.editar_preferencias']
-        .map((codigo) => ({ codigo, operacao: 'GLOBAL', alcance: 'PROPRIO' }))];
-    },
-  },
-}));
+  };
+});
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: { estaAssociadoPorNome: vi.fn(async () => associadoAoSvo.valor) },
 }));

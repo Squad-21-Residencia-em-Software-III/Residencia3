@@ -252,7 +252,20 @@ type LinhaAcompanhamento = Multa & {
  * Multas no escopo do perfil com a conferência mais recente (por data da consulta) e as situações
  * derivadas. `hoje` (YYYY-MM-DD) substitui o dia civil atual apenas em testes.
  */
-function consultaAcompanhamento(conexao: Knex, apenasAdministrativa: boolean, hoje?: string) {
+export type EscopoFrotaMulta = boolean | 'ADMINISTRATIVA' | 'SVO' | undefined;
+
+function frotaRestritaDe(escopo: EscopoFrotaMulta): 'ADMINISTRATIVA' | 'SVO' | null {
+  if (escopo === true || escopo === 'ADMINISTRATIVA') return 'ADMINISTRATIVA';
+  if (escopo === 'SVO') return 'SVO';
+  return null;
+}
+
+function tipoMotoristaDaFrota(frota: 'ADMINISTRATIVA' | 'SVO'): 'FROTA' | 'SVO' {
+  return frota === 'SVO' ? 'SVO' : 'FROTA';
+}
+
+function consultaAcompanhamento(conexao: Knex, escopo: EscopoFrotaMulta, hoje?: string) {
+  const frota = frotaRestritaDe(escopo);
   const dia = hoje ? '?::date' : '(CURRENT_TIMESTAMP AT TIME ZONE ?)::date';
   const valorDia = hoje ?? FUSO_MULTAS;
   return conexao('multas')
@@ -260,10 +273,10 @@ function consultaAcompanhamento(conexao: Knex, apenasAdministrativa: boolean, ho
       SELECT c.id, c.fonte, c.canal, c.resultado, c.situacao_fonte, c.consultado_em, c.versao_identificacao
         FROM multas_conferencias c
        WHERE c.multa_id = multas.id
-         AND (NOT ?::boolean OR c.tipo_frota_conferido = 'ADMINISTRATIVA')
+         AND (?::text IS NULL OR c.tipo_frota_conferido = ?::text)
        ORDER BY c.consultado_em DESC, c.id DESC
        LIMIT 1
-    ) uc ON true`, [apenasAdministrativa])
+    ) uc ON true`, [frota, frota])
     .select(
       'multas.*',
       conexao.raw("to_char(multas.data_vencimento, 'YYYY-MM-DD') AS vencimento_civil"),
@@ -301,15 +314,18 @@ function consultaAcompanhamento(conexao: Knex, apenasAdministrativa: boolean, ho
       'uc.versao_identificacao as uc_versao_identificacao'
     )
     .modify((q) => {
-      if (!apenasAdministrativa) return;
-      q.whereIn('multas.veiculo_id', conexao('veiculos').select('id').where('tipo_frota', 'ADMINISTRATIVA'));
+      if (!frota) return;
+      const tipoMot = tipoMotoristaDaFrota(frota);
+      q.whereIn('multas.veiculo_id', conexao('veiculos').select('id').where('tipo_frota', frota));
       q.select(conexao.raw(`multas.motorista_id IS NOT NULL AND NOT EXISTS (
-        SELECT 1 FROM motoristas WHERE motoristas.id = multas.motorista_id AND tipo_motorista = 'FROTA'
-      ) AS somente_leitura`));
+        SELECT 1 FROM motoristas WHERE motoristas.id = multas.motorista_id AND tipo_motorista = ?
+      ) AS somente_leitura`, [tipoMot]));
     });
 }
 
-function aplicarFiltros(q: Knex.QueryBuilder, filtros: FiltrosListagemMultas, apenasAdministrativa = false): void {
+function aplicarFiltros(q: Knex.QueryBuilder, filtros: FiltrosListagemMultas, escopo: EscopoFrotaMulta = false): void {
+  const frota = frotaRestritaDe(escopo);
+  const tipoMot = frota ? tipoMotoristaDaFrota(frota) : null;
   if (filtros.busca) {
     const termo = filtros.busca.toLocaleLowerCase('pt-BR');
     q.whereRaw(`(strpos(lower(coalesce(m.id_infracao, '')), ?) > 0
@@ -319,8 +335,8 @@ function aplicarFiltros(q: Knex.QueryBuilder, filtros: FiltrosListagemMultas, ap
       OR strpos(m.id::text, ?) > 0
       OR EXISTS (SELECT 1 FROM veiculos v WHERE v.id = m.veiculo_id AND strpos(lower(v.placa), ?) > 0)
       OR EXISTS (SELECT 1 FROM motoristas mot JOIN usuarios mu ON mu.id = mot.usuario_id WHERE mot.id = m.motorista_id
-          AND (? = false OR mot.tipo_motorista = 'FROTA') AND strpos(lower(mu.nome), ?) > 0))`,
-      [termo, termo, termo, termo, termo, termo, apenasAdministrativa, termo]);
+          AND (?::text IS NULL OR mot.tipo_motorista = ?::text) AND strpos(lower(mu.nome), ?) > 0))`,
+      [termo, termo, termo, termo, termo, termo, tipoMot, tipoMot, termo]);
   }
   if (filtros.status_pagamento) q.where('m.status_pagamento', filtros.status_pagamento);
   if (filtros.situacao_vencimento) q.where('m.situacao_vencimento', filtros.situacao_vencimento);
@@ -376,12 +392,13 @@ function normalizarAcompanhamento({
   };
 }
 
-function consultaConferencias(conexao: Knex, multaId: number, apenasAdministrativa = false) {
+function consultaConferencias(conexao: Knex, multaId: number, escopo: EscopoFrotaMulta = false) {
+  const frota = frotaRestritaDe(escopo);
   return conexao('multas_conferencias as c')
     .innerJoin('multas as m', 'm.id', 'c.multa_id')
     .innerJoin('usuarios as autor', 'autor.id', 'c.autor_id')
     .where('c.multa_id', multaId)
-    .modify((q) => { if (apenasAdministrativa) q.where('c.tipo_frota_conferido', 'ADMINISTRATIVA'); })
+    .modify((q) => { if (frota) q.where('c.tipo_frota_conferido', frota); })
     .select(
       'c.id',
       'c.multa_id',
@@ -431,9 +448,10 @@ export const multaModel = {
   },
 
   async buscarPossivelDuplicidadeFraca(
-    params: { veiculo_id: number; dataCivil: string; valor: number; excluirId?: number; apenasAdministrativa?: boolean },
+    params: { veiculo_id: number; dataCivil: string; valor: number; excluirId?: number; apenasAdministrativa?: EscopoFrotaMulta },
     conexao: Knex = db
   ): Promise<boolean> {
+    const frota = frotaRestritaDe(params.apenasAdministrativa);
     const consulta = conexao('multas')
       .select('id')
       .where({ veiculo_id: params.veiculo_id, valor: params.valor })
@@ -442,9 +460,9 @@ export const multaModel = {
     if (params.excluirId !== undefined) {
       consulta.whereNot('id', params.excluirId);
     }
-    if (params.apenasAdministrativa) {
+    if (frota) {
       consulta.where((q) => q.whereNull('motorista_id').orWhereIn(
-        'motorista_id', conexao('motoristas').select('id').where('tipo_motorista', 'FROTA')
+        'motorista_id', conexao('motoristas').select('id').where('tipo_motorista', tipoMotoristaDaFrota(frota))
       ));
     }
     const encontrada = await consulta.first();
@@ -479,7 +497,7 @@ export const multaModel = {
 
   async listar(
     limite = LIMITE_MAXIMO_MULTAS,
-    apenasAdministrativa = false,
+    apenasAdministrativa: EscopoFrotaMulta = false,
     filtros: FiltrosListagemMultas = {},
     hoje?: string,
     conexao: Knex = db
@@ -499,7 +517,7 @@ export const multaModel = {
   },
 
   /** Contagens no escopo do perfil; `total_filtrado` usa os mesmos filtros da listagem. */
-  async resumo(apenasAdministrativa = false, filtros: FiltrosListagemMultas = {}, hoje?: string, conexao: Knex = db): Promise<ResumoMultas> {
+  async resumo(apenasAdministrativa: EscopoFrotaMulta = false, filtros: FiltrosListagemMultas = {}, hoje?: string, conexao: Knex = db): Promise<ResumoMultas> {
     return conexao.transaction(async (trx) => {
       const base = () => trx.from(consultaAcompanhamento(trx, apenasAdministrativa, hoje).as('m'));
       const [totais] = await base().select(
@@ -540,7 +558,7 @@ export const multaModel = {
   },
 
   /** Situação consolidada da verificação de uma multa (mesma regra da listagem). */
-  async buscarVerificacao(id: number, conexao: Knex = db, apenasAdministrativa = false): Promise<VerificacaoMulta | undefined> {
+  async buscarVerificacao(id: number, conexao: Knex = db, apenasAdministrativa: EscopoFrotaMulta = false): Promise<VerificacaoMulta | undefined> {
     const linha: LinhaAcompanhamento | undefined = await conexao
       .from(consultaAcompanhamento(conexao, apenasAdministrativa).as('m'))
       .select('m.*')
@@ -571,7 +589,7 @@ export const multaModel = {
       .first<{ id: number; multa_id: number; hash_requisicao: string }>('id', 'multa_id', 'hash_requisicao');
   },
 
-  async buscarConferencia(id: number, multaId: number, trx: Knex.Transaction, apenasAdministrativa = false): Promise<ConferenciaMulta | undefined> {
+  async buscarConferencia(id: number, multaId: number, trx: Knex.Transaction, apenasAdministrativa: EscopoFrotaMulta = false): Promise<ConferenciaMulta | undefined> {
     const [conferencia] = await consultaConferencias(trx, multaId, apenasAdministrativa).where('c.id', id);
     return conferencia ? normalizarConferencia(conferencia) : undefined;
   },
@@ -584,7 +602,7 @@ export const multaModel = {
     return normalizarConferencia(conferencia);
   },
 
-  async listarConferencias(multaId: number, conexao: Knex = db, cursor?: { antes_em: string; antes_id: number }, apenasAdministrativa = false): Promise<ConferenciaMulta[]> {
+  async listarConferencias(multaId: number, conexao: Knex = db, cursor?: { antes_em: string; antes_id: number }, apenasAdministrativa: EscopoFrotaMulta = false): Promise<ConferenciaMulta[]> {
     const linhas = await consultaConferencias(conexao, multaId, apenasAdministrativa)
       .modify((q) => { if (cursor) q.whereRaw('(c.consultado_em, c.id) < (?::timestamptz, ?)', [cursor.antes_em, cursor.antes_id]); })
       .orderBy('c.consultado_em', 'desc')
@@ -623,7 +641,9 @@ export const multaModel = {
     });
   },
 
-  async listarHistoricoVinculo(multaId: number, conexao: Knex, apenasAdministrativa: boolean): Promise<HistoricoVinculo[]> {
+  async listarHistoricoVinculo(multaId: number, conexao: Knex, escopo: EscopoFrotaMulta): Promise<HistoricoVinculo[]> {
+    const frota = frotaRestritaDe(escopo);
+    const tipoMot = frota ? tipoMotoristaDaFrota(frota) : null;
     return conexao('multas_vinculos_historico as h')
       .innerJoin('usuarios as autor', 'autor.id', 'h.autor_id')
       .leftJoin('motoristas as ma', 'ma.id', 'h.motorista_anterior_id')
@@ -645,17 +665,17 @@ export const multaModel = {
         'h.versao_anterior',
         'h.versao_nova',
         'h.decidido_em',
-        apenasAdministrativa
-          ? conexao.raw("CASE WHEN ma.tipo_motorista = 'FROTA' THEN h.motorista_anterior_id ELSE NULL END AS motorista_anterior_id")
+        tipoMot
+          ? conexao.raw(`CASE WHEN ma.tipo_motorista = ? THEN h.motorista_anterior_id ELSE NULL END AS motorista_anterior_id`, [tipoMot])
           : 'h.motorista_anterior_id',
-        apenasAdministrativa
-          ? conexao.raw("CASE WHEN ma.tipo_motorista = 'FROTA' THEN ua.nome ELSE NULL END AS motorista_anterior_nome")
+        tipoMot
+          ? conexao.raw(`CASE WHEN ma.tipo_motorista = ? THEN ua.nome ELSE NULL END AS motorista_anterior_nome`, [tipoMot])
           : 'ua.nome as motorista_anterior_nome',
-        apenasAdministrativa
-          ? conexao.raw("CASE WHEN mn.tipo_motorista = 'FROTA' THEN h.motorista_novo_id ELSE NULL END AS motorista_novo_id")
+        tipoMot
+          ? conexao.raw(`CASE WHEN mn.tipo_motorista = ? THEN h.motorista_novo_id ELSE NULL END AS motorista_novo_id`, [tipoMot])
           : 'h.motorista_novo_id',
-        apenasAdministrativa
-          ? conexao.raw("CASE WHEN mn.tipo_motorista = 'FROTA' THEN un.nome ELSE NULL END AS motorista_novo_nome")
+        tipoMot
+          ? conexao.raw(`CASE WHEN mn.tipo_motorista = ? THEN un.nome ELSE NULL END AS motorista_novo_nome`, [tipoMot])
           : 'un.nome as motorista_novo_nome',
         'h.autor_id',
         'autor.nome as autor_nome'

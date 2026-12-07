@@ -21,7 +21,19 @@ import { viagemModel, type ViagemDetalhada } from '../models/viagemModel';
 import { unidadeModel } from '../models/unidadeModel';
 import type { CriarViagemInput, ReprogramarViagemAdministrativaInput, TipoOperacao } from '../validators/viagemSchemas';
 import { travarAgendaSvo, validarAgendaSvo } from './agendaSvoService';
-import { garantirPerfilOperacional } from './autorizacaoOperacionalSvo';
+import { garantirMotoristaSvoResponsavel } from './autorizacaoOperacionalSvo';
+import {
+  autorizarNaFrota,
+  autorizarOperacaoSvo,
+  carregarAutorizacao,
+  carregarAutorizacaoTravada,
+  concessaoDaOperacao,
+  exigirCapacidade,
+  frotasGerenciaisAutorizadas,
+  operacaoDaFrota,
+  permiteCapacidade,
+  vinculacaoUnidadeSvo,
+} from './autorizacaoService';
 import { concluirOperacao, deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, registrarEvidenciaNaTransicao, validarProgressaoOdometroSvo } from './evidenciaOdometroTransicao';
 import {
   gestorCompetenteGps,
@@ -69,7 +81,7 @@ import {
 
 interface Autor {
   id: number;
-  perfil: Perfil;
+  perfil?: Perfil;
 }
 
 type CriarViagemFrotaInput = Extract<CriarViagemInput, { tipo_operacao: 'ADMINISTRATIVA' }>;
@@ -142,40 +154,40 @@ export async function garantirAcessoAoRegistro(
   trx: Knex.Transaction,
   autor: Autor,
   tipo: TipoOperacao,
-  viagem: { motorista_id: number }
+  viagem: { motorista_id: number },
+  codigo = 'viagens.consultar',
 ): Promise<void> {
-  if (
-    autor.perfil === PERFIS.MOTORISTA_FROTA ||
-    autor.perfil === PERFIS.MOTORISTA_SVO
-  ) {
-    const tipoPermitido =
-      autor.perfil === PERFIS.MOTORISTA_FROTA
-        ? 'ADMINISTRATIVA'
-        : 'SVO';
-
-    if (tipo !== tipoPermitido) {
-      throw new AppError(
-        'Você não tem permissão para esta viagem',
-        403
-      );
-    }
-
+  const operacao = operacaoDaFrota(tipo);
+  if (!operacao) throw new AppError('Você não tem permissão para esta viagem', 403);
+  const ator = await carregarAutorizacaoTravada(autor.id, trx);
+  const concessao = concessaoDaOperacao(ator, codigo, operacao);
+  if (!concessao) {
+    throw new AppError('Você não tem permissão para gerenciar este tipo de viagem', 403);
+  }
+  if (concessao.alcance === 'VINCULADO') {
     const motorista = await trx('motoristas')
       .where({
         id: viagem.motorista_id,
         usuario_id: autor.id,
       })
       .first('id');
-
     if (!motorista) {
-      throw new AppError(
-        'Esta viagem não está vinculada ao motorista autenticado',
-        403
-      );
+      throw new AppError('Esta viagem não está vinculada ao motorista autenticado', 403);
     }
     return;
   }
-  garantirAcesso(autor.perfil, tipo);
+  const unidadeAssociada = operacao === 'SVO' && concessao.alcance === 'UNIDADES'
+    ? await vinculacaoUnidadeSvo(ator, trx, true)
+    : undefined;
+  if (operacao === 'SVO' && concessao.alcance === 'UNIDADES' && !unidadeAssociada) {
+    throw new AppError('Você não está associado à unidade SVO', 403);
+  }
+  exigirCapacidade(
+    ator,
+    codigo,
+    { operacao, unidadeAssociada },
+    'Você não tem permissão para gerenciar este tipo de viagem',
+  );
 }
 
 // Situação de um recurso considerando viagens administrativas e ordens SVO
@@ -559,7 +571,7 @@ export async function registrarCheckpointParadaAdministrativa(
 ) {
   await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
   const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);
-  await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem);
+  await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem, 'paradas_adm.decidir_confirmacao');
   if (gps.versao === null) throw new AppError('Informe a versão da parada.', 422, 'GPS_MARCO_CONFLITO');
   const marco = { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'PARADA', paradaId, versao: gps.versao } as const;
   await validarParadaDoMarco(trx, marco);
@@ -593,7 +605,7 @@ export const viagemService = {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
       else await travarSolicitacaoAntesDaViagemAdministrativa(trx, id, 'SHARE');
       const viagem = await buscarParaAtualizar(trx, tipo, id);
-      await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
+      await garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'gps.consultar_politica');
       await revalidarAutorGps(trx, autor);
       const modoNova = env.recursosOperacionais.flags.gpsObrigatorio;
       const ligado = tipo === 'SVO' ? await deslocamentoDaOrdem(trx, id, true) : undefined;
@@ -604,7 +616,10 @@ export const viagemService = {
       const marco: Marco = tipo === 'SVO'
         ? { operacao: tipo, deslocamentoId: deslocamento?.id ?? 0, etapa: 'SAIDA' }
         : { operacao: tipo, viagemId: id, etapa: 'SAIDA' };
-      if ((autor.perfil === PERFIS.GESTOR_FROTA || autor.perfil === PERFIS.GESTOR_SVO) &&
+      const atorPolitica = await carregarAutorizacaoTravada(autor.id, trx);
+      const opPolitica = operacaoDaFrota(tipo)!;
+      const ehGestorPolitica = concessaoDaOperacao(atorPolitica, 'gps.consultar_politica', opPolitica)?.alcance !== 'VINCULADO';
+      if (ehGestorPolitica && !atorPolitica.administradorOriginal &&
           !await gestorCompetenteGps(trx, autor.id, marco)) throw new AppError('Gestor sem acesso ao marco.', 403);
       const versao = tipo === 'SVO' && !deslocamento ? null : await versaoAtualMarco(trx, marco);
       const gpsObrigatorio = tipo === 'ADMINISTRATIVA'
@@ -620,13 +635,13 @@ export const viagemService = {
     });
   },
   async registrarChegadaLocalSvo(ordemId: number, autor: AutorMarcoGps, gps?: EntradaMarcoGps) {
-    garantirPerfilOperacional('SVO', autor);
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
 
       const ordem = await buscarParaAtualizar(trx, 'SVO', ordemId);
 
-      await garantirAcessoAoRegistro(trx, autor, 'SVO', ordem);
+      await garantirAcessoAoRegistro(trx, autor, 'SVO', ordem, 'coletas_svo.registrar_chegada');
+      await garantirMotoristaSvoResponsavel(trx, autor.id, ordem.motorista_id);
 
       const recibo = await prepararReenvioMarco(trx, autor, ordem, 'SVO:CHEGADA:' + ordemId, gps);
       if (recibo?.existente) return { ...await detalhar(trx, 'SVO', ordemId), marcoGps: recibo.existente };
@@ -663,7 +678,7 @@ export const viagemService = {
   },
 
   async reprogramarOrdemSvo(id: number, dados: AlocarOrdemSvoInput, autor: Autor) {
-    garantirAcesso(autor.perfil, 'SVO');
+    await autorizarOperacaoSvo(db, autor.id, 'coletas_svo.reprogramar', 'Você não tem permissão para gerenciar este tipo de viagem');
     if (dados.roteiro_svo && !env.recursosOperacionais.flags.mapasSvo) {
       throw new AppError(
         'O roteiro compartilhado SVO está desativado neste ambiente.',
@@ -676,6 +691,7 @@ export const viagemService = {
       : undefined;
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
+      await autorizarOperacaoSvo(trx, autor.id, 'coletas_svo.reprogramar', 'Você não tem permissão para gerenciar este tipo de viagem');
       const anterior = await buscarParaAtualizar(trx, 'SVO', id);
       if (anterior.status !== 'ALOCADA') throw new AppError('Apenas coletas agendadas podem ser reprogramadas', 409);
       if (dados.solicitacao_id !== anterior.solicitacao_id) throw new AppError('Solicitação não corresponde à ordem', 409);
@@ -700,9 +716,9 @@ export const viagemService = {
     });
   },
   async consultarAlertasSvo(autor: Autor, pagina: number, limite: number) {
-    garantirAcesso(autor.perfil, 'SVO');
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
+      await autorizarOperacaoSvo(trx, autor.id, 'coletas_svo.consultar_alertas', 'Você não tem permissão para gerenciar este tipo de viagem');
       await reavaliarFilaSvo(trx, autor.id);
       const consulta = () => trx('alertas_atraso_svo as a')
         .join('ordens_svo as anterior', 'anterior.id', 'a.ordem_em_atraso_id')
@@ -721,39 +737,55 @@ export const viagemService = {
     });
   },
   async listarOrdensPendentesSvo(autor: Autor, pagina: number, limite: number) {
-    garantirAcesso(autor.perfil, 'SVO');
+    await autorizarOperacaoSvo(db, autor.id, 'coletas_svo.consultar_pendentes', 'Você não tem permissão para gerenciar este tipo de viagem');
     return viagemModel.listarOrdensPendentesSvo(pagina, limite);
   },
   async listarMinhasAdministrativas(autor: Autor, pagina: number, limite: number) {
-    if (autor.perfil !== PERFIS.GESTOR_SVO) {
-      throw new AppError('Você não tem permissão para esta consulta', 403);
-    }
+    exigirCapacidade(
+      await carregarAutorizacao(autor.id, db),
+      'viagens.consultar_proprias',
+      { operacao: 'ADM', titularId: autor.id },
+      'Você não tem permissão para esta consulta',
+    );
     return viagemModel.listarAdministrativasDoSolicitante(autor.id, pagina, limite);
   },
   async listar(autor: Autor): Promise<ViagemDetalhada[]> {
-  if (autor.perfil === PERFIS.MOTORISTA_FROTA) {
-    return viagemModel.listar(['ADMINISTRATIVA'], autor.id);
-  }
+    const ator = await carregarAutorizacao(autor.id, db);
+    const frotasGerenciais = await frotasGerenciaisAutorizadas(db, ator, 'viagens.consultar');
+    const frotasVinculadas: TipoOperacao[] = [
+      ...(!frotasGerenciais.includes('ADMINISTRATIVA') && permiteCapacidade(ator, 'viagens.consultar', { operacao: 'ADM', vinculado: true })
+        ? (['ADMINISTRATIVA'] as const) : []),
+      ...(!frotasGerenciais.includes('SVO') && permiteCapacidade(ator, 'viagens.consultar', { operacao: 'SVO', vinculado: true })
+        ? (['SVO'] as const) : []),
+    ];
+    if (!frotasGerenciais.length && !frotasVinculadas.length) {
+      throw new AppError('Você não tem permissão para consultar viagens', 403);
+    }
 
-  if (autor.perfil === PERFIS.MOTORISTA_SVO) {
-    return viagemModel.listar(['SVO'], autor.id);
-  }
+    const listas: ViagemDetalhada[] = [];
+    if (frotasGerenciais.length) {
+      listas.push(...await viagemModel.listar(frotasGerenciais));
+    }
+    if (frotasVinculadas.length) {
+      listas.push(...await viagemModel.listar(frotasVinculadas, autor.id));
+    }
+    if (!listas.length || !frotasGerenciais.includes('ADMINISTRATIVA')) return listas;
 
-  const tiposPermitidos = TIPOS_POR_PERFIL[autor.perfil] ?? [];
-
-  const viagens = await viagemModel.listar(tiposPermitidos);
-  if (!viagens.length || !tiposPermitidos.includes('ADMINISTRATIVA')) return viagens;
-  const unidades = autor.perfil === PERFIS.GESTOR_FROTA
-    ? await unidadeModel.idsDasUnidadesDoGestor(autor.id) : [];
-  return viagens.map((v) => v.tipo_operacao === 'ADMINISTRATIVA' ? {
-    ...v,
-    pode_reprogramar: v.status === 'AGENDADA' && !v.data_hora_efetiva_saida && !v.data_hora_efetiva_chegada &&
-      (autor.perfil === PERFIS.ADMINISTRADOR || (v.unidade_id != null && unidades.includes(v.unidade_id))),
-  } : v);
+    const concessaoReprogramar = concessaoDaOperacao(ator, 'viagens.reprogramar_adm', 'ADM');
+    const reprogramarTodas = concessaoReprogramar?.alcance === 'OPERACAO';
+    const unidades = concessaoReprogramar?.alcance === 'UNIDADES'
+      ? await unidadeModel.idsDasUnidadesDoGestor(autor.id) : [];
+    return listas.map((v) => v.tipo_operacao === 'ADMINISTRATIVA' ? {
+      ...v,
+      pode_reprogramar: v.status === 'AGENDADA' && !v.data_hora_efetiva_saida && !v.data_hora_efetiva_chegada &&
+        (reprogramarTodas || (concessaoReprogramar?.alcance === 'UNIDADES' && v.unidade_id != null && unidades.includes(v.unidade_id))),
+    } : v);
   },
   // A6: somente o período muda; os recursos, a aprovação, as evidências e os horários reais permanecem.
   async reprogramarAdministrativa(id: number, dados: ReprogramarViagemAdministrativaInput, autor: Autor): Promise<ViagemDetalhada> {
-    if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_FROTA) throw new AppError('Sem permissão para reprogramar', 403);
+    if (!concessaoDaOperacao(await carregarAutorizacao(autor.id, db), 'viagens.reprogramar_adm', 'ADM')) {
+      throw new AppError('Sem permissão para reprogramar', 403);
+    }
     if (dados.tipo_operacao !== 'ADMINISTRATIVA') throw new AppError('Operação inválida', 400);
     const inicio = new Date(dados.inicio_previsto);
     const fim = new Date(dados.fim_previsto);
@@ -766,11 +798,20 @@ export const viagemService = {
       const solicitacao = await trx('solicitacoes_viagem').where({ id: viagem.solicitacao_id }).first();
       if (!solicitacao) throw new AppError('Solicitação da viagem não encontrada', 404);
       // A competência geral para analisar solicitações não concede reprogramação de unidade alheia.
-      if (autor.perfil !== PERFIS.ADMINISTRADOR) {
-        const vinculo = solicitacao.unidade_id != null && await trx('gestores_unidades')
-          .where({ unidade_id: solicitacao.unidade_id, usuario_id: autor.id }).forShare().first('unidade_id');
-        if (!vinculo) throw new AppError('Você não tem autorização para reprogramar esta unidade', 403);
-      }
+      const ator = await carregarAutorizacaoTravada(autor.id, trx);
+      const concessao = concessaoDaOperacao(ator, 'viagens.reprogramar_adm', 'ADM');
+      const unidadeAssociada = concessao?.alcance === 'UNIDADES' && solicitacao.unidade_id != null
+        ? Boolean(await trx('gestores_unidades')
+            .where({ unidade_id: solicitacao.unidade_id, usuario_id: autor.id }).forShare().first('unidade_id'))
+        : undefined;
+      exigirCapacidade(
+        ator,
+        'viagens.reprogramar_adm',
+        { operacao: 'ADM', unidadeAssociada },
+        concessao?.alcance === 'UNIDADES'
+          ? 'Você não tem autorização para reprogramar esta unidade'
+          : 'Sem permissão para reprogramar',
+      );
       const chave = dados.chave_idempotencia.toLowerCase();
       const anterior = await trx('reprogramacoes_viagem_frota').where({ viagem_id: id, chave }).first();
       if (anterior) {
@@ -841,7 +882,7 @@ export const viagemService = {
   },
 
   async criar(dados: CriarViagemInput, autor: Autor): Promise<ViagemDetalhada> {
-    garantirAcesso(autor.perfil, dados.tipo_operacao);
+    await autorizarNaFrota(db, autor.id, 'viagens.agendar', dados.tipo_operacao, 'Você não tem permissão para gerenciar este tipo de viagem');
     let estimativaRoteiro: EstimativaRoteiroSvo | undefined;
     let estimativaRoteiroAdm: ResultadoCalculoRoteiroAdministrativo | undefined;
     if (dados.tipo_operacao === 'SVO' && dados.roteiro_svo) {
@@ -907,7 +948,6 @@ export const viagemService = {
 
   // evidenciaId: foto do odômetro enviada antes em POST /evidencias-odometro (SCRUM-208)
   async iniciarViagem(tipo: TipoOperacao, viagemId: number, kmInicial: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
-    garantirPerfilOperacional(tipo, autor);
     const operacao = OPERACOES[tipo];
 
     return db.transaction(async (trx) => {
@@ -917,7 +957,8 @@ export const viagemService = {
         await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
       }
       let viagem = await buscarParaAtualizar(trx, tipo, viagemId);
-      await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
+      await garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'viagens.iniciar');
+      if (tipo === 'SVO') await garantirMotoristaSvoResponsavel(trx, autor.id, viagem.motorista_id);
       const recibo = await prepararReenvioMarco(trx, autor, viagem, tipo + ':SAIDA:' + viagemId, gps, kmInicial, evidenciaId);
       if (recibo?.existente) return { ...await detalhar(trx, tipo, viagemId), marcoGps: recibo.existente };
 
@@ -1038,14 +1079,14 @@ export const viagemService = {
   },
 
   async finalizarViagem(tipo: TipoOperacao, viagemId: number, kmFinal: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
-    garantirPerfilOperacional(tipo, autor);
     const operacao = OPERACOES[tipo];
 
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
       else await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'UPDATE');
       const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
-      await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
+      await garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'viagens.finalizar');
+      if (tipo === 'SVO') await garantirMotoristaSvoResponsavel(trx, autor.id, viagem.motorista_id);
       const recibo = await prepararReenvioMarco(trx, autor, viagem, tipo + ':FINALIZAR:' + viagemId, gps, kmFinal, evidenciaId);
       if (recibo?.existente) return { ...await detalhar(trx, tipo, viagemId), marcoGps: recibo.existente };
 
@@ -1155,7 +1196,6 @@ export const viagemService = {
   },
 
   async finalizarDeslocamentoSvo(id: number, kmFinal: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
-    garantirPerfilOperacional('SVO', autor);
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
       const deslocamento = await trx('deslocamentos_svo as d')
@@ -1163,7 +1203,8 @@ export const viagemService = {
         .where('d.id', id).andWhere(q => q.whereNotNull('r.deslocamento_id').orWhere('d.gps_obrigatorio_na_saida', true))
         .forUpdate('d').first('d.*');
       if (!deslocamento) throw new AppError('Deslocamento com roteiro não encontrado', 404);
-      await garantirAcessoAoRegistro(trx, autor, 'SVO', deslocamento);
+      await garantirAcessoAoRegistro(trx, autor, 'SVO', deslocamento, 'coletas_svo.finalizar_deslocamento');
+      await garantirMotoristaSvoResponsavel(trx, autor.id, deslocamento.motorista_id);
       const recibo = await prepararReenvioMarco(trx, autor, deslocamento, 'SVO:FISICO_FINAL:' + id, gps, kmFinal, evidenciaId);
       if (recibo?.existente) return { deslocamentoId: id, status: 'CONCLUIDO', marcoGps: recibo.existente };
       if (deslocamento.status !== 'EM_CURSO') throw new AppError('Deslocamento não está em curso', 409);
@@ -1194,12 +1235,25 @@ export const viagemService = {
 
   // cancelarSolicitacao: também cancela a solicitação; sem ele, a solicitação pode ser atendida de novo
   async cancelarViagem(tipo: TipoOperacao, viagemId: number, autor: Autor, cancelarSolicitacao = false, trxExistente?: Knex.Transaction) {
-    garantirAcesso(autor.perfil, tipo);
     const operacao = OPERACOES[tipo];
 
     const executar = async (trx: Knex.Transaction) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
       else await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'UPDATE');
+      if (trxExistente && tipo === 'SVO') {
+        // Quando chamado pelo cancelamento externo SVO, aceita decidir_cancelamento ou viagens.cancelar
+        try {
+          await autorizarNaFrota(trx, autor.id, 'viagens.cancelar', tipo, 'Você não tem permissão para gerenciar este tipo de viagem');
+        } catch (err) {
+          if (err instanceof AppError && err.statusCode === 403) {
+            await autorizarNaFrota(trx, autor.id, 'solicitacoes_svo.decidir_cancelamento', tipo, 'Você não tem permissão para gerenciar este tipo de viagem');
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        await autorizarNaFrota(trx, autor.id, 'viagens.cancelar', tipo, 'Você não tem permissão para gerenciar este tipo de viagem');
+      }
       const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       // Ordem SVO confirmada e ainda sem recursos (BL27) também pode ser cancelada,
       // senão a solicitação ficaria presa em CONFIRMADA

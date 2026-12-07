@@ -20,6 +20,11 @@ import { ipKeyGenerator } from 'express-rate-limit';
 vi.mock('../services/authService', () => ({
   authService: { usuarioDoToken: vi.fn() },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: { estaAssociadoPorNome: vi.fn() },

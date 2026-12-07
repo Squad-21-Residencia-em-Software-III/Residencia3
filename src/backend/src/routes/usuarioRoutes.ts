@@ -1,20 +1,17 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { usuarioController } from '../controllers/usuarioController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 
 export const usuarioRoutes = Router();
 
 usuarioRoutes.use(autenticar);
 
-const administracaoLegada = autorizar(PERFIS.ADMINISTRADOR);
-
-usuarioRoutes.get('/perfis', administracaoLegada, usuarioController.listarPerfis);
+usuarioRoutes.get('/perfis', exigirCapacidade('usuarios.consultar', 'usuarios.criar', 'usuarios.editar'), usuarioController.listarPerfis);
 usuarioRoutes.get('/', usuarioController.listar);
-usuarioRoutes.post('/', administracaoLegada, usuarioController.criar);
+usuarioRoutes.post('/', exigirCapacidade('usuarios.criar'), usuarioController.criar);
 usuarioRoutes.get('/:id', usuarioController.buscarPorId);
-usuarioRoutes.get('/:id/elegibilidade-remocao', administracaoLegada, usuarioController.avaliarElegibilidadeRemocao);
-usuarioRoutes.patch('/:id', administracaoLegada, usuarioController.atualizar);
-usuarioRoutes.patch('/:id/senha', administracaoLegada, usuarioController.redefinirSenha);
-usuarioRoutes.delete('/:id', administracaoLegada, usuarioController.remover);
+usuarioRoutes.get('/:id/elegibilidade-remocao', exigirCapacidade('usuarios.remover'), usuarioController.avaliarElegibilidadeRemocao);
+usuarioRoutes.patch('/:id', exigirCapacidade('usuarios.editar', 'usuarios.alterar_atividade'), usuarioController.atualizar);
+usuarioRoutes.patch('/:id/senha', exigirCapacidade('usuarios.redefinir_senha'), usuarioController.redefinirSenha);
+usuarioRoutes.delete('/:id', exigirCapacidade('usuarios.remover'), usuarioController.remover);

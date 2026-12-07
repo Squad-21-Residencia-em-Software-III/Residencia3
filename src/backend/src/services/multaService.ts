@@ -30,7 +30,12 @@ import {
 } from '../validators/multaSchemas';
 import { CATALOGO_FONTES_CONFERENCIA, type FonteConferenciaInfo } from '../constants/conferenciaMulta';
 import { dataCivilInfracao, FUSO_MULTAS, temOffset } from '../utils/dataMulta';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import {
+  carregarAutorizacaoTravada,
+  frotasGerenciaisAutorizadas,
+} from './autorizacaoService';
+import type { EscopoFrotaMulta } from '../models/multaModel';
 import { viagemModel } from '../models/viagemModel';
 import { montarSugestao, type JanelaRealizada, type SugestaoMotoristas } from './sugestaoMotoristaMulta';
 
@@ -60,10 +65,22 @@ function ehErroUnicidadeMulta(erro: unknown): boolean {
   );
 }
 
+interface CompetenciaMulta {
+  frotas: ('ADMINISTRATIVA' | 'SVO')[];
+  restricao: EscopoFrotaMulta;
+}
+
+function restricaoDasFrotas(frotas: ('ADMINISTRATIVA' | 'SVO')[]): EscopoFrotaMulta {
+  if (frotas.includes('ADMINISTRATIVA') && frotas.includes('SVO')) return false;
+  if (frotas.includes('ADMINISTRATIVA')) return 'ADMINISTRATIVA';
+  if (frotas.includes('SVO')) return 'SVO';
+  return true;
+}
+
 async function validarVeiculoNoEscopo(
   trx: Knex.Transaction,
   veiculoId: number,
-  perfil: Perfil
+  competencia: CompetenciaMulta
 ): Promise<VeiculoNoEscopo> {
   const veiculo = await trx('veiculos')
     .where({ id: veiculoId })
@@ -73,15 +90,18 @@ async function validarVeiculoNoEscopo(
   if (!veiculo) {
     throw new AppError('Veículo não encontrado', 404);
   }
-  if (perfil === PERFIS.GESTOR_FROTA && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
+  const frota: ModoFrota = veiculo.tipo_frota === 'SVO' ? 'SVO' : 'ADMINISTRATIVA';
+  if (!competencia.frotas.includes(frota)) {
     throw new AppError(
-      'Gestor de Frota só pode gerenciar multas de veículos da frota administrativa',
+      frota === 'SVO'
+        ? 'Você só pode gerenciar multas de veículos da frota administrativa'
+        : 'Você só pode gerenciar multas de veículos da frota SVO',
       403,
       'ESCOPO_FROTA_NAO_AUTORIZADO'
     );
   }
   return {
-    tipo_frota: veiculo.tipo_frota === 'SVO' ? 'SVO' : 'ADMINISTRATIVA',
+    tipo_frota: frota,
     placa: veiculo.placa,
   };
 }
@@ -89,7 +109,7 @@ async function validarVeiculoNoEscopo(
 async function validarMotoristaNoEscopo(
   trx: Knex.Transaction,
   motoristaId: number,
-  perfil: Perfil
+  competencia: CompetenciaMulta
 ): Promise<string> {
   const motorista = await trx('motoristas')
     .where({ id: motoristaId })
@@ -99,9 +119,10 @@ async function validarMotoristaNoEscopo(
   if (!motorista) {
     throw new AppError('Motorista não encontrado', 404);
   }
-  if (perfil === PERFIS.GESTOR_FROTA && motorista.tipo_motorista !== 'FROTA') {
+  const frotaMotorista: ModoFrota = motorista.tipo_motorista === 'SVO' ? 'SVO' : 'ADMINISTRATIVA';
+  if (!competencia.frotas.includes(frotaMotorista)) {
     throw new AppError(
-      'Gestor de Frota só pode vincular motoristas da frota administrativa',
+      'Você só pode vincular motoristas da frota autorizada',
       403,
       'ESCOPO_MOTORISTA_NAO_AUTORIZADO'
     );
@@ -109,16 +130,12 @@ async function validarMotoristaNoEscopo(
   return motorista.tipo_motorista;
 }
 
-async function validarAutor(trx: Knex.Transaction, id: number, perfilDaRequisicao?: Perfil): Promise<Perfil> {
-  const autor = await trx('usuarios').where({ id }).forShare().first<{ ativo: boolean; perfil: Perfil }>('ativo', 'perfil');
-  if (
-    !autor?.ativo ||
-    (perfilDaRequisicao !== undefined && autor.perfil !== perfilDaRequisicao) ||
-    (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_FROTA)
-  ) {
-    throw new AppError('Sem permissão para gerenciar multas', 403);
-  }
-  return autor.perfil;
+async function validarAutor(trx: Knex.Transaction, id: number, codigo: string): Promise<CompetenciaMulta> {
+  const ator = await carregarAutorizacaoTravada(id, trx).catch(() => null);
+  if (!ator) throw new AppError('Sem permissão para gerenciar multas', 403);
+  const frotas = await frotasGerenciaisAutorizadas(trx, ator, codigo);
+  if (!frotas.length) throw new AppError('Sem permissão para gerenciar multas', 403);
+  return { frotas, restricao: restricaoDasFrotas(frotas) };
 }
 
 function validarCompatibilidade(tipoFrota: string, tipoMotorista?: string): void {
@@ -140,7 +157,7 @@ function temIdentificacaoForte(
 }
 
 async function bloquearVinculos(
-  trx: Knex.Transaction, competencia: Perfil, atual: Multa, veiculoId: number,
+  trx: Knex.Transaction, competencia: CompetenciaMulta, atual: Multa, veiculoId: number,
   motoristaId: number | null | undefined, validarResultado: boolean
 ): Promise<VeiculoNoEscopo> {
   const veiculos = new Map<number, VeiculoNoEscopo>();
@@ -225,19 +242,13 @@ export interface ResultadoConferenciaMulta {
   verificacao: VerificacaoMulta;
 }
 
-function exigirPerfilDeConsulta(perfil: Perfil): void {
-  if (perfil !== PERFIS.ADMINISTRADOR && perfil !== PERFIS.GESTOR_FROTA) {
-    throw new AppError('Sem permissão para consultar multas', 403);
-  }
-}
-
-/** Bloqueia a multa e confere autor, veículo e vínculo no escopo do perfil (mesma regra do vínculo). */
-async function multaNoEscopo(trx: Knex.Transaction, id: number, autorId: number, perfil: Perfil) {
-  const competencia = await validarAutor(trx, autorId, perfil);
+/** Bloqueia a multa e confere autor, veículo e vínculo no escopo da classe. */
+async function multaNoEscopo(trx: Knex.Transaction, id: number, autorId: number, codigo: string) {
+  const competencia = await validarAutor(trx, autorId, codigo);
   const multa = await multaModel.buscarParaAtualizar(id, trx);
   if (!multa) throw new AppError('Multa não encontrada', 404);
   await bloquearVinculos(trx, competencia, multa, multa.veiculo_id, multa.motorista_id, false);
-  return multa;
+  return { multa, competencia };
 }
 
 function vinculoDesatualizado(): AppError {
@@ -257,11 +268,11 @@ async function transacaoSnapshot<T>(operacao: (trx: Knex.Transaction) => Promise
 
 export const multaService = {
   async sugerirMotoristas(
-    consulta: ConsultaCandidatosInput, autorId: number, perfil: Perfil
+    consulta: ConsultaCandidatosInput, autorId: number, _perfil?: Perfil
   ): Promise<SugestaoMotoristasMulta> {
     consulta = consultaCandidatosSchema.parse(consulta);
     return transacaoSnapshot(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
+      const competencia = await validarAutor(trx, autorId, 'multas.consultar_candidatos');
       const modo = (await validarVeiculoNoEscopo(trx, consulta.veiculo_id, competencia)).tipo_frota;
       if (/^\d{4}-\d{2}-\d{2}$/.test(consulta.data_infracao)) {
         return {
@@ -290,10 +301,10 @@ export const multaService = {
     });
   },
 
-  async decidirVinculo(id: number, dados: DecidirVinculoInput, autorId: number, perfil: Perfil): Promise<Multa> {
+  async decidirVinculo(id: number, dados: DecidirVinculoInput, autorId: number, _perfil?: Perfil): Promise<Multa> {
     dados = decidirVinculoSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
+      const competencia = await validarAutor(trx, autorId, 'multas.vincular_motorista');
       const multa = await multaModel.buscarParaAtualizar(id, trx);
       if (!multa) throw new AppError('Multa não encontrada', 404);
       const veiculo = await bloquearVinculos(trx, competencia, multa, multa.veiculo_id, dados.motorista_id, true);
@@ -311,20 +322,20 @@ export const multaService = {
     });
   },
 
-  async listarHistoricoVinculo(id: number, autorId: number, perfil: Perfil): Promise<HistoricoVinculo[]> {
+  async listarHistoricoVinculo(id: number, autorId: number, _perfil?: Perfil): Promise<HistoricoVinculo[]> {
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
+      const competencia = await validarAutor(trx, autorId, 'multas.consultar_vinculo');
       const multa = await multaModel.buscarParaAtualizar(id, trx);
       if (!multa) throw new AppError('Multa não encontrada', 404);
       await validarVeiculoNoEscopo(trx, multa.veiculo_id, competencia);
-      return multaModel.listarHistoricoVinculo(id, trx, competencia === PERFIS.GESTOR_FROTA);
+      return multaModel.listarHistoricoVinculo(id, trx, competencia.restricao);
     });
   },
 
-  async criar(dados: CriarMultaInput, autorId: number, perfil?: Perfil): Promise<Multa> {
+  async criar(dados: CriarMultaInput, autorId: number, _perfil?: Perfil): Promise<Multa> {
     const { vinculo, ...dadosMulta } = criarMultaSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
+      const competencia = await validarAutor(trx, autorId, 'multas.criar');
       const veiculo = await validarVeiculoNoEscopo(trx, dadosMulta.veiculo_id, competencia);
       const placaVeiculo = normalizarIdentificacaoMulta(veiculo.placa) || null;
 
@@ -337,7 +348,7 @@ export const multaService = {
 
       const avisoDuplicidade = !temIdentificacaoForte(dadosMulta.orgao_autuador, dadosMulta.id_infracao, placaVeiculo)
         ? await multaModel.buscarPossivelDuplicidadeFraca(
-            { veiculo_id: dadosMulta.veiculo_id, dataCivil: dataCivilInfracao(dadosMulta.data_infracao), valor: dadosMulta.valor, apenasAdministrativa: competencia === PERFIS.GESTOR_FROTA },
+            { veiculo_id: dadosMulta.veiculo_id, dataCivil: dataCivilInfracao(dadosMulta.data_infracao), valor: dadosMulta.valor, apenasAdministrativa: competencia.restricao },
             trx
           )
         : false;
@@ -377,11 +388,11 @@ export const multaService = {
     id: number,
     dados: AtualizarMultaInput,
     autorId: number,
-    perfil?: Perfil
+    _perfil?: Perfil
   ): Promise<Multa> {
     dados = atualizarMultaSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
+      const competencia = await validarAutor(trx, autorId, 'multas.editar');
       const multaExistente = await multaModel.buscarParaAtualizar(id, trx);
       if (!multaExistente) {
         throw new AppError('Multa não encontrada', 404);
@@ -432,7 +443,7 @@ export const multaService = {
       const relevantes = [dados.veiculo_id, dados.data_infracao, dados.valor, dados.orgao_autuador, dados.id_infracao];
       const avisoDuplicidade = relevantes.some((valor) => valor !== undefined) && !temIdentificacaoForte(orgao, auto, placaResultante)
         && await multaModel.buscarPossivelDuplicidadeFraca(
-          { veiculo_id: veiculoId, dataCivil, valor: dados.valor ?? multaExistente.valor, excluirId: id, apenasAdministrativa: competencia === PERFIS.GESTOR_FROTA },
+          { veiculo_id: veiculoId, dataCivil, valor: dados.valor ?? multaExistente.valor, excluirId: id, apenasAdministrativa: competencia.restricao },
           trx
         );
 
@@ -470,9 +481,9 @@ export const multaService = {
     });
   },
 
-  async excluir(id: number, autorId: number, perfil?: Perfil): Promise<void> {
+  async excluir(id: number, autorId: number, _perfil?: Perfil): Promise<void> {
     await db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
+      const competencia = await validarAutor(trx, autorId, 'multas.excluir');
       const multaExistente = await multaModel.buscarParaAtualizar(id, trx);
       if (!multaExistente) {
         throw new AppError('Multa não encontrada', 404);
@@ -499,18 +510,19 @@ export const multaService = {
   },
 
 
-  async buscarPorId(id: number, autorId: number, perfil: Perfil): Promise<Multa> {
+  async buscarPorId(id: number, autorId: number, _perfil?: Perfil): Promise<Multa> {
     return db.transaction(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
+      const competencia = await validarAutor(trx, autorId, 'multas.consultar');
       const multa = await multaModel.buscarParaAtualizar(id, trx);
       if (!multa) throw new AppError('Multa não encontrada', 404);
       const veiculo = await validarVeiculoNoEscopo(trx, multa.veiculo_id, competencia);
-      if (competencia === PERFIS.GESTOR_FROTA && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
+      if (!competencia.frotas.includes(veiculo.tipo_frota)) {
         throw new AppError('Multa não encontrada', 404);
       }
-      if (competencia === PERFIS.GESTOR_FROTA && multa.motorista_id != null) {
+      if (competencia.restricao && multa.motorista_id != null) {
         const motorista = await trx('motoristas').where({ id: multa.motorista_id }).forShare().first<{ tipo_motorista: string }>('tipo_motorista');
-        if (motorista?.tipo_motorista !== 'FROTA') {
+        const tipoEsperado = competencia.restricao === 'SVO' ? 'SVO' : 'FROTA';
+        if (motorista?.tipo_motorista !== tipoEsperado) {
           multa.motorista_id = null;
           multa.somente_leitura = true;
         }
@@ -520,32 +532,31 @@ export const multaService = {
   },
 
 
-  async listar(autorId: number, perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<Multa[]> {
+  async listar(autorId: number, _perfil?: Perfil, filtros: FiltrosMultasInput = {}): Promise<Multa[]> {
     filtros = filtrosMultasSchema.parse(filtros);
     return transacaoSnapshot(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
-      return multaModel.listar(undefined, competencia === PERFIS.GESTOR_FROTA, filtros, undefined, trx);
+      const competencia = await validarAutor(trx, autorId, 'multas.consultar');
+      return multaModel.listar(undefined, competencia.restricao, filtros, undefined, trx);
     });
   },
 
-  async resumo(autorId: number, perfil: Perfil, filtros: FiltrosMultasInput = {}): Promise<ResumoMultas> {
+  async resumo(autorId: number, _perfil?: Perfil, filtros: FiltrosMultasInput = {}): Promise<ResumoMultas> {
     filtros = filtrosMultasSchema.parse(filtros);
     return transacaoSnapshot(async (trx) => {
-      const competencia = await validarAutor(trx, autorId, perfil);
-      return multaModel.resumo(competencia === PERFIS.GESTOR_FROTA, filtros, undefined, trx);
+      const competencia = await validarAutor(trx, autorId, 'multas.consultar_resumo');
+      return multaModel.resumo(competencia.restricao, filtros, undefined, trx);
     });
   },
 
   /** Inventário das fontes oficiais, com escopo, acesso e encaminhamento ao órgão autuador. */
-  fontesConferencia(perfil: Perfil): readonly FonteConferenciaInfo[] {
-    exigirPerfilDeConsulta(perfil);
+  fontesConferencia(_perfil?: Perfil): readonly FonteConferenciaInfo[] {
     return CATALOGO_FONTES_CONFERENCIA;
   },
 
-  async listarConferencias(id: number, autorId: number, perfil: Perfil, cursor?: { antes_em: string; antes_id: number }): Promise<ConferenciaMulta[]> {
+  async listarConferencias(id: number, autorId: number, _perfil?: Perfil, cursor?: { antes_em: string; antes_id: number }): Promise<ConferenciaMulta[]> {
     return db.transaction(async (trx) => {
-      await multaNoEscopo(trx, id, autorId, perfil);
-      return multaModel.listarConferencias(id, trx, cursor, perfil === PERFIS.GESTOR_FROTA);
+      const { competencia } = await multaNoEscopo(trx, id, autorId, 'multas.consultar_conferencias');
+      return multaModel.listarConferencias(id, trx, cursor, competencia.restricao);
     });
   },
 
@@ -557,11 +568,11 @@ export const multaService = {
     id: number,
     dados: RegistrarConferenciaInput,
     autorId: number,
-    perfil: Perfil
+    _perfil?: Perfil
   ): Promise<ResultadoConferenciaMulta> {
     dados = registrarConferenciaSchema.parse(dados);
     return db.transaction(async (trx) => {
-      const multa = await multaNoEscopo(trx, id, autorId, perfil);
+      const { multa, competencia } = await multaNoEscopo(trx, id, autorId, 'multas.registrar_conferencia');
       const hash = createHash('sha256').update(JSON.stringify({
         multa: id, fonte: dados.fonte, resultado: dados.resultado,
         situacao_fonte: dados.situacao_fonte ?? null, consultado_em: dados.consultado_em,
@@ -574,10 +585,9 @@ export const multaService = {
         if (anterior.multa_id !== id || anterior.hash_requisicao !== hash) {
           throw new AppError('A chave já foi usada para outra intenção.', 409, 'IDEMPOTENCIA_CONFLITANTE');
         }
-        const restrito = perfil === PERFIS.GESTOR_FROTA;
-        const conferencia = await multaModel.buscarConferencia(anterior.id, id, trx, restrito);
+        const conferencia = await multaModel.buscarConferencia(anterior.id, id, trx, competencia.restricao);
         if (!conferencia) throw new AppError('Multa não encontrada', 404);
-        const verificacao = await multaModel.buscarVerificacao(id, trx, restrito);
+        const verificacao = await multaModel.buscarVerificacao(id, trx, competencia.restricao);
         if (!verificacao) throw new AppError('Multa não encontrada', 404);
         return { conferencia, verificacao };
       }
@@ -629,7 +639,7 @@ export const multaService = {
         modulo: MODULOS_AUDITORIA.MULTAS,
       }, trx);
 
-      const verificacao = await multaModel.buscarVerificacao(id, trx, perfil === PERFIS.GESTOR_FROTA);
+      const verificacao = await multaModel.buscarVerificacao(id, trx, competencia.restricao);
       if (!verificacao) throw new AppError('Multa não encontrada', 404);
       return { conferencia, verificacao };
 

@@ -48,3 +48,49 @@ export function categoriasDoPerfil(perfil: string): CategoriaPush[] {
 export function categoriaPermitida(perfil: string, codigo: string): boolean {
   return categoriasDoPerfil(perfil).some((categoria) => categoria.codigo === codigo);
 }
+
+interface AutorizacaoParaCategorias {
+  codigoLegado: string | null;
+  concessoes: readonly { codigo: string; modulo: string; operacao: string }[];
+}
+
+function temConcessaoDaCategoria(autorizacao: AutorizacaoParaCategorias, codigo: string): boolean {
+  const c = autorizacao.concessoes;
+  if (codigo === 'SOLICITACOES') {
+    return c.some((g) => g.operacao === 'ADM' && (g.codigo === 'solicitacoes_adm.criar' || g.codigo === 'solicitacoes_adm.aprovar'));
+  }
+  if (codigo === 'VIAGENS') {
+    return c.some((g) => g.operacao === 'ADM' && (g.modulo === 'viagens' || g.codigo === 'solicitacoes_adm.criar'));
+  }
+  if (codigo === 'ODOMETRO') {
+    return c.some((g) => g.operacao === 'ADM' && g.modulo === 'odometro');
+  }
+  if (codigo === 'SVO') {
+    return c.some((g) => g.operacao === 'SVO');
+  }
+  return false;
+}
+
+/**
+ * Categorias push efetivamente acessíveis pela classe do usuário (SCRUM-418 / D45):
+ * - Classes personalizadas derivam diretamente das concessões da classe.
+ * - Classes predefinidas conservam a equivalência dos 7 perfis legados enquanto mantiverem
+ *   a concessão correspondente e passam a incluir novas categorias caso sejam editadas.
+ */
+export function categoriasDaAutorizacao(autorizacao: AutorizacaoParaCategorias): CategoriaPush[] {
+  return CATALOGO_CATEGORIAS_PUSH.filter((categoria) => {
+    if (!temConcessaoDaCategoria(autorizacao, categoria.codigo)) return false;
+    if (autorizacao.codigoLegado) {
+      // Na equivalência legada, Admin e Gestor SVO não exibem VIAGENS a menos que editados fora do padrão;
+      // se o código legado já incluía a categoria, mantém; para novas combinações (ex.: Gestor Frota ganhando SVO), libera.
+      if (categoria.codigo === 'VIAGENS' && (autorizacao.codigoLegado === ADMINISTRADOR || autorizacao.codigoLegado === GESTOR_SVO)) {
+        return false;
+      }
+    }
+    return true;
+  });
+}
+
+export function categoriaPermitidaNaAutorizacao(autorizacao: AutorizacaoParaCategorias, codigo: string): boolean {
+  return categoriasDaAutorizacao(autorizacao).some((categoria) => categoria.codigo === codigo);
+}

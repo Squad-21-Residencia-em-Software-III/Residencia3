@@ -1,6 +1,6 @@
 import { db } from '../config/database';
-import { PERFIS_SOLICITANTES, type Perfil } from '../constants/perfis';
-import { PERFIS_ANALISAM_TODAS } from '../constants/unidades';
+import { type Perfil } from '../constants/perfis';
+import { autorizarNaTransacao, carregarAutorizacao, exigirCapacidade } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import {
   auditoriaModel,
@@ -19,7 +19,6 @@ import { roteiroAdministrativoSchema } from './roteiroAdministrativo';
 import type {
   montarPlanejamentoAdministrativo as MontarPlanejamentoAdm,
 } from './roteiroAdministrativoService';
-import type { Usuario } from '../models/usuarioModel';
 import type {
   CriarSolicitacaoViagemInput,
   ListarSolicitacoesViagemInput,
@@ -30,7 +29,7 @@ import {
 } from '../validators/solicitacaoViagemSchemas';
 import type { ListaPaginada } from './usuarioService';
 
-type Analista = Pick<Usuario, 'id' | 'perfil'>;
+type Analista = { id: number; perfil?: Perfil };
 
 const TAMANHO_MAXIMO_MOTIVO = 200;
 const STATUS_VIAGEM_ELEGIVEIS_EXCLUSAO = new Set([
@@ -129,12 +128,12 @@ export const solicitacaoViagemService = {
     analista: Analista,
     filtros: ListarSolicitacoesViagemInput
   ): Promise<ListaPaginada<SolicitacaoViagemDetalhada>> {
-    if (!PERFIS_ANALISAM_TODAS.includes(analista.perfil)) {
-      throw new AppError(
-        'Você não tem permissão para analisar solicitações de viagem administrativas',
-        403
-      );
-    }
+    exigirCapacidade(
+      await carregarAutorizacao(analista.id, db),
+      'solicitacoes_adm.consultar',
+      { operacao: 'ADM' },
+      'Você não tem permissão para analisar solicitações de viagem administrativas',
+    );
 
     const resultado = await solicitacaoViagemModel.listar(filtros);
     return paginar(resultado, filtros);
@@ -290,9 +289,12 @@ export const solicitacaoViagemService = {
     autor: Analista,
     motivo: string,
   ): Promise<{ id: number; excluida: true; excluida_em: Date | string; excluida_por: number }> {
-    if (!(PERFIS_SOLICITANTES as readonly Perfil[]).includes(autor.perfil)) {
-      throw new AppError('Você não tem permissão para excluir solicitações de viagem', 403);
-    }
+    exigirCapacidade(
+      await carregarAutorizacao(autor.id, db),
+      'solicitacoes_adm.excluir',
+      { operacao: 'ADM', titularId: autor.id },
+      'Você não tem permissão para excluir solicitações de viagem',
+    );
     const motivoLimpo = normalizarMotivoExclusao(motivo);
 
     return db.transaction(async (trx) => {
@@ -301,10 +303,14 @@ export const solicitacaoViagemService = {
         throw new AppError('Solicitação de viagem não encontrada', 404);
       }
 
-      const ehGestorAdministrativo = PERFIS_ANALISAM_TODAS.includes(autor.perfil);
-      if (!ehGestorAdministrativo && solicitacao.solicitante_id !== autor.id) {
-        throw new AppError('Você não tem permissão para excluir esta solicitação de viagem', 403);
-      }
+      // A concessão decide se a classe exclui qualquer solicitação elegível ou somente as próprias.
+      await autorizarNaTransacao(
+        trx,
+        autor.id,
+        'solicitacoes_adm.excluir',
+        { operacao: 'ADM', titularId: solicitacao.solicitante_id },
+        'Você não tem permissão para excluir esta solicitação de viagem',
+      );
 
       if (solicitacao.excluida_em) {
         throw new AppError('Esta solicitação de viagem já foi excluída', 409, 'SOLICITACAO_JA_EXCLUIDA');
@@ -351,17 +357,8 @@ export const solicitacaoViagemService = {
   },
 };
 
-// Apenas Administrador e Gestor de Frota têm competência para aprovar ou recusar viagens administrativas
-function garantirCompetenciaAdministrativa(autor: Analista): void {
-  if (PERFIS_ANALISAM_TODAS.includes(autor.perfil)) {
-    return;
-  }
-
-  throw new AppError(
-    'Você não tem permissão para analisar solicitações de viagem administrativas',
-    403
-  );
-}
+// A competência de aprovar ou recusar vem da concessão vigente da classe, revalidada na transação.
+const MENSAGEM_ANALISE = 'Você não tem permissão para analisar solicitações de viagem administrativas';
 
 // Aprova ou recusa uma solicitação pendente com bloqueio transacional para evitar concorrência inconsistente
 async function analisar(
@@ -371,7 +368,8 @@ async function analisar(
   motivo?: string
 ): Promise<SolicitacaoViagem> {
   const autorId = autor.id;
-  garantirCompetenciaAdministrativa(autor);
+  const codigo = novoStatus === 'APROVADA' ? 'solicitacoes_adm.aprovar' : 'solicitacoes_adm.recusar';
+  exigirCapacidade(await carregarAutorizacao(autorId, db), codigo, { operacao: 'ADM' }, MENSAGEM_ANALISE);
 
   const motivoRecusa =
     novoStatus === 'RECUSADA' ? normalizarMotivoRecusa(motivo ?? '') : null;
@@ -387,7 +385,9 @@ async function analisar(
       );
     }
 
-    // SCRUM-321: a regra é por capacidade de aprovação (garantirCompetenciaAdministrativa, acima),
+    await autorizarNaTransacao(trx, autorId, codigo, { operacao: 'ADM' }, MENSAGEM_ANALISE);
+
+    // SCRUM-321: a regra é por capacidade de aprovação (codigo, acima),
     // não por igualdade de IDs. Administrador e Gestor de Frota podem decidir a própria solicitação;
     // o Solicitante e o Gestor SVO não aprovam nenhuma, nem a própria. A auditoria grava o autor real.
 

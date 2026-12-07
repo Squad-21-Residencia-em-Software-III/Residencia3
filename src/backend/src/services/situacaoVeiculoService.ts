@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import { autorizarNaFrota } from './autorizacaoService';
 import { ORDENS_SVO_COM_RESERVA } from '../constants/statusOrdemSvo';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -14,7 +15,7 @@ import { buscarCompromissosSvoVeiculo, VIAGENS_ADM_ATIVAS } from './veiculoServi
 
 export interface AutorSituacao {
   id: number;
-  perfil: Perfil;
+  perfil?: Perfil;
 }
 
 export interface PendenciaInativacao {
@@ -30,12 +31,8 @@ const ROTULO_PENDENCIA: Record<PendenciaInativacao['tipo'], string> = {
   DESIGNACAO_SVO: 'designação SVO',
 };
 
-function garantirCompetencia(autor: AutorSituacao, veiculo: Veiculo) {
-  const competente =
-    autor.perfil === PERFIS.ADMINISTRADOR ||
-    (autor.perfil === PERFIS.GESTOR_FROTA && veiculo.tipo_frota === 'ADMINISTRATIVA') ||
-    (autor.perfil === PERFIS.GESTOR_SVO && veiculo.tipo_frota === 'SVO');
-  if (!competente) throw new AppError('Você não tem permissão para alterar veículo nessa frota', 403);
+async function garantirCompetencia(trx: Knex.Transaction, autor: AutorSituacao, veiculo: Veiculo, codigo: string) {
+  await autorizarNaFrota(trx, autor.id, codigo, veiculo.tipo_frota, 'Você não tem permissão para alterar veículo nessa frota');
 }
 
 // Mesma trava da criação, do início e da reprogramação de viagens (bloquearVeiculo) e da edição do
@@ -88,7 +85,7 @@ export const situacaoVeiculoService = {
       // Ordem global de locks: agenda SVO antes do veículo (mesmo padrão da SCRUM-405 e do SVO).
       await travarAgendaSvo(trx);
       const veiculo = await travar(trx, id);
-      garantirCompetencia(autor, veiculo);
+      await garantirCompetencia(trx, autor, veiculo, 'veiculos.inativar');
       if (veiculo.status === 'INATIVO') throw new AppError('O veículo já está inativo', 409, 'VEICULO_JA_INATIVO');
 
       // Nada é cancelado automaticamente: quem inativa resolve as pendências antes
@@ -117,7 +114,7 @@ export const situacaoVeiculoService = {
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
       const veiculo = await travar(trx, id);
-      garantirCompetencia(autor, veiculo);
+      await garantirCompetencia(trx, autor, veiculo, 'veiculos.reativar');
       if (veiculo.status !== 'INATIVO') throw new AppError('O veículo não está inativo', 409, 'VEICULO_NAO_INATIVO');
 
       // Sai do INATIVO e o status real é recalculado (manutenção, uso ou reserva), sem presumir DISPONIVEL

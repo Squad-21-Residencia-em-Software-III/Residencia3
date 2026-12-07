@@ -26,6 +26,11 @@ vi.mock('../middlewares/autorizar', async (importOriginal) => {
   };
 });
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: { estaAssociadoPorNome: vi.fn(), buscarLocalizacaoPorNome: vi.fn() },
 }));
@@ -85,11 +90,13 @@ describe('Rotas de mapa no app real com autenticação e provedores simulados', 
   });
 
   it('encaminha next(erro) da associação SVO uma vez e interrompe a rota', async () => {
-    encaminharErroSvo.mockReturnValue(new AppError('Associação indisponível', 503, 'ASSOCIACAO_INDISPONIVEL'));
+    vi.mocked(unidadeModel.estaAssociadoPorNome).mockRejectedValueOnce(
+      new AppError('Associação indisponível', 503, 'ASSOCIACAO_INDISPONIVEL'),
+    );
     autenticarComo(PERFIS.GESTOR_SVO);
     await request(app).get(urlRota(['0,0', '1,1'], 'SVO')).set('Authorization', token)
       .expect(503).expect(({ body }) => expect(body.codigo).toBe('ASSOCIACAO_INDISPONIVEL'));
-    expect(encaminharErroSvo).toHaveBeenCalledTimes(1);
+    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledTimes(1);
     expect(http).not.toHaveBeenCalled();
   });
 

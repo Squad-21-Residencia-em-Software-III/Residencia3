@@ -21,6 +21,40 @@ vi.mock('../models/usuarioModel', () => ({
     buscarPorIdComSenha: vi.fn(),
   },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { concessoesLegadasDoPerfil } = await import('./helpers/rbacCatalogoTeste.js');
+  const { usuarioModel: uModel } = await import('../models/usuarioModel.js');
+  async function usuarioAtual(id?: number) {
+    const fn = vi.mocked(uModel.buscarPorIdComSenha);
+    const results = fn.mock.results;
+    if (results.length) {
+      for (let i = results.length - 1; i >= 0; i--) {
+        if (results[i]!.type === 'return') {
+          const v = await results[i]!.value;
+          if (v && typeof v === 'object' && 'perfil' in v) return v;
+        }
+      }
+    }
+    return id !== undefined ? uModel.buscarPorIdComSenha(id) : undefined;
+  }
+  return {
+    classesAcessoModel: {
+      buscarAtor: async (id: number) => {
+        const u = await usuarioAtual(id);
+        if (!u) return undefined;
+        return {
+          id: u.id, nome: u.nome, perfilLegado: u.perfil, ativo: u.ativo,
+          estadoClasse: 'ATIVO', codigoLegado: u.perfil, perfilAcessoId: u.id,
+          nomeClasse: u.perfil, versaoPermissoes: 1, versaoAutorizacao: 1,
+        };
+      },
+      buscarConcessoes: async (perfilAcessoId: number) => {
+        const u = await usuarioAtual(perfilAcessoId);
+        return u ? concessoesLegadasDoPerfil(u.perfil) : [];
+      },
+    },
+  };
+});
 
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: {

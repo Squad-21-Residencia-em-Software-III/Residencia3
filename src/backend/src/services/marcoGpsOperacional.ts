@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
 import { env } from '../config/env';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import { carregarAutorizacaoTravada } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { checkpointGpsModel } from '../models/checkpointGpsModel';
 import { authService } from './authService';
@@ -9,7 +10,7 @@ import {
   JANELA_CHECKPOINT_MS, LIMITE_PRECISAO_CHECKPOINT_METROS, prepararCheckpointGps, type EntradaMarcoGps, type Marco,
 } from './checkpointGps';
 
-export type AutorMarcoGps = { id: number; perfil: Perfil; tokenOperacional?: string };
+export type AutorMarcoGps = { id: number; perfil?: Perfil; tokenOperacional?: string };
 type Registro = { motorista_id: number; veiculo_id: number; gps_marco_disponivel_em?: Date | null };
 type Recibo = { escopo: string; hash_conteudo: Buffer; sessao: string; motorista_id: number;
   checkpoint_id: number | null; confirmado_em: Date };
@@ -47,8 +48,9 @@ export async function revalidarSessaoOperacionalGps(
   trx: Knex.Transaction,
   autor: AutorMarcoGps,
 ): Promise<SessaoOperacionalValidada | undefined> {
-  const conta = await trx('usuarios').where({ id: autor.id }).forShare().first('ativo', 'perfil', 'versao_sessao');
-  if (!conta?.ativo || conta.perfil !== autor.perfil) throw new AppError('Perfil operacional inválido.', 403);
+  const conta = await trx('usuarios').where({ id: autor.id }).forShare().first('ativo', 'versao_sessao', 'removido_em');
+  if (!conta?.ativo || conta.removido_em) throw new AppError('Perfil operacional inválido.', 403);
+  await carregarAutorizacaoTravada(autor.id, trx);
   if (!autor.tokenOperacional) return undefined;
   const sessao = await authService.sessaoDeCaptura(autor.tokenOperacional, trx);
   if (sessao.usuario.id !== autor.id || sessao.versao !== conta.versao_sessao) {
@@ -79,12 +81,12 @@ export async function prepararReenvioMarco(
   let sessao = await revalidarAutorGps(trx, autor);
   if (!sessao && sessaoValidada) {
     // Mesmo sem token do motorista (ex.: disparo por gestor), exige versão de sessão ativa e não expirada no servidor.
-    const conta = await trx('usuarios').where({ id: autor.id }).forShare().first('ativo', 'perfil', 'versao_sessao');
+    const conta = await trx('usuarios').where({ id: autor.id }).forShare().first('ativo', 'versao_sessao', 'removido_em');
     const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
     const agoraMs = new Date(agora).getTime();
     if (
       !conta?.ativo ||
-      conta.perfil !== autor.perfil ||
+      conta.removido_em ||
       Number(conta.versao_sessao) !== sessaoValidada.versao ||
       !Number.isFinite(sessaoValidada.expiraEm) ||
       sessaoValidada.expiraEm <= agoraMs
@@ -93,7 +95,9 @@ export async function prepararReenvioMarco(
     }
     sessao = sessaoValidada.id;
   }
-  if (autor.perfil === PERFIS.GESTOR_FROTA) {
+  const vinculoMotorista = await trx('motoristas')
+    .where({ id: registro.motorista_id, usuario_id: autor.id }).forShare().first('id');
+  if (!vinculoMotorista && escopo.startsWith('ADMINISTRATIVA:')) {
     const viagemId = Number(escopo.split(':')[2]);
     if (!await gestorCompetenteGps(trx, autor.id, { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'SAIDA' })) {
       throw new AppError('Gestor sem acesso ao marco.', 403);
@@ -107,9 +111,13 @@ export async function prepararReenvioMarco(
   const chave = { autor_id: autor.id, chave: entrada.chave };
   const anterior = await trx<Recibo & { vencido: boolean }>('recibos_marcos_gps').where(chave)
     .first('*', trx.raw("clock_timestamp() > confirmado_em + interval '24 hours' AS vencido"));
-  if (anterior && (autor.perfil === PERFIS.MOTORISTA_FROTA || autor.perfil === PERFIS.MOTORISTA_SVO)) {
-    const vinculo = await trx('motoristas').where({ id: registro.motorista_id, usuario_id: autor.id }).forShare().first('id');
-    if (!vinculo) throw new AppError('A atribuição do motorista mudou.', 403, 'GPS_ATOR_INDEVIDO');
+  if (anterior && !vinculoMotorista && !await gestorCompetenteGps(
+    trx, autor.id,
+    escopo.startsWith('SVO:')
+      ? { operacao: 'SVO', deslocamentoId: entrada.deslocamentoId ?? 0, etapa: 'SAIDA' }
+      : { operacao: 'ADMINISTRATIVA', viagemId: Number(escopo.split(':')[2]), etapa: 'SAIDA' },
+  )) {
+    throw new AppError('A atribuição do motorista mudou.', 403, 'GPS_ATOR_INDEVIDO');
   }
   if (anterior && (anterior.escopo !== escopo || anterior.sessao !== sessao ||
       anterior.motorista_id !== registro.motorista_id || !anterior.hash_conteudo.equals(hash) ||
@@ -171,8 +179,8 @@ export async function gravarMarcoGps(
 
   await revalidarAutorGps(trx, autor);
   const motorista = await trx('motoristas').where({ id: registro.motorista_id }).forShare().first('usuario_id');
-  const atorMotorista = autor.perfil === PERFIS.MOTORISTA_FROTA || autor.perfil === PERFIS.MOTORISTA_SVO;
-  if (atorMotorista ? motorista?.usuario_id !== autor.id : !await gestorCompetenteGps(trx, autor.id, marco)) {
+  const atorMotorista = motorista?.usuario_id === autor.id;
+  if (!atorMotorista && !await gestorCompetenteGps(trx, autor.id, marco)) {
     throw new AppError('Ator sem vínculo com o marco operacional.', 403, 'GPS_ATOR_INDEVIDO');
   }
   const escopo = escopoCheckpoint(marco);

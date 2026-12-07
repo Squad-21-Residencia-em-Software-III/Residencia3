@@ -9,6 +9,11 @@ import { AppError } from '../errors/AppError';
 
 vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn() } }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../services/gestaoEquipesSvoService', () => ({
   gestaoEquipesSvoService: { listar: vi.fn(), buscar: vi.fn(), salvar: vi.fn() },
 }));

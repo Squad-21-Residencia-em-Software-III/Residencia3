@@ -529,7 +529,7 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     const catalogo = await ler('/catalogo').expect(200);
     expect(catalogo.body.permissoes).toEqual(expect.arrayContaining([
       expect.objectContaining({ codigo: 'classes.delegar', reservada: true }),
-      expect.objectContaining({ bloqueada: true }),
+      expect.objectContaining({ codigo: 'usuarios.remover', reservada: true }),
     ]));
     for (const perfil of Object.keys(legadas) as import('../constants/perfis.js').Perfil[]) {
       const usuario = await conta(perfil);
@@ -634,7 +634,7 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false }));
     expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'notificacoes.consultar_metricas', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: true }));
     expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'documentos.consultar_vencimentos', operacao: 'SVO', alcance: 'OPERACAO', reservada: false }));
-    expect(protegido.body.capacidades).not.toContainEqual(expect.objectContaining({ codigo: 'veiculos.editar' }));
+    expect(protegido.body.capacidades).toContainEqual(expect.objectContaining({ codigo: 'veiculos.editar', operacao: 'ADM', alcance: 'OPERACAO', reservada: false }));
     for (const caminho of ['/api/auditorias', '/api/notificacoes/metricas']) {
       await api.get(caminho).auth(renovada.resposta.token, { type: 'bearer' }).expect(403);
       await api.get(caminho).auth(admin.token, { type: 'bearer' }).expect(200);

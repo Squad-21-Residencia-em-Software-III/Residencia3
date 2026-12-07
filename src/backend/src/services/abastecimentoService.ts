@@ -13,10 +13,17 @@ import type {
   Paginado,
   ResumoAbastecimentos,
 } from '../validators/historicoPaginadoSchema';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
 import type { Usuario } from '../models/usuarioModel';
 import { veiculoModel } from '../models/veiculoModel';
-import { permiteCapacidade, vinculacaoUnidadeSvo, type AutorizacaoAtual } from './autorizacaoService';
+import {
+  carregarAutorizacaoTravada,
+  concessaoDaOperacao,
+  operacaoDaFrota,
+  permiteCapacidade,
+  vinculacaoUnidadeSvo,
+  type AutorizacaoAtual,
+} from './autorizacaoService';
 
 const VEICULO_NAO_VINCULADO = 'Este veículo não está vinculado a uma viagem sua em andamento ou agendada';
 
@@ -81,7 +88,8 @@ export const abastecimentoService = {
     autor: IdentificadorAutor
   ): Promise<AbastecimentoComPreco> {
     return db.transaction(async (trx) => {
-      const { id: autorId, perfil: autorPerfil } = await resolverAutor(autor, trx);
+      const { id: autorId } = await resolverAutor(autor, trx);
+      const ator = await carregarAutorizacaoTravada(autorId, trx);
 
       // SCRUM-406: serializa os lançamentos do mesmo veículo e usa o estado bloqueado como fonte
       // única de verdade para status, tipo_frota, competência, vínculos e quilometragem.
@@ -98,17 +106,35 @@ export const abastecimentoService = {
         throw new AppError('Não é permitido abastecer veículo inativo', 400);
       }
 
-      if (autorPerfil === PERFIS.GESTOR_FROTA && veiculoTravado.tipo_frota !== 'ADMINISTRATIVA') {
-        throw new AppError('Acesso não autorizado a veículo SVO', 403);
+      const operacao = operacaoDaFrota(veiculoTravado.tipo_frota);
+      if (!operacao) {
+        throw new AppError('Acesso não autorizado aos registros deste veículo', 403);
       }
 
-      const ehPerfilMotorista =
-        autorPerfil === PERFIS.MOTORISTA_FROTA ||
-        autorPerfil === PERFIS.MOTORISTA_SVO;
+      const concessao = concessaoDaOperacao(ator, 'abastecimentos.criar', operacao);
+      const unidadeAssociada = operacao === 'SVO' && concessao?.alcance === 'UNIDADES'
+        ? await vinculacaoUnidadeSvo(ator, trx, true)
+        : undefined;
+      const podeComoGestor = permiteCapacidade(ator, 'abastecimentos.criar', { operacao, unidadeAssociada });
+      const podeComoMotorista = !podeComoGestor
+        && concessao?.alcance === 'VINCULADO'
+        && permiteCapacidade(ator, 'abastecimentos.criar', { operacao, vinculado: true });
+
+      if (!podeComoGestor && !podeComoMotorista) {
+        if (operacao === 'SVO' && concessao?.alcance === 'UNIDADES' && !unidadeAssociada) {
+          throw new AppError('Você não está associado à unidade SVO', 403);
+        }
+        throw new AppError(
+          veiculoTravado.tipo_frota === 'SVO'
+            ? 'Acesso não autorizado a veículo SVO'
+            : 'Você não tem permissão para registrar abastecimento neste veículo',
+          403,
+        );
+      }
 
       let motoristaIdFinal: number;
 
-      if (ehPerfilMotorista) {
+      if (podeComoMotorista) {
         // Quando for motorista, recupera o motorista do token e ignora o motorista_id do body
         const motoristaDoUsuario = await trx('motoristas')
           .where({ usuario_id: autorId })

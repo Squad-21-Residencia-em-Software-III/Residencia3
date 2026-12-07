@@ -32,39 +32,6 @@ function responderSessao(res: Response, sessao: SessaoEmitida, tokenCsrfPreserva
   res.json(sessao.resposta);
 }
 
-const ACOES_INTEGRADAS = new Set([
-  'abastecimentos.consultar',
-  'auditoria.consultar',
-  'documentos.consultar_vencimentos',
-  'gps.consultar_captura',
-  'gps.sincronizar_posicoes',
-  'manutencoes.consultar',
-  'notificacoes.assinar_push',
-  'notificacoes.cancelar_push',
-  'notificacoes.consultar',
-  'notificacoes.consultar_preferencias',
-  'notificacoes.consultar_push',
-  'notificacoes.editar_preferencias',
-  'notificacoes.consultar_metricas',
-  'notificacoes.marcar_lidas',
-  'relatorios.consultar',
-  'relatorios.exportar_abastecimentos',
-  'relatorios.exportar_manutencoes',
-  'relatorios.exportar_multas',
-  'relatorios.exportar_viagens',
-  'usuarios.consultar',
-  'unidades.associar_gestor',
-  'unidades.consultar',
-  'unidades.consultar_gestores',
-  'unidades.consultar_historico',
-  'unidades.consultar_localizacao',
-  'unidades.editar_localizacao',
-  'unidades.remover_gestor',
-  'veiculos.criar',
-  'veiculos.disponiveis',
-  'veiculos.ocupacao',
-]);
-
 export const authController = {
   async login(req: Request, res: Response): Promise<void> {
     const credenciais = loginSchema.parse(req.body);
@@ -104,29 +71,47 @@ export const authController = {
 
   async autorizacao(req: Request, res: Response): Promise<void> {
     const resposta = await consultarComAutorizacao(tokenDaRequisicao(req), async (ator, trx) => {
-      const candidatas = ator.concessoes.filter((c) => c.modulo === 'classes' || ACOES_INTEGRADAS.has(c.codigo));
+      const candidatas = ator.concessoes.filter((c) => !c.bloqueada && (!c.reservada || ator.administradorOriginal));
       const unidadeAssociada = candidatas.some((c) => c.operacao === 'SVO' && c.alcance === 'UNIDADES') &&
         await vinculacaoUnidadeSvo(ator, trx);
       const capacidades = [];
       const condicionadas = [];
+      const operacoesSet = new Set<string>();
       for (const { codigo, modulo, operacao, alcance, reservada } of candidatas) {
         const acao = { codigo, modulo, operacao, alcance, reservada };
+        const proprioDireto = alcance === 'PROPRIO' && (
+          modulo === 'notificacoes' || codigo === 'motoristas.consultar_proprio' ||
+          codigo === 'solicitacoes_adm.criar' || codigo === 'solicitacoes_adm.consultar_proprias' ||
+          codigo === 'solicitacoes_adm.consultar_proprias_motorista' || codigo === 'viagens.consultar_proprias'
+        );
         if (codigo === 'classes.atribuir' && !ator.administradorOriginal) {
           condicionadas.push({ ...acao, motivo: 'ATRIBUICAO_DELEGADA_INDISPONIVEL' });
         } else if (permiteCapacidade(ator, codigo, {
-          operacao, unidadeAssociada, titularId: modulo === 'notificacoes' ? ator.id : undefined,
+          operacao,
+          unidadeAssociada: operacao === 'SVO' ? unidadeAssociada : (alcance === 'UNIDADES' ? true : undefined),
+          titularId: proprioDireto ? ator.id : undefined,
         })) {
           capacidades.push(acao);
+          operacoesSet.add(operacao);
         } else if (alcance === 'VINCULADO' || alcance === 'PROPRIO') {
           condicionadas.push({ ...acao, motivo: 'CONTEXTO_DO_RECURSO' });
+          operacoesSet.add(operacao);
         } else if (alcance === 'UNIDADES') {
           condicionadas.push({ ...acao, motivo: 'UNIDADE_NAO_ASSOCIADA' });
         }
       }
       return {
         modo: 'COMPATIBILIDADE_LEGADA',
-        classe: { id: ator.perfilAcessoId, nome: ator.nomeClasse, versao_permissoes: ator.versaoPermissoes,
-          protegida: ator.administradorOriginal },
+        versao_autorizacao: ator.versaoAutorizacao,
+        classe: {
+          id: ator.perfilAcessoId,
+          nome: ator.nomeClasse,
+          codigo_legado: ator.codigoLegado,
+          versao_permissoes: ator.versaoPermissoes,
+          protegida: ator.administradorOriginal,
+        },
+        operacoes: [...operacoesSet],
+        associado_svo: unidadeAssociada,
         capacidades,
         condicionadas,
       };

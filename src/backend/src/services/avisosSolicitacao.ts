@@ -1,23 +1,28 @@
 import type { Knex } from 'knex';
 import { configNotificacoes } from '../config/notificacoes';
 import { CATEGORIAS_NOTIFICACAO, REFERENCIAS_NOTIFICACAO } from '../constants/notificacoes';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { usuariosComCapacidade } from './autorizacaoService';
 import type { SolicitacaoViagem } from '../models/solicitacaoViagemModel';
 import { publicarNotificacao, type EventoNotificacao } from './publicacaoNotificacoes';
 
 // Avisos A1 a A4 das solicitações administrativas (SCRUM-230). No push, que aparece na tela bloqueada,
 // só textos fixos: sem motivo, nome, local ou número.
 
-// Quem tem a tela de Solicitações. O autor que mudou para um perfil sem ela não é avisado
-const PERFIS_COM_A_TELA: Perfil[] = [PERFIS.ADMINISTRADOR, PERFIS.SOLICITANTE, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO];
-
-const comPerfil = (trx: Knex.Transaction, perfis: Perfil[]): Promise<number[]> =>
-  trx('usuarios').whereIn('perfil', perfis).pluck('id');
-
-async function autorDoPedido(trx: Knex.Transaction, solicitanteId: number | null, perfis: Perfil[]): Promise<number[]> {
-  // Pedidos antigos podem não ter solicitante
+// Quem tem acesso a solicitações administrativas (próprias ou gestão).
+async function autorDoPedido(
+  trx: Knex.Transaction,
+  solicitanteId: number | null,
+  excluirAnalistas = false,
+): Promise<number[]> {
   if (solicitanteId === null) return [];
-  return trx('usuarios').where({ id: solicitanteId }).whereIn('perfil', perfis).pluck('id');
+  const comTela = await usuariosComCapacidade(trx, 'solicitacoes_adm.consultar_proprias', 'ADM', {
+    somenteIds: [solicitanteId],
+  });
+  if (!comTela.length || !excluirAnalistas) return comTela;
+  const analistas = await usuariosComCapacidade(trx, 'solicitacoes_adm.aprovar', 'ADM', {
+    somenteIds: [solicitanteId],
+  });
+  return comTela.filter((id) => !analistas.includes(id));
 }
 
 const push = (titulo: string, corpo: string, id: number): EventoNotificacao['push'] => ({
@@ -42,7 +47,7 @@ export const avisosSolicitacao = {
       titulo: 'Nova solicitação de viagem',
       mensagem: `A solicitação nº ${id} aguarda análise.`,
       autorId: solicitante_id,
-      destinatarios: await comPerfil(trx, [PERFIS.GESTOR_FROTA, PERFIS.ADMINISTRADOR]),
+      destinatarios: await usuariosComCapacidade(trx, 'solicitacoes_adm.aprovar', 'ADM', { apenasAlcances: ['OPERACAO', 'UNIDADES'] }),
     });
   },
 
@@ -53,7 +58,7 @@ export const avisosSolicitacao = {
     analistaId: number
   ): Promise<void> {
     if (!configNotificacoes.ativas) return;
-    const comum = { ...base(id), autorId: analistaId, destinatarios: await autorDoPedido(trx, solicitante_id, [PERFIS.SOLICITANTE, PERFIS.GESTOR_SVO]) };
+    const comum = { ...base(id), autorId: analistaId, destinatarios: await autorDoPedido(trx, solicitante_id, true) };
     if (status === 'APROVADA') {
       await publicarNotificacao(trx, {
         ...comum,
@@ -80,7 +85,10 @@ export const avisosSolicitacao = {
     if (!configNotificacoes.ativas || ids.length === 0) return;
     const pedidos: { id: number; solicitante_id: number | null }[] = await trx('solicitacoes_viagem')
       .whereIn('id', ids).orderBy('id').select('id', 'solicitante_id');
-    const gestores = await comPerfil(trx, [PERFIS.GESTOR_FROTA]);
+    const gestores = await usuariosComCapacidade(trx, 'solicitacoes_adm.aprovar', 'ADM', {
+      apenasAlcances: ['OPERACAO', 'UNIDADES'],
+      excluirCodigoLegado: ['ADMINISTRADOR'],
+    });
     for (const { id, solicitante_id } of pedidos) {
       const comum = {
         ...base(id),
@@ -93,7 +101,7 @@ export const avisosSolicitacao = {
       // Primeiro o autor: se também for Gestor de Frota, recebe um aviso só, com push
       await publicarNotificacao(trx, {
         ...comum,
-        destinatarios: await autorDoPedido(trx, solicitante_id, PERFIS_COM_A_TELA),
+        destinatarios: await autorDoPedido(trx, solicitante_id, false),
         push: push('Solicitação expirada', 'Sua solicitação de viagem expirou sem agendamento.', id),
       });
       await publicarNotificacao(trx, { ...comum, destinatarios: gestores });

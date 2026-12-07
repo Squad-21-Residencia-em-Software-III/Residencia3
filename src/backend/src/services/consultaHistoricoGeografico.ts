@@ -1,8 +1,8 @@
 import type { Knex } from 'knex';
 import type { z } from 'zod';
 import { db } from '../config/database';
-import { PERFIS } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
+import { carregarAutorizacao, concessaoDaOperacao, operacaoDaFrota } from './autorizacaoService';
 import {
   consultaHistoricoSchema,
   detalheHistoricoSchema,
@@ -24,11 +24,9 @@ export async function consultarHistoricoGeografico(
   lerDetalheAutorizado: LerDetalheAutorizado,
 ) {
   const consulta = consultaHistoricoSchema.parse(entrada);
-  const perfis: readonly AutorHistorico['perfil'][] =
-    consulta.operacao === 'ADMINISTRATIVA'
-      ? [PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.MOTORISTA_FROTA]
-      : [PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO];
-  if (!perfis.includes(autor.perfil)) {
+  const operacao = operacaoDaFrota(consulta.operacao);
+  const ator = await carregarAutorizacao(autor.id, db).catch(() => null);
+  if (!ator || !operacao || !concessaoDaOperacao(ator, 'historico_gps.consultar', operacao)) {
     throw new AppError('Perfil sem permissão para consultar evidências.', 403, 'HISTORICO_CONSULTA_NEGADA');
   }
   return db.transaction(async (trx) => {

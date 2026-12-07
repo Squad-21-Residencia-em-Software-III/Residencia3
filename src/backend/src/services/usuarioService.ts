@@ -3,8 +3,6 @@ import type { Knex } from 'knex';
 import { authService } from './authService';
 import { db } from '../config/database';
 import { DESCRICAO_PERFIS, LISTA_PERFIS, PERFIS, tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
-import { UNIDADES } from '../constants/unidades';
-import { unidadeModel } from '../models/unidadeModel';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { classesAcessoModel } from '../models/classesAcessoModel';
@@ -23,6 +21,12 @@ import type {
 } from '../validators/usuarioSchemas';
 import { travarAgendaSvo } from './agendaSvoService';
 import { senhaService } from './senhaService';
+import {
+  carregarAutorizacao,
+  concessaoDaOperacao,
+  permiteCapacidade,
+  vinculacaoUnidadeSvo,
+} from './autorizacaoService';
 import { manterVinculosNaTransicao } from './transicaoPerfilUsuario';
 
 export interface ListaPaginada<T> {
@@ -60,6 +64,7 @@ function garantirSemCompromissos(bloqueios: BloqueioRemocaoUsuario[]): void {
 
 async function bloquearMutacaoLegada(
   trx: Knex.Transaction, autorId: number, token: string,
+  capacidades: string[],
   destino?: Perfil, alvoId?: number, cadastroSvo = false,
 ) {
   await usuarioModel.travarAdministracao(trx);
@@ -86,16 +91,36 @@ async function bloquearMutacaoLegada(
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
   }
   const { usuario: autor } = await authService.sessaoDeCaptura(token, trx, false);
-  const classeAutor = classes.find((classe) => classe.id === bloqueado?.perfil_acesso_id);
-  const perfilValido = classeAutor?.estado === 'ATIVO' && classeAutor.codigo_legado === autor.perfil;
-  const autorizado = autor.perfil === PERFIS.ADMINISTRADOR || (
-    cadastroSvo && autor.perfil === PERFIS.GESTOR_SVO &&
-    await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, autorId, trx, true)
-  );
-  if (autor.id !== autorId || !perfilValido || !autorizado) {
+  const ator = await carregarAutorizacao(autorId, trx);
+  let autorizado = autor.id === autorId;
+  if (autorizado) {
+    for (const codigo of capacidades) {
+      if (cadastroSvo) {
+        const concessao = concessaoDaOperacao(ator, codigo, 'SVO');
+        const unidadeAssociada = concessao?.alcance === 'UNIDADES'
+          ? await vinculacaoUnidadeSvo(ator, trx, true)
+          : undefined;
+        if (!permiteCapacidade(ator, codigo, { operacao: 'SVO', unidadeAssociada })) {
+          autorizado = false;
+          break;
+        }
+      } else if (!permiteCapacidade(ator, codigo, { operacao: 'GLOBAL' })) {
+        autorizado = false;
+        break;
+      }
+    }
+  }
+  const classeAlvo = classes.find((classe) => classe.id === alvo?.perfil_acesso_id);
+  // Protege contas do Administrador original contra alterações por classes delegadas (D26/D32).
+  if (autorizado && !ator.administradorOriginal && (
+    classeAlvo?.codigo_legado === PERFIS.ADMINISTRADOR || classeDestino?.codigo_legado === PERFIS.ADMINISTRADOR
+  )) {
+    autorizado = false;
+  }
+  if (!autorizado) {
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
   }
-  return { alvo, autor: bloqueado, classeAlvo: classes.find((classe) => classe.id === alvo?.perfil_acesso_id) };
+  return { alvo, autor: bloqueado, ator, classeAlvo };
 }
 
 async function criarUsuario(dados: CriarUsuarioInput, autorId: number, token: string, cadastroSvo: boolean): Promise<Usuario> {
@@ -105,7 +130,15 @@ async function criarUsuario(dados: CriarUsuarioInput, autorId: number, token: st
 
   const hash = await senhaService.gerarHash(dados.senha);
   return db.transaction(async (trx) => {
-    await bloquearMutacaoLegada(trx, autorId, token, dados.perfil, undefined, cadastroSvo);
+    await bloquearMutacaoLegada(
+      trx,
+      autorId,
+      token,
+      [cadastroSvo ? 'equipes_svo.criar_integrante' : 'usuarios.criar'],
+      dados.perfil,
+      undefined,
+      cadastroSvo,
+    );
     const usuario = await usuarioModel.criar(
       {
         nome: dados.nome,
@@ -187,9 +220,19 @@ export const usuarioService = {
       alteracoes.tipo_usuario = tipoUsuarioDoPerfil(dados.perfil);
     }
 
+    const capacidadesExigidas: string[] = [];
+    if (dados.nome !== undefined || dados.email !== undefined || dados.perfil !== undefined) {
+      capacidadesExigidas.push('usuarios.editar');
+    }
+    if (dados.ativo !== undefined) capacidadesExigidas.push('usuarios.alterar_atividade');
+    if (dados.perfil !== undefined) capacidadesExigidas.push('classes.atribuir');
+    if (capacidadesExigidas.length === 0) capacidadesExigidas.push('usuarios.editar');
+
     return db.transaction(async (trx) => {
       if (dados.ativo === false || dados.perfil) await travarAgendaSvo(trx);
-      const { alvo: travado, autor, classeAlvo } = await bloquearMutacaoLegada(trx, autorId, token, dados.perfil, id);
+      const { alvo: travado, autor, classeAlvo } = await bloquearMutacaoLegada(
+        trx, autorId, token, capacidadesExigidas, dados.perfil, id,
+      );
       if (!travado) {
         throw new AppError('Usuário não encontrado', 404);
       }
@@ -249,7 +292,7 @@ export const usuarioService = {
     const hash = await senhaService.gerarHash(novaSenha);
 
     await db.transaction(async (trx) => {
-      const { alvo } = await bloquearMutacaoLegada(trx, autorId, token, undefined, id);
+      const { alvo } = await bloquearMutacaoLegada(trx, autorId, token, ['usuarios.redefinir_senha'], undefined, id);
       if (alvo?.removido_em) throw new AppError(CONTA_REMOVIDA, 409, 'USUARIO_REMOVIDO');
       await usuarioModel.atualizar(id, { senha: hash }, trx);
       // Derruba todas as sessões do usuário (access e refresh emitidos antes da redefinição)
@@ -330,7 +373,7 @@ export const usuarioService = {
 
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
-      const { classeAlvo } = await bloquearMutacaoLegada(trx, autorId, token, undefined, id);
+      const { classeAlvo } = await bloquearMutacaoLegada(trx, autorId, token, ['usuarios.remover'], undefined, id);
       const alvo = await usuarioModel.buscarPorIdParaAtualizar(id, trx);
       if (!alvo) {
         throw new AppError('Usuário não encontrado', 404);

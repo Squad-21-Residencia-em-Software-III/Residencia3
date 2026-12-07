@@ -46,6 +46,29 @@ vi.mock('../services/authService', () => ({
     usuarioDoToken: vi.fn(),
   },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { concessoesLegadasDoPerfil, criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  const base = criarClassesAcessoMock(auth);
+  const perfilPorId: Record<number, string> = { 9: 'ADMINISTRADOR', 3: 'GESTOR_FROTA', 4: 'GESTOR_SVO', 7: 'SOLICITANTE' };
+  const perfilEfetivo = async (id?: number) => {
+    const fn = vi.mocked(auth.usuarioDoToken);
+    if (fn.mock.results.length > 0) return (await base.buscarAtor(id)).perfilLegado;
+    return (id !== undefined ? perfilPorId[id] : undefined) ?? 'GESTOR_FROTA';
+  };
+  return {
+    classesAcessoModel: {
+      buscarAtor: async (id?: number) => {
+        const p = await perfilEfetivo(id);
+        return {
+          id: id ?? 3, nome: p, perfilLegado: p, ativo: true, estadoClasse: 'ATIVO' as const,
+          codigoLegado: p, perfilAcessoId: id ?? 3, nomeClasse: p, versaoPermissoes: 1, versaoAutorizacao: 1,
+        };
+      },
+      buscarConcessoes: async (perfilAcessoId?: number) => concessoesLegadasDoPerfil(await perfilEfetivo(perfilAcessoId)),
+    },
+  };
+});
 
 import { app } from '../app';
 import { authService } from '../services/authService';

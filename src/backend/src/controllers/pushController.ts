@@ -16,12 +16,12 @@ import {
 function comPushProprio<T>(
   req: Request,
   acao: 'consultar_push' | 'assinar_push' | 'cancelar_push' | 'consultar_preferencias' | 'editar_preferencias',
-  executar: (autor: { id: number; perfil: string }, trx: Knex.Transaction) => Promise<T>,
+  executar: (autor: { id: number; perfil: string; autorizacao?: AutorizacaoAtual }, trx: Knex.Transaction) => Promise<T>,
 ): Promise<T> {
   const token = tokenDaRequisicao(req);
   const autorizar = (ator: AutorizacaoAtual, trx: Knex.Transaction) => {
     exigirCapacidadePropria(ator, 'notificacoes.' + acao);
-    return executar({ id: ator.id, perfil: ator.perfilLegado }, trx);
+    return executar({ id: ator.id, perfil: ator.perfilLegado, autorizacao: ator }, trx);
   };
   if (acao === 'consultar_push' || acao === 'consultar_preferencias') return consultarComAutorizacao(token, autorizar);
   return db.transaction(async (trx) => {

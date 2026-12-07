@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { permiteCapacidade, type AutorizacaoAtual } from './autorizacaoService';
+import { autorizarNaFrota, permiteCapacidade, type AutorizacaoAtual } from './autorizacaoService';
 import type {
   HistoricoManutencaoQuery,
   Paginado,
@@ -168,9 +168,14 @@ export const manutencaoService = {
     }
 
     return db.transaction(async (trx) => {
-      if (!(await veiculoModel.buscarParaAtualizar(dados.veiculo_id, trx))) {
+      const veiculo = await veiculoModel.buscarParaAtualizar(dados.veiculo_id, trx);
+      if (!veiculo) {
         throw new AppError('Veículo não encontrado', 404);
       }
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.criar', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para cadastrar manutenção',
+      );
       await validarInicioManutencao(trx, dados.veiculo_id, dados.status);
 
       const manutencao = await manutencaoModel.cadastrar(
@@ -208,6 +213,12 @@ export const manutencaoService = {
   ): Promise<Manutencao> {
     return db.transaction(async (trx) => {
       const atual = await buscarManutencaoParaAlterar(trx, id);
+      const veiculo = await trx('veiculos').where({ id: atual.veiculo_id }).first('tipo_frota');
+      if (!veiculo) throw new AppError('Veículo não encontrado', 404);
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.editar', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para editar manutenção',
+      );
       if (dados.fornecedor_id !== undefined && dados.fornecedor_id !== null) {
         const fornecedor = await trx('fornecedores').where({ id: dados.fornecedor_id }).first('id');
         if (!fornecedor) throw new AppError('Fornecedor/Oficina não encontrado', 404);
@@ -242,6 +253,12 @@ export const manutencaoService = {
   ): Promise<Manutencao> {
     return db.transaction(async (trx) => {
       const atual = await buscarManutencaoParaAlterar(trx, id);
+      const veiculo = await trx('veiculos').where({ id: atual.veiculo_id }).first('tipo_frota');
+      if (!veiculo) throw new AppError('Veículo não encontrado', 404);
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.mudar_status', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para alterar status da manutenção',
+      );
       await validarInicioManutencao(trx, atual.veiculo_id, novoStatus);
 
       const atualizada = await manutencaoModel.atualizarStatus(id, novoStatus, trx);
@@ -268,6 +285,12 @@ export const manutencaoService = {
   async excluir(id: number, autorId: number): Promise<void> {
     await db.transaction(async (trx) => {
       const manutencao = await buscarManutencaoParaAlterar(trx, id);
+      const veiculo = await trx('veiculos').where({ id: manutencao.veiculo_id }).first('tipo_frota');
+      if (!veiculo) throw new AppError('Veículo não encontrado', 404);
+      await autorizarNaFrota(
+        trx, autorId, 'manutencoes.excluir', veiculo.tipo_frota,
+        veiculo.tipo_frota === 'SVO' ? 'Acesso não autorizado a veículo SVO' : 'Você não tem permissão para excluir manutenção',
+      );
       await manutencaoModel.excluir(id, trx);
       await recalcularStatusVeiculo(trx, manutencao.veiculo_id);
 

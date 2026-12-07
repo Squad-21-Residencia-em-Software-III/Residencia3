@@ -1,18 +1,12 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { dashboardController } from '../controllers/dashboardController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 
 export const dashboardRoutes = Router();
 
-// RF17: Administrador (as duas frotas) e Gestor de Frota (administrativa). SCRUM-400: o Gestor SVO
-// também tem a Central no Início (inicio.painelGerencial); recebe só os indicadores da operação SVO
-// e precisa estar associado à unidade SVO (exigirAssociacaoSvo).
-dashboardRoutes.use(
-  autenticar,
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO),
-  exigirAssociacaoSvo
-);
+// RF17 / SCRUM-400 / SCRUM-418: cada operação (ADM/SVO) depende da concessão efetiva
+// dashboard.indicadores e da associação SVO quando o alcance SVO é UNIDADES.
+dashboardRoutes.use(autenticar, exigirCapacidade('dashboard.indicadores'));
 
 dashboardRoutes.get('/', dashboardController.consultar);

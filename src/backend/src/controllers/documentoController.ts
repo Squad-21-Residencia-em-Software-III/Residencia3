@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { AppError } from '../errors/AppError';
-import { consultarComAutorizacao, permiteCapacidade } from '../services/autorizacaoService';
+import { consultarComAutorizacao, frotasGerenciaisAutorizadas } from '../services/autorizacaoService';
 import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import type { TipoFrota } from '../models/documentoModel';
 import { documentoService } from '../services/documentoService';
@@ -15,11 +15,8 @@ import {
 
 export const documentoController = {
   async listarVencimentos(req: Request, res: Response): Promise<void> {
-    const resultado = await consultarComAutorizacao(tokenDaRequisicao(req), (ator, trx) => {
-      const codigo = 'documentos.consultar_vencimentos';
-      const frotas: TipoFrota[] = [];
-      if (permiteCapacidade(ator, codigo, { operacao: 'ADM' })) frotas.push('ADMINISTRATIVA');
-      if (permiteCapacidade(ator, codigo, { operacao: 'SVO' })) frotas.push('SVO');
+    const resultado = await consultarComAutorizacao(tokenDaRequisicao(req), async (ator, trx) => {
+      const frotas: TipoFrota[] = await frotasGerenciaisAutorizadas(trx, ator, 'documentos.consultar_vencimentos');
       if (frotas.length === 0) throw new AppError('Você não tem permissão para acessar este recurso', 403);
       return documentoService.listarVencimentos(frotas, listarVencimentosSchema.parse(req.query), trx);
     });
@@ -31,7 +28,7 @@ export const documentoController = {
     const { veiculoId } = veiculoDocumentoParamsSchema.parse(req.params);
     const autor = usuarioAutenticado(req);
     res.set('Cache-Control', 'no-store');
-    res.json(await documentoVeiculoService.listar(veiculoId, { perfil: autor.perfil }));
+    res.json(await documentoVeiculoService.listar(veiculoId, { id: autor.id, perfil: autor.perfil }));
   },
 
   async criarNoVeiculo(req: Request, res: Response): Promise<void> {

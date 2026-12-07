@@ -1,13 +1,14 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { PERFIS } from '../constants/perfis';
+import { carregarAutorizacaoTravada, possuiConcessao } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import type { CheckpointGpsRow } from '../models/checkpointGpsModel';
 import { gestorCompetenteGps, revalidarAutorGps, type AutorMarcoGps } from './marcoGpsOperacional';
 
-function exigirGestor(autor: AutorMarcoGps) {
-  if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_FROTA && autor.perfil !== PERFIS.GESTOR_SVO) {
+async function exigirGestor(trx: Knex.Transaction, autor: AutorMarcoGps, codigo: string) {
+  const ator = await carregarAutorizacaoTravada(autor.id, trx);
+  if (!possuiConcessao(ator, codigo)) {
     throw new AppError('A revisão exige perfil gerencial.', 403);
   }
 }
@@ -20,8 +21,8 @@ function fila(trx: Knex.Transaction, autor: AutorMarcoGps) {
 
 export const revisaoEmergenciaGpsService = {
   async pendentes(autor: AutorMarcoGps, apos: number) {
-    exigirGestor(autor);
     return db.transaction(async trx => {
+      await exigirGestor(trx, autor, 'gps.consultar_emergencias');
       await revalidarAutorGps(trx, autor);
       return fila(trx, autor).where('id', '>', apos).orderBy('id').limit(50)
         .select('id', 'operacao', 'etapa', 'viagem_frota_id', 'parada_id', 'versao_roteiro', 'deslocamento_svo_id',
@@ -29,8 +30,8 @@ export const revisaoEmergenciaGpsService = {
     });
   },
   async decidir(id: number, decisao: 'APROVADA' | 'RECUSADA', justificativa: string, autor: AutorMarcoGps) {
-    exigirGestor(autor);
     return db.transaction(async trx => {
+      await exigirGestor(trx, autor, 'gps.decidir_emergencia');
       const checkpoint = await trx<CheckpointGpsRow>('checkpoints_gps').where({ id, origem: 'EMERGENCIA' }).forUpdate().first();
       if (!checkpoint) throw new AppError('Emergência não encontrada.', 404);
       await revalidarAutorGps(trx, autor);

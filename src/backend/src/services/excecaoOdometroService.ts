@@ -2,7 +2,8 @@ import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { configNotificacoes } from '../config/notificacoes';
 import { env } from '../config/env';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import { autorizarNaFrota } from './autorizacaoService';
 import { ordemSvoEmCurso } from '../constants/statusOrdemSvo';
 import { AppError } from '../errors/AppError';
 import { MODULOS_AUDITORIA, auditoriaModel } from '../models/auditoriaModel';
@@ -21,9 +22,9 @@ import { publicarNotificacao } from './publicacaoNotificacoes';
 import {
   deslocamentoDaOrdem, deslocamentoEmCursoDoVeiculo, evidenciaDaFase, exigeEncerramentoFisicoSvo, ordemReferenciaFinalizacaoSvo, type FaseOdometro,
 } from './evidenciaOdometroTransicao';
-import { buscarParaAtualizar, garantirAcesso, garantirAcessoAoRegistro, OPERACOES } from './viagemService';
+import { buscarParaAtualizar, garantirAcessoAoRegistro, OPERACOES } from './viagemService';
 
-type Autor = { id: number; perfil: Perfil };
+type Autor = { id: number; perfil?: Perfil };
 type Registro = Awaited<ReturnType<typeof buscarParaAtualizar>>;
 type Referencia = { tipo_operacao: TipoOperacao; viagem_id: number; fase: FaseOdometro };
 
@@ -58,12 +59,15 @@ export const excecaoOdometroService = {
   async solicitar(dados: Referencia & { motivo: string }, autor: Autor) {
     exigirRecurso();
     const { tipo_operacao: tipo, viagem_id: id, fase, motivo } = dados;
-    const perfilEsperado = tipo === 'SVO' ? PERFIS.MOTORISTA_SVO : PERFIS.MOTORISTA_FROTA;
-    if (autor.perfil !== perfilEsperado) throw new AppError('Apenas o motorista designado pode solicitar autorização.', 403);
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
       const viagem = await buscarParaAtualizar(trx, tipo, id);
-      await garantirAcessoAoRegistro(trx, autor, tipo, viagem);
+      await garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'odometro.solicitar_excecao');
+      // Identidade operacional (D36): somente o motorista designado na viagem/ordem solicita dispensa.
+      const motoristaEsperado = await trx('motoristas')
+        .where({ id: viagem.motorista_id, usuario_id: autor.id, tipo_motorista: tipo === 'SVO' ? 'SVO' : 'FROTA' })
+        .first('id');
+      if (!motoristaEsperado) throw new AppError('Apenas o motorista designado pode solicitar autorização.', 403);
       await garantirFaseAberta(trx, dados, viagem);
 
       const existente = await excecoesDoRegistro(trx, tipo, id)
@@ -102,7 +106,7 @@ export const excecaoOdometroService = {
 
   async listarPendentes(tipo: TipoOperacao, pagina: number, autor: Autor) {
     exigirRecurso();
-    garantirAcesso(autor.perfil, tipo);
+    await autorizarNaFrota(db, autor.id, 'odometro.consultar_excecoes', tipo);
     const limite = 20;
     const filas = await db<ExcecaoOdometroRow>('excecoes_odometro as e')
       .join('usuarios as u', 'u.id', 'e.solicitada_por')
@@ -119,9 +123,9 @@ export const excecaoOdometroService = {
     id: number, tipo: TipoOperacao, decisao: 'APROVADA' | 'RECUSADA', justificativa: string, autor: Autor,
   ) {
     exigirRecurso();
-    garantirAcesso(autor.perfil, tipo);
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
+      await autorizarNaFrota(trx, autor.id, 'odometro.decidir_excecao', tipo);
       const alvo = await trx<ExcecaoOdometroRow>('excecoes_odometro').where({ id, tipo_operacao: tipo }).first();
       if (!alvo) throw new AppError('Pedido de autorização não encontrado.', 404);
       const viagemId = (alvo.viagem_frota_id ?? alvo.ordem_svo_id)!;
@@ -149,7 +153,7 @@ export const excecaoOdometroService = {
         auditoria_decisao_id: auditoria!.id,
       }).returning('*');
       if (tipo === 'ADMINISTRATIVA' && configNotificacoes.ativas &&
-          await trx('usuarios').where({ id: registro.solicitada_por, perfil: PERFIS.MOTORISTA_FROTA, ativo: true }).first('id')) {
+          await trx('usuarios').where({ id: registro.solicitada_por, ativo: true }).whereNull('removido_em').first('id')) {
         await publicarNotificacao(trx, {
           ...montarAvisoExcecaoDecidida(registro.id, decisao, registro.fase, justificativa),
           operacao: 'Administrativo',

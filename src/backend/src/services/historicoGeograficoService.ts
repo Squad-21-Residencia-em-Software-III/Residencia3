@@ -1,8 +1,12 @@
 import type { Knex } from 'knex';
 import type { z } from 'zod';
-import { PERFIS, type Perfil } from '../constants/perfis';
-import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
+import {
+  carregarAutorizacaoTravada,
+  concessaoDaOperacao,
+  vinculacaoUnidadeSvo,
+  type AutorizacaoAtual,
+} from './autorizacaoService';
 import type { AmostraPercursoGps, MotivoLacunaGps } from '../validators/capturaPeriodicaGpsSchemas';
 import {
   codificarCursorHistorico,
@@ -120,12 +124,10 @@ function continuidadeConfigurada(): number | undefined {
   return Number.isSafeInteger(valor) && valor <= 86400 ? valor : undefined;
 }
 
-async function revalidarUsuarioAtivo(trx: Knex.Transaction, autor: AutorHistorico): Promise<void> {
-  const conta = await trx('usuarios')
-    .where({ id: autor.id })
-    .forShare()
-    .first<{ id: number; ativo: boolean; perfil: Perfil }>('id', 'ativo', 'perfil');
-  if (!conta?.ativo || conta.perfil !== autor.perfil) {
+async function revalidarUsuarioAtivo(trx: Knex.Transaction, autor: AutorHistorico): Promise<AutorizacaoAtual> {
+  try {
+    return await carregarAutorizacaoTravada(autor.id, trx);
+  } catch {
     throw new AppError(
       'Usuário inativo ou perfil alterado durante a operação.',
       403,
@@ -138,6 +140,8 @@ async function resolverContextoAdministrativo(
   trx: Knex.Transaction,
   autor: AutorHistorico,
   viagemId: number,
+  ator: AutorizacaoAtual,
+  codigo: 'historico_gps.consultar' | 'historico_gps.exportar',
 ): Promise<ContextoOperacaoResolvido | undefined> {
   const viagem = await trx('viagens_frota')
     .where({ id: viagemId })
@@ -204,7 +208,11 @@ async function resolverContextoAdministrativo(
       : undefined;
 
   // Autorização por escopo/vínculo antes do estado de encerramento para não vazar metadados.
-  if (autor.perfil === PERFIS.GESTOR_FROTA) {
+  const concessaoAdm = concessaoDaOperacao(ator, codigo, 'ADM');
+  if (!concessaoAdm) {
+    throw new AppError('Perfil sem permissão para esta operação.', 403, 'HISTORICO_ACESSO_NEGADO');
+  }
+  if (concessaoAdm.alcance === 'UNIDADES') {
     const unidadeId = solicitacao?.unidade_id ?? null;
     const vinculoUnidade =
       unidadeId !== null
@@ -220,7 +228,7 @@ async function resolverContextoAdministrativo(
         'HISTORICO_ACESSO_NEGADO',
       );
     }
-  } else if (autor.perfil === PERFIS.MOTORISTA_FROTA) {
+  } else if (concessaoAdm.alcance === 'VINCULADO') {
     const vinculoMotorista = await trx('motoristas')
       .where({ id: viagem.motorista_id, usuario_id: autor.id })
       .forShare()
@@ -232,7 +240,7 @@ async function resolverContextoAdministrativo(
         'HISTORICO_ACESSO_NEGADO',
       );
     }
-  } else if (autor.perfil !== PERFIS.ADMINISTRADOR) {
+  } else if (concessaoAdm.alcance !== 'OPERACAO') {
     throw new AppError('Perfil sem permissão para esta operação.', 403, 'HISTORICO_ACESSO_NEGADO');
   }
 
@@ -263,6 +271,8 @@ async function resolverContextoSvo(
   trx: Knex.Transaction,
   autor: AutorHistorico,
   ordemId: number,
+  ator: AutorizacaoAtual,
+  codigo: 'historico_gps.consultar' | 'historico_gps.exportar',
 ): Promise<ContextoOperacaoResolvido | undefined> {
   const ordem = await trx('ordens_svo')
     .where({ id: ordemId })
@@ -323,17 +333,12 @@ async function resolverContextoSvo(
     : undefined;
 
   // Autorização por competência SVO / vínculo do motorista antes de verificar encerramento.
-  if (autor.perfil === PERFIS.GESTOR_SVO) {
-    const unidadeSvo = await trx('unidades')
-      .where({ nome: UNIDADES.SVO })
-      .forShare()
-      .first<{ id: number }>('id');
-    const associado = unidadeSvo
-      ? await trx('gestores_unidades')
-          .where({ usuario_id: autor.id, unidade_id: unidadeSvo.id })
-          .forShare()
-          .first('unidade_id')
-      : undefined;
+  const concessaoSvo = concessaoDaOperacao(ator, codigo, 'SVO');
+  if (!concessaoSvo) {
+    throw new AppError('Perfil sem permissão para esta operação.', 403, 'HISTORICO_ACESSO_NEGADO');
+  }
+  if (concessaoSvo.alcance === 'UNIDADES') {
+    const associado = await vinculacaoUnidadeSvo(ator, trx, true);
     if (!associado) {
       throw new AppError(
         'Você não está associado à unidade SVO.',
@@ -341,7 +346,7 @@ async function resolverContextoSvo(
         'HISTORICO_ACESSO_NEGADO',
       );
     }
-  } else if (autor.perfil === PERFIS.MOTORISTA_SVO) {
+  } else if (concessaoSvo.alcance === 'VINCULADO') {
     const motorista = await trx('motoristas')
       .where({ usuario_id: autor.id })
       .forShare()
@@ -356,7 +361,7 @@ async function resolverContextoSvo(
         'HISTORICO_ACESSO_NEGADO',
       );
     }
-  } else if (autor.perfil !== PERFIS.ADMINISTRADOR) {
+  } else if (concessaoSvo.alcance !== 'OPERACAO') {
     throw new AppError('Perfil sem permissão para esta operação.', 403, 'HISTORICO_ACESSO_NEGADO');
   }
 
@@ -401,11 +406,12 @@ async function resolverContextoAutorizado(
   trx: Knex.Transaction,
   autor: AutorHistorico,
   referencia: ReferenciaHistorico,
+  codigo: 'historico_gps.consultar' | 'historico_gps.exportar',
 ): Promise<ContextoOperacaoResolvido | undefined> {
-  await revalidarUsuarioAtivo(trx, autor);
+  const ator = await revalidarUsuarioAtivo(trx, autor);
   return referencia.operacao === 'ADMINISTRATIVA'
-    ? resolverContextoAdministrativo(trx, autor, referencia.id)
-    : resolverContextoSvo(trx, autor, referencia.id);
+    ? resolverContextoAdministrativo(trx, autor, referencia.id, ator, codigo)
+    : resolverContextoSvo(trx, autor, referencia.id, ator, codigo);
 }
 
 function paraMs(valor: Date | string | null | undefined): number | null {
@@ -1469,7 +1475,7 @@ export async function lerDetalheHistoricoAutorizadoSql(
   const ctx = await resolverContextoAutorizado(trx, autor, {
     operacao: consulta.operacao,
     id: consulta.id,
-  });
+  }, 'historico_gps.consultar');
   if (!ctx) return undefined;
 
   const { estadoEvidencias, estadoRetencao, linhas, pontoAnterior } =
@@ -1535,7 +1541,7 @@ export async function lerEvidenciasExportaveisSql(
   referencia: ReferenciaHistorico,
   limite: number,
 ): Promise<ResultadoLeituraExportacao | undefined> {
-  const ctx = await resolverContextoAutorizado(trx, autor, referencia);
+  const ctx = await resolverContextoAutorizado(trx, autor, referencia, 'historico_gps.exportar');
   if (!ctx) return undefined;
 
   const { estadoEvidencias, linhas } = await avaliarRetencaoEBuscarEvidencias(trx, ctx, limite);

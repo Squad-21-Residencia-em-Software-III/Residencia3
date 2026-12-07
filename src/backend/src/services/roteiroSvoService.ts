@@ -2,7 +2,12 @@ import type { Knex } from 'knex';
 import type { z } from 'zod';
 import { db } from '../config/database';
 import { env } from '../config/env';
-import { PERFIS } from '../constants/perfis';
+import {
+  autorizarOperacaoSvo,
+  carregarAutorizacaoTravada,
+  concessaoDaOperacao,
+  vinculacaoUnidadeSvo,
+} from './autorizacaoService';
 import { ORDENS_SVO_COM_RESERVA } from '../constants/statusOrdemSvo';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import type { Usuario } from '../models/usuarioModel';
@@ -87,7 +92,7 @@ const CORRECOES = 'deslocamentos_svo_solicitacoes_correcao';
 const VINCULOS = 'deslocamentos_svo_ordens';
 const mapas = criarMapasService(env.mapas);
 
-type AutorRoteiro = Pick<Usuario, 'id' | 'perfil'>;
+type AutorRoteiro = { id: number; perfil?: Usuario['perfil'] };
 interface DeslocamentoRoteiro {
   id: number;
   veiculo_id: number;
@@ -122,15 +127,18 @@ const dto = (etapa: EtapaPersistida) => ({
   realizadaEm: etapa.realizada_em,
 });
 
-function exigirGestor(autor: AutorRoteiro) {
-  if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== PERFIS.GESTOR_SVO) {
-    throw new AppError('Somente a gestão autorizada pode editar o roteiro SVO', 403);
-  }
+async function exigirGestor(conn: Knex, autor: AutorRoteiro, codigo: string) {
+  await autorizarOperacaoSvo(conn, autor.id, codigo, 'Somente a gestão autorizada pode editar o roteiro SVO');
 }
 
-async function exigirMotorista(trx: Knex, deslocamento: DeslocamentoRoteiro, autor: AutorRoteiro) {
-  if (autor.perfil !== PERFIS.MOTORISTA_SVO || !await trx('motoristas')
-    .where({ id: deslocamento.motorista_id, usuario_id: autor.id }).first('id')) {
+async function ehMotoristaDoDeslocamento(trx: Knex, deslocamento: DeslocamentoRoteiro, usuarioId: number): Promise<boolean> {
+  return Boolean(await trx('motoristas')
+    .where({ id: deslocamento.motorista_id, usuario_id: usuarioId, tipo_motorista: 'SVO' }).first('id'));
+}
+
+async function exigirMotorista(trx: Knex, deslocamento: DeslocamentoRoteiro, autor: AutorRoteiro, codigo: string) {
+  const ator = await carregarAutorizacaoTravada(autor.id, trx as Knex.Transaction);
+  if (!concessaoDaOperacao(ator, codigo, 'SVO') || !await ehMotoristaDoDeslocamento(trx, deslocamento, autor.id)) {
     throw new AppError('Roteiro não vinculado ao motorista autenticado', 403);
   }
 }
@@ -369,7 +377,7 @@ export async function registrarEtapaRoteiroSvo(
 
 export const roteiroSvoService = {
   async consultarSede(autor: AutorRoteiro) {
-    exigirGestor(autor);
+    await exigirGestor(db, autor, 'coletas_svo.consultar_sede');
     const sede = await db('unidades as u').where('u.nome', 'SVO').first(
       db.raw("to_jsonb(u)->>'endereco' as endereco"),
       db.raw("(to_jsonb(u)->>'latitude')::double precision as latitude"),
@@ -387,7 +395,20 @@ export const roteiroSvoService = {
         id = vinculo.deslocamento_svo_id;
       }
       const deslocamento = await carregarDeslocamento(trx, id);
-      if (autor.perfil === PERFIS.INTEGRANTE_SVO) {
+      const ator = await carregarAutorizacaoTravada(autor.id, trx);
+      const concessao = concessaoDaOperacao(ator, 'coletas_svo.consultar_roteiro', 'SVO');
+      if (!concessao) {
+        throw new AppError('Você não tem permissão para consultar este roteiro SVO', 403);
+      }
+      const ehGestorRoteiro = concessao.alcance === 'OPERACAO'
+        || (concessao.alcance === 'UNIDADES' && await vinculacaoUnidadeSvo(ator, trx, true));
+      const ehMotoristaRoteiro = !ehGestorRoteiro && await ehMotoristaDoDeslocamento(trx, deslocamento, autor.id);
+
+      if (!ehGestorRoteiro && !ehMotoristaRoteiro) {
+        if (concessao.alcance === 'UNIDADES') {
+          throw new AppError('Você não está associado à unidade SVO', 403);
+        }
+        // Integrante designado vê estritamente as etapas das ordens em que possui designação ativa.
         const designada = trx('ordens_svo_integrantes as i')
           .whereRaw('i.ordem_id = e.ordem_id').where('i.usuario_id', autor.id).whereNull('i.revogado_em');
         const etapas = await trx<EtapaPersistida>(ETAPAS + ' as e')
@@ -402,13 +423,11 @@ export const roteiroSvoService = {
           ordemId: ordem_id, tipo, ...ponto(endereco, latitude, longitude),
         })) };
       }
-      if (autor.perfil === PERFIS.MOTORISTA_SVO) await exigirMotorista(trx, deslocamento, autor);
-      else exigirGestor(autor);
       const rota = await trx(ROTEIROS).where({ deslocamento_id: id }).first();
       if (!rota) throw new AppError('Roteiro SVO não encontrado', 404);
       const etapas = await trx<EtapaPersistida>(ETAPAS).where({ deslocamento_id: id }).orderBy('sequencia').select();
       let encerramento: { ordemReferenciaId: number; kmInicial: number; kmMinimo: number } | null = null;
-      if (autor.perfil === PERFIS.MOTORISTA_SVO && deslocamento.status === 'EM_CURSO' && deslocamento.km_inicial !== null) {
+      if (ehMotoristaRoteiro && deslocamento.status === 'EM_CURSO' && deslocamento.km_inicial !== null) {
         const referencia = await ordemReferenciaFinalizacaoSvo(trx, id);
         if (!referencia.pendente && referencia.referenciaId !== undefined) {
           encerramento = {
@@ -435,17 +454,18 @@ export const roteiroSvoService = {
   },
 
   async salvar(id: number, entrada: AtualizacaoRoteiroSvoInput, autor: AutorRoteiro) {
-    exigirGestor(autor);
+    await exigirGestor(db, autor, 'coletas_svo.publicar_roteiro');
     const validada = atualizacaoRoteiroSvoSchema.parse(entrada);
     const estimativaCalculada = await estimarRoteiroSvo(validada.roteiro);
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
+      await exigirGestor(trx, autor, 'coletas_svo.publicar_roteiro');
       return publicar(trx, await carregarDeslocamento(trx, id, true), validada, autor.id, estimativaCalculada);
     });
   },
 
   async historico(id: number, autor: AutorRoteiro) {
-    exigirGestor(autor);
+    await exigirGestor(db, autor, 'coletas_svo.consultar_versoes');
     return db(VERSOES).where({ deslocamento_id: id }).orderBy('versao', 'desc')
       .select('versao', 'autor_id', 'justificativa', 'criado_em')
       .select(db.raw("snapshot || jsonb_build_object('origemDados', 'PLANEJAMENTO') AS snapshot"));
@@ -455,10 +475,15 @@ export const roteiroSvoService = {
     return db.transaction(async (trx) => {
       const deslocamento = await carregarDeslocamento(trx, id);
       const consulta = trx(CORRECOES).where({ deslocamento_id: id });
-      if (autor.perfil === PERFIS.MOTORISTA_SVO) {
-        await exigirMotorista(trx, deslocamento, autor);
+      const ator = await carregarAutorizacaoTravada(autor.id, trx);
+      const concessao = concessaoDaOperacao(ator, 'coletas_svo.consultar_correcoes', 'SVO');
+      if (!concessao) throw new AppError('Você não tem permissão para consultar correções do roteiro SVO', 403);
+      if (concessao.alcance === 'VINCULADO') {
+        await exigirMotorista(trx, deslocamento, autor, 'coletas_svo.consultar_correcoes');
         consulta.where({ solicitante_id: autor.id });
-      } else exigirGestor(autor);
+      } else {
+        await exigirGestor(trx, autor, 'coletas_svo.consultar_correcoes');
+      }
       return consulta.orderBy('id', 'desc').select();
     });
   },
@@ -466,7 +491,7 @@ export const roteiroSvoService = {
   async solicitarCorrecao(id: number, dados: z.infer<typeof pedidoCorrecaoSvoSchema>, autor: AutorRoteiro) {
     return db.transaction(async (trx) => {
       const deslocamento = await carregarDeslocamento(trx, id, true);
-      await exigirMotorista(trx, deslocamento, autor);
+      await exigirMotorista(trx, deslocamento, autor, 'coletas_svo.solicitar_correcao');
       if (!['PLANEJADO', 'EM_CURSO'].includes(deslocamento.status)) throw new AppError('Deslocamento encerrado', 409);
       const atual = await trx(ROTEIROS).where({ deslocamento_id: id }).first('versao');
       if (atual?.versao !== dados.versao) throw new AppError('Versão do roteiro SVO desatualizada', 409);
@@ -485,12 +510,13 @@ export const roteiroSvoService = {
   },
 
   async decidirCorrecao(id: number, pedidoId: number, dados: z.infer<typeof decisaoCorrecaoSvoSchema>, autor: AutorRoteiro) {
-    exigirGestor(autor);
+    await exigirGestor(db, autor, 'coletas_svo.decidir_correcao');
     const estimativaCalculada = dados.status === 'ATENDIDA'
       ? await estimarRoteiroSvo(dados.revisao.roteiro)
       : undefined;
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
+      await exigirGestor(trx, autor, 'coletas_svo.decidir_correcao');
       const deslocamento = await carregarDeslocamento(trx, id, true);
       const consulta = trx(CORRECOES).where({ deslocamento_id: id, id: pedidoId });
       const pedido = await consulta.clone().forUpdate().first('status');
