@@ -157,11 +157,18 @@ export const notificacaoOutboxModel = {
 
   /** O resultado de um envio só altera a assinatura que efetivamente o recebeu. */
   async registrarEnvio(
-    { id, geracao_vinculo, p256dh, auth }: AssinaturaAtiva,
+    assinatura: AssinaturaAtiva,
     resultado: 'sucesso' | 'expirada' | 'falha',
     statusHttp: number | null,
-    conexao: Knex = db
+    conexao?: Knex,
   ): Promise<void> {
+    if (!conexao) {
+      return db.transaction((trx) => this.registrarEnvio(assinatura, resultado, statusHttp, trx));
+    }
+    const { id, geracao_vinculo, p256dh, auth } = assinatura;
+    // Inserções e o gatilho de limite travam a conta antes de alterar a assinatura.
+    await conexao('usuarios').where('id', conexao('push_subscriptions').where({ id }).select('usuario_id'))
+      .forUpdate().first('id');
     const agora = conexao.raw(AGORA);
     const campos = {
       sucesso: { falhas_consecutivas: 0, ultimo_sucesso_em: agora },

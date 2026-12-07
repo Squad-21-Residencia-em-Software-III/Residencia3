@@ -1,10 +1,12 @@
 import { identificarVinculoPush } from './vinculoNotificacaoPush';
+import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { categoriaPermitida, categoriasDoPerfil } from '../constants/categoriasNotificacao';
 import { AppError } from '../errors/AppError';
-import type { Usuario } from '../models/usuarioModel';
 import { pushAssinaturaModel } from '../models/pushAssinaturaModel';
+
+type AutorPush = { id: number; perfil: string };
 
 // Alertas no aparelho (SCRUM-237, contrato em docs/scrum-238-contrato-push.md). Sempre o usuário da sessão:
 // nenhuma rota aceita id de usuário do cliente. Nada aqui altera os avisos dentro do sistema.
@@ -58,20 +60,18 @@ export const pushService = {
   },
 
   /** `criada: false` é renovação do mesmo aparelho (idempotente). */
-  async assinar(usuario: Usuario, dados: DadosAssinatura, userAgent: string | undefined): Promise<{ criada: boolean }> {
+  async assinar(usuario: AutorPush, dados: DadosAssinatura, userAgent: string | undefined, conexao: Knex): Promise<{ criada: boolean }> {
     configuracao();
     try {
-      return await db.transaction((trx) =>
-        pushAssinaturaModel.assinar(
-          {
-            usuario_id: usuario.id,
-            endpoint: dados.endpoint,
-            p256dh: dados.keys.p256dh,
-            auth: dados.keys.auth,
-            user_agent: userAgentSeguro(userAgent),
-          },
-          trx
-        )
+      return await pushAssinaturaModel.assinar(
+        {
+          usuario_id: usuario.id,
+          endpoint: dados.endpoint,
+          p256dh: dados.keys.p256dh,
+          auth: dados.keys.auth,
+          user_agent: userAgentSeguro(userAgent),
+        },
+        conexao,
       );
     } catch (erro) {
       erroDaAssinatura(erro);
@@ -79,19 +79,19 @@ export const pushService = {
   },
 
   /** `true` só se a assinatura existe, está ativa e é do usuário da sessão. */
-  async situacao(usuario: Usuario, endpoint: string): Promise<{ ativa: boolean; vinculo?: string }> {
-    const chaves = await pushAssinaturaModel.chavesDaAssinaturaAtiva(usuario.id, endpoint);
+  async situacao(usuario: AutorPush, endpoint: string, conexao: Knex): Promise<{ ativa: boolean; vinculo?: string }> {
+    const chaves = await pushAssinaturaModel.chavesDaAssinaturaAtiva(usuario.id, endpoint, conexao);
     return chaves ? { ativa: true, vinculo: identificarVinculoPush({ endpoint, ...chaves }) } : { ativa: false };
   },
 
   /** Também funciona com o push desligado: a pessoa sempre consegue encerrar a assinatura. */
-  async cancelar(usuario: Usuario, endpoint: string): Promise<void> {
-    await pushAssinaturaModel.cancelar(usuario.id, endpoint);
+  async cancelar(usuario: AutorPush, endpoint: string, conexao: Knex): Promise<void> {
+    await pushAssinaturaModel.cancelar(usuario.id, endpoint, conexao);
   },
 
   /** Só as categorias do perfil. Sem escolha registrada, desligada (padrão da SCRUM-236). */
-  async preferencias(usuario: Usuario): Promise<{ categorias: CategoriaPreferencia[] }> {
-    const salvas = await pushAssinaturaModel.preferencias(usuario.id);
+  async preferencias(usuario: AutorPush, conexao: Knex = db): Promise<{ categorias: CategoriaPreferencia[] }> {
+    const salvas = await pushAssinaturaModel.preferencias(usuario.id, conexao);
     return {
       categorias: categoriasDoPerfil(usuario.perfil).map(({ codigo, titulo, descricao }) => ({
         codigo, titulo, descricao, push: salvas.get(codigo) ?? false,
@@ -99,9 +99,9 @@ export const pushService = {
     };
   },
 
-  async salvarPreferencia(usuario: Usuario, codigo: string, push: boolean): Promise<CategoriaPreferencia> {
+  async salvarPreferencia(usuario: AutorPush, codigo: string, push: boolean, conexao: Knex): Promise<CategoriaPreferencia> {
     if (!categoriaPermitida(usuario.perfil, codigo)) throw new AppError('Categoria de alerta não encontrada', 404);
-    await pushAssinaturaModel.salvarPreferencia(usuario.id, codigo, push);
+    await pushAssinaturaModel.salvarPreferencia(usuario.id, codigo, push, conexao);
     const { titulo, descricao } = categoriasDoPerfil(usuario.perfil).find((c) => c.codigo === codigo)!;
     return { codigo, titulo, descricao, push };
   },

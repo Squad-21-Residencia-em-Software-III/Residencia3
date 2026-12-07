@@ -2,7 +2,6 @@ import type { Knex } from 'knex';
 import { UNIDADES } from '../constants/unidades';
 import { unidadeModel } from '../models/unidadeModel';
 import { db } from '../config/database';
-import { authService } from './authService';
 import { AppError } from '../errors/AppError';
 import {
   classesAcessoModel,
@@ -43,6 +42,7 @@ export async function carregarAutorizacao(id: number, conn: ConexaoRBAC): Promis
 }
 
 export async function carregarAutorizacaoDaSessao(token: string, trx: Knex.Transaction, bloquear = true) {
+  const { authService } = await import('./authService');
   const usuario = await authService.usuarioDoToken(token, trx, bloquear);
   return carregarAutorizacao(usuario.id, trx);
 }
@@ -80,6 +80,12 @@ export function permiteCapacidade(
 
 export function exigirCapacidadeGlobal(ator: AutorizacaoAtual, codigo: string): void {
   if (!permiteCapacidade(ator, codigo, { operacao: 'GLOBAL' })) {
+    throw new AppError('Você não tem permissão para acessar este recurso', 403);
+  }
+}
+
+export function exigirCapacidadePropria(ator: AutorizacaoAtual, codigo: string): void {
+  if (!permiteCapacidade(ator, codigo, { operacao: 'GLOBAL', titularId: ator.id })) {
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
   }
 }

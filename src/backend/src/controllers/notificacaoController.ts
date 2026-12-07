@@ -1,9 +1,8 @@
 import type { Request, Response } from 'express';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { AppError } from '../errors/AppError';
 import type { EscopoNotificacoes } from '../models/notificacaoModel';
-import { carregarAutorizacaoDaSessao, consultarComAutorizacao, permiteCapacidade, type AutorizacaoAtual } from '../services/autorizacaoService';
+import { carregarAutorizacaoDaSessao, consultarComAutorizacao, exigirCapacidadePropria, type AutorizacaoAtual } from '../services/autorizacaoService';
 import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
 import { pushService } from '../services/pushService';
@@ -23,9 +22,7 @@ function comEscopoDosAvisos<T>(
 ): Promise<T> {
   const token = tokenDaRequisicao(req);
   const autorizar = async (ator: AutorizacaoAtual, trx: Knex.Transaction) => {
-    if (!permiteCapacidade(ator, 'notificacoes.' + acao, { operacao: 'GLOBAL', titularId: ator.id })) {
-      throw new AppError('Você não tem permissão para acessar este recurso', 403);
-    }
+    exigirCapacidadePropria(ator, 'notificacoes.' + acao);
     return executar(await escopoDosAvisos(ator, trx), trx);
   };
   if (acao === 'consultar') return consultarComAutorizacao(token, autorizar);

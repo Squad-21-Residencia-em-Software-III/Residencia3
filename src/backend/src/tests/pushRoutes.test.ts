@@ -4,11 +4,20 @@ import request from 'supertest';
 // Rotas de alerta no aparelho (SCRUM-237) contra o contrato do front (docs/scrum-238-contrato-push.md).
 // Banco simulado; as regras do banco (limite, dono do endpoint) têm suíte própria em pushPostgres.test.ts.
 
-const { mockDb } = vi.hoisted(() => ({
-  mockDb: { transaction: vi.fn(async (callback: (trx: string) => unknown) => callback('trx')) },
-}));
+const { mockDb, trx } = vi.hoisted(() => {
+  const trx = () => ({ where: () => ({ forUpdate: () => ({ first: async () => ({ id: 7 }) }) }) });
+  return { trx, mockDb: { transaction: vi.fn(async (callback: (conn: typeof trx) => unknown) => callback(trx)) } };
+});
 vi.mock('../config/database', () => ({ db: mockDb }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  buscarAtor: async () => {
+    const { id, perfil } = await authService.usuarioDoToken('x');
+    return { id, ativo: true, estadoClasse: 'ATIVO', perfilLegado: perfil, perfilAcessoId: id };
+  },
+  buscarConcessoes: async () => ['assinar_push', 'consultar_push', 'cancelar_push', 'consultar_preferencias', 'editar_preferencias']
+    .map((acao) => ({ codigo: 'notificacoes.' + acao, operacao: 'GLOBAL', alcance: 'PROPRIO' })),
+} }));
 vi.mock('../models/pushAssinaturaModel', () => ({
   pushAssinaturaModel: {
     assinar: vi.fn(async () => ({ criada: true })),
@@ -94,7 +103,7 @@ describe('POST /subscribe', () => {
     expect(resposta.status).toBe(201);
     expect(pushAssinaturaModel.assinar).toHaveBeenCalledWith(
       { usuario_id: 7, endpoint: ENDPOINT, p256dh: corpoValido().keys.p256dh, auth: corpoValido().keys.auth, user_agent: 'Mozilla/5.0 (Android)' },
-      'trx'
+      trx
     );
   });
 
@@ -193,7 +202,7 @@ describe('POST /subscribe/status e DELETE /unsubscribe', () => {
     });
     const resposta = await request(app).post(`${BASE}/subscribe/status`).set('Authorization', 'Bearer x').send({ endpoint: ENDPOINT });
     expect(resposta.body).toEqual({ ativa: true, vinculo: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
-    expect(pushAssinaturaModel.chavesDaAssinaturaAtiva).toHaveBeenCalledWith(7, ENDPOINT);
+    expect(pushAssinaturaModel.chavesDaAssinaturaAtiva).toHaveBeenCalledWith(7, ENDPOINT, trx);
   });
 
   it('situação: false para endpoint de outra conta ou desconhecido', async () => {
@@ -207,7 +216,7 @@ describe('POST /subscribe/status e DELETE /unsubscribe', () => {
       const resposta = await request(app).delete(`${BASE}/unsubscribe`).set('Authorization', 'Bearer x').send({ endpoint: ENDPOINT });
       expect(resposta.status).toBe(204);
     }
-    expect(pushAssinaturaModel.cancelar).toHaveBeenCalledWith(7, ENDPOINT);
+    expect(pushAssinaturaModel.cancelar).toHaveBeenCalledWith(7, ENDPOINT, trx);
   });
 
   it('cancelar funciona com o push desligado', async () => {
@@ -259,7 +268,7 @@ describe('Preferências por categoria', () => {
     const resposta = await request(app).patch(`${BASE}/preferencias/VIAGENS`).set('Authorization', 'Bearer x').send({ push: true });
     expect(resposta.status).toBe(200);
     expect(resposta.body).toMatchObject({ codigo: 'VIAGENS', push: true });
-    expect(pushAssinaturaModel.salvarPreferencia).toHaveBeenCalledWith(7, 'VIAGENS', true);
+    expect(pushAssinaturaModel.salvarPreferencia).toHaveBeenCalledWith(7, 'VIAGENS', true, trx);
   });
 
   it.each(['SVO', 'INEXISTENTE'])('categoria fora do perfil (%s): 404 sem gravar', async (codigo) => {

@@ -4,7 +4,8 @@ import request from 'supertest';
 // Os serviços destas suítes são simulados; os registros consultados pelo controle de frota também.
 vi.mock('../config/database', () => ({ db: Object.assign(
   () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }),
-  { transaction: (executar: (trx: unknown) => unknown) => executar({}) },
+  { transaction: (executar: (trx: unknown) => unknown) =>
+      executar(() => ({ where: () => ({ forUpdate: () => ({ first: async () => ({ id: 1 }) }) }) })) },
 ) }));
 
 // Matriz de acesso (docs/matriz-de-acesso.md) validada contra o app real: autenticação,
@@ -54,7 +55,8 @@ vi.mock('../models/classesAcessoModel', () => ({
         : perfil === 'MOTORISTA_SVO' ? [{ ...abastecimentosSvo, alcance: 'VINCULADO' }, unidades]
         : perfil === 'SOLICITANTE' ? [unidades]
         : [];
-      return [...legadas, ...['notificacoes.consultar', 'notificacoes.marcar_lidas']
+      return [...legadas, ...['notificacoes.consultar', 'notificacoes.marcar_lidas', 'notificacoes.assinar_push', 'notificacoes.cancelar_push',
+        'notificacoes.consultar_push', 'notificacoes.consultar_preferencias', 'notificacoes.editar_preferencias']
         .map((codigo) => ({ codigo, operacao: 'GLOBAL', alcance: 'PROPRIO' }))];
     },
   },
