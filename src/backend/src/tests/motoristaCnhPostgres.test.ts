@@ -9,7 +9,6 @@ import { env } from '../config/env';
 import { configMotoristas } from '../config/motoristas';
 import { normalizarCnh, sqlCnhCanonica } from '../constants/cnh';
 import { classesAcessoModel } from '../models/classesAcessoModel';
-import { motoristaModel } from '../models/motoristaModel';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel';
 import { usarBancoComExclusividade } from './exclusividadeNoBanco';
