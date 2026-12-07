@@ -19,6 +19,7 @@ import {
   EVENTO_AUTORIZACAO_ATUALIZADA,
   tokenStorage,
 } from '../services/api/http';
+import type { AutorizacaoEfetiva } from '../types/classesAcesso';
 import type { Perfil, Usuario } from '../types/usuario';
 import { CHAVE_CLIQUE_PUSH } from '../sw/logicaPushSw';
 import { suspenderApresentacao } from '../sw/estadoPush';
@@ -157,6 +158,10 @@ async function concluirLogout(marcadorEsperado?: string) {
 
 interface AuthContextValue {
   usuario: Usuario | null;
+  autorizacao?: AutorizacaoEfetiva | null;
+  carregandoAutorizacao?: boolean;
+  erroAutorizacao?: string | null;
+  recarregarAutorizacao?: () => void;
   versaoSessao: number;
   /** Identificador opaco da geração da sessão ativa (nunca token ou credencial). */
   geracaoSessao?: string | null;
@@ -191,6 +196,10 @@ export function AuthProvider({
   pathname?: string;
 }) {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
+  const [autorizacao, setAutorizacao] = useState<AutorizacaoEfetiva | null>(null);
+  const [autorizacaoSessaoChave, setAutorizacaoSessaoChave] = useState<string | null>(null);
+  const [erroAutorizacao, setErroAutorizacao] = useState<string | null>(null);
+  const [tentativaAutorizacao, setTentativaAutorizacao] = useState(0);
   const [versaoSessao, avancarSessao] = useState(0);
   const [geracaoSessao, setGeracaoSessao] = useState<string | null>(null);
   const [falhaVerificacaoSessao, setFalhaVerificacaoSessao] =
@@ -210,6 +219,111 @@ export function AuthProvider({
   const canalRef = useRef<BroadcastChannel | null>(null);
   const geracaoAuth = useRef(0);
   const geracaoObservadaRef = useRef<string | null>(lerGeracaoSessaoConhecida());
+  const reqAutorizacaoRef = useRef(0);
+  const ultimaConsultaAutorizacaoRef = useRef(0);
+
+  const chaveSessaoAtual = usuario ? `${usuario.id}:${versaoSessao}` : null;
+  const possuiEndpointAutorizacao = typeof authApi.autorizacao === 'function';
+  const autorizacaoAtual =
+    chaveSessaoAtual && autorizacaoSessaoChave === chaveSessaoAtual ? autorizacao : null;
+  const carregandoAutorizacao = Boolean(
+    usuario &&
+      possuiEndpointAutorizacao &&
+      !ehRotaAnonima &&
+      !autorizacaoAtual &&
+      !erroAutorizacao,
+  );
+
+  const recarregarAutorizacao = useCallback(() => {
+    setErroAutorizacao(null);
+    setTentativaAutorizacao((n) => n + 1);
+  }, []);
+
+  // Carrega a autorização efetiva da sessão vigente (D51: respostas atrasadas são descartadas).
+  useEffect(() => {
+    if (!usuario || !chaveSessaoAtual || !possuiEndpointAutorizacao || ehRotaAnonima) {
+      return;
+    }
+    const controller = new AbortController();
+    const reqId = ++reqAutorizacaoRef.current;
+    const usuarioEsperadoId = usuario.id;
+    let cancelado = false;
+    ultimaConsultaAutorizacaoRef.current = Date.now();
+    setErroAutorizacao(null);
+
+    void authApi
+      .autorizacao(controller.signal)
+      .then((dados) => {
+        if (cancelado || reqAutorizacaoRef.current !== reqId) return;
+        if (!dados || typeof dados !== 'object' || !Array.isArray(dados.capacidades)) {
+          setAutorizacao(null);
+          setAutorizacaoSessaoChave(null);
+          setErroAutorizacao('Resposta inválida ao carregar as permissões da sessão.');
+          return;
+        }
+        setAutorizacao((anterior) => {
+          if (
+            anterior &&
+            (anterior.versao_autorizacao !== dados.versao_autorizacao ||
+              anterior.classe.versao_permissoes !== dados.classe.versao_permissoes ||
+              anterior.classe.id !== dados.classe.id)
+          ) {
+            avancarSessao((v) => v + 1);
+          }
+          return dados;
+        });
+        setAutorizacaoSessaoChave(chaveSessaoAtual);
+        setErroAutorizacao(null);
+        setUsuario((atual) => {
+          if (!atual || atual.id !== usuarioEsperadoId) return atual;
+          if (
+            atual.perfil_acesso_id === dados.classe.id &&
+            atual.classe_nome === dados.classe.nome
+          ) {
+            return atual;
+          }
+          return {
+            ...atual,
+            perfil_acesso_id: dados.classe.id,
+            classe_nome: dados.classe.nome,
+          };
+        });
+      })
+      .catch((erro: unknown) => {
+        if (cancelado || reqAutorizacaoRef.current !== reqId) return;
+        if (erro instanceof ApiError && (erro.status === 401 || erro.codigo === 'CANCELADO')) {
+          return;
+        }
+        setAutorizacao(null);
+        setAutorizacaoSessaoChave(null);
+        setErroAutorizacao(
+          erro instanceof ApiError
+            ? erro.mensagemCompleta
+            : 'Não foi possível verificar suas permissões no servidor.',
+        );
+      });
+
+    return () => {
+      cancelado = true;
+      controller.abort();
+    };
+  }, [usuario?.id, chaveSessaoAtual, tentativaAutorizacao, possuiEndpointAutorizacao, ehRotaAnonima]);
+
+  // Revalidação controlada ao retomar foco da aba (D51) para refletir mudanças de autoridade rapidamente.
+  useEffect(() => {
+    if (!usuario || !possuiEndpointAutorizacao || ehRotaAnonima) return;
+    const aoRetomarAba = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (Date.now() - ultimaConsultaAutorizacaoRef.current < 30_000) return;
+      setTentativaAutorizacao((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', aoRetomarAba);
+    window.addEventListener('focus', aoRetomarAba);
+    return () => {
+      document.removeEventListener('visibilitychange', aoRetomarAba);
+      window.removeEventListener('focus', aoRetomarAba);
+    };
+  }, [usuario?.id, possuiEndpointAutorizacao, ehRotaAnonima]);
 
   useEffect(() => {
     const aoConectar = () => {
@@ -307,8 +421,12 @@ export function AuthProvider({
    */
   const limparSessaoLocalAba = useCallback(() => {
     geracaoAuth.current += 1;
+    reqAutorizacaoRef.current += 1;
     geracaoObservadaRef.current = null;
     setGeracaoSessao(null);
+    setAutorizacao(null);
+    setAutorizacaoSessaoChave(null);
+    setErroAutorizacao(null);
     avancarSessao((versao) => versao + 1);
     invalidarOperacoesPush();
     invalidarGravacoesFilaAnteriores();
@@ -328,6 +446,10 @@ export function AuthProvider({
     };
     const aoAtualizarAutorizacao = (evento: Event) => {
       const { detail } = evento as CustomEvent<Usuario>;
+      reqAutorizacaoRef.current += 1;
+      setAutorizacao(null);
+      setAutorizacaoSessaoChave(null);
+      setErroAutorizacao(null);
       invalidarOperacoesPush();
       invalidarGravacoesFilaAnteriores();
       avancarSessao((versao) => versao + 1);
@@ -499,6 +621,10 @@ export function AuthProvider({
   const value = useMemo<AuthContextValue>(
     () => ({
       usuario,
+      autorizacao: autorizacaoAtual,
+      carregandoAutorizacao,
+      erroAutorizacao,
+      recarregarAutorizacao,
       versaoSessao,
       geracaoSessao,
       sessaoFilaVigente,
@@ -512,6 +638,10 @@ export function AuthProvider({
     }),
     [
       usuario,
+      autorizacaoAtual,
+      carregandoAutorizacao,
+      erroAutorizacao,
+      recarregarAutorizacao,
       versaoSessao,
       geracaoSessao,
       sessaoFilaVigente,

@@ -7,14 +7,12 @@ import {
   Loader2,
   RotateCcw,
 } from 'lucide-react';
-import { useAuth } from '../../contexts/AuthContext';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import {
   relatoriosApi,
   type FormatoExportacao,
   type TipoRelatorio,
 } from '../../services/api/relatoriosApi';
-import { PERFIS } from '../../types/usuario';
 import { cn } from '../../utils/cn';
 import { usePermissao } from '../../utils/permissoes';
 import { Alert, Button, Input, Modal, ModalFooter } from '../ui';
@@ -77,8 +75,7 @@ function obterUltimos30Dias(): string {
 }
 
 export function BotaoExportarRelatorio({ tipo }: BotaoExportarRelatorioProps) {
-  const { pode } = usePermissao();
-  const { usuario } = useAuth();
+  const { pode, podeNaFrota } = usePermissao();
   const [aberto, setAberto] = useState(false);
   const [formato, setFormato] = useState<FormatoExportacao>('xlsx');
   const [inicio, setInicio] = useState<string>(() => obterInicioMesAtual());
@@ -316,20 +313,23 @@ export function BotaoExportarRelatorio({ tipo }: BotaoExportarRelatorioProps) {
               </div>
             </div>
 
-            {usuario?.perfil === PERFIS.GESTOR_FROTA && (
-              <p className="m-0 rounded-md border border-border bg-surface-alt px-3 py-2 text-xs text-text-muted">
-                Escopo do seu perfil: o arquivo conterá apenas registros da{' '}
-                <strong className="text-text-strong">frota administrativa</strong>.
-              </p>
-            )}
+            {podeNaFrota('relatorios.exportar', 'ADMINISTRATIVA') &&
+              !podeNaFrota('relatorios.exportar', 'SVO') && (
+                <p className="m-0 rounded-md border border-border bg-surface-alt px-3 py-2 text-xs text-text-muted">
+                  Escopo da sua classe: o arquivo conterá apenas registros da{' '}
+                  <strong className="text-text-strong">frota administrativa</strong>.
+                </p>
+              )}
 
-            {usuario?.perfil === PERFIS.ADMINISTRADOR && tipo === 'viagens' && (
-              <p className="m-0 rounded-md border border-border bg-surface-alt px-3 py-2 text-xs text-text-muted">
-                Escopo do seu perfil: o relatório de viagens inclui registros das frotas{' '}
-                <strong className="text-text-strong">administrativa e SVO</strong> (independente da
-                aba ativa).
-              </p>
-            )}
+            {podeNaFrota('relatorios.exportar', 'ADMINISTRATIVA') &&
+              podeNaFrota('relatorios.exportar', 'SVO') &&
+              tipo === 'viagens' && (
+                <p className="m-0 rounded-md border border-border bg-surface-alt px-3 py-2 text-xs text-text-muted">
+                  Escopo da sua classe: o relatório de viagens inclui registros das frotas{' '}
+                  <strong className="text-text-strong">administrativa e SVO</strong> (independente da
+                  aba ativa).
+                </p>
+              )}
 
             <ModalFooter>
               <Button

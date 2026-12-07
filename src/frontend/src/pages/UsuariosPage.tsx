@@ -14,7 +14,13 @@ import {
   TableToolbar,
   type BadgeTone,
 } from '../components/ui';
-import { LABELS_PERFIS, type Perfil, type ResultadoRemocaoUsuario, type Usuario } from '../types/usuario';
+import {
+  nomeClasseDoUsuario,
+  type Perfil,
+  type ResultadoRemocaoUsuario,
+  type Usuario,
+} from '../types/usuario';
+import { usePermissao } from '../utils/permissoes';
 import { mensagemDeErro } from '../services/api/http';
 import { usuariosApi } from '../services/api/usuariosApi';
 import { useAuth } from '../contexts/AuthContext';
@@ -42,6 +48,7 @@ function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
       return 'purple';
     case 'GESTOR_FROTA':
     case 'GESTOR_SVO':
+    case 'PERSONALIZADO':
       return 'info';
     case 'MOTORISTA_FROTA':
     case 'MOTORISTA_SVO':
@@ -59,6 +66,14 @@ export default function UsuariosPage() {
 
 function GestaoUsuarios() {
   const { usuario: usuarioLogado, versaoSessao, geracaoSessao } = useAuth();
+  const { pode } = usePermissao();
+  const podeCriarUsuario = pode('usuarios.criar');
+  const podeEditarUsuario = pode('usuarios.editar');
+  const podeAlterarAtividade = pode('usuarios.alterarAtividade');
+  const podeRedefinirSenha = pode('usuarios.redefinirSenha');
+  const podeRemoverUsuario = pode('usuarios.remover');
+  const podeGerenciarGestores = pode('unidades.gerenciarGestores');
+  const podeEditarLocalizacao = pode('unidades.editarLocalizacao');
   const usuarioLogadoId = usuarioLogado?.id ?? 1;
   const chaveSessao = `${usuarioLogado?.id ?? ''}:${usuarioLogado?.perfil ?? ''}:${versaoSessao ?? ''}:${geracaoSessao ?? ''}`;
 
@@ -207,16 +222,21 @@ function GestaoUsuarios() {
     nome: string;
     email: string;
     senha?: string;
-    perfil: Perfil;
+    perfil?: Perfil;
+    perfil_acesso_id?: number;
     ativo?: boolean;
   }) => {
     const sessaoInicial = sessaoAtivaRef.current;
     try {
       if (usuarioEditando) {
+        const classeMudou =
+          dados.perfil_acesso_id !== undefined &&
+          dados.perfil_acesso_id !== usuarioEditando.perfil_acesso_id;
         await usuariosApi.atualizar(usuarioEditando.id, {
           nome: dados.nome,
           email: dados.email,
           perfil: dados.perfil,
+          perfil_acesso_id: dados.perfil_acesso_id,
           ativo: dados.ativo,
         });
         if (!contextoValido(sessaoInicial)) return;
@@ -227,12 +247,15 @@ function GestaoUsuarios() {
           !dados.email.toLowerCase().includes(buscaAtiva);
         const ocultoPorFiltro =
           (filtro === 'INATIVOS' && dados.ativo !== false) ||
-          (filtro === 'REMOVIDOS') ||
+          filtro === 'REMOVIDOS' ||
           (filtro !== 'TODOS' && filtro !== 'INATIVOS' && filtro !== dados.perfil);
+        const avisoD49 = classeMudou
+          ? ' O access token anterior foi invalidado para aplicar a nova classe (D49).'
+          : '';
         exibirFeedback(
           ocultoPorFiltro || ocultoPorBusca
-            ? `Usuário "${dados.nome}" atualizado com sucesso. O registro não aparece nesta listagem devido aos filtros ativos.`
-            : `Usuário "${dados.nome}" atualizado com sucesso.`,
+            ? `Usuário "${dados.nome}" atualizado com sucesso.${avisoD49} O registro não aparece nesta listagem devido aos filtros ativos.`
+            : `Usuário "${dados.nome}" atualizado com sucesso.${avisoD49}`,
         );
       } else {
         await usuariosApi.criar({
@@ -240,6 +263,7 @@ function GestaoUsuarios() {
           email: dados.email,
           senha: dados.senha || '',
           perfil: dados.perfil,
+          perfil_acesso_id: dados.perfil_acesso_id,
         });
         if (!contextoValido(sessaoInicial)) return;
         // SCRUM-314: o perfil de motorista só entra na lista de Motoristas depois da CNH.
@@ -350,11 +374,15 @@ function GestaoUsuarios() {
               ? 'Carregando usuários...'
               : `${totalRegistros} usuário${totalRegistros === 1 ? '' : 's'} encontrado${totalRegistros === 1 ? '' : 's'}`
           }
-          newLabel="Novo Usuário"
-          onNew={() => {
-            setUsuarioEditando(null);
-            setModalUsuarioAberto(true);
-          }}
+          newLabel={podeCriarUsuario ? 'Novo Usuário' : undefined}
+          onNew={
+            podeCriarUsuario
+              ? () => {
+                  setUsuarioEditando(null);
+                  setModalUsuarioAberto(true);
+                }
+              : undefined
+          }
           onFilter={() => setFiltrosAbertosMobile((f) => !f)}
           isFilterActive={filtro !== 'TODOS' || Boolean(busca) || filtrosAbertosMobile}
         />
@@ -412,7 +440,7 @@ function GestaoUsuarios() {
             <tr>
               <th>Usuário</th>
               <th>E-mail</th>
-              <th>Perfil</th>
+              <th>Classe / Perfil</th>
               <th>Categoria</th>
               <th>Status</th>
               <th className="text-right">Ações</th>
@@ -473,7 +501,7 @@ function GestaoUsuarios() {
                       </span>
                     </td>
                     <td>
-                      <Badge tone={obterBadgeTonePerfil(u.perfil)}>{LABELS_PERFIS[u.perfil]}</Badge>
+                      <Badge tone={obterBadgeTonePerfil(u.perfil)}>{nomeClasseDoUsuario(u)}</Badge>
                     </td>
                     <td>
                       <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-500">
@@ -490,58 +518,66 @@ function GestaoUsuarios() {
                         <span className="text-xs text-slate-500">Somente rastreabilidade</span>
                       ) : (
                         <div className="inline-flex gap-1.5">
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            title="Editar dados cadastrais"
-                            onClick={() => {
-                              setUsuarioEditando(u);
-                              setModalUsuarioAberto(true);
-                            }}
-                          >
-                            Editar
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            title="Redefinir senha de acesso"
-                            onClick={() => setUsuarioRedefinirSenha(u)}
-                          >
-                            Senha
-                          </Button>
-                          <Button
-                            variant={u.ativo && !isProprio ? 'danger-outline' : 'outline'}
-                            size="sm"
-                            disabled={isProprio}
-                            title={
-                              isProprio
-                                ? 'Você não pode desativar sua própria conta'
-                                : u.ativo
-                                  ? 'Desativar usuário'
-                                  : 'Ativar usuário'
-                            }
-                            onClick={() => handleAlternarStatus(u)}
-                            className={
-                              !isProprio && !u.ativo
-                                ? 'border-success text-success hover:bg-success-bg'
-                                : undefined
-                            }
-                          >
-                            {u.ativo ? 'Desativar' : 'Ativar'}
-                          </Button>
-                          <Button
-                            variant="danger-outline"
-                            size="sm"
-                            disabled={isProprio}
-                            title={
-                              isProprio
-                                ? 'Você não pode remover sua própria conta'
-                                : 'Remover usuário com segurança'
-                            }
-                            onClick={() => setUsuarioRemovendo(u)}
-                          >
-                            Remover
-                          </Button>
+                          {podeEditarUsuario && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              title="Editar dados cadastrais"
+                              onClick={() => {
+                                setUsuarioEditando(u);
+                                setModalUsuarioAberto(true);
+                              }}
+                            >
+                              Editar
+                            </Button>
+                          )}
+                          {podeRedefinirSenha && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              title="Redefinir senha de acesso"
+                              onClick={() => setUsuarioRedefinirSenha(u)}
+                            >
+                              Senha
+                            </Button>
+                          )}
+                          {podeAlterarAtividade && (
+                            <Button
+                              variant={u.ativo && !isProprio ? 'danger-outline' : 'outline'}
+                              size="sm"
+                              disabled={isProprio}
+                              title={
+                                isProprio
+                                  ? 'Você não pode desativar sua própria conta'
+                                  : u.ativo
+                                    ? 'Desativar usuário'
+                                    : 'Ativar usuário'
+                              }
+                              onClick={() => handleAlternarStatus(u)}
+                              className={
+                                !isProprio && !u.ativo
+                                  ? 'border-success text-success hover:bg-success-bg'
+                                  : undefined
+                              }
+                            >
+                              {u.ativo ? 'Desativar' : 'Ativar'}
+                            </Button>
+                          )}
+                          {podeRemoverUsuario && (
+                            <Button
+                              variant="danger-outline"
+                              size="sm"
+                              disabled={isProprio}
+                              title={
+                                isProprio
+                                  ? 'Você não pode remover sua própria conta'
+                                  : 'Remover usuário com segurança'
+                              }
+                              onClick={() => setUsuarioRemovendo(u)}
+                            >
+                              Remover
+                            </Button>
+                          )}
                         </div>
                       )}
                     </td>
@@ -561,10 +597,10 @@ function GestaoUsuarios() {
       </Card>
 
       {/* Associação de gestores às unidades (BL15) — dados vêm da API */}
-      <GestoresUnidadesSecao onFeedback={exibirFeedback} />
+      {podeGerenciarGestores && <GestoresUnidadesSecao onFeedback={exibirFeedback} />}
 
-      {/* Endereço e coordenadas das unidades (SCRUM-279) — só Administrador */}
-      <LocalizacaoUnidadesSecao onFeedback={exibirFeedback} />
+      {/* Endereço e coordenadas das unidades (SCRUM-279) */}
+      {podeEditarLocalizacao && <LocalizacaoUnidadesSecao onFeedback={exibirFeedback} />}
 
       {/* Modal de Cadastro / Edição */}
       {modalUsuarioAberto && (
@@ -590,7 +626,7 @@ function GestaoUsuarios() {
       )}
 
       {/* Modal de Remoção Segura de Usuário (SCRUM-408) */}
-      {usuarioRemovendo && usuarioLogado?.perfil === 'ADMINISTRADOR' && (
+      {usuarioRemovendo && podeRemoverUsuario && (
         <ModalRemoverUsuario
           key={usuarioRemovendo.id}
           usuario={usuarioRemovendo}

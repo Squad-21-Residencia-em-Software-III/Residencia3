@@ -1,3 +1,4 @@
+import type { AutorizacaoEfetiva } from '../../types/classesAcesso';
 import type { Usuario } from '../../types/usuario';
 import { request, tokenStorage } from './http';
 
@@ -36,6 +37,9 @@ export const authApi = {
     request<void>('POST', '/auth/logout', { semAutenticacao: true, signal }),
 
   me: (signal?: AbortSignal) => request<UsuarioComCapacidades>('GET', '/auth/me', { signal }),
+
+  autorizacao: (signal?: AbortSignal) =>
+    request<AutorizacaoEfetiva>('GET', '/auth/autorizacao', { signal }),
 
   /** A troca invalida as outras sessões; a atual recebe um access token novo. */
   alterarSenha: async (senhaAtual: string, novaSenha: string) => {

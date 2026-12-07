@@ -24,14 +24,50 @@ function TelaCarregando() {
   return <div className="grid h-full place-items-center text-text-muted">Carregando…</div>;
 }
 
-/** Só deixa passar quem está logado. Senão, manda para /login lembrando a página pedida. */
+/** Só deixa passar quem está logado e com autorização efetiva carregada (D51/deny-by-default). */
 export function RotaProtegida() {
-  const { usuario, carregando, versaoSessao } = useAuth();
+  const {
+    usuario,
+    autorizacao,
+    carregando,
+    carregandoAutorizacao,
+    erroAutorizacao,
+    recarregarAutorizacao,
+    logout,
+    versaoSessao,
+  } = useAuth();
   const location = useLocation();
 
-  if (carregando) return <TelaCarregando />;
+  if (carregando || carregandoAutorizacao) return <TelaCarregando />;
   if (!usuario) return <Navigate to="/login" replace state={{ de: location.pathname }} />;
-  return <Outlet key={usuario.id + ':' + versaoSessao} />;
+  if (erroAutorizacao && !autorizacao) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-bg p-6">
+        <Card className="w-full max-w-md">
+          <div className="flex flex-col gap-4">
+            <Alert tone="danger" title="Não foi possível carregar suas permissões">
+              {erroAutorizacao}
+            </Alert>
+            <div className="flex flex-wrap gap-2">
+              {recarregarAutorizacao && (
+                <Button variant="primary" onClick={recarregarAutorizacao}>
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Tentar novamente
+                </Button>
+              )}
+              <Button variant="outline" onClick={logout}>
+                Sair
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+  const chaveAutorizacao = autorizacao
+    ? `${autorizacao.classe.id}:${autorizacao.versao_autorizacao}:${autorizacao.classe.versao_permissoes}`
+    : 'legado';
+  return <Outlet key={`${usuario.id}:${versaoSessao}:${chaveAutorizacao}`} />;
 }
 
 /** Só deixa passar quem tem um dos perfis. Se não tiver permissão, redireciona para a página 403. */
