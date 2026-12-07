@@ -98,8 +98,8 @@ export function ModalSituacaoVeiculo({ veiculo, onClose, onConcluido, onAccessLo
       onConcluido(atualizado);
     } catch (err) {
       if (!montadoRef.current || alvoRef.current !== alvoDaRequisicao) return;
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        onAccessLost?.(err);
+      if (onAccessLost && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        onAccessLost(err);
         return;
       }
       const lista = pendenciasDoErro(err);
