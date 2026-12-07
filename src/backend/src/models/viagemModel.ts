@@ -35,6 +35,7 @@ export interface ViagemDetalhada {
   origem: string | null;
   destino: string | null;
   finalidade: string | null;
+  material_sensivel?: boolean | null;
   solicitante_nome: string | null;
   inicio_previsto: Date | null;
   fim_previsto: Date | null;
@@ -278,6 +279,50 @@ export const viagemModel = {
         id,
       })
       .first();
+  },
+
+  async buscarComplementoFichaSvo(
+    ordemId: number,
+    veiculoId: number | null,
+    equipeId: number | null,
+    conexao: Knex = db
+  ): Promise<{
+    equipeNome: string | null;
+    integrantesNomes: string[];
+    capacidadeMaximaCorpos: number | null;
+    lotacaoCabine: number | null;
+    deslocamentoId: number | null;
+  }> {
+    const [equipe, integrantes, veiculo, deslocamento] = await Promise.all([
+      equipeId
+        ? conexao('equipes_svo').where({ id: equipeId }).first<{ nome_equipe: string }>('nome_equipe')
+        : Promise.resolve(undefined),
+      conexao('ordens_svo_integrantes as osi')
+        .innerJoin('usuarios as u', 'u.id', 'osi.usuario_id')
+        .where('osi.ordem_id', ordemId)
+        .whereNull('osi.revogado_em')
+        .orderBy('u.nome', 'asc')
+        .select<{ nome: string }[]>('u.nome'),
+      veiculoId
+        ? conexao('veiculos')
+            .where({ id: veiculoId })
+            .first<{ capacidade_maxima: number | null; lotacao_cabine: number | null }>(
+              'capacidade_maxima',
+              'lotacao_cabine'
+            )
+        : Promise.resolve(undefined),
+      conexao('deslocamentos_svo_ordens')
+        .where({ ordem_svo_id: ordemId })
+        .first<{ deslocamento_svo_id: number }>('deslocamento_svo_id'),
+    ]);
+
+    return {
+      equipeNome: equipe?.nome_equipe ?? null,
+      integrantesNomes: integrantes.map((item) => item.nome).filter(Boolean),
+      capacidadeMaximaCorpos: veiculo?.capacidade_maxima ?? null,
+      lotacaoCabine: veiculo?.lotacao_cabine ?? null,
+      deslocamentoId: deslocamento?.deslocamento_svo_id ?? null,
+    };
   },
 
   /**

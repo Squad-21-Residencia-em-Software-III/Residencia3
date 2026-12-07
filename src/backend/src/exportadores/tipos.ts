@@ -17,6 +17,9 @@ export interface TabelaExportavel {
   colunasPdf?: string[];
   // Observações impressas no cabeçalho do PDF (por exemplo, o escopo do relatório)
   notas?: string[];
+  // 'ficha': documento de um registro só (SCRUM-398). O título sai sem "Relatório de",
+  // e o cabeçalho não traz período nem total de registros.
+  documento?: 'relatorio' | 'ficha';
 }
 
 // Dados da geração que não fazem parte da tabela (usados no cabeçalho do PDF)

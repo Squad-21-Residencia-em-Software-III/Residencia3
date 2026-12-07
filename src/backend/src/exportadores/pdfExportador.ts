@@ -20,11 +20,16 @@ const LARGURA_MAXIMA_NATURAL = 170;
 const LINHAS_AMOSTRADAS = 500;
 const AMPLIACAO_MAXIMA = 1.6;
 
+// Relatórios levam o prefixo; a ficha de um registro usa o próprio título
+const tituloDoDocumento = (tabela: TabelaExportavel) =>
+  tabela.documento === 'ficha' ? tabela.titulo : `Relatório de ${tabela.titulo}`;
+
 const NOME_DO_SISTEMA = 'Gestão de Frotas - FSPH';
 
 interface LinhaDeCelulas {
   celulas: string[][];
   altura: number;
+  secao?: boolean;
 }
 
 interface Pagina {
@@ -250,7 +255,7 @@ function conteudoDaPagina(
 
   if (indice === 0) {
     let y = ALTURA_PAGINA - MARGEM_SUPERIOR;
-    operacoes.push(texto(MARGEM_HORIZONTAL, y - TAMANHO.titulo * 0.8, `Relatório de ${tabela.titulo}`, TAMANHO.titulo, true));
+    operacoes.push(texto(MARGEM_HORIZONTAL, y - TAMANHO.titulo * 0.8, tituloDoDocumento(tabela), TAMANHO.titulo, true));
     y -= TAMANHO.titulo * 1.5;
     for (const linha of cabecalhoPrimeiraPagina) {
       operacoes.push(texto(MARGEM_HORIZONTAL, y - TAMANHO.subtitulo * 0.8, linha, TAMANHO.subtitulo, false, 0.25));
@@ -261,7 +266,7 @@ function conteudoDaPagina(
       texto(
         MARGEM_HORIZONTAL,
         ALTURA_PAGINA - MARGEM_SUPERIOR - TAMANHO.subtitulo * 0.8,
-        `Relatório de ${tabela.titulo} (continuação)`,
+        `${tituloDoDocumento(tabela)} (continuação)`,
         TAMANHO.subtitulo,
         true,
         0.25,
@@ -276,10 +281,15 @@ function conteudoDaPagina(
   topo -= estrutura.alturaCabecalho;
 
   pagina.linhas.forEach((linha, posicao) => {
-    if (posicao % 2 === 1) {
-      operacoes.push(retangulo(MARGEM_HORIZONTAL, topo - linha.altura, larguraTotal, linha.altura, 0.965, 0.965, 0.97));
+    if (linha.secao) {
+      operacoes.push(retangulo(MARGEM_HORIZONTAL, topo - linha.altura, larguraTotal, linha.altura, 0.92, 0.94, 0.98));
+      operacoes.push(...desenharLinha(linha.celulas, linha.altura, topo, estrutura, true));
+    } else {
+      if (posicao % 2 === 1) {
+        operacoes.push(retangulo(MARGEM_HORIZONTAL, topo - linha.altura, larguraTotal, linha.altura, 0.965, 0.965, 0.97));
+      }
+      operacoes.push(...desenharLinha(linha.celulas, linha.altura, topo, estrutura, false));
     }
-    operacoes.push(...desenharLinha(linha.celulas, linha.altura, topo, estrutura, false));
     topo -= linha.altura;
   });
 
@@ -320,9 +330,18 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
     : tabela.colunas;
   const colunas = selecionadas.length > 0 ? selecionadas : tabela.colunas;
 
+  const ficha = tabela.documento === 'ficha';
   const textos = tabela.linhas.map((linha) => colunas.map((coluna) => textoDaCelula(linha[coluna.chave], coluna)));
   const larguraUtil = LARGURA_PAGINA - 2 * MARGEM_HORIZONTAL;
-  const larguras = calcularLarguras(colunas, textos, larguraUtil);
+  let larguras = calcularLarguras(colunas, textos, larguraUtil);
+  if (ficha && colunas.length === 2) {
+    const maiorCampo = Math.max(
+      larguraDoTexto(colunas[0]?.titulo ?? '', TAMANHO.tabela, true),
+      ...textos.map((linha) => larguraDoTexto(linha[0] ?? '', TAMANHO.tabela, true)),
+    );
+    const larguraCampo = Math.min(Math.max(maiorCampo + 2 * RECUO_X + 12, 140), 230);
+    larguras = [larguraCampo, Math.max(larguraUtil - larguraCampo, 200)];
+  }
   const espacoUtil = (indice: number) => Math.max((larguras[indice] ?? 0) - 2 * RECUO_X, 1);
 
   const cabecalho = colunas.map((coluna, indice) =>
@@ -331,17 +350,18 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
   const altura = (celulas: string[][]) =>
     Math.max(...celulas.map((partes) => partes.length), 1) * alturaDaLinhaDeTexto(TAMANHO.tabela) + 2 * RECUO_Y;
 
-  const linhas: LinhaDeCelulas[] = textos.map((linha) => {
+  const maxLinhasCelula = ficha ? Number.POSITIVE_INFINITY : MAX_LINHAS_POR_CELULA;
+  const linhas: LinhaDeCelulas[] = textos.map((linha, indiceLinha) => {
+    const secao = ficha && Boolean(tabela.linhas[indiceLinha]?.__secao);
     const celulas = linha.map((conteudo, indice) =>
-      quebrarTexto(conteudo, espacoUtil(indice), TAMANHO.tabela, false, MAX_LINHAS_POR_CELULA),
+      quebrarTexto(conteudo, espacoUtil(indice), TAMANHO.tabela, secao, maxLinhasCelula),
     );
-    return { celulas, altura: altura(celulas) };
+    return { celulas, altura: altura(celulas), secao };
   });
-
   const linhasDoCabecalho = [
-    textoDoPeriodo(contexto.periodo),
+    ...(ficha ? [] : [textoDoPeriodo(contexto.periodo)]),
     ...(tabela.notas ?? []),
-    `Total de registros: ${tabela.linhas.length}`,
+    ...(ficha ? [] : [`Total de registros: ${tabela.linhas.length}`]),
     `Gerado em ${dataHoraEmTexto(geradoEm)} (horário de Brasília)`,
   ];
   const topoPrimeira =
@@ -368,7 +388,7 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
   objetos.push(texto8('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'));
   objetos.push(
     texto8(
-      `<< /Title ${paraUtf16Hexadecimal(`Relatório de ${tabela.titulo}`)} /Producer (Gestao de Frotas FSPH) ` +
+      `<< /Title ${paraUtf16Hexadecimal(tituloDoDocumento(tabela))} /Producer (Gestao de Frotas FSPH) ` +
         `/CreationDate (${dataDoPdf(geradoEm)}) >>`,
     ),
   );
