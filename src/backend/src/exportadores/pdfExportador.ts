@@ -29,6 +29,7 @@ const NOME_DO_SISTEMA = 'Gestão de Frotas - FSPH';
 interface LinhaDeCelulas {
   celulas: string[][];
   altura: number;
+  secao?: boolean;
 }
 
 interface Pagina {
@@ -280,10 +281,15 @@ function conteudoDaPagina(
   topo -= estrutura.alturaCabecalho;
 
   pagina.linhas.forEach((linha, posicao) => {
-    if (posicao % 2 === 1) {
-      operacoes.push(retangulo(MARGEM_HORIZONTAL, topo - linha.altura, larguraTotal, linha.altura, 0.965, 0.965, 0.97));
+    if (linha.secao) {
+      operacoes.push(retangulo(MARGEM_HORIZONTAL, topo - linha.altura, larguraTotal, linha.altura, 0.92, 0.94, 0.98));
+      operacoes.push(...desenharLinha(linha.celulas, linha.altura, topo, estrutura, true));
+    } else {
+      if (posicao % 2 === 1) {
+        operacoes.push(retangulo(MARGEM_HORIZONTAL, topo - linha.altura, larguraTotal, linha.altura, 0.965, 0.965, 0.97));
+      }
+      operacoes.push(...desenharLinha(linha.celulas, linha.altura, topo, estrutura, false));
     }
-    operacoes.push(...desenharLinha(linha.celulas, linha.altura, topo, estrutura, false));
     topo -= linha.altura;
   });
 
@@ -324,9 +330,18 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
     : tabela.colunas;
   const colunas = selecionadas.length > 0 ? selecionadas : tabela.colunas;
 
+  const ficha = tabela.documento === 'ficha';
   const textos = tabela.linhas.map((linha) => colunas.map((coluna) => textoDaCelula(linha[coluna.chave], coluna)));
   const larguraUtil = LARGURA_PAGINA - 2 * MARGEM_HORIZONTAL;
-  const larguras = calcularLarguras(colunas, textos, larguraUtil);
+  let larguras = calcularLarguras(colunas, textos, larguraUtil);
+  if (ficha && colunas.length === 2) {
+    const maiorCampo = Math.max(
+      larguraDoTexto(colunas[0]?.titulo ?? '', TAMANHO.tabela, true),
+      ...textos.map((linha) => larguraDoTexto(linha[0] ?? '', TAMANHO.tabela, true)),
+    );
+    const larguraCampo = Math.min(Math.max(maiorCampo + 2 * RECUO_X + 12, 140), 230);
+    larguras = [larguraCampo, Math.max(larguraUtil - larguraCampo, 200)];
+  }
   const espacoUtil = (indice: number) => Math.max((larguras[indice] ?? 0) - 2 * RECUO_X, 1);
 
   const cabecalho = colunas.map((coluna, indice) =>
@@ -335,14 +350,14 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
   const altura = (celulas: string[][]) =>
     Math.max(...celulas.map((partes) => partes.length), 1) * alturaDaLinhaDeTexto(TAMANHO.tabela) + 2 * RECUO_Y;
 
-  const linhas: LinhaDeCelulas[] = textos.map((linha) => {
+  const maxLinhasCelula = ficha ? 20 : MAX_LINHAS_POR_CELULA;
+  const linhas: LinhaDeCelulas[] = textos.map((linha, indiceLinha) => {
+    const secao = ficha && Boolean(tabela.linhas[indiceLinha]?.__secao);
     const celulas = linha.map((conteudo, indice) =>
-      quebrarTexto(conteudo, espacoUtil(indice), TAMANHO.tabela, false, MAX_LINHAS_POR_CELULA),
+      quebrarTexto(conteudo, espacoUtil(indice), TAMANHO.tabela, secao, maxLinhasCelula),
     );
-    return { celulas, altura: altura(celulas) };
+    return { celulas, altura: altura(celulas), secao };
   });
-
-  const ficha = tabela.documento === 'ficha';
   const linhasDoCabecalho = [
     ...(ficha ? [] : [textoDoPeriodo(contexto.periodo)]),
     ...(tabela.notas ?? []),

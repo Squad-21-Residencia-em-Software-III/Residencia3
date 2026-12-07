@@ -22,8 +22,8 @@ export interface FichaViagemExportada {
 }
 
 const NAO_REGISTRADO = 'Não registrado';
-// O PDF corta a célula em 4 linhas; textos maiores seguem em linhas de continuação
-const MAX_CARACTERES_POR_LINHA = 400;
+// Na ficha, textos extensos são divididos em blocos legíveis de continuação sem corte por reticências.
+const MAX_CARACTERES_POR_LINHA = 600;
 
 const ROTULO_STATUS: Record<StatusViagem, string> = {
   AGENDADA: 'Agendada',
@@ -98,41 +98,145 @@ async function buscarNoEscopo(tipo: TipoOperacao, id: number, autor: AutorFicha)
   return viagem;
 }
 
+export interface ComplementoFichaSvo {
+  equipeNome: string | null;
+  integrantesNomes: string[];
+  capacidadeMaximaCorpos: number | null;
+  lotacaoCabine: number | null;
+  deslocamentoId: number | null;
+}
+
+function plural(valor: number, singular: string, pluralStr: string): string {
+  return `${valor} ${valor === 1 ? singular : pluralStr}`;
+}
+
+type EntradaFicha = { secao: string } | { campo: string; valor: string };
+
+function linhasDaEntrada(entrada: EntradaFicha): Record<string, unknown>[] {
+  if ('secao' in entrada) {
+    return [{ campo: entrada.secao, valor: '', __secao: true }];
+  }
+  return linhasDoCampo(entrada.campo, entrada.valor);
+}
+
 export function montarFicha(
   viagem: ViagemDetalhada,
   paradas: Array<{ ordem: number; endereco: string; estado: string }>,
+  complemento?: ComplementoFichaSvo,
 ): TabelaExportavel {
   const adm = viagem.tipo_operacao === 'ADMINISTRATIVA';
-  const campos: Array<[string, string]> = [
-    ['Operação', adm ? 'Viagem administrativa' : 'Ordem SVO'],
-    [adm ? 'Viagem' : 'Ordem', `nº ${viagem.id}`],
-    ['Solicitação vinculada', viagem.solicitacao_id ? `nº ${viagem.solicitacao_id}` : NAO_REGISTRADO],
-    ['Status', ROTULO_STATUS[viagem.status] ?? viagem.status],
-    [adm ? 'Solicitante' : 'Registrado por', texto(viagem.solicitante_nome)],
+  const entradas: EntradaFicha[] = [
+    { secao: 'Identificação' },
+    { campo: 'Operação', valor: adm ? 'Viagem administrativa' : 'Ordem de coleta SVO' },
+    { campo: adm ? 'Viagem' : 'Ordem SVO', valor: `nº ${viagem.id}` },
+    {
+      campo: 'Solicitação vinculada',
+      valor: viagem.solicitacao_id ? `nº ${viagem.solicitacao_id}` : NAO_REGISTRADO,
+    },
   ];
-  if (adm) campos.push(['Origem', texto(viagem.origem)]);
-  paradas.forEach((parada) => {
-    campos.push([`Parada ${parada.ordem}`, `${texto(parada.endereco)} (${ROTULO_PARADA[parada.estado] ?? parada.estado})`]);
-  });
-  campos.push([adm ? 'Destino' : 'Local da ocorrência', texto(viagem.destino)]);
-  if (adm) campos.push(['Finalidade', texto(viagem.finalidade)]);
-  campos.push(
-    ['Início previsto', dataHora(viagem.inicio_previsto)],
-    ['Fim previsto', dataHora(viagem.fim_previsto)],
-    ['Saída efetiva', dataHora(viagem.data_hora_efetiva_saida)],
-    [adm ? 'Chegada efetiva' : 'Conclusão efetiva', dataHora(viagem.data_hora_efetiva_chegada)],
-    ['Veículo', viagem.veiculo_placa ? `${viagem.veiculo_placa} - ${texto(viagem.veiculo_modelo)}` : NAO_REGISTRADO],
-    ['Motorista', texto(viagem.motorista_nome)],
-  );
+
   if (!adm) {
-    campos.push(
-      ['Equipe', viagem.equipe_id ? `nº ${viagem.equipe_id}` : NAO_REGISTRADO],
-      ['Ocupantes', viagem.capacidade_utilizada != null ? String(viagem.capacidade_utilizada) : NAO_REGISTRADO],
+    entradas.push({
+      campo: 'Deslocamento físico',
+      valor: complemento?.deslocamentoId
+        ? `nº ${complemento.deslocamentoId}`
+        : 'Ordem individual (sem deslocamento físico vinculado)',
+    });
+  }
+
+  entradas.push(
+    { campo: 'Situação', valor: ROTULO_STATUS[viagem.status] ?? viagem.status },
+    { campo: adm ? 'Solicitante' : 'Registrado por', valor: texto(viagem.solicitante_nome) },
+  );
+
+  if (adm) {
+    entradas.push({ secao: 'Itinerário e finalidade' }, { campo: 'Origem', valor: texto(viagem.origem) });
+    paradas.forEach((parada) => {
+      entradas.push({
+        campo: `Parada ${parada.ordem}`,
+        valor: `${texto(parada.endereco)} (${ROTULO_PARADA[parada.estado] ?? parada.estado})`,
+      });
+    });
+    entradas.push(
+      { campo: 'Destino', valor: texto(viagem.destino) },
+      { campo: 'Finalidade', valor: texto(viagem.finalidade) },
+    );
+    if (viagem.material_sensivel === true) {
+      entradas.push({ campo: 'Material sensível', valor: 'Sim' });
+    }
+  } else {
+    entradas.push(
+      { secao: 'Local da ocorrência' },
+      { campo: 'Local da ocorrência', valor: texto(viagem.destino) },
     );
   }
-  campos.push(['Km inicial', km(viagem.km_inicial)], ['Km final', km(viagem.km_final)]);
+
+  entradas.push(
+    { secao: 'Datas e horários' },
+    { campo: 'Início previsto', valor: dataHora(viagem.inicio_previsto) },
+    { campo: 'Fim previsto', valor: dataHora(viagem.fim_previsto) },
+    { campo: 'Saída efetiva', valor: dataHora(viagem.data_hora_efetiva_saida) },
+    {
+      campo: adm ? 'Chegada efetiva' : 'Conclusão efetiva',
+      valor: dataHora(viagem.data_hora_efetiva_chegada),
+    },
+    { secao: adm ? 'Veículo e motorista' : 'Veículo, equipe e capacidade' },
+    {
+      campo: 'Veículo',
+      valor: viagem.veiculo_placa ? `${viagem.veiculo_placa} - ${texto(viagem.veiculo_modelo)}` : NAO_REGISTRADO,
+    },
+    { campo: 'Motorista', valor: texto(viagem.motorista_nome) },
+  );
+
+  if (!adm) {
+    const equipeTexto = viagem.equipe_id
+      ? complemento?.equipeNome
+        ? `${texto(complemento.equipeNome)} (nº ${viagem.equipe_id})`
+        : `nº ${viagem.equipe_id}`
+      : NAO_REGISTRADO;
+
+    entradas.push(
+      { campo: 'Equipe SVO', valor: equipeTexto },
+      {
+        campo: 'Integrantes da equipe SVO',
+        valor: complemento?.integrantesNomes.length
+          ? complemento.integrantesNomes.join(', ')
+          : NAO_REGISTRADO,
+      },
+      {
+        campo: 'Lotação da cabine',
+        valor:
+          complemento?.lotacaoCabine != null
+            ? `${plural(complemento.lotacaoCabine, 'lugar', 'lugares')} (inclui motorista)`
+            : NAO_REGISTRADO,
+      },
+      {
+        campo: 'Capacidade utilizada (corpos na ordem)',
+        valor:
+          viagem.capacidade_utilizada != null
+            ? plural(viagem.capacidade_utilizada, 'corpo', 'corpos')
+            : NAO_REGISTRADO,
+      },
+      {
+        campo: 'Capacidade do veículo (corpos)',
+        valor:
+          complemento?.capacidadeMaximaCorpos != null
+            ? `Até ${plural(complemento.capacidadeMaximaCorpos, 'corpo', 'corpos')}`
+            : NAO_REGISTRADO,
+      },
+    );
+  }
+
+  entradas.push(
+    { secao: 'Quilometragem' },
+    { campo: 'Km inicial', valor: km(viagem.km_inicial) },
+    { campo: 'Km final', valor: km(viagem.km_final) },
+  );
   if (viagem.km_inicial != null && viagem.km_final != null) {
-    campos.push(['Distância percorrida', km(Number(viagem.km_final) - Number(viagem.km_inicial))]);
+    entradas.push({
+      campo: 'Distância percorrida',
+      valor: km(Number(viagem.km_final) - Number(viagem.km_inicial)),
+    });
   }
 
   return {
@@ -141,7 +245,7 @@ export function montarFicha(
       { chave: 'campo', titulo: 'Campo', tipo: 'texto' },
       { chave: 'valor', titulo: 'Informação', tipo: 'texto' },
     ],
-    linhas: campos.flatMap(([campo, valor]) => linhasDoCampo(campo, valor)),
+    linhas: entradas.flatMap(linhasDaEntrada),
     documento: 'ficha',
     notas: ['Resumo gerado a partir dos dados registrados no sistema; não substitui documentos oficiais.'],
   };
@@ -151,11 +255,16 @@ export const fichaViagemService = {
   async exportar(tipo: TipoOperacao, id: number, autor: AutorFicha): Promise<FichaViagemExportada> {
     const viagem = await buscarNoEscopo(tipo, id, autor);
     // Paradas só na operação administrativa; o endereço basta (sem coordenadas no papel).
-    const paradas = tipo === 'ADMINISTRATIVA'
-      ? await roteiroAdministrativoModel.listarParadasPorSolicitacao(viagem.solicitacao_id)
-      : [];
+    const [paradas, complemento] = await Promise.all([
+      tipo === 'ADMINISTRATIVA' && viagem.solicitacao_id
+        ? roteiroAdministrativoModel.listarParadasPorSolicitacao(viagem.solicitacao_id)
+        : Promise.resolve([]),
+      tipo === 'SVO' && typeof viagemModel.buscarComplementoFichaSvo === 'function'
+        ? viagemModel.buscarComplementoFichaSvo(viagem.id, viagem.veiculo_id ?? null, viagem.equipe_id ?? null)
+        : Promise.resolve(undefined),
+    ]);
 
-    const conteudo = gerarPdf(montarFicha(viagem, paradas), { geradoEm: new Date() });
+    const conteudo = gerarPdf(montarFicha(viagem, paradas, complemento), { geradoEm: new Date() });
 
     await auditoriaModel.registrar({
       usuario_id: autor.id,

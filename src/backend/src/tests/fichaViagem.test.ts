@@ -11,7 +11,13 @@ vi.mock('../config/database', () => ({
   db: vi.fn(() => ({ where: () => ({ first: motoristaVinculado }) })),
 }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
-vi.mock('../models/viagemModel', () => ({ viagemModel: { buscarPorId: vi.fn() } }));
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn() } }));
+vi.mock('../models/viagemModel', () => ({
+  viagemModel: {
+    buscarPorId: vi.fn(),
+    buscarComplementoFichaSvo: vi.fn(),
+  },
+}));
 vi.mock('../models/roteiroAdministrativoModel', () => ({
   roteiroAdministrativoModel: { listarParadasPorSolicitacao: vi.fn(async () => []) },
 }));
@@ -23,6 +29,7 @@ vi.mock('../models/auditoriaModel', async (original) => ({
 import { app } from '../app';
 import { auditoriaModel } from '../models/auditoriaModel';
 import { roteiroAdministrativoModel } from '../models/roteiroAdministrativoModel';
+import { unidadeModel } from '../models/unidadeModel';
 import { viagemModel } from '../models/viagemModel';
 import { authService } from '../services/authService';
 import { fichaViagemService } from '../services/fichaViagemService';
@@ -50,7 +57,15 @@ const token = 'Bearer token-teste';
 beforeEach(() => {
   vi.clearAllMocks();
   motoristaVinculado.mockResolvedValue({ id: 3 });
+  vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValue(true);
   vi.mocked(roteiroAdministrativoModel.listarParadasPorSolicitacao).mockResolvedValue([]);
+  vi.mocked(viagemModel.buscarComplementoFichaSvo).mockResolvedValue({
+    equipeNome: null,
+    integrantesNomes: [],
+    capacidadeMaximaCorpos: null,
+    lotacaoCabine: null,
+    deslocamentoId: null,
+  });
 });
 
 describe('GET /api/viagens/administrativas/:id/ficha', () => {
@@ -68,6 +83,7 @@ describe('GET /api/viagens/administrativas/:id/ficha', () => {
     expect(resposta.headers['content-type']).toBe('application/pdf');
     expect(resposta.headers['content-disposition']).toMatch(/^attachment; filename="ficha-viagem-administrativa-42-\d{4}-\d{2}-\d{2}\.pdf"$/);
     expect(resposta.headers['cache-control']).toBe('no-store');
+    expect(resposta.headers['x-content-type-options']).toBe('nosniff');
     const pdf = resposta.body as Buffer;
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
 
@@ -77,6 +93,7 @@ describe('GET /api/viagens/administrativas/:id/ficha', () => {
       '10/12/2026 08:05', 'ABC1D23 - Spin', 'Bruno Motorista', '1.000 km', '1.085,5 km', '85,5 km']) {
       expect(texto).toContain(esperado);
     }
+    expect(texto).not.toContain('Ocupantes');
     // Ficha de um registro: sem o cabeçalho dos relatórios gerenciais
     expect(texto).not.toContain('Relatório de');
     expect(texto).not.toContain('Período');
@@ -98,6 +115,23 @@ describe('GET /api/viagens/administrativas/:id/ficha', () => {
     const resposta = await request(app).get('/api/viagens/administrativas/42/ficha').set('Authorization', token);
     expect(resposta.status).toBe(403);
     expect(viagemModel.buscarPorId).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia Gestor SVO sem associação à unidade SVO na rota de ficha SVO', async () => {
+    autenticarComo(PERFIS.GESTOR_SVO, 12);
+    vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValue(false);
+    const resposta = await request(app).get('/api/viagens/svo/42/ficha').set('Authorization', token);
+    expect(resposta.status).toBe(403);
+    expect(viagemModel.buscarPorId).not.toHaveBeenCalled();
+  });
+
+  it('permite exportação de viagem histórica cancelada para perfil autorizado', async () => {
+    autenticarComo(PERFIS.ADMINISTRADOR, 1);
+    vi.mocked(viagemModel.buscarPorId).mockResolvedValue({ ...viagemAdm, status: 'CANCELADA' });
+    const resposta = await request(app).get('/api/viagens/administrativas/42/ficha').set('Authorization', token)
+      .buffer(true).parse((res, cb) => { const partes: Buffer[] = []; res.on('data', (c: Buffer) => partes.push(c)); res.on('end', () => cb(null, Buffer.concat(partes))); });
+    expect(resposta.status).toBe(200);
+    expect(textoDoPdf(resposta.body as Buffer)).toContain('Cancelada');
   });
 
   it.each(['0', 'abc', '1e3', '-1'])('rejeita id inválido %s', async (id) => {
@@ -135,8 +169,19 @@ describe('fichaViagemService.exportar (escopo)', () => {
     await expect(fichaViagemService.exportar('SVO', 42, { id: 5, perfil: PERFIS.MOTORISTA_FROTA })).rejects.toMatchObject({ statusCode: 403 });
   });
 
-  it('o mesmo id em SVO busca a ordem SVO, com equipe e campos não registrados', async () => {
-    vi.mocked(viagemModel.buscarPorId).mockResolvedValue({ ...ordemSvo, solicitacao_id: null as unknown as number });
+  it('o mesmo id em SVO diferencia capacidade utilizada de corpos, lotação da cabine, equipe e deslocamento sem usar Ocupantes', async () => {
+    vi.mocked(viagemModel.buscarPorId).mockResolvedValue({
+      ...ordemSvo,
+      solicitacao_id: null as unknown as number,
+      solicitante_nome: null,
+    });
+    vi.mocked(viagemModel.buscarComplementoFichaSvo).mockResolvedValue({
+      equipeNome: 'Equipe Plantão A',
+      integrantesNomes: ['Carla Integrante', 'Diego Técnico'],
+      capacidadeMaximaCorpos: 4,
+      lotacaoCabine: 3,
+      deslocamentoId: 77,
+    });
     const arquivo = await fichaViagemService.exportar('SVO', 42, { id: 1, perfil: PERFIS.ADMINISTRADOR });
 
     expect(viagemModel.buscarPorId).toHaveBeenCalledWith('SVO', 42);
@@ -146,21 +191,31 @@ describe('fichaViagemService.exportar (escopo)', () => {
     expect(texto).toContain('Ficha da ordem SVO nº 42');
     expect(texto).toContain('Local da ocorrência');
     expect(texto).toContain('Agendada');
-    expect(texto).toContain('nº 5');
+    expect(texto).toContain('Deslocamento físico');
+    expect(texto).toContain('nº 77');
+    expect(texto).toContain('Equipe Plantão A (nº 5)');
+    expect(texto).toContain('Carla Integrante, Diego Técnico');
+    expect(texto).toContain('Lotação da cabine');
+    expect(texto).toContain('3 lugares (inclui motorista)');
+    expect(texto).toContain('Capacidade utilizada (corpos na ordem)');
+    expect(texto).toContain('3 corpos');
+    expect(texto).toContain('Capacidade do veículo (corpos)');
+    expect(texto).toContain('Até 4 corpos');
     expect(texto).toContain('Não registrado');
+    expect(texto).not.toContain('Ocupantes');
     expect(texto).not.toContain('Finalidade');
     expect(texto).not.toContain('null');
     expect(texto).not.toContain('Distância percorrida');
   });
 
-  it('texto longo não é cortado: segue em linhas de continuação', async () => {
-    const finalidade = Array.from({ length: 120 }, (_, i) => `palavra${i}`).join(' ');
+  it('texto longo e acentuado não é cortado: segue em linhas de continuação', async () => {
+    const finalidade = Array.from({ length: 140 }, (_, i) => `missão${i}`).join(' ');
     vi.mocked(viagemModel.buscarPorId).mockResolvedValue({ ...viagemAdm, finalidade });
     const arquivo = await fichaViagemService.exportar('ADMINISTRATIVA', 42, { id: 1, perfil: PERFIS.ADMINISTRADOR });
     const texto = textoDoPdf(arquivo.conteudo).replace(/\s+/g, ' ');
     expect(texto).toContain('Finalidade (continuação)');
-    expect(texto).toContain('palavra0');
-    expect(texto).toContain('palavra119');
+    expect(texto).toContain('missão0');
+    expect(texto).toContain('missão139');
     expect(texto).not.toContain('…');
   });
 });
