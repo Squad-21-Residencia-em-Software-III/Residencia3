@@ -10,11 +10,12 @@ import {
   MetricCard,
   Pagination,
   SearchInput,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
 } from '../components/ui';
-import type { BadgeTone, MetricTone } from '../components/ui';
+import type { BadgeTone, MetricTone, SortDirection } from '../components/ui';
 import type { Motorista, MotoristaGravado, StatusMotorista, TipoMotorista, UsuarioElegivel } from '../types/motorista';
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { ApiError, mensagemDeErro } from '../services/api/http';
@@ -26,6 +27,7 @@ import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
 import { ModalMotorista } from './motoristas/ModalMotorista';
 import { ModalConferenciasCnh } from './motoristas/ModalConferenciasCnh';
+import { DrawerDetalhesMotorista, type ItemEquipe } from './motoristas/DrawerDetalhesMotorista';
 import { IndicadorConferenciaCnh } from '../components/IndicadorConferenciaCnh';
 
 type FiltroTipo = 'TODOS' | TipoMotorista;
@@ -68,6 +70,43 @@ const STATUS_MAP: Record<
   },
 };
 
+// Ordem de disponibilidade: quem pode ser escalado primeiro; CNH pendente (sem cadastro) por último.
+const ORDEM_STATUS: Record<StatusMotorista, number> = {
+  DISPONIVEL: 0,
+  DESIGNADO: 1,
+  EM_VIAGEM: 2,
+  AFASTADO: 3,
+  INATIVO: 4,
+};
+const ORDEM_CNH_PENDENTE = 5;
+
+type ColunaOrdenacao = 'nome' | 'status';
+type Ordenacao = { coluna: ColunaOrdenacao; direcao: SortDirection };
+// Padrão: por disponibilidade (Disponível primeiro) e, no mesmo status, por nome.
+const ORDENACAO_PADRAO: Ordenacao = { coluna: 'status', direcao: 'asc' };
+
+/** Linha da tabela: motorista com CNH cadastrada ou usuário motorista ainda sem CNH (SCRUM-314). */
+type LinhaEquipe =
+  | { tipo: 'motorista'; nome: string; ordemStatus: number; motorista: Motorista }
+  | { tipo: 'pendente'; nome: string; ordemStatus: number; usuario: UsuarioElegivel };
+
+const compararNome = (a: LinhaEquipe, b: LinhaEquipe) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' });
+
+function ordenarLinhas(linhas: LinhaEquipe[], { coluna, direcao }: Ordenacao): LinhaEquipe[] {
+  const sinal = direcao === 'asc' ? 1 : -1;
+  return [...linhas].sort((a, b) => {
+    if (coluna === 'nome') return sinal * compararNome(a, b) || a.ordemStatus - b.ordemStatus;
+    return sinal * (a.ordemStatus - b.ordemStatus) || compararNome(a, b);
+  });
+}
+
+/** CNH impede a escala (vencida pela regra do backend, que considera o dia civil em Brasília). */
+const impedidoPelaCnh = (m: Motorista) =>
+  m.situacao_cnh?.impedido_por_validade ?? m.situacao_cnh?.situacao === 'VENCIDA';
+
+const tipoDoPerfil = (perfil: UsuarioElegivel['perfil']): TipoMotorista =>
+  perfil === 'MOTORISTA_SVO' ? 'SVO' : 'FROTA';
+
 function formatarData(iso: string) {
   if (!dataCivilValida(iso)) return '—';
   const [ano, mes, dia] = iso.split('-');
@@ -88,6 +127,11 @@ function ListagemMotoristas() {
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [filtroTipo, setFiltroTipo] = useState<FiltroTipo>('TODOS');
   const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('TODOS');
+  // Filtro do card "Impedidos pela CNH" (inclui quem ainda não tem CNH cadastrada)
+  const [apenasImpedidos, setApenasImpedidos] = useState(false);
+  const [ordenacao, setOrdenacao] = useState<Ordenacao>(ORDENACAO_PADRAO);
+  // Painel de detalhes: guarda só a chave e lê o item das listas atuais, para refletir recargas.
+  const [detalhesChave, setDetalhesChave] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
   const [modal, setModal] = useState<
@@ -164,6 +208,7 @@ function ListagemMotoristas() {
       setBusca('');
       setFiltroTipo('TODOS');
       setFiltroStatus('TODOS');
+      setApenasImpedidos(false);
       setCadastrado(salvo?.nome ?? null);
       void carregarSemCnh();
     }
@@ -172,34 +217,88 @@ function ListagemMotoristas() {
 
   const totais = useMemo(
     () => ({
-      total: motoristas.length,
+      total: motoristas.length + semCnh.length,
+      semCnh: semCnh.length,
       disponiveis: motoristas.filter((m) => m.status === 'DISPONIVEL').length,
       designados: motoristas.filter((m) => m.status === 'DESIGNADO').length,
       emViagem: motoristas.filter((m) => m.status === 'EM_VIAGEM').length,
       // SCRUM-309: a situação vem do backend (dia civil em Brasília), não do relógio do navegador
       vencidas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'VENCIDA').length,
-      impedidos: motoristas.filter((m) => m.situacao_cnh?.impedido_por_validade ?? m.situacao_cnh?.situacao === 'VENCIDA').length,
+      impedidos: motoristas.filter(impedidoPelaCnh).length + semCnh.length,
       aVencer: motoristas.filter((m) => m.situacao_cnh?.situacao === 'A_VENCER').length,
       incompletas: motoristas.filter((m) => m.situacao_cnh?.situacao === 'INCOMPLETA').length,
     }),
-    [motoristas],
+    [motoristas, semCnh],
   );
 
-  const filtrados = useMemo(
-    () =>
-      motoristas.filter((m) => {
-        const bateTipo = filtroTipo === 'TODOS' || m.tipo_motorista === filtroTipo;
-        const bateStatus = filtroStatus === 'TODOS' || m.status === filtroStatus;
-        if (!bateTipo || !bateStatus) return false;
-        // A busca é só por nome: a lista não recebe o número da CNH (SCRUM-308).
-        if (busca.trim() && !m.nome.toLowerCase().includes(busca.trim().toLowerCase())) return false;
-        return true;
-      }),
-    [motoristas, filtroTipo, filtroStatus, busca],
-  );
+  const filtrados = useMemo(() => {
+    // A busca é só por nome: a lista não recebe o número da CNH (SCRUM-308).
+    const termo = busca.trim().toLowerCase();
+    const bateNome = (nome: string) => !termo || nome.toLowerCase().includes(termo);
+    const bateTipo = (tipo: TipoMotorista) => filtroTipo === 'TODOS' || tipo === filtroTipo;
 
-  const alternarStatus = (status: StatusMotorista) =>
+    const linhas: LinhaEquipe[] = motoristas
+      .filter(
+        (m) =>
+          bateTipo(m.tipo_motorista) &&
+          (filtroStatus === 'TODOS' || m.status === filtroStatus) &&
+          (!apenasImpedidos || impedidoPelaCnh(m)) &&
+          bateNome(m.nome),
+      )
+      .map((m) => ({ tipo: 'motorista', nome: m.nome, ordemStatus: ORDEM_STATUS[m.status] ?? ORDEM_CNH_PENDENTE, motorista: m }));
+    // Sem CNH não há status operacional: aparecem só sem filtro de status (e contam como impedidos).
+    if (filtroStatus === 'TODOS') {
+      for (const u of semCnh) {
+        if (bateTipo(tipoDoPerfil(u.perfil)) && bateNome(u.nome)) {
+          linhas.push({ tipo: 'pendente', nome: u.nome, ordemStatus: ORDEM_CNH_PENDENTE, usuario: u });
+        }
+      }
+    }
+    return ordenarLinhas(linhas, ordenacao);
+  }, [motoristas, semCnh, filtroTipo, filtroStatus, apenasImpedidos, busca, ordenacao]);
+
+  const chaveDe = (linha: LinhaEquipe) =>
+    linha.tipo === 'motorista' ? `m-${linha.motorista.id}` : `p-${linha.usuario.id}`;
+  const detalhes = useMemo<ItemEquipe | null>(() => {
+    if (!detalhesChave) return null;
+    const id = Number(detalhesChave.slice(2));
+    if (detalhesChave.startsWith('m-')) {
+      const motorista = motoristas.find((m) => m.id === id);
+      return motorista ? { tipo: 'motorista', motorista } : null;
+    }
+    const usuario = semCnh.find((u) => u.id === id);
+    return usuario ? { tipo: 'pendente', usuario } : null;
+  }, [detalhesChave, motoristas, semCnh]);
+  const tipoDetalhes: TipoMotorista | null = !detalhes
+    ? null
+    : detalhes.tipo === 'motorista'
+      ? detalhes.motorista.tipo_motorista
+      : tipoDoPerfil(detalhes.usuario.perfil);
+  const gerenciaDetalhes = tipoDetalhes !== null && podeGerenciarMotorista(tipoDetalhes);
+  const usuarioVinculado = detalhes?.tipo !== 'motorista' || detalhes.motorista.usuario_id != null;
+
+  // Cards como filtros rápidos e exclusivos entre si; clicar no ativo volta para todos.
+  const alternarStatus = (status: StatusMotorista) => {
+    setApenasImpedidos(false);
     setFiltroStatus(filtroStatus === status ? 'TODOS' : status);
+  };
+  const mostrarTodos = () => {
+    setApenasImpedidos(false);
+    setFiltroStatus('TODOS');
+  };
+  const alternarImpedidos = () => {
+    setFiltroStatus('TODOS');
+    setApenasImpedidos((atual) => !atual);
+  };
+
+  // 1º clique numa coluna: crescente; cliques seguintes alternam.
+  const alternarOrdenacao = (coluna: ColunaOrdenacao) =>
+    setOrdenacao((atual) =>
+      atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' : 'asc' }
+        : { coluna, direcao: 'asc' },
+    );
+  const direcaoDe = (coluna: ColunaOrdenacao) => (ordenacao.coluna === coluna ? ordenacao.direcao : undefined);
 
   return (
     <div className="grid gap-6">
@@ -219,26 +318,10 @@ function ListagemMotoristas() {
       )}
       {escritaAtiva && semCnh.length > 0 && (
         <Alert tone="warning" title={`${semCnh.length} usuário(s) com perfil de motorista sem CNH cadastrada`}>
-          <p>Eles só entram na lista, na escala e nos seletores de viagem depois que a CNH for cadastrada.</p>
-          <ul className="mt-2 grid gap-1.5">
-            {semCnh.map((u) => (
-              <li key={u.id} className="flex flex-wrap items-center gap-2">
-                <strong className="font-semibold">{u.nome}</strong>
-                <Badge tone={u.perfil === 'MOTORISTA_SVO' ? 'purple' : 'neutral'}>
-                  {u.perfil === 'MOTORISTA_SVO' ? 'SVO' : 'FROTA'}
-                </Badge>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  aria-label={`Cadastrar CNH de ${u.nome}`}
-                  onClick={() => setModal({ modo: 'criar', usuarioInicialId: u.id })}
-                >
-                  Cadastrar CNH
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <p>
+            Eles aparecem na lista com o status &quot;CNH pendente&quot; e só entram na escala e nos seletores de
+            viagem depois que a CNH for cadastrada.
+          </p>
         </Alert>
       )}
       {/* ── Cards de Resumo (Clicáveis como Filtros Rápidos) ── */}
@@ -247,6 +330,9 @@ function ListagemMotoristas() {
           label="Total de Motoristas"
           value={totais.total}
           tone="neutral"
+          subtitle={totais.semCnh > 0 ? `${totais.semCnh} com CNH pendente` : undefined}
+          isActive={filtroStatus === 'TODOS' && !apenasImpedidos}
+          onClick={mostrarTodos}
           className="px-5 py-4"
         />
         <MetricCard
@@ -277,7 +363,9 @@ function ListagemMotoristas() {
           label="Impedidos pela CNH"
           value={totais.impedidos}
           tone="danger"
-          subtitle={`${totais.vencidas} CNH vencida(s) · ${totais.aVencer} a vencer · ${totais.incompletas} com cadastro incompleto`}
+          subtitle={`${totais.vencidas} CNH vencida(s) · ${totais.aVencer} a vencer · ${totais.incompletas} com cadastro incompleto${totais.semCnh > 0 ? ` · ${totais.semCnh} sem CNH cadastrada` : ''}`}
+          isActive={apenasImpedidos}
+          onClick={alternarImpedidos}
           className="col-span-2 px-5 py-4 lg:col-span-1"
         />
       </div>
@@ -285,7 +373,7 @@ function ListagemMotoristas() {
       <Card>
         <TableToolbar
           title="Motoristas"
-          subtitle={`${filtrados.length} de ${motoristas.length} motoristas listados`}
+          subtitle={`${filtrados.length} de ${totais.total} motoristas listados`}
           onFilter={() => setFiltrosAbertosMobile((f) => !f)}
           actions={
             escritaAtiva ? (
@@ -297,6 +385,7 @@ function ListagemMotoristas() {
           isFilterActive={
             filtroTipo !== 'TODOS' ||
             filtroStatus !== 'TODOS' ||
+            apenasImpedidos ||
             Boolean(busca) ||
             filtrosAbertosMobile
           }
@@ -326,7 +415,10 @@ function ListagemMotoristas() {
           <FilterSelect
             aria-label="Filtrar por status do motorista"
             value={filtroStatus}
-            onChange={(val) => setFiltroStatus(val as FiltroStatus)}
+            onChange={(val) => {
+              setApenasImpedidos(false);
+              setFiltroStatus(val as FiltroStatus);
+            }}
             options={[
               { value: 'TODOS', label: 'Todos os status' },
               { value: 'DISPONIVEL', label: 'Disponível' },
@@ -337,7 +429,7 @@ function ListagemMotoristas() {
             ]}
           />
 
-          {(filtroTipo !== 'TODOS' || filtroStatus !== 'TODOS' || busca) && (
+          {(filtroTipo !== 'TODOS' || filtroStatus !== 'TODOS' || apenasImpedidos || busca) && (
             <Button
               variant="ghost"
               size="sm"
@@ -345,6 +437,7 @@ function ListagemMotoristas() {
                 setBusca('');
                 setFiltroTipo('TODOS');
                 setFiltroStatus('TODOS');
+                setApenasImpedidos(false);
               }}
             >
               Limpar
@@ -356,13 +449,13 @@ function ListagemMotoristas() {
         <Table>
           <thead>
             <tr>
-              <th>Motorista</th>
+              <SortableHeader label="Motorista" direction={direcaoDe('nome')} onSort={() => alternarOrdenacao('nome')} />
               <th>Número da CNH</th>
               <th>Categoria</th>
               <th>Validade da CNH</th>
               {conferenciaAtiva && <th>Conferência</th>}
               <th>Tipo</th>
-              <th>Status</th>
+              <SortableHeader label="Status" direction={direcaoDe('status')} onSort={() => alternarOrdenacao('status')} />
               {comAcoes && <th>Ações</th>}
             </tr>
           </thead>
@@ -374,10 +467,61 @@ function ListagemMotoristas() {
                 </td>
               </tr>
             ) : (
-              filtrados.map((m) => {
+              filtrados.map((linha) => {
+                if (linha.tipo === 'pendente') {
+                  const u = linha.usuario;
+                  const tipo = tipoDoPerfil(u.perfil);
+                  return (
+                    <tr
+                      key={`pendente-${u.id}`}
+                      onClick={() => setDetalhesChave(chaveDe(linha))}
+                      data-selecionada={detalhesChave === chaveDe(linha) || undefined}
+                      className="cursor-pointer data-selecionada:!bg-primary-soft"
+                      title="Clique para ver os detalhes do motorista"
+                    >
+                      <td>
+                        <span className="flex min-w-[10rem] items-center gap-2.5">
+                          <Avatar name={u.nome} />
+                          <strong className="font-semibold break-normal text-text">{u.nome}</strong>
+                        </span>
+                      </td>
+                      <td className="text-text-muted">—</td>
+                      <td className="text-text-muted">—</td>
+                      <td className="text-xs text-text-muted">Não cadastrada</td>
+                      {conferenciaAtiva && <td className="text-text-muted">—</td>}
+                      <td>
+                        <Badge tone={tipo === 'SVO' ? 'purple' : 'neutral'}>{tipo}</Badge>
+                      </td>
+                      <td>
+                        <Badge tone="warning">CNH pendente</Badge>
+                      </td>
+                      {comAcoes && (
+                        <td onClick={(e) => e.stopPropagation()}>
+                          {escritaAtiva && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              aria-label={`Cadastrar CNH de ${u.nome}`}
+                              onClick={() => setModal({ modo: 'criar', usuarioInicialId: u.id })}
+                            >
+                              Cadastrar CNH
+                            </Button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  );
+                }
+                const m = linha.motorista;
                 const statusInfo = STATUS_MAP[m.status] ?? { label: m.status, tone: 'neutral' as BadgeTone };
                 return (
-                  <tr key={m.id}>
+                  <tr
+                    key={m.id}
+                    onClick={() => setDetalhesChave(chaveDe(linha))}
+                    data-selecionada={detalhesChave === chaveDe(linha) || undefined}
+                    className="cursor-pointer data-selecionada:!bg-primary-soft"
+                    title="Clique para ver os detalhes do motorista"
+                  >
                     <td>
                       <span className="flex min-w-[10rem] items-center gap-2.5">
                         <Avatar name={m.nome} />
@@ -413,7 +557,7 @@ function ListagemMotoristas() {
                       <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
                     </td>
                     {comAcoes && (
-                      <td>
+                      <td onClick={(e) => e.stopPropagation()}>
                         <span className="flex flex-wrap gap-1">
                           {escritaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && (
                             <Button
@@ -447,6 +591,28 @@ function ListagemMotoristas() {
 
         <Pagination showing={`1–${filtrados.length}`} total={filtrados.length} />
       </Card>
+
+      {/* Painel lateral com os detalhes; ações com as mesmas permissões da tabela */}
+      <DrawerDetalhesMotorista
+        item={detalhes}
+        statusMap={STATUS_MAP}
+        mostrarConferencia={conferenciaAtiva && gerenciaDetalhes}
+        podeEditar={escritaAtiva && gerenciaDetalhes && usuarioVinculado}
+        podeConferir={conferenciaAtiva && gerenciaDetalhes && usuarioVinculado}
+        onClose={() => setDetalhesChave(null)}
+        onEditar={(m) => {
+          setDetalhesChave(null);
+          setModal({ modo: 'editar', motoristaId: m.id });
+        }}
+        onConferencias={(m) => {
+          setDetalhesChave(null);
+          setConferindo(m.id);
+        }}
+        onCadastrarCnh={(u) => {
+          setDetalhesChave(null);
+          setModal({ modo: 'criar', usuarioInicialId: u.id });
+        }}
+      />
 
       {escritaAtiva && modal && (
         <ModalMotorista
