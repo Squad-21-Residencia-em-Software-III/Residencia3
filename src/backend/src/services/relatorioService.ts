@@ -1,6 +1,6 @@
 import { FORMATOS_EXPORTACAO, LIMITE_LINHAS_EXPORTACAO, LIMITE_LINHAS_PDF } from '../constants/relatorios';
 import type { FormatoExportacao, TipoRelatorio } from '../constants/relatorios';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import type { Knex } from 'knex';
 import { AppError } from '../errors/AppError';
 import { gerarCsv } from '../exportadores/csvExportador';
 import { hojeNoFusoLocal } from '../exportadores/formatacao';
@@ -8,14 +8,9 @@ import { gerarPdf } from '../exportadores/pdfExportador';
 import type { ColunaTabela, ContextoExportacao, TabelaExportavel } from '../exportadores/tipos';
 import { gerarXlsx } from '../exportadores/xlsxExportador';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
-import { relatorioModel, type LinhaRelatorio } from '../models/relatorioModel';
+import { relatorioModel, type LinhaRelatorio, type TipoFrota } from '../models/relatorioModel';
 import type { PeriodoRelatorio } from '../validators/relatorioSchemas';
-import { TIPOS_POR_PERFIL } from './viagemService';
-
-interface Autor {
-  id: number;
-  perfil: Perfil;
-}
+import { permiteCapacidade, type AutorizacaoAtual } from './autorizacaoService';
 
 interface DefinicaoRelatorio {
   titulo: string;
@@ -23,9 +18,8 @@ interface DefinicaoRelatorio {
   colunas: ColunaTabela[];
   // Colunas que cabem na página do PDF (CSV e XLSX sempre levam todas)
   colunasPdf?: string[];
-  // Observação impressa no cabeçalho do PDF, conforme o perfil de quem exporta
-  nota?: (autor: Autor) => string | undefined;
-  buscar: (periodo: PeriodoRelatorio, autor: Autor, limite: number) => Promise<LinhaRelatorio[]>;
+  nota?: (frotas: TipoFrota[]) => string;
+  buscar: (periodo: PeriodoRelatorio, frotas: TipoFrota[], limite: number, trx: Knex.Transaction) => Promise<LinhaRelatorio[]>;
 }
 
 export interface RelatorioDisponivel {
@@ -41,15 +35,17 @@ export interface ArquivoExportado {
   conteudo: Buffer;
 }
 
-// RF18/RN20: relatórios gerenciais são do Gestor de Frota e do Administrador
-const PERFIS_COM_ACESSO: Perfil[] = [PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA];
+function frotasDaAcao(ator: AutorizacaoAtual, codigo: string): TipoFrota[] {
+  const frota = { ADM: 'ADMINISTRATIVA', SVO: 'SVO' } as const;
+  return (['ADM', 'SVO'] as const)
+    .filter((operacao) => permiteCapacidade(ator, codigo, { operacao }))
+    .map((operacao) => frota[operacao]);
+}
 
-// Frotas que o perfil enxerga (mesmo vocabulário de tipo_frota); perfil sem escopo não recebe nada
-const frotasDoPerfil = (autor: Autor) => TIPOS_POR_PERFIL[autor.perfil] ?? [];
-
-// Escopo impresso no PDF dos relatórios filtrados por tipo de frota
-const notaDeFrota = (autor: Autor) =>
-  frotasDoPerfil(autor).includes('SVO') ? 'Escopo: frota administrativa e SVO' : 'Escopo: frota administrativa';
+function notaDeFrota(frotas: TipoFrota[]): string {
+  if (frotas.length === 2) return 'Escopo: frota administrativa e SVO';
+  return frotas.includes('SVO') ? 'Escopo: frota SVO' : 'Escopo: frota administrativa';
+}
 
 const DEFINICOES: Record<TipoRelatorio, DefinicaoRelatorio> = {
   viagens: {
@@ -88,12 +84,11 @@ const DEFINICOES: Record<TipoRelatorio, DefinicaoRelatorio> = {
       'km_inicial',
       'km_final',
     ],
-    nota: (autor) =>
-      TIPOS_POR_PERFIL[autor.perfil]?.includes('SVO')
-        ? 'Escopo: viagens administrativas e ordens de coleta SVO'
-        : 'Escopo: viagens administrativas',
-    // Mesmo escopo por perfil das demais operações de viagem
-    buscar: (periodo, autor, limite) => relatorioModel.viagens(frotasDoPerfil(autor), periodo, limite),
+    nota: (frotas) => {
+      if (frotas.length === 2) return 'Escopo: viagens administrativas e ordens de coleta SVO';
+      return frotas.includes('SVO') ? 'Escopo: ordens de coleta SVO' : 'Escopo: viagens administrativas';
+    },
+    buscar: (periodo, frotas, limite, trx) => relatorioModel.viagens(frotas, periodo, limite, trx),
   },
 
   abastecimentos: {
@@ -114,7 +109,7 @@ const DEFINICOES: Record<TipoRelatorio, DefinicaoRelatorio> = {
       { chave: 'preco_por_litro', titulo: 'Preço por litro (R$)', tipo: 'decimal' },
     ],
     nota: notaDeFrota,
-    buscar: (periodo, autor, limite) => relatorioModel.abastecimentos(periodo, limite, frotasDoPerfil(autor)),
+    buscar: (periodo, frotas, limite, trx) => relatorioModel.abastecimentos(periodo, limite, frotas, trx),
   },
 
   manutencoes: {
@@ -133,7 +128,7 @@ const DEFINICOES: Record<TipoRelatorio, DefinicaoRelatorio> = {
       { chave: 'status', titulo: 'Status', tipo: 'texto' },
     ],
     nota: notaDeFrota,
-    buscar: (periodo, autor, limite) => relatorioModel.manutencoes(periodo, limite, frotasDoPerfil(autor)),
+    buscar: (periodo, frotas, limite, trx) => relatorioModel.manutencoes(periodo, limite, frotas, trx),
   },
 
   multas: {
@@ -155,7 +150,7 @@ const DEFINICOES: Record<TipoRelatorio, DefinicaoRelatorio> = {
       { chave: 'status_pagamento', titulo: 'Pagamento', tipo: 'texto' },
     ],
     nota: notaDeFrota,
-    buscar: (periodo, autor, limite) => relatorioModel.multas(periodo, limite, frotasDoPerfil(autor)),
+    buscar: (periodo, frotas, limite, trx) => relatorioModel.multas(periodo, limite, frotas, trx),
   },
 };
 
@@ -190,42 +185,45 @@ const FORMATOS: Record<FormatoExportacao, SaidaDoFormato> = {
   },
 };
 
-function garantirAcesso(autor: Autor): void {
-  if (!PERFIS_COM_ACESSO.includes(autor.perfil)) {
-    throw new AppError('Você não tem permissão para acessar os relatórios', 403);
-  }
-}
-
 export const relatorioService = {
-  listarDisponiveis(autor: Autor): RelatorioDisponivel[] {
-    garantirAcesso(autor);
+  listarDisponiveis(ator: AutorizacaoAtual): RelatorioDisponivel[] {
+    const frotasDoCatalogo = frotasDaAcao(ator, 'relatorios.consultar');
+    if (!frotasDoCatalogo.length) {
+      throw new AppError('Você não tem permissão para acessar os relatórios', 403);
+    }
 
-    return (Object.keys(DEFINICOES) as TipoRelatorio[]).map((tipo) => ({
-      tipo,
-      titulo: DEFINICOES[tipo].titulo,
-      descricao: DEFINICOES[tipo].descricao,
-      formatos: FORMATOS_EXPORTACAO,
-    }));
+    return (Object.keys(DEFINICOES) as TipoRelatorio[])
+      .filter((tipo) => frotasDaAcao(ator, 'relatorios.exportar_' + tipo).some((frota) => frotasDoCatalogo.includes(frota)))
+      .map((tipo) => ({
+        tipo,
+        titulo: DEFINICOES[tipo].titulo,
+        descricao: DEFINICOES[tipo].descricao,
+        formatos: FORMATOS_EXPORTACAO,
+      }));
   },
 
   // Dados independentes de formato: o PDF reutiliza esta mesma tabela
   async gerar(
     tipo: TipoRelatorio,
     periodo: PeriodoRelatorio,
-    autor: Autor,
+    ator: AutorizacaoAtual,
+    trx: Knex.Transaction,
     { limite = LIMITE_LINHAS_EXPORTACAO, sugestao = '' }: { limite?: number; sugestao?: string } = {},
   ): Promise<TabelaExportavel> {
-    garantirAcesso(autor);
+    const frotas = frotasDaAcao(ator, 'relatorios.exportar_' + tipo);
+    if (!frotas.length) {
+      throw new AppError('Você não tem permissão para acessar os relatórios', 403);
+    }
 
     const definicao = DEFINICOES[tipo];
     // Uma linha além do limite basta para saber que o resultado foi truncado
-    const linhas = await definicao.buscar(periodo, autor, limite + 1);
+    const linhas = await definicao.buscar(periodo, frotas, limite + 1, trx);
 
     if (linhas.length > limite) {
       throw new AppError(`O relatório excede ${limite} linhas. Reduza o período e tente novamente${sugestao}`, 422);
     }
 
-    const nota = definicao.nota?.(autor);
+    const nota = definicao.nota?.(frotas);
 
     return {
       titulo: definicao.titulo,
@@ -240,22 +238,23 @@ export const relatorioService = {
     tipo: TipoRelatorio,
     formato: FormatoExportacao,
     periodo: PeriodoRelatorio,
-    autor: Autor,
+    ator: AutorizacaoAtual,
+    trx: Knex.Transaction,
   ): Promise<ArquivoExportado> {
     const saida = FORMATOS[formato];
-    const tabela = await relatorioService.gerar(tipo, periodo, autor, {
+    const tabela = await relatorioService.gerar(tipo, periodo, ator, trx, {
       limite: saida.limiteLinhas,
       sugestao: saida.sugestaoAoExceder,
     });
     const conteudo = saida.gerar(tabela, { periodo, geradoEm: new Date() });
 
     await auditoriaModel.registrar({
-      usuario_id: autor.id,
+      usuario_id: ator.id,
       acao:
         `EXPORTOU_RELATORIO tipo=${tipo} formato=${formato} linhas=${tabela.linhas.length}` +
         ` inicio=${periodo.inicio ?? '-'} fim=${periodo.fim ?? '-'}`,
       modulo: MODULOS_AUDITORIA.RELATORIOS,
-    });
+    }, trx);
 
     return {
       nomeArquivo: `relatorio-${tipo}-${hojeNoFusoLocal()}.${saida.extensao}`,
