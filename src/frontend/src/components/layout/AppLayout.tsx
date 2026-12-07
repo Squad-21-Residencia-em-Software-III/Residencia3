@@ -132,7 +132,7 @@ export function AppLayout({
         {/* Área da Logo: 72.5px fixos para que a borda inferior fique cravada em y=72px (meio do círculo toggle) */}
         <div className="flex h-[72.5px] min-h-[72.5px] shrink-0 items-center justify-center overflow-hidden border-b border-white/8 px-3">
           <img
-            src={isCompact ? '/assets/icon.png' : '/assets/logo.png'}
+            src={isCompact ? '/assets/FSPH_PIN.png' : '/assets/logo.png'}
             alt="FSPH — Fundação de Saúde Parreiras Horta"
             className={cn(
               'object-contain',
