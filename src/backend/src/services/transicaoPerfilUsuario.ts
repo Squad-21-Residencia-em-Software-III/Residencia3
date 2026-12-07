@@ -23,14 +23,28 @@ export async function exigirContaMotoristaElegivel(
   }
 }
 
-export function unidadesPermitidasPorConcessoes(concessoes: ConcessaoRBAC[]): NomeUnidade[] {
+const CAPACIDADES_GESTAO_ADM_UNIDADE = new Set([
+  'solicitacoes_adm.aprovar',
+  'solicitacoes_adm.recusar',
+  'viagens.agendar',
+  'viagens.reprogramar_adm',
+]);
+
+export function unidadesPermitidasPorConcessoes(
+  concessoes: ConcessaoRBAC[],
+  codigoLegado?: string | null,
+): NomeUnidade[] {
+  if (codigoLegado === PERFIS.ADMINISTRADOR) return [];
   const permitidas = new Set<NomeUnidade>();
   for (const c of concessoes) {
     if (c.bloqueada) continue;
     if (c.operacao === 'SVO' && (c.alcance === 'UNIDADES' || c.alcance === 'OPERACAO')) {
       permitidas.add(UNIDADES.SVO);
     }
-    if (c.operacao === 'ADM' && (c.alcance === 'UNIDADES' || c.alcance === 'OPERACAO')) {
+    if (
+      c.operacao === 'ADM' &&
+      (c.alcance === 'UNIDADES' || (c.alcance === 'OPERACAO' && CAPACIDADES_GESTAO_ADM_UNIDADE.has(c.codigo)))
+    ) {
       permitidas.add(UNIDADES.HEMOSE);
       permitidas.add(UNIDADES.LACEN);
       permitidas.add(UNIDADES.SVO);
@@ -45,6 +59,7 @@ export async function manterVinculosNaTransicao(
   origem: Perfil,
   destino: Perfil,
   concessoesDestino?: ConcessaoRBAC[],
+  codigoLegadoDestino?: string | null,
 ): Promise<void> {
   const mesmaIdentidade = origem === destino;
   if (!mesmaIdentidade && (origem === PERFIS.MOTORISTA_FROTA || origem === PERFIS.MOTORISTA_SVO)) {
@@ -70,7 +85,7 @@ export async function manterVinculosNaTransicao(
     }
   }
   const unidadesValidas = concessoesDestino !== undefined
-    ? unidadesPermitidasPorConcessoes(concessoesDestino)
+    ? unidadesPermitidasPorConcessoes(concessoesDestino, codigoLegadoDestino)
     : unidadesQuePodeGerir(destino);
   await unidadeModel.removerAssociacoesInvalidas(id, unidadesValidas, trx);
 }

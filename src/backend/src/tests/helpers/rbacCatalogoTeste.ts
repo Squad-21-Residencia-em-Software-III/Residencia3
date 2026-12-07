@@ -169,6 +169,7 @@ export function criarClassesAcessoMock(auth: { usuarioDoToken: unknown }) {
     return fn('token-teste');
   }
   return {
+    travarAutorParaAutorizacao: async () => undefined,
     buscarAtor: async (id?: number) => {
       const u = await usuarioAtual();
       return {
@@ -202,6 +203,7 @@ export function criarClassesAcessoMockPorMapa(
     typeof resolverPerfil === 'function' ? resolverPerfil(id) : resolverPerfil[id];
 
   return {
+    travarAutorParaAutorizacao: async () => undefined,
     buscarAtor: async (id: number) => {
       const perfil = obterPerfil(id);
       if (!perfil) return undefined;

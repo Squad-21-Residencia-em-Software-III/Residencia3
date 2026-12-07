@@ -45,6 +45,8 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
     }));
     const admin = { id: 1, perfil: PERFIS.ADMINISTRADOR, perfil_acesso_id: 1, ativo: true };
     vi.spyOn(classesAcessoModel, 'buscarUsuario').mockImplementation(async (id) => ({ ...admin, id }) as never);
+    vi.spyOn(classesAcessoModel, 'buscarPerfil').mockResolvedValue({ id: 1, estado: 'ATIVO', codigo_legado: PERFIS.ADMINISTRADOR } as never);
+    vi.spyOn(classesAcessoModel, 'travarAutorParaAutorizacao').mockResolvedValue(undefined);
     vi.spyOn(classesAcessoModel, 'buscarAtor').mockImplementation(async (id) => ({
       id,
       nome: 'Administrador',

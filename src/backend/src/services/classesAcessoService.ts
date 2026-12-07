@@ -538,6 +538,11 @@ export const classesAcessoService = {
       const grantsDestino = await classesAcessoModel.buscarConcessoes(destino.id, trx);
       exigirPerfilDentroDaAutoridade(ator, origem, grantsOrigem, true);
       exigirPerfilDentroDaAutoridade(ator, destino, grantsDestino, true);
+      // D28/D31: delegado não pode atribuir conta a classe que possua capacidades de delegação (subdelegação indireta).
+      if (!ator.administradorOriginal && grantsDestino.some((c) => c.modulo === 'classes')) {
+        logarNegacao(ator.id, 'classes.atribuir.subdelegacao');
+        throw new AppError('Somente o Administrador original pode atribuir classes com delegação administrativa', 403, 'SUBDELEGACAO_PROIBIDA');
+      }
 
       if (usuarioId === ator.id) throw new AppError('Você não pode alterar a própria classe de acesso', 422, 'AUTO_REATRIBUICAO');
       if (origem.id === destino.id) {
@@ -553,7 +558,8 @@ export const classesAcessoService = {
         usuarioId,
         usuario.perfil,
         novoPerfil,
-        destino.codigo_legado === null ? grantsDestino : undefined,
+        grantsDestino,
+        destino.codigo_legado,
       );
       const atualizado = await classesAcessoModel.reatribuirUsuario(usuarioId, novoPerfil, destino.id, trx);
       if (!atualizado) throw new AppError('Usuário não encontrado', 404);

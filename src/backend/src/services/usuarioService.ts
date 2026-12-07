@@ -79,11 +79,41 @@ async function bloquearMutacaoLegada(
   await usuarioModel.travarAdministracao(trx);
   const ids = [...new Set([autorId, ...(alvoId === undefined ? [] : [alvoId])])];
   const iniciais = await Promise.all(ids.map((id) => classesAcessoModel.buscarUsuario(id, trx)));
-  const classeDestino = destino?.perfilAcessoId !== undefined
-    ? await classesAcessoModel.buscarPerfil(destino.perfilAcessoId, trx)
-    : destino?.perfil !== undefined && destino.perfil !== PERFIS.PERSONALIZADO
-      ? await classesAcessoModel.buscarPerfilLegado(destino.perfil, trx)
-      : undefined;
+  const alvoInicial = alvoId === undefined ? undefined : iniciais.find((u) => u?.id === alvoId);
+  const consultarClasseAlvoParaIdentidade =
+    destino !== undefined &&
+    destino.perfilAcessoId === undefined &&
+    destino.perfil !== undefined &&
+    alvoInicial !== undefined;
+  const classeAlvoInicial = consultarClasseAlvoParaIdentidade
+    ? await classesAcessoModel.buscarPerfil(alvoInicial.perfil_acesso_id, trx)
+    : undefined;
+
+  // Se o alvo já está em uma classe personalizada e o chamador informa apenas "perfil" (identidade
+  // operacional) sem informar perfil_acesso_id, a classe de destino permanece a própria classe
+  // personalizada — jamais promove implicitamente para uma classe predefinida.
+  const apenasIdentidadeEmPersonalizada =
+    destino !== undefined &&
+    destino.perfilAcessoId === undefined &&
+    destino.perfil !== undefined &&
+    classeAlvoInicial?.codigo_legado === null;
+
+  if (
+    destino !== undefined &&
+    destino.perfilAcessoId === undefined &&
+    destino.perfil === PERFIS.PERSONALIZADO &&
+    !apenasIdentidadeEmPersonalizada
+  ) {
+    throw new AppError('Informe explicitamente a classe personalizada (perfil_acesso_id)', 422, 'CLASSE_OBRIGATORIA');
+  }
+
+  const classeDestino = apenasIdentidadeEmPersonalizada
+    ? classeAlvoInicial
+    : destino?.perfilAcessoId !== undefined
+      ? await classesAcessoModel.buscarPerfil(destino.perfilAcessoId, trx)
+      : destino?.perfil !== undefined
+        ? await classesAcessoModel.buscarPerfilLegado(destino.perfil, trx)
+        : undefined;
   if (destino?.perfilAcessoId !== undefined && !classeDestino) {
     throw new AppError('Classe de acesso não encontrada', 404, 'CLASSE_NAO_ENCONTRADA');
   }
@@ -91,8 +121,8 @@ async function bloquearMutacaoLegada(
     ...iniciais.flatMap((usuario) => usuario ? [usuario.perfil_acesso_id] : []),
     ...(classeDestino ? [classeDestino.id] : []),
   ], trx);
-  if ((destino?.perfilAcessoId !== undefined || (destino?.perfil !== undefined && destino.perfil !== PERFIS.PERSONALIZADO)) &&
-      !classes.some((classe) => classe.id === classeDestino?.id && classe.estado === 'ATIVO')) {
+  const trocandoDeClasse = Boolean(classeDestino && (!alvoInicial || classeDestino.id !== alvoInicial.perfil_acesso_id));
+  if (trocandoDeClasse && !classes.some((classe) => classe.id === classeDestino?.id && classe.estado === 'ATIVO')) {
     throw new AppError('A classe de destino precisa estar ativa', 409, 'CLASSE_INATIVA');
   }
 
@@ -134,16 +164,29 @@ async function bloquearMutacaoLegada(
   )) {
     autorizado = false;
   }
+  const precisaChecarSvoDelegado =
+    !ator.administradorOriginal &&
+    ator.concessoes.some((c) => c.operacao === 'SVO' && c.alcance === 'UNIDADES');
+  const atorAssociadoSvo = precisaChecarSvoDelegado ? await vinculacaoUnidadeSvo(ator, trx, true) : true;
+  const atorEfetivoParaAutoridade = atorAssociadoSvo
+    ? ator
+    : { ...ator, concessoes: ator.concessoes.filter((c) => !(c.operacao === 'SVO' && c.alcance === 'UNIDADES')) };
+
   let concessoesDestino: ConcessaoRBAC[] | undefined;
   if (autorizado && classeDestino) {
     concessoesDestino = await classesAcessoModel.buscarConcessoes(classeDestino.id, trx);
-    if (!ator.administradorOriginal && !concessoesDentroDaAutoridade(ator, concessoesDestino)) {
-      autorizado = false;
+    if (!ator.administradorOriginal) {
+      // D28/D31: delegado não pode atribuir/criar conta com delegação administrativa (subdelegação proibida).
+      if (trocandoDeClasse && concessoesDestino.some((c) => c.modulo === 'classes')) {
+        autorizado = false;
+      } else if (!concessoesDentroDaAutoridade(atorEfetivoParaAutoridade, concessoesDestino)) {
+        autorizado = false;
+      }
     }
   }
   if (autorizado && classeAlvo && !ator.administradorOriginal) {
     const concessoesAlvo = await classesAcessoModel.buscarConcessoes(classeAlvo.id, trx);
-    if (!concessoesDentroDaAutoridade(ator, concessoesAlvo)) {
+    if (!concessoesDentroDaAutoridade(atorEfetivoParaAutoridade, concessoesAlvo)) {
       autorizado = false;
     }
   }
@@ -159,9 +202,23 @@ function resolverPerfilDaClasse(
   perfilAtual?: Perfil,
 ): Perfil {
   if (classeDestino.codigo_legado !== null) {
+    if (perfilSolicitado !== undefined && perfilSolicitado !== classeDestino.codigo_legado) {
+      throw new AppError(
+        'O perfil operacional informado é incompatível com a classe de acesso selecionada',
+        422,
+        'IDENTIDADE_INCOMPATIVEL_COM_CLASSE',
+      );
+    }
     return classeDestino.codigo_legado;
   }
-  if (perfilSolicitado && PERFIS_IDENTIDADE_PERSONALIZADA.includes(perfilSolicitado)) {
+  if (perfilSolicitado !== undefined) {
+    if (!PERFIS_IDENTIDADE_PERSONALIZADA.includes(perfilSolicitado)) {
+      throw new AppError(
+        'Contas vinculadas a classes personalizadas não podem utilizar perfil gerencial legado',
+        422,
+        'IDENTIDADE_INCOMPATIVEL_COM_CLASSE',
+      );
+    }
     return perfilSolicitado;
   }
   if (perfilAtual && PERFIS_IDENTIDADE_PERSONALIZADA.includes(perfilAtual)) {
@@ -297,15 +354,25 @@ export const usuarioService = {
       }
 
       const classeEfetiva = classeDestino ?? classeAlvo;
+      if (!classeEfetiva) {
+        throw new AppError('Classe de acesso não encontrada', 404, 'CLASSE_NAO_ENCONTRADA');
+      }
+      if (id === autorId) {
+        if (dados.ativo === false) {
+          throw new AppError('Você não pode desativar a sua própria conta', 422);
+        }
+        if (classeEfetiva.id !== travado.perfil_acesso_id) {
+          throw new AppError('Você não pode alterar a classe de acesso da sua própria conta', 422);
+        }
+      }
       const perfilEfetivo = classeDestino
         ? resolverPerfilDaClasse(classeDestino, dados.perfil, travado.perfil)
         : (dados.perfil ?? travado.perfil);
-      const classeMudou = Boolean(classeDestino && classeDestino.id !== travado.perfil_acesso_id);
 
       const perdePrivilegioAdminAtivo =
         classeAlvo?.codigo_legado === PERFIS.ADMINISTRADOR &&
         travado.ativo &&
-        (dados.ativo === false || (classeDestino !== undefined && classeDestino.codigo_legado !== PERFIS.ADMINISTRADOR));
+        (dados.ativo === false || classeEfetiva.codigo_legado !== PERFIS.ADMINISTRADOR);
 
       if (perdePrivilegioAdminAtivo) {
         const adminsAtivos = await usuarioModel.contarAdminsAtivos(trx);
@@ -323,12 +390,15 @@ export const usuarioService = {
         garantirSemCompromissos(bloqueios);
       }
       if (alterandoClasse) {
+        const concessoesEfetivas =
+          concessoesDestino ?? (await classesAcessoModel.buscarConcessoes(classeEfetiva.id, trx));
         await manterVinculosNaTransicao(
           trx,
           id,
           travado.perfil,
           perfilEfetivo,
-          classeDestino?.codigo_legado === null ? concessoesDestino : undefined,
+          concessoesEfetivas,
+          classeEfetiva.codigo_legado,
         );
       }
 
@@ -339,7 +409,7 @@ export const usuarioService = {
       if (alterandoClasse) {
         alteracoes.perfil = perfilEfetivo;
         alteracoes.tipo_usuario = tipoUsuarioDoPerfil(perfilEfetivo);
-        if (classeDestino) alteracoes.perfil_acesso_id = classeDestino.id;
+        alteracoes.perfil_acesso_id = classeEfetiva.id;
       }
 
       const usuario = await usuarioModel.atualizar(id, alteracoes, trx);
@@ -347,11 +417,20 @@ export const usuarioService = {
         throw new AppError('Usuário não encontrado', 404);
       }
       if (travado.ativo && dados.ativo === false) await usuarioModel.incrementarVersaoSessao(id, trx);
+
+      const atualizado = await classesAcessoModel.buscarUsuario(id, trx);
+      if (!atualizado) throw new Error('Usuário ausente após atualização');
+      if (atualizado.perfil_acesso_id !== classeEfetiva.id) {
+        throw new AppError(
+          'Divergência de integridade: a classe persistida não corresponde à classe validada',
+          409,
+          'CLASSE_DIVERGENTE',
+        );
+      }
+      const classeMudou = atualizado.perfil_acesso_id !== travado.perfil_acesso_id;
       if (classeMudou && autor) {
-        const atualizado = await classesAcessoModel.buscarUsuario(id, trx);
-        if (!atualizado) throw new Error('Usuário ausente após reatribuição');
         await auditarReatribuicao(trx, autor, atualizado, travado.perfil_acesso_id);
-        return { ...usuario, classe_nome: classeEfetiva?.nome ?? null };
+        return { ...usuario, classe_nome: classeEfetiva.nome };
       }
       await auditoriaModel.registrar(
         {
@@ -361,7 +440,7 @@ export const usuarioService = {
         },
         trx,
       );
-      return { ...usuario, classe_nome: classeEfetiva?.nome ?? null };
+      return { ...usuario, classe_nome: classeEfetiva.nome };
     });
   },
 

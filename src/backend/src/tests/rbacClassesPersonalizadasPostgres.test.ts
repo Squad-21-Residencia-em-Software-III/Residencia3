@@ -28,6 +28,7 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
   let app: Express;
   let auth: typeof import('../services/authService').authService;
   let senhaHash: string;
+  let adminId: number;
   let adminToken: string;
   let legadas: Record<string, number>;
   let unidadeSvoId: number;
@@ -71,6 +72,7 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
     unidadeSvoId = Number(svo.id);
 
     const admin = await criarContaLegada('ADMINISTRADOR', 'Admin RBAC 420');
+    adminId = admin.id;
     adminToken = (await login(admin.email)).resposta.token;
   }, 30_000);
 
@@ -387,5 +389,187 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
       .auth(tokenDelegado, { type: 'bearer' })
       .send({ estado: 'ATIVO' })
       .expect(409);
+
+    // Subdelegação indireta proibida (D28/D31): delegado não pode atribuir classe que contenha módulo classes
+    await api()
+      .patch(`/api/classes-acesso/usuarios/${alvo.id}/classe`)
+      .auth(tokenDelegado, { type: 'bearer' })
+      .send({ perfil_acesso_id: delegadaId })
+      .expect(403);
+
+    // Impacto nominal de classe fora da autoridade do delegado (Administrador original) é bloqueado (404)
+    await api()
+      .get(`/api/classes-acesso/${legadas.ADMINISTRADOR}/impacto`)
+      .auth(tokenDelegado, { type: 'bearer' })
+      .expect(404);
+  });
+
+  it('Cenário F: blindagem contra escalada indireta por identidade operacional (API + trigger SQL) e parâmetros contraditórios', async () => {
+    const limitada = await api()
+      .post('/api/classes-acesso')
+      .auth(adminToken, { type: 'bearer' })
+      .send({ nome: 'Limitada Sem Acesso ' + randomUUID().slice(0, 6), concessoes: [] })
+      .expect(201);
+    const limitadaId = limitada.body.classe.id as number;
+
+    const conta = await criarContaLegada('SOLICITANTE', 'Conta Identidade Personalizada');
+    await api()
+      .patch(`/api/classes-acesso/usuarios/${conta.id}/classe`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil_acesso_id: limitadaId })
+      .expect(200);
+
+    const antes = await owner('usuarios').where({ id: conta.id }).first('perfil', 'perfil_acesso_id', 'versao_autorizacao');
+    expect(Number(antes.perfil_acesso_id)).toBe(limitadaId);
+
+    // 1. Altera identidade operacional mantendo perfil_acesso_id -> classe personalizada preservada, sem escalada
+    await api()
+      .patch(`/api/usuarios/${conta.id}`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil: 'MOTORISTA_FROTA', perfil_acesso_id: limitadaId })
+      .expect(200);
+    const aposComId = await owner('usuarios').where({ id: conta.id }).first('perfil', 'perfil_acesso_id', 'versao_autorizacao');
+    expect(aposComId.perfil).toBe('MOTORISTA_FROTA');
+    expect(Number(aposComId.perfil_acesso_id)).toBe(limitadaId);
+    expect(Number(aposComId.versao_autorizacao)).toBe(Number(antes.versao_autorizacao));
+
+    // 2. Altera identidade operacional SEM informar perfil_acesso_id -> jamais substitui por classe predefinida
+    await api()
+      .patch(`/api/usuarios/${conta.id}`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil: 'SOLICITANTE' })
+      .expect(200);
+    const aposSemId = await owner('usuarios').where({ id: conta.id }).first('perfil', 'perfil_acesso_id', 'versao_autorizacao');
+    expect(aposSemId.perfil).toBe('SOLICITANTE');
+    expect(Number(aposSemId.perfil_acesso_id)).toBe(limitadaId);
+    expect(Number(aposSemId.versao_autorizacao)).toBe(Number(antes.versao_autorizacao));
+
+    // Conta continua sem acesso a criação de solicitações (pois a classe personalizada está vazia)
+    const tokenLimitada = (await login(conta.email)).resposta.token;
+    await api().get('/api/veiculos').auth(tokenLimitada, { type: 'bearer' }).expect(403);
+
+    // 3. Rejeita perfil gerencial legado em classe personalizada (422)
+    await api()
+      .patch(`/api/usuarios/${conta.id}`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil: 'GESTOR_FROTA', perfil_acesso_id: limitadaId })
+      .expect(422);
+    await api()
+      .patch(`/api/usuarios/${conta.id}`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil: 'ADMINISTRADOR' })
+      .expect(422);
+
+    // 4. Rejeita combinação contraditória de perfil + perfil_acesso_id de classe padrão (422)
+    await api()
+      .patch(`/api/usuarios/${conta.id}`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil: 'GESTOR_FROTA', perfil_acesso_id: legadas.SOLICITANTE })
+      .expect(422);
+
+    // 5. Rejeita perfil PERSONALIZADO sem perfil_acesso_id em conta padrão (422)
+    const padrao = await criarContaLegada('SOLICITANTE', 'Conta Padrao Sem Classe');
+    await api()
+      .patch(`/api/usuarios/${padrao.id}`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil: 'PERSONALIZADO' })
+      .expect(422);
+
+    // 6. Mesmo via UPDATE SQL direto com role app restrita, trigger não troca perfil_acesso_id de conta personalizada e bloqueia perfil gerencial (23514)
+    await dbApp('usuarios').where({ id: conta.id }).update({ perfil: 'MOTORISTA_SVO', tipo_usuario: 'MOTORISTA' });
+    const aposSql = await owner('usuarios').where({ id: conta.id }).first('perfil', 'perfil_acesso_id');
+    expect(aposSql.perfil).toBe('MOTORISTA_SVO');
+    expect(Number(aposSql.perfil_acesso_id)).toBe(limitadaId);
+    await expect(
+      dbApp('usuarios').where({ id: conta.id }).update({ perfil: 'ADMINISTRADOR', tipo_usuario: 'ADMINISTRADOR' }),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('Cenário G: delegado com gestão de usuários não consegue redefinir senha de conta superior ou subdelegar via edição', async () => {
+    const classeDelegadaUsers = await api()
+      .post('/api/classes-acesso')
+      .auth(adminToken, { type: 'bearer' })
+      .send({
+        nome: 'Delegado Usuarios ' + randomUUID().slice(0, 6),
+        concessoes: [
+          { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' },
+          { codigo: 'usuarios.editar', operacao: 'GLOBAL', alcance: 'GLOBAL' },
+          { codigo: 'usuarios.redefinir_senha', operacao: 'GLOBAL', alcance: 'GLOBAL' },
+          { codigo: 'veiculos.consultar', operacao: 'ADM', alcance: 'OPERACAO' },
+        ],
+      })
+      .expect(201);
+    const idDelegada = classeDelegadaUsers.body.classe.id as number;
+    await api()
+      .put(`/api/classes-acesso/${idDelegada}/delegacao`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ versaoEsperada: 1, capacidades: ['classes.consultar', 'classes.atribuir'] })
+      .expect(200);
+
+    const delegado = await criarContaLegada('SOLICITANTE', 'Delegado Senhas');
+    await api()
+      .patch(`/api/classes-acesso/usuarios/${delegado.id}/classe`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil_acesso_id: idDelegada })
+      .expect(200);
+    const tokenDelegado = (await login(delegado.email)).resposta.token;
+
+    // Bloqueia redefinição de senha do Administrador original
+    await api()
+      .patch(`/api/usuarios/${adminId}/senha`)
+      .auth(tokenDelegado, { type: 'bearer' })
+      .send({ senha: 'NovaSenha!123456' })
+      .expect(403);
+
+    // Bloqueia subdelegação via PATCH /api/usuarios/:id
+    const alvo = await criarContaLegada('SOLICITANTE', 'Alvo Subdelegacao');
+    const vazia = await api()
+      .post('/api/classes-acesso')
+      .auth(adminToken, { type: 'bearer' })
+      .send({ nome: 'Base Subdeleg ' + randomUUID().slice(0, 6) })
+      .expect(201);
+    await api()
+      .patch(`/api/classes-acesso/usuarios/${alvo.id}/classe`)
+      .auth(adminToken, { type: 'bearer' })
+      .send({ perfil_acesso_id: vazia.body.classe.id })
+      .expect(200);
+    await api()
+      .patch(`/api/usuarios/${alvo.id}`)
+      .auth(tokenDelegado, { type: 'bearer' })
+      .send({ perfil_acesso_id: idDelegada })
+      .expect(403);
+  });
+
+  it('Cenário I: revalidação transacional (carregarAutorizacaoTravada) bloqueia com 409 quando a classe muda durante aquisição de locks', async () => {
+    const { carregarAutorizacaoTravada } = await import('../services/autorizacaoService.js');
+    const conta = await criarContaLegada('SOLICITANTE', 'Conta Concorrente Lock');
+    const classeB = await api()
+      .post('/api/classes-acesso')
+      .auth(adminToken, { type: 'bearer' })
+      .send({ nome: 'Classe Concorrente ' + randomUUID().slice(0, 6) })
+      .expect(201);
+    const classeBId = classeB.body.classe.id as number;
+
+    // Simula outra transação segurando lock exclusivo na classe antiga enquanto reatribui a conta
+    const trxReatribuicao = await owner.transaction();
+    try {
+      await trxReatribuicao('perfis_acesso').where({ id: legadas.SOLICITANTE }).forUpdate().first('id');
+      // A operação concorrente lê perfil_acesso_id = legadas.SOLICITANTE e fica aguardando FOR SHARE em perfis_acesso
+      const promessaAutorizacao = dbApp.transaction((trx: Knex.Transaction) => carregarAutorizacaoTravada(conta.id, trx));
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      // Antes de liberar o lock, reatribui a conta para classeB e commita
+      await trxReatribuicao('usuarios')
+        .where({ id: conta.id })
+        .update({ perfil: 'PERSONALIZADO', tipo_usuario: 'PERSONALIZADO', perfil_acesso_id: classeBId });
+      await trxReatribuicao.commit();
+
+      await expect(promessaAutorizacao).rejects.toMatchObject({
+        statusCode: 409,
+        codigo: 'AUTORIZACAO_CONCORRENTE',
+      });
+    } catch (erro) {
+      if (!trxReatribuicao.isCompleted()) await trxReatribuicao.rollback();
+      throw erro;
+    }
   });
 });
