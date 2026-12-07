@@ -35,6 +35,9 @@ export default function MotoristaAbastecimento() {
   const [motoristaId, setMotoristaId] = useState<number | null>(null);
   const [historico, setHistorico] = useState<Abastecimento[]>([]);
   const [historicoAberto, setHistoricoAberto] = useState(false);
+  // SCRUM-404: falha do histórico aparece como falha, não como lista vazia
+  const [erroHistorico, setErroHistorico] = useState<string | null>(null);
+  const [recargaHistorico, setRecargaHistorico] = useState(0);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
 
@@ -85,12 +88,13 @@ export default function MotoristaAbastecimento() {
   useEffect(() => {
     let ativo = true;
     setHistorico([]);
+    setErroHistorico(null);
     carregarHistorico().then(
       (lista) => { if (ativo) setHistorico(lista); },
-      () => undefined,
+      (e) => { if (ativo) setErroHistorico(mensagemDeErro(e)); },
     );
     return () => { ativo = false; };
-  }, [carregarHistorico]);
+  }, [carregarHistorico, recargaHistorico]);
 
   const veiculo = veiculos.find((v) => v.id === veiculoId);
   const total = Number((lerDecimal(litros) * lerDecimal(valorLitro)).toFixed(2));
@@ -148,6 +152,16 @@ export default function MotoristaAbastecimento() {
 
   return (
     <div className="my-auto flex flex-col gap-3">
+      {erroHistorico && (
+        <Alert tone="warning">
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <span>Histórico de abastecimentos indisponível: {erroHistorico}</span>
+            <Button variant="outline" size="sm" onClick={() => setRecargaHistorico((n) => n + 1)}>
+              Tentar novamente
+            </Button>
+          </span>
+        </Alert>
+      )}
       {historico.length > 0 && (
         <Card className="hidden items-center gap-3 px-4 py-3 [@media(min-height:860px)]:flex">
           <Fuel size={20} className="shrink-0 text-primary" aria-hidden="true" />

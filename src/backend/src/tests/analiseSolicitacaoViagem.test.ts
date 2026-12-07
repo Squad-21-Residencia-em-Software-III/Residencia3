@@ -577,38 +577,66 @@ describe('GET /api/solicitacoes-viagem e /minhas', () => {
   });
 });
 
-describe('Segregação de funções: autoaprovação', () => {
-  it.each(['aprovar', 'recusar'] as const)('impede o gestor de %s a própria solicitação', async (acao) => {
+describe('SCRUM-321: autoaprovação por capacidade, não por igualdade de IDs', () => {
+  it.each(['aprovar', 'recusar'] as const)('o Gestor de Frota pode %s a própria solicitação', async (acao) => {
     solicitacaoNoBanco({ solicitante_id: gestorFrota.id });
 
-    await expect(solicitacaoViagemService[acao](1, gestorFrota, 'motivo')).rejects.toMatchObject({
-      statusCode: 403,
-      message: 'Você não pode analisar uma solicitação criada por você',
-    });
-    expect(solicitacaoViagemModel.atualizarStatus).not.toHaveBeenCalled();
-    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+    const resultado = await solicitacaoViagemService[acao](1, gestorFrota, 'Frota indisponível na data');
+
+    expect(resultado).toMatchObject({ status: acao === 'aprovar' ? 'APROVADA' : 'RECUSADA' });
+    expect(solicitacaoViagemModel.atualizarStatus).toHaveBeenCalled();
+    // a auditoria registra o autor real da decisão
+    expect(auditoriaModel.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ usuario_id: gestorFrota.id }),
+      expect.anything()
+    );
   });
 
-  it('vale também para o administrador', async () => {
-    const admin = { id: 9, perfil: PERFIS.ADMINISTRADOR };
-    solicitacaoNoBanco({ solicitante_id: admin.id });
+  it('o Administrador também pode aprovar a própria solicitação', async () => {
+    solicitacaoNoBanco({ solicitante_id: administrador.id });
 
-    await expect(solicitacaoViagemService.aprovar(1, admin)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(solicitacaoViagemService.aprovar(1, administrador)).resolves.toMatchObject({ status: 'APROVADA' });
   });
 
-  it('permite que outro gestor analise a solicitação', async () => {
+  it('continua permitindo que outro gestor analise a solicitação', async () => {
     solicitacaoNoBanco({ solicitante_id: 50 });
 
     await expect(solicitacaoViagemService.aprovar(1, gestorFrota)).resolves.toMatchObject({ status: 'APROVADA' });
   });
 
-  it('responde 403 pela API quando o gestor tenta aprovar a própria solicitação', async () => {
+  it('o Gestor de Frota aprova a própria solicitação pela API', async () => {
     solicitacaoNoBanco({ solicitante_id: 3 });
 
     const resposta = await request(app)
       .patch('/api/solicitacoes-viagem/1/aprovar')
       .set('Authorization', 'Bearer token');
 
+    expect(resposta.status).toBe(200);
+  });
+
+  it.each([PERFIS.SOLICITANTE, PERFIS.GESTOR_SVO])('%s não aprova nem a própria solicitação pela API', async (perfil) => {
+    autenticarComo(perfil, 7);
+    solicitacaoNoBanco({ solicitante_id: 7 });
+
+    const resposta = await request(app)
+      .patch('/api/solicitacoes-viagem/1/aprovar')
+      .set('Authorization', 'Bearer token');
+
     expect(resposta.status).toBe(403);
+    expect(solicitacaoViagemModel.atualizarStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([PERFIS.SOLICITANTE, PERFIS.GESTOR_SVO])('o serviço também barra %s, mesmo sendo o autor', async (perfil) => {
+    const autor = { id: 7, perfil };
+    solicitacaoNoBanco({ solicitante_id: 7 });
+
+    await expect(solicitacaoViagemService.aprovar(1, autor)).rejects.toMatchObject({ statusCode: 403 });
+    expect(solicitacaoViagemModel.atualizarStatus).not.toHaveBeenCalled();
+  });
+
+  it('a autoaprovação respeita o estado: não reaprova uma solicitação já aprovada', async () => {
+    solicitacaoNoBanco({ solicitante_id: gestorFrota.id, status: 'APROVADA' });
+
+    await expect(solicitacaoViagemService.aprovar(1, gestorFrota)).rejects.toMatchObject({ statusCode: 400 });
   });
 });

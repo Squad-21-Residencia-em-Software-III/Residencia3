@@ -16,6 +16,17 @@ export interface DocumentoComAlerta {
 
 export type ContagemPorStatus = Record<StatusVencimento, number>;
 
+/** Documento cadastrado num veículo (SCRUM-402). Datas civis AAAA-MM-DD. */
+export interface DocumentoVeiculo {
+  id: number;
+  veiculo_id: number;
+  tipo: string;
+  data_vencimento: string;
+  dias_para_vencimento: number;
+  status_vencimento: Exclude<StatusVencimento, 'REVISAO_CADASTRAL'>;
+}
+
+
 /**
  * SCRUM-403: o servidor devolve só os documentos da frota do perfil e um resumo calculado sobre o
  * escopo inteiro (não só a página), para os totais não pararem no limite da listagem.
@@ -44,4 +55,16 @@ export const documentosApi = {
     const query = params.toString() ? `?${params.toString()}` : '';
     return request<PaginaVencimentos>('GET', `/documentos/vencimentos${query}`);
   },
+
+  listarDoVeiculo: (veiculoId: number) =>
+    request<DocumentoVeiculo[]>('GET', `/documentos/veiculos/${veiculoId}`, { cache: 'no-store' }),
+
+  cadastrar: (veiculoId: number, dados: { tipo: string; data_vencimento: string }) =>
+    request<DocumentoVeiculo>('POST', `/documentos/veiculos/${veiculoId}`, {
+      body: { tipo: dados.tipo.trim(), data_vencimento: dados.data_vencimento },
+    }),
+
+  /** Renovação: novo vencimento do mesmo documento; o anterior fica na auditoria. */
+  renovar: (veiculoId: number, id: number, dataVencimento: string) =>
+    request<DocumentoVeiculo>('PUT', `/documentos/veiculos/${veiculoId}/${id}`, { body: { data_vencimento: dataVencimento } }),
 };

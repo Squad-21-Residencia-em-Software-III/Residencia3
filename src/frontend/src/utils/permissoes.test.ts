@@ -121,8 +121,11 @@ describe('matriz de permissões por perfil', () => {
     }
   });
 
-  it('Veículos: todos consultam; o Solicitante não vê detalhes; gestores cadastram', () => {
-    expect(quemPode('veiculos.acessar')).toEqual(LISTA_PERFIS.filter((perfil) => perfil !== PERFIS.INTEGRANTE_SVO));
+  it('Veículos: gestores e motoristas consultam, como na API; o Solicitante não; gestores cadastram', () => {
+    // SCRUM-326: espelha `GET /veiculos` (matrizAcesso.test.ts no backend)
+    expect(quemPode('veiculos.acessar')).toEqual(
+      LISTA_PERFIS.filter((perfil) => perfil !== PERFIS.INTEGRANTE_SVO && perfil !== SOLICITANTE),
+    );
     expect(perfilPode(SOLICITANTE, 'veiculos.detalhes')).toBe(false);
     expect(ordenar(quemPode('veiculos.cadastrar'))).toEqual(
       ordenar([ADMINISTRADOR, GESTOR_FROTA, GESTOR_SVO]),

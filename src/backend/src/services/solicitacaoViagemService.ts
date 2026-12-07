@@ -387,10 +387,9 @@ async function analisar(
       );
     }
 
-    // Segregação de funções: quem pediu a viagem não decide sobre ela
-    if (solicitacao.solicitante_id === autor.id) {
-      throw new AppError('Você não pode analisar uma solicitação criada por você', 403);
-    }
+    // SCRUM-321: a regra é por capacidade de aprovação (garantirCompetenciaAdministrativa, acima),
+    // não por igualdade de IDs. Administrador e Gestor de Frota podem decidir a própria solicitação;
+    // o Solicitante e o Gestor SVO não aprovam nenhuma, nem a própria. A auditoria grava o autor real.
 
     if (solicitacao.status !== 'PENDENTE_APROVACAO') {
       throw new AppError(

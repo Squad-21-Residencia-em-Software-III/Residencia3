@@ -4,6 +4,7 @@ import { abastecimentoService } from '../services/abastecimentoService';
 import { criarAbastecimentoSchema } from '../validators/abastecimentoSchemas';
 import { AppError } from '../errors/AppError';
 import { usuarioAutenticado } from '../middlewares/autenticar';
+import { historicoAbastecimentoQuerySchema } from '../validators/historicoPaginadoSchema';
 
 export const abastecimentoController = {
   async criar(req: Request, res: Response): Promise<void> {
@@ -14,6 +15,11 @@ export const abastecimentoController = {
     res.status(201)
       .location(`/api/abastecimentos/${abastecimento.id}`)
       .json(abastecimento);
+  },
+
+  async listar(req: Request, res: Response): Promise<void> {
+    const query = historicoAbastecimentoQuerySchema.parse(req.query);
+    res.json(await abastecimentoService.listar(query, usuarioAutenticado(req)));
   },
 
   async listarPorVeiculo(req: Request, res: Response): Promise<void> {
