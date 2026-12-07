@@ -198,4 +198,12 @@ export const solicitacoesSvoApi = {
       body: dados,
       cache: 'no-store',
     }),
+
+  /** Exclusão lógica de solicitação SVO interna elegível sem perda de auditoria (SCRUM-317). */
+  excluir: (id: number, motivo: string) =>
+    request<{ id: number; excluida: true; excluida_em: string; excluida_por: number }>(
+      'DELETE',
+      `/solicitacoes-svo/${id}`,
+      { body: { motivo } },
+    ),
 };

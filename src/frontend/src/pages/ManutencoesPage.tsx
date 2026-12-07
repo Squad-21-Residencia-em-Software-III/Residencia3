@@ -1,4 +1,4 @@
-import { useMemo, useState, useEffect, useCallback } from 'react';
+import { useMemo, useState, useEffect, useRef } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
   Alert,
@@ -26,9 +26,10 @@ import {
   type BadgeTone,
 } from '../components/ui';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
-import { manutencoesApi } from '../services/api/manutencoesApi';
+import { manutencoesApi, type ResumoManutencoes } from '../services/api/manutencoesApi';
+import type { PaginacaoHistorico } from '../services/api/historicoPaginado';
 import { veiculosApi } from '../services/api/veiculosApi';
-import { mensagemDeErro } from '../services/api/http';
+import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../services/api/http';
 import type { Veiculo } from '../types/veiculo';
 import { usePermissao } from '../utils/permissoes';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../utils/veiculoPermitido';
@@ -50,25 +51,62 @@ const TIPO_MAP: Record<TipoManutencao, { label: string; tone: BadgeTone }> = {
   CORRETIVA: { label: 'Corretiva', tone: 'danger' },
 };
 
+const ITENS_POR_PAGINA = 10;
+const DEBOUNCE_BUSCA_MS = 250;
+
+const RESUMO_VAZIO: ResumoManutencoes = {
+  total_registros: 0,
+  custo_total: 0,
+  custo_medio: 0,
+  por_status: {
+    agendada: 0,
+    em_andamento: 0,
+    concluida: 0,
+  },
+  por_tipo: {
+    preventiva: 0,
+    corretiva: 0,
+  },
+};
+
+const PAGINACAO_INICIAL: PaginacaoHistorico = {
+  pagina: 1,
+  limite: ITENS_POR_PAGINA,
+  total: 0,
+  totalPaginas: 0,
+};
+
 export default function ManutencoesPage() {
   const [manutencoes, setManutencoes] = useState<Manutencao[]>([]);
+  const [paginacao, setPaginacao] = useState<PaginacaoHistorico>(PAGINACAO_INICIAL);
+  const [resumo, setResumo] = useState<ResumoManutencoes>(RESUMO_VAZIO);
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('manutencoes.gerenciar');
   const podeGerenciar = (m: Manutencao) =>
-    podeNaFrota('manutencoes.gerenciar', veiculos.find((v) => v.id === m.veiculo_id)?.tipo_frota);
+    podeNaFrota(
+      'manutencoes.gerenciar',
+      m.veiculo_tipo_frota ?? veiculos.find((v) => v.id === m.veiculo_id)?.tipo_frota,
+    );
   const [carregando, setCarregando] = useState(true);
 
-  // Filtros
+  // Filtros aplicados no servidor
   const [busca, setBusca] = useState('');
+  const [buscaAplicada, setBuscaAplicada] = useState('');
   const [filtroVeiculo, setFiltroVeiculo] = useState<string>('TODOS');
   const [filtroTipo, setFiltroTipo] = useState<string>('TODOS');
   const [filtroStatus, setFiltroStatus] = useState<string>('TODOS');
+  const [dataInicio, setDataInicio] = useState('');
+  const [dataFim, setDataFim] = useState('');
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
 
-  // Paginação
+  // Paginação no servidor
   const [paginaAtual, setPaginaAtual] = useState(1);
-  const ITENS_POR_PAGINA = 10;
+  const [recarga, setRecarga] = useState(0);
+  const [revisaoSessao, setRevisaoSessao] = useState(() => tokenStorage.revisao());
+  const requisicaoIdRef = useRef(0);
+
+  const periodoInvalido = Boolean(dataInicio && dataFim && dataInicio > dataFim);
 
   // Modal de Cadastro
   const [modalAberto, setModalAberto] = useState(false);
@@ -95,88 +133,162 @@ export default function ManutencoesPage() {
   const [statusEditar, setStatusEditar] = useState<StatusManutencao>('CONCLUIDA');
   const [descricaoEditar, setDescricaoEditar] = useState<string>('');
   const [erroEditar, setErroEditar] = useState<string>('');
+  const [salvandoFormulario, setSalvandoFormulario] = useState(false);
+  const salvandoFormularioRef = useRef(false);
 
   // Diálogo de Exclusão
   const [manutencaoExcluir, setManutencaoExcluir] = useState<Manutencao | null>(null);
+  const [excluindo, setExcluindo] = useState(false);
+  const excluindoRef = useRef(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
 
-  const carregarDados = useCallback(async () => {
-    try {
-      setCarregando(true);
+  const recarregarLista = () => setRecarga((n) => n + 1);
+
+  // Proteção contra vazamento entre sessões/contas: limpa dados e invalida requisições em voo.
+  useEffect(() => {
+    return tokenStorage.aoMudar(() => {
+      requisicaoIdRef.current += 1;
+      setManutencoes([]);
+      setPaginacao(PAGINACAO_INICIAL);
+      setResumo(RESUMO_VAZIO);
+      setVeiculos([]);
       setErroCarga(null);
-      const listaVeiculos = await veiculosApi.listar();
-      setVeiculos(listaVeiculos);
-      const listaManutencoes = await manutencoesApi.listarTodas(listaVeiculos.map((v) => v.id));
-      setManutencoes(listaManutencoes);
-    } catch (err) {
-      const msg = mensagemDeErro(err);
-      setErroCarga(msg);
-      setFeedback(msg);
-    } finally {
-      setCarregando(false);
-    }
+      setBusca('');
+      setBuscaAplicada('');
+      setFiltroVeiculo('TODOS');
+      setFiltroTipo('TODOS');
+      setFiltroStatus('TODOS');
+      setDataInicio('');
+      setDataFim('');
+      setPaginaAtual(1);
+      setRevisaoSessao(tokenStorage.revisao());
+    });
   }, []);
 
+  // Debounce da busca textual para evitar tempestade de requisições ao digitar.
   useEffect(() => {
-    carregarDados();
-  }, [carregarDados]);
+    if (busca === buscaAplicada) return;
+    const timer = setTimeout(() => {
+      setBuscaAplicada(busca);
+      setPaginaAtual(1);
+    }, DEBOUNCE_BUSCA_MS);
+    return () => clearTimeout(timer);
+  }, [busca, buscaAplicada]);
 
-  // Métricas
-  const metricas = useMemo(() => {
-    const totalInvestido = manutencoes.reduce((acc, m) => acc + Number(m.custo || 0), 0);
-    const emAndamento = manutencoes.filter((m) => m.status === 'EM_ANDAMENTO').length;
-    const preventivas = manutencoes.filter((m) => m.tipo_manutencao === 'PREVENTIVA').length;
-    const corretivas = manutencoes.filter((m) => m.tipo_manutencao === 'CORRETIVA').length;
+  // Catálogo de veículos carregado uma vez por sessão (para filtros e modais).
+  useEffect(() => {
+    let ativo = true;
+    veiculosApi
+      .listar()
+      .then((lista) => {
+        if (ativo) setVeiculos(lista);
+      })
+      .catch(() => {
+        // A listagem paginada do servidor continua funcional mesmo sem o catálogo auxiliar.
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [revisaoSessao]);
 
-    return {
-      totalGasto: totalInvestido.toLocaleString('pt-BR', {
+  // Consulta paginada, filtrada e consolidada diretamente no backend.
+  useEffect(() => {
+    if (periodoInvalido) {
+      setCarregando(false);
+      return;
+    }
+
+    const reqId = ++requisicaoIdRef.current;
+    const controller = new AbortController();
+
+    setCarregando(true);
+    setErroCarga(null);
+
+    const veiculoId = filtroVeiculo !== 'TODOS' ? Number(filtroVeiculo) : undefined;
+    const tipo = filtroTipo !== 'TODOS' ? (filtroTipo as TipoManutencao) : undefined;
+    const status = filtroStatus !== 'TODOS' ? (filtroStatus as StatusManutencao) : undefined;
+
+    manutencoesApi
+      .listarPaginado(
+        {
+          pagina: paginaAtual,
+          limite: ITENS_POR_PAGINA,
+          veiculo_id: veiculoId,
+          tipo_manutencao: tipo,
+          status,
+          data_inicio: dataInicio || undefined,
+          data_fim: dataFim || undefined,
+          busca: buscaAplicada.trim() || undefined,
+        },
+        { signal: controller.signal },
+      )
+      .then((resposta) => {
+        if (reqId !== requisicaoIdRef.current) return;
+        if (
+          resposta.dados.length === 0 &&
+          paginaAtual > 1 &&
+          resposta.paginacao.totalPaginas > 0 &&
+          paginaAtual > resposta.paginacao.totalPaginas
+        ) {
+          setPaginaAtual(resposta.paginacao.totalPaginas);
+          return;
+        }
+        setManutencoes(resposta.dados);
+        setPaginacao(resposta.paginacao);
+        setResumo(resposta.resumo ?? RESUMO_VAZIO);
+        setCarregando(false);
+      })
+      .catch((err) => {
+        if (reqId !== requisicaoIdRef.current) return;
+        if (controller.signal.aborted || (err instanceof ApiError && err.codigo === CODIGO_CANCELADO)) {
+          return;
+        }
+        const msg = mensagemDeErro(err);
+        setErroCarga(msg);
+        setFeedback(msg);
+        setCarregando(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    paginaAtual,
+    filtroVeiculo,
+    filtroTipo,
+    filtroStatus,
+    dataInicio,
+    dataFim,
+    buscaAplicada,
+    recarga,
+    periodoInvalido,
+    revisaoSessao,
+  ]);
+
+  // Métricas consolidadas no servidor sobre todo o conjunto autorizado e filtrado.
+  const metricas = useMemo(
+    () => ({
+      totalGasto: resumo.custo_total.toLocaleString('pt-BR', {
         style: 'currency',
         currency: 'BRL',
       }),
-      emAndamento,
-      preventivas,
-      corretivas,
-      totalQtd: manutencoes.length,
-    };
-  }, [manutencoes]);
+      emAndamento: resumo.por_status.em_andamento,
+      preventivas: resumo.por_tipo.preventiva,
+      corretivas: resumo.por_tipo.corretiva,
+      totalQtd: resumo.total_registros,
+    }),
+    [resumo],
+  );
 
-  // Filtragem
-  const filtradas = useMemo(() => {
-    return manutencoes.filter((m) => {
-      if (filtroVeiculo !== 'TODOS' && String(m.veiculo_id) !== filtroVeiculo) {
-        return false;
-      }
-      if (filtroTipo !== 'TODOS' && m.tipo_manutencao !== filtroTipo) {
-        return false;
-      }
-      if (filtroStatus !== 'TODOS' && m.status !== filtroStatus) {
-        return false;
-      }
-      if (busca.trim()) {
-        const termo = busca.trim().toLowerCase();
-        const placa = m.veiculo_placa?.toLowerCase() || '';
-        const modelo = m.veiculo_modelo?.toLowerCase() || '';
-        const desc = m.descricao?.toLowerCase() || '';
-        const forn = m.fornecedor_nome?.toLowerCase() || '';
-        if (
-          !placa.includes(termo) &&
-          !modelo.includes(termo) &&
-          !desc.includes(termo) &&
-          !forn.includes(termo)
-        ) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }, [manutencoes, filtroVeiculo, filtroTipo, filtroStatus, busca]);
-
-  // Paginação
-  const paginadas = useMemo(() => {
-    const inicio = (paginaAtual - 1) * ITENS_POR_PAGINA;
-    return filtradas.slice(inicio, inicio + ITENS_POR_PAGINA);
-  }, [filtradas, paginaAtual]);
+  const temFiltroAtivo = Boolean(
+    filtroVeiculo !== 'TODOS' ||
+      filtroTipo !== 'TODOS' ||
+      filtroStatus !== 'TODOS' ||
+      dataInicio ||
+      dataFim ||
+      busca.trim(),
+  );
 
   // Opções de Veículos para Filtro
   const opcoesFiltroVeiculo = useMemo(() => {
@@ -192,7 +304,7 @@ export default function ManutencoesPage() {
   const handleConcluir = async (id: number) => {
     try {
       await manutencoesApi.atualizarStatus(id, 'CONCLUIDA');
-      await carregarDados();
+      recarregarLista();
       setFeedback('Ordem de serviço concluída e veículo liberado!');
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
@@ -203,7 +315,7 @@ export default function ManutencoesPage() {
   const handleIniciar = async (id: number) => {
     try {
       await manutencoesApi.atualizarStatus(id, 'EM_ANDAMENTO');
-      await carregarDados();
+      recarregarLista();
       setFeedback('Manutenção iniciada e veículo colocado em manutenção!');
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
@@ -223,6 +335,7 @@ export default function ManutencoesPage() {
 
   const handleSubmitEditar = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (salvandoFormularioRef.current) return;
     if (!manutencaoEditar) return;
     setErroEditar('');
 
@@ -236,6 +349,8 @@ export default function ManutencoesPage() {
       return;
     }
 
+    salvandoFormularioRef.current = true;
+    setSalvandoFormulario(true);
     try {
       await manutencoesApi.atualizar(manutencaoEditar.id, {
         tipo_manutencao: tipoEditar,
@@ -244,31 +359,39 @@ export default function ManutencoesPage() {
         status: statusEditar,
         descricao: descricaoEditar.trim(),
       });
-      await carregarDados();
+      recarregarLista();
       setManutencaoEditar(null);
       setFeedback(`Manutenção #${manutencaoEditar.id} atualizada com sucesso!`);
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       setErroEditar(mensagemDeErro(err));
+    } finally {
+      salvandoFormularioRef.current = false;
+      setSalvandoFormulario(false);
     }
   };
 
   const handleConfirmarExclusao = async () => {
-    if (!manutencaoExcluir) return;
+    if (!manutencaoExcluir || excluindoRef.current) return;
+    excluindoRef.current = true;
+    setExcluindo(true);
     try {
       await manutencoesApi.excluir(manutencaoExcluir.id);
-      await carregarDados();
+      recarregarLista();
       setFeedback(`Manutenção #${manutencaoExcluir.id} excluída com sucesso!`);
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       setFeedback(mensagemDeErro(err));
     } finally {
+      excluindoRef.current = false;
+      setExcluindo(false);
       setManutencaoExcluir(null);
     }
   };
 
   const handleSubmitNova = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (salvandoFormularioRef.current) return;
     setErroForm('');
 
     const vId = Number(veiculoIdForm);
@@ -290,6 +413,8 @@ export default function ManutencoesPage() {
       return;
     }
 
+    salvandoFormularioRef.current = true;
+    setSalvandoFormulario(true);
     try {
       const payload: NovaManutencaoInput = {
         veiculo_id: vId,
@@ -302,7 +427,7 @@ export default function ManutencoesPage() {
       };
 
       await manutencoesApi.criar(payload);
-      await carregarDados();
+      recarregarLista();
       setModalAberto(false);
       setDescricaoForm('');
       setCustoForm('');
@@ -310,6 +435,9 @@ export default function ManutencoesPage() {
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       setErroForm(mensagemDeErro(err));
+    } finally {
+      salvandoFormularioRef.current = false;
+      setSalvandoFormulario(false);
     }
   };
 
@@ -360,28 +488,19 @@ export default function ManutencoesPage() {
           subtitle={
             carregando
               ? 'Carregando registros...'
-              : `${filtradas.length} manutenç${filtradas.length === 1 ? 'ão registrada' : 'ões registradas'}`
+              : `${paginacao.total.toLocaleString('pt-BR')} manutenç${paginacao.total === 1 ? 'ão registrada' : 'ões registradas'}`
           }
           actions={<BotaoExportarRelatorio tipo="manutencoes" />}
           newLabel={podeRegistrar ? 'Nova Manutenção' : undefined}
           onNew={podeRegistrar ? () => setModalAberto(true) : undefined}
           onFilter={() => setFiltrosAbertos((f) => !f)}
-          isFilterActive={
-            filtroVeiculo !== 'TODOS' ||
-            filtroTipo !== 'TODOS' ||
-            filtroStatus !== 'TODOS' ||
-            Boolean(busca) ||
-            filtrosAbertos
-          }
+          isFilterActive={temFiltroAtivo || filtrosAbertos}
         />
 
         <TableFilterCollapse isOpen={filtrosAbertos}>
           <SearchInput
             value={busca}
-            onChange={(val) => {
-              setBusca(val);
-              setPaginaAtual(1);
-            }}
+            onChange={(val) => setBusca(val)}
             placeholder="Buscar por placa, modelo ou oficina..."
           />
 
@@ -424,18 +543,39 @@ export default function ManutencoesPage() {
             ]}
           />
 
-          {(filtroVeiculo !== 'TODOS' ||
-            filtroTipo !== 'TODOS' ||
-            filtroStatus !== 'TODOS' ||
-            busca) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              aria-label="Data inicial"
+              type="date"
+              value={dataInicio}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                setDataInicio(e.target.value);
+                setPaginaAtual(1);
+              }}
+            />
+            <Input
+              aria-label="Data final"
+              type="date"
+              value={dataFim}
+              onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                setDataFim(e.target.value);
+                setPaginaAtual(1);
+              }}
+            />
+          </div>
+
+          {temFiltroAtivo && (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => {
                 setBusca('');
+                setBuscaAplicada('');
                 setFiltroVeiculo('TODOS');
                 setFiltroTipo('TODOS');
                 setFiltroStatus('TODOS');
+                setDataInicio('');
+                setDataFim('');
                 setPaginaAtual(1);
               }}
             >
@@ -443,6 +583,14 @@ export default function ManutencoesPage() {
             </Button>
           )}
         </TableFilterCollapse>
+
+        {periodoInvalido && (
+          <div className="px-4 pt-3">
+            <Alert tone="danger">
+              A data inicial deve ser anterior ou igual à data final.
+            </Alert>
+          </div>
+        )}
 
         <Table>
           <thead>
@@ -469,13 +617,13 @@ export default function ManutencoesPage() {
                 <td colSpan={8} className="p-9 text-center text-rose-600">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
-                    <Button variant="outline" size="sm" onClick={carregarDados}>
+                    <Button variant="outline" size="sm" onClick={recarregarLista}>
                       Tentar novamente
                     </Button>
                   </div>
                 </td>
               </tr>
-            ) : paginadas.length === 0 ? (
+            ) : manutencoes.length === 0 ? (
               <tr>
                 <td colSpan={8} className="p-8">
                   <EmptyState
@@ -485,7 +633,7 @@ export default function ManutencoesPage() {
                 </td>
               </tr>
             ) : (
-              paginadas.map((m) => (
+              manutencoes.map((m) => (
                 <tr key={m.id}>
                   <td>
                     <IdBadge id={`#${m.id}`} />
@@ -582,14 +730,23 @@ export default function ManutencoesPage() {
         </Table>
 
         <Pagination
-          showing={`1–${paginadas.length}`}
-          total={filtradas.length}
+          currentPage={paginaAtual}
+          totalItems={paginacao.total}
+          pageSize={ITENS_POR_PAGINA}
+          onPageChange={setPaginaAtual}
         />
       </Card>
 
       {/* Modal de Nova Manutenção */}
       {modalAberto && (
-        <Modal title="Nova Manutenção" onClose={() => setModalAberto(false)}>
+        <Modal
+          title="Nova Manutenção"
+          onClose={() => {
+            if (!salvandoFormularioRef.current) setModalAberto(false);
+          }}
+          bloquearFechamento={salvandoFormulario}
+          fecharComEscape={false}
+        >
           <ModalForm onSubmit={handleSubmitNova}>
             {erroForm && <Alert tone="danger">{erroForm}</Alert>}
 
@@ -598,6 +755,7 @@ export default function ManutencoesPage() {
                 label="Veículo *"
                 value={veiculoIdForm}
                 onChange={(e: ChangeEvent<HTMLSelectElement>) => setVeiculoIdForm(e.target.value)}
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="">
@@ -618,6 +776,7 @@ export default function ManutencoesPage() {
                 onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                   setTipoForm(e.target.value as TipoManutencao)
                 }
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="PREVENTIVA">Preventiva (Revisão periódica)</option>
@@ -631,6 +790,7 @@ export default function ManutencoesPage() {
                 type="date"
                 value={dataForm}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setDataForm(e.target.value)}
+                disabled={salvandoFormulario}
                 required
               />
 
@@ -639,6 +799,7 @@ export default function ManutencoesPage() {
                 type="text"
                 value={custoForm}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setCustoForm(e.target.value)}
+                disabled={salvandoFormulario}
                 placeholder="Ex: 450,00"
                 required
               />
@@ -650,6 +811,7 @@ export default function ManutencoesPage() {
               onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                 setStatusForm(e.target.value as StatusManutencao)
               }
+              disabled={salvandoFormulario}
               required
             >
               <option value="CONCLUIDA">Concluída (Serviço finalizado)</option>
@@ -661,17 +823,15 @@ export default function ManutencoesPage() {
               label="Descrição Detalhada do Serviço *"
               value={descricaoForm}
               onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setDescricaoForm(e.target.value)}
+              disabled={salvandoFormulario}
               placeholder="Ex: Troca de pastilhas de freio dianteiras, óleo do motor e alinhamento/balanceamento."
               rows={3}
               required
             />
 
             <ModalFooter>
-              <Button variant="ghost" type="button" onClick={() => setModalAberto(false)}>
-                Cancelar
-              </Button>
-              <Button variant="primary" type="submit">
-                Registrar Manutenção
+              <Button variant="primary" type="submit" disabled={salvandoFormulario}>
+                {salvandoFormulario ? 'Registrando...' : 'Registrar Manutenção'}
               </Button>
             </ModalFooter>
           </ModalForm>
@@ -682,7 +842,11 @@ export default function ManutencoesPage() {
       {manutencaoEditar && (
         <Modal
           title={`Editar Manutenção #${manutencaoEditar.id}`}
-          onClose={() => setManutencaoEditar(null)}
+          onClose={() => {
+            if (!salvandoFormularioRef.current) setManutencaoEditar(null);
+          }}
+          bloquearFechamento={salvandoFormulario}
+          fecharComEscape={false}
         >
           <ModalForm onSubmit={handleSubmitEditar}>
             {erroEditar && <Alert tone="danger">{erroEditar}</Alert>}
@@ -694,6 +858,7 @@ export default function ManutencoesPage() {
                 onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                   setTipoEditar(e.target.value as TipoManutencao)
                 }
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="PREVENTIVA">Preventiva (Revisão periódica)</option>
@@ -705,6 +870,7 @@ export default function ManutencoesPage() {
                 type="date"
                 value={dataEditar}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setDataEditar(e.target.value)}
+                disabled={salvandoFormulario}
                 required
               />
             </FormRow>
@@ -715,6 +881,7 @@ export default function ManutencoesPage() {
                 type="text"
                 value={custoEditar}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setCustoEditar(e.target.value)}
+                disabled={salvandoFormulario}
                 placeholder="Ex: 450,00"
                 required
               />
@@ -725,6 +892,7 @@ export default function ManutencoesPage() {
                 onChange={(e: ChangeEvent<HTMLSelectElement>) =>
                   setStatusEditar(e.target.value as StatusManutencao)
                 }
+                disabled={salvandoFormulario}
                 required
               >
                 <option value="AGENDADA">Agendada (Planejada)</option>
@@ -736,19 +904,15 @@ export default function ManutencoesPage() {
             <Textarea
               label="Descrição Detalhada do Serviço *"
               value={descricaoEditar}
-              onChange={(e: ChangeEvent<HTMLTextAreaElement>) =>
-                setDescricaoEditar(e.target.value)
-              }
+              onChange={(e: ChangeEvent<HTMLTextAreaElement>) => setDescricaoEditar(e.target.value)}
+              disabled={salvandoFormulario}
               rows={3}
               required
             />
 
             <ModalFooter>
-              <Button variant="ghost" type="button" onClick={() => setManutencaoEditar(null)}>
-                Cancelar
-              </Button>
-              <Button variant="primary" type="submit">
-                Salvar Alterações
+              <Button variant="primary" type="submit" disabled={salvandoFormulario}>
+                {salvandoFormulario ? 'Salvando...' : 'Salvar Alterações'}
               </Button>
             </ModalFooter>
           </ModalForm>
@@ -762,8 +926,11 @@ export default function ManutencoesPage() {
           title="Excluir Registro de Manutenção"
           confirmLabel="Excluir"
           variant="danger"
-          onClose={() => setManutencaoExcluir(null)}
+          onClose={() => {
+            if (!excluindoRef.current) setManutencaoExcluir(null);
+          }}
           onConfirm={handleConfirmarExclusao}
+          isLoading={excluindo}
           description={
             <span>
               Tem certeza que deseja excluir o registro de manutenção{' '}

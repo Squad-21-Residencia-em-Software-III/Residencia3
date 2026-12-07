@@ -27,6 +27,11 @@ interface ModalUsuarioProps {
 
 function validarSenhaForte(senha: string): string | null {
   if (senha.length < 8) return 'A senha deve ter no mínimo 8 caracteres.';
+  // Mesmo teto do servidor (senhaSchema + limite de 72 bytes UTF-8 do bcrypt): acima disso a API recusa.
+  if (senha.length > 72) return 'A senha deve ter no máximo 72 caracteres.';
+  if (new TextEncoder().encode(senha).length > 72) {
+    return 'A senha deve ter no máximo 72 bytes (caracteres acentuados ou símbolos podem ocupar mais espaço).';
+  }
   if (!/[A-Z]/.test(senha)) return 'A senha deve conter ao menos uma letra maiúscula.';
   if (!/[a-z]/.test(senha)) return 'A senha deve conter ao menos uma letra minúscula.';
   if (!/[0-9]/.test(senha)) return 'A senha deve conter ao menos um número.';
@@ -130,7 +135,7 @@ export function ModalUsuario({
   const tipoPrevisao = tipoUsuarioDoPerfil(perfil);
 
   return (
-    <Modal title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'} onClose={fechar} bloquearFechamento={salvando}>
+    <Modal title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'} onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -189,7 +194,7 @@ export function ModalUsuario({
             <Input
               label="Senha Inicial *"
               type="password"
-              placeholder="Mínimo 8 dígitos (ex: Senha@123)"
+              placeholder="Mínimo de 8 caracteres"
               value={senha}
               onChange={(e: ChangeEvent<HTMLInputElement>) => setSenha(e.target.value)}
               required
@@ -225,9 +230,6 @@ export function ModalUsuario({
         )}
 
         <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={salvando}>
             {salvando ? 'Salvando...' : isEdicao ? 'Salvar Alterações' : 'Cadastrar Usuário'}
           </Button>

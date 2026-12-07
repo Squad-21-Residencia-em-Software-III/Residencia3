@@ -20,7 +20,7 @@ const MOTORISTAS = [MOTORISTA_FROTA, MOTORISTA_SVO] as const;
  *   recusa e não agenda. Na operação SVO, aloca veículo e equipe nas ordens de coleta.
  * - Manutenções, multas e abastecimentos seguem o documento: Administrador e Gestor de Frota
  *   (abastecimentos também os motoristas).
- * - O Solicitante vê só os veículos disponíveis, sem dados sensíveis.
+ * - O Solicitante não consulta veículos (GET /veiculos retorna 403).
  *
  * O front só esconde o que o perfil não pode usar; quem garante a regra é o backend (403).
  * Para liberar ou restringir uma funcionalidade, altere apenas esta tabela.
@@ -31,18 +31,23 @@ export const PERMISSOES = {
 
   // Solicitações de viagem administrativas
   'solicitacoes.acessar': [...GESTORES, SOLICITANTE],
-  'solicitacoes.criar': [ADMINISTRADOR, SOLICITANTE, GESTOR_SVO],
+  /** SCRUM-321: o Gestor de Frota também solicita (o back já aceitava) e pode aprovar a própria. */
+  'solicitacoes.criar': [ADMINISTRADOR, SOLICITANTE, GESTOR_FROTA, GESTOR_SVO],
   /** Lista as solicitações de todos (não só as próprias). O Gestor SVO vê só as dele. */
   'solicitacoes.listarTodas': [ADMINISTRADOR, GESTOR_FROTA],
   /** Aprovar e recusar: o Gestor SVO não analisa a frota administrativa. */
   'solicitacoes.analisar': [ADMINISTRADOR, GESTOR_FROTA],
   /** Agendar a viagem de uma solicitação aprovada (frota administrativa). */
   'solicitacoes.agendar': [ADMINISTRADOR, GESTOR_FROTA],
+  /** Exclusão lógica de solicitações administrativas elegíveis (o servidor restringe solicitante/gestor SVO às próprias). */
+  'solicitacoes.excluir': [ADMINISTRADOR, GESTOR_FROTA, SOLICITANTE, GESTOR_SVO],
 
   // Solicitações SVO (BL27)
   'triagemSvo.acessar': [ADMINISTRADOR, GESTOR_SVO],
   /** Confirmar ou recusar (com justificativa) um chamado SVO em triagem. */
   'triagemSvo.analisar': [ADMINISTRADOR, GESTOR_SVO],
+  /** Exclusão lógica de solicitações SVO internas elegíveis sem ordem vinculada (SCRUM-317). */
+  'triagemSvo.excluir': [ADMINISTRADOR, GESTOR_SVO],
 
   // Viagens e quilometragem
   'viagens.acessar': [...GESTORES, ...MOTORISTAS],
@@ -72,8 +77,10 @@ export const PERMISSOES = {
   // Disponibilidade da frota por data e horário
   'agenda.acessar': GESTORES,
 
-  // Veículos: consulta para todos (Solicitante em versão reduzida); cadastro para os gestores
-  'veiculos.acessar': [...GESTORES, SOLICITANTE, ...MOTORISTAS],
+  // Veículos: consulta para gestores e motoristas (estes só os vinculados); cadastro para os gestores.
+  // SCRUM-326: o Solicitante não consulta `GET /veiculos` (docs/matriz-de-acesso.md); o menu o
+  // levava a uma tela que só respondia 403.
+  'veiculos.acessar': [...GESTORES, ...MOTORISTAS],
   /** Placa, km, histórico e demais dados do veículo. */
   'veiculos.detalhes': [...GESTORES, ...MOTORISTAS],
   /** Cadastrar e editar: cada gestor só na própria frota (`podeNaFrota`). */
@@ -88,6 +95,8 @@ export const PERMISSOES = {
   'manutencoes.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
   'multas.acessar': [ADMINISTRADOR, GESTOR_FROTA],
   'multas.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
+  /** Documentos do veículo e vencimentos (SCRUM-402); o Gestor de Frota só na frota administrativa. */
+  'documentos.gerenciar': [ADMINISTRADOR, GESTOR_FROTA],
 
   // Equipe: motoristas (gestores) e usuários/perfis (só Administrador)
   'equipe.acessar': GESTORES,

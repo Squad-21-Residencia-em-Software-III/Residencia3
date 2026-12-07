@@ -1,10 +1,13 @@
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import type { ChangeEvent } from 'react';
 import {
   Alert,
   Badge,
   Button,
   Card,
+  FilterSelect,
   IdBadge,
+  Input,
   MetricCard,
   Pagination,
   SearchInput,
@@ -13,34 +16,77 @@ import {
   TableToolbar,
 } from '../components/ui';
 import type { Abastecimento, NovoAbastecimentoInput } from '../types/abastecimento';
-import type { MotoristaIdentificacao } from '../types/motorista';
+import type { Veiculo } from '../types/veiculo';
 import { veiculosApi } from '../services/api/veiculosApi';
-import { motoristasApi } from '../services/api/motoristasApi';
-import { abastecimentosApi } from '../services/api/abastecimentosApi';
-import { mensagemDeErro } from '../services/api/http';
+import {
+  abastecimentosApi,
+  type ResumoAbastecimentos,
+} from '../services/api/abastecimentosApi';
+import type { PaginacaoHistorico } from '../services/api/historicoPaginado';
+import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { cn } from '../utils/cn';
 import { ModalAbastecimento } from './abastecimento/ModalAbastecimento';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
 import { usePermissao } from '../utils/permissoes';
 
-interface AbastecimentoEnriquecido extends Abastecimento {
-  veiculo_tipo_frota?: 'ADMINISTRATIVA' | 'SVO';
-}
+const ITENS_POR_PAGINA = 20;
+const DEBOUNCE_BUSCA_MS = 250;
+
+const RESUMO_VAZIO: ResumoAbastecimentos = {
+  total_registros: 0,
+  gasto_total: 0,
+  volume_total_litros: 0,
+  custo_medio_litro: null,
+  media_consumo_kml: null,
+  veiculos_com_consumo: 0,
+  eficiencia_por_veiculo: [],
+  distribuicao_por_frota: {
+    administrativa: { gasto: 0, percentual: 0 },
+    svo: { gasto: 0, percentual: 0 },
+  },
+};
+
+const PAGINACAO_INICIAL: PaginacaoHistorico = {
+  pagina: 1,
+  limite: ITENS_POR_PAGINA,
+  total: 0,
+  totalPaginas: 0,
+};
 
 export default function AbastecimentoPage() {
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('abastecimentos.registrar');
-  const [abastecimentos, setAbastecimentos] = useState<AbastecimentoEnriquecido[]>([]);
+
+  const [abastecimentos, setAbastecimentos] = useState<Abastecimento[]>([]);
+  const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
+  const [paginacao, setPaginacao] = useState<PaginacaoHistorico>(PAGINACAO_INICIAL);
+  const [resumo, setResumo] = useState<ResumoAbastecimentos>(RESUMO_VAZIO);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
-  const [avisoMotoristas, setAvisoMotoristas] = useState<string | null>(null);
+  const [avisoVeiculos, setAvisoVeiculos] = useState<string | null>(null);
   const [modalAberto, setModalAberto] = useState(false);
+
+  // Filtros aplicados no backend
   const [busca, setBusca] = useState('');
-  const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
+  const [buscaAplicada, setBuscaAplicada] = useState('');
+  const [filtroVeiculo, setFiltroVeiculo] = useState<string>('TODOS');
+  const [dataInicio, setDataInicio] = useState('');
+  const [dataFim, setDataFim] = useState('');
+  const [paginaAtual, setPaginaAtual] = useState(1);
+  const [filtrosAbertos, setFiltrosAbertos] = useState(false);
+
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
+  const [recarga, setRecarga] = useState(0);
+  const [revisaoSessao, setRevisaoSessao] = useState(() => tokenStorage.revisao());
 
-  const exibirFeedback = (msg: string, isError = false) => {
+  const requisicaoIdRef = useRef(0);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const periodoInvalido = Boolean(dataInicio && dataFim && dataInicio > dataFim);
+
+  const exibirFeedback = useCallback((msg: string, isError = false) => {
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
     if (isError) {
       setMensagemErro(msg);
       setMensagemSucesso(null);
@@ -48,188 +94,206 @@ export default function AbastecimentoPage() {
       setMensagemSucesso(msg);
       setMensagemErro(null);
     }
-    setTimeout(() => {
+    feedbackTimerRef.current = setTimeout(() => {
       setMensagemSucesso(null);
       setMensagemErro(null);
     }, 4000);
-  };
-
-  const carregarDados = useCallback(async () => {
-    try {
-      setCarregando(true);
-      setErroCarga(null);
-      setAvisoMotoristas(null);
-
-      const veiculos = await veiculosApi.listar();
-
-      let motoristas: MotoristaIdentificacao[] = [];
-      let falhaMotoristas = false;
-      try {
-        motoristas = await motoristasApi.listar();
-      } catch {
-        try {
-          const meuPerfil = await motoristasApi.buscarMeuPerfil();
-          if (meuPerfil) {
-            motoristas = [meuPerfil];
-          } else {
-            falhaMotoristas = true;
-          }
-        } catch {
-          falhaMotoristas = true;
-        }
-      }
-
-      if (falhaMotoristas) {
-        setAvisoMotoristas('Não foi possível carregar os nomes de alguns condutores.');
-      }
-
-      const mapaVeiculos = new Map(veiculos.map((v) => [v.id, v]));
-      const mapaMotoristas = new Map(motoristas.map((m) => [m.id, m]));
-
-      const lista = await abastecimentosApi.listarTodos(veiculos.map((v) => v.id));
-
-      const enriquecidos: AbastecimentoEnriquecido[] = lista.map((a) => {
-        const v = mapaVeiculos.get(a.veiculo_id);
-        const m = mapaMotoristas.get(a.motorista_id);
-        return {
-          ...a,
-          veiculo_placa: v?.placa,
-          veiculo_modelo: v?.modelo,
-          veiculo_tipo_frota: v?.tipo_frota,
-          motorista_nome: m?.nome,
-        };
-      });
-
-      setAbastecimentos(enriquecidos);
-      setMensagemErro(null);
-    } catch (err) {
-      const msg = mensagemDeErro(err);
-      setErroCarga(msg);
-      setMensagemErro(msg);
-    } finally {
-      setCarregando(false);
-    }
   }, []);
 
   useEffect(() => {
-    carregarDados();
-  }, [carregarDados]);
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
 
-  // Cálculo de consumo real por veículo (delta KM / litros entre abastecimentos sucessivos)
-  const consumoPorVeiculo = useMemo(() => {
-    // Agrupa por veículo e ordena por KM crescente
-    const porVeiculo = new Map<number, AbastecimentoEnriquecido[]>();
-    abastecimentos.forEach((a) => {
-      const arr = porVeiculo.get(a.veiculo_id) ?? [];
-      arr.push(a);
-      porVeiculo.set(a.veiculo_id, arr);
+  // Proteção contra vazamento entre sessões/contas: limpa dados e invalida requisições em voo.
+  useEffect(() => {
+    return tokenStorage.aoMudar(() => {
+      requisicaoIdRef.current += 1;
+      setAbastecimentos([]);
+      setVeiculos([]);
+      setPaginacao(PAGINACAO_INICIAL);
+      setResumo(RESUMO_VAZIO);
+      setErroCarga(null);
+      setBusca('');
+      setBuscaAplicada('');
+      setFiltroVeiculo('TODOS');
+      setDataInicio('');
+      setDataFim('');
+      setPaginaAtual(1);
+      setRevisaoSessao(tokenStorage.revisao());
     });
+  }, []);
 
-    const listaConsumo: Array<{
-      veiculoId: number;
-      placa: string;
-      consumoNum: number;
-      value: string;
-      width: string;
-      belowTarget: boolean;
-    }> = [];
+  // Debounce da busca textual para evitar tempestade de requisições ao digitar.
+  useEffect(() => {
+    if (busca === buscaAplicada) return;
+    const timer = setTimeout(() => {
+      setBuscaAplicada(busca);
+      setPaginaAtual(1);
+    }, DEBOUNCE_BUSCA_MS);
+    return () => clearTimeout(timer);
+  }, [busca, buscaAplicada]);
 
-    porVeiculo.forEach((listaAbast, veiculoId) => {
-      if (listaAbast.length < 2) return;
-      const ordenados = [...listaAbast].sort((a, b) => Number(a.quilometragem) - Number(b.quilometragem));
-      let somaKm = 0;
-      let somaLitros = 0;
-
-      for (let i = 1; i < ordenados.length; i++) {
-        const deltaKm = Number(ordenados[i].quilometragem) - Number(ordenados[i - 1].quilometragem);
-        const litros = Number(ordenados[i].litros);
-        if (deltaKm > 0 && litros > 0) {
-          somaKm += deltaKm;
-          somaLitros += litros;
+  // Carrega catálogo de veículos uma vez por sessão apenas para o seletor de filtro.
+  useEffect(() => {
+    let ativo = true;
+    setAvisoVeiculos(null);
+    veiculosApi
+      .listar()
+      .then((lista) => {
+        if (ativo) setVeiculos(lista);
+      })
+      .catch(() => {
+        if (ativo) {
+          setAvisoVeiculos('Não foi possível carregar a lista de veículos para o filtro.');
         }
-      }
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [revisaoSessao]);
 
-      if (somaLitros > 0 && somaKm > 0) {
-        const media = Number((somaKm / somaLitros).toFixed(1));
-        const placa = ordenados[0].veiculo_placa ?? `Veículo #${veiculoId}`;
-        const belowTarget = media < 8.5;
-        const pct = Math.min(Math.round((media / 15) * 100), 100);
-        listaConsumo.push({
-          veiculoId,
-          placa,
-          consumoNum: media,
-          value: media.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+  // Consulta paginada, filtrada e consolidada diretamente no backend.
+  useEffect(() => {
+    if (periodoInvalido) {
+      setCarregando(false);
+      return;
+    }
+
+    const reqId = ++requisicaoIdRef.current;
+    const controller = new AbortController();
+
+    setCarregando(true);
+    setErroCarga(null);
+
+    const veiculoId = filtroVeiculo !== 'TODOS' ? Number(filtroVeiculo) : undefined;
+
+    abastecimentosApi
+      .listarPaginado(
+        {
+          pagina: paginaAtual,
+          limite: ITENS_POR_PAGINA,
+          veiculo_id: veiculoId,
+          data_inicio: dataInicio || undefined,
+          data_fim: dataFim || undefined,
+          busca: buscaAplicada.trim() || undefined,
+        },
+        { signal: controller.signal },
+      )
+      .then((resposta) => {
+        if (reqId !== requisicaoIdRef.current) return;
+        setAbastecimentos(resposta.dados);
+        setPaginacao(resposta.paginacao);
+        setResumo(resposta.resumo ?? RESUMO_VAZIO);
+        setMensagemErro(null);
+        setCarregando(false);
+      })
+      .catch((err) => {
+        if (reqId !== requisicaoIdRef.current) return;
+        if (controller.signal.aborted || (err instanceof ApiError && err.codigo === CODIGO_CANCELADO)) {
+          return;
+        }
+        const msg = mensagemDeErro(err);
+        setErroCarga(msg);
+        setCarregando(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [paginaAtual, filtroVeiculo, dataInicio, dataFim, buscaAplicada, recarga, periodoInvalido, revisaoSessao]);
+
+  const opcoesFiltroVeiculo = useMemo(
+    () => [
+      { value: 'TODOS', label: 'Todos os Veículos' },
+      ...veiculos.map((v) => ({
+        value: String(v.id),
+        label: `${v.placa} — ${v.modelo}`,
+      })),
+    ],
+    [veiculos],
+  );
+
+  const temFiltroAtivo = Boolean(
+    busca.trim() || filtroVeiculo !== 'TODOS' || dataInicio || dataFim,
+  );
+
+  const limparFiltros = () => {
+    setBusca('');
+    setBuscaAplicada('');
+    setFiltroVeiculo('TODOS');
+    setDataInicio('');
+    setDataFim('');
+    setPaginaAtual(1);
+  };
+
+  const consumoPorVeiculo = useMemo(
+    () =>
+      resumo.eficiencia_por_veiculo.map((item) => {
+        const belowTarget = item.consumo_kml < 8.5;
+        const pct = Math.min(Math.round((item.consumo_kml / 15) * 100), 100);
+        return {
+          veiculoId: item.veiculo_id,
+          placa: item.placa,
+          consumoNum: item.consumo_kml,
+          value: item.consumo_kml.toLocaleString('pt-BR', {
+            minimumFractionDigits: 1,
+            maximumFractionDigits: 1,
+          }),
           width: `${pct}%`,
           belowTarget,
-        });
-      }
-    });
+        };
+      }),
+    [resumo.eficiencia_por_veiculo],
+  );
 
-    return listaConsumo;
-  }, [abastecimentos]);
-
-  // Distribuição de custo por tipo de frota (100% dinâmico do banco)
-  const distribuicaoPorFrota = useMemo(() => {
-    const totalGeral = abastecimentos.reduce((acc, a) => acc + Number(a.valor_total), 0);
-    const gastoAdm = abastecimentos
-      .filter((a) => a.veiculo_tipo_frota === 'ADMINISTRATIVA')
-      .reduce((acc, a) => acc + Number(a.valor_total), 0);
-    const gastoSvo = abastecimentos
-      .filter((a) => a.veiculo_tipo_frota === 'SVO')
-      .reduce((acc, a) => acc + Number(a.valor_total), 0);
-
-    const shareAdm = totalGeral > 0 ? Math.round((gastoAdm / totalGeral) * 100) : 0;
-    const shareSvo = totalGeral > 0 ? Math.round((gastoSvo / totalGeral) * 100) : 0;
-
-    return [
+  const distribuicaoPorFrota = useMemo(
+    () => [
       {
         label: 'Frota Administrativa',
-        value: gastoAdm.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }),
-        share: `${shareAdm}%`,
+        value: resumo.distribuicao_por_frota.administrativa.gasto.toLocaleString('pt-BR', {
+          style: 'currency',
+          currency: 'BRL',
+        }),
+        share: `${resumo.distribuicao_por_frota.administrativa.percentual}%`,
         dotClass: 'bg-[#2D5F9F]',
       },
       {
         label: 'Frota SVO (Operacional)',
-        value: gastoSvo.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }),
-        share: `${shareSvo}%`,
+        value: resumo.distribuicao_por_frota.svo.gasto.toLocaleString('pt-BR', {
+          style: 'currency',
+          currency: 'BRL',
+        }),
+        share: `${resumo.distribuicao_por_frota.svo.percentual}%`,
         dotClass: 'bg-[#7597C1]',
       },
-    ];
-  }, [abastecimentos]);
+    ],
+    [resumo.distribuicao_por_frota],
+  );
 
-  // KPIs do topo calculados dinamicamente dos registros da API
   const kpis = useMemo(() => {
-    const totalGasto = abastecimentos.reduce((acc, a) => acc + Number(a.valor_total), 0);
-    const volumeTotal = abastecimentos.reduce((acc, a) => acc + Number(a.litros), 0);
-
-    const temConsumo = consumoPorVeiculo.length > 0;
+    const temConsumo = resumo.media_consumo_kml !== null && resumo.veiculos_com_consumo > 0;
     const mediaFrota = temConsumo
-      ? (
-          consumoPorVeiculo.reduce((acc, c) => acc + c.consumoNum, 0) / consumoPorVeiculo.length
-        ).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' km/L'
+      ? `${resumo.media_consumo_kml!.toLocaleString('pt-BR', {
+          minimumFractionDigits: 1,
+          maximumFractionDigits: 1,
+        })} km/L`
       : '—';
 
     return {
-      gastoTotal: totalGasto.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }),
-      volumeTotal: `${volumeTotal.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} L`,
-      registrosTotal: `${abastecimentos.length} registro${abastecimentos.length === 1 ? '' : 's'}`,
+      gastoTotal: resumo.gasto_total.toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      }),
+      volumeTotal: `${resumo.volume_total_litros.toLocaleString('pt-BR', {
+        maximumFractionDigits: 1,
+      })} L`,
+      registrosTotal: `${resumo.total_registros.toLocaleString('pt-BR')} registro${resumo.total_registros === 1 ? '' : 's'}`,
       mediaFrota,
       subtituloMedia: temConsumo ? 'Meta: > 8.5 km/L' : 'Requer 2+ registros por veículo',
     };
-  }, [abastecimentos, consumoPorVeiculo]);
-
-  // Filtragem da tabela
-  const abastecimentosFiltrados = useMemo(() => {
-    if (!busca.trim()) return abastecimentos;
-    const term = busca.toLowerCase();
-    return abastecimentos.filter(
-      (a) =>
-        a.veiculo_placa?.toLowerCase().includes(term) ||
-        a.motorista_nome?.toLowerCase().includes(term) ||
-        a.posto_combustivel?.toLowerCase().includes(term) ||
-        String(a.id).includes(term),
-    );
-  }, [abastecimentos, busca]);
+  }, [resumo]);
 
   const handleSalvarAbastecimento = async (novo: NovoAbastecimentoInput) => {
     try {
@@ -245,7 +309,7 @@ export default function AbastecimentoPage() {
       exibirFeedback(
         `Abastecimento ABS-${String(criado.id).padStart(4, '0')} registrado com sucesso!`,
       );
-      carregarDados();
+      setRecarga((n) => n + 1);
     } catch (error) {
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
@@ -258,9 +322,9 @@ export default function AbastecimentoPage() {
       {(mensagemSucesso || mensagemErro) && (
         <Alert tone={mensagemErro ? 'danger' : 'success'}>{mensagemErro || mensagemSucesso}</Alert>
       )}
-      {avisoMotoristas && <Alert tone="warning">{avisoMotoristas}</Alert>}
+      {avisoVeiculos && <Alert tone="warning">{avisoVeiculos}</Alert>}
 
-      {/* 4 Cards de Métricas Operacionais (100% integrados à API) */}
+      {/* 4 Cards de Métricas Operacionais (consolidados no servidor sobre todo o conjunto filtrado) */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
         <MetricCard
           label="Gasto Acumulado"
@@ -279,15 +343,15 @@ export default function AbastecimentoPage() {
         <MetricCard
           label="Média da Frota"
           value={kpis.mediaFrota}
-          tone={consumoPorVeiculo.length > 0 ? 'success' : 'neutral'}
+          tone={resumo.media_consumo_kml !== null ? 'success' : 'neutral'}
           subtitle={kpis.subtituloMedia}
           className="px-5 py-4"
         />
         <MetricCard
           label="Registros Cadastrados"
-          value={abastecimentos.length}
+          value={resumo.total_registros}
           tone="info"
-          subtitle="Histórico oficial"
+          subtitle={temFiltroAtivo ? 'No recorte filtrado' : 'Histórico oficial'}
           className="px-5 py-4"
         />
       </div>
@@ -301,27 +365,67 @@ export default function AbastecimentoPage() {
             subtitle={
               carregando
                 ? 'Carregando dados...'
-                : `${abastecimentosFiltrados.length} abastecimento${abastecimentosFiltrados.length === 1 ? '' : 's'}`
+                : `${paginacao.total.toLocaleString('pt-BR')} abastecimento${paginacao.total === 1 ? '' : 's'}`
             }
             actions={<BotaoExportarRelatorio tipo="abastecimentos" />}
             newLabel={podeRegistrar ? 'Novo Abastecimento' : undefined}
             onNew={podeRegistrar ? () => setModalAberto(true) : undefined}
-            onFilter={() => setFiltrosAbertosMobile((f) => !f)}
-            isFilterActive={Boolean(busca) || filtrosAbertosMobile}
+            onFilter={() => setFiltrosAbertos((f) => !f)}
+            isFilterActive={temFiltroAtivo || filtrosAbertos}
           />
 
-          <TableFilterCollapse isOpen={filtrosAbertosMobile}>
+          <TableFilterCollapse isOpen={filtrosAbertos}>
             <SearchInput
               value={busca}
-              onChange={setBusca}
+              onChange={(val) => setBusca(val)}
               placeholder="Buscar por placa, motorista ou posto..."
             />
-            {busca && (
-              <Button variant="ghost" size="sm" onClick={() => setBusca('')}>
+
+            <FilterSelect
+              aria-label="Filtrar por Veículo"
+              value={filtroVeiculo}
+              onChange={(val) => {
+                setFiltroVeiculo(val);
+                setPaginaAtual(1);
+              }}
+              options={opcoesFiltroVeiculo}
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label="Data inicial"
+                type="date"
+                value={dataInicio}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  setDataInicio(e.target.value);
+                  setPaginaAtual(1);
+                }}
+              />
+              <Input
+                aria-label="Data final"
+                type="date"
+                value={dataFim}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  setDataFim(e.target.value);
+                  setPaginaAtual(1);
+                }}
+              />
+            </div>
+
+            {temFiltroAtivo && (
+              <Button variant="ghost" size="sm" onClick={limparFiltros}>
                 Limpar
               </Button>
             )}
           </TableFilterCollapse>
+
+          {periodoInvalido && (
+            <div className="px-4 pt-3">
+              <Alert tone="danger">
+                A data inicial deve ser anterior ou igual à data final.
+              </Alert>
+            </div>
+          )}
 
           <Table>
             <thead>
@@ -347,20 +451,24 @@ export default function AbastecimentoPage() {
                   <td colSpan={7} className="p-9 text-center text-rose-600">
                     <div className="flex flex-col items-center justify-center gap-2">
                       <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
-                      <Button variant="outline" size="sm" onClick={carregarDados}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setRecarga((n) => n + 1)}
+                      >
                         Tentar novamente
                       </Button>
                     </div>
                   </td>
                 </tr>
-              ) : abastecimentosFiltrados.length === 0 ? (
+              ) : abastecimentos.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="p-9 text-center text-slate-500">
                     Nenhum abastecimento encontrado.
                   </td>
                 </tr>
               ) : (
-                abastecimentosFiltrados.map((a) => (
+                abastecimentos.map((a) => (
                   <tr key={a.id}>
                     <td>
                       <IdBadge id={`ABS-${String(a.id).padStart(4, '0')}`} />
@@ -402,12 +510,14 @@ export default function AbastecimentoPage() {
           </Table>
 
           <Pagination
-            showing={`1–${abastecimentosFiltrados.length}`}
-            total={abastecimentosFiltrados.length}
+            currentPage={paginaAtual}
+            totalItems={paginacao.total}
+            pageSize={ITENS_POR_PAGINA}
+            onPageChange={setPaginaAtual}
           />
         </Card>
 
-        {/* Coluna 3: Painéis Analíticos Auxiliares (100% baseados na API REST) */}
+        {/* Coluna 3: Painéis Analíticos Auxiliares (consolidados no servidor sobre todo o conjunto filtrado) */}
         <div className="flex flex-col gap-6">
           <Card>
             <div className="border-b border-slate-100 p-4">
@@ -420,7 +530,7 @@ export default function AbastecimentoPage() {
                   Requer pelo menos 2 abastecimentos registrados por veículo para o cálculo de km/L.
                 </p>
               ) : (
-                consumoPorVeiculo.slice(0, 6).map((item) => (
+                consumoPorVeiculo.map((item) => (
                   <div key={item.veiculoId} className="flex flex-col gap-1">
                     <div className="flex flex-wrap justify-between gap-x-2 text-xs">
                       <span className="font-medium text-slate-800">{item.placa}</span>
@@ -433,7 +543,10 @@ export default function AbastecimentoPage() {
                         {item.value} km/L · {item.belowTarget ? 'Abaixo da meta' : 'Na meta ou acima'}
                       </span>
                     </div>
-                    <div className="barra-indicador h-1.5 w-full overflow-hidden rounded-full bg-slate-100" aria-hidden="true">
+                    <div
+                      className="barra-indicador h-1.5 w-full overflow-hidden rounded-full bg-slate-100"
+                      aria-hidden="true"
+                    >
                       <div
                         className={cn(
                           'h-full rounded-full transition-all',
@@ -462,9 +575,7 @@ export default function AbastecimentoPage() {
                   </div>
                   <div className="flex items-center gap-2 font-medium text-slate-900">
                     <span>{cat.value}</span>
-                    <Badge tone="neutral">
-                      {cat.share}
-                    </Badge>
+                    <Badge tone="neutral">{cat.share}</Badge>
                   </div>
                 </div>
               ))}
@@ -477,7 +588,7 @@ export default function AbastecimentoPage() {
       {modalAberto && (
         <ModalAbastecimento
           // Cada perfil só abastece veículos da própria frota (o Administrador, nas duas)
-          filtrarVeiculo={(v) => podeNaFrota('abastecimentos.registrar', v.tipo_frota)}
+          filtrarVeiculo={(v) => v.status !== 'INATIVO' && podeNaFrota('abastecimentos.registrar', v.tipo_frota)}
           onClose={() => setModalAberto(false)}
           onSalvar={handleSalvarAbastecimento}
         />

@@ -14,6 +14,7 @@ vi.mock('../services/authService', () => ({
 
 vi.mock('../services/manutencaoService', () => ({
   manutencaoService: {
+    listar: vi.fn(),
     criar: vi.fn(),
     atualizar: vi.fn(),
     atualizarStatus: vi.fn(),
@@ -217,6 +218,61 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
 
       expect(resposta.status).toBe(403);
       expect(manutencaoService.listarPorVeiculo).not.toHaveBeenCalled();
+    });
+  });
+// SCRUM-404: histórico consolidado e paginado
+  describe('GET /api/manutencoes', () => {
+    const pagina = { dados: [{ id: 1 }], paginacao: { pagina: 2, limite: 50, total: 51, totalPaginas: 2 } };
+
+    it('repassa paginação e filtros validados ao service, com o autor', async () => {
+      autenticarComo(PERFIS.GESTOR_FROTA, 9);
+      vi.mocked(manutencaoService.listar).mockResolvedValueOnce(pagina as never);
+      const resposta = await request(app)
+        .get('/api/manutencoes?pagina=2&limite=50&veiculo_id=1&tipo_manutencao=PREVENTIVA&status=CONCLUIDA&data_inicio=2026-01-01&data_fim=2026-12-31&busca=oleo')
+        .set('Authorization', token);
+      expect(resposta.status).toBe(200);
+      expect(resposta.body).toEqual(pagina);
+      expect(manutencaoService.listar).toHaveBeenCalledWith(
+        {
+          pagina: 2,
+          limite: 50,
+          veiculo_id: 1,
+          tipo_manutencao: 'PREVENTIVA',
+          status: 'CONCLUIDA',
+          data_inicio: '2026-01-01',
+          data_fim: '2026-12-31',
+          busca: 'oleo',
+        },
+        expect.objectContaining({ id: 9, perfil: PERFIS.GESTOR_FROTA })
+      );
+    });
+
+    it('usa página 1 e limite 100 por padrão', async () => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(manutencaoService.listar).mockResolvedValueOnce(pagina as never);
+      await request(app).get('/api/manutencoes').set('Authorization', token);
+      expect(manutencaoService.listar).toHaveBeenCalledWith({ pagina: 1, limite: 100 }, expect.anything());
+    });
+
+    it.each([
+      'limite=501',
+      'pagina=0',
+      'veiculo_id=x',
+      'extra=1',
+      'tipo_manutencao=OUTRA',
+      'status=CANCELADA',
+      'data_inicio=2026-05-10&data_fim=2026-05-01',
+    ])('rejeita %s', async (q) => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      const resposta = await request(app).get(`/api/manutencoes?${q}`).set('Authorization', token);
+      expect(resposta.status).toBe(400);
+      expect(manutencaoService.listar).not.toHaveBeenCalled();
+    });
+
+    it('recusa perfil sem acesso', async () => {
+      autenticarComo(PERFIS.MOTORISTA_FROTA);
+      const resposta = await request(app).get('/api/manutencoes').set('Authorization', token);
+      expect(resposta.status).toBe(403);
     });
   });
 });

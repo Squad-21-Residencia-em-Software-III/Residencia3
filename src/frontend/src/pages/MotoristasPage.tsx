@@ -15,7 +15,7 @@ import {
   TableToolbar,
 } from '../components/ui';
 import type { BadgeTone, MetricTone } from '../components/ui';
-import type { Motorista, StatusMotorista, TipoMotorista } from '../types/motorista';
+import type { Motorista, MotoristaGravado, StatusMotorista, TipoMotorista, UsuarioElegivel } from '../types/motorista';
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { ApiError, mensagemDeErro } from '../services/api/http';
 import { motoristasApi } from '../services/api/motoristasApi';
@@ -90,7 +90,13 @@ function ListagemMotoristas() {
   const [filtroStatus, setFiltroStatus] = useState<FiltroStatus>('TODOS');
   const [busca, setBusca] = useState('');
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
-  const [modal, setModal] = useState<{ modo: 'criar' } | { modo: 'editar'; motoristaId: number } | null>(null);
+  const [modal, setModal] = useState<
+    { modo: 'criar'; usuarioInicialId?: number } | { modo: 'editar'; motoristaId: number } | null
+  >(null);
+  // SCRUM-314: usuários com perfil de motorista que ainda não têm CNH cadastrada não entram na
+  // listagem (ela vem da tabela de motoristas). A tela os mostra à parte para não parecerem perdidos.
+  const [semCnh, setSemCnh] = useState<UsuarioElegivel[]>([]);
+  const [cadastrado, setCadastrado] = useState<string | null>(null);
   const { pode, podeGerenciarMotorista } = usePermissao();
   // SCRUM-308: a escrita depende da flag e da competência; o servidor repete as duas checagens.
   const escritaAtiva = RECURSOS_BACKEND.escritaMotoristas && listaAutorizada && pode('motoristas.gerenciar');
@@ -130,8 +136,37 @@ function ListagemMotoristas() {
     return () => consulta.current?.abort();
   }, [carregar]);
 
-  const aoSalvar = () => {
+  const carregarSemCnh = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const lista = await motoristasApi.listarUsuariosElegiveis(signal);
+      if (!signal?.aborted) setSemCnh(Array.isArray(lista) ? lista : []);
+    } catch {
+      // Aviso complementar: a falha não bloqueia a listagem, que tem o próprio tratamento de erro.
+      if (!signal?.aborted) setSemCnh([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!escritaAtiva) {
+      setSemCnh([]);
+      return;
+    }
+    const consultaSemCnh = new AbortController();
+    void carregarSemCnh(consultaSemCnh.signal);
+    return () => consultaSemCnh.abort();
+  }, [escritaAtiva, carregarSemCnh]);
+
+  const aoSalvar = (salvo: MotoristaGravado) => {
+    const criacao = modal?.modo === 'criar';
     setGravacaoConfirmada(true);
+    if (criacao) {
+      // O novo cadastro precisa aparecer: limpa filtros e busca que poderiam escondê-lo.
+      setBusca('');
+      setFiltroTipo('TODOS');
+      setFiltroStatus('TODOS');
+      setCadastrado(salvo?.nome ?? null);
+      void carregarSemCnh();
+    }
     void carregar();
   };
 
@@ -169,7 +204,9 @@ function ListagemMotoristas() {
   return (
     <div className="grid gap-6">
       {gravacaoConfirmada && (
-        <Alert tone="success" onClose={() => setGravacaoConfirmada(false)}>Dados da CNH salvos.</Alert>
+        <Alert tone="success" onClose={() => { setGravacaoConfirmada(false); setCadastrado(null); }}>
+          {cadastrado ? `Motorista "${cadastrado}" cadastrado e incluído na lista.` : 'Dados da CNH salvos.'}
+        </Alert>
       )}
       {erroCarga && (
         <Alert tone="danger">
@@ -178,6 +215,30 @@ function ListagemMotoristas() {
           <Button type="button" variant="ghost" size="sm" onClick={carregar} disabled={carregando} className="mt-2">
             {carregando ? 'Atualizando…' : 'Tentar atualizar'}
           </Button>
+        </Alert>
+      )}
+      {escritaAtiva && semCnh.length > 0 && (
+        <Alert tone="warning" title={`${semCnh.length} usuário(s) com perfil de motorista sem CNH cadastrada`}>
+          <p>Eles só entram na lista, na escala e nos seletores de viagem depois que a CNH for cadastrada.</p>
+          <ul className="mt-2 grid gap-1.5">
+            {semCnh.map((u) => (
+              <li key={u.id} className="flex flex-wrap items-center gap-2">
+                <strong className="font-semibold">{u.nome}</strong>
+                <Badge tone={u.perfil === 'MOTORISTA_SVO' ? 'purple' : 'neutral'}>
+                  {u.perfil === 'MOTORISTA_SVO' ? 'SVO' : 'FROTA'}
+                </Badge>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`Cadastrar CNH de ${u.nome}`}
+                  onClick={() => setModal({ modo: 'criar', usuarioInicialId: u.id })}
+                >
+                  Cadastrar CNH
+                </Button>
+              </li>
+            ))}
+          </ul>
         </Alert>
       )}
       {/* ── Cards de Resumo (Clicáveis como Filtros Rápidos) ── */}

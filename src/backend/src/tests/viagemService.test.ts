@@ -213,6 +213,9 @@ function responder(
         id: vinculo.id,
       })), chamadas);
 
+    case 'usuarios as conta_motorista':
+      return { ativo: true, removido_em: null };
+
     case 'usuarios': {
       const filtroIds = chamadas.find(
         ([metodo, argumentos]) =>
@@ -318,6 +321,7 @@ function criarConsulta(tabela: string, chamadas: Chamada[] = []) {
     'leftJoin',
     'select',
     'forUpdate',
+    'forShare',
     'insert',
     'returning',
     'update',

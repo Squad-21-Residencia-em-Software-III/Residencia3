@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -14,12 +14,13 @@ import {
   TableToolbar,
   type BadgeTone,
 } from '../components/ui';
-import { LABELS_PERFIS, type Perfil, type Usuario } from '../types/usuario';
+import { LABELS_PERFIS, type Perfil, type ResultadoRemocaoUsuario, type Usuario } from '../types/usuario';
 import { mensagemDeErro } from '../services/api/http';
 import { usuariosApi } from '../services/api/usuariosApi';
 import { useAuth } from '../contexts/AuthContext';
 import { ModalUsuario } from './usuarios/ModalUsuario';
 import { ModalRedefinirSenha } from './usuarios/ModalRedefinirSenha';
+import { ModalRemoverUsuario } from './usuarios/ModalRemoverUsuario';
 import { GestoresUnidadesSecao } from './usuarios/GestoresUnidadesSecao';
 import { LocalizacaoUnidadesSecao } from './usuarios/LocalizacaoUnidadesSecao';
 
@@ -30,8 +31,10 @@ type FiltroCategoria =
   | 'GESTOR_SVO'
   | 'MOTORISTA_FROTA'
   | 'MOTORISTA_SVO'
+  | 'INTEGRANTE_SVO'
   | 'SOLICITANTE'
-  | 'INATIVOS';
+  | 'INATIVOS'
+  | 'REMOVIDOS';
 
 function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
   switch (perfil) {
@@ -50,8 +53,14 @@ function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
 }
 
 export default function UsuariosPage() {
-  const { usuario: usuarioLogado } = useAuth();
+  const { usuario, versaoSessao, geracaoSessao } = useAuth();
+  return <GestaoUsuarios key={`${usuario?.id}:${usuario?.perfil}:${versaoSessao}:${geracaoSessao}`} />;
+}
+
+function GestaoUsuarios() {
+  const { usuario: usuarioLogado, versaoSessao, geracaoSessao } = useAuth();
   const usuarioLogadoId = usuarioLogado?.id ?? 1;
+  const chaveSessao = `${usuarioLogado?.id ?? ''}:${usuarioLogado?.perfil ?? ''}:${versaoSessao ?? ''}:${geracaoSessao ?? ''}`;
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -60,16 +69,46 @@ export default function UsuariosPage() {
   const [filtro, setFiltro] = useState<FiltroCategoria>('TODOS');
   const [busca, setBusca] = useState('');
   const [pagina, setPagina] = useState(1);
+  // SCRUM-326: força nova consulta mesmo quando filtros e busca não mudam.
+  const [recarga, setRecarga] = useState(0);
   const [totalRegistros, setTotalRegistros] = useState(0);
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
 
   const [modalUsuarioAberto, setModalUsuarioAberto] = useState(false);
   const [usuarioEditando, setUsuarioEditando] = useState<Usuario | null>(null);
   const [usuarioRedefinirSenha, setUsuarioRedefinirSenha] = useState<Usuario | null>(null);
+  const [usuarioRemovendo, setUsuarioRemovendo] = useState<Usuario | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
+  const timerFeedbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requisicaoListaRef = useRef(0);
+  const requisicaoMetricasRef = useRef(0);
+  const montadoRef = useRef(true);
+  const sessaoAtivaRef = useRef(chaveSessao);
+
+  const contextoValido = useCallback(
+    (sessaoInicial: string) => montadoRef.current && sessaoAtivaRef.current === sessaoInicial,
+    [],
+  );
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      requisicaoListaRef.current += 1;
+      requisicaoMetricasRef.current += 1;
+      if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    sessaoAtivaRef.current = chaveSessao;
+    requisicaoListaRef.current += 1;
+    requisicaoMetricasRef.current += 1;
+  }, [chaveSessao]);
 
   const exibirFeedback = (msg: string, isError = false) => {
+    if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
     if (isError) {
       setMensagemErro(msg);
       setMensagemSucesso(null);
@@ -77,7 +116,7 @@ export default function UsuariosPage() {
       setMensagemSucesso(msg);
       setMensagemErro(null);
     }
-    setTimeout(() => {
+    timerFeedbackRef.current = setTimeout(() => {
       setMensagemSucesso(null);
       setMensagemErro(null);
     }, 4000);
@@ -91,6 +130,8 @@ export default function UsuariosPage() {
   });
 
   const carregarMetricasGlobais = useCallback(async () => {
+    const idReq = ++requisicaoMetricasRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       const [resAtivos, resInativos, resMotFrota, resMotSvo] = await Promise.all([
         usuariosApi.listar({ ativo: true, limite: 1 }),
@@ -98,6 +139,7 @@ export default function UsuariosPage() {
         usuariosApi.listar({ perfil: 'MOTORISTA_FROTA', limite: 1 }),
         usuariosApi.listar({ perfil: 'MOTORISTA_SVO', limite: 1 }),
       ]);
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoMetricasRef.current) return;
       const totalAtivos = resAtivos.paginacao.total;
       const totalInativos = resInativos.paginacao.total;
       const totalMotoristas = resMotFrota.paginacao.total + resMotSvo.paginacao.total;
@@ -110,15 +152,20 @@ export default function UsuariosPage() {
     } catch {
       // Ignora erro ao obter métricas secundárias
     }
-  }, []);
+  }, [contextoValido]);
 
   const carregarUsuarios = useCallback(async () => {
+    const idReq = ++requisicaoListaRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       setCarregando(true);
       let perfilQuery: Perfil | undefined;
       let ativoQuery: boolean | undefined;
+      let somenteRemovidosQuery: boolean | undefined;
 
-      if (filtro === 'INATIVOS') {
+      if (filtro === 'REMOVIDOS') {
+        somenteRemovidosQuery = true;
+      } else if (filtro === 'INATIVOS') {
         ativoQuery = false;
       } else if (filtro !== 'TODOS') {
         perfilQuery = filtro as Perfil;
@@ -130,16 +177,21 @@ export default function UsuariosPage() {
         busca: busca.trim() || undefined,
         perfil: perfilQuery,
         ativo: ativoQuery,
+        somente_removidos: somenteRemovidosQuery,
       });
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setUsuarios(resposta.dados);
       setTotalRegistros(resposta.paginacao.total);
       setErroCarga(null);
     } catch (error) {
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (contextoValido(sessaoInicial) && idReq === requisicaoListaRef.current) {
+        setCarregando(false);
+      }
     }
-  }, [pagina, busca, filtro]);
+  }, [pagina, busca, filtro, recarga, contextoValido]);
 
   useEffect(() => {
     carregarUsuarios();
@@ -158,6 +210,7 @@ export default function UsuariosPage() {
     perfil: Perfil;
     ativo?: boolean;
   }) => {
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       if (usuarioEditando) {
         await usuariosApi.atualizar(usuarioEditando.id, {
@@ -166,7 +219,21 @@ export default function UsuariosPage() {
           perfil: dados.perfil,
           ativo: dados.ativo,
         });
-        exibirFeedback(`Usuário "${dados.nome}" atualizado com sucesso.`);
+        if (!contextoValido(sessaoInicial)) return;
+        const buscaAtiva = busca.trim().toLowerCase();
+        const ocultoPorBusca =
+          Boolean(buscaAtiva) &&
+          !dados.nome.toLowerCase().includes(buscaAtiva) &&
+          !dados.email.toLowerCase().includes(buscaAtiva);
+        const ocultoPorFiltro =
+          (filtro === 'INATIVOS' && dados.ativo !== false) ||
+          (filtro === 'REMOVIDOS') ||
+          (filtro !== 'TODOS' && filtro !== 'INATIVOS' && filtro !== dados.perfil);
+        exibirFeedback(
+          ocultoPorFiltro || ocultoPorBusca
+            ? `Usuário "${dados.nome}" atualizado com sucesso. O registro não aparece nesta listagem devido aos filtros ativos.`
+            : `Usuário "${dados.nome}" atualizado com sucesso.`,
+        );
       } else {
         await usuariosApi.criar({
           nome: dados.nome,
@@ -174,12 +241,27 @@ export default function UsuariosPage() {
           senha: dados.senha || '',
           perfil: dados.perfil,
         });
-        exibirFeedback(`Usuário "${dados.nome}" cadastrado com sucesso.`);
+        if (!contextoValido(sessaoInicial)) return;
+        // SCRUM-314: o perfil de motorista só entra na lista de Motoristas depois da CNH.
+        const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
+        exibirFeedback(
+          motorista
+            ? `Usuário "${dados.nome}" cadastrado com sucesso. Para aparecer em Motoristas e ser escalado, cadastre a CNH em Motoristas.`
+            : `Usuário "${dados.nome}" cadastrado com sucesso.`,
+        );
       }
       setUsuarioEditando(null);
-      carregarUsuarios();
+      if (!usuarioEditando) {
+        // SCRUM-326: a lista é paginada por nome e pode estar filtrada; o novo cadastro só aparece
+        // garantido buscando pelo e-mail (único), na primeira página e sem filtro de perfil.
+        setFiltro('TODOS');
+        setBusca(dados.email);
+        setPagina(1);
+      }
+      setRecarga((n) => n + 1);
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -190,28 +272,47 @@ export default function UsuariosPage() {
       exibirFeedback('Você não pode desativar a sua própria conta de administrador.', true);
       return;
     }
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       await usuariosApi.atualizar(usuario.id, { ativo: !usuario.ativo });
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(
         `Usuário "${usuario.nome}" foi ${!usuario.ativo ? 'ativado' : 'desativado'} com sucesso.`,
       );
       carregarUsuarios();
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
     }
   };
 
   const handleSalvarNovaSenha = async (novaSenha: string) => {
     if (!usuarioRedefinirSenha) return;
+    const sessaoInicial = sessaoAtivaRef.current;
+    const nomeUsuario = usuarioRedefinirSenha.nome;
     try {
       await usuariosApi.redefinirSenha(usuarioRedefinirSenha.id, novaSenha);
-      exibirFeedback(`Senha do usuário "${usuarioRedefinirSenha.nome}" redefinida com sucesso.`);
+      if (!contextoValido(sessaoInicial)) return;
+      exibirFeedback(`Senha do usuário "${nomeUsuario}" redefinida com sucesso.`);
       setUsuarioRedefinirSenha(null);
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
+  };
+
+  const handleUsuarioRemovido = (resultado: ResultadoRemocaoUsuario) => {
+    const nome = usuarioRemovendo?.nome ?? `#${resultado.id}`;
+    setUsuarioRemovendo(null);
+    exibirFeedback(
+      resultado.estrategia === 'EXCLUSAO_FISICA'
+        ? `Usuário "${nome}" excluído definitivamente com registro em auditoria.`
+        : `Usuário "${nome}" arquivado definitivamente. Histórico, vínculos e auditoria foram preservados.`,
+    );
+    void carregarUsuarios();
+    void carregarMetricasGlobais();
   };
 
   return (
@@ -283,8 +384,10 @@ export default function UsuariosPage() {
               { value: 'GESTOR_SVO', label: 'Gestores SVO' },
               { value: 'MOTORISTA_FROTA', label: 'Motoristas de Frota' },
               { value: 'MOTORISTA_SVO', label: 'Motoristas SVO' },
+              { value: 'INTEGRANTE_SVO', label: 'Integrantes SVO' },
               { value: 'SOLICITANTE', label: 'Solicitantes' },
               { value: 'INATIVOS', label: 'Usuários Inativos' },
+              { value: 'REMOVIDOS', label: 'Arquivados / Removidos' },
             ]}
           />
 
@@ -342,6 +445,7 @@ export default function UsuariosPage() {
             ) : (
               usuarios.map((u) => {
                 const isProprio = u.id === usuarioLogadoId;
+                const isRemovido = Boolean(u.removido_em);
                 return (
                   <tr key={u.id}>
                     <td>
@@ -356,12 +460,17 @@ export default function UsuariosPage() {
                               </span>
                             )}
                           </div>
-                          <div className="text-[0.6875rem] text-slate-500">ID #{u.id}</div>
+                          <div className="text-[0.6875rem] text-slate-500">
+                            ID #{u.id}
+                            {isRemovido && u.motivo_remocao ? ` • ${u.motivo_remocao}` : ''}
+                          </div>
                         </div>
                       </div>
                     </td>
                     <td>
-                      <span className="text-[0.8125rem] text-slate-500">{u.email}</span>
+                      <span className="text-[0.8125rem] text-slate-500">
+                        {isRemovido ? 'E-mail liberado (arquivado)' : u.email}
+                      </span>
                     </td>
                     <td>
                       <Badge tone={obterBadgeTonePerfil(u.perfil)}>{LABELS_PERFIS[u.perfil]}</Badge>
@@ -372,52 +481,69 @@ export default function UsuariosPage() {
                       </span>
                     </td>
                     <td>
-                      <Badge tone={u.ativo ? 'success' : 'neutral'}>
-                        {u.ativo ? 'Ativo' : 'Inativo'}
+                      <Badge tone={isRemovido ? 'danger' : u.ativo ? 'success' : 'neutral'}>
+                        {isRemovido ? 'Arquivado' : u.ativo ? 'Ativo' : 'Inativo'}
                       </Badge>
                     </td>
                     <td className="text-right">
-                      <div className="inline-flex gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          title="Editar dados cadastrais"
-                          onClick={() => {
-                            setUsuarioEditando(u);
-                            setModalUsuarioAberto(true);
-                          }}
-                        >
-                          Editar
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          title="Redefinir senha de acesso"
-                          onClick={() => setUsuarioRedefinirSenha(u)}
-                        >
-                          Senha
-                        </Button>
-                        <Button
-                          variant={u.ativo && !isProprio ? 'danger-outline' : 'outline'}
-                          size="sm"
-                          disabled={isProprio}
-                          title={
-                            isProprio
-                              ? 'Você não pode desativar sua própria conta'
-                              : u.ativo
-                                ? 'Desativar usuário'
-                                : 'Ativar usuário'
-                          }
-                          onClick={() => handleAlternarStatus(u)}
-                          className={
-                            !isProprio && !u.ativo
-                              ? 'border-success text-success hover:bg-success-bg'
-                              : undefined
-                          }
-                        >
-                          {u.ativo ? 'Desativar' : 'Ativar'}
-                        </Button>
-                      </div>
+                      {isRemovido ? (
+                        <span className="text-xs text-slate-500">Somente rastreabilidade</span>
+                      ) : (
+                        <div className="inline-flex gap-1.5">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            title="Editar dados cadastrais"
+                            onClick={() => {
+                              setUsuarioEditando(u);
+                              setModalUsuarioAberto(true);
+                            }}
+                          >
+                            Editar
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            title="Redefinir senha de acesso"
+                            onClick={() => setUsuarioRedefinirSenha(u)}
+                          >
+                            Senha
+                          </Button>
+                          <Button
+                            variant={u.ativo && !isProprio ? 'danger-outline' : 'outline'}
+                            size="sm"
+                            disabled={isProprio}
+                            title={
+                              isProprio
+                                ? 'Você não pode desativar sua própria conta'
+                                : u.ativo
+                                  ? 'Desativar usuário'
+                                  : 'Ativar usuário'
+                            }
+                            onClick={() => handleAlternarStatus(u)}
+                            className={
+                              !isProprio && !u.ativo
+                                ? 'border-success text-success hover:bg-success-bg'
+                                : undefined
+                            }
+                          >
+                            {u.ativo ? 'Desativar' : 'Ativar'}
+                          </Button>
+                          <Button
+                            variant="danger-outline"
+                            size="sm"
+                            disabled={isProprio}
+                            title={
+                              isProprio
+                                ? 'Você não pode remover sua própria conta'
+                                : 'Remover usuário com segurança'
+                            }
+                            onClick={() => setUsuarioRemovendo(u)}
+                          >
+                            Remover
+                          </Button>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -460,6 +586,22 @@ export default function UsuariosPage() {
           usuario={usuarioRedefinirSenha}
           onClose={() => setUsuarioRedefinirSenha(null)}
           onSalvar={handleSalvarNovaSenha}
+        />
+      )}
+
+      {/* Modal de Remoção Segura de Usuário (SCRUM-408) */}
+      {usuarioRemovendo && usuarioLogado?.perfil === 'ADMINISTRADOR' && (
+        <ModalRemoverUsuario
+          key={usuarioRemovendo.id}
+          usuario={usuarioRemovendo}
+          onClose={() => setUsuarioRemovendo(null)}
+          onRemovido={handleUsuarioRemovido}
+          onDesativado={(usuario) => {
+            setUsuarioRemovendo(null);
+            exibirFeedback(`Usuário "${usuario.nome}" desativado com sucesso.`);
+            void carregarUsuarios();
+            void carregarMetricasGlobais();
+          }}
         />
       )}
     </div>

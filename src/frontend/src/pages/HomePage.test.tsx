@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import HomePage from './HomePage';
 import { dashboardApi } from '../services/api/dashboardApi';
@@ -34,6 +35,41 @@ vi.mock('../services/api/solicitacoesApi', () => ({
   },
 }));
 
+function aprovada(id: number, nome: string) {
+  return {
+    id,
+    solicitante_id: 2,
+    solicitante_nome: nome,
+    origem: 'Sede',
+    destino: `Unidade ${id}`,
+    finalidade: 'Visita técnica',
+    data_saida_desejada: '2026-12-10T09:00:00Z',
+    status: 'APROVADA',
+  } as any;
+}
+
+function mockFila(pendentes: any[], aprovadas: any[]) {
+  vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) =>
+    status === 'APROVADA' ? aprovadas : pendentes,
+  );
+}
+
+function LocalAtual() {
+  const local = useLocation();
+  return <div data-testid="local">{local.pathname + local.search}</div>;
+}
+
+function renderComRotas() {
+  return render(
+    <MemoryRouter initialEntries={['/']}>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/solicitacoes" element={<LocalAtual />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
 describe('HomePage (Central de Operações)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -46,7 +82,7 @@ describe('HomePage (Central de Operações)', () => {
       alertas: { total: 2, veiculos_em_manutencao: 1, motoristas_cnh_vencida: 1 },
     });
 
-    vi.mocked(solicitacoesApi.listar).mockResolvedValue([
+    mockFila([
       {
         id: 42,
         solicitante_id: 1,
@@ -57,7 +93,7 @@ describe('HomePage (Central de Operações)', () => {
         data_saida_desejada: '2026-11-10T09:00:00Z',
         status: 'PENDENTE_APROVACAO',
       } as any,
-    ]);
+    ], []);
   });
 
   it('deve renderizar os indicadores da API REST e a fila de solicitações pendentes', async () => {
@@ -178,6 +214,204 @@ describe('HomePage (Central de Operações)', () => {
     expect(screen.queryByText('Nova Solicitação')).not.toBeInTheDocument();
     expect(screen.queryByText('Ver Agenda')).not.toBeInTheDocument();
     expect(dashboardApi.consultar).not.toHaveBeenCalled();
+  });
+
+  describe('SCRUM-318: aprovadas aguardando agendamento', () => {
+    it('não mostra "Fila limpa" quando há aprovada sem viagem e oferece Agendar', async () => {
+      mockFila([], [aprovada(7, 'Joana Lima')]);
+      const user = userEvent.setup();
+      renderComRotas();
+
+      expect(await screen.findByText('Aguardando agendamento')).toBeInTheDocument();
+      expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+      expect(screen.getByText('Nenhuma solicitação aguardando aprovação.')).toBeInTheDocument();
+      expect(screen.getByText('Joana Lima')).toBeInTheDocument();
+      expect(solicitacoesApi.listar).toHaveBeenCalledWith('APROVADA');
+
+      await user.click(screen.getByRole('button', { name: 'Agendar a solicitação #7' }));
+      expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
+    });
+
+    it('usa o total do dashboard no cartão, no singular e no plural', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        periodo: { inicio: null, fim: null },
+        solicitacoes_pendentes: 0,
+        solicitacoes_aguardando_agendamento: 1,
+        viagens_em_andamento: 0,
+        veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
+        alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
+      });
+      mockFila([], [aprovada(7, 'Joana Lima')]);
+      const { unmount } = renderComRotas();
+      expect(await screen.findByText('1 aprovada aguardando agendamento')).toBeInTheDocument();
+      unmount();
+
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        periodo: { inicio: null, fim: null },
+        solicitacoes_pendentes: 2,
+        solicitacoes_aguardando_agendamento: 3,
+        viagens_em_andamento: 0,
+        veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
+        alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
+      });
+      renderComRotas();
+      expect(await screen.findByText('3 aprovadas aguardando agendamento')).toBeInTheDocument();
+    });
+
+    it('sem pendentes, o cartão leva às aprovadas', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        periodo: { inicio: null, fim: null },
+        solicitacoes_pendentes: 0,
+        solicitacoes_aguardando_agendamento: 2,
+        viagens_em_andamento: 0,
+        veiculos_disponiveis: { total: 0, administrativa: 0, svo: 0 },
+        alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
+      });
+      mockFila([], [aprovada(7, 'Joana Lima'), aprovada(8, 'Rui Costa')]);
+      const user = userEvent.setup();
+      renderComRotas();
+
+      await user.click(await screen.findByText('2 aprovadas aguardando agendamento'));
+      expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
+    });
+
+    it('com mais de 4 aprovadas, mostra 4 e um atalho para ver todas', async () => {
+      mockFila([], [1, 2, 3, 4, 5, 6].map((i) => aprovada(i, `Pessoa ${i}`)));
+      const user = userEvent.setup();
+      renderComRotas();
+
+      expect(await screen.findByText('Pessoa 4')).toBeInTheDocument();
+      expect(screen.queryByText('Pessoa 5')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /Agendar a solicitação/ })).toHaveLength(4);
+      await user.click(screen.getByRole('button', { name: 'Ver as 6 aprovadas' }));
+      expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
+    });
+
+    it('se a lista de aprovadas falhar, mostra o erro e não "Fila limpa"', async () => {
+      vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) => {
+        if (status === 'APROVADA') throw new Error('falhou');
+        return [];
+      });
+      renderComRotas();
+
+      expect(await screen.findByText('Falha na comunicação')).toBeInTheDocument();
+      expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+    });
+
+    it('Gestor SVO não consulta as aprovadas da frota administrativa', async () => {
+      logarComo(PERFIS.GESTOR_SVO);
+      renderComRotas();
+      await waitFor(() => expect(dashboardApi.consultar).toHaveBeenCalled());
+      expect(solicitacoesApi.listar).not.toHaveBeenCalledWith('APROVADA');
+      expect(screen.queryByText(/aguardando agendamento/)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('SCRUM-400: indicadores no escopo do perfil', () => {
+    const base = {
+      periodo: { inicio: null, fim: null },
+      viagens_em_andamento: 2,
+      alertas: { total: 1, veiculos_em_manutencao: 1, motoristas_cnh_vencida: 0 },
+    };
+
+    it('Gestor SVO vê a fila de ordens SVO, não as solicitações administrativas', async () => {
+      logarComo(PERFIS.GESTOR_SVO);
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: false, svo: true },
+        solicitacoes_pendentes: null,
+        solicitacoes_aguardando_agendamento: null,
+        ordens_svo_aguardando_alocacao: 5,
+        viagens_em_andamento_por_frota: { administrativa: null, svo: 2 },
+        veiculos_disponiveis: { total: 2, administrativa: null, svo: 2 },
+      });
+      renderComRotas();
+
+      expect(await screen.findByText('Ordens SVO aguardando alocação')).toBeInTheDocument();
+      expect(screen.getByText('5')).toBeInTheDocument();
+      expect(screen.queryByText('Solicitações pendentes')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Frota SVO')).toHaveLength(2);
+      expect(screen.queryByText(/Adm./)).not.toBeInTheDocument();
+    });
+
+    it('Gestor de Frota vê só a frota administrativa nos cartões', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: true, svo: false },
+        solicitacoes_pendentes: 1,
+        solicitacoes_aguardando_agendamento: 0,
+        ordens_svo_aguardando_alocacao: null,
+        viagens_em_andamento_por_frota: { administrativa: 2, svo: null },
+        veiculos_disponiveis: { total: 3, administrativa: 3, svo: null },
+      });
+      renderComRotas();
+
+      expect(await screen.findAllByText('Frota administrativa')).toHaveLength(2);
+      expect(screen.queryByText(/SVO/)).not.toBeInTheDocument();
+    });
+
+    it('Administrador vê as duas frotas separadas', async () => {
+      logarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: true, svo: true },
+        solicitacoes_pendentes: 1,
+        solicitacoes_aguardando_agendamento: 0,
+        ordens_svo_aguardando_alocacao: 0,
+        viagens_em_andamento_por_frota: { administrativa: 1, svo: 1 },
+        veiculos_disponiveis: { total: 4, administrativa: 3, svo: 1 },
+      });
+      renderComRotas();
+
+      expect(await screen.findByText('1 Adm. • 1 SVO')).toBeInTheDocument();
+      expect(screen.getByText('3 Adm. • 1 SVO')).toBeInTheDocument();
+    });
+
+    it('com falha nos indicadores, mostra "—" e "indisponível" em vez de zero e "nenhum impedido"', async () => {
+      vi.mocked(dashboardApi.consultar).mockRejectedValueOnce(new Error('offline'));
+      renderComRotas();
+
+      expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
+      expect(screen.getAllByText('—')).toHaveLength(4);
+      expect(screen.queryByText('0')).not.toBeInTheDocument();
+      expect(screen.getAllByText('Indicador indisponível')).toHaveLength(4);
+      expect(screen.getAllByText('Indicador indisponível no momento.')).toHaveLength(2);
+      expect(screen.queryByText('Nenhum condutor impedido pela validade cadastrada.')).not.toBeInTheDocument();
+      expect(screen.queryByText('Toda a frota operacional ativa no pátio.')).not.toBeInTheDocument();
+    });
+
+    it('ao trocar de conta e falhar a consulta, descarta indicadores anteriores desatualizados', async () => {
+      vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+        ...base,
+        escopo: { administrativa: true, svo: false },
+        solicitacoes_pendentes: 4,
+        solicitacoes_aguardando_agendamento: 0,
+        ordens_svo_aguardando_alocacao: null,
+        viagens_em_andamento_por_frota: { administrativa: 2, svo: null },
+        veiculos_disponiveis: { total: 3, administrativa: 3, svo: null },
+      });
+      const { rerender } = render(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findAllByText('Frota administrativa')).toHaveLength(2);
+      expect(screen.getByText('4')).toBeInTheDocument();
+
+      logarComo(PERFIS.GESTOR_SVO);
+      vi.mocked(dashboardApi.consultar).mockRejectedValueOnce(new Error('sem associação'));
+      rerender(
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>,
+      );
+
+      expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
+      expect(screen.queryByText('4')).not.toBeInTheDocument();
+      expect(screen.queryByText('Frota administrativa')).not.toBeInTheDocument();
+      expect(screen.getAllByText('—')).toHaveLength(4);
+    });
   });
 });
 

@@ -6,7 +6,7 @@ import { solicitacoesApi } from '../services/api/solicitacoesApi';
 import type { IndicacaoCnh, Motorista } from '../types/motorista';
 import type { SolicitacaoViagem } from '../types/solicitacao';
 import type { Veiculo } from '../types/veiculo';
-import { documentosApi, type DocumentoComAlerta } from '../services/api/documentosApi';
+import { documentosApi } from '../services/api/documentosApi';
 import MotoristasPage from './MotoristasPage';
 import MultasPage from './MultasPage';
 import { ModalAnaliseSolicitacao } from './solicitacoes/ModalAnaliseSolicitacao';
@@ -132,14 +132,32 @@ describe('análise da solicitação', () => {
 describe('alerta de vencimentos em Multas', () => {
   it('separa vencidos e a vencer, e destaca as CNHs', async () => {
     vi.mocked(motoristasApi.listar).mockResolvedValue([]);
-    const doc = (id: number, tipo: string, status: DocumentoComAlerta['status_vencimento']) =>
-      ({ id, tipo_documento: tipo, status_vencimento: status, data_vencimento: '2026-11-28', dias_para_vencimento: 0 }) as unknown as DocumentoComAlerta;
-    vi.mocked(documentosApi.listarVencimentos).mockResolvedValue([
-      doc(1, 'CNH', 'VENCIDO'), doc(2, 'CNH', 'PROXIMO_VENCIMENTO'), doc(3, 'CRLV', 'PROXIMO_VENCIMENTO'), doc(4, 'CNH', 'VALIDO'),
-    ]);
+    // SCRUM-403: os números vêm do resumo do servidor, que cobre o escopo inteiro (acima de 200)
+    vi.mocked(documentosApi.listarVencimentos).mockResolvedValue({
+      itens: [],
+      resumo: {
+        total: 412,
+        por_status: { VENCIDO: 230, PROXIMO_VENCIMENTO: 150, VALIDO: 32, REVISAO_CADASTRAL: 0 },
+        cnh: { VENCIDO: 12, PROXIMO_VENCIMENTO: 7, VALIDO: 3, REVISAO_CADASTRAL: 0 },
+      },
+      pagina: 1,
+      limite: 1,
+      total_filtrado: 380,
+    });
     render(<MultasPage />);
 
-    expect(await screen.findByText(/1 documento\(s\) vencido\(s\) e 2 com vencimento próximo/)).toBeTruthy();
-    expect(screen.getByText(/1 CNH vencida\(s\), que impedem escalar o motorista, e 1 CNH a vencer/)).toBeTruthy();
+    expect(await screen.findByText(/230 documento\(s\) vencido\(s\) e 150 com vencimento próximo/)).toBeTruthy();
+    expect(screen.getByText(/12 CNH vencida\(s\), que impedem escalar o motorista, e 7 CNH a vencer/)).toBeTruthy();
+    expect(documentosApi.listarVencimentos).toHaveBeenCalledWith({ situacao: 'ALERTAS', limite: 1 });
+  });
+
+  it('sem o resumo de documentos, avisa a falha e não mostra alerta inventado', async () => {
+    vi.mocked(motoristasApi.listar).mockResolvedValue([]);
+    vi.mocked(documentosApi.listarVencimentos).mockRejectedValue(new Error('offline'));
+    render(<MultasPage />);
+
+    expect(await screen.findByText(/alertas de vencimento\) não puderam ser carregadas/)).toBeTruthy();
+    expect(screen.queryByText(/Atenção operacional/)).toBeNull();
+    expect(screen.queryByText(/Revisão cadastral de documentos/)).toBeNull();
   });
 });

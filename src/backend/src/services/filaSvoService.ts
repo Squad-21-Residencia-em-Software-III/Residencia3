@@ -81,7 +81,7 @@ export async function reavaliarFilaSvo(trx: Knex.Transaction, usuarioId: number)
       // Conferir o fim previsto aqui seria bloqueio novo, pendente de aprovação (docs/scrum-309).
       // dataCivilDoBanco: o toISOString anterior recuava um dia em processo com fuso positivo.
       const validade = dataCivilDoBanco(motorista?.validade_cnh);
-      livre = Boolean(veiculo && veiculo.tipo_frota === 'SVO' && veiculo.status !== 'MANUTENCAO' &&
+      livre = Boolean(veiculo && veiculo.tipo_frota === 'SVO' && !['MANUTENCAO', 'INATIVO'].includes(veiculo.status) &&
         ordem.capacidade_utilizada > 0 && ordem.capacidade_utilizada <= 4 &&
         ordem.capacidade_utilizada <= veiculo.capacidade_maxima && motorista && motorista.tipo_motorista === 'SVO' &&
         !['INATIVO', 'AFASTADO'].includes(motorista.status) &&

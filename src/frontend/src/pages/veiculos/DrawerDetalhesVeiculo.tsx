@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from 'react';
+import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -6,9 +6,11 @@ import {
   Gauge,
   History,
   Pencil,
+  Power,
+  PowerOff,
   Users,
 } from 'lucide-react';
-import { Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
+import { Alert, Badge, Button, Drawer, PlacaMercosul, type BadgeTone } from '../../components/ui';
 import type { Veiculo } from '../../types/veiculo';
 import type { Manutencao } from '../../types/manutencao';
 import type { Abastecimento } from '../../types/abastecimento';
@@ -20,6 +22,7 @@ import { cn } from '../../utils/cn';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { rotuloCapacidade } from '../../utils/capacidadeVeiculo';
 import { usePermissao } from '../../utils/permissoes';
+import { SecaoDocumentosVeiculo } from './SecaoDocumentosVeiculo';
 
 interface DrawerDetalhesVeiculoProps {
   veiculo: Veiculo | null;
@@ -28,7 +31,17 @@ interface DrawerDetalhesVeiculoProps {
   onNovoAbastecimento?: (veiculo: Veiculo) => void;
   onNovaMulta?: (veiculo: Veiculo) => void;
   onEditar?: (veiculo: Veiculo) => void;
+  /** Inativar ou reativar (SCRUM-407); só para quem gerencia a frota do veículo. */
+  onAlterarSituacao?: (veiculo: Veiculo) => void;
 }
+
+const ROTULO_STATUS: Record<string, string> = {
+  DISPONIVEL: 'Disponível',
+  RESERVADO: 'Reservado',
+  EM_USO: 'Em Uso',
+  MANUTENCAO: 'Em Manutenção',
+  INATIVO: 'Inativo',
+};
 
 function obterBadgeToneStatus(status: string): BadgeTone {
   switch (status) {
@@ -38,6 +51,10 @@ function obterBadgeToneStatus(status: string): BadgeTone {
       return 'danger';
     case 'EM_VIAGEM':
     case 'ALOCADO':
+      return 'info';
+    case 'RESERVADO':
+      return 'warning';
+    case 'EM_USO':
       return 'info';
     case 'INATIVO':
     default:
@@ -51,6 +68,7 @@ export function DrawerDetalhesVeiculo({
   onNovoAbastecimento,
   onNovaMulta,
   onEditar,
+  onAlterarSituacao,
 }: DrawerDetalhesVeiculoProps) {
   const navigate = useNavigate();
   const { pode, podeVerDetalhesDaFrota } = usePermissao();
@@ -62,6 +80,7 @@ export function DrawerDetalhesVeiculo({
   const veManutencoes = veDetalhes && pode('manutencoes.acessar');
   const veAbastecimentos = veDetalhes && pode('abastecimentos.acessar');
   const veMultas = veDetalhes && pode('multas.acessar');
+  const gerenciaDocumentos = veDetalhes && pode('documentos.gerenciar');
   // Lotação da cabine SVO (SCRUM-175/181), separada da capacidade de corpos
   const mostraCabine = veiculoState?.tipo_frota === 'SVO' && recursoAtivo('lotacaoCabine');
 
@@ -78,17 +97,23 @@ export function DrawerDetalhesVeiculo({
   const [erroAbastecimentos, setErroAbastecimentos] = useState<string | null>(null);
   const [erroMultas, setErroMultas] = useState<string | null>(null);
 
+  const requisicaoHistoricoRef = useRef(0);
+
   const carregarDadosHistorico = useCallback(async () => {
     if (!veiculoState) return;
+    const requisicaoId = ++requisicaoHistoricoRef.current;
+    const veiculoIdAlvo = veiculoState.id;
     setErroManutencoes(null);
     setErroAbastecimentos(null);
     setErroMultas(null);
 
     const [mRes, aRes, muRes] = await Promise.allSettled([
-      veManutencoes ? manutencoesApi.listarPorVeiculo(veiculoState.id) : Promise.resolve([]),
-      veAbastecimentos ? abastecimentosApi.listarPorVeiculo(veiculoState.id) : Promise.resolve([]),
+      veManutencoes ? manutencoesApi.listarPorVeiculo(veiculoIdAlvo) : Promise.resolve([]),
+      veAbastecimentos ? abastecimentosApi.listarPorVeiculo(veiculoIdAlvo) : Promise.resolve([]),
       veMultas ? multasApi.listar() : Promise.resolve([]),
     ]);
+
+    if (requisicaoHistoricoRef.current !== requisicaoId) return;
 
     if (mRes.status === 'fulfilled') {
       setManutencoes(mRes.value);
@@ -103,14 +128,17 @@ export function DrawerDetalhesVeiculo({
     }
 
     if (muRes.status === 'fulfilled') {
-      setMultas(muRes.value.filter((m) => m.veiculo_id === veiculoState.id));
+      setMultas(muRes.value.filter((m) => m.veiculo_id === veiculoIdAlvo));
     } else {
       setErroMultas('Falha ao consultar multas do veículo.');
     }
   }, [veiculoState, veManutencoes, veAbastecimentos, veMultas]);
 
   useEffect(() => {
-    carregarDadosHistorico();
+    void carregarDadosHistorico();
+    return () => {
+      requisicaoHistoricoRef.current += 1;
+    };
   }, [carregarDadosHistorico]);
 
   const dadosVeiculo = useMemo(() => {
@@ -121,8 +149,9 @@ export function DrawerDetalhesVeiculo({
       (acc, a) => acc + Number(a.valor_total || 0),
       0,
     );
-    const ultimasManutencoes = [...manutencoes].slice(-3).reverse();
-    const ultimosAbastecimentos = [...abastecimentos].slice(-3).reverse();
+    // A API devolve do mais recente para o mais antigo (SCRUM-404)
+    const ultimasManutencoes = manutencoes.slice(0, 3);
+    const ultimosAbastecimentos = abastecimentos.slice(0, 3);
     const multasPendentes = multas.filter((m) => m.status_pagamento === 'PENDENTE');
 
     return {
@@ -138,6 +167,7 @@ export function DrawerDetalhesVeiculo({
   }, [veiculoState, manutencoes, abastecimentos, multas]);
 
   if (!veiculoState) return null;
+  const inativo = veiculoState.status === 'INATIVO';
 
   return (
     <Drawer
@@ -166,40 +196,49 @@ export function DrawerDetalhesVeiculo({
             <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
               <span>Status:</span>
               <Badge tone={obterBadgeToneStatus(veiculoState.status)}>
-                {veiculoState.status === 'DISPONIVEL'
-                  ? 'Disponível'
-                  : veiculoState.status === 'MANUTENCAO'
-                    ? 'Em Manutenção'
-                    : veiculoState.status}
+                {ROTULO_STATUS[veiculoState.status] ?? veiculoState.status}
               </Badge>
             </div>
           </div>
         </div>
       }
-      footer={
-        <div className="flex w-full items-center justify-between gap-3">
-          {onEditar ? (
+      footer={onEditar || onAlterarSituacao ? (
+        <div className="flex w-full flex-wrap items-center justify-end gap-3">
+          {onAlterarSituacao && (
             <Button
-              variant="outline"
+              variant={inativo ? 'outline' : 'danger-outline'}
               size="sm"
-              onClick={() => {
-                onClose();
-                onEditar(veiculoState);
-              }}
+              onClick={() => onAlterarSituacao(veiculoState)}
             >
-              <Pencil size={13} className="mr-1" /> Editar Veículo
+              {inativo ? (
+                <><Power size={13} className="mr-1" aria-hidden="true" /> Reativar Veículo</>
+              ) : (
+                <><PowerOff size={13} className="mr-1" aria-hidden="true" /> Inativar Veículo</>
+              )}
             </Button>
-          ) : (
-            <div />
           )}
-
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            Fechar
+          {onEditar && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              onClose();
+              onEditar(veiculoState);
+            }}
+          >
+            <Pencil size={13} className="mr-1" /> Editar Veículo
           </Button>
+          )}
         </div>
-      }
+      ) : undefined}
     >
       <div className="flex flex-col gap-6">
+        {inativo && (
+          <Alert tone="warning">
+            Veículo inativo: fora de circulação, não pode ser agendado, alocado nem abastecido. Manutenções continuam
+            permitidas e o histórico está disponível abaixo.
+          </Alert>
+        )}
         {/* 1. Barra de Ações Rápidas (só as que o perfil pode usar neste veículo) */}
         {(onNovoAbastecimento || onNovaMulta) && (
           <div>
@@ -343,6 +382,9 @@ export function DrawerDetalhesVeiculo({
             </div>
           </div>
         )}
+
+        {/* Documentos e vencimentos (SCRUM-402) */}
+        {gerenciaDocumentos && veiculoState && <SecaoDocumentosVeiculo veiculoId={veiculoState.id} />}
 
         {/* 4. Histórico Recente de Manutenções */}
         {veManutencoes && (

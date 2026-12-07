@@ -54,7 +54,8 @@ const doEscopo = (escopo: EscopoNotificacoes, conexao: Knex) =>
 // Prova do vínculo com o registro agora, e não quando o aviso foi criado. Só com a linha da página
 const PROVAS: Record<ReferenciaNotificacao, Partial<Record<VinculoComRegistro, string>>> = {
   SOLICITACAO_VIAGEM: {
-    solicitante: 'SELECT 1 FROM solicitacoes_viagem r WHERE r.id = notificacoes.referencia_id AND r.solicitante_id = notificacoes.usuario_id',
+    solicitante:
+      'SELECT 1 FROM solicitacoes_viagem r WHERE r.id = notificacoes.referencia_id AND r.solicitante_id = notificacoes.usuario_id AND r.excluida_em IS NULL',
   },
   VIAGEM_FROTA: {
     solicitante: `SELECT 1 FROM viagens_frota r JOIN solicitacoes_viagem s ON s.id = r.solicitacao_id
@@ -71,12 +72,21 @@ const PROVAS: Record<ReferenciaNotificacao, Partial<Record<VinculoComRegistro, s
   },
 };
 
-/** Aviso sem registro de origem é livre. Tipo desconhecido, ou que o perfil não acessa, não é. */
+const TABELAS_COM_EXCLUSAO_LOGICA: Partial<Record<ReferenciaNotificacao, string>> = {
+  SOLICITACAO_VIAGEM: 'solicitacoes_viagem',
+  SOLICITACAO_SVO: 'solicitacoes_svo',
+};
+
+/** Aviso sem registro de origem é livre. Tipo desconhecido, ou que o perfil não acessa, ou origem excluída logicamente, não é. */
 function temAcessoSql({ acesso }: EscopoNotificacoes): string {
   const casos = (Object.keys(PROVAS) as ReferenciaNotificacao[]).map((tipo) => {
     const vinculo = acesso[tipo];
     const prova = vinculo === undefined ? undefined : PROVAS[tipo][vinculo];
-    const condicao = vinculo === 'gestao' ? 'true' : prova ? `EXISTS (${prova})` : 'false';
+    const tabelaExclusao = TABELAS_COM_EXCLUSAO_LOGICA[tipo];
+    const condicaoGestao = tabelaExclusao
+      ? `NOT EXISTS (SELECT 1 FROM ${tabelaExclusao} r WHERE r.id = notificacoes.referencia_id AND r.excluida_em IS NOT NULL)`
+      : 'true';
+    const condicao = vinculo === 'gestao' ? condicaoGestao : prova ? `EXISTS (${prova})` : 'false';
     return `WHEN referencia_tipo = '${tipo}' AND operacao = '${OPERACAO_DA_REFERENCIA[tipo]}' THEN ${condicao}`;
   });
   return `CASE WHEN referencia_tipo IS NULL THEN true ${casos.join(' ')} ELSE false END`;
@@ -89,8 +99,10 @@ const TABELAS_REFERENCIA: Record<ReferenciaNotificacao, string> = {
 
 export const notificacaoModel = {
   async obterAutorizada(escopo: EscopoNotificacoes, id: number, conexao: Knex = db): Promise<Notificacao | undefined> {
-    const existe = (Object.keys(TABELAS_REFERENCIA) as ReferenciaNotificacao[]).map((tipo) =>
-      `WHEN '${tipo}' THEN EXISTS (SELECT 1 FROM ${TABELAS_REFERENCIA[tipo]} r WHERE r.id = notificacoes.referencia_id)`);
+    const existe = (Object.keys(TABELAS_REFERENCIA) as ReferenciaNotificacao[]).map((tipo) => {
+      const filtroAtivo = TABELAS_COM_EXCLUSAO_LOGICA[tipo] ? ' AND r.excluida_em IS NULL' : '';
+      return `WHEN '${tipo}' THEN EXISTS (SELECT 1 FROM ${TABELAS_REFERENCIA[tipo]} r WHERE r.id = notificacoes.referencia_id${filtroAtivo})`;
+    });
     return doEscopo(escopo, conexao).where({ id }).whereRaw(temAcessoSql(escopo))
       .whereRaw(`(referencia_tipo IS NULL OR CASE referencia_tipo ${existe.join(' ')} ELSE false END)`).first(...CAMPOS);
   },

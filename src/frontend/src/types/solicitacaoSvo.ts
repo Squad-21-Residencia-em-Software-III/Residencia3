@@ -60,6 +60,8 @@ export interface SolicitacaoSvoDetalhada extends SolicitacaoSvo {
     cancelamento_mensagem_publica: string | null;
   };
   ordem: OrdemSvo | null;
+  /** Indica se existe qualquer ordem SVO vinculada (ativa ou histórica/cancelada), bloqueando exclusão lógica (SCRUM-317). */
+  possui_vinculo_operacional?: boolean;
 }
 
 /** GET /solicitacoes-svo?pagina=&limite=&status= (limite máximo 100). */
