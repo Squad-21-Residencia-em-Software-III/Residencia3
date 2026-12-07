@@ -27,7 +27,7 @@ vi.mock('../services/api/motoristasApi', () => ({
   motoristasApi: { listar: vi.fn(), buscarMeuPerfil: vi.fn() },
 }));
 vi.mock('../services/api/manutencoesApi', () => ({
-  manutencoesApi: { listarTodas: vi.fn(), criar: vi.fn() },
+  manutencoesApi: { listarPaginado: vi.fn(), criar: vi.fn() },
 }));
 
 const veiculoSvo: Veiculo = {
@@ -66,7 +66,17 @@ beforeEach(() => {
   // O veículo SVO vem primeiro: antes, era ele que ficava pré-selecionado
   vi.mocked(veiculosApi.listar).mockResolvedValue([veiculoSvo, veiculoAdm]);
   vi.mocked(motoristasApi.listar).mockResolvedValue([]);
-  vi.mocked(manutencoesApi.listarTodas).mockResolvedValue([]);
+  vi.mocked(manutencoesApi.listarPaginado).mockResolvedValue({
+    dados: [],
+    paginacao: { pagina: 1, limite: 10, total: 0, totalPaginas: 0 },
+    resumo: {
+      total_registros: 0,
+      custo_total: 0,
+      custo_medio: 0,
+      por_status: { agendada: 0, em_andamento: 0, concluida: 0 },
+      por_tipo: { preventiva: 0, corretiva: 0 },
+    },
+  });
   vi.mocked(manutencoesApi.criar).mockResolvedValue({} as never);
 });
 

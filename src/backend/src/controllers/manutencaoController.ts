@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { historicoManutencaoQuerySchema } from '../validators/historicoPaginadoSchema';
 import { manutencaoService } from '../services/manutencaoService';
 import {
   criarManutencaoSchema,
@@ -58,6 +59,11 @@ export const manutencaoController = {
     const autor = usuarioAutenticado(req);
     await manutencaoService.excluir(id, autor.id);
     res.status(204).send();
+  },
+
+  async listar(req: Request, res: Response): Promise<void> {
+    const query = historicoManutencaoQuerySchema.parse(req.query);
+    res.json(await manutencaoService.listar(query, usuarioAutenticado(req)));
   },
 
   async listarPorVeiculo(req: Request, res: Response): Promise<void> {

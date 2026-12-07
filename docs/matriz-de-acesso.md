@@ -34,14 +34,14 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /veiculos/svo/disponiveis`, `/svo/ocupacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `POST /veiculos`, `PUT /veiculos/:id` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
 | `PATCH /veiculos/:id/inativar`, `/reativar` (SCRUM-407) | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
-| `POST /abastecimentos`, `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | ✅ | ❌ | 🔗¹ | 🔗¹ | ❌ |
+| `POST /abastecimentos`, `GET /abastecimentos` (consolidado, filtrado, agregado e paginado no servidor, SCRUM-404), `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | 🔗⁶ | ❌ | 🔗¹ | 🔗¹ | ❌ |
 | `GET /solicitacoes-viagem` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/minhas` | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ |
 | `POST /solicitacoes-viagem` | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/:id/disponibilidade` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `PATCH /solicitacoes-viagem/:id/aprovar`, `/recusar` | 🔗⁵ | ❌ | 🔗⁵ | ❌ | ❌ | ❌ | ❌ |
 | `DELETE /solicitacoes-viagem/:id` (exclusão lógica elegível sem viagem vinculada, SCRUM-317) | ✅ | 🔗⁴ | ✅ | 🔗⁴ | ❌ | ❌ | ❌ |
-| `/manutencoes` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `/manutencoes` (todas, incluindo `GET /manutencoes` consolidado, filtrado, agregado e paginado no servidor, SCRUM-404) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `GET /documentos/vencimentos` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET` / `POST /documentos/veiculos/:veiculoId`, `PUT /documentos/veiculos/:veiculoId/:id` (SCRUM-402) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `/multas` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
@@ -109,6 +109,8 @@ Outras proteções que já existiam:
 | Disponibilidade | Gestor de Frota e Administrador | RF16 |
 | Cadastro e correção de CNH (SCRUM-308) | Administrador nos dois tipos, Gestor de Frota no FROTA, Gestor SVO associado no SVO. **Pendente de confirmação institucional por ação e unidade.** | Regra 6 e descrição do perfil Gestor de Frota ("cadastros de motoristas") |
 | Conferência manual da CNH (SCRUM-310) | Mesma competência do cadastro de CNH. **Pendente de aceite da FSPH sobre responsáveis, finalidade, fontes, frequência e retenção.** | Regra 6; procedimento em `docs/scrum-310-conferencia-cnh.md` |
+| Veículos para Solicitante (SCRUM-326) | O perfil Solicitante não possui acesso a `GET /veiculos` nem às rotas `/veiculos/*` (recebe 403 no servidor; menu oculto e rota bloqueada por URL no frontend). | Matriz de acesso (`GET /veiculos` = ❌ para `SOL`), `veiculoRoutes.ts` e `matrizAcesso.test.ts` |
+| Conta de motorista vs cadastro operacional (SCRUM-314 / SCRUM-326) | Criar usuário com perfil `MOTORISTA_FROTA` ou `MOTORISTA_SVO` cria apenas a conta; a habilitação operacional (listagem em Motoristas e elegibilidade para escalação em viagens/ordens) exige cadastro válido de CNH pelo gestor competente. | Separação entre `usuarios` e `motoristas`, sem registros fictícios nem alocação sem CNH válida |
 
 ### Navegação da SCRUM-166
 

@@ -70,16 +70,25 @@ export function ModalManutencoesVeiculo({
   const [descricao, setDescricao] = useState<string>('');
   const [atualizarStatusVeiculo, setAtualizarStatusVeiculo] = useState<boolean>(false);
   const [erro, setErro] = useState<string>('');
+  // SCRUM-404: falha na carga não pode parecer "nenhuma manutenção"
+  const [erroCarga, setErroCarga] = useState<string | null>(null);
 
   const carregarManutencoes = useCallback(async () => {
     try {
+      setErroCarga(null);
       const lista = await manutencoesApi.listarPorVeiculo(veiculo.id);
       setManutencoes(lista);
+    } catch (e) {
+      setErroCarga(mensagemDeErro(e));
+      return;
+    }
+    try {
+      // Só atualiza o status exibido do veículo; sem ele, o modal segue com o dado recebido
       const veiculos = await veiculosApi.listar();
       const vAtual = veiculos.find((v) => v.id === veiculo.id);
       if (vAtual) setVeiculoAtual(vAtual);
     } catch {
-      // Ignora erro inicial
+      // mantém o veículo recebido por props
     }
   }, [veiculo.id]);
 
@@ -320,7 +329,16 @@ export function ModalManutencoesVeiculo({
               </Button>
             </div>
 
-            {manutencoes.length === 0 ? (
+            {erroCarga ? (
+              <Alert tone="danger">
+                <span className="flex flex-wrap items-center justify-between gap-2">
+                  <span>Não foi possível carregar as manutenções: {erroCarga}</span>
+                  <Button variant="outline" size="sm" onClick={() => void carregarManutencoes()}>
+                    Tentar novamente
+                  </Button>
+                </span>
+              </Alert>
+            ) : manutencoes.length === 0 ? (
               <EmptyState
                 icon={<Wrench size={28} />}
                 title="Nenhuma manutenção registrada para este veículo."
