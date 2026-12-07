@@ -19,7 +19,7 @@ export function SaltoConteudo() {
     <a
       href={`#${ID_CONTEUDO}`}
       onClick={irParaConteudo}
-      className="sr-only rounded-lg bg-primary px-4 py-3 font-display text-sm font-semibold text-white focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[300]"
+      className="sr-only rounded-lg bg-action-primary px-4 py-3 font-display text-sm font-semibold text-on-action focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[300]"
     >
       Pular para o conteúdo
     </a>

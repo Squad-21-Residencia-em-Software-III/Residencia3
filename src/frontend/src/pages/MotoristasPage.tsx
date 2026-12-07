@@ -52,13 +52,13 @@ const STATUS_MAP: Record<
     label: 'Em Viagem',
     tone: 'info',
     metricTone: 'primary',
-    activeClass: 'border-primary bg-primary text-white',
+    activeClass: 'border-primary bg-action-primary text-on-action',
   },
   AFASTADO: {
     label: 'Afastado',
     tone: 'danger',
     metricTone: 'danger',
-    activeClass: 'border-danger bg-danger text-white',
+    activeClass: 'border-danger bg-action-danger text-on-action',
   },
   INATIVO: {
     label: 'Inativo',

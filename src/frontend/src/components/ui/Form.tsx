@@ -83,7 +83,7 @@ type InputProps = InputHTMLAttributes<HTMLInputElement> & { label?: string } & A
 
 // Foco: além da borda, um anel (a cor sozinha não basta para indicar foco; WCAG 2.4.7 e 1.4.11)
 const BASE_INPUT_CLASSES =
-  'min-h-[42px] w-full rounded-md border-[1.5px] border-border bg-surface px-3 py-2.5 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/35 aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0 md:px-3.5';
+  'min-h-[42px] w-full rounded-md border-[1.5px] border-control-border bg-surface px-3 py-2.5 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-primary/35 aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0 md:px-3.5';
 
 export function Input({ label, className, id, descricao, erro, ...rest }: InputProps) {
   const autoId = useId();
@@ -165,7 +165,7 @@ export function Textarea({ label, className, id, rows = 3, descricao, erro, ...r
       id={textareaId}
       rows={rows}
       className={cn(
-        'w-full resize-y rounded-md border-[1.5px] border-border bg-surface px-3 py-2.5 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:px-3.5',
+        'w-full resize-y rounded-md border-[1.5px] border-control-border bg-surface px-3 py-2.5 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:px-3.5',
         className,
       )}
       {...rest}

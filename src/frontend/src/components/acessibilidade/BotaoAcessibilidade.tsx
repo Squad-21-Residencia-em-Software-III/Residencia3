@@ -18,7 +18,6 @@ export function BotaoAcessibilidade({
   className?: string;
   superficie?: 'clara' | 'escura';
   formato?: 'pilula' | 'circular';
-  /** No portal público exibe também o seletor de tema; no login fica apenas acessibilidade. */
   mostrarTema?: boolean;
 }) {
   const [aberto, setAberto] = useState(false);

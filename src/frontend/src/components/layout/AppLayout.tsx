@@ -187,7 +187,7 @@ export function AppLayout({
               acc.push(
                 <div
                   key={`section-${item.section}`}
-                  className="px-3.5 pt-4 pb-1.5 font-display text-xs font-bold tracking-wider text-slate-400/55 uppercase"
+                  className="px-3.5 pt-4 pb-1.5 font-display text-xs font-bold tracking-wider text-white/75 uppercase"
                 >
                   {item.section}
                 </div>
@@ -213,7 +213,7 @@ export function AppLayout({
                     'group relative flex w-full items-center gap-3 overflow-hidden rounded-md border px-3 py-2 text-left text-sm font-semibold tracking-tight whitespace-nowrap no-underline transition-all duration-150',
                     isActive
                       ? 'border-white/90 bg-white font-bold text-navy-900 shadow-md hover:bg-white hover:text-navy-900'
-                      : 'border-transparent bg-transparent text-slate-400 hover:bg-white/6 hover:text-white',
+                      : 'border-transparent bg-transparent text-white/75 hover:bg-white/6 hover:text-white',
                     isCompact && 'md:justify-center md:gap-0 md:px-0'
                   )
                 }
@@ -277,7 +277,7 @@ export function AppLayout({
                   <strong className="truncate font-display text-xs font-semibold text-slate-100">
                     {user.name}
                   </strong>
-                  <span className="truncate text-xs text-slate-400/70">
+                  <span className="truncate text-xs text-white/75">
                     {user.role}
                   </span>
                 </div>
@@ -324,7 +324,7 @@ export function AppLayout({
             {actionLabel && (
               <button
                 type="button"
-                className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-primary-hover"
+                className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-lg bg-action-primary px-4 py-2 text-xs font-semibold text-on-action transition-colors hover:bg-action-primary-hover"
                 onClick={onAction}
               >
                 <PlusIcon />
@@ -336,8 +336,8 @@ export function AppLayout({
                 to="/sobre"
                 className={({ isActive }) =>
                   cn(
-                    'inline-flex h-7.5 cursor-pointer items-center justify-center rounded-md border border-primary bg-primary px-2.5 text-xs font-semibold whitespace-nowrap text-white no-underline transition-all hover:border-primary-hover hover:bg-primary-hover hover:shadow-sm md:h-8.5 md:px-3.5',
-                    isActive && 'bg-primary-hover shadow-inner'
+                    'inline-flex h-7.5 cursor-pointer items-center justify-center rounded-md border border-primary bg-action-primary px-2.5 text-xs font-semibold whitespace-nowrap text-on-action no-underline transition-all hover:border-primary-hover hover:bg-action-primary-hover hover:shadow-sm md:h-8.5 md:px-3.5',
+                    isActive && 'bg-action-primary-hover shadow-inner'
                   )
                 }
               >

@@ -44,6 +44,7 @@ export interface MapaBaseCanvasProps {
   altura?: string;
   tema?: TemaMapa;
   tituloAcessivel?: string;
+  tentativa?: number;
   onErroCarregamento?: () => void;
   children?: ReactNode;
 }
@@ -60,6 +61,7 @@ export default function MapaBaseCanvas({
   altura = '320px',
   tema = 'claro',
   tituloAcessivel = 'Mapa interativo da frota FSPH',
+  tentativa = 0,
   onErroCarregamento,
   children,
 }: MapaBaseCanvasProps) {
@@ -82,6 +84,7 @@ export default function MapaBaseCanvas({
   const removerListeners = useRef<(() => void) | undefined>(undefined);
   const aoFalhar = useRef(onErroCarregamento);
   const falhaComunicada = useRef(false);
+  const ultimaTentativa = useRef(tentativa);
 
   useEffect(() => {
     aoFalhar.current = onErroCarregamento;
@@ -151,11 +154,16 @@ export default function MapaBaseCanvas({
   );
 
   useEffect(() => {
-    carregamento.current.estiloPronto = false;
+    const mapa = mapaRef.current?.getMap();
+    const tentandoNovamente = ultimaTentativa.current !== tentativa;
+    ultimaTentativa.current = tentativa;
+    falhaComunicada.current = false;
+    carregamento.current.estiloPronto = !tentandoNovamente && !!mapa?.isStyleLoaded();
     carregamento.current.recebeuTile = false;
+    if (tentandoNovamente) mapa?.setStyle(estiloMapa, { diff: false });
     aguardar(recuperado);
     return cancelarPrazo;
-  }, [estiloMapa, aguardar, cancelarPrazo, recuperado]);
+  }, [estiloMapa, tentativa, aguardar, cancelarPrazo, recuperado]);
 
   const latControlada = centroControlado?.latitude;
   const lonControlada = centroControlado?.longitude;
@@ -294,7 +302,7 @@ export default function MapaBaseCanvas({
       </Map>
 
       <div
-        className="pointer-events-auto absolute right-2 bottom-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-surface/90 px-2 py-1 text-[11px] text-text-strong shadow-sm backdrop-blur-xs"
+        className="pointer-events-auto absolute right-2 bottom-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-surface px-2 py-1 text-[11px] text-text-strong shadow-sm backdrop-blur-xs"
         aria-label="Atribuições cartográficas"
       >
         {ATRIBUICOES_MAPA.map((item, indice) => (

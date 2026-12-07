@@ -1,7 +1,5 @@
 // Gera src/styles/paletas.css (SCRUM-307): paletas para protanopia, deuteranopia e tritanopia.
-// Cada categoria de status (sucesso, erro, aviso, informação, roxo) troca de matiz e mantém a claridade do Tailwind,
-// por isso o contraste dos textos continua parecido. Só os tons fortes (500 em diante e os tokens de texto)
-// podem ganhar um ajuste de claridade, para separar categorias que a deficiência aproxima.
+// A claridade dos tokens de texto é ajustada pelo contraste WCAG medido sobre a superfície e o fundo de status.
 // Rodar depois de mudar as cores: `node scripts/gerar-paletas.mjs`. Validação: src/styles/paletas.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,13 +24,13 @@ const TOKENS = {
   info: { info: true, 'info-bg': false },
   roxo: { purple: true, 'purple-bg': false },
 };
-// Por categoria: [matiz OKLCH, ajuste de claridade dos tons fortes]. Valores escolhidos por busca: o maior
+// Por categoria: [matiz OKLCH, ajuste nos tons fortes, ajuste adicional dos tokens de texto]. Valores escolhidos por busca: o maior
 // afastamento entre as cinco categorias, vistas com a deficiência, mantendo contraste ≥ 4,6:1 e cada categoria
 // numa faixa de matiz coerente (sucesso verde a azul, erro vermelho, aviso laranja, informação azul a violeta).
 const PALETAS = [
   {
     paletas: ['protanopia', 'deuteranopia'],
-    sucesso: [245, 0],
+    sucesso: [245, 0, 0.06],
     erro: [0, -0.12],
     aviso: [45, -0.06],
     info: [230, -0.06],
@@ -108,10 +106,27 @@ const BG_ALFA_ESCURO = {
   'purple-bg': 0.15,
 };
 
+const rgb = (cor) => oklabParaLinear(paraLab(cor)).map((linear) =>
+  limita(linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055));
+const luminancia = (cor) => cor.map(lin).reduce((soma, v, i) => soma + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contraste = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+const combinar = (fundo, base, alfa) => fundo.map((canal, i) => canal * alfa + base[i] * (1 - alfa));
+
+function ajustarTexto([L, C, h], fundos, escuro) {
+  const luminosidades = fundos.map(luminancia);
+  const passo = escuro ? 0.01 : -0.01;
+  while (L > 0 && L < 1) {
+    const cor = caber([L, C, h]);
+    if (luminosidades.every((fundo) => contraste(luminancia(rgb(cor)), fundo) >= 4.6)) return cor;
+    L += passo;
+  }
+  throw new Error(`Paleta sem contraste suficiente para matiz ${h}`);
+}
+
 function blocos() {
   return PALETAS.map(({ paletas, ...categorias }) => {
     const linhas = [];
-    for (const [categoria, [matiz, ajuste]] of Object.entries(categorias)) {
+    for (const [categoria, [matiz, ajuste, ajusteTexto = 0]] of Object.entries(categorias)) {
       for (const familia of FAMILIAS[categoria]) {
         for (const [nome, [L, C]] of Object.entries(tailwind)) {
           if (!nome.startsWith(`${familia}-`)) continue;
@@ -121,7 +136,12 @@ function blocos() {
       }
       for (const [token, forte] of Object.entries(TOKENS[categoria])) {
         const [L, C] = tokens[token];
-        linhas.push(`  --color-${token}: ${oklch(caber([L + (forte ? ajuste : 0), C, matiz]))};`);
+        const cor = [L + (forte ? ajuste + ajusteTexto : 0), C, matiz];
+        const fundos = Object.entries(TOKENS[categoria])
+          .filter(([, texto]) => !texto)
+          .map(([fundo]) => rgb(caber([tokens[fundo][0], tokens[fundo][1], matiz])));
+        fundos.push(rgb(tokens.surface), rgb(tokens['surface-hover']));
+        linhas.push(`  --color-${token}: ${oklch(forte ? ajustarTexto(cor, fundos, false) : caber(cor))};`);
       }
     }
     const seletores = paletas.map((paleta) => `:root[data-paleta='${paleta}']`).join(',\n');
@@ -138,16 +158,22 @@ function blocosEscuros() {
       for (const [token, forte] of Object.entries(TOKENS[categoria])) {
         if (forte) {
           const [L, C] = tokensEscuro[token];
-          linhas.push(`  --color-${token}: ${oklch(caber([L, C, matiz]))};`);
+          const fundos = ['surface', 'surface-alt', 'surface-hover'].flatMap((nome) => {
+            const base = rgb(tokensEscuro[nome]);
+            return [base, ...Object.entries(TOKENS[categoria])
+              .filter(([, texto]) => !texto)
+              .map(([fundo]) => combinar(rgb(caber([LBase, CBase, matiz])), base, BG_ALFA_ESCURO[fundo]))];
+          });
+          linhas.push(`  --color-${token}: ${oklch(ajustarTexto([L, C, matiz], fundos, true))};`);
         } else {
-          const alfa = BG_ALFA_ESCURO[token] ?? 0.14;
+          const alfa = BG_ALFA_ESCURO[token];
           const [L, C, h] = caber([LBase, CBase, matiz]);
           linhas.push(`  --color-${token}: oklch(${(limita(L) * 100).toFixed(1)}% ${C.toFixed(3)} ${h.toFixed(1)} / ${alfa});`);
         }
       }
     }
     const seletores = paletas
-      .map((paleta) => `:root[data-theme='dark-graphite-blue'][data-paleta='${paleta}']`)
+      .map((paleta) => `:root:where([data-theme='dark-graphite-blue'])[data-paleta='${paleta}']`)
       .join(',\n');
     return `${seletores} {\n${linhas.join('\n')}\n}`;
   });

@@ -229,7 +229,7 @@ export function AgendaGanttHoje({
                 className="pointer-events-none absolute top-0 bottom-0 z-10 flex flex-col items-center"
                 style={{ left: `${agoraLeft}px` }}
               >
-                <div className="rounded-sm bg-primary px-1.5 py-[1px] text-[0.625rem] font-bold whitespace-nowrap text-white shadow-[0_2px_4px_rgba(21,84,184,0.3)]">
+                <div className="rounded-sm bg-action-primary px-1.5 py-[1px] text-[0.625rem] font-bold whitespace-nowrap text-on-action shadow-[0_2px_4px_rgba(21,84,184,0.3)]">
                   {formatarMinutosParaHora(agoraMinutos)}
                 </div>
                 <div className="w-0.5 flex-1 bg-primary shadow-[0_0_4px_rgba(21,84,184,0.4)]" />

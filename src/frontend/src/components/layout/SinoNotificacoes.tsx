@@ -195,7 +195,7 @@ export function SinoNotificacoes({
             data-testid="badge-notificacoes"
             aria-hidden="true"
             className={cn(
-              'absolute -top-1 -right-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-danger-strong px-1 text-[0.625rem] leading-none font-bold text-white ring-2',
+              'absolute -top-1 -right-1 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-action-danger px-1 text-[0.625rem] leading-none font-bold text-on-action ring-2',
               variante === 'escuro' ? 'ring-navy-900' : 'ring-surface',
             )}
           >

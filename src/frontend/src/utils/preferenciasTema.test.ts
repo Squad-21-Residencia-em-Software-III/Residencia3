@@ -3,9 +3,10 @@ import {
   aplicarTemaNoDocumento,
   ATRIBUTO_TEMA_ESCURO,
   carregarTema,
-  carregarTemaSessao,
+  CHAVE_SESSAO_CONHECIDA,
+  contaTemaInicial,
   chaveTemaDe,
-  limparTemaSessao,
+  salvarContaTemaInicial,
   normalizarTema,
   resolverTema,
   salvarTema,
@@ -36,10 +37,10 @@ describe('preferenciasTema (SCRUM-299 / SCRUM-303)', () => {
     expect(normalizarTema(123)).toBe(TEMA_FALLBACK_INVALIDO);
   });
 
-  it('mantém visitante/portal sempre no modo claro e salva preferência isolada por conta autenticada', () => {
+  it('salva visitante e contas em chaves independentes e valida a geração da sessão inicial', () => {
     expect(carregarTema(null)).toBe('claro');
     salvarTema(null, 'escuro');
-    expect(carregarTema(null)).toBe('claro');
+    expect(carregarTema(null)).toBe('escuro');
 
     // Conta 1 ainda não escolheu: começa no claro
     expect(carregarTema(1)).toBe('claro');
@@ -47,7 +48,6 @@ describe('preferenciasTema (SCRUM-299 / SCRUM-303)', () => {
     // Conta 1 salva escuro; conta 2 permanece no claro
     salvarTema(1, 'escuro');
     expect(carregarTema(1)).toBe('escuro');
-    expect(carregarTemaSessao()).toBe('escuro');
     expect(carregarTema(2)).toBe('claro');
 
     // Conta 2 salva sistema; não afeta Conta 1
@@ -55,15 +55,22 @@ describe('preferenciasTema (SCRUM-299 / SCRUM-303)', () => {
     expect(carregarTema(2)).toBe('sistema');
     expect(carregarTema(1)).toBe('escuro');
 
-    // Logout limpa chave de sessão sem apagar a config salva da conta
-    limparTemaSessao();
-    expect(carregarTemaSessao()).toBe(TEMA_PADRAO);
+    localStorage.setItem(CHAVE_SESSAO_CONHECIDA, 'sessao-1');
+    salvarContaTemaInicial(1, 'sessao-1');
+    expect(contaTemaInicial()).toBe(1);
+    localStorage.setItem(CHAVE_SESSAO_CONHECIDA, 'sessao-2');
+    salvarContaTemaInicial(1, 'sessao-1');
+    expect(contaTemaInicial()).toBeNull();
+    salvarContaTemaInicial(2, 'sessao-2');
+    expect(contaTemaInicial()).toBe(2);
+    localStorage.removeItem(CHAVE_SESSAO_CONHECIDA);
+    expect(contaTemaInicial()).toBeNull();
     expect(carregarTema(1)).toBe('escuro');
   });
 
   it('recupera graciosamente quando localStorage está corrompido ou indisponível', () => {
     localStorage.setItem(chaveTemaDe(1), '{json-invalido');
-    expect(carregarTema(1)).toBe(TEMA_PADRAO);
+    expect(carregarTema(1)).toBe(TEMA_FALLBACK_INVALIDO);
 
     localStorage.setItem(chaveTemaDe(1), JSON.stringify({ v: 999, modo: 'escuro' }));
     expect(carregarTema(1)).toBe(TEMA_FALLBACK_INVALIDO);

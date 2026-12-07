@@ -910,7 +910,7 @@ export function SeletorLocalMapa({
             disabled={desabilitado}
             autoComplete="off"
             className={cn(
-              'min-h-[42px] w-full rounded-md border-[1.5px] border-border bg-surface py-2.5 pr-9 pl-9 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0',
+              'min-h-[42px] w-full rounded-md border-[1.5px] border-control-border bg-surface py-2.5 pr-9 pl-9 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0',
               erro && 'border-danger focus:border-danger',
             )}
           />

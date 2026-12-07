@@ -98,8 +98,8 @@ function siglaPontoLista(ponto: PontoRotaMapa, indiceParada: number): string {
 
 function classeBadgePonto(tipo: PontoRotaMapa['tipo']): string {
   if (tipo === 'ORIGEM') return 'bg-navy-900 text-white';
-  if (tipo === 'DESTINO' || tipo === 'RETORNO') return 'bg-primary text-white';
-  return 'bg-primary/90 text-white';
+  if (tipo === 'DESTINO' || tipo === 'RETORNO') return 'bg-action-primary text-on-action';
+  return 'bg-action-primary text-on-action';
 }
 
 export function VisualizadorRotaMapa({

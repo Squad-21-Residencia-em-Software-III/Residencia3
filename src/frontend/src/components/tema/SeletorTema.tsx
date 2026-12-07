@@ -58,7 +58,7 @@ export function SeletorTema({ compacto = false }: { compacto?: boolean }) {
                   'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary',
                   selecionado
                     ? 'border-primary bg-primary-soft font-semibold text-text'
-                    : 'border-border bg-surface text-text-secondary hover:bg-surface-alt',
+                    : 'border-control-border bg-surface text-text-secondary hover:bg-surface-alt',
                 )}
               >
                 <input

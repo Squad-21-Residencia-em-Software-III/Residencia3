@@ -16,6 +16,7 @@ export interface AtribuicaoMapa {
 
 export const ORIGEM_MAPA_AUTORIZADA = 'https://tiles.openfreemap.org';
 export const ESTILO_MAPA_LIBERTY_URL = `${ORIGEM_MAPA_AUTORIZADA}/styles/liberty`;
+export const ESTILO_MAPA_DARK_URL = `${ORIGEM_MAPA_AUTORIZADA}/styles/dark`;
 export const PIN_FSPH_URL = '/assets/FSPH_PIN.png';
 
 export const CENTRO_PADRAO_SERGIPE: VisaoInicialMapa = {
@@ -60,10 +61,6 @@ export function validarUrlEstiloMapa(urlBruta?: string | null): string {
   return ESTILO_MAPA_LIBERTY_URL;
 }
 
-/**
- * Resolve o estilo do mapa. O parâmetro `tema` já deixa a interface preparada
- * para a futura alternância de temas (claro/escuro) sem retrabalho nos consumidores.
- */
-export function obterEstiloMapa(_tema: TemaMapa = 'claro'): string {
-  return validarUrlEstiloMapa(import.meta.env.VITE_MAPA_ESTILO_URL);
+export function obterEstiloMapa(tema: TemaMapa = 'claro'): string {
+  return tema === 'escuro' ? ESTILO_MAPA_DARK_URL : validarUrlEstiloMapa(import.meta.env.VITE_MAPA_ESTILO_URL);
 }

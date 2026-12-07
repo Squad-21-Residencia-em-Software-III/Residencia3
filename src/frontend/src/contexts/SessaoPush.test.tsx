@@ -2,6 +2,8 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { MemoryRouter } from 'react-router-dom';
+import { TemaProvider } from './TemaContext';
 import { ModalPreferenciasPwa } from '../components/pwa/ModalPreferenciasPwa';
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
 import { authApi } from '../services/api/authApi';
@@ -76,7 +78,9 @@ function Sistema() {
   );
 }
 
-const abrir = () => render(<AuthProvider><Sistema /></AuthProvider>);
+const abrir = () => render(
+  <MemoryRouter><AuthProvider><TemaProvider><Sistema /></TemaProvider></AuthProvider></MemoryRouter>,
+);
 const clicar = async (nome: string) => {
   // A preferência é modal. Simula o comando de sessão externo enquanto ela está aberta.
   if (nome === 'Sair') await act(async () => { solicitarLogout(); });

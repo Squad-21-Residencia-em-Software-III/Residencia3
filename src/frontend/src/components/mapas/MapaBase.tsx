@@ -1,10 +1,11 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
+import { useTemaResolvido } from '../../contexts/TemaContext';
 import { verificarSuporteWebgl } from '../../utils/suporteWebgl';
 import type { MapaBaseCanvasProps } from './MapaBaseCanvas';
 
 const MapaBaseCanvasLazy = lazy(() => import('./MapaBaseCanvas'));
 
-export interface MapaBaseProps extends Omit<MapaBaseCanvasProps, 'onErroCarregamento'> {
+export interface MapaBaseProps extends Omit<MapaBaseCanvasProps, 'onErroCarregamento' | 'tentativa'> {
   fallback?: ReactNode;
   mensagemFallback?: string;
   onIndisponivel?: (motivo: 'webgl' | 'erro') => void;
@@ -13,6 +14,7 @@ export interface MapaBaseProps extends Omit<MapaBaseCanvasProps, 'onErroCarregam
 interface LimiteErroProps {
   onErro: () => void;
   fallback: ReactNode;
+  tentativa: string;
   children: ReactNode;
 }
 
@@ -31,6 +33,12 @@ class LimiteErroMapa extends Component<LimiteErroProps, LimiteErroState> {
     this.props.onErro();
   }
 
+  componentDidUpdate(anteriores: LimiteErroProps) {
+    if (this.state.houveErro && anteriores.tentativa !== this.props.tentativa) {
+      this.setState({ houveErro: false });
+    }
+  }
+
   render() {
     if (this.state.houveErro) {
       return this.props.fallback;
@@ -44,13 +52,18 @@ export function MapaBase({
   mensagemFallback = 'O mapa interativo não pôde ser carregado neste dispositivo. Continue informando o endereço manualmente.',
   onIndisponivel,
   altura = '320px',
+  tema,
   ...propsCanvas
 }: MapaBaseProps) {
+  const temaContexto = useTemaResolvido();
+  const temaMapa = tema ?? temaContexto ?? 'claro';
   const [webglDisponivel, setWebglDisponivel] = useState<boolean>();
-  const [erroMapa, setErroMapa] = useState(false);
+  const [falha, setFalha] = useState<{ tema: typeof temaMapa }>();
+  const [tentativa, setTentativa] = useState(0);
   const suporteVerificado = useRef(false);
-  const motivoComunicado = useRef(false);
-  const motivo = webglDisponivel === false ? 'webgl' : erroMapa ? 'erro' : undefined;
+  const motivoComunicado = useRef<typeof falha | 'webgl'>(undefined);
+  const falhaAtual = falha?.tema === temaMapa ? falha : undefined;
+  const motivo = webglDisponivel === false ? 'webgl' : falhaAtual ? 'erro' : undefined;
 
   useEffect(() => {
     if (suporteVerificado.current) return;
@@ -59,12 +72,13 @@ export function MapaBase({
   }, []);
 
   useEffect(() => {
-    if (!motivo || !onIndisponivel || motivoComunicado.current) return;
-    motivoComunicado.current = true;
+    const falhaComunicavel = motivo === 'webgl' ? motivo : falhaAtual;
+    if (!motivo || !onIndisponivel || motivoComunicado.current === falhaComunicavel) return;
+    motivoComunicado.current = falhaComunicavel;
     onIndisponivel(motivo);
-  }, [motivo, onIndisponivel]);
+  }, [motivo, falhaAtual, onIndisponivel]);
 
-  const acionarErro = () => setErroMapa(true);
+  const acionarErro = () => setFalha({ tema: temaMapa });
 
   const conteudoFallback = fallback ?? (
     <div
@@ -78,10 +92,11 @@ export function MapaBase({
     </div>
   );
 
-  if (motivo) {
-    return <>{conteudoFallback}</>;
-  }
+  useEffect(() => {
+    if (falha && falha.tema !== temaMapa) setFalha(undefined);
+  }, [falha, temaMapa]);
 
+  if (motivo === 'webgl') return <>{conteudoFallback}</>;
   const carregando = (
     <div
       role="status"
@@ -96,14 +111,35 @@ export function MapaBase({
   if (webglDisponivel === undefined) return carregando;
 
   return (
-    <LimiteErroMapa onErro={acionarErro} fallback={conteudoFallback}>
-      <Suspense fallback={carregando}>
-        <MapaBaseCanvasLazy
-          {...propsCanvas}
-          altura={altura}
-          onErroCarregamento={acionarErro}
-        />
-      </Suspense>
-    </LimiteErroMapa>
+    <>
+      <div hidden={!!falhaAtual}>
+        <LimiteErroMapa onErro={acionarErro} fallback={carregando} tentativa={`${temaMapa}-${tentativa}`}>
+          <Suspense fallback={carregando}>
+            <MapaBaseCanvasLazy
+              {...propsCanvas}
+              tema={temaMapa}
+              altura={altura}
+              tentativa={tentativa}
+              onErroCarregamento={acionarErro}
+            />
+          </Suspense>
+        </LimiteErroMapa>
+      </div>
+      {falhaAtual && (
+        <>
+          {conteudoFallback}
+          <button
+            type="button"
+            className="min-h-11 px-3 text-sm font-semibold text-primary"
+            onClick={() => {
+              setFalha(undefined);
+              setTentativa((anterior) => anterior + 1);
+            }}
+          >
+            Tentar carregar o mapa novamente
+          </button>
+        </>
+      )}
+    </>
   );
 }
