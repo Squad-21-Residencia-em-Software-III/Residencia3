@@ -34,14 +34,14 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /veiculos/svo/disponiveis`, `/svo/ocupacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `POST /veiculos`, `PUT /veiculos/:id` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
 | `PATCH /veiculos/:id/inativar`, `/reativar` (SCRUM-407) | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
-| `POST /abastecimentos`, `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | ✅ | ❌ | 🔗¹ | 🔗¹ | ❌ |
+| `POST /abastecimentos`, `GET /abastecimentos` (consolidado, filtrado, agregado e paginado no servidor, SCRUM-404), `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | 🔗⁶ | ❌ | 🔗¹ | 🔗¹ | ❌ |
 | `GET /solicitacoes-viagem` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/minhas` | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ |
 | `POST /solicitacoes-viagem` | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/:id/disponibilidade` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `PATCH /solicitacoes-viagem/:id/aprovar`, `/recusar` | 🔗⁵ | ❌ | 🔗⁵ | ❌ | ❌ | ❌ | ❌ |
 | `DELETE /solicitacoes-viagem/:id` (exclusão lógica elegível sem viagem vinculada, SCRUM-317) | ✅ | 🔗⁴ | ✅ | 🔗⁴ | ❌ | ❌ | ❌ |
-| `/manutencoes` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `/manutencoes` (todas, incluindo `GET /manutencoes` consolidado, filtrado, agregado e paginado no servidor, SCRUM-404) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `GET /documentos/vencimentos` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET` / `POST /documentos/veiculos/:veiculoId`, `PUT /documentos/veiculos/:veiculoId/:id` (SCRUM-402) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `/multas` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
@@ -69,7 +69,7 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /notificacoes/metricas`: totais da fila e dos aparelhos, sem dado pessoal (SCRUM-241) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/unidades/gestores` (consulta e associação) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `GET /dashboard` | ✅ | ❌ | ✅ | 🔗² | ❌ | ❌ | ❌ |
-| `/solicitacoes-svo` (todas, incluindo `DELETE /:id` exclusão lógica de internas elegíveis SCRUM-317, `GET /:id/detalhes-externos` mascarado e `POST /:id/detalhes-externos/revelar` auditado com `Cache-Control: private, no-store`, SCRUM-411) | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
+| `/solicitacoes-svo` (todas, incluindo `DELETE /:id` exclusão lógica de internas elegíveis SCRUM-317, `GET /:id/detalhes-externos` mascarado, `POST /:id/detalhes-externos/revelar` auditado com `Cache-Control: private, no-store`, SCRUM-411, e `POST /:id/recuperacao-acesso/emitir` para recuperação assistida, SCRUM-322) | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `GET /auditorias` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/notificacoes` (central In-App) | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ |
 
@@ -77,7 +77,7 @@ Rotas públicas: `GET /status`, `POST /auth/login`, `POST /auth/refresh` e `POST
 
 Rotas públicas do Portal SVO (atrás de flags independentes `PORTAL_SVO_ATIVO` e `ACOMPANHAMENTO_EXTERNO_SVO_ATIVO`, detalhadas em `docs/scrum-272-acesso-publico-interno.md`):
 - `POST /solicitacoes-svo/externas`: aberta a visitantes anônimos e a usuários autenticados sem permissão efetiva de solicitação SVO interna (grava `EXTERNA` com `registrante_id = null`, sem ampliar RBAC). `ADMINISTRADOR` e `GESTOR_SVO` associados à unidade SVO recebem `403` (`USAR_FLUXO_INTERNO_SVO`). Token inválido/expirado recebe `401` explícito e conta desativada recebe `403` (`USUARIO_INATIVO`). A mesma capacidade efetiva é exposta em `GET /auth/me` (`pode_registrar_svo_interno`) para orientar a guarda `RotaPortalSvo` no frontend.
-- `POST /solicitacoes-svo/externas/acompanhamento`, `GET /solicitacoes-svo/externas/acompanhamento/:protocolo` e `POST /solicitacoes-svo/externas/recuperar-comprovante`: operam por credencial/prova própria, independentes de sessão, e nunca liberam acesso às rotas internas `/solicitacoes-svo/*`.
+- `POST /solicitacoes-svo/externas/acompanhamento`, `GET /solicitacoes-svo/externas/acompanhamento/:protocolo`, `POST /solicitacoes-svo/externas/recuperar-comprovante` e `POST /solicitacoes-svo/externas/recuperar-acesso` (SCRUM-322): operam por credencial/código próprio (sempre no corpo ou cabeçalho, nunca na URL), independentes de sessão, e nunca liberam acesso às rotas internas `/solicitacoes-svo/*`.
 
 ## Regras por registro
 
@@ -109,6 +109,8 @@ Outras proteções que já existiam:
 | Disponibilidade | Gestor de Frota e Administrador | RF16 |
 | Cadastro e correção de CNH (SCRUM-308) | Administrador nos dois tipos, Gestor de Frota no FROTA, Gestor SVO associado no SVO. **Pendente de confirmação institucional por ação e unidade.** | Regra 6 e descrição do perfil Gestor de Frota ("cadastros de motoristas") |
 | Conferência manual da CNH (SCRUM-310) | Mesma competência do cadastro de CNH. **Pendente de aceite da FSPH sobre responsáveis, finalidade, fontes, frequência e retenção.** | Regra 6; procedimento em `docs/scrum-310-conferencia-cnh.md` |
+| Veículos para Solicitante (SCRUM-326) | O perfil Solicitante não possui acesso a `GET /veiculos` nem às rotas `/veiculos/*` (recebe 403 no servidor; menu oculto e rota bloqueada por URL no frontend). | Matriz de acesso (`GET /veiculos` = ❌ para `SOL`), `veiculoRoutes.ts` e `matrizAcesso.test.ts` |
+| Conta de motorista vs cadastro operacional (SCRUM-314 / SCRUM-326) | Criar usuário com perfil `MOTORISTA_FROTA` ou `MOTORISTA_SVO` cria apenas a conta; a habilitação operacional (listagem em Motoristas e elegibilidade para escalação em viagens/ordens) exige cadastro válido de CNH pelo gestor competente. | Separação entre `usuarios` e `motoristas`, sem registros fictícios nem alocação sem CNH válida |
 
 ### Navegação da SCRUM-166
 

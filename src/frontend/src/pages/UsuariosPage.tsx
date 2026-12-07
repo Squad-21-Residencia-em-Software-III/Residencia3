@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -31,6 +31,7 @@ type FiltroCategoria =
   | 'GESTOR_SVO'
   | 'MOTORISTA_FROTA'
   | 'MOTORISTA_SVO'
+  | 'INTEGRANTE_SVO'
   | 'SOLICITANTE'
   | 'INATIVOS'
   | 'REMOVIDOS';
@@ -52,13 +53,14 @@ function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
 }
 
 export default function UsuariosPage() {
-  const { usuario, geracaoSessao } = useAuth();
-  return <GestaoUsuarios key={`${usuario?.id}:${usuario?.perfil}:${geracaoSessao}`} />;
+  const { usuario, versaoSessao, geracaoSessao } = useAuth();
+  return <GestaoUsuarios key={`${usuario?.id}:${usuario?.perfil}:${versaoSessao}:${geracaoSessao}`} />;
 }
 
 function GestaoUsuarios() {
-  const { usuario: usuarioLogado } = useAuth();
+  const { usuario: usuarioLogado, versaoSessao, geracaoSessao } = useAuth();
   const usuarioLogadoId = usuarioLogado?.id ?? 1;
+  const chaveSessao = `${usuarioLogado?.id ?? ''}:${usuarioLogado?.perfil ?? ''}:${versaoSessao ?? ''}:${geracaoSessao ?? ''}`;
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -67,6 +69,8 @@ function GestaoUsuarios() {
   const [filtro, setFiltro] = useState<FiltroCategoria>('TODOS');
   const [busca, setBusca] = useState('');
   const [pagina, setPagina] = useState(1);
+  // SCRUM-326: força nova consulta mesmo quando filtros e busca não mudam.
+  const [recarga, setRecarga] = useState(0);
   const [totalRegistros, setTotalRegistros] = useState(0);
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
 
@@ -76,8 +80,35 @@ function GestaoUsuarios() {
   const [usuarioRemovendo, setUsuarioRemovendo] = useState<Usuario | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
+  const timerFeedbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requisicaoListaRef = useRef(0);
+  const requisicaoMetricasRef = useRef(0);
+  const montadoRef = useRef(true);
+  const sessaoAtivaRef = useRef(chaveSessao);
+
+  const contextoValido = useCallback(
+    (sessaoInicial: string) => montadoRef.current && sessaoAtivaRef.current === sessaoInicial,
+    [],
+  );
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      requisicaoListaRef.current += 1;
+      requisicaoMetricasRef.current += 1;
+      if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    sessaoAtivaRef.current = chaveSessao;
+    requisicaoListaRef.current += 1;
+    requisicaoMetricasRef.current += 1;
+  }, [chaveSessao]);
 
   const exibirFeedback = (msg: string, isError = false) => {
+    if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
     if (isError) {
       setMensagemErro(msg);
       setMensagemSucesso(null);
@@ -85,7 +116,7 @@ function GestaoUsuarios() {
       setMensagemSucesso(msg);
       setMensagemErro(null);
     }
-    setTimeout(() => {
+    timerFeedbackRef.current = setTimeout(() => {
       setMensagemSucesso(null);
       setMensagemErro(null);
     }, 4000);
@@ -99,6 +130,8 @@ function GestaoUsuarios() {
   });
 
   const carregarMetricasGlobais = useCallback(async () => {
+    const idReq = ++requisicaoMetricasRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       const [resAtivos, resInativos, resMotFrota, resMotSvo] = await Promise.all([
         usuariosApi.listar({ ativo: true, limite: 1 }),
@@ -106,6 +139,7 @@ function GestaoUsuarios() {
         usuariosApi.listar({ perfil: 'MOTORISTA_FROTA', limite: 1 }),
         usuariosApi.listar({ perfil: 'MOTORISTA_SVO', limite: 1 }),
       ]);
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoMetricasRef.current) return;
       const totalAtivos = resAtivos.paginacao.total;
       const totalInativos = resInativos.paginacao.total;
       const totalMotoristas = resMotFrota.paginacao.total + resMotSvo.paginacao.total;
@@ -118,9 +152,11 @@ function GestaoUsuarios() {
     } catch {
       // Ignora erro ao obter métricas secundárias
     }
-  }, []);
+  }, [contextoValido]);
 
   const carregarUsuarios = useCallback(async () => {
+    const idReq = ++requisicaoListaRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       setCarregando(true);
       let perfilQuery: Perfil | undefined;
@@ -143,15 +179,19 @@ function GestaoUsuarios() {
         ativo: ativoQuery,
         somente_removidos: somenteRemovidosQuery,
       });
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setUsuarios(resposta.dados);
       setTotalRegistros(resposta.paginacao.total);
       setErroCarga(null);
     } catch (error) {
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (contextoValido(sessaoInicial) && idReq === requisicaoListaRef.current) {
+        setCarregando(false);
+      }
     }
-  }, [pagina, busca, filtro]);
+  }, [pagina, busca, filtro, recarga, contextoValido]);
 
   useEffect(() => {
     carregarUsuarios();
@@ -170,6 +210,7 @@ function GestaoUsuarios() {
     perfil: Perfil;
     ativo?: boolean;
   }) => {
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       if (usuarioEditando) {
         await usuariosApi.atualizar(usuarioEditando.id, {
@@ -178,7 +219,21 @@ function GestaoUsuarios() {
           perfil: dados.perfil,
           ativo: dados.ativo,
         });
-        exibirFeedback(`Usuário "${dados.nome}" atualizado com sucesso.`);
+        if (!contextoValido(sessaoInicial)) return;
+        const buscaAtiva = busca.trim().toLowerCase();
+        const ocultoPorBusca =
+          Boolean(buscaAtiva) &&
+          !dados.nome.toLowerCase().includes(buscaAtiva) &&
+          !dados.email.toLowerCase().includes(buscaAtiva);
+        const ocultoPorFiltro =
+          (filtro === 'INATIVOS' && dados.ativo !== false) ||
+          (filtro === 'REMOVIDOS') ||
+          (filtro !== 'TODOS' && filtro !== 'INATIVOS' && filtro !== dados.perfil);
+        exibirFeedback(
+          ocultoPorFiltro || ocultoPorBusca
+            ? `Usuário "${dados.nome}" atualizado com sucesso. O registro não aparece nesta listagem devido aos filtros ativos.`
+            : `Usuário "${dados.nome}" atualizado com sucesso.`,
+        );
       } else {
         await usuariosApi.criar({
           nome: dados.nome,
@@ -186,6 +241,7 @@ function GestaoUsuarios() {
           senha: dados.senha || '',
           perfil: dados.perfil,
         });
+        if (!contextoValido(sessaoInicial)) return;
         // SCRUM-314: o perfil de motorista só entra na lista de Motoristas depois da CNH.
         const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
         exibirFeedback(
@@ -195,9 +251,17 @@ function GestaoUsuarios() {
         );
       }
       setUsuarioEditando(null);
-      carregarUsuarios();
+      if (!usuarioEditando) {
+        // SCRUM-326: a lista é paginada por nome e pode estar filtrada; o novo cadastro só aparece
+        // garantido buscando pelo e-mail (único), na primeira página e sem filtro de perfil.
+        setFiltro('TODOS');
+        setBusca(dados.email);
+        setPagina(1);
+      }
+      setRecarga((n) => n + 1);
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -208,25 +272,32 @@ function GestaoUsuarios() {
       exibirFeedback('Você não pode desativar a sua própria conta de administrador.', true);
       return;
     }
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       await usuariosApi.atualizar(usuario.id, { ativo: !usuario.ativo });
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(
         `Usuário "${usuario.nome}" foi ${!usuario.ativo ? 'ativado' : 'desativado'} com sucesso.`,
       );
       carregarUsuarios();
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
     }
   };
 
   const handleSalvarNovaSenha = async (novaSenha: string) => {
     if (!usuarioRedefinirSenha) return;
+    const sessaoInicial = sessaoAtivaRef.current;
+    const nomeUsuario = usuarioRedefinirSenha.nome;
     try {
       await usuariosApi.redefinirSenha(usuarioRedefinirSenha.id, novaSenha);
-      exibirFeedback(`Senha do usuário "${usuarioRedefinirSenha.nome}" redefinida com sucesso.`);
+      if (!contextoValido(sessaoInicial)) return;
+      exibirFeedback(`Senha do usuário "${nomeUsuario}" redefinida com sucesso.`);
       setUsuarioRedefinirSenha(null);
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -313,6 +384,7 @@ function GestaoUsuarios() {
               { value: 'GESTOR_SVO', label: 'Gestores SVO' },
               { value: 'MOTORISTA_FROTA', label: 'Motoristas de Frota' },
               { value: 'MOTORISTA_SVO', label: 'Motoristas SVO' },
+              { value: 'INTEGRANTE_SVO', label: 'Integrantes SVO' },
               { value: 'SOLICITANTE', label: 'Solicitantes' },
               { value: 'INATIVOS', label: 'Usuários Inativos' },
               { value: 'REMOVIDOS', label: 'Arquivados / Removidos' },
@@ -377,13 +449,13 @@ function GestaoUsuarios() {
                 return (
                   <tr key={u.id}>
                     <td>
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-[10rem] items-center gap-2.5">
                         <Avatar name={u.nome} size={32} />
-                        <div>
-                          <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                            {u.nome}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold break-normal text-slate-900">
+                            <span>{u.nome}</span>
                             {isProprio && (
-                              <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[0.625rem] text-slate-500">
+                              <span className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[0.625rem] text-slate-500">
                                 Você
                               </span>
                             )}
