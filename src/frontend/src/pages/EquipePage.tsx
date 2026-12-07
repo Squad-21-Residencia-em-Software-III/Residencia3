@@ -72,7 +72,7 @@ export default function EquipePage() {
           <div
             role="tablist"
             aria-label="Módulos de Equipe"
-            className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-300/50 bg-slate-200/70 p-1.5 shadow-2xs"
+            className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-border bg-neutral-bg p-1.5 shadow-2xs"
           >
             {abasAutorizadas.map((aba) => {
               const Icone = aba.icone;
@@ -87,8 +87,8 @@ export default function EquipePage() {
                   className={cn(
                     'flex cursor-pointer items-center gap-2 whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-200 sm:px-5',
                     selecionada
-                      ? 'bg-white font-bold text-navy-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900 active:bg-slate-200/50',
+                      ? 'bg-surface font-bold text-text shadow-xs'
+                      : 'text-text-muted hover:text-text active:bg-surface-hover',
                   )}
                 >
                   <Icone size={16} aria-hidden="true" />

@@ -20,6 +20,20 @@ vi.mock('../models/auditoriaModel', () => ({
   auditoriaModel: { registrar },
   MODULOS_AUDITORIA: { RELATORIOS: 'RELATORIOS' },
 }));
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      7: 'GESTOR_FROTA',
+      8: 'MOTORISTA_FROTA',
+      10: 'SOLICITANTE',
+      11: 'MOTORISTA_FROTA',
+      12: 'MOTORISTA_SVO',
+      13: 'INTEGRANTE_SVO',
+    }),
+  };
+});
 
 const adm = { operacao: 'ADMINISTRATIVA' as const, id: 11 };
 const svo = { operacao: 'SVO' as const, id: 11 };
@@ -154,14 +168,14 @@ describe('exportação de histórico geográfico', () => {
   it('rejeita registros revogados e perfis sem permissão de exportação', async () => {
     const ler = vi.fn(async () => undefined);
     await expect(exportarEvidenciasGeograficas(adm, autor, ler)).rejects.toMatchObject({ statusCode: 404 });
-    for (const perfil of [
-      PERFIS.SOLICITANTE,
-      PERFIS.MOTORISTA_FROTA,
-      PERFIS.MOTORISTA_SVO,
-      PERFIS.INTEGRANTE_SVO,
-    ]) {
+    for (const [idTeste, perfil] of [
+      [10, PERFIS.SOLICITANTE],
+      [11, PERFIS.MOTORISTA_FROTA],
+      [12, PERFIS.MOTORISTA_SVO],
+      [13, PERFIS.INTEGRANTE_SVO],
+    ] as const) {
       await expect(
-        exportarEvidenciasGeograficas(adm, { ...autor, perfil }, ler),
+        exportarEvidenciasGeograficas(adm, { id: idTeste, perfil }, ler),
       ).rejects.toMatchObject({ statusCode: 403 });
     }
     expect(ler).toHaveBeenCalledOnce();
@@ -207,7 +221,7 @@ describe('exportação de histórico geográfico', () => {
 
 describe('consulta de histórico geográfico', () => {
   it('projeta histórico paginado, mantém evidência descartada fora da resposta e converte anomalia interna em 500', async () => {
-    const motorista = { id: 7, perfil: PERFIS.MOTORISTA_FROTA };
+    const motorista = { id: 8, perfil: PERFIS.MOTORISTA_FROTA };
     const ler = vi.fn(async () => ({
       roteiroOriginal: {
         versao: 1,

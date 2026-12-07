@@ -522,7 +522,7 @@ function SolicitacoesAdministrativas() {
           <tbody>
             {ordenadas.length === 0 ? (
               <tr>
-                <td colSpan={7} className="p-9 text-center text-slate-500">
+                <td colSpan={7} className="p-9 text-center text-text-muted">
                   {mensagemTabela}
                 </td>
               </tr>
@@ -542,31 +542,31 @@ function SolicitacoesAdministrativas() {
                     <div className="flex items-center gap-2.5">
                       <Avatar name={s.solicitante_nome} size={28} />
                       <div>
-                        <div className="text-[0.8125rem] font-semibold text-slate-900">
+                        <div className="text-[0.8125rem] font-semibold text-text">
                           {s.solicitante_nome}
                         </div>
-                        <div className="text-[0.6875rem] text-slate-500">
+                        <div className="text-[0.6875rem] text-text-muted">
                           {s.unidade_nome ?? 'Sem unidade'}
                         </div>
                       </div>
                     </div>
                   </td>
                   <td>
-                    <div className="text-[0.8125rem] font-medium text-slate-900">{s.destino}</div>
-                    {s.material_sensivel && <span className="text-xs font-semibold text-amber-700">Material sensível</span>}
-                    <div className="text-[0.6875rem] text-slate-500">Origem: {s.origem}</div>
+                    <div className="text-[0.8125rem] font-medium text-text">{s.destino}</div>
+                    {s.material_sensivel && <span className="text-xs font-semibold text-warning">Material sensível</span>}
+                    <div className="text-[0.6875rem] text-text-muted">Origem: {s.origem}</div>
                   </td>
                   <td>
-                    <div className="text-xs whitespace-nowrap text-slate-900">
+                    <div className="text-xs whitespace-nowrap text-text">
                       {formatarDataHora(s.data_saida_desejada)}
                     </div>
                     {s.data_chegada_desejada && (
-                      <div className="text-[0.6875rem] whitespace-nowrap text-slate-500">
+                      <div className="text-[0.6875rem] whitespace-nowrap text-text-muted">
                         Retorno: {formatarDataHora(s.data_chegada_desejada)}
                       </div>
                     )}
                     {s.inicio_planejado && (
-                      <div className="mt-1 text-xs text-slate-700">
+                      <div className="mt-1 text-xs text-text-strong">
                         Planejado: {formatarDataHora(s.inicio_planejado)}
                         {s.fim_planejado && <> até {formatarDataHora(s.fim_planejado)}</>}
                       </div>
@@ -574,7 +574,7 @@ function SolicitacoesAdministrativas() {
                   </td>
                   <td>
                     <span
-                      className="line-clamp-2 max-w-[280px] text-xs text-slate-500"
+                      className="line-clamp-2 max-w-[280px] text-xs text-text-muted"
                       title={s.finalidade}
                     >
                       {s.finalidade}

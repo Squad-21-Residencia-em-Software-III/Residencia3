@@ -1,12 +1,60 @@
 /// <reference types="vitest/config" />
 
-import { defineConfig } from 'vite'
+import { build, defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
+const ARQUIVO_TEMA_INICIAL = 'assets/tema-inicial.js'
+
+function temaAntesDaPintura(): Plugin {
+  async function compilar() {
+    const resultado = await build({
+      configFile: false,
+      publicDir: false,
+      logLevel: 'warn',
+      build: {
+        write: false,
+        lib: { entry: 'src/tema-inicial.ts', name: 'TemaInicial', formats: ['iife'] },
+      },
+    })
+    const bundle = Array.isArray(resultado) ? resultado[0] : resultado
+    if (!('output' in bundle) || bundle.output[0]?.type !== 'chunk') {
+      throw new Error('Falha ao compilar a inicialização do tema')
+    }
+    return bundle.output[0].code
+  }
+
+  return {
+    name: 'tema-antes-da-pintura',
+    configureServer(server) {
+      server.middlewares.use('/' + ARQUIVO_TEMA_INICIAL, async (_req, res, next) => {
+        try {
+          const codigo = await compilar()
+          res.setHeader('Content-Type', 'text/javascript')
+          res.end(codigo)
+        } catch (erro) {
+          next(erro)
+        }
+      })
+    },
+    async generateBundle() {
+      this.emitFile({ type: 'asset', fileName: ARQUIVO_TEMA_INICIAL, source: await compilar() })
+    },
+    transformIndexHtml: {
+      order: 'post',
+      handler: () => [{
+        tag: 'script',
+        attrs: { src: '/' + ARQUIVO_TEMA_INICIAL, blocking: 'render' },
+        injectTo: 'head',
+      }],
+    },
+  }
+}
+
 export default defineConfig({
   plugins: [
+    temaAntesDaPintura(),
     react(),
     tailwindcss(),
     VitePWA({

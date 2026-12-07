@@ -6,6 +6,7 @@ import { usuarioModel } from '../models/usuarioModel';
 import { classesAcessoModel } from '../models/classesAcessoModel';
 import { authService } from '../services/authService';
 import { usuarioService } from '../services/usuarioService';
+import { concessoesLegadasDoPerfil } from './helpers/rbacCatalogoTeste';
 
 vi.mock('../models/auditoriaModel', () => ({
   MODULOS_AUDITORIA: { USUARIOS: 'USUARIOS', AUTENTICACAO: 'AUTENTICACAO' },
@@ -44,6 +45,19 @@ describe('SCRUM-408 — usuarioService remoção segura e proteções', () => {
     }));
     const admin = { id: 1, perfil: PERFIS.ADMINISTRADOR, perfil_acesso_id: 1, ativo: true };
     vi.spyOn(classesAcessoModel, 'buscarUsuario').mockImplementation(async (id) => ({ ...admin, id }) as never);
+    vi.spyOn(classesAcessoModel, 'buscarAtor').mockImplementation(async (id) => ({
+      id,
+      nome: 'Administrador',
+      perfilLegado: PERFIS.ADMINISTRADOR,
+      ativo: true,
+      estadoClasse: 'ATIVO' as const,
+      codigoLegado: PERFIS.ADMINISTRADOR,
+      perfilAcessoId: 1,
+      nomeClasse: 'Administrador',
+      versaoPermissoes: 1,
+      versaoAutorizacao: 1,
+    }));
+    vi.spyOn(classesAcessoModel, 'buscarConcessoes').mockResolvedValue(concessoesLegadasDoPerfil(PERFIS.ADMINISTRADOR));
     vi.spyOn(classesAcessoModel, 'bloquearPerfis').mockResolvedValue([{ id: 1, estado: 'ATIVO', codigo_legado: PERFIS.ADMINISTRADOR }] as never);
     vi.spyOn(classesAcessoModel, 'bloquearUsuarios').mockImplementation(async (ids) => ids.map((id) => ({ ...admin, id })) as never);
     vi.spyOn(authService, 'sessaoDeCaptura').mockImplementation(async (token) => ({ usuario: { ...admin, id: Number(token) } }) as never);

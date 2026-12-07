@@ -27,7 +27,7 @@ export function SeletorOperacao({ operacoes, ativa, onChange }: SeletorOperacaoP
       <div
         role="tablist"
         aria-label="Operação"
-        className="inline-flex items-center rounded-xl bg-slate-200/70 p-1.5 border border-slate-300/50 shadow-2xs"
+        className="inline-flex items-center rounded-xl bg-neutral-bg p-1.5 border border-border shadow-2xs"
       >
         {operacoes.map((operacao) => {
           const { rotulo, Icone } = OPCOES[operacao];
@@ -42,8 +42,8 @@ export function SeletorOperacao({ operacoes, ativa, onChange }: SeletorOperacaoP
               className={cn(
                 'flex items-center gap-2 rounded-lg px-5 py-2 text-sm font-semibold transition-all duration-200 cursor-pointer whitespace-nowrap',
                 selecionada
-                  ? 'bg-white text-navy-900 shadow-xs font-bold'
-                  : 'text-slate-600 hover:text-slate-900 active:bg-slate-200/50',
+                  ? 'bg-surface text-text shadow-xs font-bold'
+                  : 'text-text-muted hover:text-text active:bg-surface-hover',
               )}
             >
               <Icone size={16} />

@@ -20,18 +20,18 @@ export function EmptyState({
   return (
     <div
       className={cn(
-        'flex flex-col items-center justify-center p-8 sm:p-12 text-center rounded-xl bg-slate-50/50 border border-dashed border-slate-200',
+        'flex flex-col items-center justify-center p-8 sm:p-12 text-center rounded-xl bg-surface-alt/60 border border-dashed border-border',
         className
       )}
     >
-      <div className="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
+      <div className="w-12 h-12 rounded-full bg-neutral-bg text-text-subtle flex items-center justify-center mb-3">
         {icon ?? <Inbox size={24} />}
       </div>
-      <h3 className="text-base font-bold font-display text-slate-800 tracking-tight">
+      <h3 className="text-base font-bold font-display text-text tracking-tight">
         {title}
       </h3>
       {description && (
-        <p className="text-xs sm:text-sm text-slate-500 max-w-sm mt-1 mb-4 leading-relaxed">
+        <p className="text-xs sm:text-sm text-text-muted max-w-sm mt-1 mb-4 leading-relaxed">
           {description}
         </p>
       )}

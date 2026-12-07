@@ -66,7 +66,7 @@ export function AgendaSemana({
             <span
               className={cn(
                 'flex h-[22px] w-[22px] items-center justify-center rounded-full text-xs font-bold',
-                d.ehHoje ? 'bg-primary text-white' : 'text-text',
+                d.ehHoje ? 'bg-action-primary text-on-action' : 'text-text',
               )}
             >
               {d.diaNumero}

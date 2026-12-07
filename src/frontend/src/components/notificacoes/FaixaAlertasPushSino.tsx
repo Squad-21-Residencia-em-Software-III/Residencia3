@@ -72,7 +72,7 @@ export function FaixaAlertasPushSino({ online }: FaixaAlertasPushSinoProps) {
               type="button"
               disabled={!online || push.ocupado}
               onClick={() => void push.ligar()}
-              className="cursor-pointer rounded-md bg-primary px-2 py-1 font-display text-[0.6875rem] font-semibold text-white hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="cursor-pointer rounded-md bg-action-primary px-2 py-1 font-display text-[0.6875rem] font-semibold text-on-action hover:bg-action-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               {push.ocupado ? 'Ativando...' : 'Ativar'}
             </button>

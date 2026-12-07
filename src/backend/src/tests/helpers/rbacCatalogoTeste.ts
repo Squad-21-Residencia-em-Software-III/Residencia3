@@ -191,3 +191,37 @@ export function criarClassesAcessoMock(auth: { usuarioDoToken: unknown }) {
   };
 }
 
+/**
+ * Helper para testes unitários de serviços sem banco: resolve ator e concessões pelo mapa id -> perfil
+ * (ou função resolvedora). Mantém integralmente as concessões e negativas do catálogo RBAC.
+ */
+export function criarClassesAcessoMockPorMapa(
+  resolverPerfil: Record<number, Perfil | string> | ((id: number) => Perfil | string | undefined),
+) {
+  const obterPerfil = (id: number): string | undefined =>
+    typeof resolverPerfil === 'function' ? resolverPerfil(id) : resolverPerfil[id];
+
+  return {
+    buscarAtor: async (id: number) => {
+      const perfil = obterPerfil(id);
+      if (!perfil) return undefined;
+      return {
+        id,
+        nome: perfil,
+        perfilLegado: perfil,
+        ativo: true,
+        estadoClasse: 'ATIVO' as const,
+        codigoLegado: perfil,
+        perfilAcessoId: id,
+        nomeClasse: perfil,
+        versaoPermissoes: 1,
+        versaoAutorizacao: 1,
+      };
+    },
+    buscarConcessoes: async (perfilAcessoId: number) => {
+      const perfil = obterPerfil(perfilAcessoId);
+      return perfil ? concessoesLegadasDoPerfil(perfil) : [];
+    },
+  };
+}
+

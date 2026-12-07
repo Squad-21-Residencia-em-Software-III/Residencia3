@@ -17,7 +17,7 @@ const CLASSE_LINK_NAV =
   'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-display text-[0.8125rem] font-medium whitespace-nowrap text-white/85 no-underline transition-colors hover:bg-white/10 hover:text-white sm:text-sm';
 
 const CLASSE_LINK_NAV_ATIVO =
-  'bg-primary-soft font-semibold text-navy-800 shadow-xs hover:bg-white hover:text-navy-800';
+  'bg-surface font-semibold text-text shadow-xs hover:bg-surface hover:text-text';
 
 /** Moldura compartilhada das páginas públicas do portal: barra institucional, conteúdo, contatos e rodapé. */
 export function PublicLayout() {
@@ -28,7 +28,7 @@ export function PublicLayout() {
   const acompanhamentoAtivo = recursoAtivo('acompanhamentoExterno');
 
   return (
-    <div className="flex min-h-screen flex-col bg-gradient-to-b from-slate-50 via-slate-100 to-slate-200 font-sans">
+    <div className="flex min-h-screen flex-col bg-page-bg font-sans">
       {acoes?.saltoConteudo}
 
       <header className="w-full shrink-0 border-b border-white/10 bg-navy-800 shadow-md">

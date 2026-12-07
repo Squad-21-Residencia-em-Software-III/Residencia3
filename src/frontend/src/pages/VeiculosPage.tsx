@@ -340,11 +340,11 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
           <tbody>
             {veiculosFiltrados.length === 0 ? (
               <tr>
-                <td colSpan={totalColunas} className="p-9 text-center text-slate-500">
+                <td colSpan={totalColunas} className="p-9 text-center text-text-muted">
                   {carregando ? (
                     <div>Carregando veículos...</div>
                   ) : erroCarga ? (
-                    <div className="flex flex-col items-center justify-center gap-2 text-rose-600">
+                    <div className="flex flex-col items-center justify-center gap-2 text-danger">
                       <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                       <Button variant="outline" size="sm" onClick={carregarVeiculos}>
                         Tentar novamente
@@ -385,13 +385,13 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
                       <PlacaMercosul placa={v.placa} size="sm" />
                     </td>
                     <td>
-                      <strong className="font-semibold text-slate-900">{v.modelo}</strong>
+                      <strong className="font-semibold text-text">{v.modelo}</strong>
                     </td>
                     <td>{v.capacidade_maxima}</td>
                     {mostraCabine && (
                       <td>
                         {v.lotacao_cabine ?? (
-                          <span className="text-xs text-slate-400" title="Lotação não cadastrada">
+                          <span className="text-xs text-text-subtle" title="Lotação não cadastrada">
                             Não informada
                           </span>
                         )}
@@ -416,7 +416,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
                             Editar
                           </Button>
                         ) : (
-                          <span className="text-xs text-slate-400">—</span>
+                          <span className="text-xs text-text-subtle">—</span>
                         )}
                       </div>
                     </td>

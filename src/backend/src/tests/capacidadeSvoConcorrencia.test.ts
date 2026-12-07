@@ -26,6 +26,18 @@ const { banco } = vi.hoisted(() => {
   return { banco };
 });
 
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      4: 'GESTOR_SVO',
+      30: 'MOTORISTA_SVO',
+    }),
+  };
+});
+
 vi.mock('../config/database', () => {
   type Tabelas = Record<string, Linha[]>;
   const clonar = (tabelas: Tabelas): Tabelas =>

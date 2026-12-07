@@ -108,7 +108,7 @@ export function SecaoDocumentosVeiculo({ veiculoId, onAlterado }: Props) {
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <h3
           id={`documentos-veiculo-${veiculoId}`}
-          className="m-0 flex items-center gap-1.5 text-[0.6875rem] font-bold tracking-wider text-slate-400 uppercase"
+          className="m-0 flex items-center gap-1.5 text-[0.6875rem] font-bold tracking-wider text-text-subtle uppercase"
         >
           <FileText size={13} aria-hidden="true" /> Documentos
         </h3>
@@ -188,8 +188,8 @@ export function SecaoDocumentosVeiculo({ veiculoId, onAlterado }: Props) {
               <li key={doc.id} className="rounded-lg border border-border bg-surface-alt p-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-bold text-slate-900" title={doc.tipo}>{doc.tipo}</div>
-                    <div className="text-[0.6875rem] text-slate-600">
+                    <div className="truncate text-xs font-bold text-text" title={doc.tipo}>{doc.tipo}</div>
+                    <div className="text-[0.6875rem] text-text-muted">
                       Vencimento {dataBr(doc.data_vencimento)} · {prazo(doc.dias_para_vencimento)}
                     </div>
                   </div>

@@ -635,6 +635,10 @@ export const viagemService = {
     });
   },
   async registrarChegadaLocalSvo(ordemId: number, autor: AutorMarcoGps, gps?: EntradaMarcoGps) {
+    const atorInicial = await carregarAutorizacao(autor.id, db);
+    if (concessaoDaOperacao(atorInicial, 'coletas_svo.registrar_chegada', 'SVO')?.alcance !== 'VINCULADO') {
+      throw new AppError('Apenas o motorista SVO responsável pode registrar a chegada ao local', 403);
+    }
     return db.transaction(async (trx) => {
       await travarAgendaSvo(trx);
 
@@ -949,6 +953,12 @@ export const viagemService = {
   // evidenciaId: foto do odômetro enviada antes em POST /evidencias-odometro (SCRUM-208)
   async iniciarViagem(tipo: TipoOperacao, viagemId: number, kmInicial: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
     const operacao = OPERACOES[tipo];
+    const operacaoRbac = operacaoDaFrota(tipo);
+    const atorInicial = await carregarAutorizacao(autor.id, db);
+    const concessaoInicial = operacaoRbac ? concessaoDaOperacao(atorInicial, 'viagens.iniciar', operacaoRbac) : undefined;
+    if (!concessaoInicial || (tipo === 'SVO' && concessaoInicial.alcance !== 'VINCULADO')) {
+      throw new AppError('Você não tem permissão para gerenciar este tipo de viagem', 403);
+    }
 
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') {
@@ -1080,6 +1090,12 @@ export const viagemService = {
 
   async finalizarViagem(tipo: TipoOperacao, viagemId: number, kmFinal: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
     const operacao = OPERACOES[tipo];
+    const operacaoRbac = operacaoDaFrota(tipo);
+    const atorInicial = await carregarAutorizacao(autor.id, db);
+    const concessaoInicial = operacaoRbac ? concessaoDaOperacao(atorInicial, 'viagens.finalizar', operacaoRbac) : undefined;
+    if (!concessaoInicial || (tipo === 'SVO' && concessaoInicial.alcance !== 'VINCULADO')) {
+      throw new AppError('Você não tem permissão para gerenciar este tipo de viagem', 403);
+    }
 
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);

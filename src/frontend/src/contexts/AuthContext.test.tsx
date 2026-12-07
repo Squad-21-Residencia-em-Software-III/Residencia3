@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, CHAVE_SESSAO_CONHECIDA, useAuth } from './AuthContext';
 import { authApi } from '../services/api/authApi';
+import { CHAVE_TEMA_SESSAO, contaTemaInicial } from '../utils/preferenciasTema';
 import { tokenStorage } from '../services/api/http';
 import { PERFIS } from '../types/usuario';
 import { encerrarPushAoSair, useVinculoPush } from '../hooks/useVinculoPush';
@@ -73,7 +74,8 @@ describe('AuthContext: cold start via silent refresh e logout', () => {
     });
 
     expect(tokenStorage.get()).toBe('novo-token-ram');
-    expect(Object.keys(localStorage)).toEqual([CHAVE_SESSAO_CONHECIDA]);
+    expect(Object.keys(localStorage).sort()).toEqual([CHAVE_SESSAO_CONHECIDA, CHAVE_TEMA_SESSAO].sort());
+    expect(contaTemaInicial()).toBe(mockUsuario.id);
     expect(localStorage.getItem(CHAVE_SESSAO_CONHECIDA)).toMatch(/^g_/);
     expect(JSON.stringify(localStorage)).not.toContain('novo-token-ram');
     expect(JSON.stringify(localStorage)).not.toContain(mockUsuario.email);

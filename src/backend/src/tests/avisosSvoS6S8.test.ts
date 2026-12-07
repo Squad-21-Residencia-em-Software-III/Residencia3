@@ -16,7 +16,7 @@ import { publicarNotificacao } from '../services/publicacaoNotificacoes';
 // Consulta encadeável do knex: `pluck` devolve a audiência e `first` o motorista
 function trxFalsa({ audiencia = [5, 6], motoristaAtivo = true } = {}) {
   const consulta: Record<string, unknown> = {};
-  for (const metodo of ['leftJoin', 'join', 'where', 'andWhere', 'whereNotNull', 'distinct', 'orderBy']) {
+  for (const metodo of ['leftJoin', 'join', 'where', 'whereNull', 'andWhere', 'whereNotNull', 'whereIn', 'distinct', 'orderBy']) {
     consulta[metodo] = () => consulta;
   }
   consulta.pluck = async () => audiencia;

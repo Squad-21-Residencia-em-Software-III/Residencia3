@@ -51,10 +51,12 @@ export async function carregarAutorizacaoDaSessao(token: string, trx: Knex.Trans
 // Revalida a autoridade vigente dentro da mutação. Trava a classe antes da conta, a mesma ordem das
 // edições administrativas, para que D50 e reatribuições concorrentes sejam vistos ou aguardem.
 export async function carregarAutorizacaoTravada(id: number, trx: Knex.Transaction): Promise<AutorizacaoAtual> {
-  const tabelaUsuarios = typeof trx === 'function' ? trx('usuarios') : undefined;
-  if (tabelaUsuarios && typeof tabelaUsuarios.where === 'function') {
+  const tabelaUsuarios = typeof trx === 'function' && typeof trx.commit === 'function' ? trx('usuarios') : undefined;
+  if (tabelaUsuarios && typeof tabelaUsuarios.where === 'function' && typeof tabelaUsuarios.forShare === 'function') {
     const conta = await tabelaUsuarios.where({ id }).first<{ perfil_acesso_id: number } | undefined>('perfil_acesso_id');
-    if (conta) await trx('perfis_acesso').where({ id: conta.perfil_acesso_id }).forShare().first('id');
+    if (conta?.perfil_acesso_id != null) {
+      await trx('perfis_acesso').where({ id: conta.perfil_acesso_id }).forShare().first('id');
+    }
     await trx('usuarios').where({ id }).forShare().first('id');
   }
   return carregarAutorizacao(id, trx);

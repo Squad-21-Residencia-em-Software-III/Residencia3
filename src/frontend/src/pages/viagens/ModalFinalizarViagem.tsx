@@ -362,12 +362,12 @@ function FormularioFinalizarViagem({
           </Alert>
         )}
 
-        <div className="mb-4 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-[0.8125rem]">
-          <div className="font-bold text-slate-900">
+        <div className="mb-4 rounded-md border border-border bg-surface-alt px-4 py-3 text-[0.8125rem]">
+          <div className="font-bold text-text">
             {compacto && !viagem.origem ? '' : `${viagem.origem ?? '—'} → `}
             {viagem.destino ?? '—'}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500">
+          <div className="mt-0.5 text-xs text-text-muted">
             Veículo:{' '}
             <strong>
               {viagem.veiculo_modelo} ({viagem.veiculo_placa})
@@ -402,7 +402,7 @@ function FormularioFinalizarViagem({
         />
 
         {!somenteOrdem && !deslocamentoId && kmRodados !== null && (
-          <div className="-mt-2 mb-4 flex items-center gap-1.5 rounded-md bg-emerald-100 px-3 py-2 text-xs font-bold text-emerald-700">
+          <div className="-mt-2 mb-4 flex items-center gap-1.5 rounded-md bg-success-bg px-3 py-2 text-xs font-bold text-success">
             <Check size={13} aria-hidden="true" /> Distância percorrida apurada:{' '}
             {kmRodados.toLocaleString('pt-BR')} km
           </div>

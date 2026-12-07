@@ -98,8 +98,8 @@ function siglaPontoLista(ponto: PontoRotaMapa, indiceParada: number): string {
 
 function classeBadgePonto(tipo: PontoRotaMapa['tipo']): string {
   if (tipo === 'ORIGEM') return 'bg-navy-900 text-white';
-  if (tipo === 'DESTINO' || tipo === 'RETORNO') return 'bg-primary text-white';
-  return 'bg-primary/90 text-white';
+  if (tipo === 'DESTINO' || tipo === 'RETORNO') return 'bg-action-primary text-on-action';
+  return 'bg-action-primary text-on-action';
 }
 
 export function VisualizadorRotaMapa({
@@ -734,7 +734,7 @@ export function VisualizadorRotaMapa({
                           return (
                             <li
                               key={`lista-lacuna-${lacuna.id}`}
-                              className="flex items-start gap-2 rounded-lg border border-dashed border-amber-400 bg-amber-50 px-2.5 py-2 text-xs text-amber-900"
+                              className="flex items-start gap-2 rounded-lg border border-dashed border-warning/40 bg-warning-bg px-2.5 py-2 text-xs text-warning"
                             >
                               <WifiOff size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
                               <span>

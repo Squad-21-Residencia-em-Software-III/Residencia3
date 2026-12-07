@@ -292,7 +292,7 @@ export function RotaPortalSvo() {
           <div className="flex flex-wrap items-center gap-2.5">
             <Link
               to="/login"
-              className="inline-flex min-h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-white no-underline hover:bg-primary-hover"
+              className="inline-flex min-h-10 items-center justify-center rounded-lg bg-action-primary px-4 text-sm font-semibold text-on-action no-underline hover:bg-action-primary-hover"
             >
               Entrar novamente
             </Link>

@@ -16,20 +16,11 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
-vi.mock('../models/classesAcessoModel', () => ({
-  classesAcessoModel: {
-    buscarAtor: async () => {
-      const { id } = await authService.usuarioDoToken('token-teste');
-      return { id, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 };
-    },
-    buscarConcessoes: async () => {
-      const { perfil } = await authService.usuarioDoToken('token-teste');
-      const adm = { codigo: 'abastecimentos.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
-      if (perfil === 'ADMINISTRADOR') return [adm, { ...adm, operacao: 'SVO' }];
-      return perfil === 'MOTORISTA_FROTA' ? [{ ...adm, alcance: 'VINCULADO' }] : [];
-    },
-  },
-}));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 vi.mock('../services/abastecimentoService', () => ({
   abastecimentoService: {
@@ -162,7 +153,7 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
       expect(resposta.body).toHaveLength(1);
       expect(resposta.body[0].preco_por_litro).toBe(6.0);
       expect(abastecimentoService.listarPorVeiculo).toHaveBeenCalledWith(1, expect.objectContaining({ id: 1,
-        concessoes: [expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })],
+        concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })]),
       }), {});
     });
 
@@ -219,7 +210,7 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
           busca: 'Shell',
         },
         expect.objectContaining({ id: 9,
-          concessoes: [expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })],
+          concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })]),
         }), {}
       );
     });

@@ -231,7 +231,7 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
 
     expect(res.status).toBe(403);
     expect(res.body.codigo).toBe(CODIGO_USAR_FLUXO_INTERNO_SVO);
-    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSvo.id);
+    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSvo.id, expect.anything(), expect.any(Boolean));
     expect(solicitacaoSvoExternaService.registrar).not.toHaveBeenCalled();
   });
 
@@ -246,7 +246,7 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
       .send(payloadExterno);
 
     expect(res.status).toBe(201);
-    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSemVinculo.id);
+    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSemVinculo.id, expect.anything(), expect.any(Boolean));
     expect(solicitacaoSvoExternaService.registrar).toHaveBeenCalledTimes(1);
   });
 
@@ -446,7 +446,7 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
 
       expect(resGestor.status).toBe(200);
       expect(resGestor.body.pode_registrar_svo_interno).toBe(true);
-      expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestor.id);
+      expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestor.id, expect.anything(), expect.any(Boolean));
     });
 
     it('retorna false para GESTOR_SVO sem associação (e reflete revogação durante a sessão)', async () => {

@@ -225,7 +225,7 @@ export default function AgendaPage() {
           >
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-primary shadow-sm transition-transform duration-300 ease-out"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-action-primary shadow-sm transition-transform duration-300 ease-out"
               style={{
                 transform: `translateX(${
                   modoVisualizacao === 'hoje' ? '0%' : modoVisualizacao === 'semana' ? '100%' : '200%'

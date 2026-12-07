@@ -8,6 +8,28 @@ vi.mock('../models/auditoriaModel', () => ({
   MODULOS_AUDITORIA: { MOTORISTAS: 'MOTORISTAS' },
 }));
 vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  const base = criarClassesAcessoMockPorMapa({
+    1: 'ADMINISTRADOR',
+    2: 'GESTOR_FROTA',
+    3: 'GESTOR_SVO',
+    4: 'SOLICITANTE',
+    5: 'MOTORISTA_FROTA',
+  });
+  return {
+    classesAcessoModel: {
+      ...base,
+      buscarAtor: async (id: number) => {
+        const ator = await base.buscarAtor(id);
+        if (!ator) return undefined;
+        const { motoristaModel: mm } = await import('../models/motoristaModel.js');
+        const ativo = await mm.travarAutorAtivo(id, '' as never, {} as never);
+        return { ...ator, ativo: ativo !== false };
+      },
+    },
+  };
+});
 vi.mock('../models/motoristaModel', () => ({
   motoristaModel: { buscarDetalhe: vi.fn(), travarAutorAtivo: vi.fn(), listar: vi.fn(), idsNoEscopo: vi.fn() },
 }));

@@ -482,14 +482,14 @@ function MultasPageInterna() {
             options={ORDENACOES}
           />
 
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+          <div className="flex items-center gap-2 text-xs text-text-muted">
             <span>Infração de:</span>
             <input
               type="date"
               aria-label="Infração a partir de"
               value={de}
               onChange={(e) => setDe(e.target.value)}
-              className="h-[38px] rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
             <span>Até:</span>
             <input
@@ -497,7 +497,7 @@ function MultasPageInterna() {
               aria-label="Infração até"
               value={ate}
               onChange={(e) => setAte(e.target.value)}
-              className="h-[38px] rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
 
@@ -526,13 +526,13 @@ function MultasPageInterna() {
           <tbody>
             {carregando ? (
               <tr>
-                <td colSpan={10} className="p-9 text-center text-slate-500">
+                <td colSpan={10} className="p-9 text-center text-text-muted">
                   Carregando autuações da API...
                 </td>
               </tr>
             ) : erroCarga ? (
               <tr>
-                <td colSpan={10} className="p-9 text-center text-rose-600">
+                <td colSpan={10} className="p-9 text-center text-danger">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                     <Button variant="outline" size="sm" onClick={carregarDados}>
@@ -543,7 +543,7 @@ function MultasPageInterna() {
               </tr>
             ) : filtradas.length === 0 ? (
               <tr>
-                <td colSpan={10} className="p-8 text-center text-slate-400">
+                <td colSpan={10} className="p-8 text-center text-text-subtle">
                   {temFiltro ? 'Nenhuma multa corresponde aos filtros aplicados.' : 'Nenhuma multa registrada.'}
                 </td>
               </tr>
@@ -554,9 +554,9 @@ function MultasPageInterna() {
                     <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
                   </td>
                   <td>
-                    <div className="text-[0.8125rem] whitespace-nowrap text-slate-700">{formatarDataHora(m.data_infracao)}</div>
+                    <div className="text-[0.8125rem] whitespace-nowrap text-text-strong">{formatarDataHora(m.data_infracao)}</div>
                     {m.data_vencimento && (
-                      <div className="text-[0.6875rem] whitespace-nowrap text-slate-400">
+                      <div className="text-[0.6875rem] whitespace-nowrap text-text-subtle">
                         Venc.: {dataCivil(m.data_vencimento)}
                       </div>
                     )}
@@ -570,21 +570,21 @@ function MultasPageInterna() {
                   </td>
                   <td>
                     <div>
-                      <span className="font-semibold whitespace-nowrap text-slate-900">
+                      <span className="font-semibold whitespace-nowrap text-text">
                         {m.placa_veiculo ?? 'Sem placa histórica'}
                       </span>
                       {m.placa_veiculo && m.placa_veiculo_origem === 'BACKFILL_LEGADO' && (
-                        <div className="text-[0.6875rem] text-amber-700">
+                        <div className="text-[0.6875rem] text-warning">
                           Placa do cadastro na migração (legado)
                         </div>
                       )}
                       {m.veiculo_placa && m.veiculo_placa !== m.placa_veiculo && (
-                        <div className="text-[0.6875rem] text-slate-500">
+                        <div className="text-[0.6875rem] text-text-muted">
                           Cadastro atual: {m.veiculo_placa}
                         </div>
                       )}
                       {m.veiculo_modelo && (
-                        <div className="text-[0.6875rem] text-slate-500">{m.veiculo_modelo}</div>
+                        <div className="text-[0.6875rem] text-text-muted">{m.veiculo_modelo}</div>
                       )}
                     </div>
                   </td>
@@ -592,7 +592,7 @@ function MultasPageInterna() {
                     {m.somente_leitura ? (
                       <Badge tone="neutral">Vínculo restrito</Badge>
                     ) : m.motorista_nome ? (
-                      <span className="text-[0.8125rem] text-slate-700">{m.motorista_nome}</span>
+                      <span className="text-[0.8125rem] text-text-strong">{m.motorista_nome}</span>
                     ) : (
                       <Badge tone="danger">
                         Não identificado
@@ -600,15 +600,15 @@ function MultasPageInterna() {
                     )}
                   </td>
                   <td>
-                    <div className="text-[0.8125rem] text-slate-800">
+                    <div className="text-[0.8125rem] text-text">
                       {m.id_infracao ?? (m.descricao ? m.descricao.slice(0, 30) : '—')}
                     </div>
                     {m.orgao_autuador && (
-                      <div className="text-[0.6875rem] text-slate-400">{m.orgao_autuador}</div>
+                      <div className="text-[0.6875rem] text-text-subtle">{m.orgao_autuador}</div>
                     )}
                   </td>
                   <td>
-                    <span className="font-semibold whitespace-nowrap text-slate-900">{brl(Number(m.valor))}</span>
+                    <span className="font-semibold whitespace-nowrap text-text">{brl(Number(m.valor))}</span>
                   </td>
                   <td>
                     <Badge tone={m.pontos >= 7 ? 'danger' : m.pontos >= 4 ? 'warning' : 'neutral'}>
@@ -635,14 +635,14 @@ function MultasPageInterna() {
                           {LABELS_SITUACAO_VERIFICACAO[m.verificacao.situacao]}
                         </Badge>
                         {m.verificacao.ultima_conferencia && (
-                          <div className="mt-1 text-[0.6875rem] text-slate-500">
+                          <div className="mt-1 text-[0.6875rem] text-text-muted">
                             {LABELS_RESULTADO_CONFERENCIA[m.verificacao.ultima_conferencia.resultado]} em{' '}
                             {formatarDataHora(m.verificacao.ultima_conferencia.consultado_em)}
                           </div>
                         )}
                       </div>
                     ) : (
-                      <span className="text-xs text-slate-400">—</span>
+                      <span className="text-xs text-text-subtle">—</span>
                     )}
                   </td>
                   <td className="whitespace-nowrap">
@@ -667,7 +667,7 @@ function MultasPageInterna() {
                           </Button>
                         </>
                       ) : (
-                        <span className="text-xs text-slate-400">—</span>
+                        <span className="text-xs text-text-subtle">—</span>
                       )}
                     </div>
                   </td>

@@ -179,7 +179,7 @@ export function DrawerDetalhesVeiculo({
           <PlacaMercosul placa={veiculoState.placa} size="md" />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <h2 className="font-display text-base font-bold text-slate-900 truncate">
+              <h2 className="font-display text-base font-bold text-text truncate">
                 {veiculoState.modelo}
               </h2>
               <span
@@ -187,13 +187,13 @@ export function DrawerDetalhesVeiculo({
                   'rounded px-2 py-0.5 text-[0.625rem] font-bold tracking-wide uppercase',
                   veiculoState.tipo_frota === 'SVO'
                     ? 'bg-purple-bg text-purple'
-                    : 'bg-blue-50 text-blue-700',
+                    : 'bg-info-bg text-info',
                 )}
               >
                 Frota {veiculoState.tipo_frota}
               </span>
             </div>
-            <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
+            <div className="mt-0.5 flex items-center gap-2 text-xs text-text-muted">
               <span>Status:</span>
               <Badge tone={obterBadgeToneStatus(veiculoState.status)}>
                 {ROTULO_STATUS[veiculoState.status] ?? veiculoState.status}
@@ -242,7 +242,7 @@ export function DrawerDetalhesVeiculo({
         {/* 1. Barra de Ações Rápidas (só as que o perfil pode usar neste veículo) */}
         {(onNovoAbastecimento || onNovaMulta) && (
           <div>
-            <div className="mb-2.5 text-[0.6875rem] font-bold tracking-wider text-slate-400 uppercase">
+            <div className="mb-2.5 text-[0.6875rem] font-bold tracking-wider text-text-subtle uppercase">
               Ações Rápidas do Veículo
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -285,9 +285,9 @@ export function DrawerDetalhesVeiculo({
                 <Gauge size={14} className="text-primary" />
                 <span>Quilometragem Atual</span>
               </div>
-              <div className="mt-1 font-display text-lg font-bold text-slate-900">
+              <div className="mt-1 font-display text-lg font-bold text-text">
                 {veiculoState.km_atual?.toLocaleString('pt-BR') ?? '0'}{' '}
-                <span className="text-xs font-normal text-slate-500">km</span>
+                <span className="text-xs font-normal text-text-muted">km</span>
               </div>
             </div>
           )}
@@ -297,7 +297,7 @@ export function DrawerDetalhesVeiculo({
               <Users size={14} className="text-primary" />
               <span>Capacidade Máxima</span>
             </div>
-            <div className="mt-1 font-display text-lg font-bold text-slate-900">
+            <div className="mt-1 font-display text-lg font-bold text-text">
               {veiculoState.capacidade_maxima != null ? rotuloCapacidade(veiculoState) : '—'}
             </div>
           </div>
@@ -315,16 +315,16 @@ export function DrawerDetalhesVeiculo({
                 <Users size={14} className="text-primary" />
                 <span>Lotação da Cabine</span>
               </div>
-              <div className="mt-1 font-display text-lg font-bold text-slate-900">
+              <div className="mt-1 font-display text-lg font-bold text-text">
                 {veiculoState.lotacao_cabine != null ? (
                   <>
                     {veiculoState.lotacao_cabine}{' '}
-                    <span className="text-xs font-normal text-slate-500">
+                    <span className="text-xs font-normal text-text-muted">
                       {veiculoState.lotacao_cabine === 1 ? 'pessoa' : 'pessoas'}, com o motorista
                     </span>
                   </>
                 ) : (
-                  <span className="text-sm font-normal text-slate-500">Não informada</span>
+                  <span className="text-sm font-normal text-text-muted">Não informada</span>
                 )}
               </div>
             </div>
@@ -334,7 +334,7 @@ export function DrawerDetalhesVeiculo({
         {/* 3. Indicadores de Custo Acumulado */}
         {(veManutencoes || veAbastecimentos) && (
           <div className="rounded-xl border border-border bg-surface p-4 shadow-2xs">
-            <div className="mb-3 text-[0.6875rem] font-bold tracking-wider text-slate-400 uppercase">
+            <div className="mb-3 text-[0.6875rem] font-bold tracking-wider text-text-subtle uppercase">
               Investimento no Veículo
             </div>
             <div className="grid grid-cols-2 gap-4">
@@ -351,7 +351,7 @@ export function DrawerDetalhesVeiculo({
                           currency: 'BRL',
                         })}
                       </div>
-                      <div className="text-[0.6875rem] text-slate-400">
+                      <div className="text-[0.6875rem] text-text-subtle">
                         {dadosVeiculo?.manutencoes.length ?? 0} ordens registradas
                       </div>
                     </>
@@ -366,13 +366,13 @@ export function DrawerDetalhesVeiculo({
                     <div className="mt-0.5 text-xs text-danger font-medium">{erroAbastecimentos}</div>
                   ) : (
                     <>
-                      <div className="mt-0.5 font-display text-base font-bold text-emerald-700">
+                      <div className="mt-0.5 font-display text-base font-bold text-success">
                         {dadosVeiculo?.totalGastoCombustivel.toLocaleString('pt-BR', {
                           style: 'currency',
                           currency: 'BRL',
                         })}
                       </div>
-                      <div className="text-[0.6875rem] text-slate-400">
+                      <div className="text-[0.6875rem] text-text-subtle">
                         {dadosVeiculo?.abastecimentos.length ?? 0} abastecimentos
                       </div>
                     </>
@@ -390,7 +390,7 @@ export function DrawerDetalhesVeiculo({
         {veManutencoes && (
           <div>
             <div className="mb-2.5 flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-[0.6875rem] font-bold tracking-wider text-slate-400 uppercase">
+              <div className="flex items-center gap-1.5 text-[0.6875rem] font-bold tracking-wider text-text-subtle uppercase">
                 <History size={13} /> Últimas Manutenções
               </div>
               <button
@@ -429,22 +429,22 @@ export function DrawerDetalhesVeiculo({
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-900">
+                        <span className="text-xs font-bold text-text">
                           {m.tipo_manutencao === 'PREVENTIVA' ? 'Preventiva' : 'Corretiva'}
                         </span>
-                        <span className="text-[0.625rem] text-slate-400">
+                        <span className="text-[0.625rem] text-text-subtle">
                           {new Date(m.data_manutencao).toLocaleDateString('pt-BR', {
                             timeZone: 'UTC',
                           })}
                         </span>
                       </div>
-                      <div className="truncate text-xs text-slate-600" title={m.descricao}>
+                      <div className="truncate text-xs text-text-muted" title={m.descricao}>
                         {m.descricao}
                       </div>
                     </div>
 
                     <div className="text-right shrink-0">
-                      <div className="text-xs font-bold text-slate-900">
+                      <div className="text-xs font-bold text-text">
                         {Number(m.custo).toLocaleString('pt-BR', {
                           style: 'currency',
                           currency: 'BRL',
@@ -454,10 +454,10 @@ export function DrawerDetalhesVeiculo({
                         className={cn(
                           'text-[0.625rem] font-semibold',
                           m.status === 'CONCLUIDA'
-                            ? 'text-emerald-700'
+                            ? 'text-success'
                             : m.status === 'EM_ANDAMENTO'
-                              ? 'text-blue-700'
-                              : 'text-amber-700',
+                              ? 'text-info'
+                              : 'text-warning',
                         )}
                       >
                         {m.status === 'CONCLUIDA'
@@ -488,12 +488,12 @@ export function DrawerDetalhesVeiculo({
           </div>
         )}
         {dadosVeiculo && dadosVeiculo.multasPendentes.length > 0 && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-4">
-            <div className="flex items-center gap-2 text-rose-800 font-bold text-xs">
+          <div className="rounded-xl border border-danger/25 bg-danger-soft p-4">
+            <div className="flex items-center gap-2 text-danger-strong font-bold text-xs">
               <AlertTriangle size={15} />
               <span>{dadosVeiculo.multasPendentes.length} Multa(s) Pendente(s)</span>
             </div>
-            <p className="mt-1 text-xs text-rose-700">
+            <p className="mt-1 text-xs text-danger-strong">
               Este veículo possui infrações aguardando quitação ou indicação de condutor.
             </p>
           </div>

@@ -15,18 +15,11 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
-vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
-  buscarAtor: async () => {
-    const { id } = await authService.usuarioDoToken('token-teste');
-    return { id, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 };
-  },
-  buscarConcessoes: async () => {
-    const { perfil } = await authService.usuarioDoToken('token-teste');
-    const adm = { codigo: 'manutencoes.consultar', operacao: 'ADM', alcance: 'OPERACAO' };
-    if (perfil === 'ADMINISTRADOR') return [adm, { ...adm, operacao: 'SVO' }];
-    return perfil === 'GESTOR_FROTA' ? [adm] : [];
-  },
-} }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 vi.mock('../services/manutencaoService', () => ({
   manutencaoService: {
@@ -260,7 +253,7 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
           busca: 'oleo',
         },
         expect.objectContaining({ id: 9,
-          concessoes: [expect.objectContaining({ codigo: 'manutencoes.consultar', operacao: 'ADM' })],
+          concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'manutencoes.consultar', operacao: 'ADM' })]),
         }), {}
       );
     });

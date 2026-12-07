@@ -43,7 +43,7 @@ export function SituacaoFotoOdometro({ fase, foto, disabled }: SituacaoFotoOdome
 
   if (foto.consultando) {
     return (
-      <p role="status" className="mb-4 text-xs text-slate-500">
+      <p role="status" className="mb-4 text-xs text-text-muted">
         Verificando a foto do odômetro...
       </p>
     );

@@ -10,16 +10,11 @@ vi.mock('../models/unidadeModel', async (importOriginal) => {
 });
 
 vi.mock('../config/database', () => ({ db: { transaction: (executar: (trx: object) => unknown) => executar({}) } }));
-vi.mock('../models/classesAcessoModel', () => ({
-  classesAcessoModel: {
-    buscarAtor: async (id: number) => ({ id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: null, perfilAcessoId: id }),
-    buscarConcessoes: async () => {
-      const { perfil } = await authService.usuarioDoToken('token-teste');
-      const alcance = perfil === 'ADMINISTRADOR' ? 'OPERACAO' : perfil === 'GESTOR_SVO' ? 'UNIDADES' : undefined;
-      return alcance ? ['veiculos.disponiveis', 'veiculos.ocupacao'].map((codigo) => ({ codigo, operacao: 'SVO', alcance })) : [];
-    },
-  },
-}));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 vi.mock('../services/authService', () => ({
   authService: {

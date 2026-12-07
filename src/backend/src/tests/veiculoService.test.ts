@@ -50,6 +50,19 @@ const { mockDb, mockTrx, estado } = vi.hoisted(() => {
 });
 
 vi.mock('../config/database', () => ({ db: mockDb }));
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      2: 'GESTOR_FROTA',
+      3: 'GESTOR_SVO',
+      100: 'MOTORISTA_FROTA',
+      101: 'MOTORISTA_SVO',
+    }),
+  };
+});
 
 vi.mock('../services/autorizacaoService', async (importOriginal) => {
   const original = await importOriginal<typeof import('../services/autorizacaoService')>();
@@ -114,16 +127,16 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
   });
 
   it('impede gestor de frota de alterar SVO e gestor SVO de alterar veículo administrativo', async () => {
-    await expect(veiculoService.atualizar(10, { modelo: 'Teste' }, 1, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.atualizar(10, { modelo: 'Teste' }, 2, PERFIS.GESTOR_FROTA)).rejects.toMatchObject({ statusCode: 403 });
     vi.mocked(veiculoModel.buscarParaAtualizar).mockResolvedValue({ ...veiculoSvo, tipo_frota: 'ADMINISTRATIVA' } as any);
-    await expect(veiculoService.atualizar(10, { tipo_frota: 'SVO', lotacao_cabine: 2 }, 1, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.atualizar(10, { tipo_frota: 'SVO', lotacao_cabine: 2 }, 3, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
     expect(veiculoModel.atualizarVeiculo).not.toHaveBeenCalled();
     expect(auditoriaModel.registrar).not.toHaveBeenCalled();
   });
 
   it('permite gestor SVO atualizar SVO e impede alteração da frota', async () => {
-    await expect(veiculoService.atualizar(10, { modelo: 'Novo' }, 1, PERFIS.GESTOR_SVO)).resolves.toMatchObject({ modelo: 'Novo' });
-    await expect(veiculoService.atualizar(10, { tipo_frota: 'ADMINISTRATIVA' }, 1, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(veiculoService.atualizar(10, { modelo: 'Novo' }, 3, PERFIS.GESTOR_SVO)).resolves.toMatchObject({ modelo: 'Novo' });
+    await expect(veiculoService.atualizar(10, { tipo_frota: 'ADMINISTRATIVA' }, 3, PERFIS.GESTOR_SVO)).rejects.toMatchObject({ statusCode: 403 });
   });
 
   it('nega cadastro de frota incompatível e perfil sem competência', async () => {
@@ -272,10 +285,13 @@ describe('veiculoService.atualizar - capacidade SVO', () => {
 describe('veiculoService.listar (veículos vinculados ao motorista)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it.each(['MOTORISTA_FROTA', 'MOTORISTA_SVO'] as const)('%s recebe só os veículos das próprias viagens ativas', async (perfil) => {
-    await veiculoService.listar({ id: 100, perfil });
+  it.each([
+    [100, 'MOTORISTA_FROTA'],
+    [101, 'MOTORISTA_SVO'],
+  ] as const)('%s recebe só os veículos das próprias viagens ativas', async (id, perfil) => {
+    await veiculoService.listar({ id, perfil });
 
-    expect(veiculoModel.idsVinculadosAoUsuarioMotorista).toHaveBeenCalledWith(100);
+    expect(veiculoModel.idsVinculadosAoUsuarioMotorista).toHaveBeenCalledWith(id);
     expect(veiculoModel.listarVeiculos).toHaveBeenCalledWith([4, 9]);
   });
 
@@ -287,8 +303,12 @@ describe('veiculoService.listar (veículos vinculados ao motorista)', () => {
     expect(veiculoModel.listarVeiculos).toHaveBeenCalledWith([]);
   });
 
-  it.each(['ADMINISTRADOR', 'GESTOR_FROTA', 'GESTOR_SVO'] as const)('%s recebe a consulta adequada ao perfil', async (perfil) => {
-    await veiculoService.listar({ id: 1, perfil });
+  it.each([
+    [1, 'ADMINISTRADOR'],
+    [2, 'GESTOR_FROTA'],
+    [3, 'GESTOR_SVO'],
+  ] as const)('%s recebe a consulta adequada ao perfil', async (id, perfil) => {
+    await veiculoService.listar({ id, perfil });
 
     expect(veiculoModel.idsVinculadosAoUsuarioMotorista).not.toHaveBeenCalled();
     if (perfil === 'ADMINISTRADOR') expect(veiculoModel.listarVeiculos).toHaveBeenCalledWith();

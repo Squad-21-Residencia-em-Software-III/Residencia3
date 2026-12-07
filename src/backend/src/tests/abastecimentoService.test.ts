@@ -79,6 +79,19 @@ vi.mock('../config/database', () => ({
   db: mockDb,
 }));
 
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      999: 'GESTOR_FROTA',
+      100: 'MOTORISTA_FROTA',
+      888: 'MOTORISTA_FROTA',
+      200: 'MOTORISTA_SVO',
+    }),
+  };
+});
+
 vi.mock('../models/abastecimentoModel', () => ({
   abastecimentoModel: {
     cadastrar: vi.fn(async (dados: any) => ({
@@ -250,7 +263,7 @@ describe('abastecimentoService', () => {
         abastecimentoService.criar({ ...dadosBase, veiculo_id: 2 }, autor)
       ).rejects.toMatchObject({
         statusCode: 403,
-        message: expect.stringContaining('Motorista da frota administrativa não tem permissão para abastecer veículo SVO'),
+        message: expect.stringContaining('Acesso não autorizado a veículo SVO'),
       });
     });
 
@@ -261,7 +274,7 @@ describe('abastecimentoService', () => {
         abastecimentoService.criar({ ...dadosBase, veiculo_id: 1 }, autor)
       ).rejects.toMatchObject({
         statusCode: 403,
-        message: expect.stringContaining('Motorista SVO não tem permissão para abastecer veículo da frota administrativa'),
+        message: expect.stringContaining('Você não tem permissão para registrar abastecimento neste veículo'),
       });
     });
 
@@ -303,7 +316,7 @@ describe('abastecimentoService', () => {
     });
 
     it('não exige vínculo de viagem do Gestor de Frota', async () => {
-      const autor = { id: 1, perfil: PERFIS.GESTOR_FROTA };
+      const autor = { id: 999, perfil: PERFIS.GESTOR_FROTA };
 
       await abastecimentoService.criar(dadosBase, autor);
 

@@ -157,17 +157,17 @@ export function ModalRemoverUsuario({
           {carregando ? 'Verificando vínculos do usuário.' : enviando ? 'Processando remoção do usuário.' : ''}
         </span>
 
-        <div className="mb-4 rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
-          <div className="text-[0.8125rem] font-semibold text-slate-900">
-            {usuario.nome} <span className="font-normal text-slate-500">(#{usuario.id})</span>
+        <div className="mb-4 rounded-md border border-border bg-surface-alt px-4 py-3">
+          <div className="text-[0.8125rem] font-semibold text-text">
+            {usuario.nome} <span className="font-normal text-text-muted">(#{usuario.id})</span>
           </div>
-          <div className="mt-0.5 text-xs text-slate-500">
+          <div className="mt-0.5 text-xs text-text-muted">
             {usuario.email} • Classe: {nomeClasseDoUsuario(usuario)}
           </div>
         </div>
 
         {carregando ? (
-          <p className="py-4 text-sm text-slate-600">
+          <p className="py-4 text-sm text-text-muted">
             Verificando vínculos operacionais, histórico e auditoria do usuário...
           </p>
         ) : erroCarga ? (
@@ -190,7 +190,7 @@ export function ModalRemoverUsuario({
               </ul>
             </Alert>
             {podeDesativarReversivel && (
-              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              <div className="rounded-md border border-border bg-surface-alt p-3 text-xs text-text-strong">
                 <p>
                   Se precisar suspender o acesso imediatamente sem apagar vínculos, utilize a{' '}
                   <strong>desativação reversível</strong>.
@@ -237,7 +237,7 @@ export function ModalRemoverUsuario({
             )}
 
             {podeDesativarReversivel && (
-              <p className="text-xs text-slate-600">
+              <p className="text-xs text-text-muted">
                 Precisa apenas suspender o acesso temporariamente?{' '}
                 <button
                   type="button"
@@ -266,7 +266,7 @@ export function ModalRemoverUsuario({
               required
             />
 
-            <label className="flex items-start gap-2 rounded-md border border-rose-200 bg-rose-50/60 p-3 text-xs text-rose-900">
+            <label className="flex items-start gap-2 rounded-md border border-danger/25 bg-danger-soft p-3 text-xs text-danger-strong">
               <input
                 type="checkbox"
                 checked={confirmado}

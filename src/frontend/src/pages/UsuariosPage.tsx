@@ -449,13 +449,13 @@ function GestaoUsuarios() {
           <tbody>
             {carregando ? (
               <tr>
-                <td colSpan={6} className="p-9 text-center text-slate-500">
+                <td colSpan={6} className="p-9 text-center text-text-muted">
                   Carregando lista de usuários da API...
                 </td>
               </tr>
             ) : erroCarga ? (
               <tr>
-                <td colSpan={6} className="p-9 text-center text-rose-600">
+                <td colSpan={6} className="p-9 text-center text-danger">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                     <Button variant="outline" size="sm" onClick={carregarUsuarios}>
@@ -466,7 +466,7 @@ function GestaoUsuarios() {
               </tr>
             ) : usuarios.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-9 text-center text-slate-500">
+                <td colSpan={6} className="p-9 text-center text-text-muted">
                   Nenhum usuário encontrado com os filtros selecionados.
                 </td>
               </tr>
@@ -480,15 +480,15 @@ function GestaoUsuarios() {
                       <div className="flex min-w-[10rem] items-center gap-2.5">
                         <Avatar name={u.nome} size={32} />
                         <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 font-semibold break-normal text-slate-900">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold break-normal text-text">
                             <span>{u.nome}</span>
                             {isProprio && (
-                              <span className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[0.625rem] text-slate-500">
+                              <span className="shrink-0 whitespace-nowrap rounded-full border border-border bg-surface-alt px-1.5 py-0.5 text-[0.625rem] text-text-muted">
                                 Você
                               </span>
                             )}
                           </div>
-                          <div className="text-[0.6875rem] text-slate-500">
+                          <div className="text-[0.6875rem] text-text-muted">
                             ID #{u.id}
                             {isRemovido && u.motivo_remocao ? ` • ${u.motivo_remocao}` : ''}
                           </div>
@@ -496,7 +496,7 @@ function GestaoUsuarios() {
                       </div>
                     </td>
                     <td>
-                      <span className="text-[0.8125rem] text-slate-500">
+                      <span className="text-[0.8125rem] text-text-muted">
                         {isRemovido ? 'E-mail liberado (arquivado)' : u.email}
                       </span>
                     </td>
@@ -504,7 +504,7 @@ function GestaoUsuarios() {
                       <Badge tone={obterBadgeTonePerfil(u.perfil)}>{nomeClasseDoUsuario(u)}</Badge>
                     </td>
                     <td>
-                      <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-500">
+                      <span className="rounded border border-border bg-surface-alt px-2 py-0.5 text-[0.6875rem] font-semibold text-text-muted">
                         {u.tipo_usuario}
                       </span>
                     </td>
@@ -515,7 +515,7 @@ function GestaoUsuarios() {
                     </td>
                     <td className="text-right">
                       {isRemovido ? (
-                        <span className="text-xs text-slate-500">Somente rastreabilidade</span>
+                        <span className="text-xs text-text-muted">Somente rastreabilidade</span>
                       ) : (
                         <div className="inline-flex gap-1.5">
                           {podeEditarUsuario && (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
+import { useAuthOpcional } from '../../contexts/AuthContext';
 import { classesAcessoApi } from '../../services/api/classesAcessoApi';
 import { mensagemDeErro } from '../../services/api/http';
 import type { ClasseAcessoResumo } from '../../types/classesAcesso';
@@ -12,7 +13,7 @@ import {
   type Perfil,
   type Usuario,
 } from '../../types/usuario';
-import { usePermissao } from '../../utils/permissoes';
+import { autorizacaoPode, perfilPode } from '../../utils/permissoes';
 
 interface ModalUsuarioProps {
   usuarioEditando?: Usuario | null;
@@ -59,8 +60,11 @@ export function ModalUsuario({
   onSalvar,
 }: ModalUsuarioProps) {
   const isEdicao = Boolean(usuarioEditando);
-  const { pode } = usePermissao();
-  const podeConsultarClasses = pode('classes.acessar');
+  const authOpcional = useAuthOpcional();
+  const podeConsultarClasses =
+    authOpcional?.autorizacao !== undefined
+      ? autorizacaoPode(authOpcional.autorizacao, 'classes.acessar')
+      : perfilPode(authOpcional?.usuario?.perfil, 'classes.acessar');
 
   const [nome, setNome] = useState(usuarioEditando?.nome ?? '');
   const [email, setEmail] = useState(usuarioEditando?.email ?? '');
@@ -274,7 +278,7 @@ export function ModalUsuario({
                   </option>
                 ))}
               </Select>
-              <div className="mt-1 text-xs leading-snug text-slate-500">
+              <div className="mt-1 text-xs leading-snug text-text-muted">
                 {classeSelecionada?.codigo_legado
                   ? DESCRICAO_PERFIS[classeSelecionada.codigo_legado as Perfil]
                   : DESCRICAO_PERFIS.PERSONALIZADO}
@@ -297,7 +301,7 @@ export function ModalUsuario({
                     </option>
                   ))}
                 </Select>
-                <div className="mt-1 text-[0.6875rem] text-slate-500">
+                <div className="mt-1 text-[0.6875rem] text-text-muted">
                   Define apenas vínculos operacionais (CNH/equipe SVO). As permissões continuam
                   sendo governadas exclusivamente pela classe selecionada.
                 </div>
@@ -322,7 +326,7 @@ export function ModalUsuario({
                 </option>
               ))}
             </Select>
-            <div className="mt-1 text-xs leading-snug text-slate-500">
+            <div className="mt-1 text-xs leading-snug text-text-muted">
               {DESCRICAO_PERFIS[perfil]}
             </div>
             <div className="mt-1 text-[0.6875rem] font-semibold text-primary">
@@ -341,7 +345,7 @@ export function ModalUsuario({
               onChange={(e: ChangeEvent<HTMLInputElement>) => setSenha(e.target.value)}
               required
             />
-            <div className="-mt-2 mb-3.5 text-[0.6875rem] text-slate-500">
+            <div className="-mt-2 mb-3.5 text-[0.6875rem] text-text-muted">
               Requisitos: mínimo de 8 caracteres com letras maiúsculas, minúsculas, números e
               símbolo.
             </div>

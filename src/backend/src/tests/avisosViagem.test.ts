@@ -73,35 +73,43 @@ function criarTransacaoDestinatarios(
     first: vi.fn().mockResolvedValue(vinculos),
   };
 
+  const filtrosUsuarios: Record<string, unknown>[] = [];
   const consultaUsuarios = {
+    join: vi.fn().mockReturnThis(),
+    where: vi.fn((filtro: Record<string, unknown>) => {
+      if (filtro && typeof filtro === 'object') filtrosUsuarios.push(filtro);
+      return consultaUsuarios;
+    }),
+    whereNull: vi.fn().mockReturnThis(),
+    andWhere: vi.fn().mockReturnThis(),
     whereIn: vi.fn().mockReturnThis(),
-    where: vi.fn().mockReturnThis(),
-    select: vi.fn().mockResolvedValue(
-      usuarios.filter((usuario) => usuario.ativo)
-    ),
-  };
-
-  const consultaGestores = {
-    where: vi.fn().mockReturnThis(),
-    pluck: vi.fn().mockResolvedValue(gestores),
+    distinct: vi.fn().mockReturnThis(),
+    orderBy: vi.fn().mockReturnThis(),
+    pluck: vi.fn(async () => {
+      const ultimo = filtrosUsuarios.at(-1);
+      if (ultimo?.['p.codigo'] === 'viagens.consultar') {
+        return usuarios.filter((u) => u.id === vinculos.motoristaUsuarioId && u.ativo && u.perfil === 'MOTORISTA_FROTA').map((u) => u.id);
+      }
+      if (ultimo?.['p.codigo'] === 'solicitacoes_adm.consultar_proprias') {
+        return usuarios.filter((u) => u.id === vinculos.solicitanteUsuarioId && u.ativo && u.perfil === 'SOLICITANTE').map((u) => u.id);
+      }
+      if (ultimo?.['p.codigo'] === 'viagens.agendar') {
+        return gestores;
+      }
+      return [];
+    }),
   };
 
   const executar = vi.fn((tabela: string) => {
     if (tabela === 'viagens_frota as vf') return consultaViagem;
-    if (tabela === 'usuarios') {
-      return executar.mock.calls.filter(
-        ([nome]) => nome === 'usuarios'
-      ).length === 1
-        ? consultaUsuarios
-        : consultaGestores;
-    }
+    if (tabela === 'usuarios as u') return consultaUsuarios;
     throw new Error(`Tabela inesperada: ${tabela}`);
   });
 
   return {
     trx: executar as unknown as Knex.Transaction,
     consultaUsuarios,
-    consultaGestores,
+    filtrosUsuarios,
     executar,
   };
 }
@@ -134,7 +142,7 @@ describe('buscarDestinatariosViagemAdministrativa', () => {
 
 describe('Restricoes de destinatarios administrativos', () => {
   it('exclui motorista inativo e solicitante com perfil incompatível', async () => {
-    const { trx, consultaUsuarios } = criarTransacaoDestinatarios(
+    const { trx, filtrosUsuarios } = criarTransacaoDestinatarios(
       {
         motoristaUsuarioId: 12,
         solicitanteUsuarioId: 25,
@@ -155,6 +163,10 @@ describe('Restricoes de destinatarios administrativos', () => {
       gestores: [],
     });
 
-    expect(consultaUsuarios.where).toHaveBeenCalledWith({ ativo: true });
+    expect(filtrosUsuarios).toEqual(expect.arrayContaining([
+      expect.objectContaining({ 'u.ativo': true, 'pa.estado': 'ATIVO', 'p.codigo': 'viagens.consultar', 'pp.operacao': 'ADM' }),
+      expect.objectContaining({ 'u.ativo': true, 'pa.estado': 'ATIVO', 'p.codigo': 'solicitacoes_adm.consultar_proprias', 'pp.operacao': 'ADM' }),
+      expect.objectContaining({ 'u.ativo': true, 'pa.estado': 'ATIVO', 'p.codigo': 'viagens.agendar', 'pp.operacao': 'ADM' }),
+    ]));
   });
 });

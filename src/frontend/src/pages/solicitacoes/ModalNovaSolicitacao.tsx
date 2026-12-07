@@ -206,7 +206,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
           <input type="checkbox" checked={materialSensivel} onChange={(e) => setMaterialSensivel(e.target.checked)} />
           Transporte de material sensível
         </label>
-        <div className="mt-2 flex justify-end gap-2 border-t border-slate-100 pt-3">
+        <div className="mt-2 flex justify-end gap-2 border-t border-divider pt-3">
           <Button variant="primary" type="submit" disabled={salvando}>
             {salvando ? 'Cadastrando...' : 'Cadastrar Solicitação'}
           </Button>

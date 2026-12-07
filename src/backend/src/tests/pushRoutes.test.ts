@@ -10,14 +10,11 @@ const { mockDb, trx } = vi.hoisted(() => {
 });
 vi.mock('../config/database', () => ({ db: mockDb }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
-vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
-  buscarAtor: async () => {
-    const { id, perfil } = await authService.usuarioDoToken('x');
-    return { id, ativo: true, estadoClasse: 'ATIVO', perfilLegado: perfil, perfilAcessoId: id };
-  },
-  buscarConcessoes: async () => ['assinar_push', 'consultar_push', 'cancelar_push', 'consultar_preferencias', 'editar_preferencias']
-    .map((acao) => ({ codigo: 'notificacoes.' + acao, operacao: 'GLOBAL', alcance: 'PROPRIO' })),
-} }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../models/pushAssinaturaModel', () => ({
   pushAssinaturaModel: {
     assinar: vi.fn(async () => ({ criada: true })),

@@ -339,8 +339,8 @@ export function ModalNovaViagem({
           </Alert>
         ) : isSvo ? (
           carregandoSolicitacoesSvo ? (
-            <div className="mb-3.5 flex items-center gap-2 text-xs text-slate-500">
-              <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+            <div className="mb-3.5 flex items-center gap-2 text-xs text-text-muted">
+              <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-strong border-t-transparent" />
               Carregando solicitações SVO...
             </div>
           ) : (
@@ -458,8 +458,8 @@ export function ModalNovaViagem({
           </Alert>
         )}
         {isSvo && carregandoOcupacao && (
-          <div className="mt-3.5 flex items-center gap-2 text-xs text-slate-500">
-            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+          <div className="mt-3.5 flex items-center gap-2 text-xs text-text-muted">
+            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-strong border-t-transparent" />
             Carregando ocupação dos veículos SVO...
           </div>
         )}
