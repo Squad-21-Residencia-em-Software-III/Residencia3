@@ -114,8 +114,9 @@ function formatarData(iso: string) {
 }
 
 export default function MotoristasPage() {
-  const { usuario, versaoSessao } = useAuth();
-  return usuario && <ListagemMotoristas key={[usuario.id, usuario.perfil, versaoSessao].join(':')} />;
+  const { usuario, geracaoSessao } = useAuth();
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  return usuario && <ListagemMotoristas key={chaveSessao} />;
 }
 
 function ListagemMotoristas() {
@@ -132,6 +133,7 @@ function ListagemMotoristas() {
   const [ordenacao, setOrdenacao] = useState<Ordenacao>(ORDENACAO_PADRAO);
   // Painel de detalhes: guarda só a chave e lê o item das listas atuais, para refletir recargas.
   const [detalhesChave, setDetalhesChave] = useState<string | null>(null);
+  const [drawerEpoch, setDrawerEpoch] = useState(0);
   const [busca, setBusca] = useState('');
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
   const [modal, setModal] = useState<
@@ -165,6 +167,9 @@ function ListagemMotoristas() {
       if (atual.signal.aborted) return;
       if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403)) {
         setMotoristas([]);
+        setSemCnh([]);
+        setDetalhesChave(null);
+        setDrawerEpoch((epoch) => epoch + 1);
         setListaAutorizada(false);
         setModal(null);
         setConferindo(null);
@@ -184,9 +189,21 @@ function ListagemMotoristas() {
     try {
       const lista = await motoristasApi.listarUsuariosElegiveis(signal);
       if (!signal?.aborted) setSemCnh(Array.isArray(lista) ? lista : []);
-    } catch {
-      // Aviso complementar: a falha não bloqueia a listagem, que tem o próprio tratamento de erro.
-      if (!signal?.aborted) setSemCnh([]);
+    } catch (erro) {
+      // Uma revogação na consulta complementar limpa toda a área protegida.
+      if (signal?.aborted) return;
+      setSemCnh([]);
+      if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403)) {
+        consulta.current?.abort();
+        setMotoristas([]);
+        setDetalhesChave(null);
+        setDrawerEpoch((epoch) => epoch + 1);
+        setListaAutorizada(false);
+        setModal(null);
+        setConferindo(null);
+        setCarregando(false);
+        setErroCarga(mensagemDeErro(erro));
+      }
     }
   }, []);
 
@@ -474,16 +491,29 @@ function ListagemMotoristas() {
                   return (
                     <tr
                       key={`pendente-${u.id}`}
-                      onClick={() => setDetalhesChave(chaveDe(linha))}
+                      onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setDetalhesChave(chaveDe(linha));
+                    }}
                       data-selecionada={detalhesChave === chaveDe(linha) || undefined}
                       className="cursor-pointer data-selecionada:!bg-primary-soft"
                       title="Clique para ver os detalhes do motorista"
                     >
                       <td>
-                        <span className="flex min-w-[10rem] items-center gap-2.5">
+                        <button
+                          type="button"
+                          aria-label={`Ver detalhes do motorista ${u.nome}`}
+                          aria-haspopup="dialog"
+                          aria-expanded={detalhesChave === chaveDe(linha)}
+                          className="flex min-w-[10rem] items-center gap-2.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setDetalhesChave(chaveDe(linha));
+                          }}
+                        >
                           <Avatar name={u.nome} />
                           <strong className="font-semibold break-normal text-text">{u.nome}</strong>
-                        </span>
+                        </button>
                       </td>
                       <td className="text-text-muted">—</td>
                       <td className="text-text-muted">—</td>
@@ -517,16 +547,29 @@ function ListagemMotoristas() {
                 return (
                   <tr
                     key={m.id}
-                    onClick={() => setDetalhesChave(chaveDe(linha))}
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setDetalhesChave(chaveDe(linha));
+                    }}
                     data-selecionada={detalhesChave === chaveDe(linha) || undefined}
                     className="cursor-pointer data-selecionada:!bg-primary-soft"
                     title="Clique para ver os detalhes do motorista"
                   >
                     <td>
-                      <span className="flex min-w-[10rem] items-center gap-2.5">
+                      <button
+                        type="button"
+                        aria-label={`Ver detalhes do motorista ${m.nome}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={detalhesChave === chaveDe(linha)}
+                        className="flex min-w-[10rem] items-center gap-2.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDetalhesChave(chaveDe(linha));
+                        }}
+                      >
                         <Avatar name={m.nome} />
                         <strong className="font-semibold break-normal text-text">{m.nome}</strong>
-                      </span>
+                      </button>
                     </td>
                     <td>
                       <IdBadge id={mascararCnh(m.cnh_final)} />
@@ -594,6 +637,7 @@ function ListagemMotoristas() {
 
       {/* Painel lateral com os detalhes; ações com as mesmas permissões da tabela */}
       <DrawerDetalhesMotorista
+        key={drawerEpoch}
         item={detalhes}
         statusMap={STATUS_MAP}
         mostrarConferencia={conferenciaAtiva && gerenciaDetalhes}

@@ -163,10 +163,11 @@ describe.skipIf(!habilitado)('históricos consolidados, filtrados e paginados >2
     // Datas repetidas propositalmente (2026-01-01 .. 2026-12-01) para testar ordenação determinística (data DESC, id DESC).
     await db.raw(
       `
-      INSERT INTO abastecimentos (veiculo_id, motorista_id, data_abastecimento, quilometragem, litros, valor_total, posto_combustivel)
+      INSERT INTO abastecimentos (veiculo_id, motorista_id, registrado_por_id, data_abastecimento, quilometragem, litros, valor_total, posto_combustivel)
       SELECT
         v.id,
         CASE WHEN v.tipo_frota = 'SVO' THEN ?::int ELSE ?::int END,
+        ?::int,
         (DATE '2026-01-01' + ((gs.n % 12) * INTERVAL '1 month'))::date,
         1000 + gs.n * 400,
         40.00,
@@ -179,6 +180,7 @@ describe.skipIf(!habilitado)('históricos consolidados, filtrados e paginados >2
       [
         motoristaSvoId,
         motoristaFrotaId,
+        admin.id,
         `Posto ${lote}`,
         ABASTECIMENTOS_POR_VEICULO - 1,
         baseVeiculos.map((v) => v.id),
@@ -190,6 +192,7 @@ describe.skipIf(!habilitado)('históricos consolidados, filtrados e paginados >2
       {
         veiculo_id: veiculoInativoId,
         motorista_id: motoristaFrotaId,
+        registrado_por_id: admin.id,
         data_abastecimento: '2026-03-15',
         quilometragem: 5000,
         litros: 50,
@@ -199,6 +202,7 @@ describe.skipIf(!habilitado)('históricos consolidados, filtrados e paginados >2
       {
         veiculo_id: veiculoInativoId,
         motorista_id: motoristaFrotaId,
+        registrado_por_id: admin.id,
         data_abastecimento: '2026-03-20',
         quilometragem: 5500,
         litros: 50,
@@ -208,6 +212,7 @@ describe.skipIf(!habilitado)('históricos consolidados, filtrados e paginados >2
       {
         veiculo_id: veiculoConversaoId,
         motorista_id: motoristaFrotaId,
+        registrado_por_id: admin.id,
         data_abastecimento: '2026-04-10',
         quilometragem: 8000,
         litros: 40,

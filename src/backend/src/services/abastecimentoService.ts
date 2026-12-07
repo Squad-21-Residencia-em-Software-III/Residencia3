@@ -218,6 +218,7 @@ export const abastecimentoService = {
       // Cadastra o abastecimento
       const abastecimento = await abastecimentoModel.cadastrar(
         dadosAbastecimento,
+        autorId,
         trx
       );
 
@@ -283,18 +284,28 @@ export const abastecimentoService = {
           trx
         );
 
-        // Diz à tela quais linhas o autor pode editar/excluir (a regra é revalidada na alteração)
+        // A autoria vem do usuário que lançou, não do condutor associado ao registro.
         const motoristaDoAutor = motorista
-          ? await trx('motoristas').where({ usuario_id: autor.id }).first('id')
+          ? await trx('motoristas').where({ usuario_id: autor.id }).first('id', 'status', 'tipo_motorista')
           : null;
         return {
           ...pagina,
-          dados: pagina.dados.map((registro) => ({
-            ...registro,
-            pode_alterar: motorista
-              ? motoristaDoAutor != null && Number(registro.motorista_id) === Number(motoristaDoAutor.id)
-              : autor.perfil === PERFIS.ADMINISTRADOR || autor.perfil === PERFIS.GESTOR_FROTA,
-          })),
+          dados: pagina.dados.map((registro) => {
+            const dadosPublicos = { ...registro };
+            delete dadosPublicos.registrado_por_id;
+            const frotaCompativel = motoristaDoAutor?.tipo_motorista === 'SVO'
+              ? registro.veiculo_tipo_frota === 'SVO'
+              : registro.veiculo_tipo_frota === 'ADMINISTRATIVA';
+            return {
+              ...dadosPublicos,
+              pode_alterar: motorista
+                ? motoristaDoAutor != null &&
+                  motoristaDoAutor.status !== 'INATIVO' &&
+                  frotaCompativel &&
+                  Number(registro.registrado_por_id) === autor.id
+                : autor.perfil === PERFIS.ADMINISTRADOR || autor.perfil === PERFIS.GESTOR_FROTA,
+            };
+          }),
         };
       },
       { isolationLevel: 'repeatable read', readOnly: true }
@@ -310,11 +321,22 @@ export const abastecimentoService = {
       const { registro, veiculo, ehMotorista } = await travarParaAlterar(id, autor, trx);
 
       const campos: CamposEditaveisAbastecimento = {};
-      if (dados.data_abastecimento !== undefined) campos.data_abastecimento = dados.data_abastecimento;
-      if (dados.quilometragem !== undefined) campos.quilometragem = dados.quilometragem;
-      if (dados.litros !== undefined) campos.litros = dados.litros;
-      if (dados.valor_total !== undefined) campos.valor_total = dados.valor_total;
-      if (dados.posto_combustivel !== undefined) campos.posto_combustivel = dados.posto_combustivel;
+
+      const normalizar = (campo: keyof CamposEditaveisAbastecimento, valor: unknown): unknown => {
+        if (valor == null) return valor;
+        if (campo === 'data_abastecimento') return String(valor).slice(0, 10);
+        if (campo === 'litros' || campo === 'valor_total') return Number(valor).toFixed(2);
+        if (campo === 'quilometragem' || campo === 'motorista_id') return Number(valor);
+        if (campo === 'posto_combustivel') return String(valor).trim();
+        return valor;
+      };
+      const mudou = (campo: keyof CamposEditaveisAbastecimento, novo: unknown) =>
+        normalizar(campo, registro[campo]) !== normalizar(campo, novo);
+      if (dados.data_abastecimento !== undefined && mudou('data_abastecimento', dados.data_abastecimento)) campos.data_abastecimento = dados.data_abastecimento;
+      if (dados.quilometragem !== undefined && mudou('quilometragem', dados.quilometragem)) campos.quilometragem = dados.quilometragem;
+      if (dados.litros !== undefined && mudou('litros', dados.litros)) campos.litros = dados.litros;
+      if (dados.valor_total !== undefined && mudou('valor_total', dados.valor_total)) campos.valor_total = dados.valor_total;
+      if (dados.posto_combustivel !== undefined && mudou('posto_combustivel', dados.posto_combustivel)) campos.posto_combustivel = dados.posto_combustivel;
 
       if (dados.motorista_id !== undefined && Number(dados.motorista_id) !== Number(registro.motorista_id)) {
         if (ehMotorista) {
@@ -337,7 +359,7 @@ export const abastecimentoService = {
       }
 
       // A km continua crescendo na ordem de lançamento do veículo, como o cadastro já exige
-      if (campos.quilometragem !== undefined && campos.quilometragem !== Number(registro.quilometragem)) {
+      if (campos.quilometragem !== undefined) {
         const faixa = await abastecimentoModel.faixaQuilometragem(veiculo.id, registro.id, trx);
         if (faixa.minima !== null && campos.quilometragem < faixa.minima) {
           throw new AppError(
@@ -353,14 +375,38 @@ export const abastecimentoService = {
         }
       }
 
+      if (Object.keys(campos).length === 0) {
+        const registroAtual = {
+          ...registro,
+          preco_por_litro: Number(registro.litros) > 0
+            ? Number((Number(registro.valor_total) / Number(registro.litros)).toFixed(3))
+            : 0,
+        };
+        delete registroAtual.registrado_por_id;
+        return registroAtual;
+      }
+
+      const formatarValorAuditado = (campo: string, valor: unknown) => {
+        if (valor == null) return valor;
+        if (campo === 'data_abastecimento') return String(valor).slice(0, 10);
+        if (campo === 'litros' || campo === 'valor_total') return Number(valor).toFixed(2);
+        if (campo === 'quilometragem' || campo === 'motorista_id') return Number(valor);
+        if (campo === 'posto_combustivel') return String(valor).trim();
+        return valor;
+      };
+      const alteracoes = Object.fromEntries(Object.keys(campos).sort().map((campo) => [campo, {
+        antes: formatarValorAuditado(campo, registro[campo as keyof CamposEditaveisAbastecimento]),
+        depois: formatarValorAuditado(campo, campos[campo as keyof CamposEditaveisAbastecimento]),
+      }]));
       const atualizado = await abastecimentoModel.atualizar(registro.id, campos, trx);
 
-      const alterados = Object.keys(campos).sort().join(',') || 'nenhum';
+      const alterados = Object.keys(campos).sort().join(',');
       await auditoriaModel.registrar(
         {
           usuario_id: autor.id,
           acao: `EDITOU_ABASTECIMENTO id=${registro.id} veiculo=${veiculo.id} campos=${alterados}`,
           modulo: MODULOS_AUDITORIA.VEICULOS ?? 'VEICULOS',
+          detalhes: { abastecimento_id: registro.id, alteracoes },
         },
         trx
       );
@@ -453,9 +499,17 @@ async function travarParaAlterar(
   }
 
   if (ehMotorista) {
-    const motoristaDoUsuario = await trx('motoristas').where({ usuario_id: autor.id }).first('id');
-    if (!motoristaDoUsuario || Number(motoristaDoUsuario.id) !== Number(registro.motorista_id)) {
-      throw new AppError('Você só pode alterar os abastecimentos registrados por você', 403);
+    const motoristaDoUsuario = await trx('motoristas').where({ usuario_id: autor.id }).first('id', 'status', 'tipo_motorista');
+    const frotaCompativel = motoristaDoUsuario?.tipo_motorista === 'SVO'
+      ? veiculo.tipo_frota === 'SVO'
+      : veiculo.tipo_frota === 'ADMINISTRATIVA';
+    if (
+      !motoristaDoUsuario ||
+      motoristaDoUsuario.status === 'INATIVO' ||
+      !frotaCompativel ||
+      Number(registro.registrado_por_id) !== autor.id
+    ) {
+      throw new AppError('Você só pode alterar abastecimentos registrados por você com vínculo operacional ativo', 403);
     }
     // Mesmas regras da leitura: frota compatível e veículo ainda vinculado ao motorista
     await garantirLeituraDoVeiculo(veiculo.id, autor, trx);

@@ -19,6 +19,7 @@ import {
 import type { SortDirection } from '../components/ui';
 import type {
   Abastecimento,
+  AtualizarAbastecimentoInput,
   ColunaOrdenacaoAbastecimento,
   NovoAbastecimentoInput,
 } from '../types/abastecimento';
@@ -44,6 +45,12 @@ type OrdenacaoAbastecimentos = { coluna: ColunaOrdenacaoAbastecimento; direcao: 
 // Padrão: os abastecimentos mais recentes primeiro. A ordenação é feita no servidor (lista paginada).
 const ORDENACAO_PADRAO: OrdenacaoAbastecimentos = { coluna: 'data', direcao: 'desc' };
 const DEBOUNCE_BUSCA_MS = 250;
+function formatarDataCivil(valor: string): string {
+  const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(valor);
+  if (!partes) return valor;
+  const data = new Date(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3]));
+  return Number.isNaN(data.getTime()) ? valor : data.toLocaleDateString('pt-BR');
+}
 
 const RESUMO_VAZIO: ResumoAbastecimentos = {
   total_registros: 0,
@@ -67,6 +74,12 @@ const PAGINACAO_INICIAL: PaginacaoHistorico = {
 };
 
 export default function AbastecimentoPage() {
+  const { usuario, geracaoSessao } = useAuth();
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  return <AbastecimentoPageConteudo key={chaveSessao} />;
+}
+
+function AbastecimentoPageConteudo() {
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('abastecimentos.registrar');
   const { usuario } = useAuth();
@@ -93,8 +106,10 @@ export default function AbastecimentoPage() {
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [filtrosAbertos, setFiltrosAbertos] = useState(false);
   const [ordenacao, setOrdenacao] = useState<OrdenacaoAbastecimentos>(ORDENACAO_PADRAO);
-  const [detalhes, setDetalhes] = useState<Abastecimento | null>(null);
+  const [detalhesId, setDetalhesId] = useState<number | null>(null);
   const [editando, setEditando] = useState<Abastecimento | null>(null);
+  const [drawerEpoch, setDrawerEpoch] = useState(0);
+  const detalhes = detalhesId === null ? null : (abastecimentos.find((a) => a.id === detalhesId) ?? null);
 
   // 1º clique numa coluna: crescente; cliques seguintes alternam. Volta para a 1ª página.
   const alternarOrdenacao = (coluna: ColunaOrdenacaoAbastecimento) => {
@@ -139,21 +154,10 @@ export default function AbastecimentoPage() {
     };
   }, []);
 
-  // Proteção contra vazamento entre sessões/contas: limpa dados e invalida requisições em voo.
+  // Token refresh invalida leituras antigas, sem desmontar formulários da mesma sessão.
   useEffect(() => {
     return tokenStorage.aoMudar(() => {
       requisicaoIdRef.current += 1;
-      setAbastecimentos([]);
-      setVeiculos([]);
-      setPaginacao(PAGINACAO_INICIAL);
-      setResumo(RESUMO_VAZIO);
-      setErroCarga(null);
-      setBusca('');
-      setBuscaAplicada('');
-      setFiltroVeiculo('TODOS');
-      setDataInicio('');
-      setDataFim('');
-      setPaginaAtual(1);
       setRevisaoSessao(tokenStorage.revisao());
     });
   }, []);
@@ -252,6 +256,19 @@ export default function AbastecimentoPage() {
         if (reqId !== requisicaoIdRef.current) return;
         if (controller.signal.aborted || (err instanceof ApiError && err.codigo === CODIGO_CANCELADO)) {
           return;
+        }
+        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+          requisicaoIdRef.current += 1;
+          setAbastecimentos([]);
+          setVeiculos([]);
+          setResumo(RESUMO_VAZIO);
+          setPaginacao(PAGINACAO_INICIAL);
+          setDetalhesId(null);
+          setEditando(null);
+          setModalAberto(false);
+          setMensagemSucesso(null);
+          setMensagemErro(null);
+          setDrawerEpoch((n) => n + 1);
         }
         const msg = mensagemDeErro(err);
         setErroCarga(msg);
@@ -355,29 +372,61 @@ export default function AbastecimentoPage() {
     };
   }, [resumo]);
 
+  const invalidarEstadoProtegido = useCallback(() => {
+    requisicaoIdRef.current += 1;
+    setAbastecimentos([]);
+    setVeiculos([]);
+    setPaginacao(PAGINACAO_INICIAL);
+    setResumo(RESUMO_VAZIO);
+    setDetalhesId(null);
+    setEditando(null);
+    setModalAberto(false);
+    setDrawerEpoch((n) => n + 1);
+    setMensagemSucesso(null);
+    setMensagemErro(null);
+  }, []);
+
+  const tratarPerdaDeAutorizacao = useCallback((erro: unknown) => {
+    if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403)) {
+      invalidarEstadoProtegido();
+      return true;
+    }
+    return false;
+  }, [invalidarEstadoProtegido]);
+
   const handleAtualizarAbastecimento = async (original: Abastecimento, dados: NovoAbastecimentoInput) => {
+    const alteracoes: AtualizarAbastecimentoInput = {};
+    if (dados.data_abastecimento !== original.data_abastecimento.slice(0, 10)) alteracoes.data_abastecimento = dados.data_abastecimento;
+    if (dados.quilometragem !== Number(original.quilometragem)) alteracoes.quilometragem = dados.quilometragem;
+    if (Math.round(dados.litros * 100) !== Math.round(Number(original.litros) * 100)) alteracoes.litros = dados.litros;
+    if (Math.round(dados.valor_total * 100) !== Math.round(Number(original.valor_total) * 100)) alteracoes.valor_total = dados.valor_total;
+    const postoOriginal = original.posto_combustivel?.trim() ?? '';
+    const postoNovo = dados.posto_combustivel?.trim() ?? '';
+    if (postoNovo !== postoOriginal) alteracoes.posto_combustivel = postoNovo;
+    // O motorista não troca o condutor; só envia quando o gestor muda.
+    if (dados.motorista_id !== Number(original.motorista_id)) alteracoes.motorista_id = dados.motorista_id;
+    if (Object.keys(alteracoes).length === 0) return;
+
     try {
-      await abastecimentosApi.atualizar(original.id, {
-        data_abastecimento: dados.data_abastecimento,
-        quilometragem: dados.quilometragem,
-        litros: dados.litros,
-        valor_total: dados.valor_total,
-        posto_combustivel: dados.posto_combustivel?.trim(),
-        // O motorista não troca o condutor: só envia quando o gestor muda
-        ...(dados.motorista_id !== original.motorista_id ? { motorista_id: dados.motorista_id } : {}),
-      });
+      await abastecimentosApi.atualizar(original.id, alteracoes);
       exibirFeedback(`Abastecimento ABS-${String(original.id).padStart(4, '0')} atualizado com sucesso!`);
       setRecarga((n) => n + 1);
     } catch (error) {
+      if (tratarPerdaDeAutorizacao(error)) throw error;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
   };
 
   const handleExcluirAbastecimento = async (id: number, motivo: string) => {
-    await abastecimentosApi.excluir(id, motivo);
-    exibirFeedback(`Abastecimento ABS-${String(id).padStart(4, '0')} excluído.`);
-    setRecarga((n) => n + 1);
+    try {
+      await abastecimentosApi.excluir(id, motivo);
+      exibirFeedback(`Abastecimento ABS-${String(id).padStart(4, '0')} excluído.`);
+      setRecarga((n) => n + 1);
+    } catch (error) {
+      tratarPerdaDeAutorizacao(error);
+      throw error;
+    }
   };
 
   const handleSalvarAbastecimento = async (novo: NovoAbastecimentoInput) => {
@@ -396,6 +445,7 @@ export default function AbastecimentoPage() {
       );
       setRecarga((n) => n + 1);
     } catch (error) {
+      if (tratarPerdaDeAutorizacao(error)) throw error;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -563,17 +613,29 @@ export default function AbastecimentoPage() {
                 abastecimentos.map((a) => (
                   <tr
                     key={a.id}
-                    onClick={() => setDetalhes(a)}
-                    data-selecionada={detalhes?.id === a.id || undefined}
+                    onClick={() => setDetalhesId(a.id)}
+                    data-selecionada={detalhesId === a.id || undefined}
                     className="cursor-pointer data-selecionada:!bg-primary-soft"
                     title="Clique para ver os detalhes do abastecimento"
                   >
                     <td>
-                      <IdBadge id={`ABS-${String(a.id).padStart(4, '0')}`} />
+                      <button
+                        type="button"
+                        aria-label={`Ver detalhes do abastecimento ABS-${String(a.id).padStart(4, '0')}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={detalhesId === a.id}
+                        className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDetalhesId(a.id);
+                        }}
+                      >
+                        <IdBadge id={`ABS-${String(a.id).padStart(4, '0')}`} />
+                      </button>
                     </td>
                     <td>
                       <span className="text-[0.8125rem] whitespace-nowrap text-text-muted">
-                        {new Date(a.data_abastecimento).toLocaleDateString('pt-BR')}
+                        {formatarDataCivil(a.data_abastecimento)}
                       </span>
                     </td>
                     <td>
@@ -684,10 +746,11 @@ export default function AbastecimentoPage() {
 
       {/* Painel lateral com os detalhes; Editar e Excluir quando a API permite */}
       <DrawerDetalhesAbastecimento
+        key={drawerEpoch}
         abastecimento={detalhes}
-        onClose={() => setDetalhes(null)}
+        onClose={() => setDetalhesId(null)}
         onEditar={(registro) => {
-          setDetalhes(null);
+          setDetalhesId(null);
           setEditando(registro);
         }}
         onExcluir={handleExcluirAbastecimento}

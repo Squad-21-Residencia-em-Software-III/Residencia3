@@ -19,7 +19,7 @@ import type { BadgeTone, SortDirection } from '../components/ui';
 import type { NovoVeiculoInput, StatusVeiculo, TipoFrota, Veiculo } from '../types/veiculo';
 import type { NovoAbastecimentoInput } from '../types/abastecimento';
 import type { NovaMultaInput } from '../types/multa';
-import { mensagemDeErro } from '../services/api/http';
+import { ApiError, mensagemDeErro } from '../services/api/http';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { abastecimentosApi } from '../services/api/abastecimentosApi';
 import { multasApi } from '../services/api/multasApi';
@@ -32,6 +32,7 @@ import { ModalAbastecimento } from './abastecimento/ModalAbastecimento';
 import { ModalMulta } from './multas/ModalMulta';
 import { VeiculosDisponiveis } from './veiculos/VeiculosDisponiveis';
 import { usePermissao } from '../utils/permissoes';
+import { useAuth } from '../contexts/AuthContext';
 
 const STATUS_MAP: Record<StatusVeiculo, { label: string; tone: BadgeTone }> = {
   DISPONIVEL: { label: 'Disponível', tone: 'success' },
@@ -98,8 +99,12 @@ function ordenarVeiculos(lista: Veiculo[], { coluna, direcao }: OrdenacaoVeiculo
  * veículos disponíveis, sem dados sensíveis (a API já devolve a lista reduzida).
  */
 export default function VeiculosPage() {
+  const { usuario, geracaoSessao } = useAuth();
   const { pode } = usePermissao();
-  return pode('veiculos.detalhes') ? <GestaoDeVeiculos /> : <VeiculosDisponiveis />;
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  return pode('veiculos.detalhes')
+    ? <GestaoDeVeiculos key={chaveSessao} />
+    : <VeiculosDisponiveis key={chaveSessao} />;
 }
 
 const TEXTOS_FROTA: Record<TipoFrota, { titulo: string; capacidade: string }> = {
@@ -151,6 +156,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
   const [modalAberto, setModalAberto] = useState(false);
   const [veiculoEditando, setVeiculoEditando] = useState<Veiculo | null>(null);
   const [veiculoDetalhes, setVeiculoDetalhes] = useState<Veiculo | null>(null);
+  const [drawerEpoch, setDrawerEpoch] = useState(0);
   const [veiculoSituacao, setVeiculoSituacao] = useState<Veiculo | null>(null);
   const [veiculoPreSelecionado, setVeiculoPreSelecionado] = useState<Veiculo | null>(null);
   const [modalAbastecimentoAberto, setModalAbastecimentoAberto] = useState(false);
@@ -159,6 +165,24 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
 
   const requisicaoListaRef = useRef(0);
+
+  const invalidarEstadoProtegido = useCallback((erro: unknown): boolean => {
+    if (!(erro instanceof ApiError) || (erro.status !== 401 && erro.status !== 403)) return false;
+    requisicaoListaRef.current += 1;
+    setVeiculos([]);
+    setCarregando(false);
+    setVeiculoDetalhes(null);
+    setVeiculoEditando(null);
+    setVeiculoSituacao(null);
+    setVeiculoPreSelecionado(null);
+    setModalAberto(false);
+    setModalAbastecimentoAberto(false);
+    setModalMultaAberto(false);
+    setDrawerEpoch((epoch) => epoch + 1);
+    setMensagemSucesso(null);
+    setMensagemErro(null);
+    return true;
+  }, [atualizarFiltros]);
 
   const carregarVeiculos = useCallback(async () => {
     const requisicaoId = ++requisicaoListaRef.current;
@@ -169,13 +193,14 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
       setErroCarga(null);
     } catch (error) {
       if (requisicaoListaRef.current !== requisicaoId) return;
+      invalidarEstadoProtegido(error);
       setErroCarga(mensagemDeErro(error));
     } finally {
       if (requisicaoListaRef.current === requisicaoId) {
         setCarregando(false);
       }
     }
-  }, [frota]);
+  }, [frota, invalidarEstadoProtegido]);
 
   useEffect(() => {
     void carregarVeiculos();
@@ -200,7 +225,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
       await carregarVeiculos();
       exibirFeedback('Abastecimento registrado com sucesso!');
     } catch (error) {
-      exibirFeedback(mensagemDeErro(error), true);
+      if (!invalidarEstadoProtegido(error)) exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
   };
@@ -213,7 +238,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
       await carregarVeiculos();
       exibirFeedback('Multa registrada com sucesso!');
     } catch (error) {
-      exibirFeedback(mensagemDeErro(error), true);
+      if (!invalidarEstadoProtegido(error)) exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
   };
@@ -285,7 +310,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
       }
       await carregarVeiculos();
     } catch (error) {
-      exibirFeedback(mensagemDeErro(error), true);
+      if (!invalidarEstadoProtegido(error)) exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
   };
@@ -474,12 +499,27 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
                 return (
                   <tr
                     key={v.id}
-                    onClick={() => setVeiculoDetalhes(v)}
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setVeiculoDetalhes(v);
+                    }}
                     className="group cursor-pointer transition-colors duration-150 hover:!bg-surface-hover"
                     title="Clique para ver os detalhes do veículo"
                   >
                     <td>
-                      <PlacaMercosul placa={v.placa} size="sm" />
+                      <button
+                        type="button"
+                        aria-label={`Ver detalhes do veículo ${v.placa}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={veiculoDetalhes?.id === v.id}
+                        className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setVeiculoDetalhes(v);
+                        }}
+                      >
+                        <PlacaMercosul placa={v.placa} size="sm" />
+                      </button>
                     </td>
                     <td>
                       <strong className="font-semibold text-text">{v.modelo}</strong>
@@ -542,6 +582,8 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
 
       {/* ── Drawer de Detalhes do Veículo ── */}
       <DrawerDetalhesVeiculo
+        key={drawerEpoch}
+        onAccessLost={invalidarEstadoProtegido}
         veiculo={veiculoDetalhes}
         onClose={() => setVeiculoDetalhes(null)}
         onEditar={veiculoDetalhes && podeEditar(veiculoDetalhes) ? (v) => setVeiculoEditando(v) : undefined}
@@ -567,6 +609,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
 
       {/* ── Inativar / reativar (SCRUM-407) ── */}
       <ModalSituacaoVeiculo
+        onAccessLost={invalidarEstadoProtegido}
         veiculo={veiculoSituacao}
         onClose={() => setVeiculoSituacao(null)}
         onConcluido={(atualizado) => {

@@ -7,6 +7,14 @@ import type { Manutencao } from '../types/manutencao';
 import type { Veiculo } from '../types/veiculo';
 import ManutencoesPage from './ManutencoesPage';
 
+const authMocks = vi.hoisted(() => ({
+  usuario: { id: 1, perfil: 'GESTOR_FROTA' },
+  geracaoSessao: 'sessao-teste-1',
+}));
+
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: () => authMocks,
+}));
 vi.mock('../services/api/manutencoesApi', () => ({
   manutencoesApi: {
     listarPaginado: vi.fn(),

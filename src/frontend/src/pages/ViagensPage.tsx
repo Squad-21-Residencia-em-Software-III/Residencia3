@@ -61,6 +61,7 @@ import {
 import { useRegistrarChegada } from './viagens/useRegistrarChegada';
 import { reconciliarOperacaoGps } from './viagens/reconciliarOperacaoGps';
 import { usePermissao } from '../utils/permissoes';
+import { useAuth } from '../contexts/AuthContext';
 
 type ColunaOrdenavelViagem =
   | 'id'
@@ -249,6 +250,12 @@ function limitarTexto(texto: string | null, maximo = 28): string {
  * as ordens aguardando agendamento.
  */
 export default function ViagensPage() {
+  const { usuario, geracaoSessao } = useAuth();
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  return <ViagensPageInterna key={chaveSessao} />;
+}
+
+function ViagensPageInterna() {
   const { pode, abasDeViagens } = usePermissao();
   const abas = abasDeViagens();
   const { ativa, mudar } = useAbaOperacao(abas);
@@ -1015,7 +1022,10 @@ function PainelViagens({
                 return (
                   <tr
                     key={chave}
-                    onClick={() => setChaveDetalhes(chave)}
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setChaveDetalhes(chave);
+                    }}
                     className="group cursor-pointer transition-colors duration-150 hover:!bg-surface-hover"
                     title="Clique para ver os detalhes da viagem"
                   >

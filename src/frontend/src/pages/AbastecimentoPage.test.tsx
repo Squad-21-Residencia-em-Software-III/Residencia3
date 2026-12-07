@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -347,6 +348,19 @@ describe('AbastecimentoPage: paginação, filtros e indicadores no servidor', ()
   });
 
   describe('painel de detalhes, edição e exclusão', () => {
+    it('abre os detalhes pelo teclado no botão acessível da linha', async () => {
+      const user = userEvent.setup();
+      render(<AbastecimentoPage />);
+
+      const abrir = await screen.findByRole('button', {
+        name: 'Ver detalhes do abastecimento ABS-0101',
+      });
+      abrir.focus();
+      await user.keyboard('{Enter}');
+
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toHaveTextContent('Carlos Silva');
+    });
     it('clicar na linha abre os detalhes; sem permissão não há Editar nem Excluir', async () => {
       render(<AbastecimentoPage />);
       fireEvent.click(await screen.findByText('Posto Central'));
@@ -399,8 +413,6 @@ describe('AbastecimentoPage: paginação, filtros e indicadores no servidor', ()
         expect(abastecimentosApi.atualizar).toHaveBeenCalledWith(101, {
           data_abastecimento: '2026-06-10',
           quilometragem: 15000,
-          litros: 40,
-          valor_total: 250,
           posto_combustivel: 'Posto Novo',
         }),
       );

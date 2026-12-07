@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
-import { ModalAbastecimento } from './ModalAbastecimento';
+import { ModalAbastecimento, paraDataDoCampo, parseDecimal } from './ModalAbastecimento';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { motoristasApi } from '../../services/api/motoristasApi';
 
@@ -31,6 +31,31 @@ vi.mock('../../services/api/motoristasApi', () => ({
   },
 }));
 
+describe('paraDataDoCampo', () => {
+  it.each(['UTC', 'America/Maceio'])('preserva a data civil em %s, sem deslocar por fuso', (fuso) => {
+    const fusoOriginal = process.env.TZ;
+    process.env.TZ = fuso;
+    try {
+      expect(paraDataDoCampo('2026-12-07T00:00:00.000Z')).toBe('2026-12-07');
+      expect(paraDataDoCampo('2026-02-30')).toBe('');
+    } finally {
+      if (fusoOriginal === undefined) delete process.env.TZ;
+      else process.env.TZ = fusoOriginal;
+    }
+  });
+});
+describe('parseDecimal', () => {
+  it.each([
+    ['45,50', 2, 45.5],
+    ['6.193', 3, 6.193],
+    ['45.501', 2, Number.NaN],
+    ['1e2', 2, Number.NaN],
+  ])('valida precisão decimal para %s com até %s casas', (texto, casas, esperado) => {
+    const valor = parseDecimal(texto as string, casas as number);
+    if (Number.isNaN(esperado)) expect(Number.isNaN(valor)).toBe(true);
+    else expect(valor).toBe(esperado);
+  });
+});
 describe('ModalAbastecimento', () => {
   beforeEach(() => {
     vi.clearAllMocks();

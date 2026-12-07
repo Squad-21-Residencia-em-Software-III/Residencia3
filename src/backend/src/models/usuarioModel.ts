@@ -218,6 +218,7 @@ export const usuarioModel = {
 
         -- 2. Histórico, vínculos e auditoria preservados (direcionam para arquivamento definitivo)
         (SELECT COUNT(*) FROM auditorias WHERE usuario_id = :id) AS auditorias,
+        (SELECT COUNT(*) FROM abastecimentos WHERE registrado_por_id = :id) AS abastecimentos_autoria,
         (SELECT COUNT(*) FROM motoristas WHERE usuario_id = :id) AS motoristas,
         (SELECT COUNT(*) FROM solicitacoes_viagem WHERE solicitante_id = :id) AS solicitacoes_adm,
         (
@@ -340,6 +341,7 @@ export const usuarioModel = {
     };
 
     const auditorias = num('auditorias');
+    const abastecimentosAutoria = num('abastecimentos_autoria');
     const motoristas = num('motoristas');
     const solicitacoesAdm = num('solicitacoes_adm');
     const solicitacoesSvo = num('solicitacoes_svo');
@@ -352,6 +354,7 @@ export const usuarioModel = {
     const pushSubscriptions = num('push_subscriptions');
 
     adicionarDependencia('AUDITORIA', auditorias, `${auditorias} registro(s) de auditoria`);
+    adicionarDependencia('ABASTECIMENTOS_AUTORIA', abastecimentosAutoria, `${abastecimentosAutoria} abastecimento(s) com autoria preservada`);
     adicionarDependencia('MOTORISTA', motoristas, `${motoristas} cadastro(s) de motorista`);
     adicionarDependencia('SOLICITACOES_VIAGEM', solicitacoesAdm, `${solicitacoesAdm} solicitação(ões) administrativa(s)`);
     adicionarDependencia('SOLICITACOES_SVO', solicitacoesSvo, `${solicitacoesSvo} atuação(ões) em solicitações SVO`);

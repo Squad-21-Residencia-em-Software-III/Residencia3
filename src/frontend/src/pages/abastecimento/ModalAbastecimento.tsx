@@ -20,14 +20,31 @@ interface ModalAbastecimentoProps {
   abastecimento?: Abastecimento;
 }
 
-/** Data do registro no formato do campo date (AAAA-MM-DD), pelo calendário local. */
-function paraDataDoCampo(valor: string): string {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
-  const data = new Date(valor);
-  if (isNaN(data.getTime())) return valor.slice(0, 10);
-  const mes = String(data.getMonth() + 1).padStart(2, '0');
-  const dia = String(data.getDate()).padStart(2, '0');
-  return `${data.getFullYear()}-${mes}-${dia}`;
+/** Trata a data como valor civil, sem conversão de fuso horário. */
+export function paraDataDoCampo(valor: string): string {
+  const dataCivil = valor.slice(0, 10);
+  const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dataCivil);
+  if (!partes) return '';
+  const ano = Number(partes[1]);
+  const mes = Number(partes[2]);
+  const dia = Number(partes[3]);
+  const validacao = new Date(Date.UTC(ano, mes - 1, dia));
+  return validacao.getUTCFullYear() === ano && validacao.getUTCMonth() === mes - 1 && validacao.getUTCDate() === dia
+    ? dataCivil
+    : '';
+}
+
+function hojeCivil(): string {
+  const hoje = new Date();
+  const mes = String(hoje.getMonth() + 1).padStart(2, '0');
+  const dia = String(hoje.getDate()).padStart(2, '0');
+  return `${hoje.getFullYear()}-${mes}-${dia}`;
+}
+
+export function parseDecimal(valor: string, casas: number): number {
+  const normalizado = valor.trim().replace(',', '.');
+  const formato = casas === 2 ? /^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/ : /^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/;
+  return formato.test(normalizado) ? Number(normalizado) : Number.NaN;
 }
 
 const paraCampoDecimal = (valor: number) => String(valor).replace('.', ',');
@@ -67,7 +84,7 @@ export function ModalAbastecimento({
     abastecimento ? String(abastecimento.motorista_id) : '',
   );
   const [dataAbastecimento, setDataAbastecimento] = useState<string>(
-    abastecimento ? paraDataDoCampo(abastecimento.data_abastecimento) : new Date().toISOString().split('T')[0],
+    abastecimento ? paraDataDoCampo(abastecimento.data_abastecimento) : hojeCivil(),
   );
   const [quilometragem, setQuilometragem] = useState<string>(
     abastecimento ? String(abastecimento.quilometragem) : '',
@@ -126,8 +143,8 @@ export function ModalAbastecimento({
 
   // Total calculado dinamicamente
   const valorTotalCalculado = useMemo(() => {
-    const l = parseFloat(litros.replace(',', '.'));
-    const vl = parseFloat(valorLitro.replace(',', '.'));
+    const l = parseDecimal(litros, 2);
+    const vl = parseDecimal(valorLitro, 3);
     if (!isNaN(l) && !isNaN(vl) && l > 0 && vl > 0) {
       return (l * vl).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
     }
@@ -151,8 +168,8 @@ export function ModalAbastecimento({
     const vId = Number(veiculoId);
     const mId = Number(motoristaId);
     const km = Number(quilometragem);
-    const l = parseFloat(litros.replace(',', '.'));
-    const vl = parseFloat(valorLitro.replace(',', '.'));
+    const l = parseDecimal(litros, 2);
+    const vl = parseDecimal(valorLitro, 3);
 
     if (!vId) {
       setErro('Selecione um veículo.');
@@ -166,11 +183,11 @@ export function ModalAbastecimento({
       setErro('Registro de motorista não identificado. Operação bloqueada.');
       return;
     }
-    if (!dataAbastecimento) {
-      setErro('Informe a data do abastecimento.');
+    if (!paraDataDoCampo(dataAbastecimento)) {
+      setErro('Informe uma data válida para o abastecimento.');
       return;
     }
-    if (isNaN(km) || km < 0) {
+    if (!Number.isInteger(km) || km < 0 || km > 2147483647) {
       setErro('Informe uma quilometragem válida.');
       return;
     }

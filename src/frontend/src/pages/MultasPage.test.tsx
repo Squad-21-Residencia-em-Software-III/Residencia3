@@ -11,9 +11,10 @@ const mocks = vi.hoisted(() => ({
   podeGerenciar: false,
   usuario: null as null | { id: number; perfil: string },
   versaoSessao: 1,
+  geracaoSessao: 'geracao-1',
 }));
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: mocks.usuario, versaoSessao: mocks.versaoSessao }) }));
+vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: mocks.usuario, versaoSessao: mocks.versaoSessao, geracaoSessao: mocks.geracaoSessao }) }));
 vi.mock('../utils/permissoes', () => ({
   usePermissao: () => ({
     pode: () => mocks.podeGerenciar,
@@ -52,7 +53,7 @@ vi.mock('../services/api/documentosApi', () => ({
 
 describe('Controles documentais e placa histórica na tela de Multas', () => {
   beforeEach(() => {
-    mocks.usuario = null; mocks.versaoSessao = 1;
+    mocks.usuario = null; mocks.versaoSessao = 1; mocks.geracaoSessao = 'geracao-1';
     mocks.podeGerenciar = false;
     mocks.listarMultas.mockReset().mockResolvedValue([]);
     mocks.resumo.mockReset().mockRejectedValue(new Error('resumo indisponível'));
@@ -61,22 +62,44 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
   });
 
   it.each([
-    ['usuário', { id: 2, perfil: 'GESTOR_FROTA' }, 1],
-    ['perfil', { id: 1, perfil: 'ADMINISTRADOR' }, 1],
-    ['sessão', { id: 1, perfil: 'GESTOR_FROTA' }, 2],
-  ] as const)('descarta a listagem anterior ao trocar %s', async (_caso, usuario, versaoSessao) => {
+    ['usuário', { id: 2, perfil: 'GESTOR_FROTA' }, 'geracao-1'],
+    ['perfil', { id: 1, perfil: 'ADMINISTRADOR' }, 'geracao-1'],
+    ['geração de sessão', { id: 1, perfil: 'GESTOR_FROTA' }, 'geracao-2'],
+  ] as const)('descarta a listagem anterior ao trocar %s', async (_caso, usuario, geracaoSessao) => {
     let resolver!: (valor: Multa[]) => void;
     mocks.usuario = { id: 1, perfil: 'GESTOR_FROTA' };
     mocks.listarMultas.mockImplementationOnce(() => new Promise((resolve) => { resolver = resolve; })).mockResolvedValue([]);
     const tela = render(<MultasPage />);
     await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalled());
-    mocks.usuario = usuario; mocks.versaoSessao = versaoSessao;
+    mocks.usuario = usuario; mocks.geracaoSessao = geracaoSessao;
     tela.rerender(<MultasPage />);
     await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalledTimes(2));
     resolver([{ id: 999, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z', valor: 10, pontos: 0, status_pagamento: 'PENDENTE' }]);
     await vi.waitFor(() => expect(screen.queryByText('MLT-0999')).toBeNull());
   });
 
+  it('preserva os dados e a busca pendente ao renovar apenas o token', async () => {
+    let resolver!: (valor: Multa[]) => void;
+    mocks.usuario = { id: 1, perfil: 'GESTOR_FROTA' };
+    mocks.listarMultas.mockImplementationOnce(() => new Promise((resolve) => { resolver = resolve; }));
+    const tela = render(<MultasPage />);
+    await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalledTimes(1));
+
+    mocks.versaoSessao = 2;
+    tela.rerender(<MultasPage />);
+    expect(mocks.listarMultas).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolver([{
+      id: 901,
+      veiculo_id: 1,
+      data_infracao: '2026-11-01T10:00:00Z',
+      valor: 10,
+      pontos: 0,
+      status_pagamento: 'PENDENTE',
+      id_infracao: 'AUTO-TOKEN',
+    }]));
+    expect(await screen.findByText('AUTO-TOKEN')).toBeVisible();
+  });
   it('ignora resposta de busca antiga recebida após a busca mais recente', async () => {
     let resolver!: (valor: Multa[]) => void;
     const multa = (id: number): Multa => ({ id, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z',
@@ -243,7 +266,7 @@ const resumoBase = (extra: Partial<ResumoMultas> = {}): ResumoMultas => ({
 
 describe('Acompanhamento de vencimentos e verificação na tela de Multas', () => {
   beforeEach(() => {
-    mocks.usuario = null; mocks.versaoSessao = 1;
+    mocks.usuario = null; mocks.versaoSessao = 1; mocks.geracaoSessao = 'geracao-1';
     mocks.podeGerenciar = false;
     mocks.listarVeiculos.mockReset().mockResolvedValue([]);
     mocks.listarMultas.mockReset().mockResolvedValue([

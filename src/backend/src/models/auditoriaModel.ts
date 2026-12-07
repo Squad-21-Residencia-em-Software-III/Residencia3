@@ -33,6 +33,7 @@ export interface RegistroAuditoria {
   usuario_id: number | null;
   acao: string;
   modulo: ModuloAuditoria;
+  detalhes?: Record<string, unknown> | null;
 }
 
 export interface Auditoria extends RegistroAuditoria {
@@ -77,7 +78,8 @@ export const auditoriaModel = {
           'usuario_id',
           'acao',
           'modulo',
-          'data_hora'
+          'data_hora',
+          'detalhes'
         )
         .orderBy('data_hora', 'desc')
         .orderBy('id', 'desc')

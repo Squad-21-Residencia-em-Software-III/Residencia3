@@ -1,6 +1,12 @@
 
 import { z } from 'zod';
 
+const valorDecimalDeDuasCasas = (mensagem: string) =>
+  z.number().finite().positive().max(99999999.99).refine(
+    (valor) => Math.abs(valor * 100 - Math.round(valor * 100)) < 1e-7,
+    mensagem,
+  );
+
 export const criarAbastecimentoSchema = z.object({
   veiculo_id: z.number().int().positive(),
 
@@ -10,9 +16,9 @@ export const criarAbastecimentoSchema = z.object({
 
   quilometragem: z.number().int().nonnegative(),
 
-  litros: z.number().finite().positive(),
+  litros: valorDecimalDeDuasCasas('Informe até duas casas decimais'),
 
-  valor_total: z.number().finite().positive(),
+  valor_total: valorDecimalDeDuasCasas('Informe até duas casas decimais'),
 
   posto_combustivel: z
     .string()
@@ -31,8 +37,8 @@ export const atualizarAbastecimentoSchema = z
     motorista_id: z.number().int().positive().max(2147483647).optional(),
     data_abastecimento: z.iso.date().optional(),
     quilometragem: z.number().int().nonnegative().max(2147483647).optional(),
-    litros: z.number().finite().positive().max(99999999.99).optional(),
-    valor_total: z.number().finite().positive().max(99999999.99).optional(),
+    litros: valorDecimalDeDuasCasas('Informe até duas casas decimais').optional(),
+    valor_total: valorDecimalDeDuasCasas('Informe até duas casas decimais').optional(),
     posto_combustivel: z
       .string()
       .trim()

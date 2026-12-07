@@ -19,7 +19,9 @@ interface DrawerDetalhesAbastecimentoProps {
 const codigoAbastecimento = (id: number) => `ABS-${String(id).padStart(4, '0')}`;
 
 function formatarData(valor: string): string {
-  const data = new Date(valor);
+  const partes = /^(\d{4})-(\d{2})-(\d{2})/.exec(valor);
+  if (!partes) return valor;
+  const data = new Date(Number(partes[1]), Number(partes[2]) - 1, Number(partes[3]));
   return isNaN(data.getTime()) ? valor : data.toLocaleDateString('pt-BR');
 }
 

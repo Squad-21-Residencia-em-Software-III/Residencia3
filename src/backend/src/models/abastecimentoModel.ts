@@ -33,6 +33,8 @@ export interface NovoAbastecimento {
 
 export interface Abastecimento extends NovoAbastecimento {
   id: number;
+  /** Identidade interna do lançador; removida antes de qualquer resposta pública. */
+  registrado_por_id?: number | null;
   excluido_em?: Date | string | null;
   excluido_por?: number | null;
   motivo_exclusao?: string | null;
@@ -300,6 +302,7 @@ export const abastecimentoModel = {
         'a.litros',
         'a.valor_total',
         'a.posto_combustivel',
+        'a.registrado_por_id',
         'v.placa as veiculo_placa',
         'v.modelo as veiculo_modelo',
         'v.tipo_frota as veiculo_tipo_frota',
@@ -313,15 +316,18 @@ export const abastecimentoModel = {
 
   async cadastrar(
     dados: NovoAbastecimento,
+    registradoPorId: number,
     trx?: Knex.Transaction
   ): Promise<AbastecimentoComPreco> {
     const conexao = trx || db;
 
     const [abastecimento] = await conexao('abastecimentos')
-      .insert(dados)
+      .insert({ ...dados, registrado_por_id: registradoPorId })
       .returning('*');
 
-    return calcularPrecoPorLitro(abastecimento);
+    const publico = { ...abastecimento };
+    delete publico.registrado_por_id;
+    return calcularPrecoPorLitro(publico);
   },
 
   async listarPorVeiculo(
@@ -335,7 +341,11 @@ export const abastecimentoModel = {
       .orderBy('id', 'desc')
       .limit(normalizarLimite(limite));
 
-    return abastecimentos.map(calcularPrecoPorLitro);
+    return abastecimentos.map((abastecimento) => {
+      const publico = { ...abastecimento };
+      delete publico.registrado_por_id;
+      return calcularPrecoPorLitro(publico);
+    });
   },
 
   /** Trava o abastecimento para edição ou exclusão (depois da trava do veículo, como no cadastro). */
@@ -371,12 +381,17 @@ export const abastecimentoModel = {
     campos: CamposEditaveisAbastecimento,
     trx: Knex.Transaction
   ): Promise<AbastecimentoComPreco> {
+    if (Object.keys(campos).length === 0) {
+      throw new Error('atualizar não aceita campos vazios; o serviço deve tratar a operação idempotente');
+    }
     const [abastecimento] = await trx('abastecimentos')
       .where({ id })
       .whereNull('excluido_em')
       .update(campos)
       .returning('*');
-    return calcularPrecoPorLitro(abastecimento);
+    const publico = { ...abastecimento };
+    delete publico.registrado_por_id;
+    return calcularPrecoPorLitro(publico);
   },
 
   async marcarExcluido(
@@ -393,4 +408,3 @@ export const abastecimentoModel = {
     return abastecimento;
   },
 };
-  

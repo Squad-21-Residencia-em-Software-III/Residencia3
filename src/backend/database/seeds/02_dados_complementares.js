@@ -81,6 +81,6 @@ exports.seed = async function(knex) {
   ]);
 
   await knex('abastecimentos').insert([
-    { veiculo_id: idVeic('ABC1D23'), motorista_id: idMot('10000000001'), fornecedor_id: fornecedores[0].id, data_abastecimento: '2026-10-22', quilometragem: 45200, litros: 40.5, valor_total: 242.60, posto_combustivel: 'Posto PetroBrasil' }
+    { veiculo_id: idVeic('ABC1D23'), motorista_id: idMot('10000000001'), registrado_por_id: idUser('admin@exemplo.com'), fornecedor_id: fornecedores[0].id, data_abastecimento: '2026-10-22', quilometragem: 45200, litros: 40.5, valor_total: 242.60, posto_combustivel: 'Posto PetroBrasil' }
   ]);
 };

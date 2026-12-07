@@ -38,6 +38,7 @@ import { veiculosApi } from '../services/api/veiculosApi';
 import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../services/api/http';
 import type { Veiculo } from '../types/veiculo';
 import { usePermissao } from '../utils/permissoes';
+import { useAuth } from '../contexts/AuthContext';
 import { DrawerDetalhesManutencao } from './manutencoes/DrawerDetalhesManutencao';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../utils/veiculoPermitido';
 import type {
@@ -88,6 +89,12 @@ const PAGINACAO_INICIAL: PaginacaoHistorico = {
 };
 
 export default function ManutencoesPage() {
+  const { usuario, geracaoSessao } = useAuth();
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  return <ManutencoesPageInterna key={chaveSessao} />;
+}
+
+function ManutencoesPageInterna() {
   const [manutencoes, setManutencoes] = useState<Manutencao[]>([]);
   const [paginacao, setPaginacao] = useState<PaginacaoHistorico>(PAGINACAO_INICIAL);
   const [resumo, setResumo] = useState<ResumoManutencoes>(RESUMO_VAZIO);
@@ -174,23 +181,27 @@ export default function ManutencoesPage() {
   const [detalhesId, setDetalhesId] = useState<number | null>(null);
   const detalhes = detalhesId === null ? null : (manutencoes.find((m) => m.id === detalhesId) ?? null);
 
-  // Proteção contra vazamento entre sessões/contas: limpa dados e invalida requisições em voo.
+  const [drawerEpoch, setDrawerEpoch] = useState(0);
+  const invalidarEstadoProtegido = (erro: unknown): boolean => {
+    if (!(erro instanceof ApiError) || (erro.status !== 401 && erro.status !== 403)) return false;
+    requisicaoIdRef.current += 1;
+    setManutencoes([]);
+    setPaginacao(PAGINACAO_INICIAL);
+    setResumo(RESUMO_VAZIO);
+    setVeiculos([]);
+    setDetalhesId(null);
+    setManutencaoEditar(null);
+    setManutencaoExcluir(null);
+    setModalAberto(false);
+    setDrawerEpoch((n) => n + 1);
+    setFeedback(null);
+    return true;
+  };
+
+  // Token refresh invalida leituras antigas sem encerrar formulários da mesma sessão.
   useEffect(() => {
     return tokenStorage.aoMudar(() => {
       requisicaoIdRef.current += 1;
-      setManutencoes([]);
-      setPaginacao(PAGINACAO_INICIAL);
-      setResumo(RESUMO_VAZIO);
-      setVeiculos([]);
-      setErroCarga(null);
-      setBusca('');
-      setBuscaAplicada('');
-      setFiltroVeiculo('TODOS');
-      setFiltroTipo('TODOS');
-      setFiltroStatus('TODOS');
-      setDataInicio('');
-      setDataFim('');
-      setPaginaAtual(1);
       setRevisaoSessao(tokenStorage.revisao());
     });
   }, []);
@@ -275,9 +286,10 @@ export default function ManutencoesPage() {
         if (controller.signal.aborted || (err instanceof ApiError && err.codigo === CODIGO_CANCELADO)) {
           return;
         }
+        const negada = invalidarEstadoProtegido(err);
         const msg = mensagemDeErro(err);
         setErroCarga(msg);
-        setFeedback(msg);
+        if (!negada) setFeedback(msg);
         setCarregando(false);
       });
 
@@ -340,7 +352,7 @@ export default function ManutencoesPage() {
       setFeedback('Ordem de serviço concluída e veículo liberado!');
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
-      setFeedback(mensagemDeErro(err));
+      if (!invalidarEstadoProtegido(err)) setFeedback(mensagemDeErro(err));
     }
   };
 
@@ -351,7 +363,7 @@ export default function ManutencoesPage() {
       setFeedback('Manutenção iniciada e veículo colocado em manutenção!');
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
-      setFeedback(mensagemDeErro(err));
+      if (!invalidarEstadoProtegido(err)) setFeedback(mensagemDeErro(err));
     }
   };
 
@@ -396,7 +408,7 @@ export default function ManutencoesPage() {
       setFeedback(`Manutenção #${manutencaoEditar.id} atualizada com sucesso!`);
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
-      setErroEditar(mensagemDeErro(err));
+      if (!invalidarEstadoProtegido(err)) setErroEditar(mensagemDeErro(err));
     } finally {
       salvandoFormularioRef.current = false;
       setSalvandoFormulario(false);
@@ -413,7 +425,7 @@ export default function ManutencoesPage() {
       setFeedback(`Manutenção #${manutencaoExcluir.id} excluída com sucesso!`);
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
-      setFeedback(mensagemDeErro(err));
+      if (!invalidarEstadoProtegido(err)) setFeedback(mensagemDeErro(err));
     } finally {
       excluindoRef.current = false;
       setExcluindo(false);
@@ -466,7 +478,7 @@ export default function ManutencoesPage() {
       setFeedback('Manutenção registrada com sucesso!');
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
-      setErroForm(mensagemDeErro(err));
+      if (!invalidarEstadoProtegido(err)) setErroForm(mensagemDeErro(err));
     } finally {
       salvandoFormularioRef.current = false;
       setSalvandoFormulario(false);
@@ -672,13 +684,28 @@ export default function ManutencoesPage() {
               manutencoes.map((m) => (
                 <tr
                   key={m.id}
-                  onClick={() => setDetalhesId(m.id)}
+                  onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setDetalhesId(m.id);
+                    }}
                   data-selecionada={detalhesId === m.id || undefined}
                   className="cursor-pointer data-selecionada:!bg-primary-soft"
                   title="Clique para ver os detalhes da manutenção"
                 >
                   <td>
-                    <IdBadge id={`#${m.id}`} />
+                    <button
+                      type="button"
+                      aria-label={`Ver detalhes da manutenção ${m.id}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={detalhesId === m.id}
+                      className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDetalhesId(m.id);
+                      }}
+                    >
+                      <IdBadge id={`#${m.id}`} />
+                    </button>
                   </td>
                   <td>
                     <div className="flex flex-col gap-1">
@@ -781,6 +808,7 @@ export default function ManutencoesPage() {
 
       {/* Painel lateral com os detalhes; ações só para quem gerencia a frota do veículo */}
       <DrawerDetalhesManutencao
+        key={drawerEpoch}
         manutencao={detalhes}
         podeGerenciar={detalhes ? podeGerenciar(detalhes) : false}
         statusMap={STATUS_MAP}
