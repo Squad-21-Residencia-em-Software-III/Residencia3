@@ -34,7 +34,8 @@ vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
     const { perfil } = await authService.usuarioDoToken('token-teste');
     if (perfil === 'INTEGRANTE_SVO') return [];
     const codigos = perfil === 'ADMINISTRADOR'
-      ? ['unidades.consultar', 'unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico']
+      ? ['unidades.consultar', 'unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico',
+          'unidades.editar_localizacao', 'unidades.associar_gestor', 'unidades.remover_gestor']
       : ['unidades.consultar'];
     return codigos.map((codigo) => ({ codigo, operacao: 'GLOBAL', alcance: 'GLOBAL' }));
   },

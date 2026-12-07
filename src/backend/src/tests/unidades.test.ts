@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import type { Knex } from 'knex';
 
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { unidadesQuePodeGerir } from '../constants/unidades';
@@ -23,7 +24,8 @@ vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
     const { perfil } = await authService.usuarioDoToken('token-teste');
     if (perfil === 'INTEGRANTE_SVO') return [];
     const codigos = perfil === 'ADMINISTRADOR'
-      ? ['unidades.consultar', 'unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico']
+      ? ['unidades.consultar', 'unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico',
+          'unidades.editar_localizacao', 'unidades.associar_gestor', 'unidades.remover_gestor']
       : ['unidades.consultar'];
     return codigos.map((codigo) => ({ codigo, operacao: 'GLOBAL', alcance: 'GLOBAL' }));
   },
@@ -62,6 +64,8 @@ import { unidadeService } from '../services/unidadeService';
 import { unidadeModel } from '../models/unidadeModel';
 import { usuarioModel } from '../models/usuarioModel';
 import { auditoriaModel } from '../models/auditoriaModel';
+
+const trx = 'trx' as unknown as Knex.Transaction;
 
 type UnidadeDoBanco = Awaited<ReturnType<typeof unidadeModel.buscarPorId>>;
 type UsuarioDoBanco = Awaited<ReturnType<typeof usuarioModel.buscarPorId>>;
@@ -113,8 +117,13 @@ describe('Unidades que cada perfil pode gerir', () => {
 });
 
 describe('unidadeService.associarGestor', () => {
+  it('impede que a ação de associar amplie o escopo do próprio ator', async () => {
+    await expect(unidadeService.associarGestor(1, 5, 5, trx)).rejects.toMatchObject({ statusCode: 403 });
+    expect(unidadeModel.associar).not.toHaveBeenCalled();
+  });
+
   it('deve associar Gestor SVO à unidade SVO e registrar auditoria', async () => {
-    await expect(unidadeService.associarGestor(1, 5, 1)).resolves.toMatchObject({ id: 1 });
+    await expect(unidadeService.associarGestor(1, 5, 1, trx)).resolves.toMatchObject({ id: 1 });
 
     expect(unidadeModel.associar).toHaveBeenCalledWith(1, 5, 'trx');
     expect(auditoriaModel.registrar).toHaveBeenCalledWith(
@@ -127,13 +136,13 @@ describe('unidadeService.associarGestor', () => {
     unidadeNoBanco(UNIDADES.HEMOSE);
     gestorNoBanco(PERFIS.GESTOR_FROTA);
 
-    await expect(unidadeService.associarGestor(2, 5, 1)).resolves.toBeDefined();
+    await expect(unidadeService.associarGestor(2, 5, 1, trx)).resolves.toBeDefined();
   });
 
   it('não deve associar Gestor SVO ao HEMOSE', async () => {
     unidadeNoBanco(UNIDADES.HEMOSE);
 
-    await expect(unidadeService.associarGestor(2, 5, 1)).rejects.toMatchObject({
+    await expect(unidadeService.associarGestor(2, 5, 1, trx)).rejects.toMatchObject({
       statusCode: 400,
       message: 'O perfil GESTOR_SVO não pode gerir a unidade HEMOSE',
     });
@@ -143,41 +152,41 @@ describe('unidadeService.associarGestor', () => {
   it('não deve associar usuário que não é gestor', async () => {
     gestorNoBanco(PERFIS.SOLICITANTE);
 
-    await expect(unidadeService.associarGestor(1, 5, 1)).rejects.toMatchObject({ statusCode: 400 });
+    await expect(unidadeService.associarGestor(1, 5, 1, trx)).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('não deve associar usuário inativo', async () => {
     gestorNoBanco(PERFIS.GESTOR_SVO, false);
 
-    await expect(unidadeService.associarGestor(1, 5, 1)).rejects.toMatchObject({ statusCode: 400 });
+    await expect(unidadeService.associarGestor(1, 5, 1, trx)).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('deve retornar 404 para unidade ou usuário inexistente', async () => {
     unidadeNoBanco(undefined);
-    await expect(unidadeService.associarGestor(9, 5, 1)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(unidadeService.associarGestor(9, 5, 1, trx)).rejects.toMatchObject({ statusCode: 404 });
 
     unidadeNoBanco(UNIDADES.SVO);
     vi.mocked(usuarioModel.buscarPorId).mockResolvedValue(undefined);
-    await expect(unidadeService.associarGestor(1, 99, 1)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(unidadeService.associarGestor(1, 99, 1, trx)).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('deve retornar 409 para associação repetida', async () => {
     vi.mocked(unidadeModel.estaAssociado).mockResolvedValueOnce(true);
 
-    await expect(unidadeService.associarGestor(1, 5, 1)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(unidadeService.associarGestor(1, 5, 1, trx)).rejects.toMatchObject({ statusCode: 409 });
     expect(unidadeModel.associar).not.toHaveBeenCalled();
   });
 
   it('deve retornar 409 quando a associação simultânea violar a chave', async () => {
     vi.mocked(unidadeModel.associar).mockRejectedValueOnce(Object.assign(new Error('duplicada'), { code: '23505' }));
 
-    await expect(unidadeService.associarGestor(1, 5, 1)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(unidadeService.associarGestor(1, 5, 1, trx)).rejects.toMatchObject({ statusCode: 409 });
   });
 });
 
 describe('unidadeService.removerGestor', () => {
   it('deve remover a associação e registrar auditoria', async () => {
-    await unidadeService.removerGestor(1, 5, 1);
+    await unidadeService.removerGestor(1, 5, 1, trx);
 
     expect(unidadeModel.desassociar).toHaveBeenCalledWith(1, 5, 'trx');
     expect(auditoriaModel.registrar).toHaveBeenCalledWith(
@@ -189,7 +198,7 @@ describe('unidadeService.removerGestor', () => {
   it('deve retornar 404 quando o gestor não estiver associado', async () => {
     vi.mocked(unidadeModel.desassociar).mockResolvedValueOnce(false);
 
-    await expect(unidadeService.removerGestor(1, 5, 1)).rejects.toMatchObject({ statusCode: 404 });
+    await expect(unidadeService.removerGestor(1, 5, 1, trx)).rejects.toMatchObject({ statusCode: 404 });
     expect(auditoriaModel.registrar).not.toHaveBeenCalled();
   });
 });

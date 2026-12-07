@@ -42,7 +42,7 @@ export async function carregarAutorizacao(id: number, conn: ConexaoRBAC): Promis
 }
 
 export async function carregarAutorizacaoDaSessao(token: string, trx: Knex.Transaction, bloquear = true) {
-  const { authService } = await import('./authService');
+  const { authService } = await import('./authService.js');
   const usuario = await authService.usuarioDoToken(token, trx, bloquear);
   return carregarAutorizacao(usuario.id, trx);
 }

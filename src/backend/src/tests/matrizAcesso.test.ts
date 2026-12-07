@@ -42,7 +42,8 @@ vi.mock('../models/classesAcessoModel', () => ({
       const manutencaoSvo = { ...manutencaoAdm, operacao: 'SVO' };
       const abastecimentosSvo = { ...abastecimentosAdm, operacao: 'SVO' };
       const unidades = { codigo: 'unidades.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' };
-      const unidadesAdmin = ['unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico']
+      const unidadesAdmin = ['unidades.consultar_gestores', 'unidades.consultar_localizacao', 'unidades.consultar_historico',
+          'unidades.editar_localizacao', 'unidades.associar_gestor', 'unidades.remover_gestor']
         .map((codigo) => ({ ...unidades, codigo }));
       const legadas = perfil === 'ADMINISTRADOR' ? [
         { codigo: 'usuarios.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL' },

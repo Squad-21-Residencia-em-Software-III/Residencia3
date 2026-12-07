@@ -1,7 +1,8 @@
 import type { Request, Response } from 'express';
-import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao } from '../middlewares/autenticar';
 import type { Knex } from 'knex';
-import { consultarComAutorizacao, exigirCapacidadeGlobal } from '../services/autorizacaoService';
+import { db } from '../config/database';
+import { carregarAutorizacaoDaSessao, consultarComAutorizacao, exigirCapacidadeGlobal } from '../services/autorizacaoService';
 import { unidadeService } from '../services/unidadeService';
 import { idParamSchema } from '../validators/comuns';
 import {
@@ -15,6 +16,18 @@ function consultarUnidades<T>(req: Request, codigo: string, consultar: (trx: Kne
   return consultarComAutorizacao(tokenDaRequisicao(req), (ator, trx) => {
     exigirCapacidadeGlobal(ator, codigo);
     return consultar(trx);
+  });
+}
+
+function alterarUnidade<T>(
+  req: Request,
+  codigo: string,
+  alterar: (autorId: number, trx: Knex.Transaction) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (trx) => {
+    const ator = await carregarAutorizacaoDaSessao(tokenDaRequisicao(req), trx);
+    exigirCapacidadeGlobal(ator, codigo);
+    return alterar(ator.id, trx);
   });
 }
 
@@ -40,9 +53,12 @@ export const unidadeController = {
   },
 
   async atualizarLocalizacao(req: Request, res: Response): Promise<void> {
-    const { id } = idParamSchema.parse(req.params);
-    const dados = atualizarLocalizacaoUnidadeSchema.parse(req.body ?? {});
-    res.json(await unidadeService.atualizarLocalizacao(id, dados, tokenDaRequisicao(req)));
+    const localizacao = await alterarUnidade(req, 'unidades.editar_localizacao', (atorId, trx) => {
+      const { id } = idParamSchema.parse(req.params);
+      const dados = atualizarLocalizacaoUnidadeSchema.parse(req.body ?? {});
+      return unidadeService.atualizarLocalizacao(id, dados, atorId, trx);
+    });
+    res.json(localizacao);
   },
 
   async listarComGestores(req: Request, res: Response): Promise<void> {
@@ -50,18 +66,19 @@ export const unidadeController = {
   },
 
   async associarGestor(req: Request, res: Response): Promise<void> {
-    const { id } = idParamSchema.parse(req.params);
-    const { gestor_id } = associarGestorSchema.parse(req.body ?? {});
-    const autor = usuarioAutenticado(req);
-
-    res.status(201).json(await unidadeService.associarGestor(id, gestor_id, autor.id));
+    const unidade = await alterarUnidade(req, 'unidades.associar_gestor', (atorId, trx) => {
+      const { id } = idParamSchema.parse(req.params);
+      const { gestor_id } = associarGestorSchema.parse(req.body ?? {});
+      return unidadeService.associarGestor(id, gestor_id, atorId, trx);
+    });
+    res.status(201).json(unidade);
   },
 
   async removerGestor(req: Request, res: Response): Promise<void> {
-    const { id, gestorId } = gestorUnidadeParamSchema.parse(req.params);
-    const autor = usuarioAutenticado(req);
-
-    await unidadeService.removerGestor(id, gestorId, autor.id);
+    await alterarUnidade(req, 'unidades.remover_gestor', (atorId, trx) => {
+      const { id, gestorId } = gestorUnidadeParamSchema.parse(req.params);
+      return unidadeService.removerGestor(id, gestorId, atorId, trx);
+    });
     res.status(204).send();
   },
 };
