@@ -16,7 +16,7 @@ Conferência atualizada em **06/12/2026 às 21h08 (horário de Brasília)** para
 | Ancestral comum (`merge-base`) | `d3fe36c9b421d1bb9efb7fb5edabf83bd3742952` |
 | Comparação bidirecional (`main...develop`) | **1** commit exclusivo na `main` · **124** commits exclusivos na `develop` |
 | Árvore de arquivos (`main^{tree}` vs `merge-base^{tree}`) | Idênticas (`feb47bb8a27acad1f63d9905bde9f6c175a1b511`) |
-| `git diff --name-only origin/develop..origin/main` | **Vazio** (0 arquivos divergentes da `develop` para a `main`) |
+| `git diff --name-only origin/develop...origin/main` e `git diff --name-only d3fe36c9...origin/main` | **Vazio** (0 arquivos exclusivos da `main` em relação ao `merge-base`) |
 | `git diff --stat origin/main..origin/develop` | **257 arquivos** alterados (`+20.217` / `−1.871` linhas), em **23 PRs** mesclados |
 
 **Conclusão operacional:** O único commit exclusivo de `origin/main` (`2cf98411`) é o próprio commit de merge da release anterior (`#298`), cujo conteúdo de arquivos é idêntico ao ancestral comum `d3fe36c9` já presente na `develop`. **Não existe nenhuma alteração funcional ou de código exclusiva da `main` a ser reintegrada.** A divergência de 1 commit desaparece naturalmente no próximo PR `develop → main`, sem merge reverso, `force-push`, `rebase` destrutivo ou bypass de proteção.
@@ -95,14 +95,16 @@ Nenhum dos PRs abertos abaixo integra a `develop` até o momento (mesmo os que p
 
 ### 4.3 Procedimento de implantação para Gabriel Arruda (Neon)
 
+Executar no diretório **`src/backend/`**, com as credenciais autorizadas da frente DB (`POSTGRES_MIGRATION_USER`, `POSTGRES_MIGRATION_PASSWORD`, `POSTGRES_APP_USER`, `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB` e `POSTGRES_SSL=true`):
+
 1. **Confirmação do SHA candidato:** confirmar com a liderança o SHA exato da `develop` aprovado para release antes de iniciar.
 2. **Ponto de recuperação:** criar snapshot/branch de recuperação no Neon antes de qualquer DDL.
-3. **Verificação do estado atual:** executar `npx knex migrate:status` com a role de migration (`POSTGRES_MIGRATION_USER`) para identificar quais das 5 migrations (ou novas, se `#307`/`#304` entrarem) já foram aplicadas e quais faltam.
-4. **Validação de compatibilidade:** conferir que `POSTGRES_APP_USER` está definido no ambiente de execução da migration (obrigatório na migration `20261206000000`) e que não há locks longos concorrentes.
-5. **Aplicação controlada:** executar `npx knex migrate:latest` somente para as migrations pendentes.
+3. **Verificação do estado atual:** executar `npm run migrate:status` para identificar quais das 5 migrations (ou novas, se `#307`/`#304` entrarem) já foram aplicadas e quais faltam.
+4. **Validação de compatibilidade:** conferir que `POSTGRES_APP_USER` está definido no ambiente de execução (obrigatório na migration `20261206000000`) e que não há locks longos concorrentes.
+5. **Aplicação controlada:** executar `npm run migrate` somente para as migrations pendentes.
 6. **Privilégios mínimos:** executar `npm run db:provisionar-app-user` (garante `SELECT, INSERT, UPDATE, DELETE` e permissões mínimas na role da aplicação sem conceder DDL ou bypass de RLS).
-7. **Validação pós-migration:** confirmar `npx knex migrate:status` sem pendências e integridade básica de leitura com a role restrita.
-8. **Recuperação em caso de falha:** em falha antes de novos dados, restaurar o snapshot/branch de recuperação do Neon; se já houver registros usando colunas novas (SCRUM-317, 408 ou 407), **não executar rollback destrutivo** — adotar estratégia de **roll-forward** com correção aditiva.
+7. **Validação pós-migration:** confirmar `npm run migrate:status` sem pendências e integridade básica de leitura com a role restrita.
+8. **Recuperação em caso de falha:** nenhuma restauração de snapshot pode descartar gravações legítimas posteriores ao ponto de recuperação. Qualquer decisão de restauração exige avaliação prévia de compatibilidade, impacto, preservação dos dados gravados após o snapshot e autorização expressa da frente DB. Havendo gravações posteriores ou uso das estruturas novas (SCRUM-317, 408 ou 407), **não executar rollback destrutivo nem restauração que perca dados** — preferir **roll-forward** com correção aditiva.
 
 ---
 
@@ -141,7 +143,7 @@ Nenhum dos PRs abertos abaixo integra a `develop` até o momento (mesmo os que p
 | Referência | SHA | Run | Resultado | Observação |
 | --- | --- | --- | --- | --- |
 | HEAD atual da `develop` (merge `#317`) | `b684766670b1aa25001cd61062e800681f27754f` | [47718959733](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/actions/runs/47718959733) | **Passou** (`Verificar Frontend` e `Verificar Backend`) | Executou todas as suítes, incluindo PostgreSQL descartável com role restrita. |
-| Merge histórico `#306` (SCRUM-317) | `f5dc8b7c8da0393b3389837f337223222ed12d27` | [47697527221](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/actions/runs/47697527221) | **Tentativa 1 falhou / Tentativa 2 (rerun) passou** | Falha na tentativa 1 em `exclusaoLogicaSolicitacoesPostgres.test.ts:735` (badge retornou `2` em vez de `1`), enquanto o head do PR `#306` (`2aa6851`, mesmo tree) e o rerun passaram. |
+| Merge histórico `#306` (SCRUM-317) | `f5dc8b7c8da0393b3389837f337223222ed12d27` | [47697527221](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/actions/runs/47697527221) | **Tentativa 1 falhou / Tentativa 2 (rerun) passou** | Histórico de instabilidades em `exclusaoLogicaSolicitacoesPostgres.test.ts` (SCRUM-317) inclui: (a) contagem de badge `2` em vez de `1` (linha 735, tentativa 1 de `f5dc8b7`), enquanto `2aa6851` (mesmo tree) e o rerun passaram; e (b) falha de concorrência entre exclusão lógica e atualização de solicitação observada em execuções anteriores da CI. |
 
 **Classificação técnica da instabilidade em `exclusaoLogicaSolicitacoesPostgres.test.ts`:**
 - **Origem:** Herdada da `develop` (PR `#306` / SCRUM-317); **não** introduzida pelo PR `#325`.
@@ -157,15 +159,17 @@ Nenhum dos PRs abertos abaixo integra a `develop` até o momento (mesmo os que p
    - **Backend novo antes das migrations no Neon:** consultas ou inserções que referenciem `cnpj_solicitante`, `excluida_em`, `removido_em`, `trava_administradores_ativos` ou status `'INATIVO'` causam erro `500` por incompatibilidade de schema.
    - **PWA / Service Worker / Fila offline:** `vercel.json` configura `Cache-Control: public, max-age=0, must-revalidate` para `sw.js` e `registerSW.js`, mas clientes com aba aberta podem manter assets em memória até recarregamento e operações antigas na fila IndexedDB precisam permanecer compatíveis com os endpoints vigentes.
    - **RBAC dinâmico (futuro PR `#304`):** quando integrado, alterará estrutura de classes, sessões e permissões. Versões anteriores de backend/frontend **não** serão compatíveis com as novas tabelas/classes — exigirá **roll-forward** em vez de rollback simples.
-2. **Sequência segura de implantação:**
+2. **Sequência segura de implantação e controle dos deploys automáticos da `main`:**
+   - Como o merge `develop → main` aciona automaticamente os deploys do **Render** (backend) e da **Vercel** (frontend) em paralelo, a ordem **Neon → Render → Vercel** deve ser garantida por controles explícitos de publicação:
    1. Congelar SHA candidato na `develop` com CI verde e aprovação do QA.
-   2. **Neon (Gabriel Arruda):** snapshot/branch de recuperação → `migrate:status` → `migrate:latest` (se houver pendentes) → `db:provisionar-app-user`.
-   3. **Render (Backend):** publicar o SHA candidato (merge `develop → main`) e confirmar `/api/status`.
-   4. **Vercel (Frontend):** concluir build/deploy do mesmo SHA e validar proxy `/api/status` e SPA.
+   2. **Neon (Gabriel Arruda, antes do merge na `main`):** executar snapshot, `npm run migrate:status`, `npm run migrate` (se houver pendentes) e `npm run db:provisionar-app-user` em `src/backend/`. **Não abrir ou mesclar `develop → main` antes da confirmação da frente DB.**
+   3. **Merge `develop → main` + Render (Backend):** após o merge, acompanhar o deploy automático do Render e confirmar `200 OK` em `GET /api/status`.
+   4. **Vercel (Frontend):** como a Vercel também inicia o build no push da `main` e costuma concluir antes do Render, utilizar promoção controlada na Vercel (ou aguardar o Render concluir caso o build ainda esteja em curso; se a Vercel publicar antes e houver janela transitória, verificar se o backend já está no ar antes de liberar o tráfego/validação).
    5. **Validação pós-publicação** conforme checklist da Seção 9.
 3. **Estratégia de recuperação (Rollback × Roll-forward):**
-   - Para o escopo atual (sem `#304`), as 5 migrations são aditivas ou ampliam `CHECK`. Se não houver dados novos gravados nas colunas/status novos, redeploy do SHA anterior (`2cf98411`) no Render e Vercel é possível.
-   - Havendo dados novos sob SCRUM-317, 408 ou 407, as migrations bloqueiam `down`: adotar **roll-forward** (correção aditiva na aplicação ou hotfix) ou restauração controlada do snapshot pré-deploy mediante decisão da liderança e frente DB.
+   - Para o escopo atual (sem `#304`), as 5 migrations são aditivas ou ampliam `CHECK`. Se não houver gravações novas nem incompatibilidade, redeploy do SHA anterior (`2cf98411`) no Render e Vercel é possível.
+   - **Proibição de perda de dados:** nenhuma restauração de snapshot no Neon pode descartar gravações legítimas posteriores ao ponto de recuperação. Qualquer restauração exige avaliação prévia de compatibilidade, impacto, preservação dos dados e autorização expressa da frente DB.
+   - Havendo gravações legítimas posteriores ao snapshot ou uso de estruturas novas sob SCRUM-317, 408 ou 407 (cujos `down` são bloqueados), **preferir roll-forward** (correção aditiva / hotfix). Após eventual entrada do RBAC dinâmico (`#304`), roll-forward é obrigatório.
 
 ---
 
@@ -192,7 +196,7 @@ Verificações exclusivamente de leitura realizadas em **06/12/2026 por volta da
 - [ ] **1.** Integração de todos os PRs definidos pela liderança para a release (definir escopo quanto a `#320`, `#321`, `#307` e `#304`).
 - [ ] **2.** Aprovação independente do QA (alinhada à consolidação da `SCRUM-262` / PR `#326`).
 - [ ] **3.** CI verde no SHA candidato definitivo na `develop` (sem reruns mascarando falhas recorrentes).
-- [ ] **4.** Confirmação de migrations e compatibilidade do schema no Neon por **Gabriel Arruda** (snapshot + `migrate:status` + `migrate:latest` + `db:provisionar-app-user`).
+- [ ] **4.** Confirmação de migrations e compatibilidade do schema no Neon por **Gabriel Arruda** (snapshot + `npm run migrate:status` + `npm run migrate` + `npm run db:provisionar-app-user` em `src/backend/`).
 - [ ] **5.** Conferência de variáveis e dependências no Render e na Vercel conforme a Seção 5 (sem expor segredos).
 - [ ] **6.** Validação da estratégia de rollback ou roll-forward conforme o escopo final (obrigatório roll-forward se `#304` entrar).
 - [ ] **7.** Revisão do PR `develop → main` (sem `force-push` nem bypass de proteção).
@@ -224,7 +228,7 @@ Referências: SCRUM-399 (PR #325 — preparação) e SCRUM-262 (PR #326 — homo
 
 ### Antes do merge
 - [ ] CI verde em `<sha-candidato>`: <link-do-run>
-- [ ] Frente DB (Gabriel Arruda): snapshot Neon, `migrate:status`, aplicação das migrations necessárias e `db:provisionar-app-user`
+- [ ] Frente DB (Gabriel Arruda): snapshot Neon, `npm run migrate:status`, `npm run migrate` e `npm run db:provisionar-app-user` (em `src/backend/`)
 - [ ] Variáveis do Render e do Vercel conferidas conforme `docs/scrum-399-sincronizacao-main-develop.md`
 - [ ] Aprovação do QA e autorização da liderança
 
