@@ -88,17 +88,18 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     }
     ({ db } = await import('../config/database.js'));
     ({ authService: auth } = await import('../services/authService.js'));
-    const [{ classesAcessoRoutes }, { usuarioRoutes }, { errorHandler }, { senhaService }, { viagemRoutes }, { authRoutes }, { auditoriaRoutes }, { documentoRoutes }, { notificacaoPushRoutes }, { veiculoRoutes }, { abastecimentoRoutes }] = await Promise.all([
+    const [{ classesAcessoRoutes }, { usuarioRoutes }, { errorHandler }, { senhaService }, { viagemRoutes }, { authRoutes }, { auditoriaRoutes }, { documentoRoutes }, { notificacaoPushRoutes }, { veiculoRoutes }, { abastecimentoRoutes }, { capturaPeriodicaGpsRoutes }] = await Promise.all([
       import('../routes/classesAcessoRoutes.js'), import('../routes/usuarioRoutes.js'),
       import('../middlewares/errorHandler.js'), import('../services/senhaService.js'),
       import('../routes/viagemRoutes.js'), import('../routes/authRoutes.js'), import('../routes/auditoriaRoutes.js'),
       import('../routes/documentoRoutes.js'), import('../routes/notificacaoPushRoutes.js'), import('../routes/veiculoRoutes.js'),
-      import('../routes/abastecimentoRoutes.js'),
+      import('../routes/abastecimentoRoutes.js'), import('../routes/capturaPeriodicaGpsRoutes.js'),
     ]);
     api = request(express().use(express.json())
       .use('/api/auth', authRoutes).use(base, classesAcessoRoutes).use('/api/usuarios', usuarioRoutes).use('/api/viagens', viagemRoutes).use('/api/auditorias', auditoriaRoutes)
       .use('/api/documentos', documentoRoutes).use('/api/notificacoes', notificacaoPushRoutes)
-      .use('/api/veiculos', veiculoRoutes).use('/api/abastecimentos', abastecimentoRoutes).use(errorHandler));
+      .use('/api/veiculos', veiculoRoutes).use('/api/abastecimentos', abastecimentoRoutes)
+      .use('/api/percurso-gps', capturaPeriodicaGpsRoutes).use(errorHandler));
     owner = knex({ client: 'pg', connection: {
       host: POSTGRES_HOST, database: POSTGRES_DB, port: Number(process.env.POSTGRES_PORT ?? 5432),
       user: POSTGRES_USER, password: process.env.POSTGRES_PASSWORD,
@@ -178,6 +179,68 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     });
     const semVinculo = await abastecimentos(adm.id, motoristaToken).expect(403);
     expect(semVinculo.body.erro).toContain('veículo não está vinculado');
+  });
+
+  it('revalida a capacidade GPS antes de aceitar replay duplicado', async () => {
+    const { env } = await import('../config/env.js');
+    const recursos = env.recursosOperacionais;
+    const condutor = await conta('MOTORISTA_FROTA');
+    const solicitante = await conta('SOLICITANTE');
+    const [motorista] = await owner('motoristas').insert({
+      usuario_id: condutor.id, numero_cnh: '38759104628', tipo_motorista: 'FROTA',
+      status: 'DISPONIVEL', categoria_cnh: 'B', validade_cnh: '2099-12-31',
+    }).returning('id');
+    const [veiculo] = await owner('veiculos').insert({
+      placa: 'QAW4A21', modelo: 'GPS sintético', tipo_frota: 'ADMINISTRATIVA', capacidade_maxima: 2,
+      status: 'DISPONIVEL', km_atual: 1000,
+    }).returning('id');
+    const saida = new Date(Date.now() - 15 * 60_000);
+    const [solicitacao] = await owner('solicitacoes_viagem').insert({
+      solicitante_id: solicitante.id, origem: 'Origem sintética', destino: 'Destino sintético',
+      finalidade: 'Replay GPS', status: 'APROVADA', data_saida_desejada: saida,
+    }).returning('id');
+    const [viagem] = await owner('viagens_frota').insert({
+      solicitacao_id: solicitacao.id, motorista_id: motorista.id, veiculo_id: veiculo.id,
+      status: 'EM_ANDAMENTO', data_hora_efetiva_saida: saida, km_inicial: 1000,
+    }).returning('id');
+    const id = legadas.MOTORISTA_FROTA;
+    const originais = await owner('perfil_permissoes as g').join('permissoes as p', 'p.id', 'g.permissao_id')
+      .where({ 'g.perfil_acesso_id': id }).select('p.codigo', 'g.operacao', 'g.alcance');
+    const versao = (await classe(id)).versao_permissoes;
+    env.recursosOperacionais = { ...recursos, flags: { ...recursos.flags, capturaPeriodica: true } };
+    try {
+      const sessao = await login(condutor.email);
+      const captura = await api.get('/api/percurso-gps/captura')
+        .auth(sessao.resposta.token, { type: 'bearer' }).expect(200);
+      expect(captura.body).toMatchObject({ operacao: 'ADMINISTRATIVA', viagemId: viagem.id });
+      const lote = {
+        operacao: 'ADMINISTRATIVA', viagemId: viagem.id, chaveLote: randomUUID(), geracao: randomUUID(),
+        sessao: captura.body.sessao, amostras: [{
+          tipo: 'PONTO', sequencia: 1, capturadoEm: new Date(Date.now() - 30_000).toISOString(),
+          coordenadas: { latitude: -10.9, longitude: -37.1 }, precisaoMetros: 10,
+        }],
+      };
+      const gravar = (token: string, dados = lote) => api.post('/api/percurso-gps/lotes').auth(token, { type: 'bearer' }).send(dados);
+      await gravar(sessao.resposta.token).expect(201);
+      const duplicado = await gravar(sessao.resposta.token).expect(200);
+      expect(duplicado.body.duplicado).toBe(true);
+
+      await editar(id, { concessoes: originais.filter((c) => c.codigo !== 'gps.sincronizar_posicoes'),
+        versaoEsperada: versao }).expect(200);
+      try {
+        await gravar(sessao.resposta.token).expect(401);
+        await expect(auth.renovarSessao(sessao.refreshToken)).rejects.toMatchObject({ statusCode: 401 });
+        const nova = await login(condutor.email);
+        const atual = await api.get('/api/percurso-gps/captura').auth(nova.resposta.token, { type: 'bearer' }).expect(200);
+        await gravar(nova.resposta.token, { ...lote, sessao: atual.body.sessao }).expect(403);
+        expect(await owner('lotes_percurso_gps').where({ viagem_frota_id: viagem.id }).count('* as total').first())
+          .toEqual({ total: '1' });
+      } finally {
+        await editar(id, { concessoes: originais, versaoEsperada: versao + 1 }).expect(200);
+      }
+    } finally {
+      env.recursosOperacionais = recursos;
+    }
   });
 
   it('reserva a reatribuição efetiva ao Administrador original mesmo em classes sem concessões', async () => {

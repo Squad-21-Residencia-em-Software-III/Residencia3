@@ -527,11 +527,12 @@ describe.skipIf(!habilitado)('SCRUM-317 — Exclusão lógica em PostgreSQL desc
         .patch(`/api/solicitacoes-svo/${idSvoHttp}/confirmar`)
         .set('Authorization', `Bearer ${tokenGestor}`),
     ]);
-    expect(resExcSvo.status === 200 || resConfSvo.status === 200).toBe(true);
-    expect(resExcSvo.status === 200 && resConfSvo.status === 200).toBe(false);
+    const exclusaoVenceu = resExcSvo.status === 200;
+    expect([resExcSvo.status, resConfSvo.status]).toEqual(exclusaoVenceu ? [200, 404] : [409, 201]);
     const linhaSvoHttp = await adminDb('solicitacoes_svo').where({ id: idSvoHttp }).first();
     const ordensSvoHttp = await adminDb('ordens_svo').where({ solicitacao_id: idSvoHttp });
-    expect(Boolean(linhaSvoHttp.excluida_em) && ordensSvoHttp.length > 0).toBe(false);
+    expect(Boolean(linhaSvoHttp.excluida_em)).toBe(exclusaoVenceu);
+    expect(ordensSvoHttp).toHaveLength(exclusaoVenceu ? 0 : 1);
 
     const idAdmDup = await criarAdmLimpa('PENDENTE_APROVACAO');
     const [dup1, dup2] = await Promise.all([
