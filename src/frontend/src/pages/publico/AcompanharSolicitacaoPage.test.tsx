@@ -8,10 +8,11 @@ import AcompanharSolicitacaoPage from './AcompanharSolicitacaoPage'
 
 vi.mock('../../services/api/solicitacaoExternaApi', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../services/api/solicitacaoExternaApi')>()),
-  solicitacaoExternaApi: { consultar: vi.fn() },
+  solicitacaoExternaApi: { consultar: vi.fn(), recuperarAcesso: vi.fn() },
 }))
 
 const consultar = vi.mocked(solicitacaoExternaApi.consultar)
+const recuperarAcesso = vi.mocked(solicitacaoExternaApi.recuperarAcesso)
 
 const SEGREDO = 'segredo-so-de-teste'
 
@@ -241,5 +242,54 @@ describe('AcompanharSolicitacaoPage (SCRUM-267)', () => {
     expect(screen.getByLabelText('Segredo')).toHaveAttribute('type', 'password')
     await user.click(screen.getByRole('button', { name: 'Mostrar segredo' }))
     expect(screen.getByLabelText('Segredo')).toHaveAttribute('type', 'text')
+  })
+
+  it('SCRUM-322: abre Recuperar acesso, exibe erro genérico em falha, recupera protocolo/novo segredo uma vez e preenche consulta sem gravar em storage', async () => {
+    const user = userEvent.setup()
+    recuperarAcesso
+      .mockRejectedValueOnce(new ApiError('Inválido', 401, [], 'RECUPERACAO_ACESSO_INVALIDA'))
+      .mockResolvedValueOnce({
+        protocolo: 'SVO-20261206-ABCDEFGHJKLM',
+        credencial: 'novo-segredo-rotacionado-teste-256bits-xyz',
+        emitidaEm: '2026-12-06T12:10:00.000Z',
+        versaoCredencial: 1,
+        sequencia: 2,
+      })
+    consultar.mockResolvedValueOnce({ ...andamento, protocolo: 'SVO-20261206-ABCDEFGHJKLM' })
+
+    render(<AcompanharSolicitacaoPage />)
+
+    await user.click(screen.getByRole('button', { name: /Recuperar acesso/ }))
+    expect(screen.getByText(/não recupera o segredo antigo e não envia códigos automáticos/i)).toBeInTheDocument()
+
+    // Tentativa falha -> erro genérico e limpa o código digitado
+    await user.type(screen.getByLabelText('Código de recuperação'), 'AAAA-BBBB-CCCC-DDDD-EEEE')
+    await user.type(screen.getByLabelText(/E-mail ou telefone cadastrado/), 'errado@exemplo.invalid')
+    await user.click(screen.getByRole('button', { name: 'Emitir novo acesso' }))
+    expect(await screen.findByText(/Não foi possível concluir a recuperação com os dados informados/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Código de recuperação')).toHaveValue('')
+
+    // Tentativa válida -> exibe protocolo e novo segredo uma única vez
+    await user.type(screen.getByLabelText('Código de recuperação'), 'ABCD-EFGH-JKLM-NPQR-STUV')
+    await user.clear(screen.getByLabelText(/E-mail ou telefone cadastrado/))
+    await user.type(screen.getByLabelText(/E-mail ou telefone cadastrado/), 'titular@exemplo.invalid')
+    await user.click(screen.getByRole('button', { name: 'Emitir novo acesso' }))
+
+    expect(await screen.findByText('Novo acesso emitido')).toBeInTheDocument()
+    expect(screen.getByText('SVO-20261206-ABCDEFGHJKLM')).toBeInTheDocument()
+    expect(screen.getByText('novo-segredo-rotacionado-teste-256bits-xyz')).toBeInTheDocument()
+
+    // Preenche consulta e limpa painel de recuperação
+    await user.click(screen.getByRole('button', { name: 'Preencher consulta com os novos dados' }))
+    expect(screen.queryByText('Novo acesso emitido')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Protocolo')).toHaveValue('SVO-20261206-ABCDEFGHJKLM')
+    expect(screen.getByLabelText('Segredo')).toHaveValue('novo-segredo-rotacionado-teste-256bits-xyz')
+
+    // Consulta funciona com os novos dados e nada foi persistido em storage ou URL
+    await user.click(screen.getByRole('button', { name: 'Consultar' }))
+    expect(await screen.findByText('Atendimento em andamento (dado fictício).')).toBeInTheDocument()
+    expect(localStorage.length).toBe(0)
+    expect(sessionStorage.length).toBe(0)
+    expect(window.location.search).toBe('')
   })
 })
