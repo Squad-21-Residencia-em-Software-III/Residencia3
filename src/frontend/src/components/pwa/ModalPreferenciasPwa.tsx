@@ -84,7 +84,7 @@ export function ModalPreferenciasPwa({ isOpen, onClose, folhaInferior = false }:
             <div className="flex items-start gap-2.5">
               <Smartphone size={18} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
               <div>
-                <p className="font-display font-semibold text-text">Aplicativo instalado (PWA)</p>
+                <p className="font-display font-semibold text-text">Aplicativo instalado</p>
                 <p className="mt-0.5 text-xs text-text-muted">
                   Acesse rapidamente pela tela inicial do seu celular ou computador.
                 </p>

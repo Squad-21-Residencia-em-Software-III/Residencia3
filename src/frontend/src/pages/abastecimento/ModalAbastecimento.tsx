@@ -198,7 +198,7 @@ export function ModalAbastecimento({
             <option value="">Selecione o veículo</option>
             {veiculosPermitidos.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.placa} — {v.modelo}
+                {v.placa} ({v.modelo})
               </option>
             ))}
           </Select>

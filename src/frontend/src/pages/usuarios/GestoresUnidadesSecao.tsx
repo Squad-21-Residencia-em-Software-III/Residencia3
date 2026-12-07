@@ -207,7 +207,7 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
                       </option>
                       {disponiveis.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.nome} — {nomeClasseDoUsuario(c)}
+                          {c.nome} ({nomeClasseDoUsuario(c)})
                         </option>
                       ))}
                     </Select>

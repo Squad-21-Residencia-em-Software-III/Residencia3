@@ -212,15 +212,15 @@ export function ModalRemoverUsuario({
         ) : elegibilidade ? (
           <div className="mb-4 grid gap-3">
             {estrategia === 'EXCLUSAO_FISICA' ? (
-              <Alert tone="warning" title="Exclusão física definitiva">
+              <Alert tone="warning" title="Exclusão definitiva">
                 Esta conta não possui vínculos operacionais, histórico nem registros de auditoria associados. Ao
                 confirmar, o registro será excluído definitivamente, sessões e notificações push serão revogadas e a
                 ação será registrada na auditoria administrativa.
               </Alert>
             ) : (
-              <Alert tone="warning" title="Exclusão física protegida — Arquivamento definitivo seguro">
+              <Alert tone="warning" title="Arquivamento definitivo (histórico preservado)">
                 <p>
-                  Esta conta possui registros que precisam ser preservados e <strong>não será apagada fisicamente</strong>:
+                  Esta conta possui registros que precisam ser preservados e <strong>não será excluída do banco</strong>:
                 </p>
                 <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">
                   {elegibilidade.dependencias_historicas.map((dep) => (
@@ -279,7 +279,7 @@ export function ModalRemoverUsuario({
               />
               <span>
                 {estrategia === 'EXCLUSAO_FISICA'
-                  ? 'Confirmo a exclusão física definitiva desta conta sem vínculos. Entendo que esta ação é irreversível.'
+                  ? 'Confirmo a exclusão definitiva desta conta sem vínculos. Entendo que esta ação é irreversível.'
                   : 'Confirmo o arquivamento definitivo desta conta com preservação de histórico e auditoria. Entendo que ela não poderá ser reativada.'}
               </span>
             </label>

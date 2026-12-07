@@ -46,7 +46,7 @@ export const atualizarUsuarioSchema = z
     {
       error: (issue) =>
         issue.code === 'unrecognized_keys'
-          ? 'Campo não permitido. Para trocar a senha use PATCH /api/usuarios/:id/senha'
+          ? 'Campo não permitido nesta operação. Utilize a opção específica de redefinição de senha.'
           : undefined,
     },
   )

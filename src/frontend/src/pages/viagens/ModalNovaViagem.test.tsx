@@ -117,8 +117,8 @@ describe('ModalNovaViagem (operação SVO)', () => {
   it('carrega as solicitações SVO confirmadas e as equipes disponíveis no momento da alocação', async () => {
     renderizar();
 
-    expect(await screen.findByRole('option', { name: '#7 — Rua 7, Aracaju' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: '#8 — Rua 8, Aracaju' })).toBeInTheDocument();
+    expect(await screen.findByRole('option', { name: '#7: Rua 7, Aracaju' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: '#8: Rua 8, Aracaju' })).toBeInTheDocument();
     expect(await screen.findByRole('option', { name: 'Equipe Plantão SVO - A' })).toBeInTheDocument();
 
     expect(solicitacoesApi.listarTodas).toHaveBeenCalledWith('CONFIRMADA');

@@ -77,7 +77,7 @@ interface FalhaEnvio {
 }
 
 const MENSAGEM_JANELA_EXPIRADA =
-  'O prazo de verificação automática desta tentativa terminou. A solicitação anterior pode já ter sido registrada no servidor — antes de registrar novamente, confirme pelos canais oficiais da FSPH ((79) 3234-6070 ou ouvidoria.fsph@fsph.se.gov.br).';
+  'O prazo de verificação automática terminou. A solicitação anterior pode já ter sido registrada. Antes de enviar novamente, confirme pelos canais oficiais da FSPH ((79) 3234-6070 ou ouvidoria.fsph@fsph.se.gov.br).';
 
 /**
  * Formulário público de solicitação de atendimento SVO em 3 etapas, sem exigência de login.
@@ -430,7 +430,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'O servidor apontou conflito para esta chave de tentativa. Não foi gerada uma nova tentativa automaticamente — confirme abaixo se deseja encerrar esta verificação.',
+              'Esta solicitação já foi enviada com dados diferentes. Nenhuma nova solicitação foi criada; confirme abaixo se deseja encerrar esta verificação.',
           });
           return;
         }
@@ -501,7 +501,7 @@ export default function SolicitarSvoPage() {
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A verificação demorou mais que o esperado. Sua tentativa original permanece preservada — tente "Verificar envio" novamente.',
+            'A verificação demorou mais que o esperado. Seus dados continuam preservados; clique em "Verificar envio" para tentar novamente.',
         });
         return;
       }
@@ -514,7 +514,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem — sua tentativa original continua preservada para verificação sem duplicar.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva; sua solicitação continua salva e não será duplicada.',
           });
           return;
         }
@@ -569,7 +569,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Instabilidade ao verificar o envio. Sua tentativa original continua preservada — tente "Verificar envio" novamente.',
+              'Houve uma instabilidade ao verificar o envio. Sua solicitação continua preservada; clique em "Verificar envio" para tentar novamente.',
           });
           return;
         }
@@ -650,7 +650,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem — a mesma tentativa continua preservada.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva; sua solicitação continua preservada.',
           });
           return;
         }
@@ -679,7 +679,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'Esta chave de tentativa já foi utilizada com dados diferentes no servidor. Nenhuma nova solicitação foi criada automaticamente.',
+              'Esta solicitação já foi enviada com dados diferentes. Nenhuma nova solicitação foi criada.',
           });
           return;
         }
@@ -860,8 +860,8 @@ export default function SolicitarSvoPage() {
           {!online && (
             <div className="mb-4">
               <Alert tone="warning" title="Sem conexão com a internet">
-                Você está offline. Reconecte-se para enviar a solicitação — seus dados preenchidos
-                continuam nesta tela.
+                Você está sem conexão. Reconecte-se para enviar a solicitação; os dados preenchidos
+                permanecem na tela.
               </Alert>
             </div>
           )}

@@ -317,7 +317,7 @@ describe('filaOfflineDb (isolamento, TTL sanitizado, cotas, descarte atômico e 
   });
 
   it('recusa lease em memória e aplica cotas de fotos e duplicidade', async () => {
-    await expect(adquirirLeaseSincronizacao('aba-1', 30_000, 1000)).rejects.toThrow('IndexedDB');
+    await expect(adquirirLeaseSincronizacao('aba-1', 30_000, 1000)).rejects.toThrow('Armazenamento offline');
 
     const blobPequeno = new Blob([new Uint8Array(1024)], { type: 'image/jpeg' });
     for (let i = 1; i <= LIMITE_FOTOS_OFFLINE; i += 1) {

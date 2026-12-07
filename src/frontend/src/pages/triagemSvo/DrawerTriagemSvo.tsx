@@ -634,7 +634,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
     const publica = mensagemCancelamento.trim();
     const textoValido = (texto: string) => texto.length >= 5 && texto.length <= 500 && !/[\u0000-\u001f\u007f]/.test(texto);
     if (!textoValido(interna) || (publica && (!textoValido(publica) || publica === interna))) {
-      setErroCancelamento('Informe justificativa interna válida e, se desejar, mensagem pública distinta, ambas com 5 a 500 caracteres e sem caracteres de controle.');
+      setErroCancelamento('Informe uma justificativa interna válida e, se desejar, uma mensagem pública diferente, ambas com 5 a 500 caracteres e sem caracteres inválidos.');
       setDecisaoCancelamento(null);
       return;
     }
@@ -1092,7 +1092,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                 {codigoRecuperacaoEmitido && (
                   <div className="mt-3 grid gap-2 rounded-lg border border-success/25 bg-emerald-50/70 p-3">
                     <p className="text-xs font-semibold text-success">
-                      Código temporário emitido (exibição única — informe apenas ao titular verificado):
+                      Código temporário emitido (exibição única; informe apenas ao titular verificado):
                     </p>
                     <p className="text-xs text-text-strong">
                       Protocolo: <strong className="font-mono">{codigoRecuperacaoEmitido.protocolo}</strong>

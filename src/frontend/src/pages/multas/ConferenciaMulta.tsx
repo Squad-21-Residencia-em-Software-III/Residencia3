@@ -425,7 +425,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
                     {c.veiculo_conferido_id ? ` · veículo: ${c.veiculo_conferido_id}` : ''}
                   </p>
                   {c.auto_conferido == null && c.placa_conferida == null && c.veiculo_conferido_id == null && (
-                    <p className="text-xs text-text-muted">Identificação histórica incompleta: o registro foi feito antes do snapshot.</p>
+                    <p className="text-xs text-text-muted">Identificação histórica incompleta: o registro foi feito antes da gravação dos dados de referência.</p>
                   )}
                   {!c.identificacao_vigente && (
                     <p className="text-xs text-purple">Feita sobre identificação anterior (versão {c.versao_identificacao}).</p>

@@ -457,7 +457,7 @@ export function ModalAgendarColetaSvo({
               const ocupacao = ocupacoes.find((o) => o.id === v.id);
               return (
                 <option key={v.id} value={v.id}>
-                  {v.modelo} ({v.placa}){ocupacao ? ` — ocupação atual: ${rotuloOcupacao(ocupacao)}` : ''}
+                  {v.modelo} ({v.placa}){ocupacao ? ` · ocupação atual: ${rotuloOcupacao(ocupacao)}` : ''}
                 </option>
               );
             })}
@@ -477,7 +477,7 @@ export function ModalAgendarColetaSvo({
               const atual = viagemReprogramar?.motorista_id === m.id;
               return (
                 <option key={m.id} value={m.id} disabled={Boolean(impedimento)}>
-                  {m.nome} (CNH {m.categoria_cnh}){atual ? ' — designado anteriormente' : ''}{impedimento ? ` — ${impedimento}` : ''}
+                  {m.nome} (CNH {m.categoria_cnh}){atual ? ' · designado anteriormente' : ''}{impedimento ? ` · ${impedimento}` : ''}
                 </option>
               );
             })}
@@ -527,7 +527,7 @@ export function ModalAgendarColetaSvo({
           {integrantes.map((item) => <Checkbox key={item.id} checked={selecionados.includes(item.id)}
               disabled={!selecionados.includes(item.id) && (selecionados.length >= maxIntegrantes || disponibilidade?.[item.id] !== true)}
               onChange={(e) => { setSelecionados((atual) => e.target.checked ? [...atual, item.id] : atual.filter((id) => id !== item.id)); setConflitos(null); setTokenConfirmacao(null); setCiente(false); }}>
-            {item.nome}{disponibilidade?.[item.id] === false ? ' — indisponível' : ''}
+            {item.nome}{disponibilidade?.[item.id] === false ? ' (indisponível)' : ''}
           </Checkbox>)}
         </fieldset>}
 

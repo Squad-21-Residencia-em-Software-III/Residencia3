@@ -218,7 +218,7 @@ export function ModalManutencoesVeiculo({
 
   return (
     <Modal
-      title={`Manutenções — ${veiculoAtual.modelo}`}
+      title={`Manutenções: ${veiculoAtual.modelo}`}
       onClose={() => {
         if (!operacaoEmAndamentoRef.current) onClose();
       }}

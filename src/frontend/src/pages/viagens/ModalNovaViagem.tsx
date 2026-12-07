@@ -45,7 +45,7 @@ const LABEL_OCUPADO: Partial<Record<StatusVeiculo | StatusMotorista, string>> = 
 };
 
 const sufixoStatus = (status: StatusVeiculo | StatusMotorista) =>
-  LABEL_OCUPADO[status] ? ` — ${LABEL_OCUPADO[status]}` : '';
+  LABEL_OCUPADO[status] ? ` · ${LABEL_OCUPADO[status]}` : '';
 
 export function ModalNovaViagem({
   solicitacoesAprovadas,
@@ -352,7 +352,7 @@ export function ModalNovaViagem({
               >
                 {solicitacoesSvo.map((s) => (
                   <option key={s.id} value={s.id}>
-                    #{s.id} — {s.local_ocorrencia}
+                    #{s.id}: {s.local_ocorrencia}
                   </option>
                 ))}
               </Select>
@@ -372,7 +372,7 @@ export function ModalNovaViagem({
               <option value="" disabled>Selecione uma solicitação</option>
               {solicitacoesAprovadas.map((s) => (
                 <option key={s.id} value={s.id}>
-                  #{s.id} — {s.solicitante_nome} ({trajetoRevisado[s.id]?.origem ?? s.origem} → {trajetoRevisado[s.id]?.destino ?? s.destino})
+                  #{s.id}: {s.solicitante_nome} ({trajetoRevisado[s.id]?.origem ?? s.origem} → {trajetoRevisado[s.id]?.destino ?? s.destino})
                 </option>
               ))}
             </Select>
