@@ -20,7 +20,7 @@ Foi adotado o fluxo de **recuperação assistida por atendente autorizado com ve
    - que a solicitação é `EXTERNA`, não foi excluída logicamente (`excluida_em IS NULL`, defesa em profundidade com `SCRUM-317`), não foi anonimizada nem expurgada pelo ciclo de retenção (`anonimizado_em IS NULL AND expurgado_em IS NULL`) e ainda está dentro da janela pública de 30 dias após encerramento operacional;
    - limite persistente antiabuso de **no máximo 5 emissões em 60 minutos por solicitação** (`429 LIMITE_EMISSOES_RECUPERACAO_ATINGIDO`);
    - declaração explícita `identidade_verificada: true`, canal de verificação (`TELEFONE_CADASTRADO`, `EMAIL_CADASTRADO` ou `PRESENCIAL_DOCUMENTAL`) e motivo operacional (5–200 caracteres, sem caracteres de controle). **Política de privacidade do campo `motivo`:** registrar apenas justificativa operacional sucinta (ex.: perda do comprovante); **não registrar CPF, CNPJ, telefone, e-mail, endereço ou dados pessoais sensíveis**.
-   - configuração obrigatória do segredo HMAC vigente (`CREDENCIAL_EXTERNA_SVO_SEGREDO` / `env.credencialExternaSvo`): sem fallback criptográfico inseguro em caso de ausência.
+   - configuração obrigatória do segredo HMAC vigente (`CREDENCIAL_EXTERNA_SVO_SECRET` / `env.credencialExternaSvo`): sem fallback criptográfico inseguro em caso de ausência.
 4. Na mesma transação:
    - cancela eventual código anterior ainda aberto (`SUBSTITUIDO_POR_NOVA_EMISSAO`);
    - gera código temporário aleatório de alta entropia (100 bits, alfabeto sem ambiguidade, formato `XXXX-XXXX-XXXX-XXXX-XXXX`), gravando apenas o digest `HMAC-SHA-256` em `solicitacoes_svo_recuperacoes_acesso` com validade de **30 minutos**, **uso único** e limite de **5 tentativas falhas**;
