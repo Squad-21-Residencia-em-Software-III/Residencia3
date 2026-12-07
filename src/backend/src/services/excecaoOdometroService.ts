@@ -3,7 +3,12 @@ import { db } from '../config/database';
 import { configNotificacoes } from '../config/notificacoes';
 import { env } from '../config/env';
 import { type Perfil } from '../constants/perfis';
-import { autorizarNaFrota } from './autorizacaoService';
+import {
+  autorizarNaFrota,
+  carregarAutorizacao,
+  concessaoDaOperacao,
+  operacaoDaFrota,
+} from './autorizacaoService';
 import { ordemSvoEmCurso } from '../constants/statusOrdemSvo';
 import { AppError } from '../errors/AppError';
 import { MODULOS_AUDITORIA, auditoriaModel } from '../models/auditoriaModel';
@@ -59,6 +64,14 @@ export const excecaoOdometroService = {
   async solicitar(dados: Referencia & { motivo: string }, autor: Autor) {
     exigirRecurso();
     const { tipo_operacao: tipo, viagem_id: id, fase, motivo } = dados;
+    const operacaoRbac = operacaoDaFrota(tipo);
+    const atorInicial = await carregarAutorizacao(autor.id, db);
+    const concessaoInicial = operacaoRbac
+      ? concessaoDaOperacao(atorInicial, 'odometro.solicitar_excecao', operacaoRbac)
+      : undefined;
+    if (!concessaoInicial || concessaoInicial.alcance !== 'VINCULADO') {
+      throw new AppError('Apenas o motorista designado pode solicitar autorização.', 403);
+    }
     return db.transaction(async (trx) => {
       if (tipo === 'SVO') await travarAgendaSvo(trx);
       const viagem = await buscarParaAtualizar(trx, tipo, id);

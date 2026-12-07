@@ -8,16 +8,23 @@ import { publicarNotificacao, type EventoNotificacao } from './publicacaoNotific
 // Avisos A1 a A4 das solicitações administrativas (SCRUM-230). No push, que aparece na tela bloqueada,
 // só textos fixos: sem motivo, nome, local ou número.
 
-// Quem tem acesso a solicitações administrativas (próprias ou gestão).
+// Quem tem acesso efetivo à tela de Solicitações administrativas (/solicitacoes).
+// Motoristas e integrantes SVO não possuem acesso à tela e não devem receber avisos após perda de acesso.
 async function autorDoPedido(
   trx: Knex.Transaction,
   solicitanteId: number | null,
   excluirAnalistas = false,
 ): Promise<number[]> {
   if (solicitanteId === null) return [];
-  const comTela = await usuariosComCapacidade(trx, 'solicitacoes_adm.consultar_proprias', 'ADM', {
+  const podeCriar = await usuariosComCapacidade(trx, 'solicitacoes_adm.criar', 'ADM', {
     somenteIds: [solicitanteId],
   });
+  let comTela = podeCriar;
+  if (!comTela.length && !excluirAnalistas) {
+    comTela = await usuariosComCapacidade(trx, 'solicitacoes_adm.consultar', 'ADM', {
+      somenteIds: [solicitanteId],
+    });
+  }
   if (!comTela.length || !excluirAnalistas) return comTela;
   const analistas = await usuariosComCapacidade(trx, 'solicitacoes_adm.aprovar', 'ADM', {
     somenteIds: [solicitanteId],

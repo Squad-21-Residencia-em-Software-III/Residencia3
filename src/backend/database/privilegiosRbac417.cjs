@@ -20,6 +20,21 @@ async function aplicar(knex, schema, appUser) {
     await knex.raw('REVOKE ALL ON SEQUENCE ??.?? FROM ??', [schema, sequencia, appUser]);
   }
   await knex.raw('GRANT USAGE ON SEQUENCE ??.perfis_acesso_id_seq TO ??', [schema, appUser]);
+
+  const { rows } = await knex.raw(
+    "SELECT to_regprocedure(format('%I.rbac_usuarios_com_capacidade(text,text,text[],integer[],text[],boolean)', ?::text)) AS fn",
+    [schema],
+  );
+  if (rows[0]?.fn) {
+    await knex.raw(
+      'REVOKE ALL ON FUNCTION ??.rbac_usuarios_com_capacidade(text, text, text[], integer[], text[], boolean) FROM PUBLIC',
+      [schema],
+    );
+    await knex.raw(
+      'GRANT EXECUTE ON FUNCTION ??.rbac_usuarios_com_capacidade(text, text, text[], integer[], text[], boolean) TO ??',
+      [schema, appUser],
+    );
+  }
 }
 
 async function reverter(knex, schema, appUser) {

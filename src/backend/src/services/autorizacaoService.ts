@@ -223,6 +223,25 @@ export async function usuariosComCapacidade(
     excluirCodigoLegado?: string[];
   },
 ): Promise<number[]> {
+  if (opcoes?.somenteIds !== undefined && opcoes.somenteIds.length === 0) return [];
+  if (opcoes?.apenasAlcances !== undefined && opcoes.apenasAlcances.length === 0) return [];
+
+  const clientePg = (conn as { client?: { config?: { client?: string } } }).client?.config?.client;
+  if (clientePg === 'pg' && typeof conn.raw === 'function') {
+    const { rows } = await conn.raw<{ rows: Array<{ usuario_id: number }> }>(
+      'SELECT usuario_id FROM rbac_usuarios_com_capacidade(?, ?, ?, ?, ?, ?)',
+      [
+        codigo,
+        operacao,
+        opcoes?.apenasAlcances ?? null,
+        opcoes?.somenteIds ?? null,
+        opcoes?.excluirCodigoLegado ?? null,
+        Boolean(opcoes?.exigirUnidadeSvo),
+      ],
+    );
+    return rows.map((row) => Number(row.usuario_id));
+  }
+
   const q = conn('usuarios as u')
     .join('perfis_acesso as pa', 'pa.id', 'u.perfil_acesso_id')
     .join('perfil_permissoes as pp', 'pp.perfil_acesso_id', 'pa.id')
