@@ -2,6 +2,7 @@ import type { Knex } from 'knex';
 import { db } from '../config/database';
 import {
   escaparPadraoIlike,
+  type ColunaOrdenacaoManutencao,
   type FiltroHistoricoManutencao,
   type Paginado,
   type ResumoManutencoes,
@@ -110,6 +111,19 @@ function aplicarFiltrosManutencao(
   }
 }
 
+// Expressão SQL de cada coluna ordenável. O status segue o fluxo (Agendada → Em andamento → Concluída),
+// não a ordem alfabética. Nulos (sem descrição/custo) ficam sempre no fim.
+const EXPRESSAO_ORDENACAO: Record<ColunaOrdenacaoManutencao, string> = {
+  codigo: 'manutencoes.id',
+  veiculo: 'veiculos.placa',
+  tipo: 'manutencoes.tipo_manutencao',
+  data: 'manutencoes.data_manutencao',
+  descricao: 'manutencoes.descricao',
+  custo: 'manutencoes.custo',
+  status:
+    "CASE manutencoes.status WHEN 'AGENDADA' THEN 0 WHEN 'EM_ANDAMENTO' THEN 1 WHEN 'CONCLUIDA' THEN 2 ELSE 3 END",
+};
+
 export const manutencaoModel = {
   // SCRUM-404: consulta consolidada, filtrada, agregada e paginada no servidor (com snapshot transacional opcional).
   async listarPaginado(
@@ -182,6 +196,14 @@ export const manutencaoModel = {
       .leftJoin('fornecedores', 'manutencoes.fornecedor_id', 'fornecedores.id');
     aplicarFiltrosManutencao(queryPagina, filtro);
 
+    // Coluna e direção vêm de enum validado; a expressão sai do mapa, nunca da requisição
+    const { coluna, direcao } = filtro.ordenacao ?? { coluna: 'data', direcao: 'desc' };
+    const sentido = direcao === 'asc' ? 'ASC' : 'DESC';
+    queryPagina.orderByRaw(`${EXPRESSAO_ORDENACAO[coluna]} ${sentido} NULLS LAST`);
+    // Desempate estável: a mais recente primeiro
+    if (coluna !== 'data' && coluna !== 'codigo') queryPagina.orderBy('manutencoes.data_manutencao', 'desc');
+    if (coluna !== 'codigo') queryPagina.orderBy('manutencoes.id', 'desc');
+
     const registros = await queryPagina
       .select(
         'manutencoes.*',
@@ -190,8 +212,6 @@ export const manutencaoModel = {
         'veiculos.tipo_frota as veiculo_tipo_frota',
         'fornecedores.nome as fornecedor_nome'
       )
-      .orderBy('manutencoes.data_manutencao', 'desc')
-      .orderBy('manutencoes.id', 'desc')
       .limit(limite)
       .offset(offset);
 

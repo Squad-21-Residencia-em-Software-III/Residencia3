@@ -267,4 +267,63 @@ describe('ManutencoesPage: modais de formulário, paginação e filtros no servi
     fireEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
     expect(await screen.findByText('Revisão programada')).toBeTruthy();
   });
+
+  it('ordena por data mais recente por padrão e envia a coluna clicada ao servidor', async () => {
+    await abrirPagina();
+
+    expect(manutencoesApi.listarPaginado).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pagina: 1, ordenar: 'data', direcao: 'desc' }),
+      expect.anything(),
+    );
+    expect(screen.getByRole('columnheader', { name: /^Data/ }).getAttribute('aria-sort')).toBe(
+      'descending',
+    );
+    expect(screen.getByRole('columnheader', { name: /^Ações/ }).getAttribute('aria-sort')).toBeNull();
+
+    const colunas = [
+      ['ID', 'codigo'],
+      ['Veículo', 'veiculo'],
+      ['Tipo', 'tipo'],
+      ['Descrição & Oficina', 'descricao'],
+      ['Custo', 'custo'],
+      ['Status', 'status'],
+    ] as const;
+    for (const [rotulo, coluna] of colunas) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${rotulo}`) }));
+      await waitFor(() =>
+        expect(manutencoesApi.listarPaginado).toHaveBeenLastCalledWith(
+          expect.objectContaining({ ordenar: coluna, direcao: 'asc' }),
+          expect.anything(),
+        ),
+      );
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /^Status/ }));
+    await waitFor(() =>
+      expect(manutencoesApi.listarPaginado).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ordenar: 'status', direcao: 'desc' }),
+        expect.anything(),
+      ),
+    );
+    expect(screen.getByRole('columnheader', { name: /^Status/ }).getAttribute('aria-sort')).toBe(
+      'descending',
+    );
+  });
+
+  it('abre os detalhes ao clicar na linha e não abre ao usar os botões da coluna Ações', async () => {
+    await abrirPagina();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    expect(screen.queryByText('Descrição do serviço')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
+
+    const linha = screen.getByText('Revisão programada').closest('tr')!;
+    fireEvent.click(linha);
+    expect(await screen.findByText('Descrição do serviço')).toBeTruthy();
+    expect(linha.hasAttribute('data-selecionada')).toBe(true);
+
+    const editarNoPainel = screen.getAllByRole('button', { name: 'Editar' }).at(-1)!;
+    fireEvent.click(editarNoPainel);
+    expect(await screen.findByRole('heading', { name: 'Editar Manutenção #31' })).toBeTruthy();
+  });
 });

@@ -276,7 +276,9 @@ export const manutencaoService = {
   // SCRUM-404: histórico consolidado, filtrado, agregado e paginado; Gestor de Frota só na frota administrativa.
   // Transação READ ONLY REPEATABLE READ evita divergência entre validação de frota, resumo e página.
   async listar(
-    query: HistoricoManutencaoQuery,
+    // A rota aplica os padrões de ordenação; chamadas internas podem omiti-los
+    query: Omit<HistoricoManutencaoQuery, 'ordenar' | 'direcao'> &
+      Partial<Pick<HistoricoManutencaoQuery, 'ordenar' | 'direcao'>>,
     autor: { perfil: Perfil }
   ): Promise<Paginado<ManutencaoDetalhada, ResumoManutencoes>> {
     return db.transaction(
@@ -299,6 +301,7 @@ export const manutencaoService = {
             ...(query.data_fim ? { dataFim: query.data_fim } : {}),
             ...(query.busca ? { busca: query.busca } : {}),
             tiposFrota: autor.perfil === PERFIS.ADMINISTRADOR ? null : ['ADMINISTRATIVA'],
+            ordenacao: { coluna: query.ordenar ?? 'data', direcao: query.direcao ?? 'desc' },
           },
           trx
         );

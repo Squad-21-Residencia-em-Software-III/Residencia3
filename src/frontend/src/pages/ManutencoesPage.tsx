@@ -19,19 +19,26 @@ import {
   PlacaMercosul,
   SearchInput,
   Select,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
   Textarea,
   type BadgeTone,
+  type SortDirection,
 } from '../components/ui';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
-import { manutencoesApi, type ResumoManutencoes } from '../services/api/manutencoesApi';
+import {
+  manutencoesApi,
+  type ColunaOrdenacaoManutencao,
+  type ResumoManutencoes,
+} from '../services/api/manutencoesApi';
 import type { PaginacaoHistorico } from '../services/api/historicoPaginado';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../services/api/http';
 import type { Veiculo } from '../types/veiculo';
 import { usePermissao } from '../utils/permissoes';
+import { DrawerDetalhesManutencao } from './manutencoes/DrawerDetalhesManutencao';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../utils/veiculoPermitido';
 import type {
   Manutencao,
@@ -69,6 +76,10 @@ const RESUMO_VAZIO: ResumoManutencoes = {
   },
 };
 
+type OrdenacaoManutencoes = { coluna: ColunaOrdenacaoManutencao; direcao: SortDirection };
+// Padrão: as manutenções mais recentes primeiro. A ordenação é feita no servidor (lista paginada).
+const ORDENACAO_PADRAO: OrdenacaoManutencoes = { coluna: 'data', direcao: 'desc' };
+
 const PAGINACAO_INICIAL: PaginacaoHistorico = {
   pagina: 1,
   limite: ITENS_POR_PAGINA,
@@ -102,6 +113,19 @@ export default function ManutencoesPage() {
 
   // Paginação no servidor
   const [paginaAtual, setPaginaAtual] = useState(1);
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoManutencoes>(ORDENACAO_PADRAO);
+
+  // 1º clique numa coluna: crescente; cliques seguintes alternam. Volta para a 1ª página.
+  const alternarOrdenacao = (coluna: ColunaOrdenacaoManutencao) => {
+    setOrdenacao((atual) =>
+      atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' : 'asc' }
+        : { coluna, direcao: 'asc' },
+    );
+    setPaginaAtual(1);
+  };
+  const direcaoDe = (coluna: ColunaOrdenacaoManutencao) =>
+    ordenacao.coluna === coluna ? ordenacao.direcao : undefined;
   const [recarga, setRecarga] = useState(0);
   const [revisaoSessao, setRevisaoSessao] = useState(() => tokenStorage.revisao());
   const requisicaoIdRef = useRef(0);
@@ -144,6 +168,11 @@ export default function ManutencoesPage() {
   const [erroCarga, setErroCarga] = useState<string | null>(null);
 
   const recarregarLista = () => setRecarga((n) => n + 1);
+
+  // Painel de detalhes: guarda só o id e lê o registro da página atual, para refletir recargas
+  // (ex.: depois de Iniciar/Concluir). Se o registro sair da página, o painel fecha.
+  const [detalhesId, setDetalhesId] = useState<number | null>(null);
+  const detalhes = detalhesId === null ? null : (manutencoes.find((m) => m.id === detalhesId) ?? null);
 
   // Proteção contra vazamento entre sessões/contas: limpa dados e invalida requisições em voo.
   useEffect(() => {
@@ -220,6 +249,8 @@ export default function ManutencoesPage() {
           data_inicio: dataInicio || undefined,
           data_fim: dataFim || undefined,
           busca: buscaAplicada.trim() || undefined,
+          ordenar: ordenacao.coluna,
+          direcao: ordenacao.direcao,
         },
         { signal: controller.signal },
       )
@@ -264,6 +295,7 @@ export default function ManutencoesPage() {
     recarga,
     periodoInvalido,
     revisaoSessao,
+    ordenacao,
   ]);
 
   // Métricas consolidadas no servidor sobre todo o conjunto autorizado e filtrado.
@@ -595,13 +627,17 @@ export default function ManutencoesPage() {
         <Table>
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Veículo</th>
-              <th>Tipo</th>
-              <th>Data</th>
-              <th>Descrição & Oficina</th>
-              <th>Custo</th>
-              <th>Status</th>
+              <SortableHeader label="ID" direction={direcaoDe('codigo')} onSort={() => alternarOrdenacao('codigo')} />
+              <SortableHeader label="Veículo" direction={direcaoDe('veiculo')} onSort={() => alternarOrdenacao('veiculo')} />
+              <SortableHeader label="Tipo" direction={direcaoDe('tipo')} onSort={() => alternarOrdenacao('tipo')} />
+              <SortableHeader label="Data" direction={direcaoDe('data')} onSort={() => alternarOrdenacao('data')} />
+              <SortableHeader
+                label="Descrição & Oficina"
+                direction={direcaoDe('descricao')}
+                onSort={() => alternarOrdenacao('descricao')}
+              />
+              <SortableHeader label="Custo" direction={direcaoDe('custo')} onSort={() => alternarOrdenacao('custo')} />
+              <SortableHeader label="Status" direction={direcaoDe('status')} onSort={() => alternarOrdenacao('status')} />
               <th>Ações</th>
             </tr>
           </thead>
@@ -634,7 +670,13 @@ export default function ManutencoesPage() {
               </tr>
             ) : (
               manutencoes.map((m) => (
-                <tr key={m.id}>
+                <tr
+                  key={m.id}
+                  onClick={() => setDetalhesId(m.id)}
+                  data-selecionada={detalhesId === m.id || undefined}
+                  className="cursor-pointer data-selecionada:!bg-primary-soft"
+                  title="Clique para ver os detalhes da manutenção"
+                >
                   <td>
                     <IdBadge id={`#${m.id}`} />
                   </td>
@@ -677,7 +719,7 @@ export default function ManutencoesPage() {
                       {STATUS_MAP[m.status].label}
                     </Badge>
                   </td>
-                  <td className="whitespace-nowrap">
+                  <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
                       {m.status === 'AGENDADA' && podeGerenciar(m) && (
                         <Button
@@ -736,6 +778,25 @@ export default function ManutencoesPage() {
           onPageChange={setPaginaAtual}
         />
       </Card>
+
+      {/* Painel lateral com os detalhes; ações só para quem gerencia a frota do veículo */}
+      <DrawerDetalhesManutencao
+        manutencao={detalhes}
+        podeGerenciar={detalhes ? podeGerenciar(detalhes) : false}
+        statusMap={STATUS_MAP}
+        tipoMap={TIPO_MAP}
+        onClose={() => setDetalhesId(null)}
+        onIniciar={handleIniciar}
+        onConcluir={handleConcluir}
+        onEditar={(m) => {
+          setDetalhesId(null);
+          handleAbrirEdicao(m);
+        }}
+        onExcluir={(m) => {
+          setDetalhesId(null);
+          setManutencaoExcluir(m);
+        }}
+      />
 
       {/* Modal de Nova Manutenção */}
       {modalAberto && (
