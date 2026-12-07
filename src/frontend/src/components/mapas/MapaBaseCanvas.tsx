@@ -46,6 +46,7 @@ export interface MapaBaseCanvasProps {
   tituloAcessivel?: string;
   tentativa?: number;
   onErroCarregamento?: () => void;
+  onCarregamentoConcluido?: () => void;
   children?: ReactNode;
 }
 
@@ -63,6 +64,7 @@ export default function MapaBaseCanvas({
   tituloAcessivel = 'Mapa interativo da frota FSPH',
   tentativa = 0,
   onErroCarregamento,
+  onCarregamentoConcluido,
   children,
 }: MapaBaseCanvasProps) {
   const latitude =
@@ -83,12 +85,15 @@ export default function MapaBaseCanvas({
   const prazo = useRef<number | undefined>(undefined);
   const removerListeners = useRef<(() => void) | undefined>(undefined);
   const aoFalhar = useRef(onErroCarregamento);
+  const aoConcluir = useRef(onCarregamentoConcluido);
   const falhaComunicada = useRef(false);
+  const prontoComunicado = useRef(false);
   const ultimaTentativa = useRef(tentativa);
 
   useEffect(() => {
     aoFalhar.current = onErroCarregamento;
-  }, [onErroCarregamento]);
+    aoConcluir.current = onCarregamentoConcluido;
+  }, [onErroCarregamento, onCarregamentoConcluido]);
 
   const cancelarPrazo = useCallback(() => {
     window.clearTimeout(prazo.current);
@@ -97,6 +102,7 @@ export default function MapaBaseCanvas({
   const reportarFalha = useCallback(() => {
     if (falhaComunicada.current) return;
     falhaComunicada.current = true;
+    prontoComunicado.current = false;
     cancelarPrazo();
     aoFalhar.current?.();
   }, [cancelarPrazo]);
@@ -115,7 +121,12 @@ export default function MapaBaseCanvas({
     return estiloPronto && recebeuTile && !perdeuContexto;
   }, []);
   const liberarPrazoSeRecuperado = useCallback(() => {
-    if (recuperado()) cancelarPrazo();
+    if (!recuperado()) return;
+    cancelarPrazo();
+    if (prontoComunicado.current) return;
+    prontoComunicado.current = true;
+    falhaComunicada.current = false;
+    aoConcluir.current?.();
   }, [cancelarPrazo, recuperado]);
   const registrarEstilo = useCallback(() => {
     carregamento.current.estiloPronto = true;
@@ -158,6 +169,7 @@ export default function MapaBaseCanvas({
     const tentandoNovamente = ultimaTentativa.current !== tentativa;
     ultimaTentativa.current = tentativa;
     falhaComunicada.current = false;
+    prontoComunicado.current = false;
     carregamento.current.estiloPronto = !tentandoNovamente && !!mapa?.isStyleLoaded();
     carregamento.current.recebeuTile = false;
     if (tentandoNovamente) mapa?.setStyle(estiloMapa, { diff: false });
@@ -224,7 +236,7 @@ export default function MapaBaseCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative w-full overflow-hidden rounded-xl border border-border bg-neutral-bg"
+      className="relative isolate w-full overflow-hidden rounded-xl border border-border bg-neutral-bg"
       style={{ height: altura }}
       role="region"
       aria-label={tituloAcessivel}
@@ -233,6 +245,8 @@ export default function MapaBaseCanvas({
         ref={registrarMapa}
         initialViewState={{ latitude, longitude, zoom }}
         mapStyle={estiloMapa}
+        // Uma falha ao trocar o estilo não deve deixar o estilo anterior contar como carregado.
+        styleDiffing={false}
         style={{ width: '100%', height: '100%' }}
         attributionControl={false}
         onClick={
@@ -302,7 +316,7 @@ export default function MapaBaseCanvas({
       </Map>
 
       <div
-        className="pointer-events-auto absolute right-2 bottom-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-surface px-2 py-1 text-[11px] text-text-strong shadow-sm backdrop-blur-xs"
+        className="pointer-events-auto absolute right-2 bottom-2 z-50 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-surface px-2 py-1 text-[11px] text-text-strong shadow-sm backdrop-blur-xs"
         aria-label="Atribuições cartográficas"
       >
         {ATRIBUICOES_MAPA.map((item, indice) => (

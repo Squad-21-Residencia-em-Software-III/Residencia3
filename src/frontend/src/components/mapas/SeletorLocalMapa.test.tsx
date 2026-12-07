@@ -365,6 +365,27 @@ describe('SeletorLocalMapa', () => {
     );
   });
 
+  it('mantém a alternativa manual até a nova tentativa carregar e preserva endereço e ponto', async () => {
+    const endereco = 'Rua Sintética, Aracaju';
+    const ponto = { latitude: -10.91, longitude: -37.07 };
+    const onChange = vi.fn();
+    render(<Harness exibicaoMapa="aberto" valorInicial={endereco} coordenadasIniciais={ponto} onChangeSpy={onChange} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Falhar inicialização' }));
+    const alternativa = screen.getByText('Informe o endereço no campo de texto ou preencha as coordenadas.');
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar carregar o mapa novamente' }));
+    expect(alternativa).toBeVisible();
+
+    const carregar = screen.getByRole('button', { name: 'Carregar mapa e tile' });
+    fireEvent.click(carregar);
+    expect(screen.queryByText('Informe o endereço no campo de texto ou preencha as coordenadas.')).not.toBeInTheDocument();
+    expect(screen.getByText('Clique no mapa ou arraste o marcador para ajustar o ponto.')).toBeVisible();
+    expect(screen.getByRole('combobox')).toHaveValue(endereco);
+    expect(screen.getByText('Ponto definido')).toBeVisible();
+    expect(screen.getByRole('img', { name: endereco })).toBeVisible();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('renderiza o mapa imediatamente no modo aberto', async () => {
     render(<Harness exibicaoMapa="aberto" />);
     expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();

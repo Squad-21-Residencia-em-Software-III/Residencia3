@@ -55,6 +55,45 @@ Chrome 158 no Windows, build local com CSP do projeto e API sintética, sem base
 | Motorista `/inicio` e erro `/403` | Layout responsivo, seletor em Conta → Preferências, claro e automático seguindo a emulação do SO, erro renderizado. | [Claro](evidencias/scrum-299/motorista-mobile-claro.jpg), [escuro](evidencias/scrum-299/motorista-mobile-escuro.jpg) |
 | Primeira pintura e PWA | Cache HTTP desabilitado, latência de 500 ms e download de 70 kB/s. Fundo `#161c26`, esquema escuro e metadado `#1a2230` aplicados com a raiz React vazia. PWA instalado via DevTools em perfil temporário. Abertura e reabertura em standalone preservaram o tema escuro e usaram o service worker. | [Primeira pintura](evidencias/scrum-299/primeira-pintura-rede-limitada.jpg), [instalado](evidencias/scrum-299/pwa-reabertura-escuro.jpg) |
 | Componentes compartilhados | Button, Alert, Badge, Form, Input, Select, FilterBar, Table, Drawer, Modal, ConfirmDialog, MetricCard, EmptyState e PageHeader usam tokens da raiz. A automação checou foco e valor em portal, troca de estilo sem desmontar marcador e filho, carregamento, recuperação e alternativa manual. | Testes `SeletorTema`, `MapaBase`, `SeletorLocalMapa`, `VisualizadorRotaMapa`, `paletas`, sessão e PWA. |
-| Rotas operacionais revisadas por tokens e componentes | Solicitações ADM, triagem SVO, viagens e coletas, abastecimento, manutenções, multas, equipes, motoristas e usuários, relatórios, auditoria, GPS e fluxos de 404 herdam a raiz. Notificações e toasts usam os tokens de ação e feedback. | Revisão de código. A matriz visual completa dessas rotas permanece pendente. |
+| Rotas operacionais revisadas por tokens e componentes | Solicitações ADM, triagem SVO, viagens e coletas, abastecimento, manutenções, multas, equipes, motoristas e usuários, relatórios, auditoria, GPS e fluxos de 404 herdam a raiz. Notificações e toasts usam os tokens de ação e feedback. | Revisão de código nesta rodada inicial. A amostra visual com registros preenchidos consta na rodada complementar. |
 
-Para a SCRUM-262, anexar esta matriz aos cenários de preferência, acessibilidade e PWA, usando o SHA e a CI do PR como referência de revisão. Para aprovação funcional completa, ainda faltam a homologação com dispositivos físicos Android/iOS, leitor de tela, zoom no conjunto das rotas, splash do SO, auditoria visual dos fluxos operacionais autenticados com dados preenchidos e ensaio de troca de estilo com rota e seleção reais montadas no navegador. Os testes automatizados e o portal cobrem as partes exercitadas no quadro acima.
+Para a SCRUM-262, anexar esta matriz e a rodada complementar aos cenários de preferência, acessibilidade e PWA, usando o SHA e a CI do PR como referência de revisão.
+
+## Rodada complementar após revisão independente
+
+Base aprovada pelo QA em `fd9ef7d684717100c2a62bc074df8ae79190a901`. Rodada no Chrome 158 para Windows, a 1440 × 900 CSS px, com o build de produção, a CSP do projeto e respostas locais sintéticas nos formatos das APIs existentes. A cartografia usou WebGL e o OpenFreeMap reais. Foram exercitados os temas claro e escuro, foco, hover, seleção e componentes compartilhados conforme a amostra de cada rota.
+
+### Barra lateral
+
+O botão de saída ativo passou a usar o mesmo branco a 75% dos links inativos, com branco integral em hover e foco. O avatar passou a usar os preenchimentos semânticos de ação nos dois extremos do gradiente. O ícone da rota ativa usa o azul de ação sobre o fundo branco. O navegador resolveu os tokens em 16 combinações de base, paleta e alto contraste. As medidas abaixo usam sRGB e incluem a composição do fundo mais claro da barra lateral.
+
+| Amostra | Claro | Escuro |
+| --- | ---: | ---: |
+| Texto “Sair da conta” em repouso | 8,93:1 | 9,52:1 |
+| Iniciais do avatar no extremo mais claro do gradiente | 6,70:1 | 4,56:1 |
+| Ícone da rota ativa sobre branco | 7,02:1 | 4,56:1 |
+
+A referência anterior do QA para “Sair da conta” era 3,18:1 no escuro. Os links inativos e controles de abrir, fechar e recolher a barra mantiveram as cores existentes.
+
+### Rota e recuperação cartográfica no navegador
+
+A viagem sintética ADM #7, na tela real de histórico geográfico, exibiu a fonte `rota-planejada`, a camada `rota-planejada-linha` e três marcadores. Na troca Liberty → Dark com a parada selecionada, o ensaio verificou a mesma instância do MapLibre, a fonte recriada com a camada consultável no canvas, os três marcadores, o mesmo centro (latitude −10,931 e longitude −37,065), zoom 12,7, rumo 0° e inclinação 0°. Os dois estilos responderam HTTP 200. O controle de tema foi acionado em outra aba para manter o drawer e a seleção abertos.
+
+Com a requisição do segundo Liberty bloqueada, o mapa mostrou o fallback. A nova tentativa, após liberar a rede, recompôs o mapa com o mesmo viewport, rota e seleção. O estilo passa por recarga completa dentro da mesma instância para que a disponibilidade se refira ao estilo atual. As atribuições ficam à frente dos marcadores. No portal, a opção manual continuou disponível durante a falha. A nova tentativa e a mudança de tema foram exercitadas em cenários separados. A orientação de ajuste no mapa voltou após estilo e tile carregarem. O ensaio de mudança de tema preservou endereço e coordenadas confirmadas manualmente.
+
+[Liberty com parada selecionada](evidencias/scrum-299-qa-final/rota-liberty.jpg), [Dark com a mesma seleção](evidencias/scrum-299-qa-final/rota-dark.jpg), [Liberty após falha e nova tentativa](evidencias/scrum-299-qa-final/rota-retomada.jpg), [portal recuperado com endereço e ponto](evidencias/scrum-299-qa-final/portal-mapa-retomado-tema.jpg).
+
+### Matriz operacional preenchida
+
+| Área | Amostra observada nos dois temas |
+| --- | --- |
+| Solicitações ADM e triagem SVO | Solicitação #9 com destino sintético e status pendente. Triagem #13 com endereço, badge, seleção da aba e controles da tabela. [Triagem clara](evidencias/scrum-299-qa-final/operacional-triagem-claro.jpg), [triagem escura](evidencias/scrum-299-qa-final/operacional-triagem-escuro.jpg) |
+| Viagens e coletas | Viagem concluída com horários e odômetro, coleta agendada na aba SVO e drawer de histórico com seleção de parada. |
+| Abastecimentos, manutenções e multas | Abastecimento com posto, placa, métricas e gráfico de consumo, manutenção preventiva agendada e infração pendente com veículo associado. [Indicadores de abastecimento](evidencias/scrum-299-qa-final/operacional-abastecimentos-escuro.jpg) |
+| Equipes e usuários | Equipe SVO #41 e usuário com nome longo, incluindo navegação pelas abas e dados nas listagens. [Usuários](evidencias/scrum-299-qa-final/operacional-usuarios-escuro.jpg) |
+| Relatórios | Modal de exportação de abastecimentos com registro por baixo, período preenchido e CSV selecionado. [Relatório claro](evidencias/scrum-299-qa-final/operacional-relatorio-claro.jpg), [relatório escuro](evidencias/scrum-299-qa-final/operacional-relatorio-escuro.jpg) |
+| Auditoria e notificações | Registro de alteração da viagem e sino com notificação não lida, contagem e destino. [Notificações](evidencias/scrum-299-qa-final/operacional-notificacoes-escuro.jpg) |
+
+**Verificação local** — 70 testes direcionados de `AppLayout`, `MapaBase` e `SeletorLocalMapa`, typecheck, build e `git diff --check`.
+
+Esta rodada cobre a amostra visual em desktop com dados sintéticos. Permanecem fora da execução os dispositivos físicos Android/iOS, leitor de tela, splash nativo, zoom em todas as rotas, execução de mutações operacionais e geração de relatórios pelo backend. A amostra de zoom e a reabertura do PWA instalado constam da rodada anterior.

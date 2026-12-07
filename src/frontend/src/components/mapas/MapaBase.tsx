@@ -5,10 +5,11 @@ import type { MapaBaseCanvasProps } from './MapaBaseCanvas';
 
 const MapaBaseCanvasLazy = lazy(() => import('./MapaBaseCanvas'));
 
-export interface MapaBaseProps extends Omit<MapaBaseCanvasProps, 'onErroCarregamento' | 'tentativa'> {
+export interface MapaBaseProps extends Omit<MapaBaseCanvasProps, 'onErroCarregamento' | 'onCarregamentoConcluido' | 'tentativa'> {
   fallback?: ReactNode;
   mensagemFallback?: string;
   onIndisponivel?: (motivo: 'webgl' | 'erro') => void;
+  onDisponivel?: () => void;
 }
 
 interface LimiteErroProps {
@@ -51,6 +52,7 @@ export function MapaBase({
   fallback,
   mensagemFallback = 'O mapa interativo não pôde ser carregado neste dispositivo. Continue informando o endereço manualmente.',
   onIndisponivel,
+  onDisponivel,
   altura = '320px',
   tema,
   ...propsCanvas
@@ -121,6 +123,10 @@ export function MapaBase({
               altura={altura}
               tentativa={tentativa}
               onErroCarregamento={acionarErro}
+              onCarregamentoConcluido={() => {
+                setFalha(undefined);
+                onDisponivel?.();
+              }}
             />
           </Suspense>
         </LimiteErroMapa>

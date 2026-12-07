@@ -997,10 +997,7 @@ export function SeletorLocalMapa({
           {mapasAtivos && exibicaoMapa === 'expansivel' && (
             <button
               type="button"
-              onClick={() => {
-                setMapaIndisponivel(false);
-                setMapaExpandido((aberto) => !aberto);
-              }}
+              onClick={() => setMapaExpandido((aberto) => !aberto)}
               disabled={desabilitado}
               aria-expanded={mapaExpandido}
               className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 py-2 text-xs font-semibold text-text-strong transition-colors hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none md:min-h-0"
@@ -1284,6 +1281,7 @@ export function SeletorLocalMapa({
         <div className="flex flex-col gap-1.5">
           <MapaBase
             onIndisponivel={() => setMapaIndisponivel(true)}
+            onDisponivel={() => setMapaIndisponivel(false)}
             altura={alturaMapa}
             centroInicial={
               coordenadas

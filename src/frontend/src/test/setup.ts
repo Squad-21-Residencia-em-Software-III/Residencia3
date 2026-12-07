@@ -43,6 +43,7 @@ vi.mock('react-map-gl/maplibre', async () => {
           emitir: (nome: string) => eventos.dispatchEvent(new Event(nome)),
           isStyleLoaded: () => estado.estiloPronto,
           queryRenderedFeatures: () => (estado.renderiza ? [{}] : []),
+          setStyle: vi.fn(),
         };
       }, []);
       React.useImperativeHandle(

@@ -226,7 +226,7 @@ export function AppLayout({
                     <div
                       className={cn(
                         'flex shrink-0 items-center justify-center',
-                        isActive ? 'text-primary' : 'text-current'
+                        isActive ? 'text-action-primary' : 'text-current'
                       )}
                     >
                       <Icon size={18} />
@@ -269,7 +269,7 @@ export function AppLayout({
                 isCompact && 'md:justify-center md:gap-0 md:px-0'
               )}
             >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-gradient-to-br from-primary to-blue-700 font-display text-xs font-bold text-white">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-gradient-to-br from-action-primary to-action-primary-hover font-display text-xs font-bold text-on-action">
                 {initialsOf(user.name)}
               </span>
               {!isCompact && (
@@ -287,7 +287,7 @@ export function AppLayout({
           <button
             type="button"
             className={cn(
-              'flex w-full cursor-pointer items-center gap-3 rounded-md bg-transparent px-2.5 py-2 text-xs font-semibold whitespace-nowrap text-white/35 transition-colors hover:text-white/70',
+              'flex w-full cursor-pointer items-center gap-3 rounded-md bg-transparent px-2.5 py-2 text-xs font-semibold whitespace-nowrap text-white/75 transition-colors hover:text-white focus-visible:text-white',
               isCompact && 'md:justify-center md:gap-0 md:px-0'
             )}
             onClick={handleLogout}
