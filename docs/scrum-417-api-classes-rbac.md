@@ -43,31 +43,26 @@ As escritas administrativas bloqueiam contas com `FOR NO KEY UPDATE` depois das 
 
 A transição consulta viagens ADM reservadas, ordens SVO vigentes e deslocamentos planejados ou em curso. Uma designação não revogada continua protegida enquanto sua ordem estiver vinculada a deslocamento físico vigente, mesmo depois de a ordem sair dos estados de reserva. O fim do compromisso permite a troca e preserva motorista, designação e vínculo histórico. Uma associação alterada na espera retorna `ASSOCIACAO_DESATUALIZADA`. PostgreSQL `40001` retorna `CONFLITO_SERIALIZACAO`. Deadlocks e falhas inesperadas vão ao tratamento sanitizado de erro interno, sem parecer uma negativa de negócio.
 
-A auditoria `detalhes_rbac` registra ator, IDs e nomes, estado e concessões antes/depois na mesma transação. `sessoes_revogadas` conta contas com versão incrementada, inclusive inativas. Esse número independe de quantos tokens estavam em uso. Uma falha de auditoria reverte dados e versões. Conflitos retornam códigos de aplicação como `VERSAO_DESATUALIZADA`, `CLASSE_EM_USO` ou `COMPATIBILIDADE_LEGADA_ATIVA`.
+A auditoria `detalhes_rbac` registra ator, IDs e nomes, estado e concessões antes/depois na mesma transação. `sessoes_revogadas` conta contas com versão incrementada, inclusive inativas. Esse número independe de quantos tokens estavam em uso. Uma falha de auditoria reverte dados e versões. Conflitos e validações retornam códigos estruturados de aplicação como `VERSAO_DESATUALIZADA`, `CLASSE_EM_USO`, `AUTORIZACAO_CONCORRENTE` (`409`), `SUBDELEGACAO_PROIBIDA` (`403`), `IDENTIDADE_INCOMPATIVEL_COM_CLASSE` (`422`) e `CLASSE_OBRIGATORIA` (`422`).
 
-## Migração e privilégios
+## Migração, blindagem e privilégios
 
-20261206020000_scrum_417_grants_api_classes_rbac.js libera somente SELECT nas quatro tabelas RBAC, INSERT(nome, descricao) e UPDATE(nome, descricao, estado, versao_permissoes, atualizado_em) em perfis_acesso, INSERT/DELETE em perfil_permissoes, e USAGE na sequência de perfis_acesso. A role da aplicação não recebe escrita em permissoes ou permissao_escopos, nem acesso às sequências de catálogo. O provisionador reaplica esses grants somente quando a migração 417 consta no histórico.
-
-A migration aditiva `20261206021000_scrum_417_arquivamento_irreversivel.js` impede mudar o estado de uma classe arquivada também via SQL. O rollback dessa migration retira o trigger sem migrar registros. O rollback dos grants retira as escritas e mantém os dados. Para uma instalação com classes em uso, prefira corrigir por migration aditiva e preserve a trilha de auditoria.
+- `20261206020000_scrum_417_grants_api_classes_rbac.js`: libera somente `SELECT` nas quatro tabelas RBAC, `INSERT(nome, descricao)` e `UPDATE(nome, descricao, estado, versao_permissoes, atualizado_em)` em `perfis_acesso`, `INSERT`/`DELETE` em `perfil_permissoes`, e `USAGE` na sequência de `perfis_acesso`. A role da aplicação não recebe escrita em `permissoes` ou `permissao_escopos`, nem acesso às sequências de catálogo. O provisionador (`npm run db:provisionar-app-user`) reaplica esses grants automaticamente.
+- `20261206021000_scrum_417_arquivamento_irreversivel.js`: impede mudar o estado de uma classe arquivada também via SQL.
+- `20261207010000_scrum_418_funcao_destinatarios_rbac.js`: cria a função `SECURITY DEFINER` `rbac_usuarios_com_capacidade(...)` com `GRANT EXECUTE` restrito à role de aplicação e à role de cron de expiração (`provisionar-roles-cron.cjs`), preservando mínimo privilégio.
+- `20261207020000_scrum_418_blindagem_identidade_e_admin.js`: impede reatribuição implícita de classe personalizada ao alterar `usuarios.perfil`, exige `perfil_acesso_id` quando `perfil = 'PERSONALIZADO'`, bloqueia perfis gerenciais legados em classes personalizadas e consolida `rbac_proteger_ultimo_administrador()` com checagem de `removido_em` e serialização em `trava_administradores_ativos` (`REPEATABLE READ`).
 
 ## Validação
 
-- npm run typecheck
-- npm test -- src/tests/classesAcessoSchemas.test.ts src/tests/classesAcessoRoutes.test.ts src/tests/classesAcessoPrivileges.test.ts
-- npm run db:validar-scrum417-rbac — integração PostgreSQL local; exige POSTGRES_HOST em loopback, POSTGRES_SSL=false e credenciais locais. O script se recusa a executar em host externo.
-- `SCRUM417_POSTGRES_TESTS=1 DB_ROLE=app npx vitest run src/tests/classesAcessoPostgres.test.ts --no-file-parallelism` usa `scrum417_qa_teste` vazio, migrado e descartável em 127.0.0.1 com role restrita. A CI provisiona o banco dedicado.
+- `npm run typecheck` e `npm run build`
+- `npm test -- src/tests/classesAcessoSchemas.test.ts src/tests/classesAcessoRoutes.test.ts src/tests/classesAcessoPrivileges.test.ts`
+- `npm run db:validar-scrum417-rbac` — integração PostgreSQL local; exige `POSTGRES_HOST` em loopback, `POSTGRES_SSL=false` e credenciais locais. O script se recusa a executar em host externo.
+- `SCRUM417_POSTGRES_TESTS=1 DB_ROLE=app npx vitest run src/tests/classesAcessoPostgres.test.ts src/tests/rbacClassesPersonalizadasPostgres.test.ts --no-file-parallelism` — executados contra bancos PostgreSQL 18 descartáveis com role restrita de aplicação (`DB_ROLE=app`).
 
-A suíte HTTP verifica o bloqueio de atribuição delegada em classes com concessões vazias, as duas ordens de disputa de estado, agendamento ADM e alocação SVO, a continuidade da proteção durante deslocamento compartilhado, a revogação durante uma leitura e o rollback de cada mutação administrativa por falha de auditoria. Em cenários concorrentes, `pg_blocking_pids` confirma a espera real antes de liberar a barreira.
+## Regras consolidadas pós-ativação (`RBAC_DINAMICO`)
 
-## Continuidade
-
-Durante a compatibilidade, classes legadas aparecem para delegados apenas com os metadados mínimos da lista. Detalhe, impacto nominal, edição, duplicação e mudança de estado exigem o Administrador original, mesmo quando as concessões registradas estão vazias. Ações sobre classes personalizadas continuam sujeitas à autoridade efetiva.
-
-A troca de perfil pelo endpoint legado e a atribuição pela API de classes gravam o mesmo evento estruturado `REATRIBUIR_CLASSE_USUARIO`, com ator, conta, classes, tuplas antes/depois e versão de autorização. Uma falha nesse registro reverte a mudança e os vínculos na mesma transação.
-
-Os testes de reprogramação disputam o lock da conta nas duas ordens. No ADM a reserva já existente impede a troca de perfil em ambas. No SVO a inclusão de um novo integrante só vence quando a reprogramação obtém o lock primeiro. Uma ordem concluída mantém a proteção enquanto o deslocamento físico compartilhado estiver vigente.
-
-A SCRUM-418 deve validar equivalência do catálogo por rota, campo, operação, vínculo e replay, apresentar os pré-requisitos funcionais comprovados de cada capacidade e coordenar a remoção da FK legada. Nessa etapa também será preciso conciliar as capacidades de exclusão de solicitações (SCRUM-317), recuperação assistida SVO (SCRUM-322) e indicadores do painel (SCRUM-318) após as respectivas integrações.
-
-Na integração com a SCRUM-408, distinga contas inativas de contas definitivamente removidas. A política de troca de classe de contas removidas precisa ser definida na integração, preservando IDs e histórico, impedindo reativação e alterações indevidas de senha e mantendo versões independentes, ordem de locks e a proteção do último administrador. A SCRUM-326 deve preservar unicidade e os vínculos operacionais no cadastro por classes.
+- Classes padrão do sistema permanecem protegidas contra edição/arquivamento por delegados (apenas o Administrador original opera sobre elas; a classe `ADMINISTRADOR` original só aceita renomeação de apresentação).
+- Delegados não podem subdelegar (`PUT /:id/delegacao` → `403`, nem atribuir/criar conta vinculada a classe contendo capacidades do módulo `classes` → `403 SUBDELEGACAO_PROIBIDA`), nem redefinir senha ou editar conta superior/Administrador original.
+- A troca de classe via `/api/classes-acesso/usuarios/:id/classe` e `/api/usuarios/:id` grava o evento estruturado `REATRIBUIR_CLASSE_USUARIO` em `auditorias.detalhes_rbac`, valida contradições entre `perfil` e `perfil_acesso_id` (`422`), relê a linha persistida após o `UPDATE` e remove associações de unidade incompatíveis com as concessões efetivas da classe destino (`transicaoPerfilUsuario.ts`).
+- `carregarAutorizacaoTravada` adquire locks em ordem canônica (`perfis_acesso` → `usuarios` `FOR SHARE`) via `travarAutorParaAutorizacao` e lança `409 AUTORIZACAO_CONCORRENTE` se a classe mudar durante a aquisição dos locks.
+- Contas definitivamente removidas (SCRUM-408) permanecem imutáveis e contam como vínculo histórico em `GET /:id/impacto` e no bloqueio de desativação/arquivamento de classes (D08/D63).

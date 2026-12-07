@@ -37,47 +37,69 @@ Este documento consolida as evidências de homologação do RBAC dinâmico (**SC
 
 ## 3. Procedimento Exato de Implantação no Neon (Responsável: Gabriel Arruda — D66/D67)
 
-> **Importante:** nenhum agente ou desenvolvedor executa comandos contra o banco Neon compartilhado. A execução abaixo deve ser realizada exclusivamente por **Gabriel Arruda** no momento coordenado de publicação da branch após aprovação do QA independente e merge do PR #304 em `develop`/`main`.
+> **Importante:** nenhum agente ou desenvolvedor executa comandos contra o banco **Neon** compartilhado. A execução abaixo deve ser realizada exclusivamente por **Gabriel Arruda** no momento coordenado de publicação da branch após aprovação independente de QA e merge do PR #304.
 
-### 3.1. Migrations Aditivas Introduzidas pelo PR #304 (Ordem Exata)
+### 3.1. Status das 8 Migrations Aditivas RBAC Introduzidas pelo PR #304 (Ordem Exata)
 
-1. `20261206010000_scrum_416_persistencia_rbac.js` — cria tabelas `perfis_acesso`, `permissoes`, `permissao_escopos`, `perfil_permissoes`, colunas `usuarios.perfil_acesso_id`, `usuarios.estado_perfil_acesso`, `usuarios.versao_autorizacao`, `auditorias.detalhes_rbac`, backfill idempotente dos 7 perfis legados e triggers de integridade.
-2. `20261206020000_scrum_417_grants_api_classes_rbac.js` — grants mínimos para a role de aplicação nas tabelas RBAC.
-3. `20261206021000_scrum_417_arquivamento_irreversivel.js` — trava irreversível de arquivamento em `perfis_acesso`.
-4. `20261206190000_scrum_418_catalogo_e_funcoes_rbac.js` — completa catálogo (10 capacidades), desbloqueia 22 capacidades operacionais migradas e atualiza funções SQL `autor_gps_competente` e `motorista_gps_designado`.
-5. `20261206200000_scrum_418_ativar_classes_personalizadas.js` — remove `fk_usuarios_perfil_acesso_legado`, adiciona `'PERSONALIZADO'` em `chk_usuarios_perfil`/`chk_usuarios_tipo_usuario` e evolui `rbac_sincronizar_usuario()` e `rbac_proteger_ultimo_administrador()`.
+| Ordem | Arquivo de Migration | Finalidade | Validação Local (PG18 descartável) | Validação CI (PR #304) | Estado no Neon |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `20261206010000_scrum_416_persistencia_rbac.js` | Cria tabelas `perfis_acesso`, `permissoes`, `permissao_escopos`, `perfil_permissoes`, colunas `usuarios.perfil_acesso_id`, `estado_perfil_acesso`, `versao_autorizacao`, `auditorias.detalhes_rbac`, backfill idempotente dos 7 perfis legados e triggers iniciais. | Validada (banco vazio e populado) | Validada | Pendente de conferência via `migrate:status` |
+| 2 | `20261206020000_scrum_417_grants_api_classes_rbac.js` | Concede grants mínimos de leitura/escrita para a role de aplicação nas tabelas RBAC. | Validada (`DB_ROLE=app`) | Validada | Pendente de conferência via `migrate:status` |
+| 3 | `20261206021000_scrum_417_arquivamento_irreversivel.js` | Trigger SQL tornando o estado `ARQUIVADO` terminal em `perfis_acesso`. | Validada | Validada | Pendente de conferência via `migrate:status` |
+| 4 | `20261206180000_scrum_418_proteger_administrador_original.js` | Consolida a proteção do último Administrador ativo pelo ID técnico da classe `ADMINISTRADOR` com trava serializada `trava_administradores_ativos` (SCRUM-408). | Validada (`REPEATABLE READ`) | Validada | Pendente de conferência via `migrate:status` |
+| 5 | `20261206190000_scrum_418_catalogo_e_funcoes_rbac.js` | Completa o catálogo (10 capacidades), adiciona escopo SVO em `dashboard.indicadores`, desbloqueia as 22 capacidades operacionais migradas e atualiza funções SQL `autor_gps_competente` e `motorista_gps_designado`. | Validada | Validada | Pendente de conferência via `migrate:status` |
+| 6 | `20261206200000_scrum_418_ativar_classes_personalizadas.js` | Remove `fk_usuarios_perfil_acesso_legado`, inclui `'PERSONALIZADO'` em `chk_usuarios_perfil`/`chk_usuarios_tipo_usuario` e ativa atribuição de classes personalizadas (rollback bloqueado — D67). | Validada | Validada | Pendente de conferência via `migrate:status` |
+| 7 | `20261207010000_scrum_418_funcao_destinatarios_rbac.js` | Cria função `SECURITY DEFINER` `rbac_usuarios_com_capacidade(...)` (`search_path = pg_catalog`, `REVOKE ALL FROM PUBLIC`, `GRANT EXECUTE` apenas para roles de aplicação e cron de expiração). | Validada (role app + cron restrita) | Validada | Pendente de conferência via `migrate:status` |
+| 8 | `20261207020000_scrum_418_blindagem_identidade_e_admin.js` | Blinda `rbac_sincronizar_usuario()` contra reatribuição implícita de classe personalizada e exige `perfil_acesso_id` com `'PERSONALIZADO'`; consolida `rbac_proteger_ultimo_administrador()` com checagem de `removido_em` e `trava_administradores_ativos` (rollback bloqueado — D67). | Validada (API + SQL direto `DB_ROLE=app`) | Validada | Pendente de conferência via `migrate:status` |
 
-### 3.2. Sequência de Aplicação Segura
+> **Nota sobre estado no Neon:** as 8 migrations acima compõem a cadeia RBAC do PR #304 e **não** foram aplicadas nem verificadas no banco compartilhado por este PR. **Gabriel Arruda** deve executar `npm run migrate:status` no ambiente alvo antes de aplicar qualquer alteração para confirmar exatamente quais migrations estão pendentes.
 
-1. **Snapshot / Backup lógico prévio** no Neon antes de aplicar as migrations (obrigatório — D67).
-2. **Confirmar que o backend novo será publicado junto** (ou imediatamente após) a migration `20261206200000`, evitando janela em que contas personalizadas existam sob código antigo.
-3. **Aplicar migrations com a role proprietária (owner):**
+### 3.2. Sequência Coordenada de Publicação (Neon → Render → Vercel)
+
+1. **Conferir commit/SHA aprovado e status atual de migrations no Neon (somente leitura):**
    ```bash
    cd src/backend
-   npm run migrate
+   npm run migrate:status
    ```
-4. **Reaplicar e validar privilégios da role restrita de aplicação:**
-   ```bash
-   npm run db:provisionar-app-user
-   ```
-5. **Verificações SQL obrigatórias pós-migration (somente leitura):**
-   - Confirmar exatamente 7 classes padrão (`codigo_legado IS NOT NULL`) em `perfis_acesso`, todas em estado `ATIVO`.
-   - Confirmar `SELECT count(*) FROM usuarios WHERE perfil_acesso_id IS NULL;` retorna `0`.
-   - Confirmar preservação integral de total de usuários, IDs, hashes de senha, motoristas, unidades e históricos.
-   - Confirmar `SELECT count(*) FROM permissoes WHERE bloqueada = true;` retorna `0` e `SELECT codigo FROM permissoes WHERE reservada = true ORDER BY codigo;` retorna `classes.delegar`, `notificacoes.consultar_metricas` e `usuarios.remover`.
-6. **Publicar backend e frontend atualizados** e executar smoke tests:
-   - Login como Administrador → verificar `GET /api/auth/autorizacao` (`modo: "RBAC_DINAMICO"`).
-   - Abrir `/equipe` e confirmar ordem das abas: `Usuários → Classes de usuário → Motoristas → Equipe SVO`.
-   - Criar classe personalizada de teste (ex.: somente leitura), vincular conta sintética de teste, validar consulta permitida (`200`) e mutação negada (`403`), depois arquivar/limpar a conta sintética.
+   Confirmar a presença das 8 migrations RBAC acima como pendentes (ou já aplicadas em sequência íntegra) e nenhuma divergência de histórico.
+2. **Criar snapshot/branch de ponto de recuperação no Neon antes da janela** (obrigatório — D67). *Atenção:* não utilizar restauração de snapshot caso já tenham ocorrido gravações operacionais posteriores no ambiente; após abertura de tráfego produtivo, adotar apenas roll-forward controlado.
+3. **Janela coordenada de banco e backend (Neon → Render):**
+   - Aplicar as migrations com a role proprietária (*owner*):
+     ```bash
+     cd src/backend
+     npm run migrate
+     npm run migrate:status
+     ```
+   - Reaplicar e validar os privilégios mínimos da role de aplicação:
+     ```bash
+     npm run db:provisionar-app-user
+     ```
+   - Reaplicar e validar os privilégios da role restrita de cron de expiração (quando configurada no ambiente), concedendo `EXECUTE` exclusivamente em `public.rbac_usuarios_com_capacidade(...)` sem ampliar acesso a `usuarios` ou tabelas RBAC:
+     ```bash
+     node scripts/provisionar-roles-cron.cjs
+     ```
+4. **Verificações SQL obrigatórias pós-migration (somente leitura):**
+   - Exatamente 7 classes padrão ativas (`SELECT count(*) FROM perfis_acesso WHERE codigo_legado IS NOT NULL AND estado = 'ATIVO';` → `7`).
+   - Nenhuma conta sem classe (`SELECT count(*) FROM usuarios WHERE perfil_acesso_id IS NULL;` → `0`).
+   - Preservação integral de total de usuários, IDs, senhas, motoristas, unidades, vínculos e auditoria.
+   - Zero capacidades bloqueadas (`SELECT count(*) FROM permissoes WHERE bloqueada = true;` → `0`) e exatamente 3 capacidades reservadas (`classes.delegar`, `notificacoes.consultar_metricas`, `usuarios.remover`).
+   - Presença de um único trigger de último administrador (`trg_proteger_ultimo_administrador` em `usuarios`) e da função `rbac_usuarios_com_capacidade` com `REVOKE ALL FROM PUBLIC`.
+   - Conferir que a role de aplicação (`DB_ROLE=app`) não possui privilégios de superusuário, `CREATEDB`, `CREATEROLE`, `BYPASSRLS` nem escrita em `permissoes`/`permissao_escopos`.
+5. **Publicar backend (Render) e em seguida frontend (Vercel)** apontando para o mesmo SHA aprovado.
+   - **Critério de interrupção:** se `npm run migrate`, `db:provisionar-app-user`, `provisionar-roles-cron.cjs` ou qualquer verificação SQL do passo 4 divergir, **interromper antes de publicar o novo backend/frontend** e diagnosticar com base no log antes de avançar.
+6. **Smoke tests pós-publicação (homologação controlada):**
+   - Login como Administrador original → confirmar `GET /api/auth/autorizacao` retornando `modo: "RBAC_DINAMICO"`.
+   - Abrir `/equipe` → confirmar ordem exata das abas: `Usuários → Classes de usuário → Motoristas → Equipe SVO`.
+   - Criar classe personalizada sintética (ex.: somente leitura), atribuir a conta sintética de teste, validar consulta permitida (`200`) e rota/ação proibida (`403`), realocar/desativar/arquivar a classe de teste após validação.
 
 ### 3.3. Política de Recuperação (D67)
 
-- **Nunca executar rollback destrutivo** (`knex migrate:rollback`) após existirem classes personalizadas ou contas vinculadas — tanto a `20261206010000` quanto a `20261206200000` bloqueiam rollback destrutivo para evitar perda de classes, vínculos ou auditoria.
-- Em caso de anomalia funcional pós-deploy, adotar **roll-forward controlado** (correção aditiva em nova migration/release) ou, em último caso antes de criar qualquer classe personalizada, restauração coordenada do snapshot pré-janela.
+- **Nunca executar rollback destrutivo** (`knex migrate:rollback`) sobre a cadeia RBAC (`20261206010000`, `20261206200000` e `20261207020000` bloqueiam rollback explicitamente para preservar classes, vínculos, triggers de proteção e auditoria).
+- Em caso de anomalia pós-publicação com tráfego real já gravado, **não restaurar backups antigos** (evitando perda de viagens, triagens SVO ou auditorias gravadas); aplicar **roll-forward controlado** via nova migration aditiva e novo deploy coordenado.
 
 ---
 
 ## 4. Notas para Atualização Posterior das Documentações SCRUM-399 e SCRUM-262
 
-- **SCRUM-399 (Manual do Usuário / Operação):** documentar a nova aba **Classes de usuário** dentro de **Equipe** (ordem `Usuários → Classes de usuário → Motoristas → Equipe SVO`), o fluxo de criação de classes combinadas ADM+SVO e somente leitura, o seletor dinâmico de classe e identidade operacional no cadastro de usuários, e o comportamento esperado de renovação/relogin em mudanças de permissão (D49/D50).
-- **SCRUM-262 (Homologação / Publicação):** incluir o novo passo obrigatório de validação das 5 migrations RBAC + `db:provisionar-app-user` no checklist de release e registrar os novos testes automatizados de CI (`scrum416-rbac-postgres.test.cjs`, `scrum417-rbac-postgres.test.cjs`, `classesAcessoPostgres.test.ts` e `rbacClassesPersonalizadasPostgres.test.ts`).
+- **SCRUM-399 (Manual do Usuário / Operação e Sincronização `develop → main`):** documentar a aba **Classes de usuário** dentro de **Equipe** (ordem `Usuários → Classes de usuário → Motoristas → Equipe SVO`), criação vazia (D10), classes combinadas ADM+SVO, seletor dinâmico de classe e identidade operacional no cadastro de usuários, e o comportamento de renovação/relogin em mudanças de permissão (D49/D50/D51). Ao sincronizar `develop → main`, repetir integralmente a checklist da Seção 3.2 no banco alvo.
+- **SCRUM-262 (Homologação / Publicação):** incluir o passo obrigatório de validação das 8 migrations RBAC + `db:provisionar-app-user` + `provisionar-roles-cron.cjs` no checklist de release e registrar os testes automatizados em PostgreSQL 18 (`scrum416-rbac-postgres.test.cjs`, `scrum417-rbac-postgres.test.cjs`, `classesAcessoPostgres.test.ts`, `rbacClassesPersonalizadasPostgres.test.ts`, `avisosSolicitacaoPostgres.test.ts`, `evidenciaOdometroPostgres.test.ts`, `manutencaoPostgres.test.ts` e `remocaoSeguraUsuariosPostgres.test.ts`).

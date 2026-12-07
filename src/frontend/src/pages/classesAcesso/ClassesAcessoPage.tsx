@@ -275,13 +275,13 @@ function GestaoClassesAcesso() {
           <tbody>
             {carregando ? (
               <tr>
-                <td colSpan={5} className="p-9 text-center text-slate-500">
+                <td colSpan={5} className="p-9 text-center text-text-muted">
                   Carregando classes de acesso...
                 </td>
               </tr>
             ) : erroCarga ? (
               <tr>
-                <td colSpan={5} className="p-9 text-center text-rose-600">
+                <td colSpan={5} className="p-9 text-center text-danger">
                   <div className="flex flex-col items-center gap-2">
                     <p className="font-medium">Falha ao carregar classes: {erroCarga}</p>
                     <Button variant="outline" size="sm" onClick={() => void carregarLista()}>
@@ -292,7 +292,7 @@ function GestaoClassesAcesso() {
               </tr>
             ) : classes.length === 0 ? (
               <tr>
-                <td colSpan={5} className="p-9 text-center text-slate-500">
+                <td colSpan={5} className="p-9 text-center text-text-muted">
                   Nenhuma classe encontrada para os filtros selecionados.
                 </td>
               </tr>
@@ -300,7 +300,7 @@ function GestaoClassesAcesso() {
               classes.map((c) => (
                 <tr key={c.id}>
                   <td>
-                    <div className="flex flex-wrap items-center gap-1.5 font-semibold text-slate-900">
+                    <div className="flex flex-wrap items-center gap-1.5 font-semibold text-text-strong">
                       <span>{c.nome}</span>
                       {c.protegida && (
                         <Badge tone="purple">
@@ -309,7 +309,7 @@ function GestaoClassesAcesso() {
                         </Badge>
                       )}
                     </div>
-                    <div className="text-[0.6875rem] text-slate-500">
+                    <div className="text-[0.6875rem] text-text-muted">
                       ID #{c.id}
                       {c.versao_permissoes !== undefined ? ` • v${c.versao_permissoes}` : ''}
                       {!c.concessoes_visiveis ? ' • Acima da sua autoridade' : ''}

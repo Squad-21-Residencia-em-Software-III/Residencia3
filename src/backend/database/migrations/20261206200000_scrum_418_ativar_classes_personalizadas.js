@@ -113,57 +113,14 @@ exports.up = async function up(knex) {
   `);
 };
 
-exports.down = async function down(knex) {
-  const { rows: [{ schema }] } = await knex.raw('SELECT current_schema() AS schema');
-  const s = knex.ref(schema).toQuery();
-
-  const personalizadas = await knex('usuarios as u')
-    .join('perfis_acesso as p', 'p.id', 'u.perfil_acesso_id')
-    .whereNull('p.codigo_legado')
-    .count({ total: '*' })
-    .first();
-
-  if (Number(personalizadas?.total ?? 0) > 0) {
-    throw new Error(
-      'Rollback bloqueado (D67): existem contas vinculadas a classes personalizadas; realoque-as ou utilize roll-forward controlado.',
-    );
-  }
-
-  await knex.raw(`
-    ALTER TABLE usuarios
-      ADD CONSTRAINT fk_usuarios_perfil_acesso_legado FOREIGN KEY (perfil_acesso_id, perfil)
-        REFERENCES perfis_acesso (id, codigo_legado) ON DELETE RESTRICT;
-
-    ALTER TABLE usuarios
-      DROP CONSTRAINT IF EXISTS chk_usuarios_perfil;
-    ALTER TABLE usuarios
-      ADD CONSTRAINT chk_usuarios_perfil CHECK (
-        perfil IN (
-          'ADMINISTRADOR',
-          'SOLICITANTE',
-          'GESTOR_FROTA',
-          'GESTOR_SVO',
-          'MOTORISTA_FROTA',
-          'MOTORISTA_SVO',
-          'INTEGRANTE_SVO'
-        )
-      );
-
-    CREATE OR REPLACE FUNCTION rbac_sincronizar_usuario() RETURNS trigger
-    LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
-    BEGIN
-      IF TG_OP = 'INSERT' AND NEW.perfil_acesso_id IS NULL THEN
-        SELECT id INTO NEW.perfil_acesso_id FROM ${s}.perfis_acesso WHERE codigo_legado = NEW.perfil;
-      ELSIF TG_OP = 'UPDATE' THEN
-        IF NEW.perfil IS DISTINCT FROM OLD.perfil AND NEW.perfil_acesso_id = OLD.perfil_acesso_id THEN
-          SELECT id INTO NEW.perfil_acesso_id FROM ${s}.perfis_acesso WHERE codigo_legado = NEW.perfil;
-        END IF;
-        IF NEW.perfil_acesso_id IS DISTINCT FROM OLD.perfil_acesso_id THEN
-          NEW.versao_autorizacao := OLD.versao_autorizacao + 1;
-        END IF;
-      END IF;
-      RETURN NEW;
-    END;
-    $$;
-  `);
+/**
+ * Rollback destrutivo bloqueado (D67): reverter a ativação de classes personalizadas
+ * reintroduziria a constraint legada e poderia comprometer triggers/integridade de
+ * contas e auditoria. Qualquer ajuste posterior deve ser feito por migration aditiva
+ * (roll-forward controlado).
+ */
+exports.down = async function down() {
+  throw new Error(
+    'Rollback destrutivo bloqueado (D67): a ativação de classes personalizadas (SCRUM-418) não suporta rollback; utilize migration aditiva (roll-forward).',
+  );
 };

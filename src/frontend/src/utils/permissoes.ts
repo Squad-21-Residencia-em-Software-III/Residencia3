@@ -307,7 +307,12 @@ export function autorizacaoPode(
     case 'inicio.painelGerencial':
       return autorizacaoTemCapacidade(auth, 'dashboard.indicadores');
     case 'solicitacoes.acessar':
-      return algumaCapacidade(auth, ['solicitacoes_adm.criar', 'solicitacoes_adm.consultar']);
+      return algumaCapacidade(auth, [
+        'solicitacoes_adm.criar',
+        'solicitacoes_adm.consultar',
+        'solicitacoes_svo.consultar',
+        'solicitacoes_svo.criar',
+      ]);
     case 'solicitacoes.criar':
       return autorizacaoTemCapacidade(auth, 'solicitacoes_adm.criar');
     case 'solicitacoes.listarTodas':
