@@ -69,6 +69,9 @@ describe('LoginPage — atalhos públicos SVO', () => {
     // Sem preferência de visitante: abre na identidade escura original
     expect(document.documentElement.dataset.theme).toBe('dark-graphite-blue');
     expect(screen.getByRole('main')).toHaveClass('bg-[#0b1228]');
+    // Alto contraste só atua no login escuro, por classe e marcador consumidos em acessibilidade.css
+    expect(screen.getByRole('main')).toHaveClass('login-escuro');
+    expect(document.querySelector('[data-login-card]')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Acessibilidade' }));
     fireEvent.click(screen.getByRole('radio', { name: /Claro/ }));

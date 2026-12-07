@@ -188,7 +188,7 @@ export default function LoginPage() {
       role="main"
       className={cn(
         'relative flex min-h-full w-full overflow-hidden font-sans [--mx:50%] [--my:50%]',
-        ehEscuro ? 'bg-[#0b1228]' : 'bg-page-bg',
+        ehEscuro ? 'login-escuro bg-[#0b1228]' : 'bg-page-bg',
       )}
     >
       {/* Preferências de aparência e acessibilidade antes do login (SCRUM-305) */}
@@ -228,6 +228,7 @@ export default function LoginPage() {
         {/* Coluna direita — Card glassmorphism */}
         <div className="flex w-full flex-1 animate-login-right items-center justify-center">
           <div
+            data-login-card
             className={cn(
               'w-full max-w-[420px] rounded-[24px] border p-8 text-center sm:p-10',
               ehEscuro

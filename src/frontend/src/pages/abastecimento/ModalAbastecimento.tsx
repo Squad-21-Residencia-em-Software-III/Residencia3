@@ -69,17 +69,11 @@ export function ModalAbastecimento({
     : '';
   const { usuario } = useAuth();
   const { autorizacao, temCapacidade } = usePermissao();
-  const isMotorista =
-    usuario?.tipo_usuario === 'MOTORISTA' ||
-    usuario?.perfil === 'MOTORISTA_FROTA' ||
-    usuario?.perfil === 'MOTORISTA_SVO' ||
-    (Boolean(autorizacao && temCapacidade) &&
-      !temCapacidade(emEdicao ? 'abastecimentos.editar' : 'abastecimentos.criar', {
-        alcances: ['OPERACAO', 'UNIDADES'],
-      }));
+  const capacidade = emEdicao ? 'abastecimentos.editar' : 'abastecimentos.criar';
 
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
-  const [motoristas, setMotoristas] = useState<MotoristaIdentificacao[]>([]);
+  const [motoristas, setMotoristas] = useState<Array<MotoristaIdentificacao & { tipo_motorista?: string }>>([]);
+  const [perfilProprio, setPerfilProprio] = useState<MotoristaIdentificacao | null>(null);
   const [salvando, setSalvando] = useState(false);
   const submissaoEmAndamento = useRef(false);
 
@@ -100,53 +94,90 @@ export function ModalAbastecimento({
   const [valorLitro, setValorLitro] = useState<string>(valorLitroInicial);
   const [erro, setErro] = useState<string>('');
 
+  // O comportamento vem da capacidade e do alcance concedidos para a frota do veículo em foco.
+  // Sem autorização dinâmica (mocks legados), vale a identidade operacional.
+  const frotaAtual = emEdicao
+    ? abastecimento?.veiculo_tipo_frota
+    : veiculos.find((v) => String(v.id) === veiculoId)?.tipo_frota;
+  const operacao = frotaAtual === 'SVO' ? 'SVO' : frotaAtual === 'ADMINISTRATIVA' ? 'ADM' : undefined;
+  const rbac = Boolean(autorizacao);
+  const identidadeMotorista =
+    usuario?.tipo_usuario === 'MOTORISTA' ||
+    usuario?.perfil === 'MOTORISTA_FROTA' ||
+    usuario?.perfil === 'MOTORISTA_SVO';
+  const gerencialEm = (op: 'ADM' | 'SVO') =>
+    temCapacidade(capacidade, { operacao: op, alcances: ['OPERACAO', 'UNIDADES'] });
+  const restritoEm = (op: 'ADM' | 'SVO') =>
+    !gerencialEm(op) && temCapacidade(capacidade, { operacao: op, alcances: ['VINCULADO'] });
+  const algumGerencial = rbac ? gerencialEm('ADM') || gerencialEm('SVO') : !identidadeMotorista;
+  const algumRestrito = rbac ? restritoEm('ADM') || restritoEm('SVO') : identidadeMotorista;
+  const isMotorista = rbac
+    ? operacao
+      ? restritoEm(operacao)
+      : !algumGerencial && algumRestrito
+    : identidadeMotorista;
+  const semCapacidade =
+    rbac && (operacao ? !gerencialEm(operacao) && !restritoEm(operacao) : !algumGerencial && !algumRestrito);
+  const precisaListaMotoristas = emEdicao ? !isMotorista && !semCapacidade : algumGerencial;
+  const precisaPerfilProprio = !emEdicao && algumRestrito;
+  const tipoMotoristaEsperado = operacao === 'SVO' ? 'SVO' : 'FROTA';
+  const motoristasCompativeis = motoristas.filter(
+    (m) => !operacao || !m.tipo_motorista || m.tipo_motorista === tipoMotoristaEsperado,
+  );
+
+  // Consultas auxiliares: veículos só na criação; motoristas só quando a autorização permite escolher o condutor.
+  // Na edição o veículo e o condutor já vêm do registro, e uma falha da lista não bloqueia a edição.
   useEffect(() => {
     let ativo = true;
-
-    if (isMotorista) {
-      Promise.allSettled([
-        veiculosApi.listar(),
-        motoristasApi.buscarMeuPerfil(),
-      ]).then(([vRes, mRes]) => {
-        if (!ativo) return;
-
-        if (vRes.status === 'fulfilled') {
-          setVeiculos(vRes.value);
-        } else {
-          setErro(`Falha ao carregar veículos: ${mensagemDeErro(vRes.reason)}`);
-        }
-
-        if (mRes.status === 'fulfilled' && mRes.value) {
-          setMotoristas([mRes.value]);
-          setMotoristaId(String(mRes.value.id));
-        } else {
-          setMotoristas([]);
+    if (!emEdicao) {
+      veiculosApi
+        .listar()
+        .then((lista) => ativo && setVeiculos(lista))
+        .catch((err) => ativo && setErro(`Falha ao carregar veículos: ${mensagemDeErro(err)}`));
+    }
+    if (precisaPerfilProprio) {
+      motoristasApi
+        .buscarMeuPerfil()
+        .then((perfil) => {
+          if (!ativo) return;
+          if (perfil) setPerfilProprio(perfil);
+          else throw new Error('sem perfil');
+        })
+        .catch(() => {
+          if (!ativo) return;
+          setPerfilProprio(null);
           setMotoristaId('');
           setErro(
-            'Seu usuário não possui um registro de motorista ativo vinculado no sistema. O cadastro de abastecimento está bloqueado.'
+            'Seu usuário não possui um registro de motorista ativo vinculado no sistema. O cadastro de abastecimento está bloqueado.',
           );
-        }
-      });
-    } else {
-      Promise.all([veiculosApi.listar(), motoristasApi.listar()])
-        .then(([listaV, listaM]) => {
-          if (!ativo) return;
-          setVeiculos(listaV);
-          setMotoristas(listaM);
-          if (!motoristaId && listaM.length > 0) {
-            setMotoristaId(String(listaM[0].id));
-          }
-        })
-        .catch((err) => {
-          if (ativo) setErro(`Falha ao carregar dados do formulário: ${mensagemDeErro(err)}`);
         });
     }
-
+    if (precisaListaMotoristas) {
+      motoristasApi
+        .listar()
+        .then((lista) => ativo && setMotoristas(lista))
+        .catch((err) => {
+          if (ativo && !emEdicao) setErro(`Falha ao carregar dados do formulário: ${mensagemDeErro(err)}`);
+        });
+    }
     return () => {
       ativo = false;
     };
-  }, [veiculoId, motoristaId, isMotorista, usuario]);
+  }, [emEdicao, precisaPerfilProprio, precisaListaMotoristas]);
 
+  // Na criação, recalcula o condutor ao trocar o veículo: restrito usa o próprio cadastro; gerencial, um compatível.
+  useEffect(() => {
+    if (emEdicao || !veiculoId) return;
+    if (isMotorista) {
+      setMotoristaId(perfilProprio ? String(perfilProprio.id) : '');
+      return;
+    }
+    setMotoristaId((atual) =>
+      motoristasCompativeis.some((m) => String(m.id) === atual)
+        ? atual
+        : String(motoristasCompativeis[0]?.id ?? ''),
+    );
+  }, [emEdicao, veiculoId, isMotorista, perfilProprio, motoristas, operacao]);
   // Total calculado dinamicamente
   const valorTotalCalculado = useMemo(() => {
     const l = parseDecimal(litros, 2);
@@ -185,7 +216,11 @@ export function ModalAbastecimento({
       setErro(MENSAGEM_VEICULO_NAO_PERMITIDO);
       return;
     }
-    if (!mId || (isMotorista && motoristas.length === 0)) {
+    if (semCapacidade) {
+      setErro('Você não tem permissão para esta operação neste veículo.');
+      return;
+    }
+    if (!mId || (!emEdicao && isMotorista && !perfilProprio)) {
       setErro('Registro de motorista não identificado. Operação bloqueada.');
       return;
     }
@@ -283,7 +318,9 @@ export function ModalAbastecimento({
             <div>
               <label className="mb-1 block text-xs font-semibold text-text-strong">Motorista</label>
               <div className="rounded-lg border border-border bg-surface-alt px-3 py-2 text-sm text-text">
-                {(emEdicao ? abastecimento?.motorista_nome : null) ?? usuario?.nome ?? 'Motorista Atual'}
+                {emEdicao
+                  ? (abastecimento?.motorista_nome ?? `Motorista #${abastecimento?.motorista_id}`)
+                  : (usuario?.nome ?? 'Motorista Atual')}
               </div>
             </div>
           ) : (
@@ -297,12 +334,12 @@ export function ModalAbastecimento({
               {/* O condutor atual pode não estar na lista (ex.: inativo): mantém a opção dele */}
               {emEdicao &&
                 abastecimento &&
-                !motoristas.some((m) => m.id === abastecimento.motorista_id) && (
+                !motoristasCompativeis.some((m) => m.id === abastecimento.motorista_id) && (
                   <option value={abastecimento.motorista_id}>
                     {abastecimento.motorista_nome ?? `Motorista #${abastecimento.motorista_id}`}
                   </option>
                 )}
-              {motoristas.map((m) => (
+              {motoristasCompativeis.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.nome}
                 </option>
@@ -369,7 +406,7 @@ export function ModalAbastecimento({
           <Button
             variant="primary"
             type="submit"
-            disabled={salvando || (isMotorista && motoristas.length === 0)}
+            disabled={salvando || semCapacidade || (!emEdicao && isMotorista && !perfilProprio)}
           >
             {salvando ? 'Salvando...' : emEdicao ? 'Salvar alterações' : 'Salvar Abastecimento'}
           </Button>
