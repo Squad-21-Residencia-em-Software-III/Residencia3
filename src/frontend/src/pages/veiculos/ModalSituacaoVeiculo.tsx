@@ -46,9 +46,10 @@ interface Props {
   onClose: () => void;
   /** Recebe o veículo já atualizado pelo servidor. */
   onConcluido: (veiculo: Veiculo) => void;
+  onAccessLost?: (erro: unknown) => void;
 }
 
-export function ModalSituacaoVeiculo({ veiculo, onClose, onConcluido }: Props) {
+export function ModalSituacaoVeiculo({ veiculo, onClose, onConcluido, onAccessLost }: Props) {
   const { usuario } = useAuth();
   const [motivo, setMotivo] = useState('');
   const [salvando, setSalvando] = useState(false);
@@ -97,6 +98,10 @@ export function ModalSituacaoVeiculo({ veiculo, onClose, onConcluido }: Props) {
       onConcluido(atualizado);
     } catch (err) {
       if (!montadoRef.current || alvoRef.current !== alvoDaRequisicao) return;
+      if (onAccessLost && err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        onAccessLost(err);
+        return;
+      }
       const lista = pendenciasDoErro(err);
       setPendencias(lista);
       setErro(lista.length ? 'O veículo tem compromissos ativos. Resolva-os antes de inativar:' : mensagemDeErro(err));

@@ -52,15 +52,48 @@ function validarPeriodo(
   }
 }
 
+/** Colunas da tabela de abastecimentos que o cliente pode ordenar (sempre no servidor). */
+export const COLUNAS_ORDENACAO_ABASTECIMENTO = [
+  'codigo',
+  'data',
+  'veiculo',
+  'condutor',
+  'litros',
+  'valor_total',
+  'posto',
+] as const;
+export type ColunaOrdenacaoAbastecimento = (typeof COLUNAS_ORDENACAO_ABASTECIMENTO)[number];
+export type DirecaoOrdenacao = 'asc' | 'desc';
+
 export const historicoAbastecimentoQuerySchema = z
-  .strictObject(historicoBaseCampos)
+  .strictObject({
+    ...historicoBaseCampos,
+    // Padrão: os abastecimentos mais recentes primeiro
+    ordenar: z.enum(COLUNAS_ORDENACAO_ABASTECIMENTO).default('data'),
+    direcao: z.enum(['asc', 'desc']).default('desc'),
+  })
   .superRefine(validarPeriodo);
+
+/** Colunas da tabela de manutenções que o cliente pode ordenar (sempre no servidor). */
+export const COLUNAS_ORDENACAO_MANUTENCAO = [
+  'codigo',
+  'veiculo',
+  'tipo',
+  'data',
+  'descricao',
+  'custo',
+  'status',
+] as const;
+export type ColunaOrdenacaoManutencao = (typeof COLUNAS_ORDENACAO_MANUTENCAO)[number];
 
 export const historicoManutencaoQuerySchema = z
   .strictObject({
     ...historicoBaseCampos,
     tipo_manutencao: z.enum(['PREVENTIVA', 'CORRETIVA']).optional(),
     status: z.enum(['AGENDADA', 'EM_ANDAMENTO', 'CONCLUIDA']).optional(),
+    // Padrão: as manutenções mais recentes primeiro
+    ordenar: z.enum(COLUNAS_ORDENACAO_MANUTENCAO).default('data'),
+    direcao: z.enum(['asc', 'desc']).default('desc'),
   })
   .superRefine(validarPeriodo);
 
@@ -84,6 +117,7 @@ export interface FiltroHistorico {
 export interface FiltroHistoricoManutencao extends FiltroHistorico {
   tipoManutencao?: 'PREVENTIVA' | 'CORRETIVA';
   status?: 'AGENDADA' | 'EM_ANDAMENTO' | 'CONCLUIDA';
+  ordenacao?: { coluna: ColunaOrdenacaoManutencao; direcao: DirecaoOrdenacao };
 }
 
 export interface EficienciaVeiculoResumo {

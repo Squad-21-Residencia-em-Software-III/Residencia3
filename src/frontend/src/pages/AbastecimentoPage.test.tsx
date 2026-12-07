@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -15,11 +16,18 @@ vi.mock('../services/api/abastecimentosApi', () => ({
   abastecimentosApi: {
     listarPaginado: vi.fn(),
     criar: vi.fn(),
+    atualizar: vi.fn(),
+    excluir: vi.fn(),
   },
 }));
 
 vi.mock('../services/api/veiculosApi', () => ({
   veiculosApi: { listar: vi.fn() },
+}));
+
+const sessao = vi.hoisted(() => ({ perfil: 'ADMINISTRADOR' }));
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: () => ({ usuario: { id: 1, nome: 'Usuário', perfil: sessao.perfil } }),
 }));
 
 vi.mock('../utils/permissoes', () => ({
@@ -127,6 +135,7 @@ function promessaControlada<T>() {
 describe('AbastecimentoPage: paginação, filtros e indicadores no servidor', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    sessao.perfil = 'ADMINISTRADOR';
     vi.mocked(veiculosApi.listar).mockResolvedValue([veiculo]);
     vi.mocked(abastecimentosApi.listarPaginado).mockResolvedValue(
       criarPagina([abastecimentoBase], 1, 28000),
@@ -261,5 +270,153 @@ describe('AbastecimentoPage: paginação, filtros e indicadores no servidor', ()
       tokenStorage.clear();
     });
     expect(await screen.findByText('Nenhum abastecimento encontrado.')).toBeTruthy();
+  });
+
+  describe('motorista (SCRUM-404: a API exige o veículo)', () => {
+    it('consulta já com o veículo vinculado e não oferece "Todos os Veículos"', async () => {
+      sessao.perfil = 'MOTORISTA_FROTA';
+      render(<AbastecimentoPage />);
+
+      await waitFor(() =>
+        expect(abastecimentosApi.listarPaginado).toHaveBeenCalledWith(
+          expect.objectContaining({ veiculo_id: veiculo.id }),
+          expect.anything(),
+        ),
+      );
+      expect(abastecimentosApi.listarPaginado).not.toHaveBeenCalledWith(
+        expect.objectContaining({ veiculo_id: undefined }),
+        expect.anything(),
+      );
+      expect(screen.queryByRole('option', { name: 'Todos os Veículos' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Falha na comunicação/)).not.toBeInTheDocument();
+    });
+
+    it('sem veículo vinculado, avisa sem chamar a API', async () => {
+      sessao.perfil = 'MOTORISTA_SVO';
+      vi.mocked(veiculosApi.listar).mockResolvedValue([]);
+      render(<AbastecimentoPage />);
+
+      expect(await screen.findByText(/Nenhum veículo vinculado a você/)).toBeInTheDocument();
+      expect(abastecimentosApi.listarPaginado).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('ordenação no servidor', () => {
+    it('abre com os mais recentes primeiro e reenvia a ordem ao clicar no cabeçalho', async () => {
+      render(<AbastecimentoPage />);
+      await waitFor(() =>
+        expect(abastecimentosApi.listarPaginado).toHaveBeenLastCalledWith(
+          expect.objectContaining({ ordenar: 'data', direcao: 'desc', pagina: 1 }),
+          expect.anything(),
+        ),
+      );
+      expect(screen.getByRole('columnheader', { name: /^Data/ })).toHaveAttribute('aria-sort', 'descending');
+
+      fireEvent.click(screen.getByRole('button', { name: /Valor Total/ }));
+      await waitFor(() =>
+        expect(abastecimentosApi.listarPaginado).toHaveBeenLastCalledWith(
+          expect.objectContaining({ ordenar: 'valor_total', direcao: 'asc', pagina: 1 }),
+          expect.anything(),
+        ),
+      );
+      fireEvent.click(screen.getByRole('button', { name: /Valor Total/ }));
+      await waitFor(() =>
+        expect(abastecimentosApi.listarPaginado).toHaveBeenLastCalledWith(
+          expect.objectContaining({ ordenar: 'valor_total', direcao: 'desc' }),
+          expect.anything(),
+        ),
+      );
+    });
+
+    it.each([
+      [/^Código/, 'codigo'],
+      [/^Veículo/, 'veiculo'],
+      [/^Condutor/, 'condutor'],
+      [/^Volume \(L\)/, 'litros'],
+      [/^Posto/, 'posto'],
+    ])('o cabeçalho %s ordena por %s', async (nome, coluna) => {
+      render(<AbastecimentoPage />);
+      await screen.findByText('Posto Central');
+      fireEvent.click(screen.getByRole('button', { name: nome }));
+      await waitFor(() =>
+        expect(abastecimentosApi.listarPaginado).toHaveBeenLastCalledWith(
+          expect.objectContaining({ ordenar: coluna, direcao: 'asc' }),
+          expect.anything(),
+        ),
+      );
+    });
+  });
+
+  describe('painel de detalhes, edição e exclusão', () => {
+    it('abre os detalhes pelo teclado no botão acessível da linha', async () => {
+      const user = userEvent.setup();
+      render(<AbastecimentoPage />);
+
+      const abrir = await screen.findByRole('button', {
+        name: 'Ver detalhes do abastecimento ABS-0101',
+      });
+      abrir.focus();
+      await user.keyboard('{Enter}');
+
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+      expect(screen.getByRole('dialog')).toHaveTextContent('Carlos Silva');
+    });
+    it('clicar na linha abre os detalhes; sem permissão não há Editar nem Excluir', async () => {
+      render(<AbastecimentoPage />);
+      fireEvent.click(await screen.findByText('Posto Central'));
+
+      const painel = await screen.findByRole('dialog');
+      expect(within(painel).getByText('ABS-0101')).toBeInTheDocument();
+      expect(within(painel).getByText('Carlos Silva')).toBeInTheDocument();
+      expect(within(painel).queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
+      expect(within(painel).queryByRole('button', { name: /Excluir/ })).not.toBeInTheDocument();
+    });
+
+    it('com permissão, exclui com motivo depois de confirmar', async () => {
+      vi.mocked(abastecimentosApi.listarPaginado).mockResolvedValue(
+        criarPagina([{ ...abastecimentoBase, pode_alterar: true }], 1, 1),
+      );
+      vi.mocked(abastecimentosApi.excluir).mockResolvedValue({
+        id: 101, excluido: true, excluido_em: '2026-12-07T10:00:00Z', excluido_por: 1,
+      });
+      render(<AbastecimentoPage />);
+      fireEvent.click(await screen.findByText('Posto Central'));
+      const painel = await screen.findByRole('dialog');
+
+      fireEvent.click(within(painel).getByRole('button', { name: /Excluir/ }));
+      fireEvent.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+      expect(await within(painel).findByText(/pelo menos 5 caracteres/)).toBeInTheDocument();
+      expect(abastecimentosApi.excluir).not.toHaveBeenCalled();
+
+      fireEvent.change(within(painel).getByLabelText(/Motivo da exclusão/), {
+        target: { value: 'Lançado em duplicidade' },
+      });
+      fireEvent.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Excluir abastecimento' }));
+
+      await waitFor(() => expect(abastecimentosApi.excluir).toHaveBeenCalledWith(101, 'Lançado em duplicidade'));
+      expect(await screen.findByText(/ABS-0101 excluído/)).toBeInTheDocument();
+    });
+
+    it('com permissão, Editar abre o formulário e salva pelo PATCH', async () => {
+      vi.mocked(abastecimentosApi.listarPaginado).mockResolvedValue(
+        criarPagina([{ ...abastecimentoBase, pode_alterar: true }], 1, 1),
+      );
+      vi.mocked(abastecimentosApi.atualizar).mockResolvedValue(abastecimentoBase);
+      render(<AbastecimentoPage />);
+      fireEvent.click(await screen.findByText('Posto Central'));
+      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /Editar/ }));
+
+      // O formulário (simulado) envia os dados; a página manda só o que é editável
+      fireEvent.click(await screen.findByRole('button', { name: 'Confirmar cadastro mock' }));
+      await waitFor(() =>
+        expect(abastecimentosApi.atualizar).toHaveBeenCalledWith(101, {
+          data_abastecimento: '2026-06-10',
+          quilometragem: 15000,
+          posto_combustivel: 'Posto Novo',
+        }),
+      );
+      expect(abastecimentosApi.criar).not.toHaveBeenCalled();
+    });
   });
 });

@@ -85,6 +85,8 @@ export const PERMISSOES = {
   // Abastecimentos (documento: Motorista, Gestor de Frota e Administrador)
   'abastecimentos.acessar': [ADMINISTRADOR, GESTOR_FROTA, ...MOTORISTAS],
   'abastecimentos.registrar': [ADMINISTRADOR, GESTOR_FROTA, ...MOTORISTAS],
+  'abastecimentos.editar': [ADMINISTRADOR, GESTOR_FROTA, ...MOTORISTAS],
+  'abastecimentos.excluir': [ADMINISTRADOR, GESTOR_FROTA, ...MOTORISTAS],
 
   // Manutenções e multas (documento: Gestor de Frota e Administrador)
   'manutencoes.acessar': [ADMINISTRADOR, GESTOR_FROTA],
@@ -371,6 +373,10 @@ export function autorizacaoPode(
       return autorizacaoTemCapacidade(auth, 'abastecimentos.consultar');
     case 'abastecimentos.registrar':
       return autorizacaoTemCapacidade(auth, 'abastecimentos.criar');
+    case 'abastecimentos.editar':
+      return autorizacaoTemCapacidade(auth, 'abastecimentos.editar');
+    case 'abastecimentos.excluir':
+      return autorizacaoTemCapacidade(auth, 'abastecimentos.excluir');
 
     case 'manutencoes.acessar':
       return autorizacaoTemCapacidade(auth, 'manutencoes.consultar');
@@ -486,6 +492,8 @@ const CAPACIDADES_POR_PERMISSAO_FROTA: Partial<Record<Permissao, string[]>> = {
   'viagens.executar': ['viagens.iniciar', 'viagens.finalizar'],
   'abastecimentos.acessar': ['abastecimentos.consultar'],
   'abastecimentos.registrar': ['abastecimentos.criar'],
+  'abastecimentos.editar': ['abastecimentos.editar'],
+  'abastecimentos.excluir': ['abastecimentos.excluir'],
   'manutencoes.acessar': ['manutencoes.consultar'],
   'manutencoes.gerenciar': ['manutencoes.criar', 'manutencoes.editar', 'manutencoes.mudar_status'],
   'multas.acessar': ['multas.consultar'],

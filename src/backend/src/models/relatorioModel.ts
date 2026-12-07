@@ -95,6 +95,8 @@ export const consultasRelatorio = {
 
     restringirFrota(consulta, tiposFrota);
     periodoPorData(consulta, 'a.data_abastecimento', periodo);
+    // Excluídos logicamente não entram no relatório
+    consulta.whereNull('a.excluido_em');
 
     return consulta.orderBy('a.data_abastecimento', 'desc').orderBy('a.id', 'desc').limit(limite);
   },

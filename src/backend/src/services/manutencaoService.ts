@@ -313,7 +313,9 @@ export const manutencaoService = {
   },
 
   async listar(
-    query: HistoricoManutencaoQuery,
+    // A rota aplica os padrões de ordenação; chamadas internas podem omiti-los
+    query: Omit<HistoricoManutencaoQuery, 'ordenar' | 'direcao'> &
+      Partial<Pick<HistoricoManutencaoQuery, 'ordenar' | 'direcao'>>,
     ator: AutorizacaoAtual,
     trx: Knex.Transaction,
   ): Promise<Paginado<ManutencaoDetalhada, ResumoManutencoes>> {
@@ -332,6 +334,7 @@ export const manutencaoService = {
       ...(query.data_fim ? { dataFim: query.data_fim } : {}),
       ...(query.busca ? { busca: query.busca } : {}),
       tiposFrota,
+      ordenacao: { coluna: query.ordenar ?? 'data', direcao: query.direcao ?? 'desc' },
     }, trx);
   },
 };

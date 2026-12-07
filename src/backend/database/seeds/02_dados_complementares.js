@@ -80,7 +80,18 @@ exports.seed = async function(knex) {
     { veiculo_id: idVeic('GHI3F45'), fornecedor_id: fornecedores[1].id, tipo_manutencao: 'CORRETIVA', data_manutencao: '2026-10-20', descricao: 'Troca de pastilhas', custo: 850.00, status: 'CONCLUIDA' }
   ]);
 
+  const temRegistradoPor = await knex.schema.hasColumn('abastecimentos', 'registrado_por_id');
   await knex('abastecimentos').insert([
-    { veiculo_id: idVeic('ABC1D23'), motorista_id: idMot('10000000001'), fornecedor_id: fornecedores[0].id, data_abastecimento: '2026-10-22', quilometragem: 45200, litros: 40.5, valor_total: 242.60, posto_combustivel: 'Posto PetroBrasil' }
+    {
+      veiculo_id: idVeic('ABC1D23'),
+      motorista_id: idMot('10000000001'),
+      ...(temRegistradoPor ? { registrado_por_id: idUser('admin@exemplo.com') } : {}),
+      fornecedor_id: fornecedores[0].id,
+      data_abastecimento: '2026-10-22',
+      quilometragem: 45200,
+      litros: 40.5,
+      valor_total: 242.60,
+      posto_combustivel: 'Posto PetroBrasil',
+    },
   ]);
 };

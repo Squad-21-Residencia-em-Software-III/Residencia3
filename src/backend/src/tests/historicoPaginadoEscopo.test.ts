@@ -54,10 +54,12 @@ import { manutencaoModel } from '../models/manutencaoModel';
 import { abastecimentoService } from '../services/abastecimentoService';
 import { manutencaoService } from '../services/manutencaoService';
 import { consultarComAutorizacao } from '../services/autorizacaoService';
-import type { HistoricoAbastecimentoQuery, HistoricoManutencaoQuery } from '../validators/historicoPaginadoSchema';
 
 let perfilConsultando: Perfil;
-function consultarAbastecimentos(query: HistoricoAbastecimentoQuery, { perfil }: { id: number; perfil: Perfil }) {
+function consultarAbastecimentos(
+  query: Parameters<typeof abastecimentoService.listar>[0],
+  { perfil }: { id: number; perfil: Perfil }
+) {
   perfilConsultando = perfil;
   return consultarComAutorizacao('token-teste', (ator, trx) => abastecimentoService.listar(query, ator, trx));
 }
@@ -87,13 +89,14 @@ describe('abastecimentoService.listar', () => {
         dataFim: '2026-01-31',
         busca: 'Shell',
         tiposFrota: ['ADMINISTRATIVA', 'SVO'],
+        ordenacao: { coluna: 'data', direcao: 'desc' },
       },
       trxMock
     );
 
     await consultarAbastecimentos(base, { id: 2, perfil: PERFIS.GESTOR_FROTA });
     expect(abastecimentoModel.listarPaginado).toHaveBeenLastCalledWith(
-      { ...base, tiposFrota: ['ADMINISTRATIVA'] },
+      { ...base, tiposFrota: ['ADMINISTRATIVA'], ordenacao: { coluna: 'data', direcao: 'desc' } },
       trxMock
     );
   });
@@ -111,7 +114,7 @@ describe('abastecimentoService.listar', () => {
     await expect(consultarAbastecimentos(base, autor)).rejects.toMatchObject({ statusCode: 400 });
     await consultarAbastecimentos({ ...base, veiculo_id: 7 }, autor);
     expect(abastecimentoModel.listarPaginado).toHaveBeenLastCalledWith(
-      { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA'] },
+      { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA'], ordenacao: { coluna: 'data', direcao: 'desc' } },
       trxMock
     );
 
@@ -130,7 +133,10 @@ describe('abastecimentoService.listar', () => {
   });
 });
 
-function consultarManutencoes(query: HistoricoManutencaoQuery, { perfil }: { perfil: Perfil }) {
+function consultarManutencoes(
+  query: Parameters<typeof manutencaoService.listar>[0],
+  { perfil }: { perfil: Perfil }
+) {
   perfilConsultando = perfil;
   return consultarComAutorizacao('token-teste', (ator, trx) => manutencaoService.listar(query, ator, trx));
 }
@@ -161,13 +167,14 @@ describe('manutencaoService.listar', () => {
         dataFim: '2026-02-28',
         busca: 'freio',
         tiposFrota: ['ADMINISTRATIVA'],
+        ordenacao: { coluna: 'data', direcao: 'desc' },
       },
       trxMock
     );
 
     await consultarManutencoes({ ...base, veiculo_id: 7 }, { perfil: PERFIS.ADMINISTRADOR });
     expect(manutencaoModel.listarPaginado).toHaveBeenLastCalledWith(
-      { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA', 'SVO'] },
+      { ...base, veiculoId: 7, tiposFrota: ['ADMINISTRATIVA', 'SVO'], ordenacao: { coluna: 'data', direcao: 'desc' } },
       trxMock
     );
   });

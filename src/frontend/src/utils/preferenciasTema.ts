@@ -51,6 +51,26 @@ export function temaSempreAnonimo(pathname: string): boolean {
   return /^\/(login|acompanhar)(\/|$)/i.test(pathname);
 }
 
+export function ehRotaLogin(pathname: string): boolean {
+  return /^\/login(\/|$)/i.test(pathname);
+}
+
+export function temPreferenciaTemaSalva(usuarioId: number | null): boolean {
+  try {
+    return localStorage.getItem(chaveTemaDe(usuarioId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function carregarTemaDaRota(usuarioId: number | null, pathname: string): ModoTema {
+  // O login abre em sua identidade escura original enquanto o visitante não escolher outro tema.
+  if (usuarioId === null && ehRotaLogin(pathname) && !temPreferenciaTemaSalva(null)) {
+    return 'escuro';
+  }
+  return carregarTema(usuarioId);
+}
+
 export function contaTemaInicial(): number | null {
   try {
     const geracao = localStorage.getItem(CHAVE_SESSAO_CONHECIDA);

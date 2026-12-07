@@ -6,7 +6,11 @@ import {
   type FiltrosHistoricoBase,
   type PaginaHistorico,
 } from './historicoPaginado';
-import type { Abastecimento } from '../../types/abastecimento';
+import type {
+  Abastecimento,
+  AtualizarAbastecimentoInput,
+  ColunaOrdenacaoAbastecimento,
+} from '../../types/abastecimento';
 
 export interface CriarAbastecimentoPayload {
   veiculo_id: number;
@@ -38,7 +42,17 @@ export interface ResumoAbastecimentos {
   };
 }
 
-export type FiltrosAbastecimentos = FiltrosHistoricoBase;
+export type FiltrosAbastecimentos = FiltrosHistoricoBase & {
+  ordenar?: ColunaOrdenacaoAbastecimento;
+  direcao?: 'asc' | 'desc';
+};
+
+export interface ResultadoExclusaoAbastecimento {
+  id: number;
+  excluido: true;
+  excluido_em: string;
+  excluido_por: number;
+}
 export type PaginaAbastecimentos = PaginaHistorico<Abastecimento, ResumoAbastecimentos>;
 
 export const abastecimentosApi = {
@@ -70,9 +84,21 @@ export const abastecimentosApi = {
         data_inicio: filtros.data_inicio,
         data_fim: filtros.data_fim,
         busca: filtros.busca?.trim() || undefined,
+        ordenar: filtros.ordenar,
+        direcao: filtros.direcao,
       },
       opcoes.signal,
     ),
+
+  /** Edita um abastecimento (o veículo não muda; o motorista não troca o condutor). */
+  atualizar: (id: number, dados: AtualizarAbastecimentoInput) =>
+    request<Abastecimento>('PATCH', `/abastecimentos/${id}`, { body: dados }),
+
+  /** Exclusão lógica: o registro sai das listas e dos totais, mas fica no banco com autor e motivo. */
+  excluir: (id: number, motivo: string) =>
+    request<ResultadoExclusaoAbastecimento>('DELETE', `/abastecimentos/${id}`, {
+      body: { motivo: motivo.trim() },
+    }),
 
   /** Histórico completo de um veículo (sem o teto antigo de 200 registros). */
   listarPorVeiculo: (veiculoId: number) =>

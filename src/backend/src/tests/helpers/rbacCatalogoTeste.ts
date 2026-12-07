@@ -95,9 +95,9 @@ export function concessoesLegadasDoPerfil(perfil: Perfil | string): ConcessaoRBA
       return [
         ...CONCESSOES_COMUNS_TODOS,
         ...adm(['solicitacoes_adm.consultar_proprias_motorista', 'solicitacoes_adm.criar'], 'PROPRIO'),
-        ...adm(['dashboard.indicadores', ...SOL_ADM_GESTAO, ...SOL_ADM_ROTEIRO_GESTAO, 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'viagens.agendar', 'viagens.cancelar', 'viagens.reprogramar_adm', 'historico_gps.consultar', 'historico_gps.exportar', ...VEICULOS_GESTAO, ...MOTORISTAS_GESTAO, 'abastecimentos.consultar', 'abastecimentos.criar', ...MANUTENCOES_TODAS, ...MULTAS_TODAS, ...DOCUMENTOS_TODOS, ...RELATORIOS_TODOS, ...GPS_GESTAO, ...ODOMETRO_GESTAO, 'paradas_adm.solicitar_confirmacao', 'paradas_adm.avaliar_permanencia']),
+        ...adm(['dashboard.indicadores', ...SOL_ADM_GESTAO, ...SOL_ADM_ROTEIRO_GESTAO, 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'viagens.agendar', 'viagens.cancelar', 'viagens.reprogramar_adm', 'historico_gps.consultar', 'historico_gps.exportar', ...VEICULOS_GESTAO, ...MOTORISTAS_GESTAO, 'abastecimentos.consultar', 'abastecimentos.criar', 'abastecimentos.editar', 'abastecimentos.excluir', ...MANUTENCOES_TODAS, ...MULTAS_TODAS, ...DOCUMENTOS_TODOS, ...RELATORIOS_TODOS, ...GPS_GESTAO, ...ODOMETRO_GESTAO, 'paradas_adm.solicitar_confirmacao', 'paradas_adm.avaliar_permanencia']),
         ...adm(MAPAS_TODOS, 'PROPRIO'),
-        ...svo(['dashboard.indicadores', ...SOL_SVO_TODAS, 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'viagens.agendar', 'viagens.cancelar', ...COLETAS_SVO_GESTAO, 'historico_gps.consultar', 'historico_gps.exportar', ...VEICULOS_GESTAO, 'veiculos.disponiveis', 'veiculos.ocupacao', ...MOTORISTAS_GESTAO, ...EQUIPES_SVO_TODAS, 'abastecimentos.consultar', 'abastecimentos.criar', ...MANUTENCOES_TODAS, ...MULTAS_TODAS, ...DOCUMENTOS_TODOS, ...RELATORIOS_TODOS, ...MAPAS_TODOS, ...GPS_GESTAO, ...ODOMETRO_GESTAO]),
+        ...svo(['dashboard.indicadores', ...SOL_SVO_TODAS, 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'viagens.agendar', 'viagens.cancelar', ...COLETAS_SVO_GESTAO, 'historico_gps.consultar', 'historico_gps.exportar', ...VEICULOS_GESTAO, 'veiculos.disponiveis', 'veiculos.ocupacao', ...MOTORISTAS_GESTAO, ...EQUIPES_SVO_TODAS, 'abastecimentos.consultar', 'abastecimentos.criar', 'abastecimentos.editar', 'abastecimentos.excluir', ...MANUTENCOES_TODAS, ...MULTAS_TODAS, ...DOCUMENTOS_TODOS, ...RELATORIOS_TODOS, ...MAPAS_TODOS, ...GPS_GESTAO, ...ODOMETRO_GESTAO]),
         ...glb(['usuarios.consultar', 'usuarios.criar', 'usuarios.editar', 'usuarios.redefinir_senha', 'usuarios.alterar_atividade']),
         ...glb(['usuarios.remover'], 'GLOBAL', { reservada: true, sensivel: true }),
         ...glb(['classes.consultar_catalogo', 'classes.consultar', 'classes.criar', 'classes.duplicar', 'classes.editar', 'classes.arquivar', 'classes.atribuir']),
@@ -110,7 +110,7 @@ export function concessoesLegadasDoPerfil(perfil: Perfil | string): ConcessaoRBA
       return [
         ...CONCESSOES_COMUNS_TODOS,
         ...adm(['solicitacoes_adm.consultar_proprias_motorista', 'solicitacoes_adm.criar', ...MAPAS_TODOS], 'PROPRIO'),
-        ...adm(['dashboard.indicadores', ...SOL_ADM_GESTAO, 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'viagens.agendar', 'viagens.cancelar', ...VEICULOS_GESTAO, ...MOTORISTAS_GESTAO, 'abastecimentos.consultar', 'abastecimentos.criar', ...MANUTENCOES_TODAS, ...MULTAS_TODAS, ...DOCUMENTOS_TODOS, ...RELATORIOS_TODOS, ...ODOMETRO_GESTAO]),
+        ...adm(['dashboard.indicadores', ...SOL_ADM_GESTAO, 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'viagens.agendar', 'viagens.cancelar', ...VEICULOS_GESTAO, ...MOTORISTAS_GESTAO, 'abastecimentos.consultar', 'abastecimentos.criar', 'abastecimentos.editar', 'abastecimentos.excluir', ...MANUTENCOES_TODAS, ...MULTAS_TODAS, ...DOCUMENTOS_TODOS, ...RELATORIOS_TODOS, ...ODOMETRO_GESTAO]),
         ...adm([...SOL_ADM_ROTEIRO_GESTAO, 'viagens.reprogramar_adm', 'historico_gps.consultar', 'historico_gps.exportar', ...GPS_GESTAO, 'paradas_adm.solicitar_confirmacao', 'paradas_adm.avaliar_permanencia'], 'UNIDADES'),
         ...glb(['unidades.consultar']),
       ];
@@ -132,14 +132,14 @@ export function concessoesLegadasDoPerfil(perfil: Perfil | string): ConcessaoRBA
       return [
         ...CONCESSOES_COMUNS_TODOS,
         ...adm(['solicitacoes_adm.consultar_proprias_motorista'], 'PROPRIO'),
-        ...adm(['solicitacoes_adm.consultar_roteiro', 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'historico_gps.consultar', 'veiculos.consultar', 'abastecimentos.consultar', 'abastecimentos.criar', 'gps.consultar_captura', 'gps.sincronizar_posicoes', 'gps.consultar_politica', 'gps.consultar_dispensa', 'gps.solicitar_dispensa', 'paradas_adm.consultar_proximidade', 'paradas_adm.solicitar_confirmacao', 'paradas_adm.decidir_confirmacao', 'paradas_adm.avaliar_permanencia', 'odometro.consultar', 'odometro.enviar', 'odometro.consultar_configuracao', 'odometro.solicitar_excecao'], 'VINCULADO'),
+        ...adm(['solicitacoes_adm.consultar_roteiro', 'viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'historico_gps.consultar', 'veiculos.consultar', 'abastecimentos.consultar', 'abastecimentos.criar', 'abastecimentos.editar', 'abastecimentos.excluir', 'gps.consultar_captura', 'gps.sincronizar_posicoes', 'gps.consultar_politica', 'gps.consultar_dispensa', 'gps.solicitar_dispensa', 'paradas_adm.consultar_proximidade', 'paradas_adm.solicitar_confirmacao', 'paradas_adm.decidir_confirmacao', 'paradas_adm.avaliar_permanencia', 'odometro.consultar', 'odometro.enviar', 'odometro.consultar_configuracao', 'odometro.solicitar_excecao'], 'VINCULADO'),
         ...glb(['unidades.consultar']),
       ];
     case 'MOTORISTA_SVO':
       return [
         ...CONCESSOES_COMUNS_TODOS,
         ...adm(['solicitacoes_adm.consultar_proprias_motorista'], 'PROPRIO'),
-        ...svo(['viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'coletas_svo.registrar_chegada', 'coletas_svo.consultar_roteiro', 'coletas_svo.consultar_correcoes', 'coletas_svo.solicitar_correcao', 'coletas_svo.finalizar_deslocamento', 'historico_gps.consultar', 'veiculos.consultar', 'abastecimentos.consultar', 'abastecimentos.criar', 'gps.consultar_captura', 'gps.sincronizar_posicoes', 'gps.consultar_politica', 'gps.consultar_dispensa', 'gps.solicitar_dispensa', 'odometro.consultar', 'odometro.enviar', 'odometro.consultar_configuracao', 'odometro.solicitar_excecao'], 'VINCULADO'),
+        ...svo(['viagens.consultar', 'viagens.iniciar', 'viagens.finalizar', 'coletas_svo.registrar_chegada', 'coletas_svo.consultar_roteiro', 'coletas_svo.consultar_correcoes', 'coletas_svo.solicitar_correcao', 'coletas_svo.finalizar_deslocamento', 'historico_gps.consultar', 'veiculos.consultar', 'abastecimentos.consultar', 'abastecimentos.criar', 'abastecimentos.editar', 'abastecimentos.excluir', 'gps.consultar_captura', 'gps.sincronizar_posicoes', 'gps.consultar_politica', 'gps.consultar_dispensa', 'gps.solicitar_dispensa', 'odometro.consultar', 'odometro.enviar', 'odometro.consultar_configuracao', 'odometro.solicitar_excecao'], 'VINCULADO'),
         ...glb(['unidades.consultar']),
       ];
     case 'INTEGRANTE_SVO':

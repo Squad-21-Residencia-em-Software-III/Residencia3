@@ -1,5 +1,13 @@
-import { aplicarTemaNoDocumento, carregarTema, contaTemaInicial, temaSempreAnonimo } from './utils/preferenciasTema';
+import {
+  aplicarTemaNoDocumento,
+  carregarTemaDaRota,
+  contaTemaInicial,
+  ehRotaLogin,
+  temaSempreAnonimo,
+} from './utils/preferenciasTema';
 
-const conta = temaSempreAnonimo(window.location.pathname) ? null : contaTemaInicial();
-const resolvido = aplicarTemaNoDocumento(carregarTema(conta));
-document.documentElement.style.backgroundColor = resolvido === 'escuro' ? '#161c26' : '#f4f6f8';
+const pathname = window.location.pathname;
+const conta = temaSempreAnonimo(pathname) ? null : contaTemaInicial();
+const resolvido = aplicarTemaNoDocumento(carregarTemaDaRota(conta, pathname));
+document.documentElement.style.backgroundColor =
+  resolvido === 'escuro' ? (ehRotaLogin(pathname) ? '#0b1228' : '#161c26') : '#f4f6f8';

@@ -175,6 +175,8 @@ function SolicitacoesAdministrativas() {
   const [parametrosUrl] = useSearchParams();
   const filtroInicial = FILTRO_POR_PARAMETRO[parametrosUrl.get('status') ?? ''];
   const [filtroAba, setFiltroAba] = useState<FiltroStatusAba>(filtroInicial ?? 'TODAS');
+  const filtrarPorStatus = (status: FiltroStatusAba) =>
+    setFiltroAba((atual) => (status !== 'TODAS' && atual === status ? 'TODAS' : status));
   const [busca, setBusca] = useState('');
   const [filtrosAbertos, setFiltrosAbertos] = useState(Boolean(filtroInicial));
   const [ordenacao, setOrdenacao] = useState<Ordenacao>(ORDENACAO_PADRAO);
@@ -407,24 +409,49 @@ function SolicitacoesAdministrativas() {
       {/* Cards de Métricas Superiores */}
 
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
-        <MetricCard label="Total de Solicitações" value={totais.total} tone="neutral" />
-
-        <MetricCard label="Pendentes de Decisão" value={totais.pendentes} tone="warning" />
-
+        {/* Indicadores clicáveis: filtram a tabela pelo status; clicar no ativo volta a "todos" */}
+        <MetricCard
+          label="Total de Solicitações"
+          value={totais.total}
+          tone="neutral"
+          isActive={filtroAba === 'TODAS'}
+          onClick={() => filtrarPorStatus('TODAS')}
+        />
+        <MetricCard
+          label="Pendentes de Decisão"
+          value={totais.pendentes}
+          tone="warning"
+          isActive={filtroAba === 'PENDENTES'}
+          onClick={() => filtrarPorStatus('PENDENTES')}
+        />
         <MetricCard
           label="Aprovadas (Aguard. Agendamento)"
           value={totais.aprovadas}
           tone="success"
+          isActive={filtroAba === 'APROVADAS'}
+          onClick={() => filtrarPorStatus('APROVADAS')}
         />
-
-        <MetricCard label="Viagens Agendadas" value={totais.agendadas} tone="primary" />
-
+        <MetricCard
+          label="Viagens Agendadas"
+          value={totais.agendadas}
+          tone="primary"
+          isActive={filtroAba === 'AGENDADAS'}
+          onClick={() => filtrarPorStatus('AGENDADAS')}
+        />
         <MetricCard
           label="Solicitações Recusadas"
           value={totais.recusadas}
           tone="danger"
+          isActive={filtroAba === 'RECUSADAS'}
+          onClick={() => filtrarPorStatus('RECUSADAS')}
         />
-        <MetricCard label="Solicitações Expiradas" value={totais.expiradas} tone="warning" />
+        <MetricCard
+          label="Solicitações Expiradas"
+          value={totais.expiradas}
+          tone="warning"
+          isActive={filtroAba === 'EXPIRADAS'}
+          onClick={() => filtrarPorStatus('EXPIRADAS')}
+        />
       </div>
 
       {/* Tabela e Filtros Principais */}

@@ -1,7 +1,11 @@
 
 import type { Request, Response } from 'express';
 import { abastecimentoService } from '../services/abastecimentoService';
-import { criarAbastecimentoSchema } from '../validators/abastecimentoSchemas';
+import {
+  atualizarAbastecimentoSchema,
+  criarAbastecimentoSchema,
+  excluirAbastecimentoSchema,
+} from '../validators/abastecimentoSchemas';
 import { AppError } from '../errors/AppError';
 import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { consultarComAutorizacao, type AutorizacaoAtual } from '../services/autorizacaoService';
@@ -33,6 +37,18 @@ export const abastecimentoController = {
     res.json(historico);
   },
 
+  async atualizar(req: Request, res: Response): Promise<void> {
+    const id = idDaRota(req.params.id);
+    const dados = atualizarAbastecimentoSchema.parse(req.body ?? {});
+    res.json(await abastecimentoService.atualizar(id, dados, usuarioAutenticado(req)));
+  },
+
+  async excluir(req: Request, res: Response): Promise<void> {
+    const id = idDaRota(req.params.id);
+    const { motivo } = excluirAbastecimentoSchema.parse(req.body ?? {});
+    res.json(await abastecimentoService.excluir(id, motivo, usuarioAutenticado(req)));
+  },
+
   async listarPorVeiculo(req: Request, res: Response): Promise<void> {
     const abastecimentos = await consultarComAutorizacao(tokenDaRequisicao(req), (ator, trx) => {
       exigirConsulta(ator);
@@ -47,3 +63,11 @@ export const abastecimentoController = {
     res.json(abastecimentos);
   },
 };
+
+function idDaRota(valor: unknown): number {
+  const id = Number(valor);
+  if (!Number.isInteger(id) || id <= 0 || id > 2147483647) {
+    throw new AppError('ID do abastecimento inválido', 400);
+  }
+  return id;
+}

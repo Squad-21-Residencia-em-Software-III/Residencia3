@@ -251,6 +251,8 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
           data_inicio: '2026-01-01',
           data_fim: '2026-12-31',
           busca: 'oleo',
+          ordenar: 'data',
+          direcao: 'desc',
         },
         expect.objectContaining({ id: 9,
           concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'manutencoes.consultar', operacao: 'ADM' })]),
@@ -262,7 +264,11 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
       autenticarComo(PERFIS.ADMINISTRADOR);
       vi.mocked(manutencaoService.listar).mockResolvedValueOnce(pagina as never);
       await request(app).get('/api/manutencoes').set('Authorization', token);
-      expect(manutencaoService.listar).toHaveBeenCalledWith({ pagina: 1, limite: 100 }, expect.anything(), {});
+      expect(manutencaoService.listar).toHaveBeenCalledWith(
+        { pagina: 1, limite: 100, ordenar: 'data', direcao: 'desc' },
+        expect.anything(),
+        {}
+      );
     });
 
     it.each([
@@ -273,6 +279,8 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
       'tipo_manutencao=OUTRA',
       'status=CANCELADA',
       'data_inicio=2026-05-10&data_fim=2026-05-01',
+      'ordenar=manutencoes.id',
+      'direcao=up',
     ])('rejeita %s', async (q) => {
       autenticarComo(PERFIS.ADMINISTRADOR);
       const resposta = await request(app).get(`/api/manutencoes?${q}`).set('Authorization', token);
@@ -284,6 +292,25 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
       autenticarComo(PERFIS.MOTORISTA_FROTA);
       const resposta = await request(app).get('/api/manutencoes').set('Authorization', token);
       expect(resposta.status).toBe(403);
+    });
+  });
+
+  describe('ordenação de GET /api/manutencoes', () => {
+    it('repassa coluna e direção validadas', async () => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(manutencaoService.listar).mockResolvedValueOnce({
+        dados: [],
+        paginacao: { pagina: 1, limite: 100, total: 0, totalPaginas: 0 },
+      } as never);
+      const resposta = await request(app)
+        .get('/api/manutencoes?ordenar=custo&direcao=asc')
+        .set('Authorization', token);
+      expect(resposta.status).toBe(200);
+      expect(manutencaoService.listar).toHaveBeenCalledWith(
+        expect.objectContaining({ ordenar: 'custo', direcao: 'asc' }),
+        expect.anything(),
+        {}
+      );
     });
   });
 });
