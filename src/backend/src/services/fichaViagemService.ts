@@ -259,7 +259,7 @@ export const fichaViagemService = {
       tipo === 'ADMINISTRATIVA' && viagem.solicitacao_id
         ? roteiroAdministrativoModel.listarParadasPorSolicitacao(viagem.solicitacao_id)
         : Promise.resolve([]),
-      tipo === 'SVO' && typeof viagemModel.buscarComplementoFichaSvo === 'function'
+      tipo === 'SVO'
         ? viagemModel.buscarComplementoFichaSvo(viagem.id, viagem.veiculo_id ?? null, viagem.equipe_id ?? null)
         : Promise.resolve(undefined),
     ]);

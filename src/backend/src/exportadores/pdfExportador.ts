@@ -350,7 +350,7 @@ export function gerarPdf(tabela: TabelaExportavel, contexto: ContextoExportacao 
   const altura = (celulas: string[][]) =>
     Math.max(...celulas.map((partes) => partes.length), 1) * alturaDaLinhaDeTexto(TAMANHO.tabela) + 2 * RECUO_Y;
 
-  const maxLinhasCelula = ficha ? 20 : MAX_LINHAS_POR_CELULA;
+  const maxLinhasCelula = ficha ? Number.POSITIVE_INFINITY : MAX_LINHAS_POR_CELULA;
   const linhas: LinhaDeCelulas[] = textos.map((linha, indiceLinha) => {
     const secao = ficha && Boolean(tabela.linhas[indiceLinha]?.__secao);
     const celulas = linha.map((conteudo, indice) =>
