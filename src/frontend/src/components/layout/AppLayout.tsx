@@ -187,7 +187,7 @@ export function AppLayout({
               acc.push(
                 <div
                   key={`section-${item.section}`}
-                  className="px-3.5 pt-4 pb-1.5 font-display text-xs font-bold tracking-wider text-white/75 uppercase"
+                  className="px-3.5 pt-4 pb-1.5 font-display text-xs font-bold tracking-wider text-slate-400/55 uppercase"
                 >
                   {item.section}
                 </div>
@@ -213,7 +213,7 @@ export function AppLayout({
                     'group relative flex w-full items-center gap-3 overflow-hidden rounded-md border px-3 py-2 text-left text-sm font-semibold tracking-tight whitespace-nowrap no-underline transition-all duration-150',
                     isActive
                       ? 'border-white/90 bg-white font-bold text-navy-900 shadow-md hover:bg-white hover:text-navy-900'
-                      : 'border-transparent bg-transparent text-white/75 hover:bg-white/6 hover:text-white',
+                      : 'border-transparent bg-transparent text-slate-400 hover:bg-white/6 hover:text-white',
                     isCompact && 'md:justify-center md:gap-0 md:px-0'
                   )
                 }
@@ -277,7 +277,7 @@ export function AppLayout({
                   <strong className="truncate font-display text-xs font-semibold text-slate-100">
                     {user.name}
                   </strong>
-                  <span className="truncate text-xs text-white/75">
+                  <span className="truncate text-xs text-slate-400/70">
                     {user.role}
                   </span>
                 </div>
@@ -287,7 +287,7 @@ export function AppLayout({
           <button
             type="button"
             className={cn(
-              'flex w-full cursor-pointer items-center gap-3 rounded-md bg-transparent px-2.5 py-2 text-xs font-semibold whitespace-nowrap text-white/75 transition-colors hover:text-white focus-visible:text-white',
+              'flex w-full cursor-pointer items-center gap-3 rounded-md bg-transparent px-2.5 py-2 text-xs font-semibold whitespace-nowrap text-white/35 transition-colors hover:text-white/70 focus-visible:text-white',
               isCompact && 'md:justify-center md:gap-0 md:px-0'
             )}
             onClick={handleLogout}
