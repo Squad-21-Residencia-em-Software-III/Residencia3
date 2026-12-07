@@ -33,15 +33,17 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `GET /veiculos` | ✅ | ❌ | ✅ | 🔗² | 🔗¹ | 🔗¹ | ❌ |
 | `GET /veiculos/svo/disponiveis`, `/svo/ocupacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `POST /veiculos`, `PUT /veiculos/:id` | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
-| `POST /abastecimentos`, `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | ✅ | ❌ | 🔗¹ | 🔗¹ | ❌ |
+| `PATCH /veiculos/:id/inativar`, `/reativar` (SCRUM-407) | ✅ | ❌ | 🔗⁶ | 🔗²⁶ | ❌ | ❌ | ❌ |
+| `POST /abastecimentos`, `GET /abastecimentos` (consolidado, filtrado, agregado e paginado no servidor, SCRUM-404), `GET /abastecimentos/veiculo/:id` | ✅ | ❌ | 🔗⁶ | ❌ | 🔗¹ | 🔗¹ | ❌ |
 | `GET /solicitacoes-viagem` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/minhas` | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ | 🔗⁴ |
 | `POST /solicitacoes-viagem` | ✅ | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ |
 | `GET /solicitacoes-viagem/:id/disponibilidade` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `PATCH /solicitacoes-viagem/:id/aprovar`, `/recusar` | 🔗⁵ | ❌ | 🔗⁵ | ❌ | ❌ | ❌ | ❌ |
 | `DELETE /solicitacoes-viagem/:id` (exclusão lógica elegível sem viagem vinculada, SCRUM-317) | ✅ | 🔗⁴ | ✅ | 🔗⁴ | ❌ | ❌ | ❌ |
-| `/manutencoes` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `/manutencoes` (todas, incluindo `GET /manutencoes` consolidado, filtrado, agregado e paginado no servidor, SCRUM-404) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `GET /documentos/vencimentos` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `GET` / `POST /documentos/veiculos/:veiculoId`, `PUT /documentos/veiculos/:veiculoId/:id` (SCRUM-402) | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `/multas` (todas) | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `GET /multas/resumo`, `GET /multas/conferencias/fontes`, `GET`/`POST /multas/:id/conferencias` | ✅ | ❌ | 🔗⁶ | ❌ | ❌ | ❌ | ❌ |
 | `GET /viagens/minhas` | ❌ | ❌ | ❌ | 🔗⁴ | ❌ | ❌ | ❌ |
@@ -66,7 +68,7 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 | `/notificacoes`: `GET vapid-public-key`, `POST subscribe`, `POST subscribe/status`, `DELETE unsubscribe`, `GET preferencias`, `PATCH preferencias/:codigo` (SCRUM-237) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `GET /notificacoes/metricas`: totais da fila e dos aparelhos, sem dado pessoal (SCRUM-241) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/unidades/gestores` (consulta e associação) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
-| `GET /dashboard` | ✅ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ |
+| `GET /dashboard` | ✅ | ❌ | ✅ | 🔗² | ❌ | ❌ | ❌ |
 | `/solicitacoes-svo` (todas, incluindo `DELETE /:id` exclusão lógica de internas elegíveis SCRUM-317, `GET /:id/detalhes-externos` mascarado e `POST /:id/detalhes-externos/revelar` auditado com `Cache-Control: private, no-store`, SCRUM-411) | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |
 | `GET /auditorias` | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/notificacoes` (central In-App) | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ | 🔗⁸ |
@@ -83,7 +85,7 @@ Rotas públicas do Portal SVO (atrás de flags independentes `PORTAL_SVO_ATIVO` 
 2. **Gestor SVO e a unidade SVO.** O perfil não basta. O Gestor SVO precisa estar **associado à unidade SVO** (`gestores_unidades`) para operar solicitações SVO, viagens e ordens SVO, veículos e motoristas. Sem a associação, recebe 403 "Você não está associado à unidade SVO". Implementação: `exigirAssociacaoSvo`.
 3. **Competência administrativa.** Administrador e Gestor de Frota analisam solicitações administrativas. Para reprogramação A6, o Gestor de Frota precisa estar associado à unidade da solicitação. O Gestor SVO acompanha os próprios pedidos administrativos.
 4. **Solicitações próprias.** `/minhas` devolve apenas as solicitações do usuário autenticado (`solicitante_id` do token).
-5. **Segregação de funções.** Ninguém aprova nem recusa uma solicitação criada por si mesmo, nem o Administrador. A resposta é 403 "Você não pode analisar uma solicitação criada por você".
+5. **Autoaprovação por competência (SCRUM-321).** Administrador e Gestor de Frota podem aprovar ou recusar solicitações administrativas criadas por si mesmos, dentro de sua competência, mantendo a solicitação em `APROVADA` até o agendamento e registrando o autor real na auditoria. Solicitante e Gestor SVO continuam impedidos de aprovar ou recusar solicitações administrativas (próprias ou de terceiros), recebendo 403 "Você não tem permissão para analisar solicitações de viagem administrativas".
 6. **Tipo de operação.** O Gestor de Frota gerencia veículos e viagens da frota administrativa. O Gestor SVO gerencia os veículos e ordens SVO. O Administrador gerencia ambos. Na CNH de motoristas (SCRUM-308), vale o mesmo: o Gestor de Frota cadastra, lê o número integral e corrige só motoristas `FROTA`, o Gestor SVO associado só `SVO`, e o Administrador os dois. O tipo vem do perfil do usuário no servidor, nunca do corpo. O detalhe e a edição exigem vínculo cadastral compatível e respondem com 404 para registros fora da operação ou inexistentes. As rotas respondem 404 enquanto a escrita não for ativada, o que depende da confirmação institucional (`docs/scrum-308-cadastro-cnh.md`). As conferências da CNH (SCRUM-310) seguem a mesma competência; motorista fora da operação responde 404 sem dados, e as rotas respondem 404 enquanto `CONFERENCIA_CNH_ATIVA` estiver desligada (`docs/scrum-310-conferencia-cnh.md`). Na lista geral `GET /motoristas`, que continua operacional para os três gestores, o resumo `conferencia_cnh` é autorizado linha a linha com essa mesma política e omitido fora dela, mesmo quando o cliente filtra por outro tipo. Implementação: `motoristaService.tiposGerenciaveis`.
 7. **Viagens do motorista.** O motorista só lista, inicia e finaliza as próprias viagens ou ordens, e só do seu tipo de frota. O condutor designado pode solicitar dispensa de foto por fase. A decisão exige justificativa e é restrita a Administrador (ambas as operações), Gestor de Frota (Administrativo) ou Gestor SVO associado (SVO). O condutor que solicitou a dispensa fica impedido de decidi-la. A consulta de situação do motorista se limita ao seu registro e o arquivo fica disponível apenas aos gestores competentes.
 8. **Notificações.** Cada usuário, inclusive o Integrante SVO, só lista, conta e marca os próprios avisos, e só os da operação que o perfil alcança. O Gestor SVO precisa da associação para os avisos SVO. Aviso de outra pessoa responde 404. O conteúdo exige acesso atual ao registro de origem; sem ele, só aparece que houve um aviso (`docs/scrum-226-api-notificacoes.md`). Implementação: `notificacaoService`.
@@ -101,12 +103,14 @@ Outras proteções que já existiam:
 | Tema | Decisão | Base |
 |---|---|---|
 | Quem cria solicitação de viagem | Solicitante, Gestor de Frota, Gestor SVO e Administrador. Motoristas não. | O DVP (RF11) atribui o registro ao Usuário Institucional. Os gestores também pedem viagens para a própria unidade, e o motorista executa viagens, não as solicita. |
-| Autoaprovação | Bloqueada para todos os perfis | Segregação de funções (RN02: a análise é responsabilidade do gestor, não de quem solicitou) |
+| Autoaprovação | Permitida para Administrador e Gestor de Frota em solicitações administrativas; bloqueada para Solicitante e Gestor SVO | SCRUM-321: decisão por competência administrativa, mantendo auditoria nominal e separação entre aprovação e agendamento |
 | Vínculo motorista–veículo | Pelas viagens e ordens ativas | DVP: "consulta dos veículos a ele vinculados". Não há tabela de vínculo fixo. |
 | Gestor SVO | Exige associação à unidade SVO em todas as operações SVO | Consistência com o encaminhamento por unidade (BL15) |
 | Disponibilidade | Gestor de Frota e Administrador | RF16 |
 | Cadastro e correção de CNH (SCRUM-308) | Administrador nos dois tipos, Gestor de Frota no FROTA, Gestor SVO associado no SVO. **Pendente de confirmação institucional por ação e unidade.** | Regra 6 e descrição do perfil Gestor de Frota ("cadastros de motoristas") |
 | Conferência manual da CNH (SCRUM-310) | Mesma competência do cadastro de CNH. **Pendente de aceite da FSPH sobre responsáveis, finalidade, fontes, frequência e retenção.** | Regra 6; procedimento em `docs/scrum-310-conferencia-cnh.md` |
+| Veículos para Solicitante (SCRUM-326) | O perfil Solicitante não possui acesso a `GET /veiculos` nem às rotas `/veiculos/*` (recebe 403 no servidor; menu oculto e rota bloqueada por URL no frontend). | Matriz de acesso (`GET /veiculos` = ❌ para `SOL`), `veiculoRoutes.ts` e `matrizAcesso.test.ts` |
+| Conta de motorista vs cadastro operacional (SCRUM-314 / SCRUM-326) | Criar usuário com perfil `MOTORISTA_FROTA` ou `MOTORISTA_SVO` cria apenas a conta; a habilitação operacional (listagem em Motoristas e elegibilidade para escalação em viagens/ordens) exige cadastro válido de CNH pelo gestor competente. | Separação entre `usuarios` e `motoristas`, sem registros fictícios nem alocação sem CNH válida |
 
 ### Navegação da SCRUM-166
 

@@ -21,7 +21,7 @@ describe('ModalUsuario', () => {
     fireEvent.change(screen.getByLabelText(/E-mail Institucional \*/i), {
       target: { value: 'novo@teste.com' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Mínimo 8 dígitos (ex: Senha@123)'), {
+    fireEvent.change(screen.getByPlaceholderText('Mínimo de 8 caracteres'), {
       target: { value: 'Senha@123' },
     });
     fireEvent.change(screen.getByPlaceholderText('Digite a mesma senha'), {
@@ -56,7 +56,7 @@ describe('ModalUsuario', () => {
     fireEvent.change(screen.getByLabelText(/E-mail Institucional \*/i), {
       target: { value: 'novo@teste.com' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Mínimo 8 dígitos (ex: Senha@123)'), {
+    fireEvent.change(screen.getByPlaceholderText('Mínimo de 8 caracteres'), {
       target: { value: 'Senha@123' },
     });
     fireEvent.change(screen.getByPlaceholderText('Digite a mesma senha'), {
@@ -75,5 +75,39 @@ describe('ModalUsuario', () => {
       );
       expect(onClose).toHaveBeenCalled();
     });
+  });
+
+  it('deve barrar senha que excede 72 bytes UTF-8 mesmo com menos de 72 caracteres', async () => {
+    const onSalvar = vi.fn();
+    const onClose = vi.fn();
+
+    render(
+      <ModalUsuario
+        emailsExistentes={[]}
+        onClose={onClose}
+        onSalvar={onSalvar}
+      />,
+    );
+
+    const senhaMultiByte = 'Aa1!' + 'é'.repeat(35);
+    fireEvent.change(screen.getByLabelText(/Nome Completo \*/i), {
+      target: { value: 'Novo Usuario' },
+    });
+    fireEvent.change(screen.getByLabelText(/E-mail Institucional \*/i), {
+      target: { value: 'novo@teste.com' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Mínimo de 8 caracteres'), {
+      target: { value: senhaMultiByte },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Digite a mesma senha'), {
+      target: { value: senhaMultiByte },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Cadastrar Usuário/i }));
+
+    expect(
+      await screen.findByText(/A senha deve ter no máximo 72 bytes/i),
+    ).toBeInTheDocument();
+    expect(onSalvar).not.toHaveBeenCalled();
   });
 });

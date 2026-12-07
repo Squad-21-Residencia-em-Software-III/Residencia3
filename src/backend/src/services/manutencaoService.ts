@@ -1,5 +1,11 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
+import { PERFIS, type Perfil } from '../constants/perfis';
+import type {
+  HistoricoManutencaoQuery,
+  Paginado,
+  ResumoManutencoes,
+} from '../validators/historicoPaginadoSchema';
 import { ORDENS_SVO_EM_CURSO } from '../constants/statusOrdemSvo';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -15,8 +21,8 @@ import type {
   AtualizarManutencaoInput,
 } from '../validators/manutencaoSchemas';
 
-async function garantirVeiculoExiste(veiculoId: number) {
-  const veiculo = await db('veiculos').where({ id: veiculoId }).first();
+async function garantirVeiculoExiste(veiculoId: number, conexao: Knex = db) {
+  const veiculo = await conexao('veiculos').where({ id: veiculoId }).first();
   if (!veiculo) {
     throw new AppError('Veículo não encontrado', 404);
   }
@@ -117,7 +123,11 @@ export async function recalcularStatusVeiculo(
     .where({ veiculo_id: veiculoId, status: 'ALOCADA' })
     .first();
 
-  if (viagemAgendada || ordemAlocada) {
+  const deslocamentoPlanejado = await trx('deslocamentos_svo')
+    .where({ veiculo_id: veiculoId, status: 'PLANEJADO' })
+    .first('id');
+
+  if (viagemAgendada || ordemAlocada || deslocamentoPlanejado) {
     if (veiculo.status !== 'RESERVADO') {
       await trx('veiculos').where({ id: veiculoId }).update({ status: 'RESERVADO' });
     }
@@ -261,5 +271,39 @@ export const manutencaoService = {
   async listarPorVeiculo(veiculoId: number): Promise<ManutencaoDetalhada[]> {
     await garantirVeiculoExiste(veiculoId);
     return manutencaoModel.listarPorVeiculo(veiculoId);
+  },
+
+  // SCRUM-404: histórico consolidado, filtrado, agregado e paginado; Gestor de Frota só na frota administrativa.
+  // Transação READ ONLY REPEATABLE READ evita divergência entre validação de frota, resumo e página.
+  async listar(
+    query: HistoricoManutencaoQuery,
+    autor: { perfil: Perfil }
+  ): Promise<Paginado<ManutencaoDetalhada, ResumoManutencoes>> {
+    return db.transaction(
+      async (trx) => {
+        if (query.veiculo_id) {
+          const veiculo = await garantirVeiculoExiste(query.veiculo_id, trx);
+          if (autor.perfil !== PERFIS.ADMINISTRADOR && veiculo.tipo_frota !== 'ADMINISTRATIVA') {
+            throw new AppError('Acesso não autorizado a veículo SVO', 403);
+          }
+        }
+
+        return manutencaoModel.listarPaginado(
+          {
+            pagina: query.pagina,
+            limite: query.limite,
+            ...(query.veiculo_id ? { veiculoId: query.veiculo_id } : {}),
+            ...(query.tipo_manutencao ? { tipoManutencao: query.tipo_manutencao } : {}),
+            ...(query.status ? { status: query.status } : {}),
+            ...(query.data_inicio ? { dataInicio: query.data_inicio } : {}),
+            ...(query.data_fim ? { dataFim: query.data_fim } : {}),
+            ...(query.busca ? { busca: query.busca } : {}),
+            tiposFrota: autor.perfil === PERFIS.ADMINISTRADOR ? null : ['ADMINISTRATIVA'],
+          },
+          trx
+        );
+      },
+      { isolationLevel: 'repeatable read', readOnly: true }
+    );
   },
 };
