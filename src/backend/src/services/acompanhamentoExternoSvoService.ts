@@ -15,18 +15,23 @@ import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { UNIDADES } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import {
   acompanhamentoExternoSvoModel,
   type RegistroAcompanhamentoExternoRow,
 } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
+import { unidadeModel } from '../models/unidadeModel';
+import { authService } from './authService';
 import {
   LABELS_STATUS_PUBLICO_ACOMPANHAMENTO_SVO,
   chaveIdempotenciaCriacaoSchema,
+  codigoRecuperacaoAcessoSchema,
   credencialExternaSvoSchema,
   protocoloExternoSvoSchema,
   provaTentativaCriacaoSchema,
+  type EmitirRecuperacaoAcessoInput,
   type StatusPublicoAcompanhamentoSvo,
 } from '../validators/acompanhamentoExternoSvoSchemas';
 
@@ -38,8 +43,17 @@ export const JANELA_ACOMPANHAMENTO_APOS_ENCERRAMENTO_MS =
 // Janela curta do envelope cifrado para recuperar resposta perdida em falha de rede (15 minutos)
 export const JANELA_RECUPERACAO_TENTATIVA_MS = 15 * 60 * 1000;
 
+// Janela curta do código assistido de recuperação de acesso (30 minutos, uso único, máx. 5 tentativas - SCRUM-322)
+export const JANELA_CODIGO_RECUPERACAO_MS = 30 * 60 * 1000;
+export const MAX_TENTATIVAS_CODIGO_RECUPERACAO = 5;
+export const MAX_EMISSOES_RECUPERACAO_POR_HORA = 5;
+export const JANELA_LIMITE_EMISSOES_MINUTOS = 60;
+
 export const MENSAGEM_CREDENCIAL_EXTERNA_INVALIDA =
   'Não foi possível consultar a solicitação com os dados informados. Verifique o protocolo e a credencial secreta.';
+
+export const MENSAGEM_RECUPERACAO_ACESSO_INVALIDA =
+  'Não foi possível concluir a recuperação com os dados informados. Confira o código de recuperação e o contato cadastrado ou solicite um novo código ao atendimento da FSPH.';
 
 const ALFABETO_PROTOCOLO = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const COMPRIMENTO_SUFIXO_PROTOCOLO = 12;
@@ -320,6 +334,108 @@ export function gerarSegredoCredencialExterna(): string {
   return randomBytes(BYTES_SEGREDO_CREDENCIAL).toString('base64url');
 }
 
+export function gerarCodigoRecuperacaoAcesso(): string {
+  const grupos: string[] = [];
+  for (let g = 0; g < 5; g += 1) {
+    let bloco = '';
+    for (let i = 0; i < 4; i += 1) {
+      bloco += ALFABETO_PROTOCOLO[randomInt(ALFABETO_PROTOCOLO.length)];
+    }
+    grupos.push(bloco);
+  }
+  return grupos.join('-');
+}
+
+export function calcularDigestCodigoRecuperacao(
+  codigo: string,
+  versao: number = env.credencialExternaSvo.versaoAtual
+): string {
+  const limpo = codigo.trim().toUpperCase();
+  const segredo = obterSegredoCredencialPorVersao(versao);
+  if (!segredo) {
+    return DIGEST_FICTICIO_ANTI_ENUMERACAO;
+  }
+  return createHmac('sha256', `${segredo}:svo-recuperacao-codigo-v${versao}`)
+    .update(limpo, 'utf8')
+    .digest('hex');
+}
+
+function calcularDigestsCandidatosCodigoRecuperacao(codigo: string): string[] {
+  const config = env.credencialExternaSvo;
+  const versoes = new Set<number>([
+    config.versaoAtual,
+    ...Object.keys(config.segredosAnteriores)
+      .map((v) => Number(v))
+      .filter((v) => Number.isInteger(v) && v >= 1),
+  ]);
+  return [...versoes].map((versao) => calcularDigestCodigoRecuperacao(codigo, versao));
+}
+
+function hashValorNormalizado(valor: string): string {
+  return createHash('sha256').update(valor, 'utf8').digest('hex');
+}
+
+function contatoConfereComCadastro(
+  contatoInformado: string,
+  emailCadastrado: string | null | undefined,
+  telefoneCadastrado: string | null | undefined
+): boolean {
+  const limpo = contatoInformado.trim();
+  const emailInformado = limpo.toLowerCase();
+  const emailSalvo = (emailCadastrado ?? '').trim().toLowerCase();
+  const emailIgual = compararDigestsTempoConstante(
+    hashValorNormalizado(`email:${emailInformado}`),
+    emailSalvo ? hashValorNormalizado(`email:${emailSalvo}`) : DIGEST_FICTICIO_ANTI_ENUMERACAO
+  );
+  const formatoEmail = emailInformado.includes('@') && !/\s/.test(emailInformado);
+
+  const telefoneFormato = !limpo.includes('@') && /^[0-9+() .-]+$/.test(limpo);
+  const digitosInformados = limpo.replace(/\D/g, '');
+  const digitosSalvos = (telefoneCadastrado ?? '').replace(/\D/g, '');
+  const telefoneIgual = compararDigestsTempoConstante(
+    hashValorNormalizado(`tel:${digitosInformados}`),
+    digitosSalvos.length >= 8
+      ? hashValorNormalizado(`tel:${digitosSalvos}`)
+      : DIGEST_FICTICIO_ANTI_ENUMERACAO
+  );
+
+  const bateEmail = formatoEmail && emailSalvo.length >= 5 && emailIgual;
+  const bateTelefone =
+    telefoneFormato &&
+    digitosInformados.length >= 8 &&
+    digitosInformados.length <= 15 &&
+    digitosSalvos.length >= 8 &&
+    telefoneIgual;
+
+  return bateEmail || bateTelefone;
+}
+
+function erroRecuperacaoAcessoInvalida(): AppError {
+  return new AppError(
+    MENSAGEM_RECUPERACAO_ACESSO_INVALIDA,
+    401,
+    'RECUPERACAO_ACESSO_INVALIDA'
+  );
+}
+
+function dentroDaJanelaPublica(
+  status: RegistroAcompanhamentoExternoRow['status_solicitacao'],
+  encerradoOperacionalEm: Date | string | null,
+  consultaPublicaExpiraEm: Date | string | null,
+  referencia: Date
+): boolean {
+  const terminal = ['CONCLUIDA', 'RECUSADA', 'CANCELADA'].includes(status);
+  const encerrado = paraDataValida(encerradoOperacionalEm);
+  const limite = paraDataValida(consultaPublicaExpiraEm);
+  if (terminal && (!encerrado || !limite)) {
+    return false;
+  }
+  if (limite && referencia.getTime() >= limite.getTime()) {
+    return false;
+  }
+  return true;
+}
+
 export function mapearStatusPublicoAcompanhamentoSvo(
   registro: Pick<
     RegistroAcompanhamentoExternoRow,
@@ -552,6 +668,12 @@ export const acompanhamentoExternoSvoService = {
     }
 
     const versaoAtual = env.credencialExternaSvo.versaoAtual;
+    if (!obterSegredoCredencialPorVersao(versaoAtual)) {
+      throw new AppError(
+        'Configuração de chave indisponível para emitir credencial externa',
+        500
+      );
+    }
     const payloadDigest = calcularDigestPayloadCriacao(input.payloadNormalizado);
     const provaDigest = provaTentativa
       ? calcularDigestProvaTentativa(chaveIdempotencia, provaTentativa, versaoAtual)
@@ -824,17 +946,34 @@ export const acompanhamentoExternoSvoService = {
       throw new Error('A autorização sem registro de acesso exige a transação da operação');
     }
     if (opcoes?.registrarAcesso === false) {
-      const autorizada = await acompanhamentoExternoSvoModel.bloquearCredencialAtiva(
-        registro.solicitacao_id, agora, conexao
-      );
+      const autorizada =
+        registro.credencial_rotacionada_id != null
+          ? await acompanhamentoExternoSvoModel.bloquearCredencialAtiva(
+              registro.solicitacao_id,
+              agora,
+              conexao,
+              registro.credencial_rotacionada_id
+            )
+          : await acompanhamentoExternoSvoModel.bloquearCredencialAtiva(
+              registro.solicitacao_id,
+              agora,
+              conexao
+            );
       if (!autorizada) throw erroCredencialInvalida();
     } else {
       const acessoAutorizado =
-        await acompanhamentoExternoSvoModel.registrarAcessoValidoSeAutorizado(
-          registro.solicitacao_id,
-          agora,
-          conexao
-        );
+        registro.credencial_rotacionada_id != null
+          ? await acompanhamentoExternoSvoModel.registrarAcessoValidoSeAutorizado(
+              registro.solicitacao_id,
+              agora,
+              conexao,
+              registro.credencial_rotacionada_id
+            )
+          : await acompanhamentoExternoSvoModel.registrarAcessoValidoSeAutorizado(
+              registro.solicitacao_id,
+              agora,
+              conexao
+            );
       if (!acessoAutorizado) {
         throw erroCredencialInvalida();
       }
@@ -899,12 +1038,58 @@ export const acompanhamentoExternoSvoService = {
   },
 
   /**
+   * Revalida dentro da mesma transação (ordem canônica usuarios FOR SHARE -> gestores_unidades FOR SHARE)
+   * que a conta, o perfil, a sessão e a associação à unidade SVO seguem vigentes até o commit.
+   */
+  async revalidarAutoridadeAtendenteSvo(
+    trx: Knex.Transaction,
+    autor: { id: number; perfil: Perfil; tokenOperacional?: string }
+  ): Promise<void> {
+    if (autor.tokenOperacional) {
+      await trx('usuarios').where({ id: autor.id }).forShare().first('id');
+      const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx);
+      if (
+        atual.id !== autor.id ||
+        (atual.perfil !== PERFIS.ADMINISTRADOR && atual.perfil !== PERFIS.GESTOR_SVO)
+      ) {
+        throw new AppError(
+          'Você não tem permissão para executar esta operação externa SVO',
+          403
+        );
+      }
+      if (
+        atual.perfil === PERFIS.GESTOR_SVO &&
+        !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, atual.id, trx, true))
+      ) {
+        throw new AppError('Você não está associado à unidade SVO', 403);
+      }
+      return;
+    }
+
+    if (
+      autor.perfil !== PERFIS.ADMINISTRADOR &&
+      autor.perfil !== PERFIS.GESTOR_SVO
+    ) {
+      throw new AppError(
+        'Você não tem permissão para executar esta operação externa SVO',
+        403
+      );
+    }
+    if (
+      autor.perfil === PERFIS.GESTOR_SVO &&
+      !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, autor.id, trx, true))
+    ) {
+      throw new AppError('Você não está associado à unidade SVO', 403);
+    }
+  },
+
+  /**
    * Revoga explicitamente a credencial externa de uma solicitacao SVO (uso interno por GESTOR_SVO ou ADMINISTRADOR).
    */
   async revogarCredencial(
     solicitacaoId: number,
     motivo: string,
-    autor: { id: number; perfil: Perfil }
+    autor: { id: number; perfil: Perfil; tokenOperacional?: string }
   ): Promise<{ solicitacao_id: number; revogada_em: string }> {
     if (
       autor.perfil !== PERFIS.ADMINISTRADOR &&
@@ -917,6 +1102,8 @@ export const acompanhamentoExternoSvoService = {
     }
 
     return db.transaction(async (trx) => {
+      await this.revalidarAutoridadeAtendenteSvo(trx, autor);
+
       const revogada = await acompanhamentoExternoSvoModel.revogarCredencial(
         solicitacaoId,
         motivo.trim(),
@@ -944,5 +1131,308 @@ export const acompanhamentoExternoSvoService = {
         revogada_em: new Date(revogada.revogada_em!).toISOString(),
       };
     });
+  },
+
+  /**
+   * Emite código de recuperação de uso único (30 min, máx. 5 tentativas) após verificação
+   * presencial/institucional de identidade por atendente autorizado (SCRUM-322).
+   * Não recupera segredo antigo em texto puro e nunca grava código ou PII em auditoria/logs.
+   */
+  async emitirCodigoRecuperacaoAssistida(
+    solicitacaoId: number,
+    input: EmitirRecuperacaoAcessoInput,
+    autor: { id: number; perfil: Perfil; tokenOperacional?: string },
+    opcoes?: { agora?: Date }
+  ): Promise<{
+    solicitacao_id: number;
+    protocolo: string;
+    codigo_recuperacao: string;
+    canal_verificacao: EmitirRecuperacaoAcessoInput['canal_verificacao'];
+    emitido_em: string;
+    expira_em: string;
+  }> {
+    if (
+      autor.perfil !== PERFIS.ADMINISTRADOR &&
+      autor.perfil !== PERFIS.GESTOR_SVO
+    ) {
+      throw new AppError(
+        'Você não tem permissão para emitir códigos de recuperação externa SVO',
+        403
+      );
+    }
+
+    return db.transaction(async (trx) => {
+      await this.revalidarAutoridadeAtendenteSvo(trx, autor);
+
+      const elegibilidade =
+        await acompanhamentoExternoSvoModel.buscarDadosElegibilidadeRecuperacao(
+          solicitacaoId,
+          trx
+        );
+      if (!elegibilidade || elegibilidade.canal_origem !== 'EXTERNA' || !elegibilidade.protocolo) {
+        throw new AppError('Solicitação externa SVO não encontrada', 404);
+      }
+
+      if (elegibilidade.anonimizado_em !== null || elegibilidade.expurgado_em !== null) {
+        throw new AppError(
+          'Solicitação externa indisponível após o ciclo de retenção de dados.',
+          404,
+          'SOLICITACAO_RETIDA'
+        );
+      }
+
+      if (elegibilidade.credencial_revogada_administrativamente) {
+        throw new AppError(
+          'O acesso externo desta solicitação foi revogado administrativamente e não pode ser restabelecido pela recuperação ordinária.',
+          409,
+          'CREDENCIAL_EXTERNA_REVOGADA'
+        );
+      }
+
+      const referencia = opcoes?.agora ?? paraDataValida(elegibilidade.verificada_em) ?? new Date();
+      if (
+        !dentroDaJanelaPublica(
+          elegibilidade.status_solicitacao,
+          elegibilidade.encerrado_operacional_em,
+          elegibilidade.consulta_publica_expira_em,
+          referencia
+        )
+      ) {
+        throw new AppError(
+          'O prazo de acompanhamento público desta solicitação já foi encerrado.',
+          409,
+          'PRAZO_ACOMPANHAMENTO_ENCERRADO'
+        );
+      }
+
+      const emissoesRecentes =
+        await acompanhamentoExternoSvoModel.contarEmissoesRecentesRecuperacao(
+          solicitacaoId,
+          JANELA_LIMITE_EMISSOES_MINUTOS,
+          referencia,
+          trx
+        );
+      if (emissoesRecentes >= MAX_EMISSOES_RECUPERACAO_POR_HORA) {
+        throw new AppError(
+          'Limite de emissões de código de recuperação atingido para esta solicitação. Aguarde antes de emitir novamente.',
+          429,
+          'LIMITE_EMISSOES_RECUPERACAO_ATINGIDO'
+        );
+      }
+
+      const versaoChave = env.credencialExternaSvo.versaoAtual;
+      if (!obterSegredoCredencialPorVersao(versaoChave)) {
+        throw new AppError(
+          'Configuração de chave indisponível para emitir código de recuperação',
+          500
+        );
+      }
+
+      await acompanhamentoExternoSvoModel.cancelarRecuperacoesAtivas(
+        solicitacaoId,
+        'SUBSTITUIDO_POR_NOVA_EMISSAO',
+        opcoes?.agora,
+        trx
+      );
+
+      const codigoRecuperacao = gerarCodigoRecuperacaoAcesso();
+      const codigoDigest = calcularDigestCodigoRecuperacao(codigoRecuperacao, versaoChave);
+      const emitidoEm = referencia;
+      const expiraEm = new Date(emitidoEm.getTime() + JANELA_CODIGO_RECUPERACAO_MS);
+
+      const emitida = await acompanhamentoExternoSvoModel.inserirRecuperacaoAcesso(
+        {
+          solicitacao_id: solicitacaoId,
+          codigo_digest: codigoDigest,
+          versao_chave: versaoChave,
+          canal_verificacao: input.canal_verificacao,
+          motivo: input.motivo.trim(),
+          emitido_por: autor.id,
+          emitido_em: emitidoEm,
+          expira_em: expiraEm,
+        },
+        trx
+      );
+
+      await auditoriaModel.registrar(
+        {
+          usuario_id: autor.id,
+          acao: `EMITIU_CODIGO_RECUPERACAO_SVO_EXTERNO solicitacao_id=${solicitacaoId} canal=${input.canal_verificacao}`,
+          modulo: MODULOS_AUDITORIA.SOLICITACOES_SVO,
+        },
+        trx
+      );
+
+      return {
+        solicitacao_id: solicitacaoId,
+        protocolo: elegibilidade.protocolo,
+        codigo_recuperacao: codigoRecuperacao,
+        canal_verificacao: emitida.canal_verificacao,
+        emitido_em: new Date(emitida.emitido_em).toISOString(),
+        expira_em: new Date(emitida.expira_em).toISOString(),
+      };
+    });
+  },
+
+  /**
+   * Conclui a recuperação pública de acesso (SCRUM-322):
+   * - Exige código de uso único válido + confirmação do contato cadastrado (e-mail ou telefone).
+   * - Protege contra enumeração, expiração, reuso, excesso de tentativas e concorrência.
+   * - Emite nova credencial secreta (256 bits) e revoga a credencial anterior na mesma transação.
+   * - Retorna protocolo + nova credencial uma única vez; nunca grava segredo nem contato em auditoria/logs.
+   */
+  async concluirRecuperacaoAcesso(
+    codigoBruto: string,
+    contatoConfirmacao: string,
+    opcoes?: { agora?: Date }
+  ): Promise<{
+    protocolo: string;
+    credencial: string;
+    emitida_em: string;
+    versao_credencial: number;
+    sequencia: number;
+  }> {
+    const validacaoCodigo = codigoRecuperacaoAcessoSchema.safeParse(codigoBruto);
+    const contatoLimpo = typeof contatoConfirmacao === 'string' ? contatoConfirmacao.trim() : '';
+    const contatoValido =
+      contatoLimpo.length >= 5 &&
+      contatoLimpo.length <= 255 &&
+      !/[\u0000-\u001f\u007f]/.test(contatoLimpo);
+
+    if (!validacaoCodigo.success || !contatoValido) {
+      const digestDummy = calcularDigestCodigoRecuperacao(codigoBruto || 'codigo-invalido');
+      compararDigestsTempoConstante(digestDummy, DIGEST_FICTICIO_ANTI_ENUMERACAO);
+      contatoConfereComCadastro(contatoLimpo, null, null);
+      throw erroRecuperacaoAcessoInvalida();
+    }
+
+    const codigo = validacaoCodigo.data;
+    const digestsCandidatos = calcularDigestsCandidatosCodigoRecuperacao(codigo);
+
+    const resultado = await db.transaction(async (trx) => {
+      const recuperacao =
+        await acompanhamentoExternoSvoModel.buscarRecuperacaoPorDigestsParaAtualizar(
+          digestsCandidatos,
+          trx
+        );
+
+      const digestEsperado = recuperacao?.codigo_digest ?? DIGEST_FICTICIO_ANTI_ENUMERACAO;
+      const versaoChaveCodigo = recuperacao?.versao_chave ?? env.credencialExternaSvo.versaoAtual;
+      const digestParaVersao = calcularDigestCodigoRecuperacao(
+        codigo,
+        versaoChaveCodigo
+      );
+      const chaveCodigoDisponivel = Boolean(obterSegredoCredencialPorVersao(versaoChaveCodigo));
+      const codigoConfere =
+        chaveCodigoDisponivel &&
+        compararDigestsTempoConstante(digestParaVersao, digestEsperado);
+      const contatoConfere = contatoConfereComCadastro(
+        contatoLimpo,
+        recuperacao?.email_solicitante,
+        recuperacao?.telefone_solicitante
+      );
+
+      if (!recuperacao || !codigoConfere) {
+        return { concluida: false as const };
+      }
+
+      const referencia = opcoes?.agora ?? paraDataValida(recuperacao.verificada_em) ?? new Date();
+      const expiraEm = paraDataValida(recuperacao.expira_em);
+      const ativa =
+        recuperacao.usado_em === null &&
+        recuperacao.cancelado_em === null &&
+        recuperacao.tentativas_falhas < MAX_TENTATIVAS_CODIGO_RECUPERACAO &&
+        expiraEm !== null &&
+        referencia.getTime() < expiraEm.getTime();
+
+      const elegivel =
+        recuperacao.canal_origem === 'EXTERNA' &&
+        Boolean(recuperacao.protocolo) &&
+        recuperacao.anonimizado_em === null &&
+        recuperacao.expurgado_em === null &&
+        !recuperacao.credencial_revogada_administrativamente &&
+        dentroDaJanelaPublica(
+          recuperacao.status_solicitacao,
+          recuperacao.encerrado_operacional_em,
+          recuperacao.consulta_publica_expira_em,
+          referencia
+        );
+
+      if (!ativa || !elegivel) {
+        return { concluida: false as const };
+      }
+
+      if (!contatoConfere) {
+        await acompanhamentoExternoSvoModel.registrarTentativaFalhaRecuperacao(
+          recuperacao.id,
+          MAX_TENTATIVAS_CODIGO_RECUPERACAO,
+          opcoes?.agora,
+          trx
+        );
+        return { concluida: false as const };
+      }
+
+      const novaCredencial = gerarSegredoCredencialExterna();
+      const versaoCredencial = env.credencialExternaSvo.versaoAtual;
+      if (!obterSegredoCredencialPorVersao(versaoCredencial)) {
+        throw new AppError(
+          'Configuração de chave indisponível para concluir rotação da credencial externa',
+          500
+        );
+      }
+      const segredoDigest = calcularDigestCredencialExterna(
+        novaCredencial,
+        'HMAC-SHA-256',
+        versaoCredencial
+      );
+
+      const rotacionada =
+        await acompanhamentoExternoSvoModel.concluirRecuperacaoERotacionarCredencial(
+          {
+            recuperacaoId: recuperacao.id,
+            solicitacaoId: recuperacao.solicitacao_id,
+            segredoDigest,
+            algoritmoDigest: 'HMAC-SHA-256',
+            versaoCredencial,
+            limiteTentativas: MAX_TENTATIVAS_CODIGO_RECUPERACAO,
+            agora: opcoes?.agora,
+          },
+          trx
+        );
+
+      if (!rotacionada) {
+        return { concluida: false as const };
+      }
+
+      await auditoriaModel.registrar(
+        {
+          usuario_id: null,
+          acao: `CONCLUIU_RECUPERACAO_ACESSO_SVO_EXTERNO solicitacao_id=${recuperacao.solicitacao_id} sequencia=${rotacionada.sequencia}`,
+          modulo: MODULOS_AUDITORIA.SOLICITACOES_SVO,
+        },
+        trx
+      );
+
+      return {
+        concluida: true as const,
+        protocolo: recuperacao.protocolo!,
+        credencial: novaCredencial,
+        emitida_em: new Date(rotacionada.emitida_em).toISOString(),
+        versao_credencial: rotacionada.versao_credencial,
+        sequencia: rotacionada.sequencia,
+      };
+    });
+
+    if (!resultado.concluida) {
+      throw erroRecuperacaoAcessoInvalida();
+    }
+
+    return {
+      protocolo: resultado.protocolo,
+      credencial: resultado.credencial,
+      emitida_em: resultado.emitida_em,
+      versao_credencial: resultado.versao_credencial,
+      sequencia: resultado.sequencia,
+    };
   },
 };

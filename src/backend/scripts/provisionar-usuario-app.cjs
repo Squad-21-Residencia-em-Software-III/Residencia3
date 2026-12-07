@@ -4,8 +4,10 @@ const knex = require('knex');
 const {
   aplicarPrivilegiosSolicitacoesExternasSvo,
   aplicarPrivilegiosAlteracoesExternasSvo,
+  aplicarPrivilegiosRecuperacaoAcessoSvo,
   DADOS,
   ALTERACOES,
+  RECUPERACOES_ACESSO,
 } = require('../database/privilegiosSolicitacoesExternasSvo.cjs');const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
 const knexConfig = require('../knexfile');
 
@@ -233,6 +235,18 @@ async function inspecionarEstadoRole(conexao, appUser) {
          WHEN to_regclass('public.solicitacoes_svo_recuperacoes_tentativa') IS NOT NULL THEN
            has_table_privilege(?, 'public.solicitacoes_svo_recuperacoes_tentativa', 'DELETE')
          ELSE false
+       END
+       OR
+       CASE
+         WHEN to_regclass('public.solicitacoes_svo_recuperacoes_acesso') IS NOT NULL THEN
+           has_table_privilege(?, 'public.solicitacoes_svo_recuperacoes_acesso', 'DELETE')
+         ELSE false
+       END
+       OR
+       CASE
+         WHEN to_regclass('public.solicitacoes_svo_credenciais_rotacionadas') IS NOT NULL THEN
+           has_table_privilege(?, 'public.solicitacoes_svo_credenciais_rotacionadas', 'DELETE')
+         ELSE false
        END AS pode_deletar_dados_externos_svo,
        CASE
          WHEN to_regclass('public.conferencias_cnh') IS NOT NULL THEN
@@ -241,6 +255,8 @@ async function inspecionarEstadoRole(conexao, appUser) {
          ELSE false
        END AS pode_alterar_conferencias_cnh`,
     [
+      appUser,
+      appUser,
       appUser,
       appUser,
       appUser,
@@ -502,7 +518,16 @@ async function provisionarUsuarioAplicacao() {
         await aplicarPrivilegiosAlteracoesExternasSvo(
           trx,
           'public',
-        appUser,
+          appUser,
+        );
+      }
+
+      // SCRUM-322 — Proteção de recuperação assistida e credenciais rotacionadas SVO
+      if (await trx.schema.withSchema('public').hasTable(RECUPERACOES_ACESSO)) {
+        await aplicarPrivilegiosRecuperacaoAcessoSvo(
+          trx,
+          'public',
+          appUser,
         );
       }
 
