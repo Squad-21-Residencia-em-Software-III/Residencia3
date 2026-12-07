@@ -10,11 +10,12 @@ import {
   PlacaMercosul,
   SearchInput,
   SeletorOperacao,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
 } from '../components/ui';
-import type { BadgeTone } from '../components/ui';
+import type { BadgeTone, SortDirection } from '../components/ui';
 import type { NovoVeiculoInput, StatusVeiculo, TipoFrota, Veiculo } from '../types/veiculo';
 import type { NovoAbastecimentoInput } from '../types/abastecimento';
 import type { NovaMultaInput } from '../types/multa';
@@ -39,6 +40,58 @@ const STATUS_MAP: Record<StatusVeiculo, { label: string; tone: BadgeTone }> = {
   MANUTENCAO: { label: 'Manutenção', tone: 'danger' },
   INATIVO: { label: 'Inativo', tone: 'neutral' },
 };
+
+type ColunaOrdenavelVeiculo = 'placa' | 'modelo' | 'capacidade' | 'cabine' | 'km' | 'status';
+
+type OrdenacaoVeiculos = { coluna: ColunaOrdenavelVeiculo; direcao: SortDirection };
+
+// Padrão ao abrir: por status, com os disponíveis primeiro
+const ORDENACAO_PADRAO_VEICULOS: OrdenacaoVeiculos = { coluna: 'status', direcao: 'asc' };
+
+// Ordem operacional do status (a mesma dos indicadores do topo), não a alfabética
+const ORDEM_STATUS: Record<StatusVeiculo, number> = {
+  DISPONIVEL: 0,
+  RESERVADO: 1,
+  EM_USO: 2,
+  MANUTENCAO: 3,
+  INATIVO: 4,
+};
+
+/** Valor que cada coluna ordena: o mesmo dado que a célula exibe. */
+const VALOR_ORDENACAO_VEICULO: Record<
+  ColunaOrdenavelVeiculo,
+  (v: Veiculo) => string | number | null
+> = {
+  placa: (v) => v.placa,
+  modelo: (v) => v.modelo,
+  capacidade: (v) => v.capacidade_maxima,
+  cabine: (v) => v.lotacao_cabine ?? null,
+  km: (v) => v.km_atual,
+  status: (v) => ORDEM_STATUS[v.status] ?? Number.MAX_SAFE_INTEGER,
+};
+
+function ordenarVeiculos(lista: Veiculo[], { coluna, direcao }: OrdenacaoVeiculos): Veiculo[] {
+  const valor = VALOR_ORDENACAO_VEICULO[coluna];
+  const sinal = direcao === 'asc' ? 1 : -1;
+  const porPlaca = (a: Veiculo, b: Veiculo) =>
+    a.placa.localeCompare(b.placa, 'pt-BR', { sensitivity: 'base', numeric: true });
+  return [...lista].sort((a, b) => {
+    const va = valor(a);
+    const vb = valor(b);
+    // Sem valor (ex.: cabine não informada) fica no fim nas duas direções
+    if (va === null || vb === null) {
+      if (va !== vb) return va === null ? 1 : -1;
+    } else {
+      const diferenca =
+        typeof va === 'number' && typeof vb === 'number'
+          ? va - vb
+          : String(va).localeCompare(String(vb), 'pt-BR', { sensitivity: 'base', numeric: true });
+      if (diferenca !== 0) return sinal * diferenca;
+    }
+    // Empate: pela placa
+    return porPlaca(a, b);
+  });
+}
 
 /**
  * Quem tem acesso aos detalhes vê a gestão completa da frota; o Solicitante vê só os
@@ -191,6 +244,17 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
     };
   }, [veiculos]);
 
+  const [ordenacao, setOrdenacao] = useState<OrdenacaoVeiculos>(ORDENACAO_PADRAO_VEICULOS);
+  // 1º clique numa coluna: crescente; cliques seguintes alternam crescente/decrescente
+  const alternarOrdenacao = (coluna: ColunaOrdenavelVeiculo) =>
+    setOrdenacao((atual) =>
+      atual.coluna === coluna
+        ? { coluna, direcao: atual.direcao === 'asc' ? 'desc' : 'asc' }
+        : { coluna, direcao: 'asc' },
+    );
+  const direcaoDe = (coluna: ColunaOrdenavelVeiculo) =>
+    ordenacao.coluna === coluna ? ordenacao.direcao : undefined;
+
   // Filtragem combinada por Busca e Status (a aba já define a frota)
   const veiculosFiltrados = useMemo(() => {
     return veiculos.filter((v) => {
@@ -204,6 +268,11 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
       return true;
     });
   }, [veiculos, filtroStatus, busca]);
+
+  const veiculosOrdenados = useMemo(
+    () => ordenarVeiculos(veiculosFiltrados, ordenacao),
+    [veiculosFiltrados, ordenacao],
+  );
 
   const handleSalvarVeiculo = async (novo: NovoVeiculoInput) => {
     try {
@@ -328,12 +397,40 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
         <Table>
           <thead>
             <tr>
-              <th>Placa</th>
-              <th>Modelo</th>
-              <th>{textos.capacidade}</th>
-              {mostraCabine && <th>Cabine (pessoas)</th>}
-              {veKm && <th>Km Atual</th>}
-              <th>Status</th>
+              <SortableHeader
+                label="Placa"
+                direction={direcaoDe('placa')}
+                onSort={() => alternarOrdenacao('placa')}
+              />
+              <SortableHeader
+                label="Modelo"
+                direction={direcaoDe('modelo')}
+                onSort={() => alternarOrdenacao('modelo')}
+              />
+              <SortableHeader
+                label={textos.capacidade}
+                direction={direcaoDe('capacidade')}
+                onSort={() => alternarOrdenacao('capacidade')}
+              />
+              {mostraCabine && (
+                <SortableHeader
+                  label="Cabine (pessoas)"
+                  direction={direcaoDe('cabine')}
+                  onSort={() => alternarOrdenacao('cabine')}
+                />
+              )}
+              {veKm && (
+                <SortableHeader
+                  label="Km Atual"
+                  direction={direcaoDe('km')}
+                  onSort={() => alternarOrdenacao('km')}
+                />
+              )}
+              <SortableHeader
+                label="Status"
+                direction={direcaoDe('status')}
+                onSort={() => alternarOrdenacao('status')}
+              />
               <th>Ações</th>
             </tr>
           </thead>
@@ -369,7 +466,7 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
                 </td>
               </tr>
             ) : (
-              veiculosFiltrados.map((v) => {
+              veiculosOrdenados.map((v) => {
                 const statusInfo = STATUS_MAP[v.status] || {
                   label: v.status,
                   tone: 'neutral',
