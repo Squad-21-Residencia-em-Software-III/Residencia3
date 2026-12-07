@@ -7,6 +7,16 @@ import { authService } from '../services/authService';
 import { auditoriaService } from '../services/auditoriaService';
 import { PERFIS } from '../constants/perfis';
 
+vi.mock('../config/database', () => ({ db: { transaction: (executar: (trx: object) => unknown) => executar({}) } }));
+vi.mock('../models/classesAcessoModel', () => ({
+  classesAcessoModel: {
+    buscarAtor: async (id: number) => ({ id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: null, perfilAcessoId: id }),
+    buscarConcessoes: async (id: number) => id === 1 ? [
+      { codigo: 'auditoria.consultar', operacao: 'GLOBAL', alcance: 'GLOBAL', reservada: false, bloqueada: false },
+    ] : [],
+  },
+}));
+
 vi.mock('../services/authService', () => ({
   authService: {
     usuarioDoToken: vi.fn(),
@@ -68,7 +78,7 @@ describe('GET /api/auditorias', () => {
       totalPaginas: 1,
     });
 
-    expect(auditoriaService.listar).toHaveBeenCalledWith(1, 20);
+    expect(auditoriaService.listar).toHaveBeenCalledWith(1, 20, expect.any(Object));
   });
 
   it('deve permitir navegar entre páginas', async () => {
@@ -95,7 +105,7 @@ describe('GET /api/auditorias', () => {
       .set('Authorization', 'Bearer token-teste');
 
     expect(resposta.status).toBe(200);
-    expect(auditoriaService.listar).toHaveBeenCalledWith(2, 20);
+    expect(auditoriaService.listar).toHaveBeenCalledWith(2, 20, expect.any(Object));
     expect(resposta.body.dados).toHaveLength(1);
     expect(resposta.body.paginacao).toEqual({
       pagina: 2,
@@ -162,7 +172,7 @@ describe('GET /api/auditorias', () => {
       .set('Authorization', 'Bearer token-teste');
 
     expect(resposta.status).toBe(200);
-    expect(auditoriaService.listar).toHaveBeenCalledWith(1, 100);
+    expect(auditoriaService.listar).toHaveBeenCalledWith(1, 100, expect.any(Object));
   });
 
   it('deve retornar 500 sem expor detalhes internos', async () => {

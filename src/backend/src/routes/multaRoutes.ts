@@ -1,49 +1,51 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { multaController } from '../controllers/multaController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
-import { restringirFrotaAdministrativa } from '../middlewares/restringirFrotaAdministrativa';
+import { exigirCapacidade, restringirFrotaPorCapacidade } from '../middlewares/exigirCapacidade';
 
 export const multaRoutes = Router();
 
 multaRoutes.use(autenticar);
-multaRoutes.use(autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA));
 
-multaRoutes.get('/', multaController.listar);
-// Contagens no escopo do perfil (o gestor de frota conta só a frota administrativa).
-multaRoutes.get('/resumo', multaController.resumo);
-// Inventário das fontes oficiais de conferência (orientação; só as habilitadas aceitam registro).
-multaRoutes.get('/conferencias/fontes', multaController.fontesConferencia);
-// Sugestão somente leitura (BL25/RN17): barra veículo de outra frota antes de consultar.
+multaRoutes.get('/', exigirCapacidade('multas.consultar'), multaController.listar);
+multaRoutes.get('/resumo', exigirCapacidade('multas.consultar_resumo'), multaController.resumo);
+multaRoutes.get('/conferencias/fontes', exigirCapacidade('multas.consultar_fontes'), multaController.fontesConferencia);
 multaRoutes.get(
   '/candidatos-motorista',
-  restringirFrotaAdministrativa('veiculo-query'),
-  multaController.candidatosMotorista
+  exigirCapacidade('multas.consultar_candidatos'),
+  restringirFrotaPorCapacidade('multas.consultar_candidatos', 'veiculo-query'),
+  multaController.candidatosMotorista,
 );
-multaRoutes.get('/:id', restringirFrotaAdministrativa('multa'), multaController.buscarPorId);
+multaRoutes.get('/:id', exigirCapacidade('multas.consultar'), restringirFrotaPorCapacidade('multas.consultar', 'multa'), multaController.buscarPorId);
 multaRoutes.get(
   '/:id/historico-vinculo',
-  restringirFrotaAdministrativa('multa'),
-  multaController.historicoVinculo
+  exigirCapacidade('multas.consultar_vinculo'),
+  restringirFrotaPorCapacidade('multas.consultar_vinculo', 'multa'),
+  multaController.historicoVinculo,
 );
-// Conferência manual por órgão: histórico imutável, separado do pagamento interno.
 multaRoutes.get(
   '/:id/conferencias',
-  restringirFrotaAdministrativa('multa'),
-  multaController.listarConferencias
+  exigirCapacidade('multas.consultar_conferencias'),
+  restringirFrotaPorCapacidade('multas.consultar_conferencias', 'multa'),
+  multaController.listarConferencias,
 );
 multaRoutes.post(
   '/:id/conferencias',
-  restringirFrotaAdministrativa('multa'),
-  multaController.registrarConferencia
+  exigirCapacidade('multas.registrar_conferencia'),
+  restringirFrotaPorCapacidade('multas.registrar_conferencia', 'multa'),
+  multaController.registrarConferencia,
 );
-// Única via para gravar, corrigir ou remover o vínculo (exige confirmação, versão e motivo).
 multaRoutes.put(
   '/:id/vinculo-motorista',
-  restringirFrotaAdministrativa('multa'),
-  multaController.decidirVinculo
+  exigirCapacidade('multas.vincular_motorista'),
+  restringirFrotaPorCapacidade('multas.vincular_motorista', 'multa'),
+  multaController.decidirVinculo,
 );
-multaRoutes.post('/', restringirFrotaAdministrativa('veiculo-body'), multaController.criar);
-multaRoutes.put('/:id', restringirFrotaAdministrativa('multa'), multaController.atualizar);
-multaRoutes.delete('/:id', restringirFrotaAdministrativa('multa'), multaController.excluir);
+multaRoutes.post(
+  '/',
+  exigirCapacidade('multas.criar'),
+  restringirFrotaPorCapacidade('multas.criar', 'veiculo-body'),
+  multaController.criar,
+);
+multaRoutes.put('/:id', exigirCapacidade('multas.editar'), restringirFrotaPorCapacidade('multas.editar', 'multa'), multaController.atualizar);
+multaRoutes.delete('/:id', exigirCapacidade('multas.excluir'), restringirFrotaPorCapacidade('multas.excluir', 'multa'), multaController.excluir);

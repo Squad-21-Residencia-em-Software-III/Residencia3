@@ -1,5 +1,5 @@
 ﻿import type { Knex } from 'knex';
-import { PERFIS } from '../constants/perfis';
+import { usuariosComCapacidade } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 
 export interface VinculosViagemAdministrativa {
@@ -43,39 +43,19 @@ export async function buscarDestinatariosViagemAdministrativa(
 ): Promise<DestinatariosViagemAdministrativa> {
   const vinculos = await buscarVinculosViagemAdministrativa(trx, viagemId);
 
-  const usuarios = await trx('usuarios')
-    .whereIn('id', [
-      vinculos.motoristaUsuarioId,
-      vinculos.solicitanteUsuarioId,
-    ])
-    .where({ ativo: true })
-    .select('id', 'perfil');
+  const motorista = await usuariosComCapacidade(trx, 'viagens.consultar', 'ADM', {
+    somenteIds: [vinculos.motoristaUsuarioId],
+    apenasAlcances: ['VINCULADO'],
+  });
 
-  const motorista = usuarios
-    .filter((usuario) =>
-      usuario.id === vinculos.motoristaUsuarioId &&
-      usuario.perfil === PERFIS.MOTORISTA_FROTA
-    )
-    .map((usuario) => usuario.id as number);
+  const solicitante = await usuariosComCapacidade(trx, 'solicitacoes_adm.consultar_proprias', 'ADM', {
+    somenteIds: [vinculos.solicitanteUsuarioId],
+  });
 
-  const solicitante = usuarios
-    .filter((usuario) =>
-      usuario.id === vinculos.solicitanteUsuarioId &&
-      [
-        PERFIS.SOLICITANTE,
-        PERFIS.GESTOR_FROTA,
-        PERFIS.GESTOR_SVO,
-        PERFIS.ADMINISTRADOR,
-      ].includes(usuario.perfil)
-    )
-    .map((usuario) => usuario.id as number);
-
-  const gestores: number[] = await trx('usuarios')
-    .where({
-      perfil: PERFIS.GESTOR_FROTA,
-      ativo: true,
-    })
-    .pluck('id');
+  const gestores = await usuariosComCapacidade(trx, 'viagens.agendar', 'ADM', {
+    apenasAlcances: ['OPERACAO', 'UNIDADES'],
+    excluirCodigoLegado: ['ADMINISTRADOR'],
+  });
 
   return { motorista, solicitante, gestores };
 }

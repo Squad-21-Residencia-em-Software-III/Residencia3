@@ -106,6 +106,17 @@ async function provisionarRolesCron({ env = process.env, criarConexao = knex } =
       // A4: colunas consultadas e gravadas pela publicação transacional.
       await trx.raw('GRANT SELECT (solicitante_id) ON TABLE public.solicitacoes_viagem TO ??', [expUser]);
       await trx.raw('GRANT SELECT (id, perfil, ativo) ON TABLE public.usuarios TO ??', [expUser]);
+      await trx.raw('REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM ??', [expUser]);
+      await trx.raw(
+        `DO $$ BEGIN
+          IF to_regprocedure('public.rbac_usuarios_com_capacidade(text,text,text[],integer[],text[],boolean)') IS NOT NULL THEN
+            EXECUTE format(
+              'GRANT EXECUTE ON FUNCTION public.rbac_usuarios_com_capacidade(text, text, text[], integer[], text[], boolean) TO %I',
+              '${expUser}'
+            );
+          END IF;
+        END $$;`
+      );
       await trx.raw(
         'GRANT SELECT (id, usuario_id, chave_idempotencia), ' +
         'INSERT (usuario_id, tipo, titulo, mensagem, severidade, operacao, referencia_tipo, referencia_id, url_destino, chave_idempotencia) ' +

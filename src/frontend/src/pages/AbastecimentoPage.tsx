@@ -74,18 +74,21 @@ const PAGINACAO_INICIAL: PaginacaoHistorico = {
 };
 
 export default function AbastecimentoPage() {
-  const { usuario, geracaoSessao } = useAuth();
-  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  const { usuario, geracaoSessao, autorizacao } = useAuth();
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}:${autorizacao?.classe?.id ?? ''}:${autorizacao?.versao_autorizacao ?? ''}`;
   return <AbastecimentoPageConteudo key={chaveSessao} />;
 }
 
 function AbastecimentoPageConteudo() {
-  const { pode, podeNaFrota } = usePermissao();
+  const { pode, podeNaFrota, autorizacao, temCapacidade } = usePermissao();
   const podeRegistrar = pode('abastecimentos.registrar');
   const { usuario } = useAuth();
-  // SCRUM-404: o motorista só consulta o histórico de um veículo vinculado a ele, nunca "todos"
+  // SCRUM-404: quem tem somente alcance VINCULADO consulta um veículo vinculado por vez, nunca "todos"
   const exigeVeiculo =
-    usuario?.perfil === PERFIS.MOTORISTA_FROTA || usuario?.perfil === PERFIS.MOTORISTA_SVO;
+    autorizacao && temCapacidade
+      ? !temCapacidade('abastecimentos.consultar', { alcances: ['OPERACAO', 'UNIDADES'] }) &&
+        temCapacidade('abastecimentos.consultar', { alcances: ['VINCULADO'] })
+      : usuario?.perfil === PERFIS.MOTORISTA_FROTA || usuario?.perfil === PERFIS.MOTORISTA_SVO;
 
   const [abastecimentos, setAbastecimentos] = useState<Abastecimento[]>([]);
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);

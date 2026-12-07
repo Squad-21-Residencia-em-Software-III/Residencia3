@@ -51,7 +51,7 @@ const mockTrx = Object.assign(
       },
       first: async () => {
         if (tabela === 'veiculos') {
-          return estado.veiculo;
+          return estado.veiculo ? { tipo_frota: 'ADMINISTRATIVA', ...estado.veiculo } : undefined;
         }
         if (tabela === 'viagens_frota') {
           if (whereClause.status === 'EM_ANDAMENTO') {
@@ -89,7 +89,7 @@ vi.mock('../config/database', () => ({
     vi.fn((tabela: string) => ({
       where: () => ({
         first: async () => {
-          if (tabela === 'veiculos') return estado.veiculo;
+          if (tabela === 'veiculos') return estado.veiculo ? { tipo_frota: 'ADMINISTRATIVA', ...estado.veiculo } : undefined;
           if (tabela === 'fornecedores') return { id: 1, nome: 'Oficina Central' };
           return null;
         },
@@ -127,6 +127,17 @@ vi.mock('../models/auditoriaModel', () => ({
   },
 }));
 
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      2: 'GESTOR_FROTA',
+      3: 'GESTOR_SVO',
+    }),
+  };
+});
+
 import { manutencaoService, recalcularStatusVeiculo } from '../services/manutencaoService';
 import { manutencaoModel } from '../models/manutencaoModel';
 import { auditoriaModel } from '../models/auditoriaModel';
@@ -134,7 +145,7 @@ import { auditoriaModel } from '../models/auditoriaModel';
 describe('manutencaoService e recalcularStatusVeiculo', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    estado.veiculo = { id: 1, placa: 'ABC-1234', status: 'MANUTENCAO' };
+    estado.veiculo = { id: 1, placa: 'ABC-1234', tipo_frota: 'ADMINISTRATIVA', status: 'MANUTENCAO' };
     estado.outraManutencao = false;
     estado.viagemEmAndamento = null;
     estado.ordemEmAndamento = null;

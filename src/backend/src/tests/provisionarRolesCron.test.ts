@@ -40,7 +40,11 @@ function simularBanco({
     if (sql.includes('has_schema_privilege')) {
       return { rows: [{ pode_usar_public: true }] };
     }
-    if (sql.includes('information_schema.role_table_grants') || /^(CREATE|ALTER|REVOKE|GRANT) /.test(sql)) {
+    if (
+      sql.includes('information_schema.role_table_grants') ||
+      /^(CREATE|ALTER|REVOKE|GRANT) /.test(sql) ||
+      (/^DO \$\$ BEGIN/.test(sql.trim()) && sql.includes('public.rbac_usuarios_com_capacidade'))
+    ) {
       return { rows: [] };
     }
     throw new Error(`SQL inesperado no teste: ${sql}`);
@@ -214,6 +218,12 @@ describe('Provisionamento das roles de cron', () => {
       'GRANT USAGE ON SEQUENCE public.notificacoes_id_seq, public.notificacao_outbox_id_seq TO ??',
     ]);
     for (const [sql] of concessoesAvisos) expect(sql).not.toMatch(/\b(DELETE|UPDATE|TRUNCATE)\b/);
+    const concessaoFuncaoRbac = raw.mock.calls.filter(([sql]) =>
+      sql.includes('public.rbac_usuarios_com_capacidade'),
+    );
+    expect(concessaoFuncaoRbac).toHaveLength(1);
+    expect(concessaoFuncaoRbac[0][0]).toContain(expUser);
+    expect(concessaoFuncaoRbac[0][0]).not.toContain(retUser);
   });
 
   it('rejeita o provisionamento se a validação detectar privilégios excessivos', async () => {

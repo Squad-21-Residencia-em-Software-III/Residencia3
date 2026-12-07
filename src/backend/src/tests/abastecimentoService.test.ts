@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Knex } from 'knex';
+import type { AutorizacaoAtual } from '../services/autorizacaoService';
 import { PERFIS } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel.js';
 
@@ -81,6 +83,19 @@ const { mockDb, consultas, dbState } = vi.hoisted(() => {
 vi.mock('../config/database', () => ({
   db: mockDb,
 }));
+
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      999: 'GESTOR_FROTA',
+      100: 'MOTORISTA_FROTA',
+      888: 'MOTORISTA_FROTA',
+      200: 'MOTORISTA_SVO',
+    }),
+  };
+});
 
 vi.mock('../models/abastecimentoModel', () => ({
   abastecimentoModel: {
@@ -256,7 +271,7 @@ describe('abastecimentoService', () => {
         abastecimentoService.criar({ ...dadosBase, veiculo_id: 2 }, autor)
       ).rejects.toMatchObject({
         statusCode: 403,
-        message: expect.stringContaining('Motorista da frota administrativa não tem permissão para abastecer veículo SVO'),
+        message: expect.stringContaining('Acesso não autorizado a veículo SVO'),
       });
     });
 
@@ -267,7 +282,7 @@ describe('abastecimentoService', () => {
         abastecimentoService.criar({ ...dadosBase, veiculo_id: 1 }, autor)
       ).rejects.toMatchObject({
         statusCode: 403,
-        message: expect.stringContaining('Motorista SVO não tem permissão para abastecer veículo da frota administrativa'),
+        message: expect.stringContaining('Você não tem permissão para registrar abastecimento neste veículo'),
       });
     });
 
@@ -310,7 +325,7 @@ describe('abastecimentoService', () => {
     });
 
     it('não exige vínculo de viagem do Gestor de Frota', async () => {
-      const autor = { id: 1, perfil: PERFIS.GESTOR_FROTA };
+      const autor = { id: 999, perfil: PERFIS.GESTOR_FROTA };
 
       await abastecimentoService.criar(dadosBase, autor);
 
@@ -394,7 +409,6 @@ describe('abastecimentoService', () => {
 
       expect(resultado.litros).toBe('30.00');
       expect(abastecimentoModel.atualizar).not.toHaveBeenCalled();
-+
       expect(auditoriaModel.registrar).not.toHaveBeenCalled();
     });
     it('nega edição de registro legado sem autoria comprovada, mesmo com motorista associado', async () => {
@@ -420,19 +434,32 @@ describe('abastecimentoService', () => {
   });
 
   describe('listarPorVeiculo', () => {
+    const trx = mockDb as unknown as Knex.Transaction;
+    function ator(id: number, operacao: 'ADM' | 'SVO', alcance: 'OPERACAO' | 'VINCULADO'): AutorizacaoAtual {
+      return {
+        id, ativo: true, nome: 'Teste', estadoClasse: 'ATIVO', perfilAcessoId: 1,
+        perfilLegado: '', nomeClasse: 'Teste', codigoLegado: null, administradorOriginal: false,
+        versaoPermissoes: 1,
+        concessoes: [{
+          permissao_id: 1, codigo: 'abastecimentos.consultar', modulo: 'abastecimentos',
+          operacao, alcance, sensivel: false, reservada: false, bloqueada: false,
+        }],
+      };
+    }
+
     it('deve permitir listagem por ADMINISTRADOR para qualquer veículo', async () => {
-      const autor = { id: 1, perfil: PERFIS.ADMINISTRADOR };
-      const resultado = await abastecimentoService.listarPorVeiculo(1, autor);
+      const autor = ator(1, 'ADM', 'OPERACAO');
+      const resultado = await abastecimentoService.listarPorVeiculo(1, autor, trx);
 
       expect(resultado).toHaveLength(1);
       expect(resultado[0].veiculo_id).toBe(1);
     });
 
     it('deve lançar 403 se MOTORISTA_FROTA tentar listar abastecimentos de veículo SVO', async () => {
-      const autor = { id: 100, perfil: PERFIS.MOTORISTA_FROTA };
+      const autor = ator(100, 'ADM', 'VINCULADO');
 
       await expect(
-        abastecimentoService.listarPorVeiculo(2, autor)
+        abastecimentoService.listarPorVeiculo(2, autor, trx)
       ).rejects.toMatchObject({
         statusCode: 403,
         message: expect.stringContaining('Acesso não autorizado aos registros deste veículo'),
@@ -440,10 +467,10 @@ describe('abastecimentoService', () => {
     });
 
     it('deve lançar 403 se MOTORISTA_SVO tentar listar abastecimentos de veículo ADMINISTRATIVA', async () => {
-      const autor = { id: 200, perfil: PERFIS.MOTORISTA_SVO };
+      const autor = ator(200, 'SVO', 'VINCULADO');
 
       await expect(
-        abastecimentoService.listarPorVeiculo(1, autor)
+        abastecimentoService.listarPorVeiculo(1, autor, trx)
       ).rejects.toMatchObject({
         statusCode: 403,
         message: expect.stringContaining('Acesso não autorizado aos registros deste veículo'),
@@ -451,24 +478,24 @@ describe('abastecimentoService', () => {
     });
 
     it('deve permitir ao motorista listar os abastecimentos de veículo vinculado a ele', async () => {
-      const autor = { id: 100, perfil: PERFIS.MOTORISTA_FROTA };
+      const autor = ator(100, 'ADM', 'VINCULADO');
 
-      await expect(abastecimentoService.listarPorVeiculo(1, autor)).resolves.toHaveLength(1);
+      await expect(abastecimentoService.listarPorVeiculo(1, autor, trx)).resolves.toHaveLength(1);
     });
 
     it('deve lançar 403 se o motorista listar abastecimentos de veículo não vinculado a ele', async () => {
       vi.mocked(veiculoModel.idsVinculadosAoUsuarioMotorista).mockResolvedValueOnce([]);
-      const autor = { id: 100, perfil: PERFIS.MOTORISTA_FROTA };
+      const autor = ator(100, 'ADM', 'VINCULADO');
 
-      await expect(abastecimentoService.listarPorVeiculo(1, autor)).rejects.toMatchObject({ statusCode: 403 });
+      await expect(abastecimentoService.listarPorVeiculo(1, autor, trx)).rejects.toMatchObject({ statusCode: 403 });
       expect(abastecimentoModel.listarPorVeiculo).not.toHaveBeenCalled();
     });
 
     it('deve lançar 404 se o veículo não existir', async () => {
-      const autor = { id: 1, perfil: PERFIS.ADMINISTRADOR };
+      const autor = ator(1, 'ADM', 'OPERACAO');
 
       await expect(
-        abastecimentoService.listarPorVeiculo(9999, autor)
+        abastecimentoService.listarPorVeiculo(9999, autor, trx)
       ).rejects.toMatchObject({
         statusCode: 404,
         message: expect.stringContaining('Veículo não encontrado'),

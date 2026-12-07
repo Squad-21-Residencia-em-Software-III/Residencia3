@@ -8,6 +8,7 @@ import { veiculosApi } from '../../services/api/veiculosApi';
 import { motoristasApi } from '../../services/api/motoristasApi';
 import { mensagemDeErro } from '../../services/api/http';
 import { useAuth } from '../../contexts/AuthContext';
+import { usePermissao } from '../../utils/permissoes';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../../utils/veiculoPermitido';
 
 interface ModalAbastecimentoProps {
@@ -67,10 +68,15 @@ export function ModalAbastecimento({
       )
     : '';
   const { usuario } = useAuth();
+  const { autorizacao, temCapacidade } = usePermissao();
   const isMotorista =
     usuario?.tipo_usuario === 'MOTORISTA' ||
     usuario?.perfil === 'MOTORISTA_FROTA' ||
-    usuario?.perfil === 'MOTORISTA_SVO';
+    usuario?.perfil === 'MOTORISTA_SVO' ||
+    (Boolean(autorizacao && temCapacidade) &&
+      !temCapacidade(emEdicao ? 'abastecimentos.editar' : 'abastecimentos.criar', {
+        alcances: ['OPERACAO', 'UNIDADES'],
+      }));
 
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const [motoristas, setMotoristas] = useState<MotoristaIdentificacao[]>([]);

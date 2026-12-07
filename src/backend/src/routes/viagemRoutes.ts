@@ -1,91 +1,87 @@
 import { Router } from 'express';
 import { registrarRotasGps } from './marcoGpsRoutes';
-import { PERFIS } from '../constants/perfis';
 import { fichaViagemController } from '../controllers/fichaViagemController';
 import { historicoGeograficoController } from '../controllers/historicoGeograficoController';
 import { roteiroSvoController } from '../controllers/roteiroSvoController';
 import { viagemController } from '../controllers/viagemController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
+import { exigirCapacidade, exigirCapacidadeNaOperacao } from '../middlewares/exigirCapacidade';
 import { exigirRecursoAtivo } from '../middlewares/exigirRecursoAtivo';
 
 export const viagemRoutes = Router();
 
 viagemRoutes.use(autenticar);
-viagemRoutes.get('/coletas-svo/minhas', autorizar(PERFIS.INTEGRANTE_SVO), viagemController.listarMinhasColetasSvo);
+viagemRoutes.get('/coletas-svo/minhas', exigirCapacidade('coletas_svo.consultar_designadas'), viagemController.listarMinhasColetasSvo);
 // A consulta administrativa é limitada ao titular pelo service e não é operação SVO.
-viagemRoutes.get('/minhas', autorizar(PERFIS.GESTOR_SVO), viagemController.listarMinhasAdministrativas);
-// O Gestor SVO só opera viagens SVO se estiver associado à unidade SVO
-viagemRoutes.use(exigirAssociacaoSvo);
+viagemRoutes.get('/minhas', exigirCapacidade('viagens.consultar_proprias'), viagemController.listarMinhasAdministrativas);
 
-const gestores = autorizar(
-  PERFIS.ADMINISTRADOR,
-  PERFIS.GESTOR_FROTA,
-  PERFIS.GESTOR_SVO
-);
+// Gestores consultam as frotas autorizadas; motoristas consultam apenas as próprias viagens.
+viagemRoutes.get('/', exigirCapacidade('viagens.consultar'), viagemController.listar);
 
-const gestoresEMotoristas = autorizar(
-  PERFIS.ADMINISTRADOR,
-  PERFIS.GESTOR_FROTA,
-  PERFIS.GESTOR_SVO,
-  PERFIS.MOTORISTA_FROTA,
-  PERFIS.MOTORISTA_SVO
-);
-
-// Gestores consultam todas as viagens.
-// Motoristas consultam somente as próprias viagens,
-// conforme o filtro aplicado no service.
-viagemRoutes.get('/', gestoresEMotoristas, viagemController.listar);
-
-// Consulta reduzida das viagens administrativas vinculadas às solicitações do JWT.
-viagemRoutes.get('/ordens-svo/pendentes', autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO), viagemController.listarOrdensPendentesSvo);
-viagemRoutes.get('/ordens-svo/alertas', autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO), viagemController.consultarAlertasSvo);
-viagemRoutes.get('/ordens-svo/:id/designacoes', autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO), viagemController.listarDesignacoesSvo);
-viagemRoutes.post('/ordens-svo/:id/reprogramar', autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO), viagemController.reprogramarOrdemSvo);
+viagemRoutes.get('/ordens-svo/pendentes', exigirCapacidade('coletas_svo.consultar_pendentes'), viagemController.listarOrdensPendentesSvo);
+viagemRoutes.get('/ordens-svo/alertas', exigirCapacidade('coletas_svo.consultar_alertas'), viagemController.consultarAlertasSvo);
+viagemRoutes.get('/ordens-svo/:id/designacoes', exigirCapacidade('coletas_svo.consultar_designacoes'), viagemController.listarDesignacoesSvo);
+viagemRoutes.post('/ordens-svo/:id/reprogramar', exigirCapacidade('coletas_svo.reprogramar'), viagemController.reprogramarOrdemSvo);
 viagemRoutes.patch(
   '/ordens-svo/:id/chegar-local',
-  autorizar(PERFIS.MOTORISTA_SVO),
-  viagemController.registrarChegadaLocalSvo
+  exigirCapacidade('coletas_svo.registrar_chegada'),
+  viagemController.registrarChegadaLocalSvo,
 );
 
-viagemRoutes.patch('/administrativas/:id/reprogramar',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA), viagemController.reprogramarAdministrativa);
+viagemRoutes.patch(
+  '/administrativas/:id/reprogramar',
+  exigirCapacidade('viagens.reprogramar_adm'),
+  viagemController.reprogramarAdministrativa,
+);
 
 // Histórico geográfico auditado (SCRUM-293): somente após encerramento efetivo, nunca em listas gerais.
-const leitoresHistoricoAdm = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.MOTORISTA_FROTA);
-const exportadoresHistoricoAdm = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA);
-const leitoresHistoricoSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO);
-const exportadoresHistoricoSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO);
-viagemRoutes.get('/administrativas/:id/historico-geografico', leitoresHistoricoAdm, historicoGeograficoController.administrativa.consultar);
-viagemRoutes.get('/administrativas/:id/historico-geografico/exportacao', exportadoresHistoricoAdm, historicoGeograficoController.administrativa.exportar);
-viagemRoutes.get('/svo/:id/historico-geografico', leitoresHistoricoSvo, historicoGeograficoController.svo.consultar);
-viagemRoutes.get('/svo/:id/historico-geografico/exportacao', exportadoresHistoricoSvo, historicoGeograficoController.svo.exportar);
+viagemRoutes.get(
+  '/administrativas/:id/historico-geografico',
+  exigirCapacidadeNaOperacao('historico_gps.consultar', 'ADM'),
+  historicoGeograficoController.administrativa.consultar,
+);
+viagemRoutes.get(
+  '/administrativas/:id/historico-geografico/exportacao',
+  exigirCapacidadeNaOperacao('historico_gps.exportar', 'ADM'),
+  historicoGeograficoController.administrativa.exportar,
+);
+viagemRoutes.get(
+  '/svo/:id/historico-geografico',
+  exigirCapacidadeNaOperacao('historico_gps.consultar', 'SVO'),
+  historicoGeograficoController.svo.consultar,
+);
+viagemRoutes.get(
+  '/svo/:id/historico-geografico/exportacao',
+  exigirCapacidadeNaOperacao('historico_gps.exportar', 'SVO'),
+  historicoGeograficoController.svo.exportar,
+);
 
-// Ficha da viagem em PDF (SCRUM-398): gestores da operação e o motorista titular (o service confere).
-viagemRoutes.get('/administrativas/:id/ficha', gestoresEMotoristas, fichaViagemController.administrativa);
-viagemRoutes.get('/svo/:id/ficha', gestoresEMotoristas, fichaViagemController.svo);
-
-const gestoresSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO);
-const leitoresRoteiroSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO, PERFIS.INTEGRANTE_SVO);
-const operadoresSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO);
+// Ficha da viagem em PDF (SCRUM-398): capacidade viagens.consultar na operação (titularidade conferida no service).
+viagemRoutes.get(
+  '/administrativas/:id/ficha',
+  exigirCapacidadeNaOperacao('viagens.consultar', 'ADM'),
+  fichaViagemController.administrativa,
+);
+viagemRoutes.get(
+  '/svo/:id/ficha',
+  exigirCapacidadeNaOperacao('viagens.consultar', 'SVO'),
+  fichaViagemController.svo,
+);
 const mapasSvoAtivo = exigirRecursoAtivo('mapasSvo');
-viagemRoutes.get('/deslocamentos-svo/sede', mapasSvoAtivo, gestoresSvo, roteiroSvoController.sede);
-viagemRoutes.get('/ordens-svo/:id/roteiro', leitoresRoteiroSvo, roteiroSvoController.consultarPorOrdem);
-viagemRoutes.get('/deslocamentos-svo/:id/roteiro', leitoresRoteiroSvo, roteiroSvoController.consultar);
-viagemRoutes.put('/deslocamentos-svo/:id/roteiro', mapasSvoAtivo, gestoresSvo, roteiroSvoController.publicar);
-viagemRoutes.get('/deslocamentos-svo/:id/roteiro/versoes', gestoresSvo, roteiroSvoController.historico);
-viagemRoutes.get('/deslocamentos-svo/:id/roteiro/correcoes', operadoresSvo, roteiroSvoController.listarCorrecoes);
-viagemRoutes.post('/deslocamentos-svo/:id/roteiro/correcoes', mapasSvoAtivo, autorizar(PERFIS.MOTORISTA_SVO), roteiroSvoController.solicitarCorrecao);
-viagemRoutes.patch('/deslocamentos-svo/:id/roteiro/correcoes/:pedidoId', mapasSvoAtivo, gestoresSvo, roteiroSvoController.decidirCorrecao);
+viagemRoutes.get('/deslocamentos-svo/sede', mapasSvoAtivo, exigirCapacidade('coletas_svo.consultar_sede'), roteiroSvoController.sede);
+viagemRoutes.get('/ordens-svo/:id/roteiro', exigirCapacidade('coletas_svo.consultar_roteiro'), roteiroSvoController.consultarPorOrdem);
+viagemRoutes.get('/deslocamentos-svo/:id/roteiro', exigirCapacidade('coletas_svo.consultar_roteiro'), roteiroSvoController.consultar);
+viagemRoutes.put('/deslocamentos-svo/:id/roteiro', mapasSvoAtivo, exigirCapacidade('coletas_svo.publicar_roteiro'), roteiroSvoController.publicar);
+viagemRoutes.get('/deslocamentos-svo/:id/roteiro/versoes', exigirCapacidade('coletas_svo.consultar_versoes'), roteiroSvoController.historico);
+viagemRoutes.get('/deslocamentos-svo/:id/roteiro/correcoes', exigirCapacidade('coletas_svo.consultar_correcoes'), roteiroSvoController.listarCorrecoes);
+viagemRoutes.post('/deslocamentos-svo/:id/roteiro/correcoes', mapasSvoAtivo, exigirCapacidade('coletas_svo.solicitar_correcao'), roteiroSvoController.solicitarCorrecao);
+viagemRoutes.patch('/deslocamentos-svo/:id/roteiro/correcoes/:pedidoId', mapasSvoAtivo, exigirCapacidade('coletas_svo.decidir_correcao'), roteiroSvoController.decidirCorrecao);
 // Finalização física de deslocamento já iniciado permanece disponível mesmo com a flag desligada
-viagemRoutes.patch('/deslocamentos-svo/:id/finalizar', operadoresSvo, roteiroSvoController.finalizar);
+viagemRoutes.patch('/deslocamentos-svo/:id/finalizar', exigirCapacidade('coletas_svo.finalizar_deslocamento'), roteiroSvoController.finalizar);
 
-registrarRotasGps(viagemRoutes, gestoresEMotoristas, gestores);
+registrarRotasGps(viagemRoutes);
 
-viagemRoutes.post('/', gestores, viagemController.criar);
-
-viagemRoutes.patch('/:id/iniciar', gestoresEMotoristas, viagemController.iniciar);
-
-viagemRoutes.patch('/:id/finalizar', gestoresEMotoristas, viagemController.finalizar);
-
-viagemRoutes.patch('/:id/cancelar', gestores, viagemController.cancelar);
+viagemRoutes.post('/', exigirCapacidade('viagens.agendar'), viagemController.criar);
+viagemRoutes.patch('/:id/iniciar', exigirCapacidade('viagens.iniciar'), viagemController.iniciar);
+viagemRoutes.patch('/:id/finalizar', exigirCapacidade('viagens.finalizar'), viagemController.finalizar);
+viagemRoutes.patch('/:id/cancelar', exigirCapacidade('viagens.cancelar'), viagemController.cancelar);

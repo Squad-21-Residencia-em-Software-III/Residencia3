@@ -12,6 +12,27 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
+vi.mock('../config/database', () => ({ db: {
+  transaction: (executar: (trx: unknown) => unknown) => executar({}),
+} }));
+vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  travarAutorParaAutorizacao: async () => undefined,
+  buscarAtor: async () => {
+    const { id } = await authService.usuarioDoToken('token-teste');
+    return { id, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 };
+  },
+  buscarConcessoes: async () => {
+    const { perfil } = await authService.usuarioDoToken('token-teste');
+    if (perfil !== 'ADMINISTRADOR' && perfil !== 'GESTOR_FROTA') return [];
+    const codigos = apenasViagens ? ['consultar', 'exportar_viagens'] :
+      ['consultar', 'exportar_viagens', 'exportar_abastecimentos', 'exportar_manutencoes', 'exportar_multas'];
+    const operacoes = perfil === 'ADMINISTRADOR' ? ['ADM', 'SVO'] : ['ADM'];
+    return codigos.flatMap((acao) => operacoes.map((operacao) => ({
+      codigo: 'relatorios.' + acao, operacao, alcance: 'OPERACAO',
+    })));
+  },
+} }));
+
 vi.mock('../models/relatorioModel', () => ({
   relatorioModel: {
     viagens: vi.fn(),
@@ -27,17 +48,19 @@ vi.mock('../models/auditoriaModel', () => ({
 }));
 
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { auditoriaModel } from '../models/auditoriaModel';
 import { relatorioModel } from '../models/relatorioModel';
 import { authService } from '../services/authService';
 
+let apenasViagens = false;
 const token = 'Bearer token-teste';
 
 const autenticarComo = (perfil: Perfil, id = 7) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({
     id,
     perfil,
-  } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 
 const abastecimento = {
   id: 1,
@@ -62,6 +85,7 @@ const comoBuffer = (res: RespostaHttp, retorno: (erro: Error | null, corpo: Buff
 
 beforeEach(() => {
   vi.clearAllMocks();
+  apenasViagens = false;
   autenticarComo(PERFIS.GESTOR_FROTA);
   vi.mocked(relatorioModel.viagens).mockResolvedValue([]);
   vi.mocked(relatorioModel.abastecimentos).mockResolvedValue([]);
@@ -81,6 +105,15 @@ describe('GET /api/relatorios', () => {
       'multas',
     ]);
     expect(resposta.body[0].formatos).toEqual(['csv', 'xlsx', 'pdf']);
+  });
+
+  it('lista apenas o tipo concedido e rejeita a exportação direta de outro tipo', async () => {
+    apenasViagens = true;
+    const catalogo = await request(app).get('/api/relatorios').set('Authorization', token).expect(200);
+    expect(catalogo.body.map(({ tipo }: { tipo: string }) => tipo)).toEqual(['viagens']);
+    await request(app).get('/api/relatorios/multas/exportar?formato=csv').set('Authorization', token).expect(403);
+    expect(relatorioModel.multas).not.toHaveBeenCalled();
+    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
   });
 
   it('exige autenticação', async () => {
@@ -125,7 +158,7 @@ describe('GET /api/relatorios/:tipo/exportar — permissões (RF18)', () => {
   it('limita as viagens do Gestor de Frota às administrativas', async () => {
     await request(app).get('/api/relatorios/viagens/exportar?formato=csv').set('Authorization', token);
 
-    expect(relatorioModel.viagens).toHaveBeenCalledWith(['ADMINISTRATIVA'], {}, LIMITE_LINHAS_EXPORTACAO + 1);
+    expect(relatorioModel.viagens).toHaveBeenCalledWith(['ADMINISTRATIVA'], {}, LIMITE_LINHAS_EXPORTACAO + 1, {});
   });
 
   it('inclui as ordens SVO nas viagens do Administrador', async () => {
@@ -137,6 +170,7 @@ describe('GET /api/relatorios/:tipo/exportar — permissões (RF18)', () => {
       ['ADMINISTRATIVA', 'SVO'],
       {},
       LIMITE_LINHAS_EXPORTACAO + 1,
+      {},
     );
   });
 });
@@ -165,6 +199,7 @@ describe('GET /api/relatorios/:tipo/exportar — arquivos (RN20)', () => {
       { inicio: '2026-11-01', fim: '2026-11-13' },
       LIMITE_LINHAS_EXPORTACAO + 1,
       ['ADMINISTRATIVA'],
+      {},
     );
   });
 
@@ -259,7 +294,7 @@ describe('GET /api/relatorios/:tipo/exportar — arquivos (RN20)', () => {
       usuario_id: 3,
       acao: 'EXPORTOU_RELATORIO tipo=manutencoes formato=pdf linhas=1 inicio=- fim=-',
       modulo: 'RELATORIOS',
-    });
+    }, {});
   });
 
   it('consulta com o limite próprio do PDF, menor que o de CSV e XLSX', async () => {
@@ -269,7 +304,7 @@ describe('GET /api/relatorios/:tipo/exportar — arquivos (RN20)', () => {
       .buffer(true)
       .parse(comoBuffer);
 
-    expect(relatorioModel.abastecimentos).toHaveBeenCalledWith({}, LIMITE_LINHAS_PDF + 1, ['ADMINISTRATIVA']);
+    expect(relatorioModel.abastecimentos).toHaveBeenCalledWith({}, LIMITE_LINHAS_PDF + 1, ['ADMINISTRATIVA'], {});
   });
 
   it('retorna 422 para PDF acima do limite, orientando o uso de CSV ou XLSX, sem auditar', async () => {
@@ -308,7 +343,7 @@ describe('GET /api/relatorios/:tipo/exportar — arquivos (RN20)', () => {
     const resposta = await request(app).get('/api/relatorios/multas/exportar?formato=csv').set('Authorization', token);
 
     expect(resposta.status).toBe(200);
-    expect(relatorioModel.multas).toHaveBeenCalledWith({}, LIMITE_LINHAS_EXPORTACAO + 1, ['ADMINISTRATIVA']);
+    expect(relatorioModel.multas).toHaveBeenCalledWith({}, LIMITE_LINHAS_EXPORTACAO + 1, ['ADMINISTRATIVA'], {});
   });
 
   it('exporta relatório vazio apenas com o cabeçalho', async () => {
@@ -330,7 +365,7 @@ describe('GET /api/relatorios/:tipo/exportar — arquivos (RN20)', () => {
       usuario_id: 3,
       acao: 'EXPORTOU_RELATORIO tipo=manutencoes formato=csv linhas=2 inicio=2026-11-01 fim=-',
       modulo: 'RELATORIOS',
-    });
+    }, {});
   });
 
   it('retorna 422 quando o resultado passa do limite de linhas, sem auditar', async () => {
@@ -358,7 +393,7 @@ describe('GET /api/relatorios/:tipo/exportar — isolamento por tipo de frota', 
       .set('Authorization', token);
 
     expect(resposta.status).toBe(200);
-    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_EXPORTACAO + 1, ['ADMINISTRATIVA']);
+    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_EXPORTACAO + 1, ['ADMINISTRATIVA'], {});
   });
 
   it.each(relatorios)('mantém %s com as duas frotas para o Administrador', async (tipo, consulta) => {
@@ -369,7 +404,7 @@ describe('GET /api/relatorios/:tipo/exportar — isolamento por tipo de frota', 
       .set('Authorization', token);
 
     expect(resposta.status).toBe(200);
-    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_EXPORTACAO + 1, ['ADMINISTRATIVA', 'SVO']);
+    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_EXPORTACAO + 1, ['ADMINISTRATIVA', 'SVO'], {});
   });
 
   it.each(relatorios)('combina o escopo de frota com o filtro de período em %s', async (tipo, consulta) => {
@@ -383,6 +418,7 @@ describe('GET /api/relatorios/:tipo/exportar — isolamento por tipo de frota', 
       { inicio: '2026-11-01', fim: '2026-11-30' },
       LIMITE_LINHAS_EXPORTACAO + 1,
       ['ADMINISTRATIVA'],
+      {},
     );
   });
 });
@@ -407,7 +443,7 @@ describe('GET /api/relatorios/:tipo/exportar — isolamento por tipo de frota no
     const resposta = await exportarPdf(tipo);
 
     expect(resposta.status).toBe(200);
-    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_PDF + 1, ['ADMINISTRATIVA']);
+    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_PDF + 1, ['ADMINISTRATIVA'], {});
     expect(textoDoPdf(resposta.body as Buffer)).toContain('Escopo: frota administrativa');
     expect(textoDoPdf(resposta.body as Buffer)).not.toContain('SVO');
   });
@@ -418,7 +454,7 @@ describe('GET /api/relatorios/:tipo/exportar — isolamento por tipo de frota no
     const resposta = await exportarPdf(tipo);
 
     expect(resposta.status).toBe(200);
-    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_PDF + 1, ['ADMINISTRATIVA', 'SVO']);
+    expect(consulta).toHaveBeenCalledWith({}, LIMITE_LINHAS_PDF + 1, ['ADMINISTRATIVA', 'SVO'], {});
     expect(textoDoPdf(resposta.body as Buffer)).toContain('Escopo: frota administrativa e SVO');
   });
 
@@ -429,6 +465,7 @@ describe('GET /api/relatorios/:tipo/exportar — isolamento por tipo de frota no
       { inicio: '2026-11-01', fim: '2026-11-30' },
       LIMITE_LINHAS_PDF + 1,
       ['ADMINISTRATIVA'],
+      {},
     );
   });
 });

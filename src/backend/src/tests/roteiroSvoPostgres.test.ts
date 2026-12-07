@@ -86,8 +86,8 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
 
   it.each([false, true])('publica no agendamento e preserva histórico, sequência e retorno físico (GPS obrigatório: %s)', async gpsObrigatorio => {
     env.recursosOperacionais = { ...recursosOriginais, flags: { ...recursosOriginais.flags, gpsObrigatorio } };
-    const [gestor, condutor, outroCondutor, integrante] = await Promise.all([
-      usuario('GESTOR_SVO'), usuario('MOTORISTA_SVO'), usuario('MOTORISTA_SVO'), usuario('INTEGRANTE_SVO'),
+    const [gestor, condutor, outroCondutor, integrante, admin] = await Promise.all([
+      usuario('GESTOR_SVO'), usuario('MOTORISTA_SVO'), usuario('MOTORISTA_SVO'), usuario('INTEGRANTE_SVO'), usuario('ADMINISTRADOR'),
     ]);
     const [v] = await db('veiculos').insert({
       placa: chave().slice(0, 7), modelo: 'QA Roteiro SVO', tipo_frota: 'SVO',
@@ -215,10 +215,10 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect((await db('motoristas').where({ id: m.id }).first()).status).toBe('EM_VIAGEM');
     expect(await db('ordens_svo').whereIn('id', [a.ordemId, b.ordemId]).pluck('status')).toEqual(['CONCLUIDA', 'CONCLUIDA']);
     await expect(manutencaoService.criar({ veiculo_id: v.id, tipo_manutencao: 'PREVENTIVA',
-      data_manutencao: '2099-01-01', descricao: 'Revisão de teste', custo: 0, status: 'EM_ANDAMENTO' }, gestor.id))
+      data_manutencao: '2099-01-01', descricao: 'Revisão de teste', custo: 0, status: 'EM_ANDAMENTO' }, admin.id))
       .rejects.toMatchObject({ statusCode: 409 });
     expect(await db('manutencoes').where({ veiculo_id: v.id })).toHaveLength(0);
-    expect(await db('auditorias').where({ usuario_id: gestor.id, modulo: 'MANUTENCOES' })).toHaveLength(0);
+    expect(await db('auditorias').where({ usuario_id: admin.id, modulo: 'MANUTENCOES' })).toHaveLength(0);
     expect((await alocar(alheia.solicitacaoId)).status).toBe(409);
     // Simula dados anteriores à validação, com uma entrega mais antiga acima da última.
     await db('ordens_svo').where({ id: b.ordemId }).update({ km_final: 1015 });

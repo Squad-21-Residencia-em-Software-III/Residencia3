@@ -68,6 +68,8 @@ export function DrawerDetalhesAbastecimento({
   if (!registro) return null;
 
   const podeAlterar = Boolean(registro.pode_alterar);
+  const podeEditar = registro.pode_editar ?? podeAlterar;
+  const podeExcluir = registro.pode_excluir ?? podeAlterar;
   const litros = Number(registro.litros);
   const valorTotal = Number(registro.valor_total);
   const precoLitro = registro.preco_por_litro ?? (litros > 0 ? valorTotal / litros : 0);
@@ -98,16 +100,20 @@ export function DrawerDetalhesAbastecimento({
       <Button variant="ghost" onClick={onClose}>
         Fechar
       </Button>
-      {podeAlterar && !modoExclusao && (
+      {(podeEditar || podeExcluir) && !modoExclusao && (
         <>
-          <Button variant="danger-outline" onClick={() => setModoExclusao(true)}>
-            <Trash2 size={15} className="mr-1.5" aria-hidden="true" />
-            Excluir
-          </Button>
-          <Button variant="primary" onClick={() => onEditar(registro)}>
-            <Pencil size={15} className="mr-1.5" aria-hidden="true" />
-            Editar
-          </Button>
+          {podeExcluir && (
+            <Button variant="danger-outline" onClick={() => setModoExclusao(true)}>
+              <Trash2 size={15} className="mr-1.5" aria-hidden="true" />
+              Excluir
+            </Button>
+          )}
+          {podeEditar && (
+            <Button variant="primary" onClick={() => onEditar(registro)}>
+              <Pencil size={15} className="mr-1.5" aria-hidden="true" />
+              Editar
+            </Button>
+          )}
         </>
       )}
     </div>
@@ -186,14 +192,14 @@ export function DrawerDetalhesAbastecimento({
             )}
           </dl>
 
-          {!podeAlterar && (
+          {!podeEditar && !podeExcluir && (
             <p className="text-xs text-text-muted">
               Apenas o motorista que registrou (enquanto o veículo estiver vinculado a ele) e os gestores da
               frota podem editar ou excluir este abastecimento.
             </p>
           )}
 
-          {modoExclusao && podeAlterar && (
+          {modoExclusao && podeExcluir && (
             <div className="rounded-md border border-danger/25 bg-danger-soft px-4 py-3">
               <p className="mb-2 text-xs text-text-strong">
                 O abastecimento sai da listagem, dos totais e do cálculo de consumo, mas continua guardado com

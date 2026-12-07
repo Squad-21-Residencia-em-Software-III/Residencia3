@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import {
   aplicarTemaNoDocumento,
-  carregarTema,
+  carregarTemaDaRota,
   chaveTemaDe,
   CHAVE_SESSAO_CONHECIDA,
   CHAVE_TEMA_SESSAO,
@@ -53,7 +53,7 @@ export function TemaProvider({ children }: { children: ReactNode }) {
 
   const ler = () => {
     const conta = carregando && !usuario && !temaSempreAnonimo(pathname) ? contaTemaInicial() : dono;
-    return temporarios[chaveTemaDe(conta)] ?? carregarTema(conta);
+    return temporarios[chaveTemaDe(conta)] ?? carregarTemaDaRota(conta, pathname);
   };
   const modo = useSyncExternalStore(assinar, ler);
   const escuroSistema = useSyncExternalStore(assinarSistema, sistemaPrefereEscuro);

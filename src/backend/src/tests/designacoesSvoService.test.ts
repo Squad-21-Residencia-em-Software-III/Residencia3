@@ -29,7 +29,7 @@ describe('persistência de designações', () => {
     const insercoes: unknown[] = [];
     const fn = (tabela: string) => {
       const q: Record<string, any> = {};
-      for (const metodo of ['join', 'where', 'whereNull', 'whereIn', 'whereNot', 'andWhere', 'forUpdate', 'select']) q[metodo] = () => q;
+      for (const metodo of ['join', 'where', 'whereNull', 'whereIn', 'whereNot', 'andWhere', 'orderBy', 'forUpdate', 'forShare', 'select']) q[metodo] = () => q;
       q.first = async () => tabela === 'ordens_svo' ? { data_hora_saida: iniciada ? new Date() : null } : undefined;
       q.insert = async (dados: unknown) => { insercoes.push(dados); };
       q.then = (resolve: (valor: unknown) => void) => Promise.resolve(tabela === 'equipes_svo_integrantes as v' ? [{ id: 3 }, { id: 4 }] : []).then(resolve);

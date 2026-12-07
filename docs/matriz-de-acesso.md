@@ -2,13 +2,13 @@
 
 Este documento registra quem pode fazer o quê na API. As permissões são aplicadas **no backend**, e o frontend apenas reflete o que a API permite. Esconder um botão não substitui a checagem do servidor.
 
-A autorização acontece em três camadas:
+A autorização acontece em três camadas centralizadas no servidor (**RBAC dinâmico — SCRUM-414 / SCRUM-418**):
 
-1. **Autenticação** (`middlewares/autenticar.ts`): sem token válido, a resposta é **401**. Usuário inativo recebe **403**. O perfil vem sempre do banco, nunca do token.
-2. **Perfil** (`middlewares/autorizar.ts`, `autorizar(...perfis)`, criado na BL03): perfil não permitido na rota recebe **403**.
-3. **Registro** (services e `exigirAssociacaoSvo`): mesmo com o perfil certo, o usuário só atua sobre registros da sua competência. Fora dela, recebe **403**.
+1. **Autenticação** (`middlewares/autenticar.ts`): sem token válido, a resposta é **401**. Usuário inativo recebe **403**. Valida `versao_sessao` (D50) e `versao_autorizacao` (D49) sempre no banco, nunca confiando exclusivamente no JWT.
+2. **Capacidade e escopo** (`middlewares/exigirCapacidade.ts` + `services/autorizacaoService.ts`): consulta a classe ativa (`usuarios.perfil_acesso_id`) e suas concessões (`codigo`, `operacao` `ADM|SVO|GLOBAL`, `alcance` `OPERACAO|UNIDADES|PROPRIO|VINCULADO|GLOBAL`), com negação por padrão (*deny-by-default*).
+3. **Contexto do registro e invariantes** (serviços transacionais): mesmo com a capacidade concedida, o servidor valida frota, associação ativa à unidade (`gestores_unidades`), titularidade, vínculo operacional (`motoristas`, `equipes_svo_integrantes`, `ordens_svo_integrantes`) e filtros antes de paginação, indicadores e exportações.
 
-A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.ts`, que testa 401 sem token, 403 para os perfis não permitidos e acesso liberado para os permitidos.
+A matriz abaixo documenta a **equivalência legada preservada** para as sete classes padrão (verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.ts`). **Classes personalizadas** (combinadas ADM+SVO, somente leitura, vazias ou derivadas) são avaliadas dinamicamente pelo mesmo motor central e validadas em `src/backend/src/tests/rbacClassesPersonalizadasPostgres.test.ts`.
 
 ## Legenda
 
@@ -28,7 +28,8 @@ A matriz é verificada rota a rota por `src/backend/src/tests/matrizAcesso.test.
 
 | Rota | ADM | SOL | GF | GS | MF | MS | IS |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `GET /auth/me`, `PATCH /auth/senha` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `GET /auth/me`, `GET /auth/autorizacao`, `PATCH /auth/senha` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `/classes-acesso` (API administrativa RBAC — delegação explícita controlada pelo Administrador original) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `/usuarios` (todas, incluindo `GET /:id/elegibilidade-remocao` e `DELETE /:id` para remoção segura, SCRUM-408) | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | `GET /veiculos` | ✅ | ❌ | ✅ | 🔗² | 🔗¹ | 🔗¹ | ❌ |
 | `GET /veiculos/svo/disponiveis`, `/svo/ocupacao` | ✅ | ❌ | ❌ | 🔗² | ❌ | ❌ | ❌ |

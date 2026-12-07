@@ -10,6 +10,7 @@ const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
 // A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
 const INTEGRIDADE_408 = '20261206170000_scrum_408_integridade_operacional.js';
+const ADMINISTRADOR_418 = '20261206180000_scrum_418_proteger_administrador_original.js';
 const USUARIOS_408 = '20261206160000_scrum_408_remocao_segura_usuarios.js';
 const RECUPERACAO_322 = '20261206140000_scrum_322_recuperacao_acesso_svo_externo.js';
 const EXCLUSAO_317 = '20261206120000_scrum_317_exclusao_logica_solicitacoes.js';
@@ -110,7 +111,11 @@ async function inserirLegado(db) {
 async function snapshot(db, migrado) {
   const dados = {};
   for (const tabela of BASE) {
-    dados[tabela] = await db(tabela).orderBy('id');
+    const consulta = db(tabela).orderBy('id');
+    if (tabela === 'usuarios') {
+      consulta.select('id', 'nome', 'email', 'senha', 'tipo_usuario', 'perfil', 'ativo', 'versao_sessao');
+    }
+    dados[tabela] = await consulta;
     if (tabela === 'ordens_svo') {
       for (const linha of dados[tabela]) {
         if ('gps_marco_disponivel_em' in linha) {
@@ -293,8 +298,10 @@ async function validarSchemaSolicitacoesExternasSvo() {
 
     await comBanco(admin, env, 'upgrade', async (db, contexto) => {
       const [, pendentes] = await db.migrate.list();
-      const anteriores = pendentes.slice(0, pendentes.findIndex(({ file }) => file === ORIGINAL));
-      assert.ok(anteriores.length > 0);
+      const inicioHistorico = pendentes.findIndex(({ file }) => file === ORIGINAL);
+      const fimHistorico = pendentes.findIndex(({ file }) => file === INTEGRIDADE_408);
+      assert.ok(inicioHistorico > 0 && fimHistorico >= inicioHistorico, 'Intervalo histórico SVO inválido');
+      const anteriores = pendentes.slice(0, inicioHistorico);
       for (const { file } of anteriores) await db.migrate.up({ name: file });
       await inserirLegado(db);
       const antes = await snapshot(db, false);
@@ -329,9 +336,10 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await db.migrate.down({ name: ORIGINAL });
       // A migration deve remover os grants que as novas tabelas herdam dos default privileges.
       await db.raw('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT UPDATE, DELETE ON TABLES TO PUBLIC');
-      executarNpm(contexto, 'migrate:status');
-      executarNpm(contexto, 'migrate');
-      executarNpm(contexto, 'migrate:status');
+      // O rollback histórico termina na SCRUM-408. O schema atual é validado após reaplicar.
+      for (const { file } of pendentes.slice(inicioHistorico, fimHistorico + 1)) {
+        await db.migrate.up({ name: file });
+      }
       assert.deepEqual(await snapshot(db, true), antes);
       assert.deepEqual(await viagens(), viagensAntes);
       console.log('Legado antes/depois: ' + BASE.map((tabela) => `${tabela}=${antes[tabela].length}/${antes[tabela].length}`).join(', '));
@@ -394,6 +402,10 @@ async function validarSchemaSolicitacoesExternasSvo() {
       } finally {
         await app.destroy();
       }
+      await assert.rejects(() => db.migrate.down({ name: ADMINISTRADOR_418 }), /SCRUM-418: preserve a proteção/);
+      assert.ok(await db('knex_migrations').where({ name: ADMINISTRADOR_418 }).first());
+      await assert.rejects(() => db('usuarios').where({ id: reg }).update({ ativo: false }), { code: '23514' });
+
       await assert.rejects(() => db.migrate.down({ name: CNPJ_411 }), /SCRUM-411: rollback bloqueado/);
       assert.ok(await db.schema.hasColumn(DADOS, 'cnpj_solicitante'));
       assert.ok(await db('knex_migrations').where({ name: CNPJ_411 }).first());

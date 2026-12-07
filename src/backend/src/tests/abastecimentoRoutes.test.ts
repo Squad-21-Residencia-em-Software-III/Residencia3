@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 // Os serviços destas suítes são simulados; os registros consultados pelo controle de frota também.
-vi.mock('../config/database', () => ({ db: () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }) }));
+vi.mock('../config/database', () => ({ db: Object.assign(
+  () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }),
+  { transaction: (executar: (trx: unknown) => unknown) => executar({}) },
+) }));
 
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
@@ -12,6 +15,12 @@ vi.mock('../services/authService', () => ({
     usuarioDoToken: vi.fn(),
   },
 }));
+
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 vi.mock('../services/abastecimentoService', () => ({
   abastecimentoService: {
@@ -145,10 +154,9 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
       expect(resposta.status).toBe(200);
       expect(resposta.body).toHaveLength(1);
       expect(resposta.body[0].preco_por_litro).toBe(6.0);
-      expect(abastecimentoService.listarPorVeiculo).toHaveBeenCalledWith(1, {
-        id: 1,
-        perfil: PERFIS.MOTORISTA_FROTA,
-      });
+      expect(abastecimentoService.listarPorVeiculo).toHaveBeenCalledWith(1, expect.objectContaining({ id: 1,
+        concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })]),
+      }), {});
     });
 
     it('deve retornar 403 na listagem se o perfil for SOLICITANTE', async () => {
@@ -205,7 +213,9 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
           ordenar: 'data',
           direcao: 'desc',
         },
-        expect.objectContaining({ id: 9, perfil: PERFIS.MOTORISTA_FROTA })
+        expect.objectContaining({ id: 9,
+          concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'abastecimentos.consultar', alcance: 'VINCULADO' })]),
+        }), {}
       );
     });
 
@@ -215,7 +225,8 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
       await request(app).get('/api/abastecimentos').set('Authorization', token);
       expect(abastecimentoService.listar).toHaveBeenCalledWith(
         { pagina: 1, limite: 100, ordenar: 'data', direcao: 'desc' },
-        expect.anything()
+        expect.anything(),
+        {}
       );
     });
 
@@ -253,7 +264,8 @@ describe('Rotas de Abastecimentos (/api/abastecimentos)', () => {
       expect(resposta.status).toBe(200);
       expect(abastecimentoService.listar).toHaveBeenCalledWith(
         expect.objectContaining({ ordenar: 'valor_total', direcao: 'asc' }),
-        expect.anything()
+        expect.anything(),
+        {}
       );
     });
 

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
@@ -19,7 +19,7 @@ const nonce = () => randomBytes(5).toString('hex');
 
 const assinar = (id: number, perfil: Perfil, versaoSessao = 1) => {
   const agora = Math.floor(Date.now() / 1000);
-  return jwt.sign({ typ: 'access', perfil, sv: versaoSessao, sessao_exp: agora + 3600 }, env.jwtSecret, {
+  return jwt.sign({ typ: 'access', sid: randomUUID(), perfil, sv: versaoSessao, sessao_exp: agora + 3600 }, env.jwtSecret, {
     algorithm: 'HS256',
     issuer: 'fsph-frotas-api',
     audience: 'fsph-frotas-web',

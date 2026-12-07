@@ -705,7 +705,12 @@ describe.skipIf(!habilitado)('SCRUM-322 — Recuperação assistida de acesso SV
     const criada = await criarExterna(emailAntigo, '(79) 99111-2233');
 
     // 1. Alteração de contato via POST /correcao + resgate concorrente usando contato antigo:
-    // o resgate revalida o contato vigente após adquirir os locks canônicos.
+    // inicia a análise para habilitar correção pública (SCRUM-268) e garante que ambos os ramos da corrida sejam alcançáveis.
+    const inicioAnalise = await request(app)
+      .patch(`/api/solicitacoes-svo/${criada.id}/iniciar-analise`)
+      .set('Authorization', `Bearer ${tokenGestorSvo}`);
+    expect(inicioAnalise.status).toBe(200);
+
     const em = await request(app)
       .post(`/api/solicitacoes-svo/${criada.id}/recuperacao-acesso/emitir`)
       .set('Authorization', `Bearer ${tokenGestorSvo}`)

@@ -26,6 +26,8 @@ export interface Abastecimento {
   status?: 'CONFIRMADO' | 'PENDENTE';
   /** Calculado pela API para quem consulta: pode editar/excluir este registro. */
   pode_alterar?: boolean;
+  pode_editar?: boolean;
+  pode_excluir?: boolean;
 }
 
 /** Colunas que a API de abastecimentos sabe ordenar (sempre no servidor). */

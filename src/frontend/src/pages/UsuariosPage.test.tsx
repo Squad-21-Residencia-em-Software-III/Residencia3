@@ -26,6 +26,7 @@ vi.mock('../services/api/unidadesApi', () => ({
 
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: vi.fn(),
+  useAuthOpcional: vi.fn(() => null),
 }));
 
 describe('UsuariosPage', () => {

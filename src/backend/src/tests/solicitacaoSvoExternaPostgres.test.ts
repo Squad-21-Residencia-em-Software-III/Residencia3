@@ -1479,4 +1479,130 @@ describe.skipIf(!habilitado)('Solicitação SVO externa em PostgreSQL descartáv
     await recusar({ motivo_recusa: 'Justificativa interna legada' }).expect(200);
     expect((await db('solicitacoes_svo').where({ id: s.id }).first())).toMatchObject({ status: 'RECUSADA', motivo_recusa: 'Justificativa interna legada' });
   });
+
+  it('S1 com oráculo independente RBAC: cobre classes padrão, personalizadas, associação SVO, inativas, removidas e revogação sem PII', async () => {
+    const svo = await admin('unidades').where({ nome: 'SVO' }).first('id');
+    const permSvo = await admin('permissoes').where({ codigo: 'solicitacoes_svo.consultar' }).first('id');
+    const permAdm = await admin('permissoes').where({ codigo: 'veiculos.consultar' }).first('id');
+    const sufixo = randomBytes(4).toString('hex');
+
+    const criarClasse = async (nome: string, estado: 'ATIVO' | 'DESATIVADO', concessoes: Array<{ pid: number; op: string; alc: string }>) => {
+      const [c] = await admin('perfis_acesso').insert({ nome: `${nome} ${sufixo}`, descricao: 'Oráculo S1', estado }).returning('id');
+      for (const item of concessoes) {
+        await admin('perfil_permissoes').insert({ perfil_acesso_id: c.id, permissao_id: item.pid, operacao: item.op, alcance: item.alc });
+      }
+      return Number(c.id);
+    };
+    const criarContaClasse = async (classeId: number, opcoes: { ativo?: boolean; removido?: boolean; associarSvo?: boolean } = {}) => {
+      const [u] = await admin('usuarios').insert({
+        nome: `Oraculo S1 ${randomBytes(3).toString('hex')}`,
+        email: `s1-${randomBytes(5).toString('hex')}@example.invalid`,
+        senha: 'hash-nao-usado-no-teste',
+        perfil: 'PERSONALIZADO',
+        tipo_usuario: 'PERSONALIZADO',
+        perfil_acesso_id: classeId,
+        ativo: opcoes.ativo ?? true,
+      }).returning('id');
+      if (opcoes.associarSvo) {
+        await admin('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: u.id });
+      }
+      if (opcoes.removido) {
+        await admin('usuarios').where({ id: u.id }).update({
+          ativo: false,
+          email: `removido+${u.id}@arquivado.fsph.invalid`,
+          removido_em: admin.fn.now(),
+          removido_por: administrador.id,
+          motivo_remocao: 'Arquivamento sintético oráculo S1',
+          email_removido_sha256: randomBytes(32).toString('hex'),
+        });
+      }
+      return Number(u.id);
+    };
+
+    const classeSvoUnidades = await criarClasse('S1 SVO Unidades', 'ATIVO', [{ pid: permSvo.id, op: 'SVO', alc: 'UNIDADES' }]);
+    const classeSvoOperacao = await criarClasse('S1 SVO Operacao', 'ATIVO', [{ pid: permSvo.id, op: 'SVO', alc: 'OPERACAO' }]);
+    const classeSomenteAdm = await criarClasse('S1 Somente ADM', 'ATIVO', [{ pid: permAdm.id, op: 'ADM', alc: 'OPERACAO' }]);
+    const classeDesativada = await criarClasse('S1 Classe Desativada', 'ATIVO', [{ pid: permSvo.id, op: 'SVO', alc: 'OPERACAO' }]);
+
+    const [gestorSvoSemUnidade] = await admin('usuarios').insert({
+      nome: `Gestor SVO Sem Unidade ${sufixo}`,
+      email: `gsvo-sem-${sufixo}@example.invalid`,
+      senha: 'hash-nao-usado-no-teste',
+      perfil: 'GESTOR_SVO',
+      tipo_usuario: 'GESTOR_SVO',
+      ativo: true,
+    }).returning('id');
+
+    const persSvoAssociado = await criarContaClasse(classeSvoUnidades, { associarSvo: true });
+    const persSvoSemUnidade = await criarContaClasse(classeSvoUnidades, { associarSvo: false });
+    const persSvoOperacao = await criarContaClasse(classeSvoOperacao);
+    const persSemCapacidadeSvo = await criarContaClasse(classeSomenteAdm, { associarSvo: false });
+    const persInativo = await criarContaClasse(classeSvoUnidades, { ativo: false, associarSvo: true });
+    const persRemovido = await criarContaClasse(classeSvoUnidades, { ativo: false, removido: true, associarSvo: true });
+    const persClasseDesativada = await criarContaClasse(classeDesativada);
+    // D08: o banco impede desativar classe ainda em uso; após realocar a conta para classe sem SVO, desativa-se a classe.
+    await expect(
+      admin('perfis_acesso').where({ id: classeDesativada }).update({ estado: 'DESATIVADO' }),
+    ).rejects.toMatchObject({ code: '23503' });
+    await admin('usuarios').where({ id: persClasseDesativada }).update({ perfil_acesso_id: classeSomenteAdm });
+    await admin('perfis_acesso').where({ id: classeDesativada }).update({ estado: 'DESATIVADO' });
+
+    const usuariosCriados = [
+      Number(gestorSvoSemUnidade.id),
+      persSvoAssociado,
+      persSvoSemUnidade,
+      persSvoOperacao,
+      persSemCapacidadeSvo,
+      persInativo,
+      persRemovido,
+      persClasseDesativada,
+    ];
+
+    try {
+      const res1 = await enviar(corpo(), tentativa());
+      expect(res1.status).toBe(201);
+      const s1 = await solicitacaoPorProtocolo(res1.body.protocolo);
+      criadas.push(s1.id);
+
+      const avisos1 = await avisosS1(s1.id);
+      const ids1 = avisos1.map((a) => Number(a.usuario_id));
+      // Sem duplicatas
+      expect(new Set(ids1).size).toBe(ids1.length);
+      // Positivos obrigatórios (oráculo independente)
+      for (const positivo of [administrador.id, gestorSvo.id, persSvoAssociado, persSvoOperacao]) {
+        expect(ids1).toContain(positivo);
+      }
+      // Negativos obrigatórios (oráculo independente)
+      for (const negativo of [
+        administradorInativo.id,
+        solicitante.id,
+        Number(gestorSvoSemUnidade.id),
+        persSvoSemUnidade,
+        persSemCapacidadeSvo,
+        persInativo,
+        persRemovido,
+        persClasseDesativada,
+      ]) {
+        expect(ids1).not.toContain(negativo);
+      }
+      // Ausência de PII na notificação
+      expect(JSON.stringify(avisos1)).not.toMatch(/Rua Ficticia|52998224725|Sentinela|Falecido/);
+
+      // Revogação efetiva de permissão: remove solicitacoes_svo.consultar de classeSvoOperacao e testa novo S1
+      await admin('perfil_permissoes').where({ perfil_acesso_id: classeSvoOperacao, permissao_id: permSvo.id }).delete();
+      const res2 = await enviar(corpo(), tentativa());
+      expect(res2.status).toBe(201);
+      const s2 = await solicitacaoPorProtocolo(res2.body.protocolo);
+      criadas.push(s2.id);
+
+      const ids2 = (await avisosS1(s2.id)).map((a) => Number(a.usuario_id));
+      expect(ids2).not.toContain(persSvoOperacao);
+      expect(ids2).toContain(persSvoAssociado);
+    } finally {
+      await admin('notificacao_outbox').whereIn('usuario_id', usuariosCriados).delete();
+      await admin('notificacoes').whereIn('usuario_id', usuariosCriados).delete();
+      await admin('gestores_unidades').whereIn('usuario_id', usuariosCriados).delete();
+      await admin('usuarios').whereIn('id', usuariosCriados.filter((id) => id !== persRemovido)).delete();
+    }
+  });
 });

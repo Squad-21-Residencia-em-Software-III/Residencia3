@@ -2,6 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { AppError } from '../errors/AppError';
 import type { Usuario } from '../models/usuarioModel';
 import { authService } from '../services/authService';
+import { executarComSessaoAutenticada, lerContextoSessao } from '../services/contextoSessao';
 
 export function tokenDaRequisicao(req: Request): string {
   // Formato exato "Bearer <token>"; o token é validado no authService e nunca registrado em log
@@ -14,8 +15,9 @@ export function tokenDaRequisicao(req: Request): string {
 }
 
 export async function autenticar(req: Request, _res: Response, next: NextFunction): Promise<void> {
-  req.usuario = await authService.usuarioDoToken(tokenDaRequisicao(req));
-  next();
+  const usuario = await authService.usuarioDoToken(tokenDaRequisicao(req));
+  req.usuario = usuario;
+  executarComSessaoAutenticada(lerContextoSessao(usuario), () => next());
 }
 
 export function usuarioAutenticado(req: Request): Usuario {

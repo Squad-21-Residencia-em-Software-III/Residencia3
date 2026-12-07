@@ -1,5 +1,5 @@
 import type { Knex } from 'knex';
-import { PERFIS } from '../constants/perfis';
+import { usuariosComCapacidade } from './autorizacaoService';
 
 export interface AvisoExcecaoOdometro {
   tipo: string;
@@ -64,6 +64,5 @@ export function montarAvisoExcecaoDecidida(
   };
 }
 export function destinatariosExcecaoOdometro(trx: Knex.Transaction): Promise<number[]> {
-  return trx('usuarios').where({ ativo: true })
-    .whereIn('perfil', [PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA]).orderBy('id').pluck('id');
+  return usuariosComCapacidade(trx, 'odometro.decidir_excecao', 'ADM', { apenasAlcances: ['OPERACAO', 'UNIDADES'] });
 }

@@ -157,12 +157,15 @@ describe.skipIf(!habilitado)('Abastecimentos concorrentes no mesmo veículo (SCR
       const tentativaGestor = abastecimentoService.criar(lancamento(vAdm.id, motFrota.id, 1500), {
         id: gestorUser.id,
         perfil: 'GESTOR_FROTA',
-      });
+      }).then(
+        () => null,
+        (erro: unknown) => erro,
+      );
       await new Promise((resolve) => setTimeout(resolve, 100));
       await trx1('veiculos').where({ id: vAdm.id }).update({ tipo_frota: 'SVO', lotacao_cabine: 2 });
       await trx1.commit();
 
-      await expect(tentativaGestor).rejects.toMatchObject({ statusCode: 403 });
+      expect(await tentativaGestor).toMatchObject({ statusCode: 403 });
       expect(await db('abastecimentos').where({ veiculo_id: vAdm.id })).toHaveLength(0);
       const auditAdm = await db('auditorias').where('acao', 'like', `CRIOU_ABASTECIMENTO % veiculo=${vAdm.id}`).count<{ total: string }[]>({ total: '*' });
       expect(Number(auditAdm[0].total)).toBe(0);
@@ -176,12 +179,15 @@ describe.skipIf(!habilitado)('Abastecimentos concorrentes no mesmo veículo (SCR
     const trx2 = await db.transaction();
     try {
       await trx2('veiculos').where({ id: vSvo.id }).forUpdate().first();
-      const tentativaSvo = abastecimentoService.criar(lancamento(vSvo.id, motSvo.id, 1500), admin);
+      const tentativaSvo = abastecimentoService.criar(lancamento(vSvo.id, motSvo.id, 1500), admin).then(
+        () => null,
+        (erro: unknown) => erro,
+      );
       await new Promise((resolve) => setTimeout(resolve, 100));
       await trx2('veiculos').where({ id: vSvo.id }).update({ tipo_frota: 'ADMINISTRATIVA' });
       await trx2.commit();
 
-      await expect(tentativaSvo).rejects.toMatchObject({ statusCode: 400 });
+      expect(await tentativaSvo).toMatchObject({ statusCode: 400 });
       expect(await db('abastecimentos').where({ veiculo_id: vSvo.id })).toHaveLength(0);
       const auditSvo = await db('auditorias').where('acao', 'like', `CRIOU_ABASTECIMENTO % veiculo=${vSvo.id}`).count<{ total: string }[]>({ total: '*' });
       expect(Number(auditSvo[0].total)).toBe(0);
@@ -203,12 +209,15 @@ describe.skipIf(!habilitado)('Abastecimentos concorrentes no mesmo veículo (SCR
     const trx = await db.transaction();
     try {
       await trx('veiculos').where({ id: v.id }).forUpdate().first();
-      const tentativa = abastecimentoService.criar(lancamento(v.id, motorista.id, 1500), admin);
+      const tentativa = abastecimentoService.criar(lancamento(v.id, motorista.id, 1500), admin).then(
+        () => null,
+        (erro: unknown) => erro,
+      );
       await new Promise((resolve) => setTimeout(resolve, 100));
       await trx('veiculos').where({ id: v.id }).update({ status: 'INATIVO' });
       await trx.commit();
 
-      await expect(tentativa).rejects.toMatchObject({ statusCode: 400 });
+      expect(await tentativa).toMatchObject({ statusCode: 400 });
       expect(await db('abastecimentos').where({ veiculo_id: v.id })).toHaveLength(0);
       const audit = await db('auditorias').where('acao', 'like', `CRIOU_ABASTECIMENTO % veiculo=${v.id}`).count<{ total: string }[]>({ total: '*' });
       expect(Number(audit[0].total)).toBe(0);

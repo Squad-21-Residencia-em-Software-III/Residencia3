@@ -251,6 +251,9 @@ describe.skipIf(!habilitado)('históricos consolidados, filtrados e paginados >2
   }, 120_000);
 
   afterAll(async () => {
+    if (admin && gestor) {
+      await db('auditorias').whereIn('usuario_id', [admin.id, gestor.id]).where('modulo', 'RELATORIOS').delete();
+    }
     const todos = [...idsAdm, ...idsSvo, veiculoInativoId, veiculoConversaoId].filter(Boolean);
     if (viagemVinculadaId) await db('viagens_frota').where({ id: viagemVinculadaId }).delete();
     if (solicitacaoId) await db('solicitacoes_viagem').where({ id: solicitacaoId }).delete();
@@ -497,6 +500,23 @@ describe.skipIf(!habilitado)('históricos consolidados, filtrados e paginados >2
     expect(respAdminBuscaSvo.status).toBe(200);
     expect(respAdminBuscaSvo.body.paginacao.total).toBe(1);
     expect(respAdminBuscaSvo.body.resumo.custo_total).toBeCloseTo(999.99, 2);
+  });
+
+  it('filtra o CSV de manutenção antes da exportação e registra a operação autorizada', async () => {
+    const caminho = '/api/relatorios/manutencoes/exportar?formato=csv&inicio=2026-05-01&fim=2026-05-01';
+    const restrito = await request(app).get(caminho).set('Authorization', gestor.token).expect(200);
+    const completo = await request(app).get(caminho).set('Authorization', admin.token).expect(200);
+    expect(restrito.text).toContain('Revisao ' + lote);
+    expect(restrito.text).not.toContain('SVO ' + lote);
+    expect(completo.text).toContain('SVO ' + lote);
+    await request(app).get(caminho).set('Authorization', condutorFrota.token).expect(403);
+    const auditorias = await db('auditorias')
+      .whereIn('usuario_id', [gestor.id, admin.id, condutorFrota.id])
+      .where('modulo', 'RELATORIOS')
+      .select('usuario_id', 'acao');
+    expect(auditorias).toHaveLength(2);
+    expect(auditorias.map(({ usuario_id }) => usuario_id).sort()).toEqual([admin.id, gestor.id].sort());
+    expect(auditorias.every(({ acao }) => acao.includes('tipo=manutencoes formato=csv'))).toBe(true);
   });
 
   it('trata conjuntos vazios, páginas fora do intervalo e rejeita parâmetros inválidos', async () => {

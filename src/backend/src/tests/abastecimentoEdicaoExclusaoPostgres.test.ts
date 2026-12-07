@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../config/database';
 import { abastecimentoService } from '../services/abastecimentoService';
+import { carregarAutorizacao } from '../services/autorizacaoService';
 import type { Perfil } from '../constants/perfis';
 
 // Edição e exclusão lógica de abastecimentos contra PostgreSQL real.
@@ -64,8 +65,11 @@ async function lancar(veiculoId: number, motoristaId: number, km: number, regist
   return a.id as number;
 }
 
-const ativos = (veiculoId: number) =>
-  abastecimentoService.listar({ pagina: 1, limite: 50, veiculo_id: veiculoId }, { id: 0, perfil: 'ADMINISTRADOR' });
+const ativos = (veiculoId: number, usuarioId: number) =>
+  db.transaction(
+    async (trx) => abastecimentoService.listar({ pagina: 1, limite: 50, veiculo_id: veiculoId }, await carregarAutorizacao(usuarioId, trx), trx),
+    { isolationLevel: 'repeatable read', readOnly: true },
+  );
 
 describe.skipIf(!habilitado)('Abastecimentos: edição e exclusão lógica (PostgreSQL)', () => {
   beforeAll(async () => {
@@ -132,7 +136,7 @@ describe.skipIf(!habilitado)('Abastecimentos: edição e exclusão lógica (Post
     const resposta = await abastecimentoService.excluir(alvo, 'Lançado em duplicidade', admin);
     expect(resposta).toMatchObject({ id: alvo, excluido: true, excluido_por: admin.id });
 
-    const pagina = await ativos(v);
+    const pagina = await ativos(v, admin.id);
     expect(pagina.dados.map((a) => a.id)).not.toContain(alvo);
     expect(pagina.resumo?.total_registros).toBe(1);
 
@@ -176,7 +180,7 @@ describe.skipIf(!habilitado)('Abastecimentos: edição e exclusão lógica (Post
     await expect(abastecimentoService.atualizar(doDono, { motorista_id: dono.id + 1 }, dono.autor)).rejects.toMatchObject({ statusCode: 403 });
 
     // A lista marca somente a autoria comprovada e nunca expõe a chave interna.
-    const pagina = await abastecimentoService.listar({ pagina: 1, limite: 50, veiculo_id: v }, dono.autor);
+    const pagina = await ativos(v, dono.autor.id);
     const alteravel = Object.fromEntries(pagina.dados.map((a) => [a.id, (a as { pode_alterar?: boolean }).pode_alterar]));
     expect(alteravel).toEqual({ [doDono]: true, [doGestor]: false });
     expect(pagina.dados[0]).not.toHaveProperty('registrado_por_id');

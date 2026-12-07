@@ -170,7 +170,10 @@ describe.skipIf(!habilitado)('SCRUM-317 — Exclusão lógica em PostgreSQL desc
           await trx('push_subscriptions').whereIn('usuario_id', idsUsuarios).del();
           await trx('auditorias').whereIn('usuario_id', idsUsuarios).del();
           await trx('gestores_unidades').whereIn('usuario_id', idsUsuarios).del();
-          await trx('usuarios').whereIn('id', idsUsuarios).del();
+          await trx('usuarios').whereIn('id', idsUsuarios).whereNot({ id: adminId }).del();
+          await trx('usuarios').where({ id: adminId }).whereExists(
+            trx('usuarios').where({ perfil: PERFIS.ADMINISTRADOR, ativo: true }).whereNot({ id: adminId }),
+          ).del();
         }
       });
       await adminDb.destroy();
@@ -524,11 +527,12 @@ describe.skipIf(!habilitado)('SCRUM-317 — Exclusão lógica em PostgreSQL desc
         .patch(`/api/solicitacoes-svo/${idSvoHttp}/confirmar`)
         .set('Authorization', `Bearer ${tokenGestor}`),
     ]);
-    expect(resExcSvo.status === 200 || resConfSvo.status === 200).toBe(true);
-    expect(resExcSvo.status === 200 && resConfSvo.status === 200).toBe(false);
+    const exclusaoVenceu = resExcSvo.status === 200;
+    expect([resExcSvo.status, resConfSvo.status]).toEqual(exclusaoVenceu ? [200, 404] : [409, 201]);
     const linhaSvoHttp = await adminDb('solicitacoes_svo').where({ id: idSvoHttp }).first();
     const ordensSvoHttp = await adminDb('ordens_svo').where({ solicitacao_id: idSvoHttp });
-    expect(Boolean(linhaSvoHttp.excluida_em) && ordensSvoHttp.length > 0).toBe(false);
+    expect(Boolean(linhaSvoHttp.excluida_em)).toBe(exclusaoVenceu);
+    expect(ordensSvoHttp).toHaveLength(exclusaoVenceu ? 0 : 1);
 
     const idAdmDup = await criarAdmLimpa('PENDENTE_APROVACAO');
     const [dup1, dup2] = await Promise.all([
@@ -731,9 +735,9 @@ describe.skipIf(!habilitado)('SCRUM-317 — Exclusão lógica em PostgreSQL desc
       });
 
       // Badge operacional exclui os avisos de registros excluídos (mantendo o aviso sem origem)
-      const escopoSol = await escopoDasNotificacoes({ id: solicitanteId, perfil: PERFIS.SOLICITANTE });
+      const escopoSol = await escopoDasNotificacoes({ id: solicitanteId });
       expect(await notificacaoModel.contarElegiveisParaBadge(escopoSol, ['SOLICITACOES'])).toBe(1);
-      const escopoSvo = await escopoDasNotificacoes({ id: gestorSvoId, perfil: PERFIS.GESTOR_SVO });
+      const escopoSvo = await escopoDasNotificacoes({ id: gestorSvoId });
       expect(await notificacaoModel.contarElegiveisParaBadge(escopoSvo, ['SVO'])).toBe(0);
 
       // Outbox push pendente é ignorado com ACESSO_REVOGADO antes da entrega

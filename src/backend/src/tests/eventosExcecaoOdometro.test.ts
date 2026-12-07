@@ -47,12 +47,25 @@ describe('Eventos de excecao de odometro A9 e A10', () => {
 it('seleciona apenas gestores administrativos e administradores ativos para A9', async () => {
   const filtros: unknown[] = [];
   const consulta = {
+    join() { return consulta; },
     where(filtro: unknown) { filtros.push(filtro); return consulta; },
+    whereNull() { return consulta; },
+    andWhere() { return consulta; },
     whereIn(coluna: string, valores: string[]) { filtros.push([coluna, valores]); return consulta; },
+    distinct() { return consulta; },
     orderBy() { return consulta; },
     async pluck() { return [1, 2]; },
   };
   const trx = (() => consulta) as unknown as import('knex').Knex.Transaction;
   expect(await destinatariosExcecaoOdometro(trx)).toEqual([1, 2]);
-  expect(filtros).toEqual([{ ativo: true }, ['perfil', ['ADMINISTRADOR', 'GESTOR_FROTA']]]);
+  expect(filtros).toEqual([
+    {
+      'u.ativo': true,
+      'pa.estado': 'ATIVO',
+      'p.codigo': 'odometro.decidir_excecao',
+      'pp.operacao': 'ADM',
+      'p.bloqueada': false,
+    },
+    ['pp.alcance', ['OPERACAO', 'UNIDADES']],
+  ]);
 });

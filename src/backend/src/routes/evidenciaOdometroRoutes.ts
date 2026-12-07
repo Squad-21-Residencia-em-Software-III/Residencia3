@@ -1,13 +1,13 @@
 import type { NextFunction, Request, Response } from 'express';
 import { Router } from 'express';
 import multer from 'multer';
-import { PERFIS } from '../constants/perfis';
 import { evidenciaOdometroController } from '../controllers/evidenciaOdometroController';
 import { AppError } from '../errors/AppError';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 import { criarLimitadorConcorrencia } from '../middlewares/limitarConcorrencia';
 import { criarLimitadorTempo } from '../middlewares/limitarTempoRequisicao';
+import { executarComSessaoAutenticada, lerContextoSessao } from '../services/contextoSessao';
 import {
   armazenamentoConfigurado,
   MENSAGEM_ARMAZENAMENTO_DESATIVADO,
@@ -24,14 +24,6 @@ export function ehEnvioDeFotoOdometro(req: Request): boolean {
   return req.method === 'POST' && /^\/api\/evidencias-odometro\/?$/.test(req.path);
 }
 
-const gestores = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO);
-const gestoresEMotoristas = autorizar(
-  PERFIS.ADMINISTRADOR,
-  PERFIS.GESTOR_FROTA,
-  PERFIS.GESTOR_SVO,
-  PERFIS.MOTORISTA_FROTA,
-  PERFIS.MOTORISTA_SVO
-);
 const limitarEnvios = criarLimitadorConcorrencia(() => 2);
 const limitarLeituras = criarLimitadorConcorrencia(() => 4);
 
@@ -42,8 +34,16 @@ const receberArquivo = multer({
 }).single('arquivo');
 
 function receberFoto(req: Request, res: Response, next: NextFunction): void {
+  const continuarComSessao = (erro?: unknown) => {
+    if (erro) return next(erro);
+    if (req.usuario) {
+      executarComSessaoAutenticada(lerContextoSessao(req.usuario), () => next());
+      return;
+    }
+    next();
+  };
   receberArquivo(req, res, (erro: unknown) => {
-    if (!erro) return next();
+    if (!erro) return continuarComSessao();
     if (erro instanceof multer.MulterError) {
       return next(
         erro.code === 'LIMIT_FILE_SIZE'
@@ -64,24 +64,22 @@ function exigirArmazenamento(_req: Request, _res: Response, next: NextFunction):
 }
 
 evidenciaOdometroRoutes.use(autenticar);
-evidenciaOdometroRoutes.use(exigirAssociacaoSvo);
 
 evidenciaOdometroRoutes.post(
   '/',
   criarLimitadorTempo(() => TEMPO_ENVIO_FOTO_MS),
-  gestoresEMotoristas,
+  exigirCapacidade('odometro.enviar'),
   exigirArmazenamento,
   limitarEnvios,
   receberFoto,
-  evidenciaOdometroController.enviar
+  evidenciaOdometroController.enviar,
 );
 
 // Motoristas consultam só a situação da própria viagem (o modal sabe se a foto já foi registrada)
-evidenciaOdometroRoutes.get('/', gestoresEMotoristas, evidenciaOdometroController.consultar);
+evidenciaOdometroRoutes.get('/', exigirCapacidade('odometro.consultar'), evidenciaOdometroController.consultar);
 
-evidenciaOdometroRoutes.get('/configuracao', gestoresEMotoristas, evidenciaOdometroController.configuracao);
-evidenciaOdometroRoutes.get('/excecoes', gestores, evidenciaOdometroController.listarExcecoes);
-evidenciaOdometroRoutes.post('/excecoes',
-  autorizar(PERFIS.MOTORISTA_FROTA, PERFIS.MOTORISTA_SVO), evidenciaOdometroController.solicitarExcecao);
-evidenciaOdometroRoutes.patch('/excecoes/:id', gestores, evidenciaOdometroController.decidirExcecao);
-evidenciaOdometroRoutes.get('/:id/arquivo', gestores, limitarLeituras, evidenciaOdometroController.arquivo);
+evidenciaOdometroRoutes.get('/configuracao', exigirCapacidade('odometro.consultar_configuracao'), evidenciaOdometroController.configuracao);
+evidenciaOdometroRoutes.get('/excecoes', exigirCapacidade('odometro.consultar_excecoes'), evidenciaOdometroController.listarExcecoes);
+evidenciaOdometroRoutes.post('/excecoes', exigirCapacidade('odometro.solicitar_excecao'), evidenciaOdometroController.solicitarExcecao);
+evidenciaOdometroRoutes.patch('/excecoes/:id', exigirCapacidade('odometro.decidir_excecao'), evidenciaOdometroController.decidirExcecao);
+evidenciaOdometroRoutes.get('/:id/arquivo', exigirCapacidade('odometro.consultar_arquivo'), limitarLeituras, evidenciaOdometroController.arquivo);

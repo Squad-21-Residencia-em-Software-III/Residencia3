@@ -54,39 +54,51 @@ export default function TriagemSvoPage() {
   const [criadaId, setCriadaId] = useState<number | null>(null);
   const [excluidaId, setExcluidaId] = useState<number | null>(null);
 
-  // Só a resposta da última consulta é aplicada (troca rápida de página ou filtro)
+  // Só a resposta da última consulta é aplicada; requisições anteriores são abortadas (D51).
   const ultimaConsulta = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
 
   const carregar = useCallback(async (paginaDesejada: number, filtro: FiltroStatus) => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const consulta = ++ultimaConsulta.current;
     setCarregando(true);
     try {
-      const resposta = await solicitacoesSvoApi.listar({
-        pagina: paginaDesejada,
-        limite: ITENS_POR_PAGINA,
-        status: filtro === 'TODAS' ? undefined : filtro,
-      });
-      if (consulta !== ultimaConsulta.current) return;
+      const resposta = await solicitacoesSvoApi.listar(
+        {
+          pagina: paginaDesejada,
+          limite: ITENS_POR_PAGINA,
+          status: filtro === 'TODAS' ? undefined : filtro,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted || consulta !== ultimaConsulta.current) return;
       setSolicitacoes(resposta.dados);
       setTotal(resposta.paginacao.total);
       setPagina(resposta.paginacao.pagina);
       setErro(null);
     } catch (error) {
-      if (consulta !== ultimaConsulta.current) return;
+      if (controller.signal.aborted || consulta !== ultimaConsulta.current) return;
       // Em caso de falha, nenhum dado anterior continua visível
       setSolicitacoes([]);
       setTotal(0);
+      setSelecionada(null);
       setErro({
         mensagem: mensagemDeFalha(error),
         podeTentarDeNovo: !(error instanceof ApiError && error.status === 403),
       });
     } finally {
-      if (consulta === ultimaConsulta.current) setCarregando(false);
+      if (!controller.signal.aborted && consulta === ultimaConsulta.current) setCarregando(false);
     }
   }, []);
 
   useEffect(() => {
     void carregar(1, status);
+    return () => {
+      ultimaConsulta.current += 1;
+      controllerRef.current?.abort();
+    };
   }, [carregar, status]);
 
   const atualizando = carregando && solicitacoes.length > 0;

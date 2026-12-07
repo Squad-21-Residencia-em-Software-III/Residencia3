@@ -25,8 +25,8 @@ import {
 import { PainelRoteiroSvo, type AcessoRoteiroSvo } from './PainelRoteiroSvo';
 import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
 import { useAuth } from '../../contexts/AuthContext';
+import { usePermissao } from '../../utils/permissoes';
 import { viagensApi } from '../../services/api/viagensApi';
-import { PERFIS } from '../../types/usuario';
 import { SecaoRoteiroAdministrativo } from '../solicitacoes/SecaoRoteiroAdministrativo';
 import { SecaoDispensasGpsGestor } from './SecaoDispensasGpsGestor';
 
@@ -107,11 +107,10 @@ export function DrawerDetalhesViagem({
   compacto = false,
   onRoteiroRevisado,
 }: DrawerDetalhesViagemProps) {
-  const { usuario, versaoSessao } = useAuth();
-  const gestorDaFrota =
-    usuario?.perfil === PERFIS.ADMINISTRADOR || usuario?.perfil === PERFIS.GESTOR_FROTA;
-  const gestorSvo =
-    usuario?.perfil === PERFIS.ADMINISTRADOR || usuario?.perfil === PERFIS.GESTOR_SVO;
+  const { usuario, autorizacao, versaoSessao } = useAuth();
+  const { podeNaFrota } = usePermissao();
+  const gestorDaFrota = podeNaFrota('viagens.cancelar', 'ADMINISTRATIVA');
+  const gestorSvo = podeNaFrota('viagens.cancelar', 'SVO');
   const [viagemState, setViagemState] = useState<Viagem | null>(viagemProp);
   const [revisaoRoteiro, setRevisaoRoteiro] = useState(0);
   const [baixandoFicha, setBaixandoFicha] = useState(false);
@@ -129,7 +128,9 @@ export function DrawerDetalhesViagem({
 
   // Histórico geográfico (SCRUM-294): nunca na visão de quem só pediu a viagem (Q55)
   const exibirHistorico =
-    !somentePropria && viagemTemHistorico(viagem) && podeVerHistorico(usuario?.perfil, viagem);
+    !somentePropria &&
+    viagemTemHistorico(viagem) &&
+    podeVerHistorico(usuario?.perfil, viagem, autorizacao);
 
   const kmRodados =
     viagem.km_final !== null && viagem.km_final !== undefined && viagem.km_inicial !== null

@@ -9,6 +9,8 @@ vi.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ usuario: { id: 1, perfil: 'GESTOR_FROTA' }, carregando: false }),
 }));
 
+vi.mock('./SecaoDocumentosVeiculo', () => ({ SecaoDocumentosVeiculo: () => null }));
+
 import { veiculosApi } from '../../services/api/veiculosApi';
 import { ApiError } from '../../services/api/http';
 import type { Veiculo } from '../../types/veiculo';

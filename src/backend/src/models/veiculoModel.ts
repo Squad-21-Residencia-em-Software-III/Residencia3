@@ -120,8 +120,8 @@ export const veiculoModel = {
     await conexao('veiculos').where({ id }).update({ status });
   },
 
-  async listarSvoDisponiveis(): Promise<VeiculoSvoDisponivel[]> {
-    const resultado = await db.raw<{ rows: VeiculoSvoDisponivel[] }>(`
+  async listarSvoDisponiveis(conexao: Knex = db): Promise<VeiculoSvoDisponivel[]> {
+    const resultado = await conexao.raw<{ rows: VeiculoSvoDisponivel[] }>(`
       SELECT
         v.id,
         v.placa,
@@ -159,8 +159,8 @@ export const veiculoModel = {
     return resultado.rows;
   },
 
-  async listarOcupacaoSvo(): Promise<OcupacaoVeiculoSvo[]> {
-    const resultado = await db.raw<{ rows: OcupacaoVeiculoSvo[] }>(`
+  async listarOcupacaoSvo(conexao: Knex = db): Promise<OcupacaoVeiculoSvo[]> {
+    const resultado = await conexao.raw<{ rows: OcupacaoVeiculoSvo[] }>(`
       SELECT
         v.id,
         v.placa,

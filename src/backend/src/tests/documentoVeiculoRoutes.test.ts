@@ -6,6 +6,11 @@ import { PERFIS, type Perfil } from '../constants/perfis';
 const tipoFrota = vi.hoisted(() => ({ valor: 'ADMINISTRATIVA' }));
 vi.mock('../config/database', () => ({ db: () => ({ where: () => ({ first: async () => ({ tipo_frota: tipoFrota.valor }) }) }) }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../services/documentoVeiculoService', () => ({
   documentoVeiculoService: { listar: vi.fn(), criar: vi.fn(), renovar: vi.fn() },
 }));
@@ -30,7 +35,7 @@ describe('/api/documentos/veiculos/:veiculoId', () => {
     const r = await request(app).get('/api/documentos/veiculos/7').set('Authorization', token);
     expect(r.status).toBe(200);
     expect(r.headers['cache-control']).toBe('no-store');
-    expect(documentoVeiculoService.listar).toHaveBeenCalledWith(7, { perfil: PERFIS.GESTOR_FROTA });
+    expect(documentoVeiculoService.listar).toHaveBeenCalledWith(7, { id: 3, perfil: PERFIS.GESTOR_FROTA });
   });
 
   it('cadastra com o corpo validado e o autor do token', async () => {

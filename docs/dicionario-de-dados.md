@@ -20,14 +20,16 @@ Armazena os utilizadores com acesso ao sistema e as respetivas credenciais e per
 | `nome` | Varchar(255) | NOT NULL | Nome completo. |
 | `email` | Varchar(255) | NOT NULL, UNIQUE | Correio eletrónico (índice único em minúsculas). |
 | `senha` | Varchar(255) | NOT NULL | Palavra-passe encriptada. |
-| `tipo_usuario` | Varchar(50) | NOT NULL | Categoria base (Validação: se o perfil for MOTORISTA_*, o tipo é 'MOTORISTA'; para `INTEGRANTE_SVO` e demais perfis, coincide com `perfil`). |
-| `perfil` | Varchar(50) | NOT NULL | CHECK: `ADMINISTRADOR`, `SOLICITANTE`, `GESTOR_FROTA`, `GESTOR_SVO`, `MOTORISTA_FROTA`, `MOTORISTA_SVO`, `INTEGRANTE_SVO`. |
+| `tipo_usuario` | Varchar(50) | NOT NULL | Categoria operacional base (CHECK: se `perfil` for `MOTORISTA_*`, o tipo é `'MOTORISTA'`; para `INTEGRANTE_SVO`, `PERSONALIZADO` e demais perfis, coincide com `perfil`). |
+| `perfil` | Varchar(50) | NOT NULL | CHECK: `ADMINISTRADOR`, `SOLICITANTE`, `GESTOR_FROTA`, `GESTOR_SVO`, `MOTORISTA_FROTA`, `MOTORISTA_SVO`, `INTEGRANTE_SVO`, `PERSONALIZADO` (ampliado na `20261206200000_scrum_418_ativar_classes_personalizadas.js`; contas em classes personalizadas são proibidas pelo trigger de usar `ADMINISTRADOR`, `GESTOR_FROTA` ou `GESTOR_SVO`). |
 | `ativo` | Boolean | NOT NULL, DEFAULT true | Indica se a conta tem permissão de acesso. |
-| `versao_sessao` | Integer | NOT NULL, DEFAULT 1 | Versão da sessão ativa (CHECK: `>= 1`), incrementada na troca/redefinição de senha ou remoção da conta para invalidar tokens anteriores. |
+| `versao_sessao` | Integer | NOT NULL, DEFAULT 1 | Versão da sessão ativa (CHECK: `>= 1`), incrementada na troca/redefinição de senha, remoção da conta ou alteração efetiva de permissões da classe (D50) para invalidar access e refresh tokens anteriores. |
 | `removido_em` | Timestamptz | NULLABLE | Instante do arquivamento definitivo de conta com histórico preservado (`SCRUM-408`; imutável após preenchido). |
 | `removido_por` | Integer | NULLABLE, FOREIGN KEY | Administrador responsável pelo arquivamento definitivo (`usuarios.id`, `ON DELETE RESTRICT`, obrigatoriamente `<> id`). |
 | `motivo_remocao` | Varchar(200) | NULLABLE | Motivo obrigatório do arquivamento definitivo (5 a 200 caracteres, sem caracteres de controle). |
 | `email_removido_sha256` | Char(64) | NULLABLE | Hash SHA-256 em minúsculas do e-mail original liberado no arquivamento definitivo (a coluna `email` passa a `removido+<id>@arquivado.fsph.invalid`, liberando reuso sem misturar identidades históricas). |
+
+A SCRUM-416 acrescenta `perfil_acesso_id`, `estado_perfil_acesso` e `versao_autorizacao` a `usuarios`, e `detalhes_rbac` a `auditorias`. As migrations aditivas da SCRUM-418 (`20261206190000_scrum_418_catalogo_e_funcoes_rbac.js` e `20261206200000_scrum_418_ativar_classes_personalizadas.js`) completam o catálogo de capacidades, atualizam as funções SQL de competência GPS e removem a FK transitória `fk_usuarios_perfil_acesso_legado`, mantendo `fk_usuarios_perfil_acesso_ativo` e a proteção concorrente do último administrador. Veja detalhes em [Persistência do RBAC dinâmico](scrum-416-persistencia-rbac.md) e [Homologação e Implantação RBAC](scrum-420-homologacao-e-implantacao-rbac.md).
 
 ## 3. Tabela: `veiculos`
 Registo dos veículos pertencentes à frota geral e ao Serviço de Verificação de Óbitos (SVO).

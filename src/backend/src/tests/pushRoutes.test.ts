@@ -4,11 +4,17 @@ import request from 'supertest';
 // Rotas de alerta no aparelho (SCRUM-237) contra o contrato do front (docs/scrum-238-contrato-push.md).
 // Banco simulado; as regras do banco (limite, dono do endpoint) têm suíte própria em pushPostgres.test.ts.
 
-const { mockDb } = vi.hoisted(() => ({
-  mockDb: { transaction: vi.fn(async (callback: (trx: string) => unknown) => callback('trx')) },
-}));
+const { mockDb, trx } = vi.hoisted(() => {
+  const trx = () => ({ where: () => ({ forUpdate: () => ({ first: async () => ({ id: 7 }) }) }) });
+  return { trx, mockDb: { transaction: vi.fn(async (callback: (conn: typeof trx) => unknown) => callback(trx)) } };
+});
 vi.mock('../config/database', () => ({ db: mockDb }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../models/pushAssinaturaModel', () => ({
   pushAssinaturaModel: {
     assinar: vi.fn(async () => ({ criada: true })),
@@ -21,6 +27,7 @@ vi.mock('../models/pushAssinaturaModel', () => ({
 
 import { generateVAPIDKeys } from 'web-push';
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { env, HOSTS_PUSH_PADRAO } from '../config/env';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { pushAssinaturaModel } from '../models/pushAssinaturaModel';
@@ -35,7 +42,7 @@ const corpoValido = () => ({
 const BASE = '/api/notificacoes';
 
 const autenticarComo = (perfil: Perfil = PERFIS.SOLICITANTE, id = 7) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({ id, perfil, ativo: true } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({ id, perfil, ativo: true }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 const ligarPush = () => {
   (env as { webPush: unknown }).webPush = { ...vapid, subject: 'mailto:frota@fsph.invalid', hostsPermitidos: HOSTS_PUSH_PADRAO };
 };
@@ -94,7 +101,7 @@ describe('POST /subscribe', () => {
     expect(resposta.status).toBe(201);
     expect(pushAssinaturaModel.assinar).toHaveBeenCalledWith(
       { usuario_id: 7, endpoint: ENDPOINT, p256dh: corpoValido().keys.p256dh, auth: corpoValido().keys.auth, user_agent: 'Mozilla/5.0 (Android)' },
-      'trx'
+      trx
     );
   });
 
@@ -193,7 +200,7 @@ describe('POST /subscribe/status e DELETE /unsubscribe', () => {
     });
     const resposta = await request(app).post(`${BASE}/subscribe/status`).set('Authorization', 'Bearer x').send({ endpoint: ENDPOINT });
     expect(resposta.body).toEqual({ ativa: true, vinculo: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
-    expect(pushAssinaturaModel.chavesDaAssinaturaAtiva).toHaveBeenCalledWith(7, ENDPOINT);
+    expect(pushAssinaturaModel.chavesDaAssinaturaAtiva).toHaveBeenCalledWith(7, ENDPOINT, trx);
   });
 
   it('situação: false para endpoint de outra conta ou desconhecido', async () => {
@@ -207,7 +214,7 @@ describe('POST /subscribe/status e DELETE /unsubscribe', () => {
       const resposta = await request(app).delete(`${BASE}/unsubscribe`).set('Authorization', 'Bearer x').send({ endpoint: ENDPOINT });
       expect(resposta.status).toBe(204);
     }
-    expect(pushAssinaturaModel.cancelar).toHaveBeenCalledWith(7, ENDPOINT);
+    expect(pushAssinaturaModel.cancelar).toHaveBeenCalledWith(7, ENDPOINT, trx);
   });
 
   it('cancelar funciona com o push desligado', async () => {
@@ -259,7 +266,7 @@ describe('Preferências por categoria', () => {
     const resposta = await request(app).patch(`${BASE}/preferencias/VIAGENS`).set('Authorization', 'Bearer x').send({ push: true });
     expect(resposta.status).toBe(200);
     expect(resposta.body).toMatchObject({ codigo: 'VIAGENS', push: true });
-    expect(pushAssinaturaModel.salvarPreferencia).toHaveBeenCalledWith(7, 'VIAGENS', true);
+    expect(pushAssinaturaModel.salvarPreferencia).toHaveBeenCalledWith(7, 'VIAGENS', true, trx);
   });
 
   it.each(['SVO', 'INEXISTENTE'])('categoria fora do perfil (%s): 404 sem gravar', async (codigo) => {

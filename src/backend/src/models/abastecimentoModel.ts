@@ -332,9 +332,10 @@ export const abastecimentoModel = {
 
   async listarPorVeiculo(
     veiculoId: number,
-    limite = LIMITE_MAXIMO_ABASTECIMENTOS
+    limite = LIMITE_MAXIMO_ABASTECIMENTOS,
+    conexao: Knex = db,
   ): Promise<AbastecimentoComPreco[]> {
-    const abastecimentos: Abastecimento[] = await db('abastecimentos')
+    const abastecimentos: Abastecimento[] = await conexao('abastecimentos')
       .where({ veiculo_id: veiculoId })
       .whereNull('excluido_em')
       .orderBy('data_abastecimento', 'desc')

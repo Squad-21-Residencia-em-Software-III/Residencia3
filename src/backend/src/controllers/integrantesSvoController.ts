@@ -1,6 +1,6 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
 import { integrantesSvoService } from '../services/integrantesSvoService';
 import { idParamSchema } from '../validators/comuns';
 import { criarIntegranteSvoSchema, atualizarIntegranteSvoSchema } from '../validators/usuarioSchemas';
@@ -18,7 +18,7 @@ export const integrantesSvoController = {
     res.json(await integrantesSvoService.atualizar(id, atualizarIntegranteSvoSchema.parse(req.body), usuarioAutenticado(req).id));
   },
   async criar(req: Request, res: Response): Promise<void> {
-    res.status(201).json(await integrantesSvoService.criar(criarIntegranteSvoSchema.parse(req.body), usuarioAutenticado(req).id));
+    res.status(201).json(await integrantesSvoService.criar(criarIntegranteSvoSchema.parse(req.body), usuarioAutenticado(req).id, tokenDaRequisicao(req)));
   },
   async listar(_req: Request, res: Response): Promise<void> { res.json(await integrantesSvoService.listar()); },
   async listarEquipe(req: Request, res: Response): Promise<void> {

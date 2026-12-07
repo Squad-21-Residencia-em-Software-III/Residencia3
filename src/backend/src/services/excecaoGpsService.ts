@@ -1,7 +1,7 @@
 import type { Knex } from 'knex';
 import { z } from 'zod';
 import { db } from '../config/database';
-import { PERFIS } from '../constants/perfis';
+import { carregarAutorizacaoTravada, concessaoDaOperacao, operacaoDaFrota } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { travarAgendaSvo } from './agendaSvoService';
@@ -143,8 +143,14 @@ export const excecaoGpsService = {
       const { marco, excecaoFotoId } = dados;
       const registro = await carregarAlvo(trx, marco, true);
       await revalidarAutorGps(trx, autor);
-      if (registro.contaId !== autor.id || autor.perfil !==
-          (marco.operacao === 'SVO' ? PERFIS.MOTORISTA_SVO : PERFIS.MOTORISTA_FROTA)) {
+      const ator = await carregarAutorizacaoTravada(autor.id, trx);
+      const operacao = operacaoDaFrota(marco.operacao);
+      const motoristaValido = registro.contaId === autor.id && Boolean(
+        await trx('motoristas')
+          .where({ id: registro.motoristaId, usuario_id: autor.id, tipo_motorista: marco.operacao === 'SVO' ? 'SVO' : 'FROTA' })
+          .forShare().first('id'),
+      );
+      if (!operacao || !concessaoDaOperacao(ator, 'gps.solicitar_dispensa', operacao) || !motoristaValido) {
         throw new AppError('Apenas o motorista designado pode solicitar uma dispensa.', 403);
       }
       if (excecaoFotoId) await validarDispensaFoto(trx, marco, excecaoFotoId, registro, false);

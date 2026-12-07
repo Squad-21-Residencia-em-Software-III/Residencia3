@@ -26,6 +26,16 @@ vi.mock('../config/database', () => ({
   db: mockDb,
 }));
 
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'GESTOR_FROTA',
+      7: 'MOTORISTA_FROTA',
+    }),
+  };
+});
+
 vi.mock('../services/publicacaoNotificacoes', () => ({
   publicarNotificacao: vi.fn(async () => ({ criadas: 1 })),
 }));
@@ -91,6 +101,13 @@ const registroExcecao = {
 
 function prepararTransacaoSolicitacao(existente = false) {
   mockTrx.mockImplementation((tabela: string) => {
+    if (tabela === 'motoristas') {
+      const consultaMotorista = {
+        where() { return consultaMotorista; },
+        async first() { return { id: 20, usuario_id: 7 }; },
+      };
+      return consultaMotorista;
+    }
     if (tabela !== 'excecoes_odometro') {
       throw new Error(`Tabela inesperada no teste: ${tabela}`);
     }
@@ -133,6 +150,9 @@ function prepararTransacaoDecisao() {
   mockTrx.mockImplementation((tabela: string) => {
     const consulta = {
       where() {
+        return consulta;
+      },
+      whereNull() {
         return consulta;
       },
       forUpdate() {

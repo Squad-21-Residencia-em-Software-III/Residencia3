@@ -2,12 +2,10 @@ import { z } from 'zod';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { pontoForaDoRetanguloDeSergipe } from '../config/areaCoberturaSvo';
-import { PERFIS, type Perfil } from '../constants/perfis';
-import { UNIDADES } from '../constants/unidades';
+import { autorizarOperacaoSvo } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { solicitacaoSvoModel } from '../models/solicitacaoSvoModel';
-import { unidadeModel } from '../models/unidadeModel';
 import {
   formatarCnpj,
   formatarCpf,
@@ -18,7 +16,7 @@ import {
 import { authService } from './authService';
 import { coordenadasSchema } from '../validators/mapasSchemas';
 
-type Autor = { id: number; perfil: Perfil; tokenOperacional: string };
+type Autor = { id: number; tokenOperacional: string };
 
 export const ESCOPOS_REVELACAO_TRIAGEM = ['DOCUMENTOS', 'INFORMACOES_MEDICAS'] as const;
 export type EscopoRevelacaoTriagem = (typeof ESCOPOS_REVELACAO_TRIAGEM)[number];
@@ -133,22 +131,19 @@ export const correcaoLocalTriagemSchema = z.strictObject({
   ponto_referencia: z.string().trim().min(1).max(255).nullable().optional(),
 });
 
-async function verificarAcesso(trx: Knex.Transaction, autor: Autor) {
-  // Mantém conta e associação válidas até o commit da operação protegida.
-  await trx('usuarios').where({ id: autor.id }).forShare().first('id');
-  const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx);
-  if (atual.id !== autor.id || (atual.perfil !== PERFIS.GESTOR_SVO && atual.perfil !== PERFIS.ADMINISTRADOR)) {
+async function verificarAcesso(trx: Knex.Transaction, autor: Autor, codigo: string) {
+  // A sessão continua sendo validada no token sob trava; a autoridade vem da classe e da unidade vigentes.
+  const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx, false);
+  if (atual.id !== autor.id) {
     throw new AppError('Você não tem permissão para analisar solicitações SVO', 403);
   }
-  if (atual.perfil === PERFIS.GESTOR_SVO && !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, atual.id, trx, true))) {
-    throw new AppError('Você não está associado à unidade SVO', 403);
-  }
+  await autorizarOperacaoSvo(trx, autor.id, codigo, 'Você não tem permissão para analisar solicitações SVO', autor.tokenOperacional);
 }
 
 export const triagemExternaSvoService = {
   async detalhes(id: number, autor: Autor) {
     return db.transaction(async (trx) => {
-      await verificarAcesso(trx, autor);
+      await verificarAcesso(trx, autor, 'solicitacoes_svo.consultar_mascarado');
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
       // Projeção sob demanda para triagem (SCRUM-411): documentos ficam mascarados por padrão,
@@ -210,7 +205,7 @@ export const triagemExternaSvoService = {
   async revelarDadosProtegidos(id: number, entrada: unknown, autor: Autor) {
     const { escopo, finalidade } = revelarDadosExternosTriagemSchema.parse(entrada);
     return db.transaction(async (trx) => {
-      await verificarAcesso(trx, autor);
+      await verificarAcesso(trx, autor, escopo === 'DOCUMENTOS' ? 'solicitacoes_svo.revelar_documento' : 'solicitacoes_svo.revelar_saude');
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') {
         throw new AppError('Solicitação externa não encontrada', 404);
@@ -259,7 +254,7 @@ export const triagemExternaSvoService = {
 
   async registrarVerificacao(id: number, versao: number, autor: Autor) {
     return db.transaction(async (trx) => {
-      await verificarAcesso(trx, autor);
+      await verificarAcesso(trx, autor, 'solicitacoes_svo.verificar_autenticidade');
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
       if (solicitacao.status !== 'EM_TRIAGEM') throw new AppError('A solicitação não está em triagem', 409);
@@ -276,7 +271,7 @@ export const triagemExternaSvoService = {
   async corrigirLocal(id: number, entrada: unknown, autor: Autor) {
     const dados = correcaoLocalTriagemSchema.parse(entrada);
     return db.transaction(async (trx) => {
-      await verificarAcesso(trx, autor);
+      await verificarAcesso(trx, autor, 'solicitacoes_svo.corrigir_local');
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao || solicitacao.excluida_em || solicitacao.canal_origem !== 'EXTERNA') throw new AppError('Solicitação externa não encontrada', 404);
       if (solicitacao.status !== 'EM_TRIAGEM' || await solicitacaoSvoModel.buscarOrdemAtiva(id, trx)) {

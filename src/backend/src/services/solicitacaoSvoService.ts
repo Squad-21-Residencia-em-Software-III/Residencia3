@@ -1,5 +1,7 @@
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import { autorizarOperacaoSvo } from './autorizacaoService';
+import type { ConexaoRBAC } from '../models/classesAcessoModel';
 import { AppError } from '../errors/AppError';
 import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -19,7 +21,7 @@ import {
 import { notificacaoSvoService } from './notificacaoSvoService';
 import type { ListaPaginada } from './usuarioService';
 
-type Autor = { id: number; perfil: Perfil };
+type Autor = { id: number; perfil?: Perfil };
 
 async function indicadoresExternos(ids: number[]) {
   if (!ids.length) return new Map<number, { versao_dados: number; cancelamento_status: string | null; cancelamento_pendente: boolean; correcao_externa_registrada: boolean }>();
@@ -56,10 +58,8 @@ interface RecusaSvo {
   solicitacao: SolicitacaoSvo;
 }
 
-function garantirAcessoTriagem(autor: Autor): void {
-  if (autor.perfil !== PERFIS.GESTOR_SVO && autor.perfil !== PERFIS.ADMINISTRADOR) {
-    throw new AppError('Você não tem permissão para analisar solicitações SVO', 403);
-  }
+function garantirAcessoTriagem(autor: Autor, codigo: string, conn: ConexaoRBAC): Promise<unknown> {
+  return autorizarOperacaoSvo(conn, autor.id, codigo, 'Você não tem permissão para analisar solicitações SVO');
 }
 
 const STATUS_SVO_ELEGIVEIS_EXCLUSAO = new Set(['EM_TRIAGEM', 'RECUSADA', 'CANCELADA']);
@@ -191,8 +191,8 @@ export const solicitacaoSvoService = {
     id: number,
     autor: Autor
   ): Promise<{ solicitacao: SolicitacaoSvo; analise_iniciada_em: string }> {
-    garantirAcessoTriagem(autor);
     return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.iniciar_analise', trx);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao || solicitacao.excluida_em) {
         throw new AppError('Solicitação SVO não encontrada', 404);
@@ -236,8 +236,9 @@ export const solicitacaoSvoService = {
   // Confirma a solicitação em triagem e gera a ordem de coleta na mesma transação (RF20/RF21/RN09).
   // Repetir a confirmação devolve a ordem já existente, sem duplicar.
   async confirmar(id: number, autor: Autor): Promise<ConfirmacaoSvo> {
-    garantirAcessoTriagem(autor);
+    await garantirAcessoTriagem(autor, 'solicitacoes_svo.confirmar', db);
     return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.confirmar', trx);
       // Serializa confirmações da mesma solicitação, inclusive entre processos
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao || solicitacao.excluida_em) {
@@ -275,10 +276,11 @@ export const solicitacaoSvoService = {
 
   // Recusa a solicitação em triagem exigindo justificativa, sem gerar nem cancelar ordens
   async recusar(id: number, motivoRecusa: string, autor: Autor, motivoPublico?: string): Promise<RecusaSvo> {
-    garantirAcessoTriagem(autor);
+    await garantirAcessoTriagem(autor, 'solicitacoes_svo.recusar', db);
     const motivoSanitizado = normalizarMotivoRecusa(motivoRecusa);
 
     return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.recusar', trx);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao || solicitacao.excluida_em) {
         throw new AppError('Solicitação SVO não encontrada', 404);
@@ -353,10 +355,10 @@ export const solicitacaoSvoService = {
     motivo: string,
     autor: Autor,
   ): Promise<{ id: number; excluida: true; excluida_em: Date | string; excluida_por: number }> {
-    garantirAcessoTriagem(autor);
     const motivoLimpo = normalizarMotivoExclusao(motivo);
 
     return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.excluir', trx);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao) {
         throw new AppError('Solicitação SVO não encontrada', 404);

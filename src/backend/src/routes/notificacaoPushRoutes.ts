@@ -2,9 +2,7 @@ import { Router } from 'express';
 import { pushController } from '../controllers/pushController';
 import { configNotificacoes } from '../config/notificacoes';
 import { env } from '../config/env';
-import { PERFIS } from '../constants/perfis';
 import { autenticar, usuarioAutenticado } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
 import { criarLimitador } from '../middlewares/limitarTentativasLogin';
 
 // Alertas no aparelho (SCRUM-237). Todos os perfis, sempre com sessão e sempre sobre o próprio usuário.
@@ -16,7 +14,7 @@ notificacaoPushRoutes.get('/push-disponivel', (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ ativo: configNotificacoes.ativas && Boolean(env.webPush) });
 });
 
-const ROTAS = ['/vapid-public-key', '/subscribe', '/unsubscribe', '/preferencias', '/metricas'];
+const ROTAS = ['/vapid-public-key', '/subscribe', '/unsubscribe', '/preferencias'];
 notificacaoPushRoutes.use(ROTAS, autenticar);
 
 // Aparelho compartilhado: nada destas respostas fica no cache do navegador
@@ -43,4 +41,4 @@ notificacaoPushRoutes.get('/preferencias', pushController.preferencias);
 notificacaoPushRoutes.patch('/preferencias/:codigo', limitarAssinaturas, pushController.salvarPreferencia);
 
 // Acompanhamento da liberação (SCRUM-241): só totais, para o Administrador
-notificacaoPushRoutes.get('/metricas', autorizar(PERFIS.ADMINISTRADOR), pushController.metricas);
+notificacaoPushRoutes.get('/metricas', pushController.metricas);

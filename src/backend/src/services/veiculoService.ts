@@ -1,6 +1,6 @@
 import type { Knex } from 'knex';
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import {
@@ -10,7 +10,15 @@ import {
   type OcupacaoVeiculoSvo,
   type VeiculoConsultaBasica,
 } from '../models/veiculoModel';
-import type { CriarVeiculoInput, AtualizarVeiculoInput } from '../validators/veiculoSchemas';
+import {
+  autorizarNaFrota,
+  carregarAutorizacao,
+  carregarAutorizacaoDaSessao,
+  frotasGerenciaisAutorizadas,
+  permiteCapacidade,
+  vinculacaoUnidadeSvo,
+} from './autorizacaoService';
+import { criarVeiculoSchema, type AtualizarVeiculoInput } from '../validators/veiculoSchemas';
 import {
   ORDENS_SVO_COM_RESERVA,
   ordemSvoEmCurso,
@@ -345,44 +353,62 @@ async function validarCompromissosEdicaoVeiculo(
 }
 
 export const veiculoService = {
-  async listar(autor: { id: number; perfil: Perfil }): Promise<Array<Veiculo | VeiculoConsultaBasica>> {
-    if (autor.perfil === PERFIS.MOTORISTA_FROTA || autor.perfil === PERFIS.MOTORISTA_SVO) {
-      return veiculoModel.listarVeiculos(await veiculoModel.idsVinculadosAoUsuarioMotorista(autor.id));
+  async listar(autor: { id: number; perfil?: Perfil }): Promise<Array<Veiculo | VeiculoConsultaBasica>> {
+    const ator = await carregarAutorizacao(autor.id, db);
+    const frotas = await frotasGerenciaisAutorizadas(db, ator, 'veiculos.consultar');
+    const temAdm = frotas.includes('ADMINISTRATIVA');
+    const temSvo = frotas.includes('SVO');
+    const dispAdm = permiteCapacidade(ator, 'veiculos.consultar_disponibilidade_adm', { operacao: 'ADM' });
+    if (temAdm && temSvo) return veiculoModel.listarVeiculos();
+    if (temAdm) return veiculoModel.listarFrotaAdministrativa();
+    if (temSvo) {
+      if (dispAdm) return veiculoModel.listarParaGestorSvo();
+      return (await veiculoModel.listarVeiculos()).filter((v) => v.tipo_frota === 'SVO');
     }
-    if (autor.perfil === PERFIS.GESTOR_SVO) return veiculoModel.listarParaGestorSvo();
-    if (autor.perfil === PERFIS.GESTOR_FROTA) return veiculoModel.listarFrotaAdministrativa();
-    return veiculoModel.listarVeiculos();
+    if (dispAdm) {
+      return (await veiculoModel.listarParaGestorSvo()).filter((v) => v.tipo_frota === 'ADMINISTRATIVA');
+    }
+    const vincAdm = permiteCapacidade(ator, 'veiculos.consultar', { operacao: 'ADM', vinculado: true });
+    const vincSvo = permiteCapacidade(ator, 'veiculos.consultar', { operacao: 'SVO', vinculado: true });
+    if (vincAdm || vincSvo) {
+      const vinculados = await veiculoModel.listarVeiculos(await veiculoModel.idsVinculadosAoUsuarioMotorista(autor.id));
+      return vinculados.filter((v) => (v.tipo_frota === 'SVO' ? vincSvo : vincAdm));
+    }
+    throw new AppError('Você não tem permissão para consultar veículos', 403);
   },
 
-  async listarSvoDisponiveis(): Promise<VeiculoSvoDisponivel[]> {
-    return veiculoModel.listarSvoDisponiveis();
+  async listarSvoDisponiveis(conexao: Knex): Promise<VeiculoSvoDisponivel[]> {
+    return veiculoModel.listarSvoDisponiveis(conexao);
   },
 
-  async listarOcupacaoSvo(): Promise<OcupacaoVeiculoSvo[]> {
-    return veiculoModel.listarOcupacaoSvo();
+  async listarOcupacaoSvo(conexao: Knex): Promise<OcupacaoVeiculoSvo[]> {
+    return veiculoModel.listarOcupacaoSvo(conexao);
   },
 
-  async criar(dados: CriarVeiculoInput, autorId: number, perfilAutor: Perfil): Promise<Veiculo> {
-    if (
-      perfilAutor !== PERFIS.ADMINISTRADOR &&
-      !(
-        (perfilAutor === PERFIS.GESTOR_SVO && dados.tipo_frota === 'SVO') ||
-        (perfilAutor === PERFIS.GESTOR_FROTA && dados.tipo_frota === 'ADMINISTRATIVA')
-      )
-    ) {
-      throw new AppError('Você não tem permissão para cadastrar veículo nessa frota', 403);
-    }
-    const veiculoExistente = await veiculoModel.buscarPorPlaca(dados.placa);
-    if (veiculoExistente) {
-      throw new AppError('Já existe um veículo cadastrado com essa placa', 409);
-    }
-
+  async criar(entrada: unknown, token: string): Promise<Veiculo> {
     return db.transaction(async (trx) => {
+      const ator = await carregarAutorizacaoDaSessao(token, trx);
+      const codigo = 'veiculos.criar';
+      const adm = permiteCapacidade(ator, codigo, { operacao: 'ADM' });
+      const alcanceSvo = ator.concessoes.some((c) => c.codigo === codigo && c.operacao === 'SVO' && c.alcance === 'UNIDADES');
+      const unidadeAssociada = alcanceSvo && await vinculacaoUnidadeSvo(ator, trx, true);
+      const svo = permiteCapacidade(ator, codigo, { operacao: 'SVO', unidadeAssociada });
+      if (!adm && !svo) {
+        throw new AppError(alcanceSvo && !unidadeAssociada ? 'Você não está associado à unidade SVO' :
+          'Você não tem permissão para cadastrar veículo nessa frota', 403);
+      }
+      const dados = criarVeiculoSchema.parse(entrada);
+      if (dados.tipo_frota === 'SVO' ? !svo : !adm) {
+        throw new AppError('Você não tem permissão para cadastrar veículo nessa frota', 403);
+      }
+      if (await veiculoModel.buscarPorPlaca(dados.placa, trx)) {
+        throw new AppError('Já existe um veículo cadastrado com essa placa', 409);
+      }
       const veiculo = await veiculoModel.cadastrarVeiculo(dados, trx);
 
       await auditoriaModel.registrar(
         {
-          usuario_id: autorId,
+          usuario_id: ator.id,
           acao: `CRIOU_VEICULO id=${veiculo.id} placa=${veiculo.placa}`,
           modulo: MODULOS_AUDITORIA.VEICULOS ?? 'VEICULOS',
         },
@@ -397,7 +423,7 @@ export const veiculoService = {
     id: number,
     dados: AtualizarVeiculoInput,
     autorId: number,
-    perfilAutor: Perfil
+    _perfilAutor?: Perfil
   ): Promise<Veiculo> {
     return db.transaction(async (trx) => {
       const possivelMudancaEstrutural =
@@ -418,18 +444,10 @@ export const veiculoService = {
       const cabineFinal =
         dados.lotacao_cabine !== undefined ? dados.lotacao_cabine : veiculo.lotacao_cabine;
 
-      if (
-        perfilAutor !== PERFIS.ADMINISTRADOR &&
-        !(
-          (perfilAutor === PERFIS.GESTOR_SVO &&
-            veiculo.tipo_frota === 'SVO' &&
-            tipoFrotaFinal === 'SVO') ||
-          (perfilAutor === PERFIS.GESTOR_FROTA &&
-            veiculo.tipo_frota === 'ADMINISTRATIVA' &&
-            tipoFrotaFinal === 'ADMINISTRATIVA')
-        )
-      ) {
-        throw new AppError('Você não tem permissão para alterar veículo nessa frota', 403);
+      // Exige competência na frota atual e, se houver reclassificação, também na frota de destino.
+      await autorizarNaFrota(trx, autorId, 'veiculos.editar', veiculo.tipo_frota, 'Você não tem permissão para alterar veículo nessa frota');
+      if (tipoFrotaFinal !== veiculo.tipo_frota) {
+        await autorizarNaFrota(trx, autorId, 'veiculos.editar', tipoFrotaFinal, 'Você não tem permissão para alterar veículo nessa frota');
       }
 
       if (veiculo.tipo_frota !== 'SVO' && tipoFrotaFinal === 'SVO') {

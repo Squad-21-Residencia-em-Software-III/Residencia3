@@ -4,6 +4,11 @@ import { createServer } from 'node:http';
 import request from 'supertest';
 
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn(), login: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../services/dashboardService', () => ({ dashboardService: { consultar: vi.fn(async () => ({})) } }));
 vi.mock('../services/veiculoService', () => ({ veiculoService: { listar: vi.fn(async () => []), criar: vi.fn() } }));
 vi.mock('../config/database', () => ({ db: { raw: vi.fn(async () => ({ rows: [{ now: new Date() }] })) } }));

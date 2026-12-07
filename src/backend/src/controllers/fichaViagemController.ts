@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { usuarioAutenticado } from '../middlewares/autenticar';
+import { autorizacaoDaRequisicao } from '../middlewares/exigirCapacidade';
 import { fichaViagemService } from '../services/fichaViagemService';
 import { referenciaHistoricoSchema } from '../validators/historicoGeograficoSchemas';
 import type { TipoOperacao } from '../validators/viagemSchemas';
@@ -12,7 +13,12 @@ function criarHandler(operacao: TipoOperacao) {
     const { id } = referenciaHistoricoSchema.parse({ operacao, id: req.params.id });
     queryVaziaSchema.parse(req.query);
     const usuario = usuarioAutenticado(req);
-    const arquivo = await fichaViagemService.exportar(operacao, id, { id: usuario.id, perfil: usuario.perfil });
+    const { ator } = await autorizacaoDaRequisicao(req);
+    const arquivo = await fichaViagemService.exportar(operacao, id, {
+      id: usuario.id,
+      perfil: usuario.perfil,
+      autorizacao: ator,
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Vary', 'Authorization');

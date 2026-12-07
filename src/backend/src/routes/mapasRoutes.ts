@@ -1,21 +1,24 @@
 import type { RequestHandler } from 'express';
 import { Router } from 'express';
-import { PERFIS, PERFIS_SOLICITANTES } from '../constants/perfis';
 import { mapasController } from '../controllers/mapasController';
 import { AppError } from '../errors/AppError';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
+import { exigirCapacidadeNaOperacao } from '../middlewares/exigirCapacidade';
 import { exigirRecursoAtivo } from '../middlewares/exigirRecursoAtivo';
 import { criarLimitador } from '../middlewares/limitarTentativasLogin';
 import { MAXIMO_PARADAS_ADM } from '../validators/mapasSchemas';
 
 export const LIMITE_MAPAS_POR_USUARIO_POR_MINUTO = 20;
 const TAMANHO_MAXIMO_URL = 4096;
-const permitirAdm = autorizar(...PERFIS_SOLICITANTES);
-const permitirSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO);
 const habilitarAdm = exigirRecursoAtivo('mapasInternos');
 const habilitarSvo = exigirRecursoAtivo('mapasSvo');
 const habilitarParadasAdm = exigirRecursoAtivo('multiplasParadas');
+
+const CAPACIDADE_MAPA = {
+  buscar: 'mapas.buscar',
+  reverso: 'mapas.reverso',
+  rota: 'mapas.calcular_rota',
+} as const;
 
 const selecionarSvo: RequestHandler = (req, _res, next) => {
   const operacao = req.query.operacao ?? 'ADM';
@@ -55,7 +58,10 @@ mapasRoutes.use(criarLimitador({
 }));
 for (const caminho of ['buscar', 'reverso', 'rota'] as const) {
   const handler = mapasController[caminho];
-  mapasRoutes.get('/' + caminho, selecionarSvo, permitirSvo, exigirAssociacaoSvo, habilitarSvo, handler);
+  const codigo = CAPACIDADE_MAPA[caminho];
+  const permitirAdm = exigirCapacidadeNaOperacao(codigo, 'ADM');
+  const permitirSvo = exigirCapacidadeNaOperacao(codigo, 'SVO');
+  mapasRoutes.get('/' + caminho, selecionarSvo, permitirSvo, habilitarSvo, handler);
   if (caminho === 'rota') {
     mapasRoutes.get('/rota', selecionarRotaComParadas, permitirAdm, habilitarAdm, habilitarParadasAdm, handler);
   }

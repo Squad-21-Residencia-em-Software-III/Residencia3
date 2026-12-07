@@ -14,15 +14,13 @@ import {
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { env } from '../config/env';
-import { PERFIS, type Perfil } from '../constants/perfis';
-import { UNIDADES } from '../constants/unidades';
+import { autorizarOperacaoSvo } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import {
   acompanhamentoExternoSvoModel,
   type RegistroAcompanhamentoExternoRow,
 } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
-import { unidadeModel } from '../models/unidadeModel';
 import { authService } from './authService';
 import {
   LABELS_STATUS_PUBLICO_ACOMPANHAMENTO_SVO,
@@ -1038,71 +1036,35 @@ export const acompanhamentoExternoSvoService = {
   },
 
   /**
-   * Revalida dentro da mesma transação (ordem canônica usuarios FOR SHARE -> gestores_unidades FOR SHARE)
-   * que a conta, o perfil, a sessão e a associação à unidade SVO seguem vigentes até o commit.
+   * Revalida dentro da mesma transação (ordem canônica perfis_acesso/usuarios FOR SHARE -> gestores_unidades FOR SHARE)
+   * que a conta, a classe efetiva, a sessão e a associação à unidade SVO seguem vigentes até o commit.
    */
   async revalidarAutoridadeAtendenteSvo(
     trx: Knex.Transaction,
-    autor: { id: number; perfil: Perfil; tokenOperacional?: string }
+    autor: { id: number; tokenOperacional?: string },
+    codigo: string,
+    mensagem = 'Você não tem permissão para executar esta operação externa SVO',
   ): Promise<void> {
     if (autor.tokenOperacional) {
-      await trx('usuarios').where({ id: autor.id }).forShare().first('id');
-      const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx);
-      if (
-        atual.id !== autor.id ||
-        (atual.perfil !== PERFIS.ADMINISTRADOR && atual.perfil !== PERFIS.GESTOR_SVO)
-      ) {
-        throw new AppError(
-          'Você não tem permissão para executar esta operação externa SVO',
-          403
-        );
+      const atual = await authService.usuarioDoToken(autor.tokenOperacional, trx, false);
+      if (atual.id !== autor.id) {
+        throw new AppError(mensagem, 403);
       }
-      if (
-        atual.perfil === PERFIS.GESTOR_SVO &&
-        !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, atual.id, trx, true))
-      ) {
-        throw new AppError('Você não está associado à unidade SVO', 403);
-      }
-      return;
     }
-
-    if (
-      autor.perfil !== PERFIS.ADMINISTRADOR &&
-      autor.perfil !== PERFIS.GESTOR_SVO
-    ) {
-      throw new AppError(
-        'Você não tem permissão para executar esta operação externa SVO',
-        403
-      );
-    }
-    if (
-      autor.perfil === PERFIS.GESTOR_SVO &&
-      !(await unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, autor.id, trx, true))
-    ) {
-      throw new AppError('Você não está associado à unidade SVO', 403);
-    }
+    await autorizarOperacaoSvo(trx, autor.id, codigo, mensagem, autor.tokenOperacional);
   },
 
   /**
-   * Revoga explicitamente a credencial externa de uma solicitacao SVO (uso interno por GESTOR_SVO ou ADMINISTRADOR).
+   * Revoga explicitamente a credencial externa de uma solicitacao SVO.
    */
   async revogarCredencial(
     solicitacaoId: number,
     motivo: string,
-    autor: { id: number; perfil: Perfil; tokenOperacional?: string }
+    autor: { id: number; tokenOperacional?: string }
   ): Promise<{ solicitacao_id: number; revogada_em: string }> {
-    if (
-      autor.perfil !== PERFIS.ADMINISTRADOR &&
-      autor.perfil !== PERFIS.GESTOR_SVO
-    ) {
-      throw new AppError(
-        'Você não tem permissão para revogar credenciais externas SVO',
-        403
-      );
-    }
-
+    const mensagem = 'Você não tem permissão para revogar credenciais externas SVO';
     return db.transaction(async (trx) => {
-      await this.revalidarAutoridadeAtendenteSvo(trx, autor);
+      await this.revalidarAutoridadeAtendenteSvo(trx, autor, 'solicitacoes_svo.revogar_credencial', mensagem);
 
       const revogada = await acompanhamentoExternoSvoModel.revogarCredencial(
         solicitacaoId,
@@ -1141,7 +1103,7 @@ export const acompanhamentoExternoSvoService = {
   async emitirCodigoRecuperacaoAssistida(
     solicitacaoId: number,
     input: EmitirRecuperacaoAcessoInput,
-    autor: { id: number; perfil: Perfil; tokenOperacional?: string },
+    autor: { id: number; tokenOperacional?: string },
     opcoes?: { agora?: Date }
   ): Promise<{
     solicitacao_id: number;
@@ -1151,18 +1113,9 @@ export const acompanhamentoExternoSvoService = {
     emitido_em: string;
     expira_em: string;
   }> {
-    if (
-      autor.perfil !== PERFIS.ADMINISTRADOR &&
-      autor.perfil !== PERFIS.GESTOR_SVO
-    ) {
-      throw new AppError(
-        'Você não tem permissão para emitir códigos de recuperação externa SVO',
-        403
-      );
-    }
-
+    const mensagem = 'Você não tem permissão para emitir códigos de recuperação externa SVO';
     return db.transaction(async (trx) => {
-      await this.revalidarAutoridadeAtendenteSvo(trx, autor);
+      await this.revalidarAutoridadeAtendenteSvo(trx, autor, 'solicitacoes_svo.emitir_recuperacao_acesso', mensagem);
 
       const elegibilidade =
         await acompanhamentoExternoSvoModel.buscarDadosElegibilidadeRecuperacao(

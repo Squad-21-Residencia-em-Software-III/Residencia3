@@ -21,6 +21,40 @@ vi.mock('../models/usuarioModel', () => ({
     buscarPorIdComSenha: vi.fn(),
   },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { concessoesLegadasDoPerfil } = await import('./helpers/rbacCatalogoTeste.js');
+  const { usuarioModel: uModel } = await import('../models/usuarioModel.js');
+  async function usuarioAtual(id?: number) {
+    const fn = vi.mocked(uModel.buscarPorIdComSenha);
+    const results = fn.mock.results;
+    if (results.length) {
+      for (let i = results.length - 1; i >= 0; i--) {
+        if (results[i]!.type === 'return') {
+          const v = await results[i]!.value;
+          if (v && typeof v === 'object' && 'perfil' in v) return v;
+        }
+      }
+    }
+    return id !== undefined ? uModel.buscarPorIdComSenha(id) : undefined;
+  }
+  return {
+    classesAcessoModel: {
+      buscarAtor: async (id: number) => {
+        const u = await usuarioAtual(id);
+        if (!u) return undefined;
+        return {
+          id: u.id, nome: u.nome, perfilLegado: u.perfil, ativo: u.ativo,
+          estadoClasse: 'ATIVO', codigoLegado: u.perfil, perfilAcessoId: u.id,
+          nomeClasse: u.perfil, versaoPermissoes: 1, versaoAutorizacao: 1,
+        };
+      },
+      buscarConcessoes: async (perfilAcessoId: number) => {
+        const u = await usuarioAtual(perfilAcessoId);
+        return u ? concessoesLegadasDoPerfil(u.perfil) : [];
+      },
+    },
+  };
+});
 
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: {
@@ -102,6 +136,7 @@ function usuarioSintetico(
     ativo: true,
     senha: 'hash-nao-utilizado',
     versao_sessao: 1,
+    versao_autorizacao: 1,
     ...overrides,
   };
 }
@@ -196,7 +231,7 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
 
     expect(res.status).toBe(403);
     expect(res.body.codigo).toBe(CODIGO_USAR_FLUXO_INTERNO_SVO);
-    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSvo.id);
+    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSvo.id, expect.anything(), expect.any(Boolean));
     expect(solicitacaoSvoExternaService.registrar).not.toHaveBeenCalled();
   });
 
@@ -211,7 +246,7 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
       .send(payloadExterno);
 
     expect(res.status).toBe(201);
-    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSemVinculo.id);
+    expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestorSemVinculo.id, expect.anything(), expect.any(Boolean));
     expect(solicitacaoSvoExternaService.registrar).toHaveBeenCalledTimes(1);
   });
 
@@ -411,7 +446,7 @@ describe('SCRUM-272: distinção de acesso público e interno no Portal SVO', ()
 
       expect(resGestor.status).toBe(200);
       expect(resGestor.body.pode_registrar_svo_interno).toBe(true);
-      expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestor.id);
+      expect(unidadeModel.estaAssociadoPorNome).toHaveBeenCalledWith(UNIDADES.SVO, gestor.id, expect.anything(), expect.any(Boolean));
     });
 
     it('retorna false para GESTOR_SVO sem associação (e reflete revogação durante a sessão)', async () => {
