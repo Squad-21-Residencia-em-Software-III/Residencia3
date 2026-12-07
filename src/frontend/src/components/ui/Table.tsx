@@ -19,6 +19,7 @@ export function Table({ children, className }: { children: ReactNode; className?
           'w-full border-collapse',
           '[&_th]:border-b [&_th]:border-divider [&_th]:px-2.5 [&_th]:py-2.5 [&_th]:text-left [&_th]:font-display [&_th]:text-[0.6875rem] [&_th]:font-bold [&_th]:tracking-[0.05em] [&_th]:whitespace-nowrap [&_th]:text-text-muted [&_th]:uppercase md:[&_th]:px-3.5 md:[&_th]:py-3',
           '[&_td]:px-2.5 [&_td]:py-2.5 [&_td]:align-middle [&_td]:text-[0.8125rem] [&_td]:break-words [&_td]:wrap-anywhere md:[&_td]:px-3.5 md:[&_td]:py-3 md:[&_td]:text-sm',
+          '[&_td_button]:shrink-0 [&_td_button]:whitespace-nowrap',
           '[&_td:first-child]:pl-3 md:[&_td:first-child]:pl-5 [&_th:first-child]:pl-3 md:[&_th:first-child]:pl-5',
           '[&_td:last-child]:pr-3 md:[&_td:last-child]:pr-5 [&_th:last-child]:pr-3 md:[&_th:last-child]:pr-5',
           '[&_tbody_tr]:border-b [&_tbody_tr]:border-border [&_tbody_tr]:transition-colors [&_tbody_tr]:duration-100 [&_tbody_tr:last-child]:border-b-0 [&_tbody_tr:hover]:bg-surface-hover',
