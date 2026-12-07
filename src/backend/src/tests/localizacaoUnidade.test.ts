@@ -26,6 +26,7 @@ vi.mock('../services/authService', () => ({
 }));
 
 vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  travarAutorParaAutorizacao: async () => undefined,
   buscarAtor: async () => {
     const { id, perfil } = await authService.usuarioDoToken('token-teste');
     return { id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: perfil, perfilAcessoId: id };
@@ -79,6 +80,7 @@ vi.mock('../models/auditoriaModel', () => ({
 }));
 
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { auditoriaModel } from '../models/auditoriaModel';
 import { unidadeModel } from '../models/unidadeModel';
 import { authService } from '../services/authService';
@@ -100,7 +102,7 @@ function criarLocalizacao(overrides: Partial<LocalizacaoUnidade> = {}): Localiza
 }
 
 function autenticarComo(id: number, perfil: string) {
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({
     id,
     nome: `Usuário ${perfil}`,
     email: `${perfil.toLowerCase()}@fsph.se.gov.br`,
@@ -108,7 +110,7 @@ function autenticarComo(id: number, perfil: string) {
     perfil_gestor: null,
     tipo_usuario: 'SERVIDOR',
     ativo: true,
-  } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 }
 
 describe('Localização auditada de unidades (/api/unidades/:id/localizacao)', () => {

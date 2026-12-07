@@ -64,7 +64,7 @@ async function resolverSessaoDaRequisicao(
   }
   const estado = obterEstadoContextoSessao();
   if (!sessao) sessao = estado?.sessao;
-  if (!sessao && estado?.http && !estado.autenticacaoSimulada) {
+  if (!sessao && estado?.http) {
     throw new AppError('Token inválido ou expirado', 401);
   }
   if (sessao) {
@@ -79,7 +79,7 @@ export async function carregarAutorizacaoDaSessao(token: string, trx: Knex.Trans
   const { authService } = await import('./authService.js');
   const usuario = await authService.usuarioDoToken(token, trx, false);
   const sessao = lerContextoSessao(usuario);
-  if (bloquear && typeof classesAcessoModel.travarAutorParaAutorizacao === 'function') {
+  if (bloquear) {
     return carregarAutorizacaoTravada(usuario.id, trx, sessao ? { sessao } : undefined);
   }
   return carregarAutorizacao(usuario.id, trx);

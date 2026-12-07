@@ -27,6 +27,7 @@ vi.mock('../models/pushAssinaturaModel', () => ({
 
 import { generateVAPIDKeys } from 'web-push';
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { env, HOSTS_PUSH_PADRAO } from '../config/env';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { pushAssinaturaModel } from '../models/pushAssinaturaModel';
@@ -41,7 +42,7 @@ const corpoValido = () => ({
 const BASE = '/api/notificacoes';
 
 const autenticarComo = (perfil: Perfil = PERFIS.SOLICITANTE, id = 7) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({ id, perfil, ativo: true } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({ id, perfil, ativo: true }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 const ligarPush = () => {
   (env as { webPush: unknown }).webPush = { ...vapid, subject: 'mailto:frota@fsph.invalid', hostsPermitidos: HOSTS_PUSH_PADRAO };
 };

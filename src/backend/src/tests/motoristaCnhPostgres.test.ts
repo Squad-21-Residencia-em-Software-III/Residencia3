@@ -311,13 +311,44 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
     await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
 
-    // Caso 1: revogação inicia DELETE antes do lock compartilhado em vinculacaoUnidadeSvo -> escrita espera e falha com 403
+    // Caso 1: revogação inicia DELETE antes do lock compartilhado em vinculacaoUnidadeSvo -> escrita supera middleware e bloqueia em FOR SHARE até commit
     const dadosPerdedor = await corpo('MOTORISTA_SVO');
     const trxRevogacao = await db.transaction();
     try {
+      const [{ pid: pidRevogacao }] = (
+        await trxRevogacao.raw<{ rows: Array<{ pid: number }> }>('SELECT pg_backend_pid() AS pid')
+      ).rows;
       await trxRevogacao('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
-      const promessaBloqueada = criar(gestor, dadosPerdedor);
-      await new Promise((resolve) => setTimeout(resolve, 150));
+
+      let respostaPrematura: { status: number; body: unknown } | undefined;
+      const promessaBloqueada = criar(gestor, dadosPerdedor).then((r) => {
+        respostaPrematura = { status: r.status, body: r.body };
+        return r;
+      });
+
+      const limiteCaso1 = Date.now() + 5000;
+      let bloqueadaNaAssociacao = false;
+      while (Date.now() < limiteCaso1) {
+        if (respostaPrematura) {
+          throw new Error(`Criação concluiu antes de disputar lock em gestores_unidades: ${JSON.stringify(respostaPrematura)}`);
+        }
+        const { rows } = await db.raw<{ rows: Array<{ pid: number }> }>(
+          `SELECT a.pid
+           FROM pg_stat_activity a
+           WHERE a.datname = current_database()
+             AND a.wait_event_type = 'Lock'
+             AND ? = ANY(pg_blocking_pids(a.pid))
+             AND a.query ILIKE '%gestores_unidades%'
+           LIMIT 1`,
+          [pidRevogacao],
+        );
+        if (rows.length > 0) {
+          bloqueadaNaAssociacao = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(bloqueadaNaAssociacao).toBe(true);
       await trxRevogacao.commit();
 
       expect((await promessaBloqueada).status).toBe(403);
@@ -327,32 +358,72 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
       throw erro;
     }
 
-    // Caso 2: operação adquire FOR SHARE antes -> conclui consistentemente (201) antes da revogação e próximas são negadas (403)
+    // Caso 2: operação adquire FOR SHARE antes -> revogação fica bloqueada enquanto a trava é mantida, operação conclui (201) e próximas são negadas (403)
     await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
     const dadosVencedor = await corpo('MOTORISTA_SVO');
-    let liberou = false;
-    const liberacao = new Promise<void>((resolve) => {
-      const original = motoristaModel.travarNumeroCnh;
-      vi.spyOn(motoristaModel, 'travarNumeroCnh').mockImplementationOnce(
-        async (...args: Parameters<typeof motoristaModel.travarNumeroCnh>) => {
-          liberou = true;
-          resolve();
-          await new Promise((r) => setTimeout(r, 150));
-          return original.apply(motoristaModel, args);
-        },
-      );
-    });
+    let sinalizarEntrada!: () => void;
+    const entrouEmTravarCnh = new Promise<void>((resolve) => { sinalizarEntrada = resolve; });
+    let liberarCriacao!: () => void;
+    const aguardarLiberacao = new Promise<void>((resolve) => { liberarCriacao = resolve; });
+    let entrou = false;
+    const original = motoristaModel.travarNumeroCnh;
+    vi.spyOn(motoristaModel, 'travarNumeroCnh').mockImplementationOnce(
+      async (...args: Parameters<typeof motoristaModel.travarNumeroCnh>) => {
+        entrou = true;
+        sinalizarEntrada();
+        await aguardarLiberacao;
+        return original.apply(motoristaModel, args);
+      },
+    );
 
-    const promessaCriacao = criar(gestor, dadosVencedor);
+    let desassociacaoConcluiu = false;
+    const promessaCriacao = criar(gestor, dadosVencedor).then((r) => r);
     await Promise.race([
-      liberacao,
+      entrouEmTravarCnh,
       promessaCriacao.then((r) => {
-        if (!liberou) throw new Error(`Criação terminou antes de travarNumeroCnh: status=${r.status} body=${JSON.stringify(r.body)}`);
+        if (!entrou) throw new Error(`Criação terminou antes de travarNumeroCnh: status=${r.status} body=${JSON.stringify(r.body)}`);
       }),
     ]);
-    const promessaDesassociacao = db('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
-    const [resCriacao] = await Promise.all([promessaCriacao, promessaDesassociacao]);
+
+    const promessaDesassociacao = db('gestores_unidades')
+      .where({ unidade_id: svo.id, usuario_id: gestor.id })
+      .del()
+      .then((n) => {
+        desassociacaoConcluiu = true;
+        return n;
+      });
+
+    try {
+      const limiteCaso2 = Date.now() + 5000;
+      let revogacaoBloqueada = false;
+      while (Date.now() < limiteCaso2) {
+        if (desassociacaoConcluiu) {
+          throw new Error('Revogação concluiu enquanto a operação autorizada ainda mantinha a trava');
+        }
+        const { rows } = await db.raw<{ rows: Array<{ pid: number }> }>(
+          `SELECT a.pid
+           FROM pg_stat_activity a
+           WHERE a.datname = current_database()
+             AND a.wait_event_type = 'Lock'
+             AND cardinality(pg_blocking_pids(a.pid)) > 0
+             AND a.query ILIKE '%delete%gestores_unidades%'
+           LIMIT 1`,
+        );
+        if (rows.length > 0) {
+          revogacaoBloqueada = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(revogacaoBloqueada).toBe(true);
+      expect(desassociacaoConcluiu).toBe(false);
+    } finally {
+      liberarCriacao();
+    }
+
+    const [resCriacao, removidas] = await Promise.all([promessaCriacao, promessaDesassociacao]);
     expect(resCriacao.status).toBe(201);
+    expect(removidas).toBe(1);
     expect((await criar(gestor, await corpo('MOTORISTA_SVO'))).status).toBe(403);
   });
 

@@ -6,6 +6,7 @@ vi.mock('../config/database', () => ({ db: Object.assign(vi.fn(), {
 }) }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
 vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  travarAutorParaAutorizacao: async () => undefined,
   buscarAtor: async () => ({ id: 7, ativo: true, perfilAcessoId: 1, estadoClasse: 'ATIVO' }),
   buscarConcessoes: async () => {
     const { perfil } = await authService.usuarioDoToken('t');
@@ -33,6 +34,7 @@ vi.mock('../models/notificacaoModel', () => ({
 }));
 
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { LISTA_PERFIS, PERFIS, type Perfil } from '../constants/perfis';
 import { OPERACAO_DA_REFERENCIA, type ReferenciaNotificacao, type VinculoComRegistro } from '../constants/referenciasNotificacao';
 import { notificacaoModel } from '../models/notificacaoModel';
@@ -54,7 +56,7 @@ const ACESSO_POR_PERFIL: Record<Perfil, Partial<Record<ReferenciaNotificacao, Vi
 
 const modelo = vi.mocked(notificacaoModel);
 const entrarComo = (perfil: Perfil) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({ id: 7, perfil } as never);
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({ id: 7, perfil }) as never);
 
 type Metodo = 'get' | 'patch';
 const chamar = (metodo: Metodo, caminho: string, corpo?: object) => {

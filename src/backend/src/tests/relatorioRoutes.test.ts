@@ -16,6 +16,7 @@ vi.mock('../config/database', () => ({ db: {
   transaction: (executar: (trx: unknown) => unknown) => executar({}),
 } }));
 vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  travarAutorParaAutorizacao: async () => undefined,
   buscarAtor: async () => {
     const { id } = await authService.usuarioDoToken('token-teste');
     return { id, ativo: true, estadoClasse: 'ATIVO', perfilAcessoId: 1 };
@@ -47,6 +48,7 @@ vi.mock('../models/auditoriaModel', () => ({
 }));
 
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { auditoriaModel } from '../models/auditoriaModel';
 import { relatorioModel } from '../models/relatorioModel';
 import { authService } from '../services/authService';
@@ -55,10 +57,10 @@ let apenasViagens = false;
 const token = 'Bearer token-teste';
 
 const autenticarComo = (perfil: Perfil, id = 7) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({
     id,
     perfil,
-  } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 
 const abastecimento = {
   id: 1,

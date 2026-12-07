@@ -74,6 +74,7 @@ vi.mock('../models/classesAcessoModel', async () => {
 import { app } from '../app';
 import { authService } from '../services/authService';
 import { solicitacaoViagemService } from '../services/solicitacaoViagemService';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { solicitacaoViagemModel } from '../models/solicitacaoViagemModel';
 import { unidadeModel } from '../models/unidadeModel';
 import { auditoriaModel } from '../models/auditoriaModel';
@@ -100,10 +101,10 @@ const solicitacaoNoBanco = (alteracoes: Record<string, unknown>) =>
   } as Awaited<ReturnType<typeof solicitacaoViagemModel.buscarParaAtualizar>>);
 
 const autenticarComo = (perfil: Perfil, id = 3) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({
     id,
     perfil,
-  } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 
 const notificacoesOriginais = configNotificacoes.ativas;
 

@@ -16,6 +16,7 @@ vi.mock('../config/database', () => ({
 }));
 
 vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  travarAutorParaAutorizacao: async () => undefined,
   buscarAtor: async () => {
     const { id, perfil } = await authService.usuarioDoToken('token-teste');
     return { id, ativo: true, estadoClasse: 'ATIVO', codigoLegado: perfil, perfilAcessoId: id };
@@ -59,6 +60,7 @@ vi.mock('../services/authService', () => ({
 }));
 
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { authService } from '../services/authService';
 import { unidadeService } from '../services/unidadeService';
 import { unidadeModel } from '../models/unidadeModel';
@@ -89,10 +91,10 @@ const gestorNoBanco = (perfil: Perfil, ativo = true) =>
   } as UsuarioDoBanco);
 
 const autenticarComo = (perfil: Perfil) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({
     id: 1,
     perfil,
-  } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
 
 beforeEach(() => {
   vi.clearAllMocks();

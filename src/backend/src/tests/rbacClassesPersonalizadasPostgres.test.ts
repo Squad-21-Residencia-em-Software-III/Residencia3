@@ -668,14 +668,49 @@ describe.skipIf(!habilitar)('RBAC dinâmico — cenários completos de classes p
     const solId = Number(solicitacao.id);
     const token = (await login(gestor.email)).resposta.token;
 
-    // Segura lock exclusivo no registro alvo para interceptar a requisição HTTP após passar pelo middleware autenticar
+    // Segura lock exclusivo no registro alvo para interceptar a requisição HTTP após autenticar e antes de autorizarNaTransacao
     const trxTravaAlvo = await owner.transaction();
     try {
       await trxTravaAlvo('solicitacoes_viagem').where({ id: solId }).forUpdate().first('id');
-      const promessaAprovacao = api().patch(`/api/solicitacoes-viagem/${solId}/aprovar`).auth(token, { type: 'bearer' });
-      await new Promise((resolve) => setTimeout(resolve, 150));
+      const [{ pid: pidTrava }] = (
+        await trxTravaAlvo.raw<{ rows: Array<{ pid: number }> }>('SELECT pg_backend_pid() AS pid')
+      ).rows;
 
-      // Troca a senha mantendo exatamente a mesma classe e permissões, incrementando versao_sessao
+      let respostaPrematura: { status: number; body: unknown } | undefined;
+      const promessaAprovacao = api()
+        .patch(`/api/solicitacoes-viagem/${solId}/aprovar`)
+        .auth(token, { type: 'bearer' })
+        .then((r) => {
+          respostaPrematura = { status: r.status, body: r.body };
+          return r;
+        });
+
+      // Sincronização determinística: confirma no PostgreSQL que a requisição HTTP superou autenticar e bloqueou em solicitacoes_viagem FOR UPDATE
+      const limite = Date.now() + 5000;
+      let bloqueadaNoBanco = false;
+      while (Date.now() < limite) {
+        if (respostaPrematura) {
+          throw new Error(`Aprovação concluiu antes do lock esperado: ${JSON.stringify(respostaPrematura)}`);
+        }
+        const { rows } = await owner.raw<{ rows: Array<{ pid: number }> }>(
+          `SELECT a.pid
+           FROM pg_stat_activity a
+           WHERE a.datname = current_database()
+             AND a.wait_event_type = 'Lock'
+             AND ? = ANY(pg_blocking_pids(a.pid))
+             AND a.query ILIKE '%solicitacoes_viagem%'
+           LIMIT 1`,
+          [pidTrava],
+        );
+        if (rows.length > 0) {
+          bloqueadaNoBanco = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      expect(bloqueadaNoBanco).toBe(true);
+
+      // Troca a senha mantendo exatamente a mesma classe e permissões, incrementando versao_sessao enquanto a aprovação aguarda trava
       await auth.alterarPropriaSenha(gestor.id, { senhaAtual: senha, novaSenha: 'NovaSenhaForte!2026' });
       await trxTravaAlvo.commit();
 

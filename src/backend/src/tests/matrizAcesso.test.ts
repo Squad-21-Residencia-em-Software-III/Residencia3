@@ -27,6 +27,7 @@ vi.mock('../models/classesAcessoModel', async () => {
   const { concessoesLegadasDoPerfil } = await import('./helpers/rbacCatalogoTeste.js');
   return {
     classesAcessoModel: {
+      travarAutorParaAutorizacao: async () => undefined,
       buscarAtor: async () => {
         const { id, perfil, ativo } = await authService.usuarioDoToken('token-teste');
         return {
@@ -85,6 +86,7 @@ import { PERFIS, type Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { app } from '../app';
 import { authService } from '../services/authService';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 
 const { ADMINISTRADOR: A, SOLICITANTE: S, GESTOR_FROTA: GF, GESTOR_SVO: GS, MOTORISTA_FROTA: MF, MOTORISTA_SVO: MS, INTEGRANTE_SVO: IS } =
   PERFIS;
@@ -208,7 +210,7 @@ const chamar = (metodo: Metodo, rota: string, token?: string) => {
 const autenticarComo = (perfil: Perfil, ativo = true) =>
   vi.mocked(authService.usuarioDoToken).mockImplementation(async () => {
     if (!ativo) throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403);
-    return { id: 7, nome: 'Teste', email: 't@exemplo.com', perfil, tipo_usuario: perfil, ativo } as never;
+    return comSessaoTeste({ id: 7, nome: 'Teste', email: 't@exemplo.com', perfil, tipo_usuario: perfil, ativo }) as never;
   });
 
 beforeEach(() => {

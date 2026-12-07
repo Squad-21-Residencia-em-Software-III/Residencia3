@@ -1,5 +1,15 @@
 import type { Perfil } from '../../constants/perfis';
 import type { AlcanceRBAC, ConcessaoRBAC, OperacaoRBAC } from '../../models/classesAcessoModel';
+import { anexarContextoSessao } from '../../services/contextoSessao';
+
+export function comSessaoTeste<T extends { id: number }>(usuario: T): T {
+  return anexarContextoSessao(usuario as never, {
+    usuarioId: usuario.id,
+    versaoSessao: 1,
+    versaoAutorizacao: 1,
+    sessaoExp: Math.floor(Date.now() / 1000) + 3600,
+  }) as unknown as T;
+}
 
 const g = (
   codigo: string,

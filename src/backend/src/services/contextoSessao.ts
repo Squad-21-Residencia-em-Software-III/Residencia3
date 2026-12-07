@@ -11,7 +11,6 @@ export interface ContextoSessaoAutenticada {
 interface EstadoContextoAutorizacao {
   http?: boolean;
   sessao?: ContextoSessaoAutenticada;
-  autenticacaoSimulada?: boolean;
 }
 
 const SIMBOLO_SESSAO = Symbol('contextoSessaoAutenticada');
@@ -44,12 +43,7 @@ export function executarComSessaoAutenticada<T>(
   fn: () => T,
 ): T {
   const atual = armazenamento.getStore();
-  return armazenamento.run(
-    sessao
-      ? { http: atual?.http ?? true, sessao }
-      : { http: atual?.http ?? true, autenticacaoSimulada: true },
-    fn,
-  );
+  return armazenamento.run({ http: atual?.http ?? true, sessao }, fn);
 }
 
 export function executarComSessaoTerceiro<T>(
