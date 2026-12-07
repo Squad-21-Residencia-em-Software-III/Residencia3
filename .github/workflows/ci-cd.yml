@@ -95,6 +95,7 @@ jobs:
       AVISOS_SVO_TRIAGEM_POSTGRES_TESTS: '1'
       METRICAS_NOTIFICACOES_POSTGRES_TESTS: '1'
       MANUTENCAO_POSTGRES_TESTS: '1'
+      FICHA_VIAGEM_POSTGRES_TESTS: '1'
 
     defaults:
       run:
@@ -210,6 +211,14 @@ jobs:
           JWT_SECRET: ci-test-only-secret-not-for-production
           PORTAL_SVO_POSTGRES_TESTS: '1'
           DB_ROLE: app
+          POSTGRES_APP_USER: frotas_app_qa_svo_externo
+          POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
+
+      - name: Validar recuperação assistida de acesso SVO externo em PostgreSQL com a role restrita (SCRUM-322)
+        run: npx vitest run src/tests/recuperacaoAcessoSvoExternoPostgres.test.ts --no-file-parallelism
+        env:
+          JWT_SECRET: ci-test-only-secret-not-for-production
+          RECUPERACAO_ACESSO_SVO_POSTGRES_TESTS: '1'
           POSTGRES_APP_USER: frotas_app_qa_svo_externo
           POSTGRES_APP_PASSWORD: ci-svo-externo-test-only
 

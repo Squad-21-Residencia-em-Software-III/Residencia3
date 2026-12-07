@@ -13,6 +13,9 @@ const { trx, transaction, buscarSolicitacaoTxMock, atualizarSolicitacaoTxMock } 
         forUpdate: vi.fn(() => ({
           first: buscarSolicitacaoTxMock,
         })),
+        forShare: vi.fn(() => ({
+          first: vi.fn(async () => ({ id: 4 })),
+        })),
         update: atualizarSolicitacaoTxMock,
       })),
     }));

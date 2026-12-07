@@ -79,7 +79,7 @@ export function FilterSelect({
   ...props
 }: FilterSelectProps) {
   return (
-    <div className={cn('relative w-full min-w-[150px] sm:w-auto', containerClassName)}>
+    <div className={cn('relative w-full min-w-[150px] sm:w-auto sm:shrink-0', containerClassName)}>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}

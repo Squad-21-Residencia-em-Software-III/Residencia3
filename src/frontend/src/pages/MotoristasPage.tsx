@@ -379,9 +379,9 @@ function ListagemMotoristas() {
                 return (
                   <tr key={m.id}>
                     <td>
-                      <span className="flex items-center gap-2.5">
+                      <span className="flex min-w-[10rem] items-center gap-2.5">
                         <Avatar name={m.nome} />
-                        <strong className="font-semibold text-text">{m.nome}</strong>
+                        <strong className="font-semibold break-normal text-text">{m.nome}</strong>
                       </span>
                     </td>
                     <td>
@@ -390,7 +390,8 @@ function ListagemMotoristas() {
                     <td>{m.categoria_cnh}</td>
                     <td>
                       <span className="flex items-center gap-2">
-                        {formatarData(m.validade_cnh)}
+                        {/* SCRUM-327: a tabela base usa wrap-anywhere; sem isto a data quebrava em "31/12/2" + "030" */}
+                        <span className="whitespace-nowrap">{formatarData(m.validade_cnh)}</span>
                         {/* SCRUM-309: validade fora dos limites aparece como "Cadastro incompleto" (revise validade) */}
                         <IndicadorCnh indicacao={m.situacao_cnh} />
                       </span>

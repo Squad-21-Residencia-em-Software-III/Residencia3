@@ -650,7 +650,7 @@ export default function ManutencoesPage() {
                     </Badge>
                   </td>
                   <td>
-                    <span className="text-xs text-text-muted">
+                    <span className="text-xs whitespace-nowrap text-text-muted">
                       {new Date(m.data_manutencao).toLocaleDateString('pt-BR')}
                     </span>
                   </td>
@@ -665,7 +665,7 @@ export default function ManutencoesPage() {
                     )}
                   </td>
                   <td>
-                    <span className="font-semibold text-text">
+                    <span className="font-semibold whitespace-nowrap text-text">
                       {Number(m.custo || 0).toLocaleString('pt-BR', {
                         style: 'currency',
                         currency: 'BRL',
@@ -677,8 +677,8 @@ export default function ManutencoesPage() {
                       {STATUS_MAP[m.status].label}
                     </Badge>
                   </td>
-                  <td>
-                    <div className="flex items-center justify-start gap-1.5">
+                  <td className="whitespace-nowrap">
+                    <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
                       {m.status === 'AGENDADA' && podeGerenciar(m) && (
                         <Button
                           variant="primary"

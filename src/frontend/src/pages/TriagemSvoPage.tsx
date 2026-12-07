@@ -135,8 +135,8 @@ export default function TriagemSvoPage() {
               Analise os chamados recebidos e confirme o atendimento para gerar a ordem de coleta.
             </p>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Button size="sm" onClick={() => setNovaAberta(true)}>
+          <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setNovaAberta(true)}>
               Nova solicitação SVO
             </Button>
             <FilterSelect
@@ -148,6 +148,7 @@ export default function TriagemSvoPage() {
             <Button
               variant="outline"
               size="sm"
+              className="shrink-0 whitespace-nowrap"
               onClick={() => void carregar(1, status)}
               disabled={carregando}
             >

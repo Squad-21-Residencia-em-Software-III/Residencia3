@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { registrarRotasGps } from './marcoGpsRoutes';
 import { PERFIS } from '../constants/perfis';
+import { fichaViagemController } from '../controllers/fichaViagemController';
 import { historicoGeograficoController } from '../controllers/historicoGeograficoController';
 import { roteiroSvoController } from '../controllers/roteiroSvoController';
 import { viagemController } from '../controllers/viagemController';
@@ -59,6 +60,10 @@ viagemRoutes.get('/administrativas/:id/historico-geografico', leitoresHistoricoA
 viagemRoutes.get('/administrativas/:id/historico-geografico/exportacao', exportadoresHistoricoAdm, historicoGeograficoController.administrativa.exportar);
 viagemRoutes.get('/svo/:id/historico-geografico', leitoresHistoricoSvo, historicoGeograficoController.svo.consultar);
 viagemRoutes.get('/svo/:id/historico-geografico/exportacao', exportadoresHistoricoSvo, historicoGeograficoController.svo.exportar);
+
+// Ficha da viagem em PDF (SCRUM-398): gestores da operação e o motorista titular (o service confere).
+viagemRoutes.get('/administrativas/:id/ficha', gestoresEMotoristas, fichaViagemController.administrativa);
+viagemRoutes.get('/svo/:id/ficha', gestoresEMotoristas, fichaViagemController.svo);
 
 const gestoresSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO);
 const leitoresRoteiroSvo = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_SVO, PERFIS.INTEGRANTE_SVO);

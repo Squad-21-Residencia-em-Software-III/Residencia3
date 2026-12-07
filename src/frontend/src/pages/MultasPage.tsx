@@ -554,9 +554,9 @@ function MultasPageInterna() {
                     <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
                   </td>
                   <td>
-                    <div className="text-[0.8125rem] text-text-strong">{formatarDataHora(m.data_infracao)}</div>
+                    <div className="text-[0.8125rem] whitespace-nowrap text-text-strong">{formatarDataHora(m.data_infracao)}</div>
                     {m.data_vencimento && (
-                      <div className="text-[0.6875rem] text-text-subtle">
+                      <div className="text-[0.6875rem] whitespace-nowrap text-text-subtle">
                         Venc.: {dataCivil(m.data_vencimento)}
                       </div>
                     )}
@@ -570,7 +570,7 @@ function MultasPageInterna() {
                   </td>
                   <td>
                     <div>
-                      <span className="font-semibold text-text">
+                      <span className="font-semibold whitespace-nowrap text-text">
                         {m.placa_veiculo ?? 'Sem placa histórica'}
                       </span>
                       {m.placa_veiculo && m.placa_veiculo_origem === 'BACKFILL_LEGADO' && (
@@ -608,7 +608,7 @@ function MultasPageInterna() {
                     )}
                   </td>
                   <td>
-                    <span className="font-semibold text-text">{brl(Number(m.valor))}</span>
+                    <span className="font-semibold whitespace-nowrap text-text">{brl(Number(m.valor))}</span>
                   </td>
                   <td>
                     <Badge tone={m.pontos >= 7 ? 'danger' : m.pontos >= 4 ? 'warning' : 'neutral'}>
@@ -645,8 +645,8 @@ function MultasPageInterna() {
                       <span className="text-xs text-text-subtle">—</span>
                     )}
                   </td>
-                  <td>
-                    <div className="flex items-center justify-start gap-1.5">
+                  <td className="whitespace-nowrap">
+                    <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
                       {podeGerenciar(m) ? (
                         <>
                           <Button

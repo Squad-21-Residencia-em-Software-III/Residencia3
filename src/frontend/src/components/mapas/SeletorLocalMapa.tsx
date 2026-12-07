@@ -196,8 +196,10 @@ export function SeletorLocalMapa({
     ? recursoAtivo('portalSvo') && recursoAtivo('mapasSvo')
     : recursoAtivo(operacao === 'SVO' ? 'mapasSvo' : 'mapasInternos');
   const mostrarAtalhos = mapasAtivos && !modoPublico && (exibirAtalhosUnidades ?? true);
-  const placeholderEfetivo =
-    placeholder ??
+  // SCRUM-327: o texto longo (446 px) era cortado no campo (~200 px) em qualquer largura de tela.
+  // O placeholder fica curto e o exemplo completo continua no title (passar o mouse).
+  const placeholderEfetivo = placeholder ?? (modoPublico ? 'CEP ou endereço' : 'Endereço ou CEP');
+  const dicaEfetiva = placeholder ??
     (modoPublico
       ? 'Digite o CEP (ex.: 49015-110) ou informe o endereço manualmente'
       : 'Digite um endereço ou CEP (ex.: Av. Tancredo Neves ou 49015-110)');
@@ -904,6 +906,7 @@ export function SeletorLocalMapa({
               oferecerPontoPeloTexto();
             }}
             placeholder={placeholderEfetivo}
+            title={dicaEfetiva}
             disabled={desabilitado}
             autoComplete="off"
             className={cn(

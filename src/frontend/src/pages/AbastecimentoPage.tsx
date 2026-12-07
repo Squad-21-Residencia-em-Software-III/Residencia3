@@ -474,13 +474,13 @@ export default function AbastecimentoPage() {
                       <IdBadge id={`ABS-${String(a.id).padStart(4, '0')}`} />
                     </td>
                     <td>
-                      <span className="text-[0.8125rem] text-text-muted">
+                      <span className="text-[0.8125rem] whitespace-nowrap text-text-muted">
                         {new Date(a.data_abastecimento).toLocaleDateString('pt-BR')}
                       </span>
                     </td>
                     <td>
                       <div>
-                        <div className="font-semibold text-text">{a.veiculo_placa ?? 'N/D'}</div>
+                        <div className="font-semibold whitespace-nowrap text-text">{a.veiculo_placa ?? 'N/D'}</div>
                         <div className="text-[0.6875rem] text-text-muted">{a.veiculo_modelo ?? ''}</div>
                       </div>
                     </td>
@@ -488,12 +488,12 @@ export default function AbastecimentoPage() {
                       <span className="text-[0.8125rem] text-text-strong">{a.motorista_nome ?? 'N/D'}</span>
                     </td>
                     <td>
-                      <span className="font-medium text-text">
+                      <span className="font-medium whitespace-nowrap text-text">
                         {Number(a.litros).toLocaleString('pt-BR', { minimumFractionDigits: 1 })} L
                       </span>
                     </td>
                     <td>
-                      <span className="font-semibold text-text">
+                      <span className="font-semibold whitespace-nowrap text-text">
                         {Number(a.valor_total).toLocaleString('pt-BR', {
                           style: 'currency',
                           currency: 'BRL',
@@ -568,12 +568,12 @@ export default function AbastecimentoPage() {
             </div>
             <div className="flex flex-col gap-3 p-4">
               {distribuicaoPorFrota.map((cat) => (
-                <div key={cat.label} className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className={cn('h-2 w-2 rounded-full', cat.dotClass)} aria-hidden="true" />
+                <div key={cat.label} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className={cn('h-2 w-2 shrink-0 rounded-full', cat.dotClass)} aria-hidden="true" />
                     <span className="text-text-strong">{cat.label}</span>
                   </div>
-                  <div className="flex items-center gap-2 font-medium text-text">
+                  <div className="flex shrink-0 items-center gap-2 font-medium whitespace-nowrap text-text">
                     <span>{cat.value}</span>
                     <Badge tone="neutral">{cat.share}</Badge>
                   </div>

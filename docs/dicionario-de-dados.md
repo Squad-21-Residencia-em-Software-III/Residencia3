@@ -495,5 +495,51 @@ Armazena exclusivamente o envelope cifrado autenticado (`AES-256-GCM`) de curta 
 | `expira_em` | Timestamptz | NOT NULL | Limite estrito da janela de recuperação (`expira_em > criado_em` e `<= criado_em + interval '15 minutes'`). |
 | `descartada_em` | Timestamptz | NULLABLE | Preenchido no descarte explícito (revogação/expiração) para invalidar o envelope antes do prazo final. |
 
+## 27. Tabela: `solicitacoes_svo_recuperacoes_acesso`
+Controla códigos temporários de uso único emitidos no fluxo de recuperação assistida de acesso à solicitação externa SVO (`SCRUM-322`), após comprovação institucional de identidade por atendente autorizado.
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | Serial | PRIMARY KEY | Identificador único do registro de recuperação. |
+| `solicitacao_id` | Integer | NOT NULL, FOREIGN KEY | Referencia `solicitacoes_svo_credenciais_externas(solicitacao_id)` com `ON DELETE CASCADE` (expurgado automaticamente na retenção Fase 3). |
+| `codigo_digest` | Varchar(64) | NOT NULL, UNIQUE | Digest `HMAC-SHA-256` em hex minúsculo do código temporário de alta entropia (nunca texto puro). |
+| `versao_chave` | Integer | NOT NULL, DEFAULT 1 | Versão da chave dedicada (`CREDENCIAL_EXTERNA_SVO_KEY_VERSION`) usada no HMAC (`>= 1`). |
+| `canal_verificacao` | Varchar(30) | NOT NULL | Canal institucional usado para comprovar a identidade: `TELEFONE_CADASTRADO`, `EMAIL_CADASTRADO`, `PRESENCIAL_DOCUMENTAL`. |
+| `motivo` | Varchar(200) | NOT NULL | Justificativa da emissão (5 a 200 caracteres, sem caracteres de controle). |
+| `emitido_por` | Integer | NOT NULL, FOREIGN KEY | Atendente autorizado que emitiu o código (`usuarios.id`, `ON DELETE RESTRICT`). |
+| `emitido_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante da emissão do código. |
+| `expira_em` | Timestamptz | NOT NULL | Prazo de expiração (`expira_em > emitido_em` e `<= emitido_em + interval '2 hours'`; padrão de serviço: 30 minutos). |
+| `tentativas_falhas` | Integer | NOT NULL, DEFAULT 0 | Contador monotônico de tentativas com contato divergente (`0..5`; ao atingir 5, o código é cancelado automaticamente). |
+| `usado_em` | Timestamptz | NULLABLE | Preenchido atomicamente no resgate bem-sucedido (uso único; mutuamente exclusivo com `cancelado_em`). |
+| `cancelado_em` | Timestamptz | NULLABLE | Preenchido em substituição por nova emissão, revogação da credencial ou excesso de tentativas. |
+| `cancelado_motivo` | Varchar(120) | NULLABLE | Motivo obrigatório quando `cancelado_em IS NOT NULL`. |
+
+Restrições e índices adicionais:
+- `uq_svo_rec_acesso_ativo`: `UNIQUE (solicitacao_id) WHERE usado_em IS NULL AND cancelado_em IS NULL` (no máximo um código pendente por solicitação).
+- Triggers impedem emissão em solicitação interna, retida/anonimizada ou fora do prazo público, e garantem imutabilidade após uso ou cancelamento.
+
+## 28. Tabela: `solicitacoes_svo_credenciais_rotacionadas`
+Mantém as credenciais secretas emitidas por rotação após recuperação assistida concluída (`SCRUM-322`), preservando integralmente o modelo de menor privilégio sobre `solicitacoes_svo_credenciais_externas`.
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | Serial | PRIMARY KEY | Identificador único da credencial rotacionada. |
+| `solicitacao_id` | Integer | NOT NULL, FOREIGN KEY | Referencia `solicitacoes_svo_credenciais_externas(solicitacao_id)` com `ON DELETE CASCADE` (expurgado na retenção Fase 3). |
+| `recuperacao_id` | Integer | NOT NULL, UNIQUE, FOREIGN KEY | Referencia `solicitacoes_svo_recuperacoes_acesso(id)` (`ON DELETE CASCADE`), garantindo proveniência 1:1 com uma recuperação concluída. |
+| `sequencia` | Integer | NOT NULL | Sequência crescente da credencial (`>= 2`; `UNIQUE (solicitacao_id, sequencia)`). |
+| `segredo_digest` | Varchar(64) | NOT NULL | Digest `HMAC-SHA-256` da nova credencial secreta de 256 bits (imutável para `frotas_app`). |
+| `algoritmo_digest` | Varchar(20) | NOT NULL, DEFAULT 'HMAC-SHA-256' | CHECK: `SHA-256`, `HMAC-SHA-256`. |
+| `versao_credencial` | Integer | NOT NULL, DEFAULT 1 | Versão da chave dedicada usada no digest (`>= 1`). |
+| `emitida_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante de emissão da credencial rotacionada. |
+| `ultimo_acesso_em` | Timestamptz | NULLABLE | Último acesso autenticado com sucesso por esta credencial. |
+| `revogada_em` | Timestamptz | NULLABLE | Instante de revogação irreversível (manual ou por nova rotação). |
+| `revogada_motivo` | Varchar(120) | NULLABLE | Motivo obrigatório quando `revogada_em IS NOT NULL`. |
+| `atualizado_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Última atualização de ciclo de vida (`>= emitida_em`). |
+
+Restrições e índices adicionais:
+- `uq_svo_cred_rot_ativa`: `UNIQUE (solicitacao_id) WHERE revogada_em IS NULL` (no máximo uma credencial rotacionada ativa por solicitação).
+- Triggers garantem que só exista inserção após conclusão da recuperação e revogação da credencial inicial, e que `segredo_digest` e `revogada_em` sejam imutáveis.
+
+
 
 
