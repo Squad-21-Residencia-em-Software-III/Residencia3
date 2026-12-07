@@ -449,13 +449,13 @@ function GestaoUsuarios() {
                 return (
                   <tr key={u.id}>
                     <td>
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-[10rem] items-center gap-2.5">
                         <Avatar name={u.nome} size={32} />
-                        <div>
-                          <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                            {u.nome}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold break-normal text-slate-900">
+                            <span>{u.nome}</span>
                             {isProprio && (
-                              <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[0.625rem] text-slate-500">
+                              <span className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[0.625rem] text-slate-500">
                                 Você
                               </span>
                             )}

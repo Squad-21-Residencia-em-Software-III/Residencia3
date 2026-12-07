@@ -379,9 +379,9 @@ function ListagemMotoristas() {
                 return (
                   <tr key={m.id}>
                     <td>
-                      <span className="flex items-center gap-2.5">
+                      <span className="flex min-w-[10rem] items-center gap-2.5">
                         <Avatar name={m.nome} />
-                        <strong className="font-semibold text-slate-900">{m.nome}</strong>
+                        <strong className="font-semibold break-normal text-slate-900">{m.nome}</strong>
                       </span>
                     </td>
                     <td>
