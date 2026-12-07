@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LISTA_PERFIS } from '../constants/perfis';
+import { LISTA_PERFIS_CONTA } from '../constants/perfis';
 import { emailSchema, senhaSchema } from './comuns';
 
 const emailDeCadastroSchema = emailSchema.refine(
@@ -12,16 +12,25 @@ const nomeSchema = z
   .min(3, 'O nome deve ter no mínimo 3 caracteres')
   .max(255, 'O nome deve ter no máximo 255 caracteres');
 
-const perfilSchema = z.enum(LISTA_PERFIS, { error: `Perfil inválido. Valores aceitos: ${LISTA_PERFIS.join(', ')}` });
+const perfilSchema = z.enum(LISTA_PERFIS_CONTA, { error: `Perfil inválido. Valores aceitos: ${LISTA_PERFIS_CONTA.join(', ')}` });
+const perfilAcessoIdSchema = z.coerce.number().int().positive('Classe de acesso inválida');
 
 export const criarUsuarioSchema = z.object({
   nome: nomeSchema,
   email: emailDeCadastroSchema,
   senha: senhaSchema,
-  perfil: perfilSchema,
+  perfil: perfilSchema.optional(),
+  perfil_acesso_id: perfilAcessoIdSchema.optional(),
+}).refine((d) => d.perfil !== undefined || d.perfil_acesso_id !== undefined, {
+  message: 'Informe o perfil ou a classe de usuário',
+  path: ['perfil'],
 });
 
-export const criarIntegranteSvoSchema = criarUsuarioSchema.omit({ perfil: true }).strict();
+export const criarIntegranteSvoSchema = z.strictObject({
+  nome: nomeSchema,
+  email: emailDeCadastroSchema,
+  senha: senhaSchema,
+});
 export const atualizarIntegranteSvoSchema = z.strictObject({ nome: nomeSchema.optional(), email: emailDeCadastroSchema.optional() })
   .refine((dados) => Object.keys(dados).length > 0, { message: 'Informe nome ou e-mail' });
 
@@ -31,6 +40,7 @@ export const atualizarUsuarioSchema = z
       nome: nomeSchema.optional(),
       email: emailDeCadastroSchema.optional(),
       perfil: perfilSchema.optional(),
+      perfil_acesso_id: perfilAcessoIdSchema.optional(),
       ativo: z.boolean({ error: 'O campo ativo deve ser true ou false' }).optional(),
     },
     {

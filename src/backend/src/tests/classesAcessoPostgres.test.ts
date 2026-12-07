@@ -128,7 +128,7 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     const emailBloqueado = 'cadastro-bloqueado@testes.invalid';
     const [desativou, bloqueouCadastro] = await disputarClasse(estado(id, 'DESATIVADO'), cadastrar(emailBloqueado));
     expect([desativou.status, bloqueouCadastro.status, bloqueouCadastro.body.codigo]).toEqual([
-      200, 409, 'CLASSE_LEGADA_INDISPONIVEL',
+      200, 409, 'CLASSE_INATIVA',
     ]);
     expect(await owner('usuarios').where({ email: emailBloqueado }).first()).toBeUndefined();
     await estado(id, 'ATIVO').expect(200);
@@ -261,12 +261,9 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     const antes = await registro(alvo.id);
     const totalAuditoria = () => owner('auditorias').where({ acao: 'REATRIBUIR_CLASSE_USUARIO' }).count('* as total').first();
     const auditoria = await totalAuditoria();
-    const negada = await atribuir(alvo.id, destino, token).expect(403);
-    expect(negada.body.codigo).toBe('ATRIBUICAO_DELEGADA_INDISPONIVEL');
-    const mesmaClasse = await atribuir(alvo.id, origem, token).expect(403);
-    const ausente = await atribuir(2_147_483_647, origem, token).expect(403);
-    expect(mesmaClasse.body).toEqual(negada.body);
-    expect(ausente.body).toEqual(negada.body);
+    // Delegado não pode escalar para Administrador original nem atribuir a usuário inexistente
+    await atribuir(alvo.id, legadas.ADMINISTRADOR, token).expect(404);
+    await atribuir(2_147_483_647, origem, token).expect(404);
     const noop = await atribuir(alvo.id, origem).expect(200);
     expect(noop.body.usuario.versao_autorizacao).toBe(antes.versao_autorizacao);
     expect(await registro(alvo.id)).toEqual(antes);
@@ -280,11 +277,12 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     expect(await owner('usuarios').where({ email: 'escalada@testes.invalid' }).first()).toBeUndefined();
     const catalogo = await ler('/catalogo', token).expect(200);
     expect(catalogo.body.permissoes).toContainEqual(expect.objectContaining({
-      codigo: 'classes.atribuir', disponivelParaOAtor: false, motivo_indisponibilidade: 'ATRIBUICAO_DELEGADA_INDISPONIVEL',
+      codigo: 'classes.atribuir', disponivelParaOAtor: true,
     }));
     const lista = await ler('?limite=100', token).expect(200);
+    // Classe padrão (codigo_legado !== null) não pode ser editada/arquivada por delegado, mas pode ser atribuída se dentro da autoridade
     expect(lista.body.dados).toContainEqual(expect.objectContaining({
-      id: destino, concessoes_visiveis: false, acoes: expect.objectContaining({ atribuir: false }),
+      id: destino, concessoes_visiveis: false, acoes: expect.objectContaining({ editar: false, arquivar: false, atribuir: true }),
     }));
     await ler('/' + destino, token).expect(404);
     await ler('/' + destino + '/impacto', token).expect(404);
@@ -295,7 +293,8 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     await api.patch(base + '/' + destino + '/estado').auth(token, { type: 'bearer' })
       .send({ estado: 'ARQUIVADO' }).expect(404);
     expect(await classe(destino)).toEqual(classeOculta);
-    await atribuir(alvo.id, destino).expect(200);
+    // Com destino dentro da autoridade (vazia), o delegado consegue atribuir com sucesso (D29/SCRUM-418)
+    await atribuir(alvo.id, destino, token).expect(200);
     await delegar(classeDelegada, [], versao + 1).expect(200);
     await ler('/' + destino, token).expect(401);
   });
@@ -593,8 +592,12 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     expect(await registro(usuario.id)).toMatchObject({ versao_autorizacao: versao });
     await atribuir(admin.id, legadas.SOLICITANTE).expect(422);
     const personalizada = await criar({ nome: 'Classe vazia' }).expect(201);
-    const bloqueada = await atribuir(usuario.id, personalizada.body.classe.id).expect(409);
-    expect(bloqueada.body.codigo).toBe('COMPATIBILIDADE_LEGADA_ATIVA');
+    const atribuida = await atribuir(usuario.id, personalizada.body.classe.id).expect(200);
+    expect(atribuida.body.usuario).toMatchObject({
+      perfil: 'PERSONALIZADO',
+      perfil_acesso_id: personalizada.body.classe.id,
+      versao_autorizacao: ++versao,
+    });
     const unidade = await owner('unidades').where({ nome: 'HEMOSE' }).first('id');
     expect(unidade).toBeDefined();
     await atribuir(usuario.id, legadas.GESTOR_FROTA).expect(200);
@@ -605,7 +608,7 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     const impacto = await ler('/' + legadas.SOLICITANTE + '/impacto?limite=1').expect(200);
     const paginas = await Promise.all(Array.from({ length: impacto.body.paginacao.totalPaginas }, (_, i) =>
       ler('/' + legadas.SOLICITANTE + '/impacto?limite=1&pagina=' + (i + 1)).expect(200)));
-    expect(paginas.flatMap((p) => p.body.usuarios)).toContainEqual({ id: usuario.id, nome: usuario.nome, ativo: false });
+    expect(paginas.flatMap((p) => p.body.usuarios)).toContainEqual(expect.objectContaining({ id: usuario.id, nome: usuario.nome, ativo: false }));
     await estado(legadas.SOLICITANTE, 'DESATIVADO').expect(409);
   });
 
@@ -623,7 +626,7 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     await api.get('/api/auth/autorizacao').auth(antiga.resposta.token, { type: 'bearer' }).expect(401);
     const atual = await api.get('/api/auth/autorizacao').auth(renovada.resposta.token, { type: 'bearer' }).expect(200);
     expect(atual.headers['cache-control']).toBe('private, no-store');
-    expect(atual.body).toMatchObject({ modo: 'COMPATIBILIDADE_LEGADA', classe: { id: legadas.GESTOR_FROTA },
+    expect(atual.body).toMatchObject({ modo: 'RBAC_DINAMICO', classe: { id: legadas.GESTOR_FROTA },
       capacidades: expect.arrayContaining([
         expect.objectContaining({ codigo: 'documentos.consultar_vencimentos', operacao: 'ADM', alcance: 'OPERACAO' }),
         expect.objectContaining({ codigo: 'veiculos.criar', operacao: 'ADM', alcance: 'OPERACAO' }),
@@ -737,7 +740,12 @@ describe.skipIf(!habilitada)('SCRUM-417 por HTTP com PostgreSQL e role restrita'
     await ler('/' + legadas.ADMINISTRADOR, token).expect(404);
     await ler('/' + legadas.ADMINISTRADOR + '/impacto', token).expect(404);
     await criar({ nome: 'Vazia pelo delegado' }, token).expect(201);
-    await criar({ nome: 'Escopo sem prova de vínculo', concessoes: [veiculosAdm] }, token).expect(403);
+    // Com SCRUM-418 ativa, delegado concede escopo ADM que já possui e segue bloqueado fora da autoridade (SVO)
+    await criar({ nome: 'Escopo ADM dentro da autoridade', concessoes: [veiculosAdm] }, token).expect(201);
+    await criar({
+      nome: 'Escopo SVO fora da autoridade',
+      concessoes: [{ codigo: 'veiculos.consultar', operacao: 'SVO', alcance: 'OPERACAO' }],
+    }, token).expect(403);
     await editar(id, { concessoes: [], versaoEsperada: versao + 1 }, token).expect(403);
     await delegar(id, [], versao + 1, token).expect(403);
     await api.patch('/api/usuarios/' + admin.id + '/senha').auth(token, { type: 'bearer' })

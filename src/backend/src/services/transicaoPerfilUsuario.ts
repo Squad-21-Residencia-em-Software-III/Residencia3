@@ -1,8 +1,9 @@
 import type { Knex } from 'knex';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { ORDENS_SVO_COM_RESERVA } from '../constants/statusOrdemSvo';
-import { unidadesQuePodeGerir } from '../constants/unidades';
+import { UNIDADES, unidadesQuePodeGerir, type NomeUnidade } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
+import type { ConcessaoRBAC } from '../models/classesAcessoModel';
 import { unidadeModel } from '../models/unidadeModel';
 
 export async function exigirContaMotoristaElegivel(
@@ -22,11 +23,31 @@ export async function exigirContaMotoristaElegivel(
   }
 }
 
+export function unidadesPermitidasPorConcessoes(concessoes: ConcessaoRBAC[]): NomeUnidade[] {
+  const permitidas = new Set<NomeUnidade>();
+  for (const c of concessoes) {
+    if (c.bloqueada) continue;
+    if (c.operacao === 'SVO' && (c.alcance === 'UNIDADES' || c.alcance === 'OPERACAO')) {
+      permitidas.add(UNIDADES.SVO);
+    }
+    if (c.operacao === 'ADM' && (c.alcance === 'UNIDADES' || c.alcance === 'OPERACAO')) {
+      permitidas.add(UNIDADES.HEMOSE);
+      permitidas.add(UNIDADES.LACEN);
+      permitidas.add(UNIDADES.SVO);
+    }
+  }
+  return [...permitidas];
+}
+
 export async function manterVinculosNaTransicao(
-  trx: Knex.Transaction, id: number, origem: Perfil, destino: Perfil,
+  trx: Knex.Transaction,
+  id: number,
+  origem: Perfil,
+  destino: Perfil,
+  concessoesDestino?: ConcessaoRBAC[],
 ): Promise<void> {
-  if (origem === destino) return;
-  if (origem === PERFIS.MOTORISTA_FROTA || origem === PERFIS.MOTORISTA_SVO) {
+  const mesmaIdentidade = origem === destino;
+  if (!mesmaIdentidade && (origem === PERFIS.MOTORISTA_FROTA || origem === PERFIS.MOTORISTA_SVO)) {
     const motorista = await trx('motoristas').where({ usuario_id: id }).first('id');
     if (motorista && (
       await trx('viagens_frota').where({ motorista_id: motorista.id }).whereIn('status', ['AGENDADA', 'EM_ANDAMENTO']).first('id') ||
@@ -36,7 +57,7 @@ export async function manterVinculosNaTransicao(
       throw new AppError('Regularize o compromisso ativo do motorista antes de mudar sua classe', 409, 'VINCULO_OPERACIONAL_ATIVO');
     }
   }
-  if (origem === PERFIS.INTEGRANTE_SVO) {
+  if (!mesmaIdentidade && origem === PERFIS.INTEGRANTE_SVO) {
     const designacao = await trx('ordens_svo_integrantes as d').join('ordens_svo as o', 'o.id', 'd.ordem_id')
       .where('d.usuario_id', id).whereNull('d.revogado_em')
       .andWhere((q) => q.whereIn('o.status', [...ORDENS_SVO_COM_RESERVA]).orWhereExists(
@@ -48,5 +69,8 @@ export async function manterVinculosNaTransicao(
       throw new AppError('Regularize as designações vigentes antes de mudar a classe do integrante', 409, 'VINCULO_OPERACIONAL_ATIVO');
     }
   }
-  await unidadeModel.removerAssociacoesInvalidas(id, unidadesQuePodeGerir(destino), trx);
+  const unidadesValidas = concessoesDestino !== undefined
+    ? unidadesPermitidasPorConcessoes(concessoesDestino)
+    : unidadesQuePodeGerir(destino);
+  await unidadeModel.removerAssociacoesInvalidas(id, unidadesValidas, trx);
 }

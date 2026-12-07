@@ -63,6 +63,14 @@ describe('usuarioService.redefinirSenha', () => {
     const admin = { id: 1, perfil: 'ADMINISTRADOR', perfil_acesso_id: 1, ativo: true };
     const alvo = { id: 2, perfil: 'SOLICITANTE', perfil_acesso_id: 2, ativo: true };
     vi.spyOn(classesAcessoModel, 'buscarUsuario').mockImplementation(async (id) => (id === 1 ? admin : alvo) as never);
+    vi.spyOn(classesAcessoModel, 'buscarAtor').mockResolvedValue({
+      id: 1, nome: 'Admin', ativo: true, perfilLegado: 'ADMINISTRADOR', perfilAcessoId: 1,
+      codigoLegado: 'ADMINISTRADOR', nomeClasse: 'Administrador', estadoClasse: 'ATIVO',
+      versaoPermissoes: 1, versaoAutorizacao: 1,
+    } as never);
+    vi.spyOn(classesAcessoModel, 'buscarConcessoes').mockResolvedValue([
+      { permissao_id: 1, codigo: 'usuarios.redefinir_senha', modulo: 'usuarios', operacao: 'GLOBAL', alcance: 'GLOBAL', sensivel: false, reservada: false, bloqueada: false },
+    ] as never);
     vi.spyOn(classesAcessoModel, 'bloquearPerfis').mockResolvedValue([{ id: 1, estado: 'ATIVO', codigo_legado: 'ADMINISTRADOR' }] as never);
     vi.spyOn(classesAcessoModel, 'bloquearUsuarios').mockResolvedValue([admin, alvo] as never);
     vi.spyOn(authService, 'sessaoDeCaptura').mockResolvedValue({ usuario: admin } as never);

@@ -84,9 +84,7 @@ export const authController = {
           codigo === 'solicitacoes_adm.criar' || codigo === 'solicitacoes_adm.consultar_proprias' ||
           codigo === 'solicitacoes_adm.consultar_proprias_motorista' || codigo === 'viagens.consultar_proprias'
         );
-        if (codigo === 'classes.atribuir' && !ator.administradorOriginal) {
-          condicionadas.push({ ...acao, motivo: 'ATRIBUICAO_DELEGADA_INDISPONIVEL' });
-        } else if (permiteCapacidade(ator, codigo, {
+        if (permiteCapacidade(ator, codigo, {
           operacao,
           unidadeAssociada: operacao === 'SVO' ? unidadeAssociada : (alcance === 'UNIDADES' ? true : undefined),
           titularId: proprioDireto ? ator.id : undefined,
@@ -101,7 +99,7 @@ export const authController = {
         }
       }
       return {
-        modo: 'COMPATIBILIDADE_LEGADA',
+        modo: 'RBAC_DINAMICO',
         versao_autorizacao: ator.versaoAutorizacao,
         classe: {
           id: ator.perfilAcessoId,

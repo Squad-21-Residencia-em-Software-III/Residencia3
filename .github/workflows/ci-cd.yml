@@ -149,6 +149,7 @@ jobs:
           npm run db:provisionar-app-user
           npm run migrate
           SCRUM417_POSTGRES_TESTS=1 DB_ROLE=app npx vitest run src/tests/classesAcessoPostgres.test.ts --no-file-parallelism
+          SCRUM417_POSTGRES_TESTS=1 DB_ROLE=app npx vitest run src/tests/rbacClassesPersonalizadasPostgres.test.ts --no-file-parallelism
 
       - name: Validar cobertura do diário de retenção
         run: node --test scripts/diario-retencao-github.test.cjs

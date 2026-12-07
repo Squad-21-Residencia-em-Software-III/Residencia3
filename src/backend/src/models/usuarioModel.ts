@@ -11,6 +11,8 @@ export interface UsuarioComSenha {
   senha: string;
   tipo_usuario: string;
   perfil: Perfil;
+  perfil_acesso_id?: number;
+  classe_nome?: string | null;
   ativo: boolean;
   // Incrementada ao alterar/redefinir a senha ou remover a conta; tokens com versão anterior são recusados
   versao_sessao: number;
@@ -45,10 +47,11 @@ export interface NovoUsuario {
   senha: string;
   tipo_usuario: string;
   perfil: Perfil;
+  perfil_acesso_id?: number;
   ativo?: boolean;
 }
 
-export type AlteracoesUsuario = Partial<Omit<UsuarioComSenha, 'id' | 'versao_sessao' | 'versao_autorizacao'>>;
+export type AlteracoesUsuario = Partial<Omit<UsuarioComSenha, 'id' | 'versao_sessao' | 'versao_autorizacao' | 'classe_nome'>>;
 
 export interface FiltrosUsuarios {
   pagina: number;
@@ -60,36 +63,48 @@ export interface FiltrosUsuarios {
 }
 
 const TABELA = 'usuarios';
-const COLUNAS_PUBLICAS: (keyof Usuario)[] = ['id', 'nome', 'email', 'tipo_usuario', 'perfil', 'ativo'];
-const COLUNAS_REMOVIDOS: (keyof Usuario)[] = [
-  ...COLUNAS_PUBLICAS,
-  'removido_em',
-  'removido_por',
-  'motivo_remocao',
+const COLUNAS_PUBLICAS: (keyof Usuario)[] = ['id', 'nome', 'email', 'tipo_usuario', 'perfil', 'perfil_acesso_id', 'ativo'];
+const COLUNAS_PUBLICAS_JOIN = [
+  'u.id',
+  'u.nome',
+  'u.email',
+  'u.tipo_usuario',
+  'u.perfil',
+  'u.perfil_acesso_id',
+  'pa.nome as classe_nome',
+  'u.ativo',
+];
+const COLUNAS_REMOVIDOS_JOIN = [
+  ...COLUNAS_PUBLICAS_JOIN,
+  'u.removido_em',
+  'u.removido_por',
+  'u.motivo_remocao',
 ];
 
 export const usuarioModel = {
   async listar(filtros: FiltrosUsuarios, conn: Knex = db): Promise<{ dados: Usuario[]; total: number }> {
     const somenteRemovidos = filtros.somente_removidos === true;
-    const consulta = conn<UsuarioComSenha>(TABELA).modify((q) => {
-      if (somenteRemovidos) {
-        q.whereNotNull('removido_em');
-      } else {
-        q.whereNull('removido_em');
-      }
-      if (filtros.busca) {
-        const termo = `%${filtros.busca}%`;
-        q.where((w) => w.whereILike('nome', termo).orWhereILike('email', termo));
-      }
-      if (filtros.perfil) q.where('perfil', filtros.perfil);
-      if (!somenteRemovidos && filtros.ativo !== undefined) q.where('ativo', filtros.ativo);
-    });
+    const consulta = conn('usuarios as u')
+      .leftJoin('perfis_acesso as pa', 'pa.id', 'u.perfil_acesso_id')
+      .modify((q) => {
+        if (somenteRemovidos) {
+          q.whereNotNull('u.removido_em');
+        } else {
+          q.whereNull('u.removido_em');
+        }
+        if (filtros.busca) {
+          const termo = `%${filtros.busca}%`;
+          q.where((w) => w.whereILike('u.nome', termo).orWhereILike('u.email', termo));
+        }
+        if (filtros.perfil) q.where('u.perfil', filtros.perfil);
+        if (!somenteRemovidos && filtros.ativo !== undefined) q.where('u.ativo', filtros.ativo);
+      });
 
     const ordenacao = somenteRemovidos
-      ? consulta.clone().select(COLUNAS_REMOVIDOS).orderBy('removido_em', 'desc').orderBy('id', 'desc')
-      : consulta.clone().select(COLUNAS_PUBLICAS).orderBy('nome');
+      ? consulta.clone().select(COLUNAS_REMOVIDOS_JOIN).orderBy('u.removido_em', 'desc').orderBy('u.id', 'desc')
+      : consulta.clone().select(COLUNAS_PUBLICAS_JOIN).orderBy('u.nome');
 
-    const dados = await ordenacao.limit(filtros.limite).offset((filtros.pagina - 1) * filtros.limite);
+    const dados = (await ordenacao.limit(filtros.limite).offset((filtros.pagina - 1) * filtros.limite)) as Usuario[];
     const contagem = await consulta.clone().count<{ total: string }[]>({ total: '*' });
 
     return { dados, total: Number(contagem[0]?.total ?? 0) };
@@ -100,11 +115,12 @@ export const usuarioModel = {
     conn: Knex = db,
     { bloquear = conn.isTransaction, incluirRemovidos = true } = {},
   ): Promise<Usuario | undefined> {
-    const consulta = conn<UsuarioComSenha>(TABELA)
-      .select([...COLUNAS_PUBLICAS, 'removido_em'])
-      .where({ id });
-    if (!incluirRemovidos) consulta.whereNull('removido_em');
-    return (bloquear ? consulta.forShare() : consulta).first();
+    const consulta = conn('usuarios as u')
+      .leftJoin('perfis_acesso as pa', 'pa.id', 'u.perfil_acesso_id')
+      .select([...COLUNAS_PUBLICAS_JOIN, 'u.removido_em'])
+      .where('u.id', id);
+    if (!incluirRemovidos) consulta.whereNull('u.removido_em');
+    return (bloquear ? consulta.forShare('u') : consulta).first() as Promise<Usuario | undefined>;
   },
 
   async buscarPorIdParaAtualizar(id: number, trx: Knex.Transaction): Promise<UsuarioComSenha | undefined> {

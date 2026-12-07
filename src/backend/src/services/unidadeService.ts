@@ -2,6 +2,8 @@ import type { Knex } from 'knex';
 import { podeGerirUnidade } from '../constants/unidades';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
+import { carregarAutorizacao } from './autorizacaoService';
+import { unidadesPermitidasPorConcessoes } from './transicaoPerfilUsuario';
 import {
   unidadeModel,
   type AuditoriaLocalizacaoUnidade,
@@ -161,8 +163,16 @@ export const unidadeService = {
     }
 
     const tipoGestor = gestor.tipo_usuario;
-    if ((tipoGestor !== 'GESTOR_FROTA' && tipoGestor !== 'GESTOR_SVO') ||
-        !podeGerirUnidade(tipoGestor, unidade.nome)) {
+    const legadoElegivel =
+      (tipoGestor === 'GESTOR_FROTA' || tipoGestor === 'GESTOR_SVO') &&
+      podeGerirUnidade(tipoGestor, unidade.nome);
+    let personalizadoElegivel = false;
+    if (!legadoElegivel && gestor.perfil === 'PERSONALIZADO') {
+      const autorizacaoGestor = await carregarAutorizacao(gestorId, trx);
+      personalizadoElegivel = unidadesPermitidasPorConcessoes(autorizacaoGestor.concessoes)
+        .includes(unidade.nome);
+    }
+    if (!legadoElegivel && !personalizadoElegivel) {
       throw new AppError(`O perfil ${gestor.perfil} não pode gerir a unidade ${unidade.nome}`, 400);
     }
 

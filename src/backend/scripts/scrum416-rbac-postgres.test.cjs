@@ -116,7 +116,7 @@ async function verificarIntegridade(db, role) {
     perfil_acesso_id: vazio, permissao_id: -1, operacao: 'ADM', alcance: 'OPERACAO',
   }), { code: '23503' });
   await assert.rejects(conceder(vazio, 'classes.delegar', 'GLOBAL', 'GLOBAL'), { code: '23514' });
-  await assert.rejects(conceder(vazio, 'paradas_adm.consultar_proximidade', 'ADM', 'OPERACAO'), { code: '23514' });
+  await assert.rejects(conceder(vazio, 'usuarios.remover', 'GLOBAL', 'GLOBAL'), { code: '23514' });
   await assert.rejects(db('perfil_permissoes').where({ perfil_acesso_id: admin }).delete(), { code: '23514' });
   await assert.rejects(db('perfis_acesso').where({ id: admin }).update({ codigo_legado: 'OUTRO' }), { code: '23514' });
   await assert.rejects(db('perfis_acesso').where({ id: admin }).update({ descricao: 'Outra descrição' }), { code: '23514' });
@@ -129,8 +129,10 @@ async function verificarIntegridade(db, role) {
   const conta = (email, perfil = 'SOLICITANTE') => ({
     nome: 'Conta de teste', email, senha: 'sintetico', perfil, tipo_usuario: perfil,
   });
-  await assert.rejects(db('usuarios').insert({ ...conta('custom@teste.local'), perfil_acesso_id: vazio }),
-    { code: '23503', constraint: 'fk_usuarios_perfil_acesso_legado' });
+  await assert.rejects(db('usuarios').insert({ ...conta('custom-admin@teste.local', 'ADMINISTRADOR'), perfil_acesso_id: vazio }),
+    { code: '23514' });
+  await db('usuarios').insert({ ...conta('custom@teste.local', 'PERSONALIZADO'), perfil_acesso_id: vazio });
+  await db('usuarios').where({ email: 'custom@teste.local' }).delete();
   await assert.rejects(db('usuarios').insert({ ...conta('inativa@teste.local'), perfil_acesso_id: arquivado }), { code: '23503' });
   await assert.rejects(db('usuarios').insert({ ...conta('inexistente@teste.local'), perfil_acesso_id: -1 }), { code: '23503' });
 

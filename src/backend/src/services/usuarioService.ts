@@ -2,10 +2,18 @@ import { auditarReatribuicao } from './auditoriaReatribuicao';
 import type { Knex } from 'knex';
 import { authService } from './authService';
 import { db } from '../config/database';
-import { DESCRICAO_PERFIS, LISTA_PERFIS, PERFIS, tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
+import {
+  DESCRICAO_PERFIS,
+  LISTA_PERFIS,
+  PERFIS,
+  PERFIS_IDENTIDADE_PERSONALIZADA,
+  tipoUsuarioDoPerfil,
+  type Perfil,
+} from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
-import { classesAcessoModel } from '../models/classesAcessoModel';
+import { classesAcessoModel, type ConcessaoRBAC } from '../models/classesAcessoModel';
+import { concessoesDentroDaAutoridade } from './classesAcessoService';
 import {
   usuarioModel,
   type AlteracoesUsuario,
@@ -65,18 +73,27 @@ function garantirSemCompromissos(bloqueios: BloqueioRemocaoUsuario[]): void {
 async function bloquearMutacaoLegada(
   trx: Knex.Transaction, autorId: number, token: string,
   capacidades: string[],
-  destino?: Perfil, alvoId?: number, cadastroSvo = false,
+  destino?: { perfil?: Perfil; perfilAcessoId?: number },
+  alvoId?: number, cadastroSvo = false,
 ) {
   await usuarioModel.travarAdministracao(trx);
   const ids = [...new Set([autorId, ...(alvoId === undefined ? [] : [alvoId])])];
   const iniciais = await Promise.all(ids.map((id) => classesAcessoModel.buscarUsuario(id, trx)));
-  const classeDestino = destino === undefined ? undefined : await classesAcessoModel.buscarPerfilLegado(destino, trx);
+  const classeDestino = destino?.perfilAcessoId !== undefined
+    ? await classesAcessoModel.buscarPerfil(destino.perfilAcessoId, trx)
+    : destino?.perfil !== undefined && destino.perfil !== PERFIS.PERSONALIZADO
+      ? await classesAcessoModel.buscarPerfilLegado(destino.perfil, trx)
+      : undefined;
+  if (destino?.perfilAcessoId !== undefined && !classeDestino) {
+    throw new AppError('Classe de acesso não encontrada', 404, 'CLASSE_NAO_ENCONTRADA');
+  }
   const classes = await classesAcessoModel.bloquearPerfis([
     ...iniciais.flatMap((usuario) => usuario ? [usuario.perfil_acesso_id] : []),
     ...(classeDestino ? [classeDestino.id] : []),
   ], trx);
-  if (destino && !classes.some((classe) => classe.id === classeDestino?.id && classe.estado === 'ATIVO')) {
-    throw new AppError('A classe legada não está disponível', 409, 'CLASSE_LEGADA_INDISPONIVEL');
+  if ((destino?.perfilAcessoId !== undefined || (destino?.perfil !== undefined && destino.perfil !== PERFIS.PERSONALIZADO)) &&
+      !classes.some((classe) => classe.id === classeDestino?.id && classe.estado === 'ATIVO')) {
+    throw new AppError('A classe de destino precisa estar ativa', 409, 'CLASSE_INATIVA');
   }
 
   const usuarios = await classesAcessoModel.bloquearUsuarios(ids, trx);
@@ -111,16 +128,46 @@ async function bloquearMutacaoLegada(
     }
   }
   const classeAlvo = classes.find((classe) => classe.id === alvo?.perfil_acesso_id);
-  // Protege contas do Administrador original contra alterações por classes delegadas (D26/D32).
+  // Protege contas do Administrador original e classes fora da autoridade contra alterações por delegados (D26/D29/D32).
   if (autorizado && !ator.administradorOriginal && (
     classeAlvo?.codigo_legado === PERFIS.ADMINISTRADOR || classeDestino?.codigo_legado === PERFIS.ADMINISTRADOR
   )) {
     autorizado = false;
   }
+  let concessoesDestino: ConcessaoRBAC[] | undefined;
+  if (autorizado && classeDestino) {
+    concessoesDestino = await classesAcessoModel.buscarConcessoes(classeDestino.id, trx);
+    if (!ator.administradorOriginal && !concessoesDentroDaAutoridade(ator, concessoesDestino)) {
+      autorizado = false;
+    }
+  }
+  if (autorizado && classeAlvo && !ator.administradorOriginal) {
+    const concessoesAlvo = await classesAcessoModel.buscarConcessoes(classeAlvo.id, trx);
+    if (!concessoesDentroDaAutoridade(ator, concessoesAlvo)) {
+      autorizado = false;
+    }
+  }
   if (!autorizado) {
     throw new AppError('Você não tem permissão para acessar este recurso', 403);
   }
-  return { alvo, autor: bloqueado, ator, classeAlvo };
+  return { alvo, autor: bloqueado, ator, classeAlvo, classeDestino, concessoesDestino };
+}
+
+function resolverPerfilDaClasse(
+  classeDestino: { codigo_legado: Perfil | null },
+  perfilSolicitado?: Perfil,
+  perfilAtual?: Perfil,
+): Perfil {
+  if (classeDestino.codigo_legado !== null) {
+    return classeDestino.codigo_legado;
+  }
+  if (perfilSolicitado && PERFIS_IDENTIDADE_PERSONALIZADA.includes(perfilSolicitado)) {
+    return perfilSolicitado;
+  }
+  if (perfilAtual && PERFIS_IDENTIDADE_PERSONALIZADA.includes(perfilAtual)) {
+    return perfilAtual;
+  }
+  return PERFIS.PERSONALIZADO;
 }
 
 async function criarUsuario(dados: CriarUsuarioInput, autorId: number, token: string, cadastroSvo: boolean): Promise<Usuario> {
@@ -130,22 +177,27 @@ async function criarUsuario(dados: CriarUsuarioInput, autorId: number, token: st
 
   const hash = await senhaService.gerarHash(dados.senha);
   return db.transaction(async (trx) => {
-    await bloquearMutacaoLegada(
+    const { classeDestino } = await bloquearMutacaoLegada(
       trx,
       autorId,
       token,
       [cadastroSvo ? 'equipes_svo.criar_integrante' : 'usuarios.criar'],
-      dados.perfil,
+      { perfil: dados.perfil, perfilAcessoId: dados.perfil_acesso_id },
       undefined,
       cadastroSvo,
     );
+    if (!classeDestino) {
+      throw new AppError('Informe uma classe de usuário ativa', 422);
+    }
+    const perfilEfetivo = resolverPerfilDaClasse(classeDestino, dados.perfil);
     const usuario = await usuarioModel.criar(
       {
         nome: dados.nome,
         email: dados.email,
         senha: hash,
-        perfil: dados.perfil,
-        tipo_usuario: tipoUsuarioDoPerfil(dados.perfil),
+        perfil: perfilEfetivo,
+        perfil_acesso_id: classeDestino.id,
+        tipo_usuario: tipoUsuarioDoPerfil(perfilEfetivo),
         ativo: true,
       },
       trx,
@@ -154,7 +206,7 @@ async function criarUsuario(dados: CriarUsuarioInput, autorId: number, token: st
       { usuario_id: autorId, acao: `CRIOU_USUARIO id=${usuario.id}`, modulo: MODULOS_AUDITORIA.USUARIOS },
       trx,
     );
-    return usuario;
+    return { ...usuario, classe_nome: classeDestino.nome };
   });
 }
 
@@ -206,8 +258,11 @@ export const usuarioService = {
       if (dados.ativo === false) {
         throw new AppError('Você não pode desativar a sua própria conta', 422);
       }
-      if (dados.perfil && dados.perfil !== PERFIS.ADMINISTRADOR) {
-        throw new AppError('Você não pode remover o perfil de administrador da sua própria conta', 422);
+      if (
+        (dados.perfil && dados.perfil !== atual.perfil) ||
+        (dados.perfil_acesso_id !== undefined && dados.perfil_acesso_id !== atual.perfil_acesso_id)
+      ) {
+        throw new AppError('Você não pode alterar a classe de acesso da sua própria conta', 422);
       }
     }
 
@@ -215,23 +270,24 @@ export const usuarioService = {
       throw new AppError(EMAIL_EM_USO, 409);
     }
 
-    const alteracoes: AlteracoesUsuario = { ...dados };
-    if (dados.perfil) {
-      alteracoes.tipo_usuario = tipoUsuarioDoPerfil(dados.perfil);
-    }
-
+    const alterandoClasse = dados.perfil_acesso_id !== undefined || dados.perfil !== undefined;
     const capacidadesExigidas: string[] = [];
-    if (dados.nome !== undefined || dados.email !== undefined || dados.perfil !== undefined) {
+    if (dados.nome !== undefined || dados.email !== undefined || alterandoClasse) {
       capacidadesExigidas.push('usuarios.editar');
     }
     if (dados.ativo !== undefined) capacidadesExigidas.push('usuarios.alterar_atividade');
-    if (dados.perfil !== undefined) capacidadesExigidas.push('classes.atribuir');
+    if (alterandoClasse) capacidadesExigidas.push('classes.atribuir');
     if (capacidadesExigidas.length === 0) capacidadesExigidas.push('usuarios.editar');
 
     return db.transaction(async (trx) => {
-      if (dados.ativo === false || dados.perfil) await travarAgendaSvo(trx);
-      const { alvo: travado, autor, classeAlvo } = await bloquearMutacaoLegada(
-        trx, autorId, token, capacidadesExigidas, dados.perfil, id,
+      if (dados.ativo === false || alterandoClasse) await travarAgendaSvo(trx);
+      const { alvo: travado, autor, classeAlvo, classeDestino, concessoesDestino } = await bloquearMutacaoLegada(
+        trx,
+        autorId,
+        token,
+        capacidadesExigidas,
+        alterandoClasse ? { perfil: dados.perfil, perfilAcessoId: dados.perfil_acesso_id } : undefined,
+        id,
       );
       if (!travado) {
         throw new AppError('Usuário não encontrado', 404);
@@ -240,10 +296,16 @@ export const usuarioService = {
         throw new AppError(CONTA_REMOVIDA, 409, 'USUARIO_REMOVIDO');
       }
 
+      const classeEfetiva = classeDestino ?? classeAlvo;
+      const perfilEfetivo = classeDestino
+        ? resolverPerfilDaClasse(classeDestino, dados.perfil, travado.perfil)
+        : (dados.perfil ?? travado.perfil);
+      const classeMudou = Boolean(classeDestino && classeDestino.id !== travado.perfil_acesso_id);
+
       const perdePrivilegioAdminAtivo =
         classeAlvo?.codigo_legado === PERFIS.ADMINISTRADOR &&
         travado.ativo &&
-        (dados.ativo === false || (dados.perfil !== undefined && dados.perfil !== PERFIS.ADMINISTRADOR));
+        (dados.ativo === false || (classeDestino !== undefined && classeDestino.codigo_legado !== PERFIS.ADMINISTRADOR));
 
       if (perdePrivilegioAdminAtivo) {
         const adminsAtivos = await usuarioModel.contarAdminsAtivos(trx);
@@ -260,17 +322,36 @@ export const usuarioService = {
         const { bloqueios } = await usuarioModel.inspecionarDependenciasRemocao(id, trx);
         garantirSemCompromissos(bloqueios);
       }
-      if (dados.perfil) await manterVinculosNaTransicao(trx, id, travado.perfil, dados.perfil);
+      if (alterandoClasse) {
+        await manterVinculosNaTransicao(
+          trx,
+          id,
+          travado.perfil,
+          perfilEfetivo,
+          classeDestino?.codigo_legado === null ? concessoesDestino : undefined,
+        );
+      }
+
+      const alteracoes: AlteracoesUsuario = {};
+      if (dados.nome !== undefined) alteracoes.nome = dados.nome;
+      if (dados.email !== undefined) alteracoes.email = dados.email;
+      if (dados.ativo !== undefined) alteracoes.ativo = dados.ativo;
+      if (alterandoClasse) {
+        alteracoes.perfil = perfilEfetivo;
+        alteracoes.tipo_usuario = tipoUsuarioDoPerfil(perfilEfetivo);
+        if (classeDestino) alteracoes.perfil_acesso_id = classeDestino.id;
+      }
+
       const usuario = await usuarioModel.atualizar(id, alteracoes, trx);
       if (!usuario) {
         throw new AppError('Usuário não encontrado', 404);
       }
       if (travado.ativo && dados.ativo === false) await usuarioModel.incrementarVersaoSessao(id, trx);
-      if (dados.perfil && travado.perfil !== dados.perfil && autor) {
+      if (classeMudou && autor) {
         const atualizado = await classesAcessoModel.buscarUsuario(id, trx);
         if (!atualizado) throw new Error('Usuário ausente após reatribuição');
         await auditarReatribuicao(trx, autor, atualizado, travado.perfil_acesso_id);
-        return usuario;
+        return { ...usuario, classe_nome: classeEfetiva?.nome ?? null };
       }
       await auditoriaModel.registrar(
         {
@@ -280,7 +361,7 @@ export const usuarioService = {
         },
         trx,
       );
-      return usuario;
+      return { ...usuario, classe_nome: classeEfetiva?.nome ?? null };
     });
   },
 

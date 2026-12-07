@@ -22,6 +22,7 @@ vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
       MOTORISTA_FROTA: [c('viagens.consultar', 'ADM', 'VINCULADO')],
       MOTORISTA_SVO: [c('viagens.consultar', 'SVO', 'VINCULADO')],
       INTEGRANTE_SVO: [c('coletas_svo.consultar_designadas', 'SVO', 'VINCULADO')],
+      PERSONALIZADO: [],
     }[perfil];
     return [...avisos, ...operacionais];
   },
@@ -48,6 +49,7 @@ const ACESSO_POR_PERFIL: Record<Perfil, Partial<Record<ReferenciaNotificacao, Vi
   MOTORISTA_FROTA: { VIAGEM_FROTA: 'condutor' },
   MOTORISTA_SVO: { ORDEM_SVO: 'condutor' },
   INTEGRANTE_SVO: { ORDEM_SVO: 'designado' },
+  PERSONALIZADO: {},
 };
 
 const modelo = vi.mocked(notificacaoModel);

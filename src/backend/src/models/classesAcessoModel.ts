@@ -46,7 +46,9 @@ export interface PerfilAcessoRBAC {
 export interface UsuarioVinculadoRBAC {
   id: number;
   nome: string;
+  email: string;
   ativo: boolean;
+  removido_em: Date | string | null;
 }
 
 const PERFIL_COLUNAS = [
@@ -246,7 +248,7 @@ export const classesAcessoModel = {
     const contagem = await conn('usuarios').where({ perfil_acesso_id: perfilAcessoId })
       .count<{ total: string }[]>({ total: '*' }).first();
     const dados = await conn('usuarios')
-      .select('id', 'nome', 'ativo')
+      .select('id', 'nome', 'email', 'ativo', 'removido_em')
       .where({ perfil_acesso_id: perfilAcessoId })
       .orderBy('nome')
       .orderBy('id')
