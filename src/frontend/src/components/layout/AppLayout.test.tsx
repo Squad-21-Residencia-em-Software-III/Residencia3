@@ -2,14 +2,20 @@ import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { AuthProvider } from '../../contexts/AuthContext';
+import { TemaProvider } from '../../contexts/TemaContext';
 import { AppLayout } from './AppLayout';
 
 function renderizar(rota = '/') {
   return render(
     <MemoryRouter initialEntries={[rota]}>
-      <AppLayout navItems={[]} title="Início">
-        <p>conteúdo</p>
-      </AppLayout>
+      <AuthProvider pathname="/acompanhar">
+        <TemaProvider>
+          <AppLayout navItems={[]} title="Início">
+            <p>conteúdo</p>
+          </AppLayout>
+        </TemaProvider>
+      </AuthProvider>
     </MemoryRouter>,
   );
 }
@@ -29,6 +35,7 @@ describe('AppLayout - cabeçalho', () => {
     await user.click(screen.getByRole('button', { name: /preferências e permissões/i }));
 
     expect(screen.getByText('Preferências do Aplicativo')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Automático' })).toBeInTheDocument();
     expect(screen.queryByText(/não tem notificações/i)).not.toBeInTheDocument();
   });
 
