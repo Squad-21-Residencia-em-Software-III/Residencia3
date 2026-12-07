@@ -16,6 +16,8 @@ type ModalProps = {
   hideFooter?: boolean;
   hideCancelButton?: boolean;
   maxWidth?: string | number;
+  headerExtra?: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
   /** Foco entra no diálogo, fica preso nele e volta para quem abriu (padrão). false só para casos antigos. */
   gerenciarFoco?: boolean;
@@ -39,6 +41,8 @@ export function Modal({
   hideFooter = false,
   hideCancelButton = false,
   maxWidth,
+  headerExtra,
+  footer,
   children,
   gerenciarFoco = true,
   ajustarAoTeclado = true,
@@ -115,10 +119,13 @@ export function Modal({
         aria-describedby={descricaoId}
         style={{ maxWidth: maxWidth ?? (folhaInferior ? '35rem' : '30rem') }}
       >
-        <div className="flex shrink-0 items-start justify-between gap-2 border-b border-divider px-4 py-2 sm:px-6">
-          <h2 id={idTitulo} className="min-w-0 self-center text-lg leading-tight font-bold tracking-tight text-text">
-            {title}
-          </h2>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-divider px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+            <h2 id={idTitulo} className="min-w-0 text-lg leading-tight font-bold tracking-tight text-text">
+              {title}
+            </h2>
+            {headerExtra}
+          </div>
           <button
             type="button"
             className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full text-text-secondary transition-colors hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary disabled:opacity-60"
@@ -130,25 +137,37 @@ export function Modal({
             <CloseIcon />
           </button>
         </div>
-        <div
-          data-corpo-modal
-          className={cn(
-            'min-h-0 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5',
-            folhaInferior && '[--espaco-inferior-folha:max(1rem,env(safe-area-inset-bottom))] pb-[var(--espaco-inferior-folha)] sm:pb-[var(--espaco-inferior-folha)]',
-          )}
-        >
-          <ContextoDialogo value={contexto}>{children}</ContextoDialogo>
-          {showFooter && (
-            <ModalFooter>
-              {!hideCancelButton && (
-                <Button variant="ghost" type="button" onClick={onClose} disabled={bloquearFechamento}>
-                  Cancelar
-                </Button>
+        <ContextoDialogo value={contexto}>
+          <div
+            data-corpo-modal
+            className={cn(
+              'min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-5',
+              folhaInferior && !footer && '[--espaco-inferior-folha:max(1rem,env(safe-area-inset-bottom))] pb-[var(--espaco-inferior-folha)] sm:pb-[var(--espaco-inferior-folha)]',
+            )}
+          >
+            {children}
+            {showFooter && (
+              <ModalFooter>
+                {!hideCancelButton && (
+                  <Button variant="ghost" type="button" onClick={onClose} disabled={bloquearFechamento}>
+                    Cancelar
+                  </Button>
+                )}
+                <Button type="button" onClick={onConfirm}>{confirmLabel}</Button>
+              </ModalFooter>
+            )}
+          </div>
+          {footer && (
+            <div
+              className={cn(
+                'w-full shrink-0 border-t border-border bg-surface-alt/80 px-4 py-4 sm:px-7',
+                folhaInferior && 'pb-[max(1rem,env(safe-area-inset-bottom))]',
               )}
-              <Button type="button" onClick={onConfirm}>{confirmLabel}</Button>
-            </ModalFooter>
+            >
+              {footer}
+            </div>
           )}
-        </div>
+        </ContextoDialogo>
       </div>
     </div>,
     document.body,

@@ -98,11 +98,41 @@ export interface SeletorLocalMapaProps {
   obrigatorio?: boolean;
   erro?: string;
   dica?: string;
+  /** Modo compacto: acopla ícones de GPS/Mapa ao input, esconde coordenadas no mapa e mostra atalhos só quando focado. */
+  compacto?: boolean;
   className?: string;
 }
 
 const DEBOUNCE_BUSCA_MS = 400;
 const ZOOM_SELECAO = 16;
+
+function useExpansaoSuave(aberto: boolean, duracaoMs = 300) {
+  const [montado, setMontado] = useState(aberto);
+  const [visivel, setVisivel] = useState(aberto);
+
+  useEffect(() => {
+    if (aberto) {
+      setMontado(true);
+      let segundoFrame: number | undefined;
+      const primeiroFrame = requestAnimationFrame(() => {
+        segundoFrame = requestAnimationFrame(() => {
+          setVisivel(true);
+        });
+      });
+      return () => {
+        cancelAnimationFrame(primeiroFrame);
+        if (segundoFrame !== undefined) cancelAnimationFrame(segundoFrame);
+      };
+    }
+    setVisivel(false);
+    const timer = setTimeout(() => {
+      setMontado(false);
+    }, duracaoMs);
+    return () => clearTimeout(timer);
+  }, [aberto, duracaoMs]);
+
+  return { montado, visivel };
+}
 
 type AvisoStatus = {
   tom: 'info' | 'alerta';
@@ -187,6 +217,7 @@ export function SeletorLocalMapa({
   obrigatorio = false,
   erro,
   dica,
+  compacto = false,
   className,
 }: SeletorLocalMapaProps) {
   const autoId = useId();
@@ -198,7 +229,13 @@ export function SeletorLocalMapa({
   const mostrarAtalhos = mapasAtivos && !modoPublico && (exibirAtalhosUnidades ?? true);
   // SCRUM-327: o texto longo (446 px) era cortado no campo (~200 px) em qualquer largura de tela.
   // O placeholder fica curto e o exemplo completo continua no title (passar o mouse).
-  const placeholderEfetivo = placeholder ?? (modoPublico ? 'CEP ou endereço' : 'Endereço ou CEP');
+  const placeholderEfetivo =
+    placeholder ??
+    (compacto && mapasAtivos && exibicaoMapa === 'expansivel'
+      ? 'Digite endereço, CEP ou clique em Mapa →'
+      : modoPublico
+        ? 'CEP ou endereço'
+        : 'Endereço ou CEP');
   const dicaEfetiva = placeholder ??
     (modoPublico
       ? 'Digite o CEP (ex.: 49015-110) ou informe o endereço manualmente'
@@ -213,6 +250,8 @@ export function SeletorLocalMapa({
   const [coordenadasAbertas, setCoordenadasAbertas] = useState(
     (exibicaoCoordenadas ?? (preservarLocalizacaoInstitucional ? 'abertas' : 'recolhidas')) === 'abertas',
   );
+  const expansaoMapa = useExpansaoSuave(mapasAtivos && mapaExpandido, 300);
+  const expansaoCoordenadas = useExpansaoSuave(mapasAtivos && coordenadasAbertas, 260);
   /**
    * Ponto confirmado mantendo o texto digitado ("LACEN - portão dos fundos"): guarda o endereço que o
    * mapa achou nesse ponto (ou null, quando não deu para conferir) para mostrar o que vai para a rota.
@@ -845,10 +884,23 @@ export function SeletorLocalMapa({
     if (ativoDescendantId) document.getElementById(ativoDescendantId)?.scrollIntoView?.({ block: 'nearest' });
   }, [ativoDescendantId]);
 
+  const temGpsCompacto = compacto && mapasAtivos && exibirBotaoGps;
+  const temMapaCompacto = compacto && mapasAtivos && exibicaoMapa === 'expansivel';
+  const qtdAcoesInternas = (temGpsCompacto ? 1 : 0) + (temMapaCompacto ? 1 : 0);
+
   return (
-    <div ref={containerRef} className={cn('mb-4 flex flex-col gap-2', className)}>
+    <div
+      ref={containerRef}
+      className={cn(compacto ? 'flex flex-col gap-1.5' : 'mb-4 flex flex-col gap-2', className)}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <label htmlFor={inputId} className="font-display text-sm font-semibold text-text-secondary">
+        <label
+          htmlFor={inputId}
+          className={cn(
+            'font-display font-semibold',
+            compacto ? 'text-xs text-text-muted' : 'text-sm text-text-secondary',
+          )}
+        >
           {label}
           {obrigatorio && (
             <span className="ml-0.5 text-danger" aria-hidden="true">
@@ -857,69 +909,162 @@ export function SeletorLocalMapa({
           )}
         </label>
 
-        {coordenadas && (
-          <span
-            className="inline-flex items-center gap-1 rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-medium text-success"
-            data-testid="seletor-local-badge-coordenadas"
-          >
-            <MapPin size={12} aria-hidden="true" />
-            Ponto definido
-          </span>
-        )}
-        {!coordenadas && mapasAtivos && valor.trim() !== '' && (
-          <span
-            className="inline-flex items-center gap-1 rounded-full bg-warning-bg px-2.5 py-0.5 text-xs font-medium text-warning"
-            data-testid="seletor-local-badge-sem-ponto"
-          >
-            Sem ponto no mapa
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {coordenadas && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-success-bg px-2 py-0.5 text-[0.6875rem] font-medium text-success"
+              data-testid="seletor-local-badge-coordenadas"
+            >
+              <MapPin size={11} aria-hidden="true" />
+              Ponto definido
+            </span>
+          )}
+          {!coordenadas && mapasAtivos && valor.trim() !== '' && (
+            <span
+              className="inline-flex items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-[0.6875rem] font-medium text-warning"
+              data-testid="seletor-local-badge-sem-ponto"
+            >
+              Sem ponto no mapa
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Campo de busca único (CEP ou endereço) + ações */}
       <div className="relative flex flex-col gap-2 sm:flex-row sm:items-stretch">
         <div className="relative flex-1">
-          <Search
-            size={16}
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-subtle"
-            aria-hidden="true"
-          />
-          <input
-            ref={enderecoRef}
-            id={inputId}
-            type="text"
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={dropdownAberto}
-            aria-controls={dropdownAberto && sugestoes.length > 0 ? listaId : undefined}
-            aria-describedby={erro ? inputId + '-erro' : dica ? inputId + '-dica' : undefined}
-            aria-activedescendant={ativoDescendantId}
-            aria-invalid={erro ? true : undefined}
-            aria-required={obrigatorio || undefined}
-            value={valor}
-            maxLength={maxLength}
-            onChange={(evento) => handleTextoChange(evento.target.value)}
-            onKeyDown={handleKeyDown}
-            onBlur={() => {
-              setDropdownAberto(false);
-              setIndiceAtivo(-1);
-              oferecerPontoPeloTexto();
-            }}
-            placeholder={placeholderEfetivo}
-            title={dicaEfetiva}
-            disabled={desabilitado}
-            autoComplete="off"
-            className={cn(
-              'min-h-[42px] w-full rounded-md border-[1.5px] border-control-border bg-surface py-2.5 pr-9 pl-9 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0',
-              erro && 'border-danger focus:border-danger',
-            )}
-          />
-          {(buscando || buscandoReverso) && (
-            <Loader2
-              size={16}
-              className="absolute top-1/2 right-3 -translate-y-1/2 text-primary motion-safe:animate-spin"
-              aria-hidden="true"
-            />
+          {compacto ? (
+            <div
+              className={cn(
+                'flex min-h-[42px] w-full items-center gap-1 rounded-md border-[1.5px] border-control-border bg-surface pr-1.5 pl-3 transition-colors duration-150 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20 md:min-h-0',
+                desabilitado && 'cursor-not-allowed bg-surface-alt opacity-70',
+                erro && 'border-danger focus-within:border-danger focus-within:ring-danger/20',
+              )}
+            >
+              <Search
+                size={15}
+                className="shrink-0 text-text-subtle"
+                aria-hidden="true"
+              />
+              <input
+                ref={enderecoRef}
+                id={inputId}
+                type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={dropdownAberto}
+                aria-controls={dropdownAberto && sugestoes.length > 0 ? listaId : undefined}
+                aria-describedby={erro ? inputId + '-erro' : dica ? inputId + '-dica' : undefined}
+                aria-activedescendant={ativoDescendantId}
+                aria-invalid={erro ? true : undefined}
+                aria-required={obrigatorio || undefined}
+                value={valor}
+                maxLength={maxLength}
+                onChange={(evento) => handleTextoChange(evento.target.value)}
+                onKeyDown={handleKeyDown}
+                onBlur={() => {
+                  setDropdownAberto(false);
+                  setIndiceAtivo(-1);
+                  oferecerPontoPeloTexto();
+                }}
+                placeholder={placeholderEfetivo}
+                title={dicaEfetiva}
+                disabled={desabilitado}
+                autoComplete="off"
+                className="min-w-0 flex-1 border-0 bg-transparent py-2 pl-1.5 font-sans text-sm text-text-secondary outline-none placeholder:text-text-subtle/80 disabled:cursor-not-allowed"
+              />
+              {(buscando || buscandoReverso) && (
+                <Loader2
+                  size={15}
+                  className="shrink-0 text-primary motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              {qtdAcoesInternas > 0 && (
+                <div className="flex shrink-0 items-center gap-1">
+                  {temGpsCompacto && (
+                    <button
+                      type="button"
+                      onClick={handleUsarGps}
+                      disabled={desabilitado || buscandoGps}
+                      title="Usar minha localização"
+                      aria-label="Usar minha localização"
+                      className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md border border-border bg-surface-alt text-text-secondary transition-colors hover:border-primary/50 hover:bg-primary-soft hover:text-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {buscandoGps ? (
+                        <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden="true" />
+                      ) : (
+                        <Crosshair size={14} aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                  {temMapaCompacto && (
+                    <button
+                      type="button"
+                      onClick={() => setMapaExpandido((aberto) => !aberto)}
+                      disabled={desabilitado}
+                      aria-expanded={mapaExpandido}
+                      title={mapaExpandido ? 'Ocultar mapa' : 'Abrir mapa'}
+                      aria-label={mapaExpandido ? 'Ocultar mapa' : 'Abrir mapa'}
+                      className={cn(
+                        'inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50',
+                        mapaExpandido
+                          ? 'border-primary/50 bg-primary-soft text-primary'
+                          : 'border-border bg-surface-alt text-text-secondary hover:border-primary/50 hover:bg-primary-soft hover:text-primary',
+                      )}
+                    >
+                      <MapIcon size={13} aria-hidden="true" />
+                      <span>Mapa</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
+              <Search
+                size={15}
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-subtle"
+                aria-hidden="true"
+              />
+              <input
+                ref={enderecoRef}
+                id={inputId}
+                type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={dropdownAberto}
+                aria-controls={dropdownAberto && sugestoes.length > 0 ? listaId : undefined}
+                aria-describedby={erro ? inputId + '-erro' : dica ? inputId + '-dica' : undefined}
+                aria-activedescendant={ativoDescendantId}
+                aria-invalid={erro ? true : undefined}
+                aria-required={obrigatorio || undefined}
+                value={valor}
+                maxLength={maxLength}
+                onChange={(evento) => handleTextoChange(evento.target.value)}
+                onKeyDown={handleKeyDown}
+                onBlur={() => {
+                  setDropdownAberto(false);
+                  setIndiceAtivo(-1);
+                  oferecerPontoPeloTexto();
+                }}
+                placeholder={placeholderEfetivo}
+                title={dicaEfetiva}
+                disabled={desabilitado}
+                autoComplete="off"
+                className={cn(
+                  'min-h-[42px] w-full rounded-md border-[1.5px] border-control-border bg-surface py-2.5 pr-9 pl-9 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0',
+                  erro && 'border-danger focus:border-danger',
+                )}
+              />
+              {(buscando || buscandoReverso) && (
+                <Loader2
+                  size={15}
+                  className="absolute top-1/2 right-3 -translate-y-1/2 text-primary motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+            </>
           )}
 
           {/* Lista de sugestões acessível */}
@@ -928,7 +1073,7 @@ export function SeletorLocalMapa({
               id={listaId}
               role="listbox"
               aria-label="Sugestões de endereço"
-              className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-lg"
+              className="absolute top-full right-0 left-0 z-30 mt-1 max-h-60 overflow-y-auto rounded-lg border border-border bg-surface p-1 shadow-lg motion-safe:animate-tab-fade"
             >
               {sugestoes.map((item, indice) => {
                 const textoOpcao = formatarEnderecoMapa(item) || (item.fonte === 'unidade'
@@ -977,44 +1122,46 @@ export function SeletorLocalMapa({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {mapasAtivos && exibirBotaoGps && (
-            <button
-              type="button"
-              onClick={handleUsarGps}
-              disabled={desabilitado || buscandoGps}
-              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 py-2 text-xs font-semibold text-text-strong transition-colors hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none md:min-h-0"
-            >
-              {buscandoGps ? (
-                <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden="true" />
-              ) : (
-                <Crosshair size={14} aria-hidden="true" />
-              )}
-              <span>Usar minha localização</span>
-            </button>
-          )}
+        {!compacto && (
+          <div className="flex flex-wrap items-center gap-2">
+            {mapasAtivos && exibirBotaoGps && (
+              <button
+                type="button"
+                onClick={handleUsarGps}
+                disabled={desabilitado || buscandoGps}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 py-2 text-xs font-semibold text-text-strong transition-colors hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none md:min-h-0"
+              >
+                {buscandoGps ? (
+                  <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden="true" />
+                ) : (
+                  <Crosshair size={14} aria-hidden="true" />
+                )}
+                <span>Usar minha localização</span>
+              </button>
+            )}
 
-          {mapasAtivos && exibicaoMapa === 'expansivel' && (
-            <button
-              type="button"
-              onClick={() => setMapaExpandido((aberto) => !aberto)}
-              disabled={desabilitado}
-              aria-expanded={mapaExpandido}
-              className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 py-2 text-xs font-semibold text-text-strong transition-colors hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none md:min-h-0"
-            >
-              <MapIcon size={14} aria-hidden="true" />
-              <span>{mapaExpandido ? 'Ocultar mapa' : 'Abrir mapa'}</span>
-              {mapaExpandido ? (
-                <ChevronUp size={14} aria-hidden="true" />
-              ) : (
-                <ChevronDown size={14} aria-hidden="true" />
-              )}
-            </button>
-          )}
-        </div>
+            {mapasAtivos && exibicaoMapa === 'expansivel' && (
+              <button
+                type="button"
+                onClick={() => setMapaExpandido((aberto) => !aberto)}
+                disabled={desabilitado}
+                aria-expanded={mapaExpandido}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 py-2 text-xs font-semibold text-text-strong transition-colors hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none md:min-h-0"
+              >
+                <MapIcon size={14} aria-hidden="true" />
+                <span>{mapaExpandido ? 'Ocultar mapa' : 'Abrir mapa'}</span>
+                {mapaExpandido ? (
+                  <ChevronUp size={14} aria-hidden="true" />
+                ) : (
+                  <ChevronDown size={14} aria-hidden="true" />
+                )}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {mapasAtivos && (
+      {mapasAtivos && !compacto && (
         <div className="flex flex-wrap items-center gap-x-2">
           <button
             type="button"
@@ -1040,8 +1187,79 @@ export function SeletorLocalMapa({
         </div>
       )}
 
-      {mapasAtivos && coordenadasAbertas && (
-        <fieldset id={idRegiaoCoordenadas} className="min-w-0 rounded-md border border-border p-3" disabled={desabilitado}>
+      {/* Barra compacta abaixo do campo: chips de atalho à esquerda + link Coordenadas à direita */}
+      {compacto && mapasAtivos && (
+        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          {mostrarAtalhos ? (
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              aria-label="Atalhos de unidades institucionais"
+            >
+              {UNIDADES_INSTITUCIONAIS.map((unidade) => {
+                const carregandoEste = buscandoUnidade === unidade.codigo;
+                return (
+                  <button
+                    key={unidade.codigo}
+                    type="button"
+                    disabled={desabilitado || carregandoEste}
+                    onMouseDown={(evento) => evento.preventDefault()}
+                    onClick={() => void handleSelecionarUnidade(unidade.codigo)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-alt px-2 py-0.5 text-[0.6875rem] font-semibold text-text-secondary transition-colors hover:border-primary hover:bg-primary-soft hover:text-primary disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {carregandoEste && (
+                      <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />
+                    )}
+                    {unidade.rotulo}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-2">
+            {coordenadas && !coordenadasAbertas && (
+              <span className="text-[0.6875rem] whitespace-nowrap text-text-muted">
+                ({coordenadas.latitude}, {coordenadas.longitude})
+              </span>
+            )}
+            <button
+              type="button"
+              aria-expanded={coordenadasAbertas}
+              aria-controls={idRegiaoCoordenadas}
+              onClick={() => {
+                if (coordenadasAbertas && coordenadasDigitadas) {
+                  iniciarIntencao();
+                }
+                setCoordenadasAbertas((aberto) => !aberto);
+              }}
+              className="inline-flex cursor-pointer items-center gap-0.5 rounded px-1 text-[0.6875rem] font-semibold text-primary/85 transition-colors hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              Coordenadas
+              <ChevronDown
+                size={12}
+                aria-hidden="true"
+                className={cn(
+                  'transition-transform duration-200 ease-out motion-reduce:transition-none',
+                  coordenadasAbertas && 'rotate-180',
+                )}
+              />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {expansaoCoordenadas.montado && (
+        <div
+          inert={!coordenadasAbertas || undefined}
+          aria-hidden={!coordenadasAbertas || undefined}
+          className={cn(
+            'grid transition-[grid-template-rows,opacity] duration-260 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+            expansaoCoordenadas.visivel ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+          )}
+        >
+          <div className="overflow-hidden">
+            <fieldset id={idRegiaoCoordenadas} className="min-w-0 rounded-md border border-border p-3" disabled={desabilitado || !coordenadasAbertas}>
           <legend className="px-1 text-sm font-semibold text-text-secondary">Coordenadas opcionais</legend>
           <div className="grid gap-2 sm:grid-cols-2">
             {(['latitude', 'longitude'] as const).map((campo) => (
@@ -1094,18 +1312,22 @@ export function SeletorLocalMapa({
             )}
           </div>
         </fieldset>
+          </div>
+        </div>
       )}
 
-      {/* Chips de atalho institucional (HEMOSE / SVO / LACEN) */}
-      {mostrarAtalhos && (
+      {/* Chips de atalho institucional (HEMOSE / SVO / LACEN) no modo padrão */}
+      {!compacto && mostrarAtalhos && (
         <div
           className="flex flex-wrap items-center gap-1.5"
           aria-label="Atalhos de unidades institucionais"
         >
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-text-muted">
-            <Building2 size={12} aria-hidden="true" />
-            Atalhos:
-          </span>
+          {!compacto && (
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-text-muted">
+              <Building2 size={12} aria-hidden="true" />
+              Atalhos:
+            </span>
+          )}
           {UNIDADES_INSTITUCIONAIS.map((unidade) => {
             const carregandoEste = buscandoUnidade === unidade.codigo;
             return (
@@ -1113,11 +1335,17 @@ export function SeletorLocalMapa({
                 key={unidade.codigo}
                 type="button"
                 disabled={desabilitado || carregandoEste}
+                onMouseDown={(evento) => {
+                  if (compacto) evento.preventDefault();
+                }}
                 onClick={() => void handleSelecionarUnidade(unidade.codigo)}
-                className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-alt px-2.5 py-1 text-xs font-semibold text-text-secondary transition-colors hover:border-primary hover:bg-primary-soft hover:text-primary disabled:cursor-not-allowed disabled:opacity-60"
+                className={cn(
+                  'inline-flex cursor-pointer items-center gap-1 rounded-full border border-border bg-surface-alt font-semibold text-text-secondary transition-colors hover:border-primary hover:bg-primary-soft hover:text-primary disabled:cursor-not-allowed disabled:opacity-60',
+                  compacto ? 'px-2 py-0.5 text-[0.6875rem]' : 'px-2.5 py-1 text-xs',
+                )}
               >
                 {carregandoEste && (
-                  <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />
+                  <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />
                 )}
                 {unidade.rotulo}
               </button>
@@ -1276,9 +1504,18 @@ export function SeletorLocalMapa({
         </p>
       )}
 
-      {/* Mapa interativo */}
-      {mapasAtivos && mapaExpandido && (
-        <div className="flex flex-col gap-1.5">
+      {/* Mapa interativo com abertura/fechamento suave de altura (0fr <-> 1fr) */}
+      {expansaoMapa.montado && (
+        <div
+          inert={!mapaExpandido || undefined}
+          aria-hidden={!mapaExpandido || undefined}
+          className={cn(
+            'grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
+            expansaoMapa.visivel ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
+          )}
+        >
+          <div className="overflow-hidden">
+            <div className="flex flex-col gap-1.5 pt-0.5">
           <MapaBase
             onIndisponivel={() => setMapaIndisponivel(true)}
             onDisponivel={() => setMapaIndisponivel(false)}
@@ -1325,6 +1562,8 @@ export function SeletorLocalMapa({
               {mapaIndisponivel ? 'Informe o endereço no campo de texto ou preencha as coordenadas.'
                 : 'Clique no mapa ou arraste o marcador para ajustar o ponto.'}
             </span>
+          </div>
+            </div>
           </div>
         </div>
       )}
