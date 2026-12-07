@@ -1,6 +1,6 @@
 # SCRUM-417 — API administrativa de classes RBAC
 
-A API mantém a autorização atual baseada em perfil_acesso_id e nas concessões efetivas da classe. Ela não ativa a autorização global por capacidade. A SCRUM-418 continua responsável por consumir versao_autorizacao na validação/renovação de tokens e remover a barreira de compatibilidade de atribuição.
+A API administrativa governa classes de acesso, concessões, delegação e atribuições diretamente por `perfil_acesso_id` e pelas capacidades efetivas no banco. Com a conclusão coordenada da **SCRUM-418**, as barreiras transitórias `COMPATIBILIDADE_LEGADA_ATIVA` e `ATRIBUICAO_DELEGADA_INDISPONIVEL` foram removidas após a migração integral das rotas, serviços, consultas, exportações, notificações e frontend (`SCRUM-419`).
 
 Base: /api/classes-acesso. Todas as rotas exigem autenticação. A autorização administrativa é verificada no banco usando a classe e as concessões atuais do ator; o rótulo legado do perfil não concede acesso a estas rotas.
 
@@ -11,13 +11,13 @@ Base: /api/classes-acesso. Todas as rotas exigem autenticação. A autorização
 | GET /catalogo | Catálogo de permissões, escopos, marcações de risco e elegibilidade do ator. Capacidades classes.* indicam delegação explícita; classes.delegar é reservada ao Administrador original. |
 | GET / | Lista paginada de classes. Aceita pagina, limite (1–100), busca e estado. Retorna ID, código legado, nome, estado e ações. Omite contagens, configurações e datas das classes fora da autoridade do ator. |
 | GET /:id | Detalhe da classe e suas concessões quando o conjunto está dentro da autoridade do ator. |
-| GET /:id/impacto | Usuários associados, paginados; retorna somente id, nome e ativo. |
+| GET /:id/impacto | Usuários associados, paginados; retorna `id`, `nome`, `email`, `ativo` e `removido_em` para suportar a realocação segura (D08). |
 | POST / | Cria classe com nome, descricao opcional e concessoes opcionais. Cada concessão usa { "codigo", "operacao", "alcance" }. |
 | POST /:id/duplicar | Cria cópia editável a partir de classe ativa. Não copia delegações administrativas, capacidades reservadas ou bloqueadas e informa as omissões. |
 | PATCH /:id | Renomeia/edita descrição e, opcionalmente, substitui concessões. Para enviar concessoes, informe versaoEsperada. |
 | PATCH /:id/estado | Aceita ATIVO, DESATIVADO ou ARQUIVADO. Desativação é reversível. Arquivamento é terminal na API e no banco. A mudança exige classe sem contas vinculadas. |
 | PUT /:id/delegacao | Substitui as capacidades administrativas delegadas. Corpo: { "capacidades": ["classes.consultar"], "versaoEsperada": 1 }. Disponível somente ao Administrador original. |
-| PATCH /usuarios/:usuarioId/classe | Atribui { "perfil_acesso_id": 2 } a conta ativa ou desativada, preservando a atividade. Durante a compatibilidade, somente o Administrador original pode mudar o vínculo, e o destino precisa ser uma classe legada ativa. Uma solicitação autorizada sem mudança retorna a mesma identidade e versão, sem gerar auditoria nem invalidar sessões. |
+| PATCH /usuarios/:usuarioId/classe | Atribui `{ "perfil_acesso_id": 2 }` a conta ativa ou desativada, preservando atividade, senha e histórico. Aceita tanto classes padrão quanto classes personalizadas ativas, respeitando a autoridade efetiva do ator (Administrador original ou delegado com `classes.atribuir` sobre origem e destino). Uma solicitação autorizada sem mudança retorna a mesma identidade e versão, sem gerar auditoria nem invalidar sessões. |
 
 Listagem e impacto usam `paginacao` com página, limite, total e total de páginas. Payloads são estritos. Uma classe admite somente um alcance por capacidade e operação. Uma concessão ADM e outra SVO para a mesma capacidade são válidas quando ambas existem no catálogo. O limite de 100 KB do corpo HTTP restringe o tamanho da entrada.
 
@@ -25,13 +25,9 @@ Listagem e impacto usam `paginacao` com página, limite, total e total de págin
 
 A autoridade é um conjunto exato de tuplas codigo + operacao + alcance; a API não interpreta os escopos como níveis ordenados. Uma concessão acima da autoridade do ator é recusada. Capacidades bloqueadas e reservadas não podem ser concedidas por classes novas ou editadas.
 
-Somente o Administrador original concede ou revoga `classes.*`. Delegados podem criar ou duplicar se receberem a capacidade correspondente e a configuração couber em sua autoridade. A comparação de tuplas não comprova equivalência de vínculos operacionais, então o delegado só administra configurações de alcance GLOBAL na operação GLOBAL até a revisão da SCRUM-418. O delegado não altera concessões da própria classe nem transfere poderes administrativos por atribuição, cópia ou edição comum. Os endpoints legados de usuário revalidam o Administrador original dentro da transação. O catálogo informa elegibilidade e motivos de bloqueio, sem instalar capacidades dependentes.
+Somente o Administrador original concede ou revoga `classes.*`. Delegados podem criar, editar, duplicar, arquivar e atribuir classes dentro de sua própria autoridade efetiva (`codigo + operacao + alcance`, sem escalada de privilégios nem subdelegação). O delegado não altera concessões da própria classe, não acessa ou modifica o Administrador original nem edita/arquiva classes padrão do sistema. Os endpoints de usuários (`/api/usuarios`) aceitam tanto `perfil_acesso_id` quanto `perfil` (por compatibilidade), sempre validando a classe ativa e a autoridade do ator sob lock transacional.
 
-Concessões operacionais vazias não retiram os poderes que as rotas legadas ainda associam ao perfil. Por isso, mesmo um delegado com `classes.atribuir` recebe 403 `ATRIBUICAO_DELEGADA_INDISPONIVEL` ao tentar uma mudança efetiva. O catálogo sinaliza a indisponibilidade e a listagem retorna `acoes.atribuir: false`. Retire essa proteção somente na SCRUM-418, após provar que a autorização em todos os caminhos afetados usa a classe efetiva, com escopos e vínculos equivalentes, e após a retirada coordenada da compatibilidade legada.
-
-Criação, atualização e redefinição de senha nos endpoints legados exigem contexto autenticado no serviço. A rota existente de equipes conserva um caminho específico para criar apenas integrantes SVO, com revalidação de sessão, perfil do gestor e associação à unidade SVO.
-
-A classe ADMINISTRADOR original permite somente alterar nome. A operação não atualiza data/versão da classe nem invalida sessões. Classes personalizadas continuam sem atribuição enquanto fk_usuarios_perfil_acesso_legado estiver ativa; a API retorna 409 COMPATIBILIDADE_LEGADA_ATIVA até que a SCRUM-418 coordene a remoção dessa barreira.
+A classe `ADMINISTRADOR` original permite somente alterar o nome de apresentação, sem alterar versão de permissões nem invalidar sessões. A atribuição de classes personalizadas está plenamente ativa após a migration aditiva `20261206200000_scrum_418_ativar_classes_personalizadas.js`, impedindo no banco que contas personalizadas assumam perfis gerenciais legados (`ADMINISTRADOR`, `GESTOR_FROTA`, `GESTOR_SVO`).
 
 ## Concorrência, versões e auditoria
 
