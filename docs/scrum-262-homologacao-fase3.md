@@ -27,8 +27,8 @@ Conferência atualizada em **06/12/2026** para a [SCRUM-262](https://squad21.atl
 | --- | --- |
 | **Data da conferência** | **06/12/2026** |
 | **Branch base avaliada** | `origin/develop` |
-| **SHA de referência** | `b684766670b1aa25001cd61062e800681f27754f` (merge PR `#317` — SCRUM-326) |
-| **CI de referência (develop)** | [`47718959733`](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/actions/runs/47718959733) — **Passou** (`Verificar Frontend` e `Verificar Backend`) |
+| **SHA de referência** | `fa32b4e0cf77ce22fd49a17fbb2bf256bfbda2a3` (`fa32b4e0`, merge PR `#325` — SCRUM-399 sobre `b6847666`) |
+| **CI de referência (develop)** | [`47721572854`](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/actions/runs/47721572854) (`fa32b4e0`) e [`47718959733`](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/actions/runs/47718959733) (`b6847666`) — **Passou** (`Verificar Frontend` e `Verificar Backend`) |
 | **Release anterior em `main`** | `2cf9841134737744b458d9ab85ddc82c0ac5ab53` (merge PR `#298`, 03/12/2026) |
 
 ---
@@ -178,8 +178,9 @@ Nenhum dos itens abaixo integra o SHA de referência `b6847666` e **não** pode 
 | `#321` | SCRUM-398 | `fix/scrum-398-ticket-pdf` (`c3b76675`) | `fichaViagem.test.ts` (13), `DrawerDetalhesViagem.ficha.test.tsx` (3), E2E API sintética com auditoria `EXPORTOU_FICHA_VIAGEM` e 403/404 por perfil | Pendente | **Verde** (`47683211006`, `MERGEABLE`) | **Não** | **Não executado** |
 | `#307` | SCRUM-322 | `feat/scrum-322-recuperacao-acesso-svo-externo` (`00c8ef7c`) | `recuperacaoAcessoSvoExternoPostgres.test.ts` + 731 BE + 71 FE + migration `20261206140000` | Pendente (+ institucional) | **Verde** no head antigo (`47669925600`), porém **`CONFLICTING`** com `develop` | **Não** | **Não executado** |
 | `#320` | SCRUM-327 | `fix/scrum-327-tabelas-quebra` (`cce24b2a`) | 8 suítes / 147 testes FE + build; limitação documentada em 3 telas por payload mockado | Pendente | **Verde** (`47720085512`, `MERGEABLE`) | **Não** | **Não executado** |
-| `#304` | SCRUM-414 / 416–420 | `feat/scrum-414-rbac-dinamico` (`f33ffcd8`) | Implementação parcial (SCRUM-416/417 `Feito`, SCRUM-418 `Sendo feito`, SCRUM-419/420 `Falta fazer`) | Pendente (`SCRUM-420`) | **Falhou** no último push (`f33ffcd8`, `MERGEABLE`) | **Não** | **Não executado** |
-| `#325` | SCRUM-399 | `docs/scrum-399-sincronizacao-main-develop` (`a02b42d6`) | Documentação de release alinhada a `b6847666` e `main` `2cf98411` | Em revisão | **Verde** (`MERGEABLE`) | **Não** | Documental (sem código) |
+| `#304` | SCRUM-414 / 416–420 | `feat/scrum-414-rbac-dinamico` (`351b0a29`) | Implementação parcial (SCRUM-416/417 `Feito`, SCRUM-418 `Sendo feito`, SCRUM-419/420 `Falta fazer`) | Pendente (`SCRUM-420`) | FE **Verde** / BE **Em execução** (`MERGEABLE`) | **Não** | **Não executado** |
+
+> **Nota sobre `#325` (`SCRUM-399`):** já integrado na `develop` em `fa32b4e0` (CI [`47721572854`](https://github.com/Squad-21-Residencia-em-Software-III/Residencia3/actions/runs/47721572854) verde), disponibilizando [`docs/scrum-399-sincronizacao-main-develop.md`](scrum-399-sincronizacao-main-develop.md).
 
 ---
 
