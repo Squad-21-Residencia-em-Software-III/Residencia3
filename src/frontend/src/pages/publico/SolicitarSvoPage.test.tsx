@@ -378,7 +378,7 @@ describe(
       // Acionar submit principal (ou Enter) chama recuperarComprovante com a MESMA chave/prova/payload congelado
       const botoesVerificar = screen.getAllByRole('button', { name: /verificar envio/i });
       await user.click(botoesVerificar[botoesVerificar.length - 1]!);
-      expect(await screen.findByText(/instabilidade ao verificar o envio/i)).toBeInTheDocument();
+      expect(await screen.findByText(/não foi possível confirmar o registro da solicitação/i)).toBeInTheDocument();
 
       // Segunda tentativa de verificação conclui via endpoint dedicado de recuperação
       const botoesVerificar2 = screen.getAllByRole('button', { name: /verificar envio/i });
@@ -470,7 +470,7 @@ describe(
       // 3) Replay com mesma chave/prova/payload retorna 400 -> tentativa NÃO é descartada
       await user.click(botoesReenviar[0]!);
       expect(
-        await screen.findByText(/o envio anterior continua sem confirmação/i),
+        await screen.findByText(/não foi possível confirmar o registro desta tentativa/i),
       ).toBeInTheDocument();
       expect(screen.getAllByText(/versão do aviso não aceita/i).length).toBeGreaterThan(0);
 

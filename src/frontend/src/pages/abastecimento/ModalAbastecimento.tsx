@@ -295,7 +295,7 @@ export function ModalAbastecimento({
                 title="Para trocar o veículo, exclua o registro e lance de novo"
               >
                 {abastecimento?.veiculo_placa ?? `Veículo #${abastecimento?.veiculo_id}`}
-                {abastecimento?.veiculo_modelo ? ` — ${abastecimento.veiculo_modelo}` : ''}
+                {abastecimento?.veiculo_modelo ? ` (${abastecimento.veiculo_modelo})` : ''}
               </div>
             </div>
           ) : (
@@ -308,7 +308,7 @@ export function ModalAbastecimento({
               <option value="">Selecione o veículo</option>
               {veiculosPermitidos.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.placa} — {v.modelo}
+                  {v.placa} ({v.modelo})
                 </option>
               ))}
             </Select>

@@ -594,7 +594,7 @@ export const acompanhamentoExternoSvoService = {
     );
     if (!chaveValidada.success || input.payloadNormalizado === undefined) {
       throw new AppError(
-        'A chave de idempotência válida e o payload normalizado da solicitação são obrigatórios',
+        'Os dados da solicitação e a identificação da tentativa são obrigatórios.',
         400
       );
     }

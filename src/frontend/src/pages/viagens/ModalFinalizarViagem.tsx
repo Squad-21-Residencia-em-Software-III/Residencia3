@@ -186,7 +186,7 @@ function FormularioFinalizarViagem({
         grupoCausal: grupoCausalDaViagem('SVO', viagem.id, encerramento.deslocamentoId),
         gruposAntecedentes: [grupoCausalDaViagem('SVO', encerramento.ordemReferenciaId)],
         chaveDeduplicacao: chaveDedup,
-        resumo: `Encerramento físico — Deslocamento SVO #${encerramento.deslocamentoId}`,
+        resumo: `Encerramento do percurso (SVO #${encerramento.deslocamentoId})`,
         ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
         payload: {
           tipo: 'FINALIZAR_DESLOCAMENTO_SVO',

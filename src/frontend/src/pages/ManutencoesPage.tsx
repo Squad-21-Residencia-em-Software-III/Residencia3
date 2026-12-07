@@ -340,7 +340,7 @@ function ManutencoesPageInterna() {
       { value: 'TODOS', label: 'Todos os Veículos' },
       ...veiculos.map((v) => ({
         value: String(v.id),
-        label: `${v.placa} — ${v.modelo}`,
+        label: `${v.placa} (${v.modelo})`,
       })),
     ];
   }, [veiculos]);
@@ -854,7 +854,7 @@ function ManutencoesPageInterna() {
                 </option>
                 {veiculosEditaveis.map((v) => (
                   <option key={v.id} value={v.id}>
-                    {v.placa} — {v.modelo}
+                    {v.placa} ({v.modelo})
                   </option>
                 ))}
               </Select>

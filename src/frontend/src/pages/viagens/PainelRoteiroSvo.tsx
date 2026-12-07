@@ -222,10 +222,10 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
           <p className="text-sm">
             {dados.status === 'EM_CURSO'
               ? encerramentoPendente
-                ? 'Ordens concluídas ou canceladas. Encerramento físico pendente.'
-                : 'Deslocamento físico em curso.'
+                ? 'Ordens concluídas ou canceladas. Encerramento do percurso pendente.'
+                : 'Percurso em andamento.'
               : dados.status === 'CONCLUIDO'
-                ? 'Deslocamento físico encerrado.'
+                ? 'Percurso encerrado.'
                 : dados.status === 'CANCELADO'
                   ? 'Deslocamento cancelado.'
                   : 'Deslocamento planejado.'}
@@ -235,7 +235,7 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
           )}
           {podeEncerrar && (
             <Button type="button" onClick={() => setEncerrando(true)}>
-              Registrar encerramento físico
+              Registrar encerramento do percurso
             </Button>
           )}
           {encerrando && podeEncerrar && encerramento && retorno && (
@@ -295,7 +295,7 @@ export function PainelRoteiroSvo({ ordem, acesso }: { ordem: Viagem; acesso: Ace
                   await viagensApi.finalizarDeslocamentoSvo(dados.deslocamentoId, km, evidenciaId);
                 }
                 setEncerrando(false);
-                setMensagem('Deslocamento físico encerrado.');
+                setMensagem('Percurso encerrado.');
                 consulta.recarregar();
                 void acesso.onEncerrado?.();
               }}

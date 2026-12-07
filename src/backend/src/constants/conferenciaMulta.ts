@@ -138,7 +138,7 @@ export const CATALOGO_FONTES_CONFERENCIA: readonly FonteConferenciaInfo[] = [
   },
   {
     codigo: 'DER_MG',
-    nome: 'DER/MG — consulta por placa/Renavam',
+    nome: 'DER/MG (consulta por placa/Renavam)',
     canal: 'MANUAL',
     habilitada: true,
     competencia: 'Somente autos de competência do DER/MG; a cobertura institucional ainda depende de confirmação.',
@@ -149,7 +149,7 @@ export const CATALOGO_FONTES_CONFERENCIA: readonly FonteConferenciaInfo[] = [
   },
   {
     codigo: 'PORTAL_MG',
-    nome: 'Portal MG — situação do veículo',
+    nome: 'Portal MG (situação do veículo)',
     canal: 'MANUAL',
     habilitada: true,
     competencia: 'Cobertura por órgão não comprovada para esta instituição. Confirme a elegibilidade no canal oficial antes da declaração manual.',

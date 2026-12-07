@@ -51,8 +51,8 @@ export interface VisualizadorRotaMapaProps {
 }
 
 const ROTULO_METODO: Record<MetodoDistanciaRota, string> = {
-  OSRM: 'OSRM',
-  HAVERSINE_APROXIMADO: 'Haversine aproximado',
+  OSRM: 'Rota calculada',
+  HAVERSINE_APROXIMADO: 'Distância aproximada',
   INDISPONIVEL: 'Indisponível',
 };
 
@@ -769,7 +769,7 @@ export function VisualizadorRotaMapa({
                             />
                             <div className="min-w-0 flex-1">
                               <p className="font-semibold text-text">
-                                {cp.rotulo} — {formatarHorarioCheckpoint(cp.horario)}
+                                {cp.rotulo} às {formatarHorarioCheckpoint(cp.horario)}
                               </p>
                               <p className="text-[0.75rem] text-text-muted">
                                 {typeof cp.precisaoMetros === 'number'

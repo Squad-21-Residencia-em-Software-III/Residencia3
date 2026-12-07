@@ -184,7 +184,7 @@ function abrirBanco(): Promise<IDBDatabase> {
   if (typeof globalThis.indexedDB === 'undefined') {
     modoArmazenamento = 'MEMORIA_TEMPORARIA';
     return Promise.reject(
-      new ErroFilaOffline('IndexedDB indisponível neste navegador.', 'ARMAZENAMENTO_INDISPONIVEL'),
+      new ErroFilaOffline('Armazenamento offline indisponível neste navegador.', 'ARMAZENAMENTO_INDISPONIVEL'),
     );
   }
   conexaoPromessa ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -223,7 +223,7 @@ function abrirBanco(): Promise<IDBDatabase> {
         };
         resolve(db);
       };
-      req.onerror = () => reject(req.error ?? new Error('Falha ao abrir IndexedDB'));
+      req.onerror = () => reject(req.error ?? new Error('Falha ao acessar o armazenamento offline'));
       req.onblocked = () => reject(new Error('Armazenamento local bloqueado por outra aba'));
     } catch (erro) {
       reject(erro);
@@ -288,7 +288,7 @@ function executarTrx<T>(
 function lerRequisicao<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Falha na operação IndexedDB'));
+    req.onerror = () => reject(req.error ?? new Error('Falha na operação de armazenamento offline'));
   });
 }
 
@@ -1406,7 +1406,7 @@ export async function adquirirLeaseSincronizacao(
   ttlMs = 30_000,
   agora = Date.now(),
 ): Promise<boolean> {
-  if (usarMemoria()) throw new Error('IndexedDB indisponível para coordenar as abas.');
+  if (usarMemoria()) throw new Error('Armazenamento offline indisponível para coordenar as abas.');
   const db = await abrirBanco();
   return executarTrx(db, STORE_CONTROLE, 'readwrite', async (trx) => {
     const store = trx.objectStore(STORE_CONTROLE);
@@ -1508,7 +1508,7 @@ export async function salvarPoliticaSessaoCache(
   } catch (erro) {
     // Política em cache é auxiliar; não corrompe a fila, mas não troca silenciosamente para mapa vazio.
     if (ehQuotaError(erro)) {
-      throw classificarErroIdb(erro, 'salvar cache de política');
+      throw classificarErroIdb(erro, 'salvar configurações offline');
     }
   }
 }

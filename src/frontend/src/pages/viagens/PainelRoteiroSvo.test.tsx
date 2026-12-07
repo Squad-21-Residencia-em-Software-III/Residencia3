@@ -117,7 +117,7 @@ describe('Roteiro compartilhado nas ações de viagem', () => {
     const onEncerrado = vi.fn();
     const cancelada = { ...viagem, id: 2, status: 'CANCELADA' as const, km_inicial: null };
     render(<PainelRoteiroSvo ordem={cancelada} acesso={{ perfil: 'motorista', podeEncerrar: true, onEncerrado }} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Registrar encerramento físico' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Registrar encerramento do percurso' }));
     expect(screen.getByRole('dialog', { name: 'Encerrar deslocamento SVO #80' })).toBeInTheDocument();
     expect(screen.getByText(/105 km/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Odômetro Final/)).toHaveAttribute('min', '115');
@@ -135,8 +135,8 @@ describe('Roteiro compartilhado nas ações de viagem', () => {
 
   it('mantém o encerramento indisponível quando o servidor sinaliza ordens pendentes', async () => {
     render(<PainelRoteiroSvo ordem={viagem} acesso={{ perfil: 'motorista', podeEncerrar: true }} />);
-    expect(await screen.findByText('Deslocamento físico em curso.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Registrar encerramento físico' })).not.toBeInTheDocument();
+    expect(await screen.findByText('Percurso em andamento.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Registrar encerramento do percurso' })).not.toBeInTheDocument();
   });
 
   it('registra a entrega da ordem sem solicitar foto de encerramento físico', async () => {

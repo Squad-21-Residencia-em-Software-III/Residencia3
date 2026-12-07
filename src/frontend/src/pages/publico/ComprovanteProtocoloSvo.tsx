@@ -78,8 +78,8 @@ export function ComprovanteProtocoloSvo({
             Seu chamado foi recebido e entrou na fila de triagem do SVO. O registro{' '}
             <strong className="font-semibold text-text-secondary">
               não garante saída imediata de equipe
-            </strong>{' '}
-            — acompanhe o andamento com os dados abaixo.
+            </strong>
+            . Acompanhe o andamento com os dados abaixo.
           </p>
         </div>
 

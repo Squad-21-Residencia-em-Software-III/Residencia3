@@ -180,7 +180,7 @@ describe('VisualizadorRotaMapa', () => {
     expect(pinsFsph[0]).toHaveAttribute('src', '/assets/FSPH_PIN.png');
 
     expect(screen.getByText('14,8 km')).toBeInTheDocument();
-    expect(screen.getByText(/Método: OSRM/i)).toBeInTheDocument();
+    expect(screen.getByText(/Método: Rota calculada/i)).toBeInTheDocument();
     expect(screen.getByLabelText('Legenda do mapa')).toHaveTextContent('Rota planejada (OSRM)');
     expect(fetchSpy).not.toHaveBeenCalled();
 

@@ -100,7 +100,7 @@ export const recuperarComprovanteTentativaSchema = z.strictObject(
     chave_idempotencia: chaveIdempotenciaCriacaoSchema.optional(),
     prova_tentativa: provaTentativaCriacaoSchema.optional(),
     payload: z.record(z.string(), z.unknown(), {
-      error: 'O payload normalizado é obrigatório para recuperação autenticada da tentativa',
+      error: 'Os dados da solicitação são obrigatórios para recuperar o comprovante.',
     }),
   },
   { error: 'Campo não permitido na recuperação de comprovante externo' }

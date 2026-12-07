@@ -288,7 +288,7 @@ function AbastecimentoPageConteudo() {
       ...(exigeVeiculo ? [] : [{ value: 'TODOS', label: 'Todos os Veículos' }]),
       ...veiculos.map((v) => ({
         value: String(v.id),
-        label: `${v.placa} — ${v.modelo}`,
+        label: `${v.placa} (${v.modelo})`,
       })),
     ],
     [veiculos, exigeVeiculo],

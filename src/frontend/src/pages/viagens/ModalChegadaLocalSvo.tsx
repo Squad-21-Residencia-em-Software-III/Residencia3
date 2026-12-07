@@ -72,7 +72,7 @@ export function ModalChegadaLocalSvo({
         ? [grupoCausalDaViagem('SVO', viagem.id, gps.politica.deslocamentoId)]
         : undefined,
       chaveDeduplicacao: chaveDedup,
-      resumo: `Chegada ao local — Coleta SVO #${viagem.id}`,
+      resumo: `Chegada ao local (Coleta SVO #${viagem.id})`,
       ocorridoEm: marcoGps?.ocorridoEm ?? new Date().toISOString(),
       payload: {
         tipo: 'CHEGADA_LOCAL_SVO',
