@@ -836,4 +836,39 @@ describe('ViagensPage: ordenação da tabela', () => {
     await user.click(horarios);
     expect(idsNaOrdem()).toEqual([3, 1, 4, 2]);
   });
+
+  it('os indicadores filtram a tabela; clicar de novo volta a todos', async () => {
+    const user = userEvent.setup();
+    api.listar.mockResolvedValue([
+      { ...viagem(1, 'ADMINISTRATIVA', 'Alfa'), status: 'CONCLUIDA' },
+      { ...viagem(2, 'ADMINISTRATIVA', 'Bravo'), status: 'AGENDADA' },
+    ]);
+    abrir();
+    await screen.findByText('Alfa');
+
+    const concluidas = screen.getByRole('button', { name: /Concluídas/ });
+    await user.click(concluidas);
+    expect(concluidas).toHaveAttribute('aria-pressed', 'true');
+    expect(destinosNaOrdem()).toEqual(['Alfa']);
+    expect(screen.getByLabelText('Filtrar por status')).toHaveValue('CONCLUIDA');
+
+    await user.click(concluidas);
+    expect(destinosNaOrdem()).toEqual(['Bravo', 'Alfa']);
+    expect(screen.getByRole('button', { name: /Total de Viagens|Total/ })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('no SVO, Em Andamento junta a caminho e no local', async () => {
+    const user = userEvent.setup();
+    api.listar.mockResolvedValue([
+      { ...viagem(1, 'SVO', 'Alfa'), status: 'EM_ANDAMENTO' },
+      { ...viagem(2, 'SVO', 'Bravo'), status: 'NO_LOCAL' },
+      { ...viagem(3, 'SVO', 'Charlie'), status: 'AGENDADA' },
+    ]);
+    abrir('/viagens?aba=svo');
+    await screen.findByText('Alfa');
+
+    await user.click(screen.getByRole('button', { name: /Em Andamento/ }));
+    expect(destinosNaOrdem()).toEqual(['Bravo', 'Alfa']);
+    expect(screen.getByLabelText('Filtrar por status')).toHaveValue('EM_CURSO');
+  });
 });

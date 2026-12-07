@@ -555,4 +555,30 @@ describe('SolicitacoesPage por perfil', () => {
       expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
     });
   });
+
+  describe('indicadores como filtro', () => {
+    it('filtra a tabela pelo status do card e volta a todas ao clicar de novo', async () => {
+      sessao.perfil = 'GESTOR_FROTA';
+      api.listar.mockResolvedValue([
+        { ...pendente, id: 1, destino: 'Pendente A' },
+        { ...pendente, id: 2, destino: 'Recusada B', status: 'RECUSADA' },
+      ]);
+      abrir();
+      await screen.findByText('Pendente A');
+
+      const recusadas = screen.getByRole('button', { name: /Solicitações Recusadas/ });
+      expect(recusadas).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.getByRole('button', { name: /Total de Solicitações/ })).toHaveAttribute('aria-pressed', 'true');
+
+      await userEvent.click(recusadas);
+      expect(recusadas).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByText('Pendente A')).not.toBeInTheDocument();
+      expect(screen.getByText('Recusada B')).toBeInTheDocument();
+      expect(screen.getByLabelText('Filtrar por status')).toHaveValue('RECUSADAS');
+
+      await userEvent.click(recusadas);
+      expect(screen.getByText('Pendente A')).toBeInTheDocument();
+      expect(screen.getByLabelText('Filtrar por status')).toHaveValue('TODAS');
+    });
+  });
 });

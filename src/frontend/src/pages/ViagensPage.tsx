@@ -158,8 +158,9 @@ function ordenarViagens(lista: Viagem[], { coluna, direcao }: OrdenacaoViagens):
   });
 }
 
+// EM_CURSO (só SVO): a caminho ou no local, o mesmo recorte do indicador "Em Andamento"
 type FiltroStatusViagem =
-  'TODOS' | 'AGENDADA' | 'EM_ANDAMENTO' | 'NO_LOCAL' | 'CONCLUIDA' | 'CANCELADA';
+  'TODOS' | 'AGENDADA' | 'EM_ANDAMENTO' | 'EM_CURSO' | 'NO_LOCAL' | 'CONCLUIDA' | 'CANCELADA';
 
 interface FiltrosViagens {
   status: FiltroStatusViagem;
@@ -528,6 +529,11 @@ function PainelViagens({
     };
   }, [modalNovaAberto, podeAgendar]);
 
+  // No SVO "Em Andamento" soma a caminho e no local; no Administrativo só há EM_ANDAMENTO
+  const statusEmAndamento: FiltroStatusViagem = isSvo ? 'EM_CURSO' : 'EM_ANDAMENTO';
+  const filtrarPorStatus = (status: FiltroStatusViagem) =>
+    atualizarFiltros({ status: status !== 'TODOS' && filtroStatus === status ? 'TODOS' : status });
+
   const totais = useMemo(
     () => ({
       total: viagens.length,
@@ -565,7 +571,9 @@ function PainelViagens({
 
   const filtradas = useMemo(() => {
     return viagens.filter((v) => {
-      if (filtroStatus !== 'TODOS' && v.status !== filtroStatus) return false;
+      if (filtroStatus === 'EM_CURSO') {
+        if (!viagemEmCurso(v.status)) return false;
+      } else if (filtroStatus !== 'TODOS' && v.status !== filtroStatus) return false;
       if (filtroMotorista !== 'TODOS' && String(v.motorista_id) !== filtroMotorista) return false;
       if (filtroVeiculo !== 'TODOS' && String(v.veiculo_id) !== filtroVeiculo) return false;
 
@@ -724,28 +732,37 @@ function PainelViagens({
       {!viagemDetalhes && mensagemErro && <Alert tone="danger">{mensagemErro}</Alert>}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        {/* Indicadores clicáveis: filtram a tabela pelo status; clicar no ativo volta a "todos" */}
         <MetricCard
           label={textos.total}
           value={totais.total}
           tone="neutral"
+          isActive={filtroStatus === 'TODOS'}
+          onClick={() => filtrarPorStatus('TODOS')}
           className="px-5 py-4"
         />
         <MetricCard
           label="Em Andamento"
           value={totais.emAndamento}
           tone="primary"
+          isActive={filtroStatus === statusEmAndamento}
+          onClick={() => filtrarPorStatus(statusEmAndamento)}
           className="px-5 py-4"
         />
         <MetricCard
           label="Agendadas"
           value={totais.agendadas}
           tone="purple"
+          isActive={filtroStatus === 'AGENDADA'}
+          onClick={() => filtrarPorStatus('AGENDADA')}
           className="px-5 py-4"
         />
         <MetricCard
           label="Concluídas"
           value={totais.concluidas}
           tone="success"
+          isActive={filtroStatus === 'CONCLUIDA'}
+          onClick={() => filtrarPorStatus('CONCLUIDA')}
           className="px-5 py-4"
         />
       </div>
@@ -872,6 +889,7 @@ function PainelViagens({
             options={[
               { value: 'TODOS', label: 'Todos os status' },
               { value: 'AGENDADA', label: 'Agendadas' },
+              ...(isSvo ? [{ value: 'EM_CURSO', label: 'Em Andamento (a caminho ou no local)' }] : []),
               { value: 'EM_ANDAMENTO', label: isSvo ? 'A caminho' : 'Em Andamento' },
               ...(isSvo ? [{ value: 'NO_LOCAL', label: 'No local' }] : []),
               { value: 'CONCLUIDA', label: 'Concluídas' },
