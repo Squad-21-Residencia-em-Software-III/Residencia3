@@ -10,9 +10,11 @@ import {
   MetricCard,
   Pagination,
   SearchInput,
+  SortableHeader,
   Table,
   TableFilterCollapse,
   TableToolbar,
+  type SortDirection,
 } from '../components/ui';
 import {
   LABELS_ORIGEM_VERIFICACAO,
@@ -22,6 +24,7 @@ import {
   LABELS_STATUS_MULTA,
 } from '../types/multa';
 import type {
+  ColunaOrdenacaoMultas,
   DecisaoVinculoInput,
   FiltrosMultas,
   Multa,
@@ -36,35 +39,24 @@ import type {
 import { multasApi } from '../services/api/multasApi';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { motoristasApi } from '../services/api/motoristasApi';
-import { documentosApi, type DocumentoComAlerta } from '../services/api/documentosApi';
+import { documentosApi, type PaginaVencimentos } from '../services/api/documentosApi';
 import { ApiError, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { ModalMulta } from './multas/ModalMulta';
+import { DrawerDetalhesMulta } from './multas/DrawerDetalhesMulta';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
-import { FUSO_MULTAS } from '../utils/dataMulta';
+import {
+  formatarDataCivilMulta as dataCivil,
+  formatarDataHoraMulta as formatarDataHora,
+} from '../utils/dataMulta';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
 import { TOM_SITUACAO_VENCIMENTO, TOM_SITUACAO_VERIFICACAO } from '../utils/conferenciaMulta';
 
-function formatarDataHora(iso: string): string {
-  try {
-    const d = new Date(iso);
-    return (
-      d.toLocaleDateString('pt-BR', { timeZone: FUSO_MULTAS, day: '2-digit', month: '2-digit', year: 'numeric' }) +
-      ' ' +
-      d.toLocaleTimeString('pt-BR', { timeZone: FUSO_MULTAS, hour: '2-digit', minute: '2-digit' })
-    );
-  } catch {
-    return iso;
-  }
-}
 
 function brl(valor: number): string {
   return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 }
 
-function dataCivil(iso: string): string {
-  return iso.slice(0, 10).split('-').reverse().join('/');
-}
 
 const ORDENACOES: { value: OrdenacaoMultas; label: string }[] = [
   { value: 'infracao_desc', label: 'Infração mais recente' },
@@ -73,18 +65,41 @@ const ORDENACOES: { value: OrdenacaoMultas; label: string }[] = [
   { value: 'valor_desc', label: 'Maior valor' },
 ];
 
+const ROTULO_COLUNA: Record<ColunaOrdenacaoMultas, string> = {
+  codigo: 'ID',
+  infracao: 'Data/Hora',
+  veiculo: 'Veículo',
+  condutor: 'Condutor',
+  descricao: 'Infração / Órgão',
+  valor: 'Valor',
+  pontos: 'Pontos',
+  status: 'Status',
+  verificacao: 'Verificação',
+};
+
+/** Coluna e direção de uma ordenação por coluna (`vencimento_asc` não corresponde a uma coluna). */
+function colunaDaOrdenacao(ordenar: OrdenacaoMultas): { coluna: ColunaOrdenacaoMultas; direcao: SortDirection } | null {
+  if (ordenar === 'vencimento_asc') return null;
+  const separador = ordenar.lastIndexOf('_');
+  return {
+    coluna: ordenar.slice(0, separador) as ColunaOrdenacaoMultas,
+    direcao: ordenar.slice(separador + 1) as SortDirection,
+  };
+}
+
 /** Rótulo de filtro com a contagem do escopo calculada pela API (quando disponível). */
 function comContagem(rotulo: string, contagem?: number): string {
   return contagem === undefined ? rotulo : `${rotulo} (${contagem})`;
 }
 
 export default function MultasPage() {
-  const { usuario, versaoSessao } = useAuth();
-  return <MultasPageInterna key={`${usuario?.id ?? ''}:${usuario?.perfil ?? ''}:${versaoSessao}`} />;
+  const { usuario, geracaoSessao } = useAuth();
+  const chaveSessao = `${geracaoSessao ?? 'anonima'}:${usuario?.id ?? ''}:${usuario?.perfil ?? ''}`;
+  return <MultasPageInterna key={chaveSessao} />;
 }
 
 function carregarDependencias() {
-  return Promise.allSettled([veiculosApi.listar(), motoristasApi.listar(), documentosApi.listarVencimentos()] as const);
+  return Promise.allSettled([veiculosApi.listar(), motoristasApi.listar(), documentosApi.listarVencimentos({ situacao: 'ALERTAS', limite: 1 })] as const);
 }
 
 function MultasPageInterna() {
@@ -93,7 +108,8 @@ function MultasPageInterna() {
   const podeRegistrar = pode('multas.gerenciar');
   // Cada gestor só altera multas de veículos da própria frota (o Administrador, nas duas)
   const podeGerenciar = (m: Multa) => !m.somente_leitura && podeNaFrota('multas.gerenciar', m.veiculo_tipo_frota);
-  const [documentosAlerta, setDocumentosAlerta] = useState<DocumentoComAlerta[]>([]);
+  // SCRUM-403: só o resumo importa aqui; ele cobre o escopo inteiro do perfil, não a página
+  const [resumoDocumentos, setResumoDocumentos] = useState<PaginaVencimentos['resumo'] | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
   const [avisoDependencias, setAvisoDependencias] = useState<string | null>(null);
@@ -110,6 +126,27 @@ function MultasPageInterna() {
   const [filtroVerificacao, setFiltroVerificacao] = useState<'' | SituacaoVerificacao>('');
   const [filtroOrigem, setFiltroOrigem] = useState<'' | OrigemVerificacao>('');
   const [ordenar, setOrdenar] = useState<OrdenacaoMultas>('infracao_desc');
+  // 1º clique numa coluna: crescente; cliques seguintes alternam. A paginação volta para a 1ª página.
+  const ordenacaoColuna = colunaDaOrdenacao(ordenar);
+  const alternarOrdenacao = (coluna: ColunaOrdenacaoMultas) => {
+    const direcao = ordenacaoColuna?.coluna === coluna && ordenacaoColuna.direcao === 'asc' ? 'desc' : 'asc';
+    setOrdenar(`${coluna}_${direcao}`);
+  };
+  const direcaoDe = (coluna: ColunaOrdenacaoMultas) =>
+    ordenacaoColuna?.coluna === coluna ? ordenacaoColuna.direcao : undefined;
+  // O select mostra também a ordenação escolhida pelos cabeçalhos, quando não é uma das predefinidas.
+  const opcoesOrdenacao = ORDENACOES.some((o) => o.value === ordenar) || !ordenacaoColuna
+    ? ORDENACOES
+    : [
+        ...ORDENACOES,
+        {
+          value: ordenar,
+          label: `${ROTULO_COLUNA[ordenacaoColuna.coluna]} (${ordenacaoColuna.direcao === 'asc' ? 'crescente' : 'decrescente'})`,
+        },
+      ];
+  // Painel de detalhes: guarda só o id e lê o registro da lista atual, para refletir recargas.
+  const [detalhesId, setDetalhesId] = useState<number | null>(null);
+  const [drawerEpoch, setDrawerEpoch] = useState(0);
   const [de, setDe] = useState('');
   const [ate, setAte] = useState('');
   useEffect(() => { setPagina(1); }, [filtroStatus, filtroVencimento, filtroVerificacao, filtroOrigem, ordenar, de, ate]);
@@ -158,7 +195,8 @@ function MultasPageInterna() {
         if (erro instanceof ApiError && (erro.status === 401 || erro.status === 403) &&
             requisicao === requisicaoAtual.current && revisao === tokenStorage.revisao()) {
           requisicaoAtual.current++; controller.abort(); dependencias.current = null;
-          setMultas([]); setResumo(null); setDocumentosAlerta([]); setModalAberto(false); setMultaEditando(undefined);
+          setMultas([]); setResumo(null); setResumoDocumentos(null); setModalAberto(false); setMultaEditando(undefined);
+          setDetalhesId(null); setMultaExcluir(null); setDrawerEpoch((n) => n + 1);
           setErroCarga('Acesso revogado. Revalide sua sessão para continuar.'); setCarregando(false);
         }
         throw erro;
@@ -191,7 +229,6 @@ function MultasPageInterna() {
       const listaMultas = resMultas.value;
       const listaVeiculos = resVeiculos.value;
       const listaMotoristas = resMotoristas.status === 'fulfilled' ? resMotoristas.value : [];
-      const listaDocs = resDocs.status === 'fulfilled' ? resDocs.value : [];
 
       if (resMotoristas.status === 'rejected' || resDocs.status === 'rejected') {
         setAvisoDependencias(
@@ -218,15 +255,17 @@ function MultasPageInterna() {
 
       setMultas(enriquecidas);
       setResumo(resResumo.status === 'fulfilled' ? resResumo.value : null);
-      setDocumentosAlerta(listaDocs.filter((d) => d.status_vencimento !== 'VALIDO'));
+      setResumoDocumentos(resDocs.status === 'fulfilled' ? resDocs.value.resumo : null);
     } catch (err) {
       if (requisicao !== requisicaoAtual.current || revisao !== tokenStorage.revisao()) return;
       const msg = mensagemDeErro(err);
-      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-        setMultas([]); setResumo(null); setDocumentosAlerta([]); setModalAberto(false); setMultaEditando(undefined);
+      const acessoNegado = err instanceof ApiError && (err.status === 401 || err.status === 403);
+      if (acessoNegado) {
+        setMultas([]); setResumo(null); setResumoDocumentos(null); setModalAberto(false); setMultaEditando(undefined);
+        setDetalhesId(null); setMultaExcluir(null); setDrawerEpoch((n) => n + 1);
       }
       setErroCarga(msg);
-      exibirFeedback(msg, true);
+      if (!acessoNegado) exibirFeedback(msg, true);
     } finally {
       if (requisicao === requisicaoAtual.current && revisao === tokenStorage.revisao()) setCarregando(false);
     }
@@ -237,15 +276,15 @@ function MultasPageInterna() {
   }, [carregarDados]);
 
   // SCRUM-309: o status vem do backend, calculado no dia civil de Brasília
-  const alertaDocumentos = useMemo(() => {
-    const cnh = documentosAlerta.filter((d) => d.tipo_documento === 'CNH');
-    return {
-      vencidos: documentosAlerta.filter((d) => d.status_vencimento === 'VENCIDO').length,
-      proximos: documentosAlerta.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
-      cnhVencidas: cnh.filter((d) => d.status_vencimento === 'VENCIDO').length,
-      cnhProximas: cnh.filter((d) => d.status_vencimento === 'PROXIMO_VENCIMENTO').length,
-    };
-  }, [documentosAlerta]);
+  const alertaDocumentos = useMemo(
+    () => ({
+      vencidos: resumoDocumentos?.por_status.VENCIDO ?? 0,
+      proximos: resumoDocumentos?.por_status.PROXIMO_VENCIMENTO ?? 0,
+      cnhVencidas: resumoDocumentos?.cnh.VENCIDO ?? 0,
+      cnhProximas: resumoDocumentos?.cnh.PROXIMO_VENCIMENTO ?? 0,
+    }),
+    [resumoDocumentos],
+  );
 
   // Com o resumo da API, os indicadores cobrem todo o escopo (inclusive além do limite da listagem).
   const kpis = useMemo(() => {
@@ -273,6 +312,7 @@ function MultasPageInterna() {
   const listagemLimitada = Boolean(resumo && resumo.total_filtrado > multas.length);
 
   const filtradas = multas;
+  const detalhes = detalhesId === null ? null : (multas.find((m) => m.id === detalhesId) ?? null);
 
   const temFiltro = Boolean(busca || filtroStatus || filtroVencimento || filtroVerificacao || filtroOrigem || de || ate);
 
@@ -296,6 +336,22 @@ function MultasPageInterna() {
     setModalAberto(true);
   };
 
+  const invalidarEstadoProtegido = (erro: unknown): boolean => {
+    if (!(erro instanceof ApiError) || (erro.status !== 401 && erro.status !== 403)) return false;
+    requisicaoAtual.current++;
+    cancelamento.current?.abort();
+    dependencias.current = null;
+    setMultas([]);
+    setResumo(null);
+    setResumoDocumentos(null);
+    setDetalhesId(null);
+    setMultaExcluir(null);
+    setModalAberto(false);
+    setMultaEditando(undefined);
+    setDrawerEpoch((n) => n + 1);
+    setFeedback(null);
+    return true;
+  };
   const handleSalvar = async (dados: NovaMultaInput): Promise<Multa> => {
     try {
       let salva: Multa;
@@ -315,6 +371,7 @@ function MultasPageInterna() {
       carregarDados();
       return salva;
     } catch (error) {
+      if (invalidarEstadoProtegido(error)) throw error;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -327,6 +384,7 @@ function MultasPageInterna() {
       carregarDados();
       return atualizada;
     } catch (error) {
+      if (invalidarEstadoProtegido(error)) throw error;
       carregarDados();
       throw error;
     }
@@ -339,14 +397,14 @@ function MultasPageInterna() {
       exibirFeedback(`Multa MLT-${String(multaExcluir.id).padStart(4, '0')} excluída com sucesso.`);
       carregarDados();
     } catch (error) {
-      exibirFeedback(mensagemDeErro(error), true);
+      if (!invalidarEstadoProtegido(error)) exibirFeedback(mensagemDeErro(error), true);
     } finally {
       setMultaExcluir(null);
     }
   };
 
-  const paraRevisao = documentosAlerta.filter((d) => d.status_vencimento === 'REVISAO_CADASTRAL').length;
-  const alertasVencimento = documentosAlerta.length - paraRevisao;
+  const paraRevisao = resumoDocumentos?.por_status.REVISAO_CADASTRAL ?? 0;
+  const alertasVencimento = alertaDocumentos.vencidos + alertaDocumentos.proximos;
 
   return (
     <div className="grid gap-6">
@@ -479,17 +537,17 @@ function MultasPageInterna() {
             aria-label="Ordenar multas"
             value={ordenar}
             onChange={(val) => setOrdenar(val as OrdenacaoMultas)}
-            options={ORDENACOES}
+            options={opcoesOrdenacao}
           />
 
-          <div className="flex items-center gap-2 text-xs text-slate-500">
+          <div className="flex items-center gap-2 text-xs text-text-muted">
             <span>Infração de:</span>
             <input
               type="date"
               aria-label="Infração a partir de"
               value={de}
               onChange={(e) => setDe(e.target.value)}
-              className="h-[38px] rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
             <span>Até:</span>
             <input
@@ -497,7 +555,7 @@ function MultasPageInterna() {
               aria-label="Infração até"
               value={ate}
               onChange={(e) => setAte(e.target.value)}
-              className="h-[38px] rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
             />
           </div>
 
@@ -511,28 +569,27 @@ function MultasPageInterna() {
         <Table>
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Data/Hora</th>
-              <th>Veículo</th>
-              <th>Condutor</th>
-              <th>Infração / Órgão</th>
-              <th>Valor</th>
-              <th>Pontos</th>
-              <th>Status</th>
-              <th>Verificação</th>
+              {(Object.keys(ROTULO_COLUNA) as ColunaOrdenacaoMultas[]).map((coluna) => (
+                <SortableHeader
+                  key={coluna}
+                  label={ROTULO_COLUNA[coluna]}
+                  direction={direcaoDe(coluna)}
+                  onSort={() => alternarOrdenacao(coluna)}
+                />
+              ))}
               <th>Ações</th>
             </tr>
           </thead>
           <tbody>
             {carregando ? (
               <tr>
-                <td colSpan={10} className="p-9 text-center text-slate-500">
+                <td colSpan={10} className="p-9 text-center text-text-muted">
                   Carregando autuações da API...
                 </td>
               </tr>
             ) : erroCarga ? (
               <tr>
-                <td colSpan={10} className="p-9 text-center text-rose-600">
+                <td colSpan={10} className="p-9 text-center text-danger">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                     <Button variant="outline" size="sm" onClick={carregarDados}>
@@ -543,20 +600,41 @@ function MultasPageInterna() {
               </tr>
             ) : filtradas.length === 0 ? (
               <tr>
-                <td colSpan={10} className="p-8 text-center text-slate-400">
+                <td colSpan={10} className="p-8 text-center text-text-subtle">
                   {temFiltro ? 'Nenhuma multa corresponde aos filtros aplicados.' : 'Nenhuma multa registrada.'}
                 </td>
               </tr>
             ) : (
               filtradas.map((m) => (
-                <tr key={m.id}>
+                <tr
+                  key={m.id}
+                  onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setDetalhesId(m.id);
+                    }}
+                  data-selecionada={detalhesId === m.id || undefined}
+                  className="cursor-pointer data-selecionada:!bg-primary-soft"
+                  title="Clique para ver os detalhes da multa"
+                >
                   <td>
-                    <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
+                    <button
+                      type="button"
+                      aria-label={`Ver detalhes da multa MLT-${String(m.id).padStart(4, '0')}`}
+                      aria-haspopup="dialog"
+                      aria-expanded={detalhesId === m.id}
+                      className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDetalhesId(m.id);
+                      }}
+                    >
+                      <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
+                    </button>
                   </td>
                   <td>
-                    <div className="text-[0.8125rem] text-slate-700">{formatarDataHora(m.data_infracao)}</div>
+                    <div className="text-[0.8125rem] whitespace-nowrap text-text-strong">{formatarDataHora(m.data_infracao)}</div>
                     {m.data_vencimento && (
-                      <div className="text-[0.6875rem] text-slate-400">
+                      <div className="text-[0.6875rem] whitespace-nowrap text-text-subtle">
                         Venc.: {dataCivil(m.data_vencimento)}
                       </div>
                     )}
@@ -570,21 +648,21 @@ function MultasPageInterna() {
                   </td>
                   <td>
                     <div>
-                      <span className="font-semibold text-slate-900">
+                      <span className="font-semibold whitespace-nowrap text-text">
                         {m.placa_veiculo ?? 'Sem placa histórica'}
                       </span>
                       {m.placa_veiculo && m.placa_veiculo_origem === 'BACKFILL_LEGADO' && (
-                        <div className="text-[0.6875rem] text-amber-700">
+                        <div className="text-[0.6875rem] text-warning">
                           Placa do cadastro na migração (legado)
                         </div>
                       )}
                       {m.veiculo_placa && m.veiculo_placa !== m.placa_veiculo && (
-                        <div className="text-[0.6875rem] text-slate-500">
+                        <div className="text-[0.6875rem] text-text-muted">
                           Cadastro atual: {m.veiculo_placa}
                         </div>
                       )}
                       {m.veiculo_modelo && (
-                        <div className="text-[0.6875rem] text-slate-500">{m.veiculo_modelo}</div>
+                        <div className="text-[0.6875rem] text-text-muted">{m.veiculo_modelo}</div>
                       )}
                     </div>
                   </td>
@@ -592,7 +670,7 @@ function MultasPageInterna() {
                     {m.somente_leitura ? (
                       <Badge tone="neutral">Vínculo restrito</Badge>
                     ) : m.motorista_nome ? (
-                      <span className="text-[0.8125rem] text-slate-700">{m.motorista_nome}</span>
+                      <span className="text-[0.8125rem] text-text-strong">{m.motorista_nome}</span>
                     ) : (
                       <Badge tone="danger">
                         Não identificado
@@ -600,15 +678,15 @@ function MultasPageInterna() {
                     )}
                   </td>
                   <td>
-                    <div className="text-[0.8125rem] text-slate-800">
+                    <div className="text-[0.8125rem] text-text">
                       {m.id_infracao ?? (m.descricao ? m.descricao.slice(0, 30) : '—')}
                     </div>
                     {m.orgao_autuador && (
-                      <div className="text-[0.6875rem] text-slate-400">{m.orgao_autuador}</div>
+                      <div className="text-[0.6875rem] text-text-subtle">{m.orgao_autuador}</div>
                     )}
                   </td>
                   <td>
-                    <span className="font-semibold text-slate-900">{brl(Number(m.valor))}</span>
+                    <span className="font-semibold whitespace-nowrap text-text">{brl(Number(m.valor))}</span>
                   </td>
                   <td>
                     <Badge tone={m.pontos >= 7 ? 'danger' : m.pontos >= 4 ? 'warning' : 'neutral'}>
@@ -635,18 +713,18 @@ function MultasPageInterna() {
                           {LABELS_SITUACAO_VERIFICACAO[m.verificacao.situacao]}
                         </Badge>
                         {m.verificacao.ultima_conferencia && (
-                          <div className="mt-1 text-[0.6875rem] text-slate-500">
+                          <div className="mt-1 text-[0.6875rem] text-text-muted">
                             {LABELS_RESULTADO_CONFERENCIA[m.verificacao.ultima_conferencia.resultado]} em{' '}
                             {formatarDataHora(m.verificacao.ultima_conferencia.consultado_em)}
                           </div>
                         )}
                       </div>
                     ) : (
-                      <span className="text-xs text-slate-400">—</span>
+                      <span className="text-xs text-text-subtle">—</span>
                     )}
                   </td>
-                  <td>
-                    <div className="flex items-center justify-start gap-1.5">
+                  <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
                       {podeGerenciar(m) ? (
                         <>
                           <Button
@@ -667,7 +745,7 @@ function MultasPageInterna() {
                           </Button>
                         </>
                       ) : (
-                        <span className="text-xs text-slate-400">—</span>
+                        <span className="text-xs text-text-subtle">—</span>
                       )}
                     </div>
                   </td>
@@ -679,6 +757,22 @@ function MultasPageInterna() {
 
         {resumo ? <Pagination currentPage={pagina} pageSize={200} totalItems={resumo.total_filtrado} onPageChange={setPagina} /> : <p role="status">Contagem indisponível; tente recarregar.</p>}
       </Card>
+
+      {/* Painel lateral com os detalhes; Editar e Excluir para quem gerencia a multa */}
+      <DrawerDetalhesMulta
+        key={drawerEpoch}
+        multa={detalhes}
+        podeGerenciar={detalhes ? podeGerenciar(detalhes) : false}
+        onClose={() => setDetalhesId(null)}
+        onEditar={(m) => {
+          setDetalhesId(null);
+          abrirEdicao(m);
+        }}
+        onExcluir={(m) => {
+          setDetalhesId(null);
+          setMultaExcluir(m);
+        }}
+      />
 
       {modalAberto && (
         <ModalMulta

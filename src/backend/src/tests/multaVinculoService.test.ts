@@ -29,6 +29,15 @@ vi.mock('../models/auditoriaModel', () => ({
   auditoriaModel: { registrar: vi.fn() },
 }));
 
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa((id) =>
+      estado.perfilAutor ?? (id === 98 ? 'ADMINISTRADOR' : 'GESTOR_FROTA'),
+    ),
+  };
+});
+
 vi.mock('../models/multaModel', () => ({
   STATUS_PAGAMENTO_MULTA: ['PENDENTE', 'PAGO', 'CANCELADO'],
   multaModel: {
@@ -163,9 +172,11 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
 
     it('não concede acesso ao Gestor SVO nem a outros perfis', async () => {
       for (const perfil of [PERFIS.GESTOR_SVO, PERFIS.MOTORISTA_FROTA, PERFIS.SOLICITANTE]) {
+        estado.perfilAutor = perfil;
         const erro = await erroDe(multaService.sugerirMotoristas(consulta, 99, perfil));
         expect(erro.statusCode).toBe(403);
       }
+      estado.perfilAutor = undefined;
       expect(viagemModel.buscarJanelasRealizadas).not.toHaveBeenCalled();
     });
 
@@ -347,7 +358,9 @@ describe('multaService - sugestão e decisão de vínculo (BL25/RN17)', () => {
     });
 
     it('barra o Gestor SVO e retorna 404 para multa ou motorista inexistente', async () => {
+      estado.perfilAutor = PERFIS.GESTOR_SVO;
       expect((await erroDe(multaService.decidirVinculo(7, vinculoConfirmado, 99, PERFIS.GESTOR_SVO))).statusCode).toBe(403);
+      estado.perfilAutor = undefined;
 
       vi.mocked(multaModel.buscarParaAtualizar).mockResolvedValue(undefined);
       expect((await erroDe(multaService.decidirVinculo(7, vinculoConfirmado, 99, PERFIS.GESTOR_FROTA))).statusCode).toBe(404);

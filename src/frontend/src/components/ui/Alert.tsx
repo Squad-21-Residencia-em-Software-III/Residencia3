@@ -8,10 +8,10 @@ const alertVariants = cva(
   {
     variants: {
       tone: {
-        success: 'border-emerald-200 bg-emerald-50 text-emerald-800',
-        danger: 'border-rose-200 bg-rose-50 text-rose-800',
-        warning: 'border-amber-200 bg-amber-50 text-amber-800',
-        info: 'border-blue-200 bg-blue-50 text-blue-800',
+        success: 'border-success/25 bg-success-bg text-success',
+        danger: 'border-danger/25 bg-danger-bg text-danger-strong',
+        warning: 'border-warning/30 bg-warning-bg text-warning',
+        info: 'border-info/25 bg-info-bg text-info',
       },
     },
     defaultVariants: {
@@ -60,7 +60,7 @@ export function Alert({
           type="button"
           onClick={onClose}
           aria-label="Fechar alerta"
-          className="-mt-1 -mr-1 shrink-0 rounded p-1 text-current opacity-70 transition-opacity hover:bg-black/5 hover:opacity-100"
+          className="-mt-1 -mr-1 shrink-0 rounded p-1 text-current opacity-70 transition-opacity hover:bg-current/10 hover:opacity-100"
         >
           <X className="h-4 w-4" aria-hidden="true" />
         </button>

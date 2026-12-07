@@ -18,6 +18,7 @@ html {
   --color-text-subtle: color-mix(in oklab, var(--color-text) 80%, var(--color-surface));
   --color-border: color-mix(in oklab, var(--color-text) 60%, var(--color-surface));
   --color-border-strong: color-mix(in oklab, var(--color-text) 75%, var(--color-surface));
+  --color-control-border: var(--color-border-strong);
   --color-divider: color-mix(in oklab, var(--color-text) 45%, var(--color-surface));
   --color-row-divider: color-mix(in oklab, var(--color-text) 40%, var(--color-surface));
   --color-card-border: color-mix(in oklab, var(--color-text) 60%, var(--color-surface));
@@ -72,4 +73,27 @@ html {
   .barra-indicador > div {
     background-color: Highlight;
   }
+}
+
+/* Login escuro (cores fixas da identidade original): só no alto contraste, textos, bordas, campos e foco ficam máximos */
+:root[data-contraste='alto'] .login-escuro [data-login-card] {
+  background: #000 !important;
+  border-color: #fff !important;
+}
+:root[data-contraste='alto'] .login-escuro :is(h1, h2, p, label, a, button:not([type='submit'])) {
+  color: #fff !important;
+}
+:root[data-contraste='alto'] .login-escuro :is(input, a, button:not([type='submit'])) {
+  border-color: #fff !important;
+}
+:root[data-contraste='alto'] .login-escuro input {
+  background: #000 !important;
+  color: #fff !important;
+}
+:root[data-contraste='alto'] .login-escuro button[type='submit'] {
+  border: 2px solid #fff !important;
+}
+:root[data-contraste='alto'] .login-escuro :is(input, a, button):focus-visible {
+  outline: 3px solid #fff !important;
+  outline-offset: 3px;
 }

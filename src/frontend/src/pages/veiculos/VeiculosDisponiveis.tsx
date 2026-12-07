@@ -87,7 +87,7 @@ export function VeiculosDisponiveis() {
             <tbody>
               {veiculos.length === 0 ? (
                 <tr>
-                  <td colSpan={3} className="p-9 text-center text-slate-500">
+                  <td colSpan={3} className="p-9 text-center text-text-muted">
                     {carregando
                       ? 'Carregando veículos...'
                       : erro
@@ -99,7 +99,7 @@ export function VeiculosDisponiveis() {
                 veiculos.map((v) => (
                   <tr key={v.id}>
                     <td>
-                      <strong className="font-semibold text-slate-900">{v.modelo}</strong>
+                      <strong className="font-semibold text-text">{v.modelo}</strong>
                     </td>
                     <td>{rotuloCapacidade(v)}</td>
                     <td>
@@ -108,7 +108,7 @@ export function VeiculosDisponiveis() {
                           'rounded px-2 py-0.5 text-[0.6875rem] font-bold',
                           v.tipo_frota === 'SVO'
                             ? 'bg-purple-bg text-purple'
-                            : 'bg-neutral-bg text-slate-900',
+                            : 'bg-neutral-bg text-text',
                         )}
                       >
                         {LABEL_FROTA[v.tipo_frota] ?? v.tipo_frota}

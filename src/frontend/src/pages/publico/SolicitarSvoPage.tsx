@@ -23,6 +23,7 @@ import {
   VERSAO_AVISO_PRIVACIDADE,
   criarEstadoInicialFormulario,
   dataHoraMaximaLocal,
+  formatarCnpj,
   formatarCpf,
   formatarTelefone,
   gerarCredenciaisTentativa,
@@ -36,6 +37,7 @@ import type {
   ErrosFormularioExterno,
   EstadoFormularioExterno,
   EtapaFormulario,
+  TipoDocumentoSolicitante,
 } from './solicitacaoExternaForm';
 
 const ESPERA_PADRAO_SEGUNDOS = 30;
@@ -75,7 +77,7 @@ interface FalhaEnvio {
 }
 
 const MENSAGEM_JANELA_EXPIRADA =
-  'O prazo de verificação automática desta tentativa terminou. A solicitação anterior pode já ter sido registrada no servidor — antes de registrar novamente, confirme pelos canais oficiais da FSPH ((79) 3234-6070 ou ouvidoria.fsph@fsph.se.gov.br).';
+  'O prazo para verificar esta tentativa expirou e o registro da solicitação não foi confirmado. Antes de enviar novamente, confirme pelos canais oficiais da FSPH ((79) 3234-6070 ou ouvidoria.fsph@fsph.se.gov.br).';
 
 /**
  * Formulário público de solicitação de atendimento SVO em 3 etapas, sem exigência de login.
@@ -181,15 +183,41 @@ export default function SolicitarSvoPage() {
   }
 
   function alterarTipoSolicitante(tipo: TipoSolicitanteExterno) {
+    if (estado.tipoSolicitante === tipo) return;
     setEstado((anterior) => ({
       ...anterior,
       tipoSolicitante: tipo,
+      tipoDocumentoSolicitante: tipo === 'INSTITUICAO' ? 'CNPJ' : 'CPF',
       nomeInstituicao: tipo === 'PESSOA_FISICA' ? '' : anterior.nomeInstituicao,
+      // Limpa valores incompatíveis ao alternar tipo de solicitante para nunca enviar campo oculto.
+      cpfSolicitante: '',
+      cnpjSolicitante: '',
     }));
     setErros((anterior) => {
       const proximo = { ...anterior };
       delete proximo.tipoSolicitante;
+      delete proximo.cpfSolicitante;
+      delete proximo.cnpjSolicitante;
       if (tipo === 'PESSOA_FISICA') delete proximo.nomeInstituicao;
+      return proximo;
+    });
+    if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
+  }
+
+  function alterarTipoDocumentoSolicitante(tipoDocumento: TipoDocumentoSolicitante) {
+    if (estado.tipoSolicitante !== 'INSTITUICAO' || estado.tipoDocumentoSolicitante === tipoDocumento) {
+      return;
+    }
+    setEstado((anterior) => ({
+      ...anterior,
+      tipoDocumentoSolicitante: tipoDocumento,
+      cpfSolicitante: '',
+      cnpjSolicitante: '',
+    }));
+    setErros((anterior) => {
+      const proximo = { ...anterior };
+      delete proximo.cpfSolicitante;
+      delete proximo.cnpjSolicitante;
       return proximo;
     });
     if (falhaEnvio && !tentativaPendenteRef.current) setFalhaEnvio(null);
@@ -334,7 +362,7 @@ export default function SolicitarSvoPage() {
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A resposta demorou mais que o esperado. Como o servidor pode já ter registrado o chamado, clique em "Verificar envio" para confirmar com a mesma tentativa, sem duplicar.',
+            'Não foi possível confirmar se a solicitação foi registrada. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para consultar novamente, sem gerar outra solicitação automaticamente.',
         });
         return;
       }
@@ -348,7 +376,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem antes de tentar novamente.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva. Os dados preenchidos foram preservados e nenhum novo envio será feito automaticamente.',
           });
           return;
         }
@@ -402,7 +430,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'O servidor apontou conflito para esta chave de tentativa. Não foi gerada uma nova tentativa automaticamente — confirme abaixo se deseja encerrar esta verificação.',
+              'Foram identificados dados diferentes nesta tentativa de envio. Nenhuma nova solicitação foi criada automaticamente.',
           });
           return;
         }
@@ -412,7 +440,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Não foi possível confirmar se o chamado foi gravado devido a uma instabilidade na conexão ou no servidor. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+              'Não foi possível confirmar o registro da solicitação. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para tentar novamente.',
           });
           return;
         }
@@ -422,7 +450,7 @@ export default function SolicitarSvoPage() {
       setFalhaEnvio({
         tipo: 'ambigua',
         mensagem:
-          'Ocorreu uma falha inesperada ao enviar. Clique em "Verificar envio" para confirmar se o registro já foi concluído.',
+          'Não foi possível confirmar o registro da solicitação. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para consultar novamente.',
       });
     } finally {
       clearTimeout(prazoRef.current);
@@ -473,7 +501,7 @@ export default function SolicitarSvoPage() {
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A verificação demorou mais que o esperado. Sua tentativa original permanece preservada — tente "Verificar envio" novamente.',
+            'A verificação excedeu o tempo esperado. A tentativa de envio foi preservada. Selecione "Verificar envio" para tentar novamente.',
         });
         return;
       }
@@ -486,7 +514,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem — sua tentativa original continua preservada para verificação sem duplicar.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva. Os dados da tentativa foram preservados para nova verificação, sem gerar outra solicitação automaticamente.',
           });
           return;
         }
@@ -515,7 +543,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'O servidor indicou conflito de idempotência para esta tentativa. Nenhuma nova chave foi gerada automaticamente.',
+              'Foram identificados dados diferentes nesta tentativa de envio. Nenhuma nova solicitação foi criada automaticamente.',
           });
           return;
         }
@@ -531,7 +559,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'recuperacaoNaoConfirmada',
             mensagem:
-              'Não foi encontrado comprovante recuperável para esta tentativa. Se o envio anterior não concluiu no servidor, você pode reenviar esta mesma tentativa (a chave original será reutilizada para evitar duplicação).',
+              'Ainda não há confirmação do registro desta tentativa. Selecione "Reenviar esta mesma tentativa" para tentar novamente sem criar um envio diferente.',
           });
           return;
         }
@@ -541,7 +569,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Instabilidade ao verificar o envio. Sua tentativa original continua preservada — tente "Verificar envio" novamente.',
+              'Não foi possível confirmar o registro da solicitação. Os dados da tentativa foram preservados. Selecione "Verificar envio" para tentar novamente.',
           });
           return;
         }
@@ -551,7 +579,7 @@ export default function SolicitarSvoPage() {
       setFalhaEnvio({
         tipo: 'ambigua',
         mensagem:
-          'Não foi possível confirmar o resultado da tentativa anterior. Tente "Verificar envio" novamente.',
+          'Não foi possível confirmar o registro da solicitação. Os dados da tentativa foram preservados. Selecione "Verificar envio" para tentar novamente.',
       });
     } finally {
       clearTimeout(prazoRef.current);
@@ -609,7 +637,7 @@ export default function SolicitarSvoPage() {
         setFalhaEnvio({
           tipo: 'ambigua',
           mensagem:
-            'A resposta demorou mais que o esperado. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+            'Não foi possível confirmar se a solicitação foi registrada. Os dados desta tentativa foram preservados. Selecione "Verificar envio" para consultar novamente, sem gerar outra solicitação automaticamente.',
         });
         return;
       }
@@ -622,7 +650,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'limite',
             mensagem:
-              'Muitas tentativas em sequência. Aguarde a contagem — a mesma tentativa continua preservada.',
+              'Muitas tentativas em sequência. Aguarde a contagem regressiva. Os dados da tentativa foram preservados e nenhum novo envio será feito automaticamente.',
           });
           return;
         }
@@ -651,7 +679,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'conflito',
             mensagem:
-              'Esta chave de tentativa já foi utilizada com dados diferentes no servidor. Nenhuma nova solicitação foi criada automaticamente.',
+              'Foram identificados dados diferentes nesta tentativa de envio. Nenhuma nova solicitação foi criada automaticamente.',
           });
           return;
         }
@@ -675,7 +703,7 @@ export default function SolicitarSvoPage() {
           }
           setFalhaEnvio({
             tipo: 'ambigua',
-            mensagem: `O servidor rejeitou o reenvio (${erro.mensagemCompleta}), mas o envio anterior continua sem confirmação. Você pode verificar novamente esta mesma tentativa ou usar a opção de descarte informado abaixo.`,
+            mensagem: 'Não foi possível confirmar o registro desta tentativa. Selecione "Verificar envio" para consultar novamente. Para iniciar outro envio, leia as orientações abaixo e confirme que deseja encerrar esta verificação.',
           });
           return;
         }
@@ -685,7 +713,7 @@ export default function SolicitarSvoPage() {
           setFalhaEnvio({
             tipo: 'ambigua',
             mensagem:
-              'Instabilidade ao reenviar. Clique em "Verificar envio" para consultar esta mesma tentativa sem duplicar.',
+              'Não foi possível confirmar o registro da solicitação após uma instabilidade. Os dados da tentativa foram preservados. Selecione "Verificar envio" para consultar novamente.',
           });
           return;
         }
@@ -786,7 +814,7 @@ export default function SolicitarSvoPage() {
                   <span
                     className={cn(
                       'inline-flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-bold transition-all',
-                      ativa && 'border-primary bg-primary text-white ring-4 ring-primary/15',
+                      ativa && 'border-primary bg-action-primary text-on-action ring-4 ring-primary/15',
                       concluida && 'border-primary bg-primary-soft text-primary',
                       !ativa && !concluida && 'border-border-strong bg-surface text-text-muted',
                     )}
@@ -832,8 +860,8 @@ export default function SolicitarSvoPage() {
           {!online && (
             <div className="mb-4">
               <Alert tone="warning" title="Sem conexão com a internet">
-                Você está offline. Reconecte-se para enviar a solicitação — seus dados preenchidos
-                continuam nesta tela.
+                Você está sem conexão. Reconecte-se para enviar a solicitação; os dados preenchidos
+                permanecem na tela.
               </Alert>
             </div>
           )}
@@ -988,25 +1016,69 @@ export default function SolicitarSvoPage() {
                 </div>
 
                 {estado.tipoSolicitante === 'INSTITUICAO' && (
-                  <Field
-                    label="Nome da instituição *"
-                    htmlFor={idCampo('nomeInstituicao')}
-                    erro={erros.nomeInstituicao}
-                  >
-                    <Input
-                      id={idCampo('nomeInstituicao')}
-                      {...atributosErroCampo('nomeInstituicao')}
-                      required
-                      value={estado.nomeInstituicao}
-                      maxLength={LIMITES_FORMULARIO_EXTERNO.nomeInstituicao.max}
-                      placeholder="Ex.: Hospital de Urgência de Sergipe"
-                      onChange={(e) => atualizarCampo('nomeInstituicao', e.target.value)}
-                    />
-                  </Field>
+                  <>
+                    <Field
+                      label="Nome da instituição *"
+                      htmlFor={idCampo('nomeInstituicao')}
+                      erro={erros.nomeInstituicao}
+                    >
+                      <Input
+                        id={idCampo('nomeInstituicao')}
+                        {...atributosErroCampo('nomeInstituicao')}
+                        required
+                        value={estado.nomeInstituicao}
+                        maxLength={LIMITES_FORMULARIO_EXTERNO.nomeInstituicao.max}
+                        placeholder="Ex.: Hospital de Urgência de Sergipe"
+                        onChange={(e) => atualizarCampo('nomeInstituicao', e.target.value)}
+                      />
+                    </Field>
+
+                    <div>
+                      <span className="mb-1.5 block text-xs font-semibold text-text-strong">
+                        Documento de identificação <span className="text-danger">*</span>
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Documento de identificação da instituição"
+                        className="grid grid-cols-2 gap-2.5"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={estado.tipoDocumentoSolicitante === 'CNPJ'}
+                          onClick={() => alterarTipoDocumentoSolicitante('CNPJ')}
+                          className={cn(
+                            'h-10.5 cursor-pointer rounded-lg border-[1.5px] px-3 text-[0.8125rem] font-semibold transition-colors',
+                            estado.tipoDocumentoSolicitante === 'CNPJ'
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : 'border-border-strong bg-surface text-text-strong hover:bg-surface-alt',
+                          )}
+                        >
+                          CNPJ da instituição
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={estado.tipoDocumentoSolicitante === 'CPF'}
+                          onClick={() => alterarTipoDocumentoSolicitante('CPF')}
+                          className={cn(
+                            'h-10.5 cursor-pointer rounded-lg border-[1.5px] px-3 text-[0.8125rem] font-semibold transition-colors',
+                            estado.tipoDocumentoSolicitante === 'CPF'
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : 'border-border-strong bg-surface text-text-strong hover:bg-surface-alt',
+                          )}
+                        >
+                          CPF do representante
+                        </button>
+                      </div>
+                    </div>
+                  </>
                 )}
 
                 <Field
-                  label="Nome completo *"
+                  label={
+                    estado.tipoSolicitante === 'INSTITUICAO'
+                      ? 'Nome completo do responsável *'
+                      : 'Nome completo *'
+                  }
                   htmlFor={idCampo('nomeSolicitante')}
                   erro={erros.nomeSolicitante}
                 >
@@ -1017,30 +1089,67 @@ export default function SolicitarSvoPage() {
                     autoComplete="name"
                     value={estado.nomeSolicitante}
                     maxLength={LIMITES_FORMULARIO_EXTERNO.nomeSolicitante.max}
-                    placeholder="Nome de quem está solicitando"
+                    placeholder={
+                      estado.tipoSolicitante === 'INSTITUICAO'
+                        ? 'Nome do representante responsável pelo chamado'
+                        : 'Nome de quem está solicitando'
+                    }
                     onChange={(e) => atualizarCampo('nomeSolicitante', e.target.value)}
                   />
                 </Field>
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Field
-                    label="CPF *"
-                    htmlFor={idCampo('cpfSolicitante')}
-                    erro={erros.cpfSolicitante}
-                  >
-                    <Input
-                      id={idCampo('cpfSolicitante')}
-                      {...atributosErroCampo('cpfSolicitante')}
-                      required
-                      inputMode="numeric"
-                      value={estado.cpfSolicitante}
-                      maxLength={14}
-                      placeholder="000.000.000-00"
-                      onChange={(e) =>
-                        atualizarCampo('cpfSolicitante', formatarCpf(e.target.value))
+                  {estado.tipoSolicitante === 'INSTITUICAO' &&
+                  estado.tipoDocumentoSolicitante === 'CNPJ' ? (
+                    <Field
+                      label="CNPJ da instituição *"
+                      htmlFor={idCampo('cnpjSolicitante')}
+                      descricao="Aceita CNPJ numérico ou alfanumérico (validação de formato e dígitos verificadores; não consulta a Receita Federal)."
+                      erro={erros.cnpjSolicitante}
+                    >
+                      <Input
+                        id={idCampo('cnpjSolicitante')}
+                        {...atributosErroCampo('cnpjSolicitante', true)}
+                        required
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                        value={estado.cnpjSolicitante}
+                        placeholder="00.000.000/0001-00 ou 12.ABC.345/01DE-35"
+                        onChange={(e) =>
+                          atualizarCampo('cnpjSolicitante', formatarCnpj(e.target.value))
+                        }
+                      />
+                    </Field>
+                  ) : (
+                    <Field
+                      label={
+                        estado.tipoSolicitante === 'INSTITUICAO'
+                          ? 'CPF do representante *'
+                          : 'CPF *'
                       }
-                    />
-                  </Field>
+                      htmlFor={idCampo('cpfSolicitante')}
+                      descricao={
+                        estado.tipoSolicitante === 'INSTITUICAO'
+                          ? 'CPF do representante da instituição (não informe aqui o documento do falecido).'
+                          : 'Validação de formato e dígitos verificadores; não consulta bases externas.'
+                      }
+                      erro={erros.cpfSolicitante}
+                    >
+                      <Input
+                        id={idCampo('cpfSolicitante')}
+                        {...atributosErroCampo('cpfSolicitante', true)}
+                        required
+                        autoComplete="off"
+                        inputMode="numeric"
+                        value={estado.cpfSolicitante}
+                        placeholder="000.000.000-00"
+                        onChange={(e) =>
+                          atualizarCampo('cpfSolicitante', formatarCpf(e.target.value))
+                        }
+                      />
+                    </Field>
+                  )}
 
                   <Field
                     label="Telefone / WhatsApp *"
@@ -1126,7 +1235,7 @@ export default function SolicitarSvoPage() {
                   </Field>
 
                   <Field
-                    label="Documento (opcional)"
+                    label="Documento do falecido (opcional)"
                     htmlFor={idCampo('documentoFalecido')}
                     erro={erros.documentoFalecido}
                   >
@@ -1324,6 +1433,25 @@ export default function SolicitarSvoPage() {
                     </span>
                   </span>
                 </Alert>
+
+                <div className="rounded-lg border border-divider bg-surface-alt p-3.5 text-xs leading-relaxed text-text-secondary">
+                  <p className="font-semibold text-text-strong">
+                    Resumo do Aviso de Privacidade ({VERSAO_AVISO_PRIVACIDADE})
+                  </p>
+                  <p className="mt-1">
+                    Os dados de identificação (nome, CPF do solicitante/representante ou CNPJ da
+                    instituição), contato, localização, identificação do falecido e informações
+                    médicas opcionais são tratados pela FSPH exclusivamente para triagem e execução
+                    do atendimento do SVO (LGPD arts. 6º, 7º, 11 e 46).
+                  </p>
+                  <p className="mt-1">
+                    Documentos são exibidos mascarados por padrão na triagem, com acesso completo e
+                    leitura de informações médicas restritos à equipe autorizada sob auditoria. Os
+                    dados pessoais passam por descarte/anonimização após 12 meses do encerramento
+                    operacional, salvo obrigação ou preservação legal. Esta ciência é informativa e
+                    não substitui a base legal institucional.
+                  </p>
+                </div>
 
                 <div>
                   <Checkbox

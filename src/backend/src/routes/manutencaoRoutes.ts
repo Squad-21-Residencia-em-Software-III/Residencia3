@@ -1,40 +1,15 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { manutencaoController } from '../controllers/manutencaoController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
-import { restringirFrotaAdministrativa } from '../middlewares/restringirFrotaAdministrativa';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 
 export const manutencaoRoutes = Router();
 
 manutencaoRoutes.use(autenticar);
 
-manutencaoRoutes.post(
-  '/',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  restringirFrotaAdministrativa('veiculo-body'), manutencaoController.criar
-);
-
-manutencaoRoutes.get(
-  '/veiculo/:veiculoId',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  restringirFrotaAdministrativa('veiculo-param'), manutencaoController.listarPorVeiculo
-);
-
-manutencaoRoutes.put(
-  '/:id',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  restringirFrotaAdministrativa('manutencao'), manutencaoController.atualizar
-);
-
-manutencaoRoutes.patch(
-  '/:id/status',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  restringirFrotaAdministrativa('manutencao'), manutencaoController.atualizarStatus
-);
-
-manutencaoRoutes.delete(
-  '/:id',
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  restringirFrotaAdministrativa('manutencao'), manutencaoController.excluir
-);
+manutencaoRoutes.post('/', exigirCapacidade('manutencoes.criar'), manutencaoController.criar);
+manutencaoRoutes.get('/', manutencaoController.listar);
+manutencaoRoutes.get('/veiculo/:veiculoId', manutencaoController.listarPorVeiculo);
+manutencaoRoutes.put('/:id', exigirCapacidade('manutencoes.editar'), manutencaoController.atualizar);
+manutencaoRoutes.patch('/:id/status', exigirCapacidade('manutencoes.mudar_status'), manutencaoController.atualizarStatus);
+manutencaoRoutes.delete('/:id', exigirCapacidade('manutencoes.excluir'), manutencaoController.excluir);

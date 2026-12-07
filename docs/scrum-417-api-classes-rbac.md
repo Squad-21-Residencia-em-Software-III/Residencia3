@@ -1,0 +1,68 @@
+# SCRUM-417 — API administrativa de classes RBAC
+
+A API administrativa governa classes de acesso, concessões, delegação e atribuições diretamente por `perfil_acesso_id` e pelas capacidades efetivas no banco. Com a conclusão coordenada da **SCRUM-418**, as barreiras transitórias `COMPATIBILIDADE_LEGADA_ATIVA` e `ATRIBUICAO_DELEGADA_INDISPONIVEL` foram removidas após a migração integral das rotas, serviços, consultas, exportações, notificações e frontend (`SCRUM-419`).
+
+Base: /api/classes-acesso. Todas as rotas exigem autenticação. A autorização administrativa é verificada no banco usando a classe e as concessões atuais do ator; o rótulo legado do perfil não concede acesso a estas rotas.
+
+## Rotas
+
+| Método e caminho | Uso |
+| --- | --- |
+| GET /catalogo | Catálogo de permissões, escopos, marcações de risco e elegibilidade do ator. Capacidades classes.* indicam delegação explícita; classes.delegar é reservada ao Administrador original. |
+| GET / | Lista paginada de classes. Aceita pagina, limite (1–100), busca e estado. Retorna ID, código legado, nome, estado e ações. Omite contagens, configurações e datas das classes fora da autoridade do ator. |
+| GET /:id | Detalhe da classe e suas concessões quando o conjunto está dentro da autoridade do ator. |
+| GET /:id/impacto | Usuários associados, paginados; retorna `id`, `nome`, `email`, `ativo` e `removido_em` para suportar a realocação segura (D08). |
+| POST / | Cria classe com nome, descricao opcional e concessoes opcionais. Cada concessão usa { "codigo", "operacao", "alcance" }. |
+| POST /:id/duplicar | Cria cópia editável a partir de classe ativa. Não copia delegações administrativas, capacidades reservadas ou bloqueadas e informa as omissões. |
+| PATCH /:id | Renomeia/edita descrição e, opcionalmente, substitui concessões. Para enviar concessoes, informe versaoEsperada. |
+| PATCH /:id/estado | Aceita ATIVO, DESATIVADO ou ARQUIVADO. Desativação é reversível. Arquivamento é terminal na API e no banco. A mudança exige classe sem contas vinculadas. |
+| PUT /:id/delegacao | Substitui as capacidades administrativas delegadas. Corpo: { "capacidades": ["classes.consultar"], "versaoEsperada": 1 }. Disponível somente ao Administrador original. |
+| PATCH /usuarios/:usuarioId/classe | Atribui `{ "perfil_acesso_id": 2 }` a conta ativa ou desativada, preservando atividade, senha e histórico. Aceita tanto classes padrão quanto classes personalizadas ativas, respeitando a autoridade efetiva do ator (Administrador original ou delegado com `classes.atribuir` sobre origem e destino). Uma solicitação autorizada sem mudança retorna a mesma identidade e versão, sem gerar auditoria nem invalidar sessões. |
+
+Listagem e impacto usam `paginacao` com página, limite, total e total de páginas. Payloads são estritos. Uma classe admite somente um alcance por capacidade e operação. Uma concessão ADM e outra SVO para a mesma capacidade são válidas quando ambas existem no catálogo. O limite de 100 KB do corpo HTTP restringe o tamanho da entrada.
+
+## Autoridade e compatibilidade
+
+A autoridade é um conjunto exato de tuplas codigo + operacao + alcance; a API não interpreta os escopos como níveis ordenados. Uma concessão acima da autoridade do ator é recusada. Capacidades bloqueadas e reservadas não podem ser concedidas por classes novas ou editadas.
+
+Somente o Administrador original concede ou revoga `classes.*`. Delegados podem criar, editar, duplicar, arquivar e atribuir classes dentro de sua própria autoridade efetiva (`codigo + operacao + alcance`, sem escalada de privilégios nem subdelegação). O delegado não altera concessões da própria classe, não acessa ou modifica o Administrador original nem edita/arquiva classes padrão do sistema. Os endpoints de usuários (`/api/usuarios`) aceitam tanto `perfil_acesso_id` quanto `perfil` (por compatibilidade), sempre validando a classe ativa e a autoridade do ator sob lock transacional.
+
+A classe `ADMINISTRADOR` original permite somente alterar o nome de apresentação, sem alterar versão de permissões nem invalidar sessões. A atribuição de classes personalizadas está plenamente ativa após a migration aditiva `20261206200000_scrum_418_ativar_classes_personalizadas.js`, impedindo no banco que contas personalizadas assumam perfis gerenciais legados (`ADMINISTRADOR`, `GESTOR_FROTA`, `GESTOR_SVO`).
+
+## Concorrência, versões e auditoria
+
+Escritas bloqueiam classes do ator, origem e destino em ordem crescente de ID e depois as contas em ordem crescente. Edição de concessões e delegação incluem os membros da classe nessa segunda etapa. As mutações legadas seguem a mesma ordem, inclusive alterações que enviam apenas `ativo`. O trigger do último administrador opera sobre a classe original já bloqueada quando a operação envolve essa classe. Se um vínculo mudar enquanto a operação espera, o serviço revalida o conjunto de locks e responde com conflito antes de gravar.
+
+A API revalida o access token assinado e o prazo absoluto da sessão, além da atividade, versão de sessão e concessões atuais, depois dos locks de escrita. Uma sessão invalidada antes desse ponto não pode concluir a mutação. As consultas usam `REPEATABLE READ READ ONLY`. O primeiro acesso da transação estabelece o snapshot usado para sessão, autoridade e resposta. Uma leitura iniciada antes da revogação pode concluir com aquele snapshot. Leituras novas consultam a autoridade vigente. A SCRUM-419 deve descartar respostas antigas ao mudar a sessão.
+
+Uma mudança efetiva no conjunto de permissões/delegações incrementa versao_permissoes uma vez e incrementa usuarios.versao_sessao para todos os membros na mesma transação. Renomear, editar descrição, reordenar concessões, enviar o mesmo conjunto ou repetir o mesmo estado não invalida sessões nem muda a versão de permissões.
+
+Na troca de classe, o serviço grava `perfil`, `perfil_acesso_id` e `tipo_usuario` juntos. O trigger D49 incrementa `versao_autorizacao` uma vez. A operação preserva senha, atividade, identidade e `versao_sessao`. O validador de tokens e refresh consumirá a versão de autorização na SCRUM-418. Os fluxos de mudança removem associações de unidade incompatíveis e preservam cadastros operacionais e histórico.
+
+As escritas administrativas bloqueiam contas com `FOR NO KEY UPDATE` depois das classes. Agendamento e reprogramação ADM, alocação e reprogramação SVO e publicação de roteiro que validam o motorista bloqueiam a conta vinculada com `FOR SHARE` depois dos recursos operacionais. A agenda SVO mantém a ordem existente, revalida os integrantes e bloqueia suas contas em ordem de ID. A transição lê os compromissos sob o lock da conta, sem adquirir locks de motorista, ordem ou agenda. Se a operação reservar primeiro, a troca recebe `VINCULO_OPERACIONAL_ATIVO`. Se a troca vencer, a operação revalida o perfil e recusa a reserva incompatível. A revalidação do motorista usa `MOTORISTA_INELEGIVEL`.
+
+A transição consulta viagens ADM reservadas, ordens SVO vigentes e deslocamentos planejados ou em curso. Uma designação não revogada continua protegida enquanto sua ordem estiver vinculada a deslocamento físico vigente, mesmo depois de a ordem sair dos estados de reserva. O fim do compromisso permite a troca e preserva motorista, designação e vínculo histórico. Uma associação alterada na espera retorna `ASSOCIACAO_DESATUALIZADA`. PostgreSQL `40001` retorna `CONFLITO_SERIALIZACAO`. Deadlocks e falhas inesperadas vão ao tratamento sanitizado de erro interno, sem parecer uma negativa de negócio.
+
+A auditoria `detalhes_rbac` registra ator, IDs e nomes, estado e concessões antes/depois na mesma transação. `sessoes_revogadas` conta contas com versão incrementada, inclusive inativas. Esse número independe de quantos tokens estavam em uso. Uma falha de auditoria reverte dados e versões. Conflitos e validações retornam códigos estruturados de aplicação como `VERSAO_DESATUALIZADA`, `CLASSE_EM_USO`, `AUTORIZACAO_CONCORRENTE` (`409`), `SUBDELEGACAO_PROIBIDA` (`403`), `IDENTIDADE_INCOMPATIVEL_COM_CLASSE` (`422`) e `CLASSE_OBRIGATORIA` (`422`).
+
+## Migração, blindagem e privilégios
+
+- `20261206020000_scrum_417_grants_api_classes_rbac.js`: libera somente `SELECT` nas quatro tabelas RBAC, `INSERT(nome, descricao)` e `UPDATE(nome, descricao, estado, versao_permissoes, atualizado_em)` em `perfis_acesso`, `INSERT`/`DELETE` em `perfil_permissoes`, e `USAGE` na sequência de `perfis_acesso`. A role da aplicação não recebe escrita em `permissoes` ou `permissao_escopos`, nem acesso às sequências de catálogo. O provisionador (`npm run db:provisionar-app-user`) reaplica esses grants automaticamente.
+- `20261206021000_scrum_417_arquivamento_irreversivel.js`: impede mudar o estado de uma classe arquivada também via SQL.
+- `20261207010000_scrum_418_funcao_destinatarios_rbac.js`: cria a função `SECURITY DEFINER` `rbac_usuarios_com_capacidade(...)` com `GRANT EXECUTE` restrito à role de aplicação e à role de cron de expiração (`provisionar-roles-cron.cjs`), preservando mínimo privilégio.
+- `20261207020000_scrum_418_blindagem_identidade_e_admin.js`: impede reatribuição implícita de classe personalizada ao alterar `usuarios.perfil`, exige `perfil_acesso_id` quando `perfil = 'PERSONALIZADO'`, bloqueia perfis gerenciais legados em classes personalizadas e consolida `rbac_proteger_ultimo_administrador()` com checagem de `removido_em` e serialização em `trava_administradores_ativos` (`REPEATABLE READ`).
+
+## Validação
+
+- `npm run typecheck` e `npm run build`
+- `npm test -- src/tests/classesAcessoSchemas.test.ts src/tests/classesAcessoRoutes.test.ts src/tests/classesAcessoPrivileges.test.ts`
+- `npm run db:validar-scrum417-rbac` — integração PostgreSQL local; exige `POSTGRES_HOST` em loopback, `POSTGRES_SSL=false` e credenciais locais. O script se recusa a executar em host externo.
+- `SCRUM417_POSTGRES_TESTS=1 DB_ROLE=app npx vitest run src/tests/classesAcessoPostgres.test.ts src/tests/rbacClassesPersonalizadasPostgres.test.ts --no-file-parallelism` — executados contra bancos PostgreSQL 18 descartáveis com role restrita de aplicação (`DB_ROLE=app`).
+
+## Regras consolidadas pós-ativação (`RBAC_DINAMICO`)
+
+- Classes padrão do sistema permanecem protegidas contra edição/arquivamento por delegados (apenas o Administrador original opera sobre elas; a classe `ADMINISTRADOR` original só aceita renomeação de apresentação).
+- Delegados não podem subdelegar (`PUT /:id/delegacao` → `403`, nem atribuir/criar conta vinculada a classe contendo capacidades do módulo `classes` → `403 SUBDELEGACAO_PROIBIDA`), nem redefinir senha ou editar conta superior/Administrador original.
+- A troca de classe via `/api/classes-acesso/usuarios/:id/classe` e `/api/usuarios/:id` grava o evento estruturado `REATRIBUIR_CLASSE_USUARIO` em `auditorias.detalhes_rbac`, valida contradições entre `perfil` e `perfil_acesso_id` (`422`), relê a linha persistida após o `UPDATE` e remove associações de unidade incompatíveis com as concessões efetivas da classe destino (`transicaoPerfilUsuario.ts`).
+- `carregarAutorizacaoTravada` adquire locks em ordem canônica (`perfis_acesso` → `usuarios` `FOR SHARE`) via `travarAutorParaAutorizacao` e lança `409 AUTORIZACAO_CONCORRENTE` se a classe mudar durante a aquisição dos locks.
+- Contas definitivamente removidas (SCRUM-408) permanecem imutáveis e contam como vínculo histórico em `GET /:id/impacto` e no bloqueio de desativação/arquivamento de classes (D08/D63).

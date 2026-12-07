@@ -10,11 +10,13 @@ import type {
 import {
   ApiError,
   CODIGO_CANCELADO,
+  downloadBlob,
   reenvioAutomaticoPermitido,
   request,
   semReenvioAutomatico,
 } from './http';
 import type { EntradaMarcoGps } from './marcoGpsApi';
+import { salvarBlobNoNavegador } from './relatoriosApi';
 
 // Viagens administrativas e ordens SVO têm ids independentes: o tipo indica a tabela no backend
 type ReferenciaViagem = Pick<Viagem, 'id' | 'tipo_operacao'>;
@@ -44,6 +46,13 @@ async function todasAsPaginas<T>(buscar: (pagina: number) => Promise<Paginada<T>
 }
 
 export const viagensApi = {
+  /** Ficha da viagem em PDF (SCRUM-398); o servidor confere perfil e titularidade e audita. */
+  baixarFicha: async (viagem: Pick<Viagem, 'id' | 'tipo_operacao'>): Promise<void> => {
+    const segmento = viagem.tipo_operacao === 'SVO' ? 'svo' : 'administrativas';
+    const { blob, filename } = await downloadBlob(`/viagens/${segmento}/${viagem.id}/ficha`);
+    salvarBlobNoNavegador(blob, filename ?? `ficha-viagem-${viagem.id}.pdf`);
+  },
+
   listar: (signal?: AbortSignal) => request<Viagem[]>('GET', '/viagens', { signal }),
 
   /**

@@ -1,23 +1,62 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
-vi.mock('../config/database', () => ({ db: vi.fn() }));
+vi.mock('../config/database', () => ({ db: Object.assign(vi.fn(), {
+  transaction: async (executar: (trx: unknown) => unknown) => executar({}),
+}) }));
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', () => ({ classesAcessoModel: {
+  travarAutorParaAutorizacao: async () => undefined,
+  buscarAtor: async () => ({ id: 7, ativo: true, perfilAcessoId: 1, estadoClasse: 'ATIVO' }),
+  buscarConcessoes: async () => {
+    const { perfil } = await authService.usuarioDoToken('t');
+    const c = (codigo: string, operacao: string, alcance: string) => ({ codigo, operacao, alcance });
+    const avisos = [c('notificacoes.consultar', 'GLOBAL', 'PROPRIO'), c('notificacoes.marcar_lidas', 'GLOBAL', 'PROPRIO')];
+    const adm = [c('solicitacoes_adm.consultar', 'ADM', 'OPERACAO'), c('viagens.consultar', 'ADM', 'OPERACAO')];
+    const proprio = [c('solicitacoes_adm.criar', 'ADM', 'PROPRIO'), c('solicitacoes_adm.consultar_proprias', 'ADM', 'PROPRIO')];
+    const svo = (alcance: string) => [c('solicitacoes_svo.consultar', 'SVO', alcance), c('viagens.consultar', 'SVO', alcance)];
+    const operacionais = {
+      ADMINISTRADOR: [...adm, ...svo('OPERACAO')],
+      GESTOR_FROTA: adm,
+      GESTOR_SVO: [...proprio, ...svo('UNIDADES')],
+      SOLICITANTE: proprio,
+      MOTORISTA_FROTA: [c('viagens.consultar', 'ADM', 'VINCULADO')],
+      MOTORISTA_SVO: [c('viagens.consultar', 'SVO', 'VINCULADO')],
+      INTEGRANTE_SVO: [c('coletas_svo.consultar_designadas', 'SVO', 'VINCULADO')],
+      PERSONALIZADO: [],
+    }[perfil];
+    return [...avisos, ...operacionais];
+  },
+} }));
 vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn() } }));
 vi.mock('../models/notificacaoModel', () => ({
   notificacaoModel: { listar: vi.fn(), contarNaoLidas: vi.fn(), marcarLida: vi.fn(), marcarNaoLidas: vi.fn() },
 }));
 
 import { app } from '../app';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { LISTA_PERFIS, PERFIS, type Perfil } from '../constants/perfis';
-import { ACESSO_POR_PERFIL } from '../constants/referenciasNotificacao';
+import { OPERACAO_DA_REFERENCIA, type ReferenciaNotificacao, type VinculoComRegistro } from '../constants/referenciasNotificacao';
 import { notificacaoModel } from '../models/notificacaoModel';
 import { unidadeModel } from '../models/unidadeModel';
 import { authService } from '../services/authService';
 
+// Tipo ausente: o perfil não tem acesso a esse registro
+const ACESSO_POR_PERFIL: Record<Perfil, Partial<Record<ReferenciaNotificacao, VinculoComRegistro>>> = {
+  ADMINISTRADOR: { SOLICITACAO_VIAGEM: 'gestao', VIAGEM_FROTA: 'gestao', SOLICITACAO_SVO: 'gestao', ORDEM_SVO: 'gestao' },
+  GESTOR_FROTA: { SOLICITACAO_VIAGEM: 'gestao', VIAGEM_FROTA: 'gestao' },
+  // Administrativo: só o que ele mesmo pediu. SVO: exige a associação à unidade (notificacaoService)
+  GESTOR_SVO: { SOLICITACAO_VIAGEM: 'solicitante', VIAGEM_FROTA: 'solicitante', SOLICITACAO_SVO: 'gestao', ORDEM_SVO: 'gestao' },
+  SOLICITANTE: { SOLICITACAO_VIAGEM: 'solicitante', VIAGEM_FROTA: 'solicitante' },
+  MOTORISTA_FROTA: { VIAGEM_FROTA: 'condutor' },
+  MOTORISTA_SVO: { ORDEM_SVO: 'condutor' },
+  INTEGRANTE_SVO: { ORDEM_SVO: 'designado' },
+  PERSONALIZADO: {},
+};
+
 const modelo = vi.mocked(notificacaoModel);
 const entrarComo = (perfil: Perfil) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({ id: 7, perfil } as never);
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({ id: 7, perfil }) as never);
 
 type Metodo = 'get' | 'patch';
 const chamar = (metodo: Metodo, caminho: string, corpo?: object) => {
@@ -71,7 +110,12 @@ describe('Acesso', () => {
     vi.mocked(unidadeModel.estaAssociadoPorNome).mockResolvedValue(associado);
     for (const [metodo, caminho, corpo] of ROTAS) await chamar(metodo, caminho, corpo);
 
-    const escopo = { usuarioId: 7, operacoes, acesso: ACESSO_POR_PERFIL[perfil] };
+    const acesso = Object.fromEntries(
+      (Object.entries(ACESSO_POR_PERFIL[perfil]) as [ReferenciaNotificacao, VinculoComRegistro][])
+        .filter(([tipo]) => (operacoes as readonly string[]).includes(OPERACAO_DA_REFERENCIA[tipo]))
+        .map(([tipo, vinculo]) => [tipo, [vinculo]]),
+    );
+    const escopo = { usuarioId: 7, operacoes, acesso };
     for (const funcao of [modelo.listar, modelo.contarNaoLidas, modelo.marcarLida, modelo.marcarNaoLidas]) {
       expect(funcao).toHaveBeenCalled();
       for (const [recebido] of funcao.mock.calls) expect(recebido).toEqual(escopo);
@@ -101,7 +145,7 @@ describe('GET /notificacoes', () => {
   it('usa 20 por página e responde o contrato do front', async () => {
     const res = await chamar('get', '');
     expect(res.body).toEqual({ itens: [], proximo_cursor: null, nao_lidas: 3, versao: '3-120' });
-    expect(modelo.listar).toHaveBeenCalledWith(expect.anything(), { limite: 20 });
+    expect(modelo.listar).toHaveBeenCalledWith(expect.anything(), { limite: 20 }, {});
   });
 
   it('o cursor devolvido serve para a página seguinte, com os microssegundos', async () => {
@@ -111,7 +155,7 @@ describe('GET /notificacoes', () => {
     expect(body.proximo_cursor).toBe('2026-11-24T17:00:00.123456Z|42');
 
     await chamar('get', `?cursor=${encodeURIComponent(body.proximo_cursor)}`);
-    expect(modelo.listar).toHaveBeenLastCalledWith(expect.anything(), { limite: 20, cursor: proximo });
+    expect(modelo.listar).toHaveBeenLastCalledWith(expect.anything(), { limite: 20, cursor: proximo }, {});
     expect(modelo.listar.mock.calls[0]![1]).toEqual({ limite: 1, apenasNaoLidas: true });
   });
 
@@ -182,9 +226,9 @@ describe('PATCH de leitura', () => {
 
   it('marca todas explicitamente ou só os IDs apresentados', async () => {
     expect((await chamar('patch', '/ler-todas')).body).toEqual({ atualizadas: 2, nao_lidas: 3, versao: '3-120' });
-    expect(modelo.marcarNaoLidas).toHaveBeenLastCalledWith(expect.anything(), { ids: undefined });
+    expect(modelo.marcarNaoLidas).toHaveBeenLastCalledWith(expect.anything(), { ids: undefined }, {});
     await chamar('patch', '/ler-todas', { ids: [4, 42] });
-    expect(modelo.marcarNaoLidas).toHaveBeenLastCalledWith(expect.anything(), { ids: [4, 42] });
+    expect(modelo.marcarNaoLidas).toHaveBeenLastCalledWith(expect.anything(), { ids: [4, 42] }, {});
     expect((await chamar('patch', '/ler-todas', { ate_id: 42 })).status).toBe(400);
     expect((await chamar('patch', '/ler-todas', { ids: [] })).status).toBe(400);
   });
@@ -192,7 +236,7 @@ describe('PATCH de leitura', () => {
   it('marca as da referência', async () => {
     const res = await chamar('patch', '/referencia/lida', { referencia_tipo: 'VIAGEM_FROTA', referencia_id: 108 });
     expect(res.body).toEqual({ atualizadas: 2, nao_lidas: 3, versao: '3-120' });
-    expect(modelo.marcarNaoLidas).toHaveBeenCalledWith(expect.anything(), { referencia: { tipo: 'VIAGEM_FROTA', id: 108 } });
+    expect(modelo.marcarNaoLidas).toHaveBeenCalledWith(expect.anything(), { referencia: { tipo: 'VIAGEM_FROTA', id: 108 } }, {});
     expect(modelo.marcarLida).not.toHaveBeenCalled();
   });
 

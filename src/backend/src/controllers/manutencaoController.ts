@@ -1,4 +1,5 @@
 import type { Request, Response } from 'express';
+import { historicoManutencaoQuerySchema } from '../validators/historicoPaginadoSchema';
 import { manutencaoService } from '../services/manutencaoService';
 import {
   criarManutencaoSchema,
@@ -7,7 +8,14 @@ import {
 } from '../validators/manutencaoSchemas';
 import { idParamSchema } from '../validators/comuns';
 import { AppError } from '../errors/AppError';
-import { usuarioAutenticado } from '../middlewares/autenticar';
+import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar';
+import { consultarComAutorizacao, type AutorizacaoAtual } from '../services/autorizacaoService';
+
+function exigirConsulta(ator: AutorizacaoAtual): void {
+  if (!ator.concessoes.some(({ codigo }) => codigo === 'manutencoes.consultar')) {
+    throw new AppError('Você não tem permissão para acessar este recurso', 403);
+  }
+}
 
 export const manutencaoController = {
   async criar(req: Request, res: Response): Promise<void> {
@@ -60,10 +68,21 @@ export const manutencaoController = {
     res.status(204).send();
   },
 
-  async listarPorVeiculo(req: Request, res: Response): Promise<void> {
-    const { id: veiculoId } = idParamSchema.parse({ id: req.params.veiculoId });
+  async listar(req: Request, res: Response): Promise<void> {
+    const historico = await consultarComAutorizacao(tokenDaRequisicao(req), (ator, trx) => {
+      exigirConsulta(ator);
+      return manutencaoService.listar(historicoManutencaoQuerySchema.parse(req.query), ator, trx);
+    });
+    res.json(historico);
+  },
 
-    const manutencoes = await manutencaoService.listarPorVeiculo(veiculoId);
+  async listarPorVeiculo(req: Request, res: Response): Promise<void> {
+    const manutencoes = await consultarComAutorizacao(tokenDaRequisicao(req), (ator, trx) => {
+      exigirConsulta(ator);
+      const { id: veiculoId } = idParamSchema.parse({ id: req.params.veiculoId });
+      return manutencaoService.listarPorVeiculo(veiculoId, ator, trx);
+    });
+
     res.json(manutencoes);
   },
 };

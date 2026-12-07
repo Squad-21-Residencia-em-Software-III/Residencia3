@@ -5,6 +5,7 @@ import type { Perfil } from '../types/usuario';
 import {
   abasDeVeiculos,
   abasDeViagens,
+  autorizacaoPode,
   operacoesAgendaveis,
   PERMISSOES,
   perfilPode,
@@ -13,6 +14,7 @@ import {
   podeVerDetalhesDaFrota,
 } from './permissoes';
 import type { Permissao } from './permissoes';
+import type { AutorizacaoEfetiva } from '../types/classesAcesso';
 
 const { ADMINISTRADOR, GESTOR_FROTA, GESTOR_SVO, SOLICITANTE, MOTORISTA_FROTA, MOTORISTA_SVO } =
   PERFIS;
@@ -121,8 +123,11 @@ describe('matriz de permissões por perfil', () => {
     }
   });
 
-  it('Veículos: todos consultam; o Solicitante não vê detalhes; gestores cadastram', () => {
-    expect(quemPode('veiculos.acessar')).toEqual(LISTA_PERFIS.filter((perfil) => perfil !== PERFIS.INTEGRANTE_SVO));
+  it('Veículos: gestores e motoristas consultam, como na API; o Solicitante não; gestores cadastram', () => {
+    // SCRUM-326: espelha `GET /veiculos` (matrizAcesso.test.ts no backend)
+    expect(quemPode('veiculos.acessar')).toEqual(
+      LISTA_PERFIS.filter((perfil) => perfil !== PERFIS.INTEGRANTE_SVO && perfil !== SOLICITANTE),
+    );
     expect(perfilPode(SOLICITANTE, 'veiculos.detalhes')).toBe(false);
     expect(ordenar(quemPode('veiculos.cadastrar'))).toEqual(
       ordenar([ADMINISTRADOR, GESTOR_FROTA, GESTOR_SVO]),
@@ -263,5 +268,42 @@ describe('gestão de motoristas (SCRUM-308)', () => {
       expect(podeGerenciarMotorista(perfil, 'SVO')).toBe(false);
     }
     expect(podeGerenciarMotorista(null, 'FROTA')).toBe(false);
+  });
+});
+
+describe('autorizacaoPode — RBAC dinâmico (SCRUM-419)', () => {
+  const baseAuth: AutorizacaoEfetiva = {
+    modo: 'RBAC_DINAMICO',
+    versao_autorizacao: 1,
+    classe: { id: 10, nome: 'Personalizada', codigo_legado: null, versao_permissoes: 1, protegida: false },
+    operacoes: ['SVO'],
+    associado_svo: true,
+    capacidades: [],
+    condicionadas: [],
+  };
+
+  it('permite /solicitacoes (aba SVO) para classe exclusivamente SVO sem liberar listagem ADM', () => {
+    const authSvo: AutorizacaoEfetiva = {
+      ...baseAuth,
+      capacidades: [
+        { codigo: 'solicitacoes_svo.consultar', modulo: 'solicitacoes_svo', operacao: 'SVO', alcance: 'UNIDADES', reservada: false },
+      ],
+    };
+    expect(autorizacaoPode(authSvo, 'solicitacoes.acessar')).toBe(true);
+    expect(autorizacaoPode(authSvo, 'triagemSvo.acessar')).toBe(true);
+    expect(autorizacaoPode(authSvo, 'solicitacoes.listarTodas')).toBe(false);
+    expect(autorizacaoPode(authSvo, 'solicitacoes.criar')).toBe(false);
+  });
+
+  it('mantém /solicitacoes bloqueado para classe que só possui solicitacoes_adm.consultar_proprias (SCRUM-326)', () => {
+    const authMotorista: AutorizacaoEfetiva = {
+      ...baseAuth,
+      operacoes: ['ADM'],
+      associado_svo: false,
+      capacidades: [
+        { codigo: 'solicitacoes_adm.consultar_proprias', modulo: 'solicitacoes_adm', operacao: 'ADM', alcance: 'PROPRIO', reservada: false },
+      ],
+    };
+    expect(autorizacaoPode(authMotorista, 'solicitacoes.acessar')).toBe(false);
   });
 });

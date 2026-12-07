@@ -196,8 +196,10 @@ export function SeletorLocalMapa({
     ? recursoAtivo('portalSvo') && recursoAtivo('mapasSvo')
     : recursoAtivo(operacao === 'SVO' ? 'mapasSvo' : 'mapasInternos');
   const mostrarAtalhos = mapasAtivos && !modoPublico && (exibirAtalhosUnidades ?? true);
-  const placeholderEfetivo =
-    placeholder ??
+  // SCRUM-327: o texto longo (446 px) era cortado no campo (~200 px) em qualquer largura de tela.
+  // O placeholder fica curto e o exemplo completo continua no title (passar o mouse).
+  const placeholderEfetivo = placeholder ?? (modoPublico ? 'CEP ou endereço' : 'Endereço ou CEP');
+  const dicaEfetiva = placeholder ??
     (modoPublico
       ? 'Digite o CEP (ex.: 49015-110) ou informe o endereço manualmente'
       : 'Digite um endereço ou CEP (ex.: Av. Tancredo Neves ou 49015-110)');
@@ -857,7 +859,7 @@ export function SeletorLocalMapa({
 
         {coordenadas && (
           <span
-            className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-800"
+            className="inline-flex items-center gap-1 rounded-full bg-success-bg px-2.5 py-0.5 text-xs font-medium text-success"
             data-testid="seletor-local-badge-coordenadas"
           >
             <MapPin size={12} aria-hidden="true" />
@@ -866,7 +868,7 @@ export function SeletorLocalMapa({
         )}
         {!coordenadas && mapasAtivos && valor.trim() !== '' && (
           <span
-            className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-900"
+            className="inline-flex items-center gap-1 rounded-full bg-warning-bg px-2.5 py-0.5 text-xs font-medium text-warning"
             data-testid="seletor-local-badge-sem-ponto"
           >
             Sem ponto no mapa
@@ -879,7 +881,7 @@ export function SeletorLocalMapa({
         <div className="relative flex-1">
           <Search
             size={16}
-            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400"
+            className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-text-subtle"
             aria-hidden="true"
           />
           <input
@@ -904,10 +906,11 @@ export function SeletorLocalMapa({
               oferecerPontoPeloTexto();
             }}
             placeholder={placeholderEfetivo}
+            title={dicaEfetiva}
             disabled={desabilitado}
             autoComplete="off"
             className={cn(
-              'min-h-[42px] w-full rounded-md border-[1.5px] border-border bg-surface py-2.5 pr-9 pl-9 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0',
+              'min-h-[42px] w-full rounded-md border-[1.5px] border-control-border bg-surface py-2.5 pr-9 pl-9 font-sans text-sm text-text-secondary transition-colors duration-150 outline-none focus:border-primary focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:bg-surface-alt disabled:opacity-70 md:min-h-0',
               erro && 'border-danger focus:border-danger',
             )}
           />
@@ -954,7 +957,7 @@ export function SeletorLocalMapa({
                     )}
                   >
                     <span className="leading-snug font-medium">{textoOpcao}</span>
-                    <span className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                    <span className="flex flex-wrap items-center gap-2 text-xs text-text-muted">
                       <span>
                         {item.fonte === 'viaCEP'
                           ? 'ViaCEP'
@@ -964,7 +967,7 @@ export function SeletorLocalMapa({
                       </span>
                       {!item.coordenadas && <span>· sem coordenadas automáticas</span>}
                       {fora === true && (
-                        <span className="font-medium text-amber-700">· fora de Sergipe</span>
+                        <span className="font-medium text-warning">· fora de Sergipe</span>
                       )}
                     </span>
                   </li>
@@ -994,10 +997,7 @@ export function SeletorLocalMapa({
           {mapasAtivos && exibicaoMapa === 'expansivel' && (
             <button
               type="button"
-              onClick={() => {
-                setMapaIndisponivel(false);
-                setMapaExpandido((aberto) => !aberto);
-              }}
+              onClick={() => setMapaExpandido((aberto) => !aberto)}
               disabled={desabilitado}
               aria-expanded={mapaExpandido}
               className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border border-border-strong bg-surface px-3 py-2 text-xs font-semibold text-text-strong transition-colors hover:border-primary/50 hover:bg-primary-soft/60 hover:text-primary disabled:cursor-not-allowed disabled:opacity-60 sm:flex-none md:min-h-0"
@@ -1033,7 +1033,7 @@ export function SeletorLocalMapa({
             Informar coordenadas manualmente
           </button>
           {coordenadas && !coordenadasAbertas && (
-            <span className="text-xs whitespace-nowrap text-slate-500">
+            <span className="text-xs whitespace-nowrap text-text-muted">
               ({coordenadas.latitude}, {coordenadas.longitude})
             </span>
           )}
@@ -1102,7 +1102,7 @@ export function SeletorLocalMapa({
           className="flex flex-wrap items-center gap-1.5"
           aria-label="Atalhos de unidades institucionais"
         >
-          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600">
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-text-muted">
             <Building2 size={12} aria-hidden="true" />
             Atalhos:
           </span>
@@ -1130,12 +1130,12 @@ export function SeletorLocalMapa({
       {foraDeSergipe && (
         <div
           role="alert"
-          className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950"
+          className="flex flex-col gap-2 rounded-lg border border-warning/35 bg-warning-bg p-3 text-xs text-warning"
         >
           <div className="flex items-start gap-2">
             <AlertTriangle
               size={16}
-              className="mt-0.5 shrink-0 text-amber-700"
+              className="mt-0.5 shrink-0 text-warning"
               aria-hidden="true"
             />
             <p className="leading-relaxed">
@@ -1143,13 +1143,13 @@ export function SeletorLocalMapa({
               mapa está correto antes de prosseguir.
             </p>
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-amber-950">
+          <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-warning">
             <input
               type="checkbox"
               disabled={desabilitado}
               checked={confirmouForaDeSergipe}
               onChange={(evento) => setConfirmouForaDeSergipe(evento.target.checked)}
-              className="h-4 w-4 rounded border-amber-400 text-amber-700 focus:ring-amber-500"
+              className="h-4 w-4 rounded border-warning/50 text-warning focus:ring-warning"
             />
             <span>Confirmo que o local realmente fica fora de Sergipe</span>
           </label>
@@ -1165,8 +1165,8 @@ export function SeletorLocalMapa({
         className={!aviso ? 'sr-only' : cn(
             'rounded-md px-3 py-2 text-xs leading-relaxed',
             aviso.tom === 'alerta'
-              ? 'border border-amber-200 bg-amber-50 text-amber-900'
-              : 'border border-slate-200 bg-slate-50 text-slate-700',
+              ? 'border border-warning/30 bg-warning-bg text-warning'
+              : 'border border-border bg-surface-alt text-text-strong',
         )}
       >
         {aviso?.texto}
@@ -1269,7 +1269,7 @@ export function SeletorLocalMapa({
         </div>
       )}
 
-      {dica && !erro && <p id={inputId + '-dica'} className="text-xs text-slate-500">{dica}</p>}
+      {dica && !erro && <p id={inputId + '-dica'} className="text-xs text-text-muted">{dica}</p>}
       {erro && (
         <p id={inputId + '-erro'} role="alert" className="text-xs font-medium text-danger">
           {erro}
@@ -1281,6 +1281,7 @@ export function SeletorLocalMapa({
         <div className="flex flex-col gap-1.5">
           <MapaBase
             onIndisponivel={() => setMapaIndisponivel(true)}
+            onDisponivel={() => setMapaIndisponivel(false)}
             altura={alturaMapa}
             centroInicial={
               coordenadas
@@ -1319,7 +1320,7 @@ export function SeletorLocalMapa({
             tituloAcessivel={`Mapa para seleção de ${label}`}
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
             <span>
               {mapaIndisponivel ? 'Informe o endereço no campo de texto ou preencha as coordenadas.'
                 : 'Clique no mapa ou arraste o marcador para ajustar o ponto.'}

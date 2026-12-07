@@ -1,12 +1,12 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { dashboardController } from '../controllers/dashboardController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 
 export const dashboardRoutes = Router();
 
-// RF17: o dashboard é do Gestor de Frota e do Administrador
-dashboardRoutes.use(autenticar, autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA));
+// RF17 / SCRUM-400 / SCRUM-418: cada operação (ADM/SVO) depende da concessão efetiva
+// dashboard.indicadores e da associação SVO quando o alcance SVO é UNIDADES.
+dashboardRoutes.use(autenticar, exigirCapacidade('dashboard.indicadores'));
 
 dashboardRoutes.get('/', dashboardController.consultar);

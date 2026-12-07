@@ -11,6 +11,11 @@ vi.mock('../services/authService', () => ({
     usuarioDoToken: vi.fn(),
   },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 
 describe('Disponibilidade SVO - tratamento HTTP real', () => {
   it('retorna HTTP 400 quando o serviço rejeita período encerrado', async () => {

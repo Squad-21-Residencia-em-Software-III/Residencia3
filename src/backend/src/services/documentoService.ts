@@ -1,41 +1,33 @@
 import { hojeCivil } from '../constants/cnh';
+import type { Knex } from 'knex';
 import {
-  DIAS_ALERTA_VENCIMENTO,
   documentoModel,
-  type DocumentoComVencimento,
+  type PaginaVencimentos,
+  type StatusVencimento,
+  type TipoFrota,
 } from '../models/documentoModel';
 
-export type StatusVencimento =
-  | 'VENCIDO'
-  | 'PROXIMO_VENCIMENTO'
-  | 'VALIDO'
-  | 'REVISAO_CADASTRAL';
+export type { StatusVencimento };
+export type DocumentoComAlerta = PaginaVencimentos['itens'][number];
 
-export interface DocumentoComAlerta extends DocumentoComVencimento {
-  status_vencimento: StatusVencimento;
-}
-
-function definirStatus(dias: number | null): StatusVencimento {
-  if (dias === null) return 'REVISAO_CADASTRAL';
-  if (dias < 0) {
-    return 'VENCIDO';
-  }
-
-  if (dias <= DIAS_ALERTA_VENCIMENTO) {
-    return 'PROXIMO_VENCIMENTO';
-  }
-
-  return 'VALIDO';
+export interface FiltrosVencimentos {
+  situacao?: StatusVencimento | 'ALERTAS';
+  pagina?: number;
+  limite?: number;
 }
 
 export const documentoService = {
-  async listarVencimentos(agora: Date = new Date()): Promise<DocumentoComAlerta[]> {
+  async listarVencimentos(
+    frotas: TipoFrota[],
+    filtros: FiltrosVencimentos,
+    conexao?: Knex,
+    agora: Date = new Date()
+  ): Promise<PaginaVencimentos> {
     // Dia civil em Brasília, o mesmo da lista de motoristas e das operações
-    const documentos = await documentoModel.listarVencimentos(hojeCivil(agora));
-
-    return documentos.map((documento) => ({
-      ...documento,
-      status_vencimento: definirStatus(documento.dias_para_vencimento),
-    }));
+    return documentoModel.listarVencimentos({
+      hoje: hojeCivil(agora),
+      ...filtros,
+      frotas,
+    }, conexao);
   },
 };

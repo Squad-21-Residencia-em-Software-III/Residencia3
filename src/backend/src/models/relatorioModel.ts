@@ -62,10 +62,10 @@ const COMO_TEXTO = (coluna: string, apelido: string) => db.raw(`to_char(${coluna
 export const consultasRelatorio = {
   // Mesmo critério de período do dashboard: saída efetiva ou, na falta dela, a prevista.
   // O escopo de frota das viagens é dado pelos tipos de operação permitidos ao perfil.
-  viagens(tipos: TipoOperacao[], periodo: PeriodoRelatorio, limite: number): Knex.QueryBuilder {
-    const consulta = db
+  viagens(tipos: TipoOperacao[], periodo: PeriodoRelatorio, limite: number, conexao: Knex = db): Knex.QueryBuilder {
+    const consulta = conexao
       .select(...COLUNAS_DE_VIAGENS)
-      .from(db.raw(`(${VIAGENS_UNIFICADAS_SQL}) AS viagens`))
+      .from(conexao.raw(`(${VIAGENS_UNIFICADAS_SQL}) AS viagens`))
       .whereIn('tipo_operacao', tipos);
 
     periodoPorInstante(consulta, 'COALESCE(data_hora_efetiva_saida, inicio_previsto)', periodo);
@@ -73,8 +73,8 @@ export const consultasRelatorio = {
     return consulta.orderByRaw('COALESCE(data_hora_efetiva_saida, inicio_previsto) DESC NULLS LAST, id DESC').limit(limite);
   },
 
-  abastecimentos(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[]): Knex.QueryBuilder {
-    const consulta = db('abastecimentos as a')
+  abastecimentos(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[], conexao: Knex = db): Knex.QueryBuilder {
+    const consulta = conexao('abastecimentos as a')
       .leftJoin('veiculos as v', 'v.id', 'a.veiculo_id')
       .leftJoin('motoristas as m', 'm.id', 'a.motorista_id')
       .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
@@ -95,12 +95,14 @@ export const consultasRelatorio = {
 
     restringirFrota(consulta, tiposFrota);
     periodoPorData(consulta, 'a.data_abastecimento', periodo);
+    // Excluídos logicamente não entram no relatório
+    consulta.whereNull('a.excluido_em');
 
     return consulta.orderBy('a.data_abastecimento', 'desc').orderBy('a.id', 'desc').limit(limite);
   },
 
-  manutencoes(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[]): Knex.QueryBuilder {
-    const consulta = db('manutencoes as ma')
+  manutencoes(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[], conexao: Knex = db): Knex.QueryBuilder {
+    const consulta = conexao('manutencoes as ma')
       .leftJoin('veiculos as v', 'v.id', 'ma.veiculo_id')
       .leftJoin('fornecedores as f', 'f.id', 'ma.fornecedor_id')
       .select(
@@ -121,8 +123,8 @@ export const consultasRelatorio = {
     return consulta.orderBy('ma.data_manutencao', 'desc').orderBy('ma.id', 'desc').limit(limite);
   },
 
-  multas(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[]): Knex.QueryBuilder {
-    const consulta = db('multas as mu')
+  multas(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[], conexao: Knex = db): Knex.QueryBuilder {
+    const consulta = conexao('multas as mu')
       .leftJoin('veiculos as v', 'v.id', 'mu.veiculo_id')
       .leftJoin('motoristas as m', 'm.id', 'mu.motorista_id')
       .leftJoin('usuarios as u', 'u.id', 'm.usuario_id')
@@ -149,19 +151,19 @@ export const consultasRelatorio = {
 };
 
 export const relatorioModel = {
-  async viagens(tipos: TipoOperacao[], periodo: PeriodoRelatorio, limite: number): Promise<LinhaRelatorio[]> {
-    return consultasRelatorio.viagens(tipos, periodo, limite);
+  async viagens(tipos: TipoOperacao[], periodo: PeriodoRelatorio, limite: number, conexao: Knex = db): Promise<LinhaRelatorio[]> {
+    return consultasRelatorio.viagens(tipos, periodo, limite, conexao);
   },
 
-  async abastecimentos(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[]): Promise<LinhaRelatorio[]> {
-    return consultasRelatorio.abastecimentos(periodo, limite, tiposFrota);
+  async abastecimentos(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[], conexao: Knex = db): Promise<LinhaRelatorio[]> {
+    return consultasRelatorio.abastecimentos(periodo, limite, tiposFrota, conexao);
   },
 
-  async manutencoes(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[]): Promise<LinhaRelatorio[]> {
-    return consultasRelatorio.manutencoes(periodo, limite, tiposFrota);
+  async manutencoes(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[], conexao: Knex = db): Promise<LinhaRelatorio[]> {
+    return consultasRelatorio.manutencoes(periodo, limite, tiposFrota, conexao);
   },
 
-  async multas(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[]): Promise<LinhaRelatorio[]> {
-    return consultasRelatorio.multas(periodo, limite, tiposFrota);
+  async multas(periodo: PeriodoRelatorio, limite: number, tiposFrota: TipoFrota[], conexao: Knex = db): Promise<LinhaRelatorio[]> {
+    return consultasRelatorio.multas(periodo, limite, tiposFrota, conexao);
   },
 };

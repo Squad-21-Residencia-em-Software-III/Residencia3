@@ -18,11 +18,36 @@ export interface Abastecimento {
   // Campos calculados / joins de exibição para a interface (Figma)
   veiculo_placa?: string;
   veiculo_modelo?: string;
-  motorista_nome?: string;
+  veiculo_tipo_frota?: 'ADMINISTRATIVA' | 'SVO';
+  motorista_nome?: string | null;
   valor_litro?: number; // valor_total / litros
   preco_por_litro?: number; // computado pela API REST (valor_total / litros)
   consumo_kml?: number; // km rodados / litros
   status?: 'CONFIRMADO' | 'PENDENTE';
+  /** Calculado pela API para quem consulta: pode editar/excluir este registro. */
+  pode_alterar?: boolean;
+  pode_editar?: boolean;
+  pode_excluir?: boolean;
+}
+
+/** Colunas que a API de abastecimentos sabe ordenar (sempre no servidor). */
+export type ColunaOrdenacaoAbastecimento =
+  | 'codigo'
+  | 'data'
+  | 'veiculo'
+  | 'condutor'
+  | 'litros'
+  | 'valor_total'
+  | 'posto';
+
+/** Corpo de PATCH /abastecimentos/:id. O veículo não é editável. */
+export interface AtualizarAbastecimentoInput {
+  motorista_id?: number;
+  data_abastecimento?: string;
+  quilometragem?: number;
+  litros?: number;
+  valor_total?: number;
+  posto_combustivel?: string;
 }
 
 export interface NovoAbastecimentoInput {

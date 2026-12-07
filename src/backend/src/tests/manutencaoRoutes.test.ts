@@ -2,7 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 // Os serviços destas suítes são simulados; os registros consultados pelo controle de frota também.
-vi.mock('../config/database', () => ({ db: () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }) }));
+vi.mock('../config/database', () => ({ db: Object.assign(
+  () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }),
+  { transaction: (executar: (trx: unknown) => unknown) => executar({}) },
+) }));
 
 import { PERFIS, type Perfil } from '../constants/perfis';
 
@@ -12,8 +15,15 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
+
 vi.mock('../services/manutencaoService', () => ({
   manutencaoService: {
+    listar: vi.fn(),
     criar: vi.fn(),
     atualizar: vi.fn(),
     atualizarStatus: vi.fn(),
@@ -194,7 +204,7 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
       expect(resposta.status).toBe(200);
       expect(resposta.body).toHaveLength(1);
       expect(resposta.body[0].veiculo_placa).toBe('IAI-2026');
-      expect(manutencaoService.listarPorVeiculo).toHaveBeenCalledWith(1);
+      expect(manutencaoService.listarPorVeiculo).toHaveBeenCalledWith(1, expect.anything(), {});
     });
 
     it('deve retornar 403 se o perfil for GESTOR_SVO', async () => {
@@ -217,6 +227,90 @@ describe('Rotas de Manutenções (/api/manutencoes)', () => {
 
       expect(resposta.status).toBe(403);
       expect(manutencaoService.listarPorVeiculo).not.toHaveBeenCalled();
+    });
+  });
+// SCRUM-404: histórico consolidado e paginado
+  describe('GET /api/manutencoes', () => {
+    const pagina = { dados: [{ id: 1 }], paginacao: { pagina: 2, limite: 50, total: 51, totalPaginas: 2 } };
+
+    it('repassa paginação e filtros validados ao service, com o autor', async () => {
+      autenticarComo(PERFIS.GESTOR_FROTA, 9);
+      vi.mocked(manutencaoService.listar).mockResolvedValueOnce(pagina as never);
+      const resposta = await request(app)
+        .get('/api/manutencoes?pagina=2&limite=50&veiculo_id=1&tipo_manutencao=PREVENTIVA&status=CONCLUIDA&data_inicio=2026-01-01&data_fim=2026-12-31&busca=oleo')
+        .set('Authorization', token);
+      expect(resposta.status).toBe(200);
+      expect(resposta.body).toEqual(pagina);
+      expect(manutencaoService.listar).toHaveBeenCalledWith(
+        {
+          pagina: 2,
+          limite: 50,
+          veiculo_id: 1,
+          tipo_manutencao: 'PREVENTIVA',
+          status: 'CONCLUIDA',
+          data_inicio: '2026-01-01',
+          data_fim: '2026-12-31',
+          busca: 'oleo',
+          ordenar: 'data',
+          direcao: 'desc',
+        },
+        expect.objectContaining({ id: 9,
+          concessoes: expect.arrayContaining([expect.objectContaining({ codigo: 'manutencoes.consultar', operacao: 'ADM' })]),
+        }), {}
+      );
+    });
+
+    it('usa página 1 e limite 100 por padrão', async () => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(manutencaoService.listar).mockResolvedValueOnce(pagina as never);
+      await request(app).get('/api/manutencoes').set('Authorization', token);
+      expect(manutencaoService.listar).toHaveBeenCalledWith(
+        { pagina: 1, limite: 100, ordenar: 'data', direcao: 'desc' },
+        expect.anything(),
+        {}
+      );
+    });
+
+    it.each([
+      'limite=501',
+      'pagina=0',
+      'veiculo_id=x',
+      'extra=1',
+      'tipo_manutencao=OUTRA',
+      'status=CANCELADA',
+      'data_inicio=2026-05-10&data_fim=2026-05-01',
+      'ordenar=manutencoes.id',
+      'direcao=up',
+    ])('rejeita %s', async (q) => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      const resposta = await request(app).get(`/api/manutencoes?${q}`).set('Authorization', token);
+      expect(resposta.status).toBe(400);
+      expect(manutencaoService.listar).not.toHaveBeenCalled();
+    });
+
+    it('recusa perfil sem acesso', async () => {
+      autenticarComo(PERFIS.MOTORISTA_FROTA);
+      const resposta = await request(app).get('/api/manutencoes').set('Authorization', token);
+      expect(resposta.status).toBe(403);
+    });
+  });
+
+  describe('ordenação de GET /api/manutencoes', () => {
+    it('repassa coluna e direção validadas', async () => {
+      autenticarComo(PERFIS.ADMINISTRADOR);
+      vi.mocked(manutencaoService.listar).mockResolvedValueOnce({
+        dados: [],
+        paginacao: { pagina: 1, limite: 100, total: 0, totalPaginas: 0 },
+      } as never);
+      const resposta = await request(app)
+        .get('/api/manutencoes?ordenar=custo&direcao=asc')
+        .set('Authorization', token);
+      expect(resposta.status).toBe(200);
+      expect(manutencaoService.listar).toHaveBeenCalledWith(
+        expect.objectContaining({ ordenar: 'custo', direcao: 'asc' }),
+        expect.anything(),
+        {}
+      );
     });
   });
 });

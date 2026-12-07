@@ -110,7 +110,7 @@ export function ToastNotificacao() {
             <button
               type="button"
               onClick={aoAbrir}
-              className="cursor-pointer rounded-md bg-primary px-2.5 py-1 font-display text-xs font-semibold text-white transition-colors hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              className="cursor-pointer rounded-md bg-action-primary px-2.5 py-1 font-display text-xs font-semibold text-on-action transition-colors hover:bg-action-primary-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             >
               Abrir
             </button>

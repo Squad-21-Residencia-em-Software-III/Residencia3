@@ -1,9 +1,9 @@
 import type { Knex } from 'knex';
 import type { z } from 'zod';
 import { db } from '../config/database';
-import { PERFIS } from '../constants/perfis';
 import { LIMITE_LINHAS_EXPORTACAO } from '../constants/relatorios';
 import { AppError } from '../errors/AppError';
+import { carregarAutorizacao, concessaoDaOperacao, operacaoDaFrota } from './autorizacaoService';
 import { gerarCsv } from '../exportadores/csvExportador';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import {
@@ -79,8 +79,9 @@ export async function exportarEvidenciasGeograficas(
   lerEvidenciasExportaveis: LerEvidenciasExportaveis,
 ) {
   const referencia = referenciaHistoricoSchema.parse(entrada);
-  const gestor = referencia.operacao === 'ADMINISTRATIVA' ? PERFIS.GESTOR_FROTA : PERFIS.GESTOR_SVO;
-  if (autor.perfil !== PERFIS.ADMINISTRADOR && autor.perfil !== gestor) {
+  const operacao = operacaoDaFrota(referencia.operacao);
+  const ator = await carregarAutorizacao(autor.id, db).catch(() => null);
+  if (!ator || !operacao || !concessaoDaOperacao(ator, 'historico_gps.exportar', operacao)) {
     throw new AppError('Perfil sem permissão para exportar evidências.', 403, 'HISTORICO_EXPORTACAO_NEGADA');
   }
   // Leitura autorizada, validação e auditoria ocorrem atomicamente na transação;

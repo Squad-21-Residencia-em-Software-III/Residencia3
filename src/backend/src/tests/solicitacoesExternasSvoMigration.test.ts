@@ -573,4 +573,17 @@ describe('Contrato de banco, migration e privilégios de solicitações externas
       /nao pode ter privilegio DELETE sobre as tabelas protegidas de solicitacoes externas SVO/
     );
   });
+
+  it('migration SCRUM-411 (cnpj_solicitante) não usa IF EXISTS/IF NOT EXISTS cegos e bloqueia rollback com CNPJ persistido', () => {
+    const caminho411 = path.resolve(
+      __dirname,
+      '../../database/migrations/20261206000000_scrum_411_cnpj_portal_svo.js',
+    );
+    const fonte411 = fs.readFileSync(caminho411, 'utf-8');
+    expect(fonte411).not.toMatch(/\bIF\s+EXISTS\b/i);
+    expect(fonte411).not.toMatch(/\bIF\s+NOT\s+EXISTS\b/i);
+    expect(fonte411).toContain('ADD COLUMN cnpj_solicitante char(14)');
+    expect(fonte411).toContain('cnpj_solicitante = NULL');
+    expect(fonte411).toContain('SCRUM-411: rollback bloqueado');
+  });
 });

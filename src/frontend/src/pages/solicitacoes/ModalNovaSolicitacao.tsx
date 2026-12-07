@@ -119,7 +119,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
   };
 
   return (
-    <Modal onClose={fechar} bloquearFechamento={salvando} title="Nova Solicitação de Viagem" maxWidth={comParadas ? '720px' : '560px'}>
+    <Modal onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false} title="Nova Solicitação de Viagem" maxWidth={comParadas ? '720px' : '560px'}>
       <form onSubmit={handleSubmit} className="grid gap-4">
         {erro && <Alert tone="danger">{erro}</Alert>}
 
@@ -206,10 +206,7 @@ export function ModalNovaSolicitacao({ onClose, onSalvar }: ModalNovaSolicitacao
           <input type="checkbox" checked={materialSensivel} onChange={(e) => setMaterialSensivel(e.target.checked)} />
           Transporte de material sensível
         </label>
-        <div className="mt-2 flex justify-end gap-2 border-t border-slate-100 pt-3">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
+        <div className="mt-2 flex justify-end gap-2 border-t border-divider pt-3">
           <Button variant="primary" type="submit" disabled={salvando}>
             {salvando ? 'Cadastrando...' : 'Cadastrar Solicitação'}
           </Button>

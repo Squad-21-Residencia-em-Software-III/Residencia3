@@ -12,8 +12,10 @@ import {
   type HistoricoGeografico,
   type SegmentoHistorico,
 } from '../../services/api/historicoGeograficoApi';
+import type { AutorizacaoEfetiva } from '../../types/classesAcesso';
 import type { PontoRotaMapa } from '../../types/mapa';
 import { PERFIS, type Perfil } from '../../types/usuario';
+import { autorizacaoPodeNaFrota, usePermissao } from '../../utils/permissoes';
 import type { Viagem } from '../../types/viagem';
 import {
   camadasDoHistorico,
@@ -49,9 +51,17 @@ export function viagemTemHistorico(viagem: Pick<Viagem, 'status' | 'data_hora_ef
   return viagem.status === 'CONCLUIDA' || (viagem.status === 'CANCELADA' && Boolean(viagem.data_hora_efetiva_saida));
 }
 
-export function podeVerHistorico(perfil: Perfil | undefined, viagem: Pick<Viagem, 'tipo_operacao'>): boolean {
+export function podeVerHistorico(
+  perfil: Perfil | undefined,
+  viagem: Pick<Viagem, 'tipo_operacao'>,
+  autorizacao?: AutorizacaoEfetiva | null,
+): boolean {
   const ligado = viagem.tipo_operacao === 'SVO' ? recursoAtivo('mapasSvo') : recursoAtivo('mapasInternos');
-  return ligado && perfil !== undefined && PERFIS_QUE_VEEM[viagem.tipo_operacao].includes(perfil);
+  if (!ligado) return false;
+  if (autorizacao !== undefined) {
+    return autorizacaoPodeNaFrota(autorizacao, 'historicoGps.consultar', viagem.tipo_operacao);
+  }
+  return perfil !== undefined && PERFIS_QUE_VEEM[viagem.tipo_operacao].includes(perfil);
 }
 
 const MENSAGEM_ESTADO: Record<Exclude<HistoricoGeografico['estadoEvidencias'], 'DISPONIVEL'>, string> = {
@@ -138,14 +148,20 @@ function pontosDaViagem(viagem: Viagem): PontoRotaMapa[] {
 }
 
 export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
-  const { usuario, versaoSessao } = useAuth();
+  const { usuario, autorizacao, versaoSessao } = useAuth();
+  const { podeNaFrota } = usePermissao();
   const referencia = { operacao: viagem.tipo_operacao, id: viagem.id };
   const contexto = JSON.stringify([usuario?.id ?? null, usuario?.perfil ?? null, versaoSessao, referencia.operacao, referencia.id]);
   const [estado, setEstado] = useState<Estado>({ fase: 'inicial' });
   const [contextoRenderizado, setContextoRenderizado] = useState(contexto);
   const [ocupado, setOcupado] = useState<'pagina' | 'exportacao' | null>(null);
   const [aviso, setAviso] = useState('');
-  const podeExportar = usuario !== null && PERFIS_QUE_EXPORTAM[viagem.tipo_operacao].includes(usuario.perfil);
+  const podeConsultar = podeVerHistorico(usuario?.perfil, viagem, autorizacao);
+  const podeExportar =
+    usuario !== null &&
+    (autorizacao !== undefined
+      ? podeNaFrota('historicoGps.exportar', viagem.tipo_operacao)
+      : PERFIS_QUE_EXPORTAM[viagem.tipo_operacao].includes(usuario.perfil));
 
   // Cada consulta, página ou exportação pertence a uma geração. Fechar o painel, recomeçar a consulta,
   // perder o acesso ou trocar de conta abre outra geração: resposta da geração antiga é descartada.
@@ -193,7 +209,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
   };
 
   const carregar = async (motivo?: string) => {
-    if (!podeVerHistorico(usuario?.perfil, viagem)) return;
+    if (!podeConsultar) return;
     invalidar();
     const minha = geracao.current;
     const meuContexto = contexto;
@@ -220,7 +236,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
   };
 
   const carregarMais = async () => {
-    if (!podeVerHistorico(usuario?.perfil, viagem)) return;
+    if (!podeConsultar) return;
     const atual = estadoAtual.current;
     if (trava.current || atual.fase !== 'pronto' || !atual.cursor) return;
     trava.current = true;
@@ -293,7 +309,7 @@ export function HistoricoGeograficoViagem({ viagem }: { viagem: Viagem }) {
     }
   };
 
-  if (!podeVerHistorico(usuario?.perfil, viagem)) return null;
+  if (!podeConsultar) return null;
 
   return (
     <section aria-labelledby={`historico-${viagem.tipo_operacao}-${viagem.id}`} className="space-y-3">

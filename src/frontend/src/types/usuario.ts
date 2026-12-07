@@ -12,11 +12,21 @@ export const PERFIS = {
   MOTORISTA_FROTA: 'MOTORISTA_FROTA',
   MOTORISTA_SVO: 'MOTORISTA_SVO',
   INTEGRANTE_SVO: 'INTEGRANTE_SVO',
+  PERSONALIZADO: 'PERSONALIZADO',
 } as const;
+
+export type PerfilLegado =
+  | 'ADMINISTRADOR'
+  | 'SOLICITANTE'
+  | 'GESTOR_FROTA'
+  | 'GESTOR_SVO'
+  | 'MOTORISTA_FROTA'
+  | 'MOTORISTA_SVO'
+  | 'INTEGRANTE_SVO';
 
 export type Perfil = (typeof PERFIS)[keyof typeof PERFIS];
 
-export const LISTA_PERFIS: Perfil[] = [
+export const LISTA_PERFIS: PerfilLegado[] = [
   PERFIS.ADMINISTRADOR,
   PERFIS.SOLICITANTE,
   PERFIS.GESTOR_FROTA,
@@ -26,7 +36,14 @@ export const LISTA_PERFIS: Perfil[] = [
   PERFIS.INTEGRANTE_SVO,
 ];
 
-export type TipoUsuario = 'ADMINISTRADOR' | 'SOLICITANTE' | 'GESTOR_FROTA' | 'GESTOR_SVO' | 'MOTORISTA' | 'INTEGRANTE_SVO';
+export type TipoUsuario =
+  | 'ADMINISTRADOR'
+  | 'SOLICITANTE'
+  | 'GESTOR_FROTA'
+  | 'GESTOR_SVO'
+  | 'MOTORISTA'
+  | 'INTEGRANTE_SVO'
+  | 'PERSONALIZADO';
 
 export const LABELS_PERFIS: Record<Perfil, string> = {
   ADMINISTRADOR: 'Administrador',
@@ -36,6 +53,7 @@ export const LABELS_PERFIS: Record<Perfil, string> = {
   MOTORISTA_FROTA: 'Motorista Frota',
   MOTORISTA_SVO: 'Motorista SVO',
   INTEGRANTE_SVO: 'Integrante SVO',
+  PERSONALIZADO: 'Classe personalizada',
 };
 
 export const DESCRICAO_PERFIS: Record<Perfil, string> = {
@@ -46,6 +64,7 @@ export const DESCRICAO_PERFIS: Record<Perfil, string> = {
   MOTORISTA_FROTA: 'Registro de viagens, abastecimentos e consulta dos veículos vinculados.',
   MOTORISTA_SVO: 'Visualização das ordens alocadas e atualização do andamento no SVO.',
   INTEGRANTE_SVO: 'Consulta das coletas designadas individualmente.',
+  PERSONALIZADO: 'Permissões definidas dinamicamente pela classe de usuário vinculada.',
 };
 
 /**
@@ -64,19 +83,55 @@ export interface Usuario {
   email: string; // varchar(255), notNullable, unique (lower)
   tipo_usuario: TipoUsuario; // varchar(50), notNullable
   perfil: Perfil; // varchar(50), notNullable
+  perfil_acesso_id?: number;
+  classe_nome?: string | null;
   ativo: boolean; // boolean, notNullable
+  removido_em?: string | null;
+  removido_por?: number | null;
+  motivo_remocao?: string | null;
+}
+
+export function nomeClasseDoUsuario(
+  usuario: Pick<Usuario, 'perfil' | 'classe_nome'> | null | undefined,
+): string {
+  if (!usuario) return '';
+  return usuario.classe_nome?.trim() || LABELS_PERFIS[usuario.perfil] || usuario.perfil;
+}
+
+export type EstrategiaRemocaoUsuario =
+  | 'AUTOMATICA'
+  | 'EXCLUSAO_FISICA'
+  | 'ARQUIVAMENTO_DEFINITIVO';
+
+export interface ElegibilidadeRemocaoUsuario {
+  usuario_id: number;
+  pode_remover: boolean;
+  estrategia_permitida: 'EXCLUSAO_FISICA' | 'ARQUIVAMENTO_DEFINITIVO' | 'BLOQUEADO';
+  bloqueios: Array<{ codigo: string; mensagem: string }>;
+  dependencias_historicas: Array<{ categoria: string; quantidade: number; descricao: string }>;
+  possui_assinaturas_push: number;
+}
+
+export interface ResultadoRemocaoUsuario {
+  id: number;
+  estrategia: 'EXCLUSAO_FISICA' | 'ARQUIVAMENTO_DEFINITIVO';
+  removido_em: string;
+  sessoes_revogadas: true;
+  push_removidos: number;
 }
 
 export interface NovoUsuarioInput {
   nome: string;
   email: string;
   senha: string;
-  perfil: Perfil;
+  perfil?: Perfil;
+  perfil_acesso_id?: number;
 }
 
 export interface AtualizarUsuarioInput {
   nome?: string;
   email?: string;
   perfil?: Perfil;
+  perfil_acesso_id?: number;
   ativo?: boolean;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -14,12 +14,19 @@ import {
   TableToolbar,
   type BadgeTone,
 } from '../components/ui';
-import { LABELS_PERFIS, type Perfil, type Usuario } from '../types/usuario';
+import {
+  nomeClasseDoUsuario,
+  type Perfil,
+  type ResultadoRemocaoUsuario,
+  type Usuario,
+} from '../types/usuario';
+import { usePermissao } from '../utils/permissoes';
 import { mensagemDeErro } from '../services/api/http';
 import { usuariosApi } from '../services/api/usuariosApi';
 import { useAuth } from '../contexts/AuthContext';
 import { ModalUsuario } from './usuarios/ModalUsuario';
 import { ModalRedefinirSenha } from './usuarios/ModalRedefinirSenha';
+import { ModalRemoverUsuario } from './usuarios/ModalRemoverUsuario';
 import { GestoresUnidadesSecao } from './usuarios/GestoresUnidadesSecao';
 import { LocalizacaoUnidadesSecao } from './usuarios/LocalizacaoUnidadesSecao';
 
@@ -30,8 +37,10 @@ type FiltroCategoria =
   | 'GESTOR_SVO'
   | 'MOTORISTA_FROTA'
   | 'MOTORISTA_SVO'
+  | 'INTEGRANTE_SVO'
   | 'SOLICITANTE'
-  | 'INATIVOS';
+  | 'INATIVOS'
+  | 'REMOVIDOS';
 
 function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
   switch (perfil) {
@@ -39,6 +48,7 @@ function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
       return 'purple';
     case 'GESTOR_FROTA':
     case 'GESTOR_SVO':
+    case 'PERSONALIZADO':
       return 'info';
     case 'MOTORISTA_FROTA':
     case 'MOTORISTA_SVO':
@@ -50,8 +60,22 @@ function obterBadgeTonePerfil(perfil: Perfil): BadgeTone {
 }
 
 export default function UsuariosPage() {
-  const { usuario: usuarioLogado } = useAuth();
+  const { usuario, versaoSessao, geracaoSessao } = useAuth();
+  return <GestaoUsuarios key={`${usuario?.id}:${usuario?.perfil}:${versaoSessao}:${geracaoSessao}`} />;
+}
+
+function GestaoUsuarios() {
+  const { usuario: usuarioLogado, versaoSessao, geracaoSessao } = useAuth();
+  const { pode } = usePermissao();
+  const podeCriarUsuario = pode('usuarios.criar');
+  const podeEditarUsuario = pode('usuarios.editar');
+  const podeAlterarAtividade = pode('usuarios.alterarAtividade');
+  const podeRedefinirSenha = pode('usuarios.redefinirSenha');
+  const podeRemoverUsuario = pode('usuarios.remover');
+  const podeGerenciarGestores = pode('unidades.gerenciarGestores');
+  const podeEditarLocalizacao = pode('unidades.editarLocalizacao');
   const usuarioLogadoId = usuarioLogado?.id ?? 1;
+  const chaveSessao = `${usuarioLogado?.id ?? ''}:${usuarioLogado?.perfil ?? ''}:${versaoSessao ?? ''}:${geracaoSessao ?? ''}`;
 
   const [usuarios, setUsuarios] = useState<Usuario[]>([]);
   const [carregando, setCarregando] = useState(true);
@@ -60,16 +84,46 @@ export default function UsuariosPage() {
   const [filtro, setFiltro] = useState<FiltroCategoria>('TODOS');
   const [busca, setBusca] = useState('');
   const [pagina, setPagina] = useState(1);
+  // SCRUM-326: força nova consulta mesmo quando filtros e busca não mudam.
+  const [recarga, setRecarga] = useState(0);
   const [totalRegistros, setTotalRegistros] = useState(0);
   const [filtrosAbertosMobile, setFiltrosAbertosMobile] = useState(false);
 
   const [modalUsuarioAberto, setModalUsuarioAberto] = useState(false);
   const [usuarioEditando, setUsuarioEditando] = useState<Usuario | null>(null);
   const [usuarioRedefinirSenha, setUsuarioRedefinirSenha] = useState<Usuario | null>(null);
+  const [usuarioRemovendo, setUsuarioRemovendo] = useState<Usuario | null>(null);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
+  const timerFeedbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requisicaoListaRef = useRef(0);
+  const requisicaoMetricasRef = useRef(0);
+  const montadoRef = useRef(true);
+  const sessaoAtivaRef = useRef(chaveSessao);
+
+  const contextoValido = useCallback(
+    (sessaoInicial: string) => montadoRef.current && sessaoAtivaRef.current === sessaoInicial,
+    [],
+  );
+
+  useEffect(() => {
+    montadoRef.current = true;
+    return () => {
+      montadoRef.current = false;
+      requisicaoListaRef.current += 1;
+      requisicaoMetricasRef.current += 1;
+      if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    sessaoAtivaRef.current = chaveSessao;
+    requisicaoListaRef.current += 1;
+    requisicaoMetricasRef.current += 1;
+  }, [chaveSessao]);
 
   const exibirFeedback = (msg: string, isError = false) => {
+    if (timerFeedbackRef.current) clearTimeout(timerFeedbackRef.current);
     if (isError) {
       setMensagemErro(msg);
       setMensagemSucesso(null);
@@ -77,7 +131,7 @@ export default function UsuariosPage() {
       setMensagemSucesso(msg);
       setMensagemErro(null);
     }
-    setTimeout(() => {
+    timerFeedbackRef.current = setTimeout(() => {
       setMensagemSucesso(null);
       setMensagemErro(null);
     }, 4000);
@@ -91,6 +145,8 @@ export default function UsuariosPage() {
   });
 
   const carregarMetricasGlobais = useCallback(async () => {
+    const idReq = ++requisicaoMetricasRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       const [resAtivos, resInativos, resMotFrota, resMotSvo] = await Promise.all([
         usuariosApi.listar({ ativo: true, limite: 1 }),
@@ -98,6 +154,7 @@ export default function UsuariosPage() {
         usuariosApi.listar({ perfil: 'MOTORISTA_FROTA', limite: 1 }),
         usuariosApi.listar({ perfil: 'MOTORISTA_SVO', limite: 1 }),
       ]);
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoMetricasRef.current) return;
       const totalAtivos = resAtivos.paginacao.total;
       const totalInativos = resInativos.paginacao.total;
       const totalMotoristas = resMotFrota.paginacao.total + resMotSvo.paginacao.total;
@@ -110,15 +167,20 @@ export default function UsuariosPage() {
     } catch {
       // Ignora erro ao obter métricas secundárias
     }
-  }, []);
+  }, [contextoValido]);
 
   const carregarUsuarios = useCallback(async () => {
+    const idReq = ++requisicaoListaRef.current;
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       setCarregando(true);
       let perfilQuery: Perfil | undefined;
       let ativoQuery: boolean | undefined;
+      let somenteRemovidosQuery: boolean | undefined;
 
-      if (filtro === 'INATIVOS') {
+      if (filtro === 'REMOVIDOS') {
+        somenteRemovidosQuery = true;
+      } else if (filtro === 'INATIVOS') {
         ativoQuery = false;
       } else if (filtro !== 'TODOS') {
         perfilQuery = filtro as Perfil;
@@ -130,16 +192,21 @@ export default function UsuariosPage() {
         busca: busca.trim() || undefined,
         perfil: perfilQuery,
         ativo: ativoQuery,
+        somente_removidos: somenteRemovidosQuery,
       });
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setUsuarios(resposta.dados);
       setTotalRegistros(resposta.paginacao.total);
       setErroCarga(null);
     } catch (error) {
+      if (!contextoValido(sessaoInicial) || idReq !== requisicaoListaRef.current) return;
       setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (contextoValido(sessaoInicial) && idReq === requisicaoListaRef.current) {
+        setCarregando(false);
+      }
     }
-  }, [pagina, busca, filtro]);
+  }, [pagina, busca, filtro, recarga, contextoValido]);
 
   useEffect(() => {
     carregarUsuarios();
@@ -155,31 +222,70 @@ export default function UsuariosPage() {
     nome: string;
     email: string;
     senha?: string;
-    perfil: Perfil;
+    perfil?: Perfil;
+    perfil_acesso_id?: number;
     ativo?: boolean;
   }) => {
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       if (usuarioEditando) {
+        const classeMudou =
+          dados.perfil_acesso_id !== undefined &&
+          dados.perfil_acesso_id !== usuarioEditando.perfil_acesso_id;
         await usuariosApi.atualizar(usuarioEditando.id, {
           nome: dados.nome,
           email: dados.email,
           perfil: dados.perfil,
+          perfil_acesso_id: dados.perfil_acesso_id,
           ativo: dados.ativo,
         });
-        exibirFeedback(`Usuário "${dados.nome}" atualizado com sucesso.`);
+        if (!contextoValido(sessaoInicial)) return;
+        const buscaAtiva = busca.trim().toLowerCase();
+        const ocultoPorBusca =
+          Boolean(buscaAtiva) &&
+          !dados.nome.toLowerCase().includes(buscaAtiva) &&
+          !dados.email.toLowerCase().includes(buscaAtiva);
+        const ocultoPorFiltro =
+          (filtro === 'INATIVOS' && dados.ativo !== false) ||
+          filtro === 'REMOVIDOS' ||
+          (filtro !== 'TODOS' && filtro !== 'INATIVOS' && filtro !== dados.perfil);
+        const avisoD49 = classeMudou
+          ? ' O access token anterior foi invalidado para aplicar a nova classe (D49).'
+          : '';
+        exibirFeedback(
+          ocultoPorFiltro || ocultoPorBusca
+            ? `Usuário "${dados.nome}" atualizado com sucesso.${avisoD49} O registro não aparece nesta listagem devido aos filtros ativos.`
+            : `Usuário "${dados.nome}" atualizado com sucesso.${avisoD49}`,
+        );
       } else {
         await usuariosApi.criar({
           nome: dados.nome,
           email: dados.email,
           senha: dados.senha || '',
           perfil: dados.perfil,
+          perfil_acesso_id: dados.perfil_acesso_id,
         });
-        exibirFeedback(`Usuário "${dados.nome}" cadastrado com sucesso.`);
+        if (!contextoValido(sessaoInicial)) return;
+        // SCRUM-314: o perfil de motorista só entra na lista de Motoristas depois da CNH.
+        const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
+        exibirFeedback(
+          motorista
+            ? `Usuário "${dados.nome}" cadastrado com sucesso. Para aparecer em Motoristas e ser escalado, cadastre a CNH em Motoristas.`
+            : `Usuário "${dados.nome}" cadastrado com sucesso.`,
+        );
       }
       setUsuarioEditando(null);
-      carregarUsuarios();
+      if (!usuarioEditando) {
+        // SCRUM-326: a lista é paginada por nome e pode estar filtrada; o novo cadastro só aparece
+        // garantido buscando pelo e-mail (único), na primeira página e sem filtro de perfil.
+        setFiltro('TODOS');
+        setBusca(dados.email);
+        setPagina(1);
+      }
+      setRecarga((n) => n + 1);
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
@@ -190,28 +296,47 @@ export default function UsuariosPage() {
       exibirFeedback('Você não pode desativar a sua própria conta de administrador.', true);
       return;
     }
+    const sessaoInicial = sessaoAtivaRef.current;
     try {
       await usuariosApi.atualizar(usuario.id, { ativo: !usuario.ativo });
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(
         `Usuário "${usuario.nome}" foi ${!usuario.ativo ? 'ativado' : 'desativado'} com sucesso.`,
       );
       carregarUsuarios();
       carregarMetricasGlobais();
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
     }
   };
 
   const handleSalvarNovaSenha = async (novaSenha: string) => {
     if (!usuarioRedefinirSenha) return;
+    const sessaoInicial = sessaoAtivaRef.current;
+    const nomeUsuario = usuarioRedefinirSenha.nome;
     try {
       await usuariosApi.redefinirSenha(usuarioRedefinirSenha.id, novaSenha);
-      exibirFeedback(`Senha do usuário "${usuarioRedefinirSenha.nome}" redefinida com sucesso.`);
+      if (!contextoValido(sessaoInicial)) return;
+      exibirFeedback(`Senha do usuário "${nomeUsuario}" redefinida com sucesso.`);
       setUsuarioRedefinirSenha(null);
     } catch (error) {
+      if (!contextoValido(sessaoInicial)) return;
       exibirFeedback(mensagemDeErro(error), true);
       throw error;
     }
+  };
+
+  const handleUsuarioRemovido = (resultado: ResultadoRemocaoUsuario) => {
+    const nome = usuarioRemovendo?.nome ?? `#${resultado.id}`;
+    setUsuarioRemovendo(null);
+    exibirFeedback(
+      resultado.estrategia === 'EXCLUSAO_FISICA'
+        ? `Usuário "${nome}" excluído definitivamente com registro em auditoria.`
+        : `Usuário "${nome}" arquivado definitivamente. Histórico, vínculos e auditoria foram preservados.`,
+    );
+    void carregarUsuarios();
+    void carregarMetricasGlobais();
   };
 
   return (
@@ -249,11 +374,15 @@ export default function UsuariosPage() {
               ? 'Carregando usuários...'
               : `${totalRegistros} usuário${totalRegistros === 1 ? '' : 's'} encontrado${totalRegistros === 1 ? '' : 's'}`
           }
-          newLabel="Novo Usuário"
-          onNew={() => {
-            setUsuarioEditando(null);
-            setModalUsuarioAberto(true);
-          }}
+          newLabel={podeCriarUsuario ? 'Novo Usuário' : undefined}
+          onNew={
+            podeCriarUsuario
+              ? () => {
+                  setUsuarioEditando(null);
+                  setModalUsuarioAberto(true);
+                }
+              : undefined
+          }
           onFilter={() => setFiltrosAbertosMobile((f) => !f)}
           isFilterActive={filtro !== 'TODOS' || Boolean(busca) || filtrosAbertosMobile}
         />
@@ -283,8 +412,10 @@ export default function UsuariosPage() {
               { value: 'GESTOR_SVO', label: 'Gestores SVO' },
               { value: 'MOTORISTA_FROTA', label: 'Motoristas de Frota' },
               { value: 'MOTORISTA_SVO', label: 'Motoristas SVO' },
+              { value: 'INTEGRANTE_SVO', label: 'Integrantes SVO' },
               { value: 'SOLICITANTE', label: 'Solicitantes' },
               { value: 'INATIVOS', label: 'Usuários Inativos' },
+              { value: 'REMOVIDOS', label: 'Arquivados / Removidos' },
             ]}
           />
 
@@ -309,7 +440,7 @@ export default function UsuariosPage() {
             <tr>
               <th>Usuário</th>
               <th>E-mail</th>
-              <th>Perfil</th>
+              <th>Classe / Perfil</th>
               <th>Categoria</th>
               <th>Status</th>
               <th className="text-right">Ações</th>
@@ -318,13 +449,13 @@ export default function UsuariosPage() {
           <tbody>
             {carregando ? (
               <tr>
-                <td colSpan={6} className="p-9 text-center text-slate-500">
+                <td colSpan={6} className="p-9 text-center text-text-muted">
                   Carregando lista de usuários da API...
                 </td>
               </tr>
             ) : erroCarga ? (
               <tr>
-                <td colSpan={6} className="p-9 text-center text-rose-600">
+                <td colSpan={6} className="p-9 text-center text-danger">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
                     <Button variant="outline" size="sm" onClick={carregarUsuarios}>
@@ -335,89 +466,120 @@ export default function UsuariosPage() {
               </tr>
             ) : usuarios.length === 0 ? (
               <tr>
-                <td colSpan={6} className="p-9 text-center text-slate-500">
+                <td colSpan={6} className="p-9 text-center text-text-muted">
                   Nenhum usuário encontrado com os filtros selecionados.
                 </td>
               </tr>
             ) : (
               usuarios.map((u) => {
                 const isProprio = u.id === usuarioLogadoId;
+                const isRemovido = Boolean(u.removido_em);
                 return (
                   <tr key={u.id}>
                     <td>
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-[10rem] items-center gap-2.5">
                         <Avatar name={u.nome} size={32} />
-                        <div>
-                          <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                            {u.nome}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 font-semibold break-normal text-text">
+                            <span>{u.nome}</span>
                             {isProprio && (
-                              <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[0.625rem] text-slate-500">
+                              <span className="shrink-0 whitespace-nowrap rounded-full border border-border bg-surface-alt px-1.5 py-0.5 text-[0.625rem] text-text-muted">
                                 Você
                               </span>
                             )}
                           </div>
-                          <div className="text-[0.6875rem] text-slate-500">ID #{u.id}</div>
+                          <div className="text-[0.6875rem] text-text-muted">
+                            ID #{u.id}
+                            {isRemovido && u.motivo_remocao ? ` • ${u.motivo_remocao}` : ''}
+                          </div>
                         </div>
                       </div>
                     </td>
                     <td>
-                      <span className="text-[0.8125rem] text-slate-500">{u.email}</span>
+                      <span className="text-[0.8125rem] text-text-muted">
+                        {isRemovido ? 'E-mail liberado (arquivado)' : u.email}
+                      </span>
                     </td>
                     <td>
-                      <Badge tone={obterBadgeTonePerfil(u.perfil)}>{LABELS_PERFIS[u.perfil]}</Badge>
+                      <Badge tone={obterBadgeTonePerfil(u.perfil)}>{nomeClasseDoUsuario(u)}</Badge>
                     </td>
                     <td>
-                      <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[0.6875rem] font-semibold text-slate-500">
+                      <span className="rounded border border-border bg-surface-alt px-2 py-0.5 text-[0.6875rem] font-semibold text-text-muted">
                         {u.tipo_usuario}
                       </span>
                     </td>
                     <td>
-                      <Badge tone={u.ativo ? 'success' : 'neutral'}>
-                        {u.ativo ? 'Ativo' : 'Inativo'}
+                      <Badge tone={isRemovido ? 'danger' : u.ativo ? 'success' : 'neutral'}>
+                        {isRemovido ? 'Arquivado' : u.ativo ? 'Ativo' : 'Inativo'}
                       </Badge>
                     </td>
                     <td className="text-right">
-                      <div className="inline-flex gap-1.5">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          title="Editar dados cadastrais"
-                          onClick={() => {
-                            setUsuarioEditando(u);
-                            setModalUsuarioAberto(true);
-                          }}
-                        >
-                          Editar
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          title="Redefinir senha de acesso"
-                          onClick={() => setUsuarioRedefinirSenha(u)}
-                        >
-                          Senha
-                        </Button>
-                        <Button
-                          variant={u.ativo && !isProprio ? 'danger-outline' : 'outline'}
-                          size="sm"
-                          disabled={isProprio}
-                          title={
-                            isProprio
-                              ? 'Você não pode desativar sua própria conta'
-                              : u.ativo
-                                ? 'Desativar usuário'
-                                : 'Ativar usuário'
-                          }
-                          onClick={() => handleAlternarStatus(u)}
-                          className={
-                            !isProprio && !u.ativo
-                              ? 'border-success text-success hover:bg-success-bg'
-                              : undefined
-                          }
-                        >
-                          {u.ativo ? 'Desativar' : 'Ativar'}
-                        </Button>
-                      </div>
+                      {isRemovido ? (
+                        <span className="text-xs text-text-muted">Somente rastreabilidade</span>
+                      ) : (
+                        <div className="inline-flex gap-1.5">
+                          {podeEditarUsuario && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              title="Editar dados cadastrais"
+                              onClick={() => {
+                                setUsuarioEditando(u);
+                                setModalUsuarioAberto(true);
+                              }}
+                            >
+                              Editar
+                            </Button>
+                          )}
+                          {podeRedefinirSenha && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              title="Redefinir senha de acesso"
+                              onClick={() => setUsuarioRedefinirSenha(u)}
+                            >
+                              Senha
+                            </Button>
+                          )}
+                          {podeAlterarAtividade && (
+                            <Button
+                              variant={u.ativo && !isProprio ? 'danger-outline' : 'outline'}
+                              size="sm"
+                              disabled={isProprio}
+                              title={
+                                isProprio
+                                  ? 'Você não pode desativar sua própria conta'
+                                  : u.ativo
+                                    ? 'Desativar usuário'
+                                    : 'Ativar usuário'
+                              }
+                              onClick={() => handleAlternarStatus(u)}
+                              className={
+                                !isProprio && !u.ativo
+                                  ? 'border-success text-success hover:bg-success-bg'
+                                  : undefined
+                              }
+                            >
+                              {u.ativo ? 'Desativar' : 'Ativar'}
+                            </Button>
+                          )}
+                          {podeRemoverUsuario && (
+                            <Button
+                              variant="danger-outline"
+                              size="sm"
+                              disabled={isProprio}
+                              title={
+                                isProprio
+                                  ? 'Você não pode remover sua própria conta'
+                                  : 'Remover usuário com segurança'
+                              }
+                              onClick={() => setUsuarioRemovendo(u)}
+                            >
+                              Remover
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -435,10 +597,10 @@ export default function UsuariosPage() {
       </Card>
 
       {/* Associação de gestores às unidades (BL15) — dados vêm da API */}
-      <GestoresUnidadesSecao onFeedback={exibirFeedback} />
+      {podeGerenciarGestores && <GestoresUnidadesSecao onFeedback={exibirFeedback} />}
 
-      {/* Endereço e coordenadas das unidades (SCRUM-279) — só Administrador */}
-      <LocalizacaoUnidadesSecao onFeedback={exibirFeedback} />
+      {/* Endereço e coordenadas das unidades (SCRUM-279) */}
+      {podeEditarLocalizacao && <LocalizacaoUnidadesSecao onFeedback={exibirFeedback} />}
 
       {/* Modal de Cadastro / Edição */}
       {modalUsuarioAberto && (
@@ -460,6 +622,22 @@ export default function UsuariosPage() {
           usuario={usuarioRedefinirSenha}
           onClose={() => setUsuarioRedefinirSenha(null)}
           onSalvar={handleSalvarNovaSenha}
+        />
+      )}
+
+      {/* Modal de Remoção Segura de Usuário (SCRUM-408) */}
+      {usuarioRemovendo && podeRemoverUsuario && (
+        <ModalRemoverUsuario
+          key={usuarioRemovendo.id}
+          usuario={usuarioRemovendo}
+          onClose={() => setUsuarioRemovendo(null)}
+          onRemovido={handleUsuarioRemovido}
+          onDesativado={(usuario) => {
+            setUsuarioRemovendo(null);
+            exibirFeedback(`Usuário "${usuario.nome}" desativado com sucesso.`);
+            void carregarUsuarios();
+            void carregarMetricasGlobais();
+          }}
         />
       )}
     </div>

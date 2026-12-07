@@ -6,6 +6,7 @@ import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import * as publicacao from '../services/publicacaoNotificacoes';
 import { usarBancoComExclusividade } from './exclusividadeNoBanco';
@@ -56,9 +57,19 @@ describe.skipIf(!habilitado)('SCRUM-231 A6 HTTP PostgreSQL descartável', { time
     unidade = h.id;
     await db('gestores_unidades').insert([{ unidade_id: unidade, usuario_id: gestor.id }, { unidade_id: l.id, usuario_id: outro.id }]);
   });
-  beforeEach(() => { configNotificacoes.ativas = true; env.fotosOdometroObrigatorias = false; });
-  afterEach(async () => { vi.restoreAllMocks(); configNotificacoes.ativas = false; env.excecoesOdometroAtivas = false;
-    if (ids.length) await db('notificacao_outbox').where({ referencia_tipo: 'VIAGEM_FROTA' }).whereIn('referencia_id', ids.splice(0)).del(); });
+  const recursosOriginais = env.recursosOperacionais;
+  beforeEach(() => {
+    env.recursosOperacionais = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'false' });
+    configNotificacoes.ativas = true;
+    env.fotosOdometroObrigatorias = false;
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    env.recursosOperacionais = recursosOriginais;
+    configNotificacoes.ativas = false;
+    env.excecoesOdometroAtivas = false;
+    if (ids.length) await db('notificacao_outbox').where({ referencia_tipo: 'VIAGEM_FROTA' }).whereIn('referencia_id', ids.splice(0)).del();
+  });
   afterAll(() => db.destroy());
   it('preserva solicitação e recursos, publica duas ocorrências efetivas e não reaplica retry antigo', async () => {
     const v = await viagem(); const antes = await db('solicitacoes_viagem').where({ id: v.s }).first(); const original = await registro(v.id);

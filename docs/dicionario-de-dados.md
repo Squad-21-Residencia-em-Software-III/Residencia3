@@ -20,10 +20,16 @@ Armazena os utilizadores com acesso ao sistema e as respetivas credenciais e per
 | `nome` | Varchar(255) | NOT NULL | Nome completo. |
 | `email` | Varchar(255) | NOT NULL, UNIQUE | Correio eletrónico (índice único em minúsculas). |
 | `senha` | Varchar(255) | NOT NULL | Palavra-passe encriptada. |
-| `tipo_usuario` | Varchar(50) | NOT NULL | Categoria base (Validação: se o perfil for MOTORISTA_*, o tipo é 'MOTORISTA'; para `INTEGRANTE_SVO` e demais perfis, coincide com `perfil`). |
-| `perfil` | Varchar(50) | NOT NULL | CHECK: `ADMINISTRADOR`, `SOLICITANTE`, `GESTOR_FROTA`, `GESTOR_SVO`, `MOTORISTA_FROTA`, `MOTORISTA_SVO`, `INTEGRANTE_SVO`. |
+| `tipo_usuario` | Varchar(50) | NOT NULL | Categoria operacional base (CHECK: se `perfil` for `MOTORISTA_*`, o tipo é `'MOTORISTA'`; para `INTEGRANTE_SVO`, `PERSONALIZADO` e demais perfis, coincide com `perfil`). |
+| `perfil` | Varchar(50) | NOT NULL | CHECK: `ADMINISTRADOR`, `SOLICITANTE`, `GESTOR_FROTA`, `GESTOR_SVO`, `MOTORISTA_FROTA`, `MOTORISTA_SVO`, `INTEGRANTE_SVO`, `PERSONALIZADO` (ampliado na `20261206200000_scrum_418_ativar_classes_personalizadas.js`; contas em classes personalizadas são proibidas pelo trigger de usar `ADMINISTRADOR`, `GESTOR_FROTA` ou `GESTOR_SVO`). |
 | `ativo` | Boolean | NOT NULL, DEFAULT true | Indica se a conta tem permissão de acesso. |
-| `versao_sessao` | Integer | NOT NULL, DEFAULT 1 | Versão da sessão ativa (CHECK: `>= 1`), incrementada na troca ou redefinição de senha para invalidar tokens anteriores. |
+| `versao_sessao` | Integer | NOT NULL, DEFAULT 1 | Versão da sessão ativa (CHECK: `>= 1`), incrementada na troca/redefinição de senha, remoção da conta ou alteração efetiva de permissões da classe (D50) para invalidar access e refresh tokens anteriores. |
+| `removido_em` | Timestamptz | NULLABLE | Instante do arquivamento definitivo de conta com histórico preservado (`SCRUM-408`; imutável após preenchido). |
+| `removido_por` | Integer | NULLABLE, FOREIGN KEY | Administrador responsável pelo arquivamento definitivo (`usuarios.id`, `ON DELETE RESTRICT`, obrigatoriamente `<> id`). |
+| `motivo_remocao` | Varchar(200) | NULLABLE | Motivo obrigatório do arquivamento definitivo (5 a 200 caracteres, sem caracteres de controle). |
+| `email_removido_sha256` | Char(64) | NULLABLE | Hash SHA-256 em minúsculas do e-mail original liberado no arquivamento definitivo (a coluna `email` passa a `removido+<id>@arquivado.fsph.invalid`, liberando reuso sem misturar identidades históricas). |
+
+A SCRUM-416 acrescenta `perfil_acesso_id`, `estado_perfil_acesso` e `versao_autorizacao` a `usuarios`, e `detalhes_rbac` a `auditorias`. As migrations aditivas da SCRUM-418 (`20261206190000_scrum_418_catalogo_e_funcoes_rbac.js` e `20261206200000_scrum_418_ativar_classes_personalizadas.js`) completam o catálogo de capacidades, atualizam as funções SQL de competência GPS e removem a FK transitória `fk_usuarios_perfil_acesso_legado`, mantendo `fk_usuarios_perfil_acesso_ativo` e a proteção concorrente do último administrador. Veja detalhes em [Persistência do RBAC dinâmico](scrum-416-persistencia-rbac.md) e [Homologação e Implantação RBAC](scrum-420-homologacao-e-implantacao-rbac.md).
 
 ## 3. Tabela: `veiculos`
 Registo dos veículos pertencentes à frota geral e ao Serviço de Verificação de Óbitos (SVO).
@@ -37,7 +43,7 @@ Registo dos veículos pertencentes à frota geral e ao Serviço de Verificação
 | `capacidade_maxima` | Integer | NOT NULL | Lotação de passageiros (frota administrativa) ou capacidade de corpos (SVO, 1 a 4) (CHECK: `>= 0`). |
 | `lotacao_cabine` | Integer | NULLABLE | Lotação de pessoas na cabine para veículos SVO, incluindo motorista (CHECK: `IS NULL OR >= 1`). |
 | `km_atual` | Integer | NOT NULL, DEFAULT 0 | Quilometragem atual do veículo (CHECK: `>= 0`). |
-| `status` | Varchar(30) | NOT NULL, DEFAULT 'DISPONIVEL' | CHECK: `DISPONIVEL`, `RESERVADO`, `EM_USO`, `MANUTENCAO`. |
+| `status` | Varchar(30) | NOT NULL, DEFAULT 'DISPONIVEL' | CHECK: `DISPONIVEL`, `RESERVADO`, `EM_USO`, `MANUTENCAO`, `INATIVO` (ampliado na migration `20261206190000_scrum_407_veiculo_inativo.js`). |
 
 ## 4. Tabela: `equipes_svo`
 Registo das equipas alocadas ao serviço SVO.
@@ -57,6 +63,7 @@ Registo de ações realizadas no sistema (logs de segurança).
 | `acao` | Varchar(255) | NOT NULL | Descrição da ação executada. |
 | `modulo` | Varchar(100) | NOT NULL | Módulo afetado pela ação. |
 | `data_hora` | Timestamptz | DEFAULT now() | Data e hora exatas da operação (com fuso horário). |
+| `detalhes` | JSONB | NULLABLE | Detalhes estruturados antes/depois para auditorias que precisam preservar os valores alterados. |
 
 ## 6. Tabela: `motoristas`
 Registo detalhado das habilitações dos utilizadores com perfil de condução.
@@ -111,6 +118,9 @@ Pedidos de deslocação da frota administrativa.
 | `data_chegada_desejada`| Timestamptz | NULLABLE, CHECK: `>= data_saida_desejada` | Fim planeado da viagem (com fuso horário). |
 | `status` | Varchar(30) | NOT NULL, DEFAULT 'PENDENTE_APROVACAO' | CHECK: `PENDENTE_APROVACAO`, `APROVADA`, `AGENDADA`, `CONCLUIDA`, `RECUSADA`, `CANCELADA`. |
 | `motivo_recusa` | Text | NULLABLE | Justificativa gravada na recusa da solicitação (migration 20261104133113). |
+| `excluida_em` | Timestamptz | NULLABLE, DEFAULT NULL | Instante da exclusão lógica da listagem operacional (SCRUM-317). Imutável após preenchimento; bloqueada se houver viagem vinculada ou status `APROVADA`/`AGENDADA`/`CONCLUIDA`. |
+| `excluida_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que registrou a exclusão lógica (`usuarios.id`, `ON DELETE RESTRICT`, SCRUM-317). |
+| `motivo_exclusao` | Varchar(200) | NULLABLE | Justificativa obrigatória (5 a 200 caracteres, sem caracteres de controle) gravada na exclusão lógica (SCRUM-317). |
 
 ## 10. Tabela: `solicitacoes_svo`
 
@@ -131,8 +141,11 @@ Triagem de pedidos para o Serviço de Verificação de Óbitos.
 | `criado_em` | Timestamptz | NOT NULL, DEFAULT now() | Data e hora do registo do chamado para ordenação da fila e cálculo de SLA. |
 | `confirmado_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que realizou a última confirmação (RESTRICT). Nulo em dados legados e limpo quando a solicitação volta à triagem. |
 | `confirmado_em` | Timestamptz | NULLABLE | Horário da última confirmação, definido pelo banco. Nulo em dados legados e limpo quando a solicitação volta à triagem. |
+| `excluida_em` | Timestamptz | NULLABLE, DEFAULT NULL | Instante da exclusão lógica da listagem operacional (SCRUM-317). Permitida somente em solicitações `INTERNA` sem ordem vinculada nos status `EM_TRIAGEM`, `RECUSADA` ou `CANCELADA`; imutável após preenchimento. |
+| `excluida_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que registrou a exclusão lógica (`usuarios.id`, `ON DELETE RESTRICT`, SCRUM-317). |
+| `motivo_exclusao` | Varchar(200) | NULLABLE | Justificativa obrigatória (5 a 200 caracteres, sem caracteres de controle) gravada na exclusão lógica (SCRUM-317). |
 
-Veja o [contrato BL27](bl27-triagem-confirmacao-svo.md) para confirmação e geração automática da ordem e o [contrato SCRUM-263](scrum-263-solicitacoes-externas-svo.md) para solicitações externas e dados protegidos.
+Veja o [contrato BL27](bl27-triagem-confirmacao-svo.md) para confirmação e geração automática da ordem, o [contrato SCRUM-263](scrum-263-solicitacoes-externas-svo.md) para solicitações externas e dados protegidos e a [especificação SCRUM-317](scrum-317-exclusao-logica-solicitacoes.md) para exclusão lógica rastreável.
 
 ## 11. Tabela: `escalas_svo`
 Planeamento de horários das equipas SVO.
@@ -211,13 +224,19 @@ Controlo de consumo de combustível da frota.
 | :--- | :--- | :--- | :--- |
 | `id` | Integer / Serial | PRIMARY KEY | Identificador do abastecimento. |
 | `veiculo_id` | Integer | FOREIGN KEY | Veículo abastecido (RESTRICT). |
-| `motorista_id` | Integer | FOREIGN KEY | Motorista que conduzia (RESTRICT). |
+| `motorista_id` | Integer | FOREIGN KEY | Motorista associado ao abastecimento, que pode ser diferente de quem o lançou (RESTRICT). |
+| `registrado_por_id` | Integer | FOREIGN KEY, NULLABLE legado | Usuário autenticado que lançou o registro (`usuarios.id`, `ON DELETE RESTRICT`); novos registros exigem este campo e o valor é imutável. Backfill só usa uma auditoria de criação inequívoca; legado ambíguo permanece nulo. |
 | `fornecedor_id` | Integer | FOREIGN KEY | Empresa que forneceu o combustível (RESTRICT). |
 | `data_abastecimento`| Date | NOT NULL | Data do evento. |
 | `quilometragem` | Integer | NOT NULL | CHECK: `>= 0`. |
 | `litros` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `valor_total` | Decimal(10,2) | NOT NULL | CHECK: `> 0`. |
 | `posto_combustivel` | Varchar(150) | NULLABLE | Nome comercial da estação de serviço. |
+| `excluido_em` | Timestamptz | NULLABLE | Quando o registro foi excluído logicamente. Nulo enquanto ativo. |
+| `excluido_por` | Integer | FOREIGN KEY, NULLABLE | Usuário que excluiu (RESTRICT). |
+| `motivo_exclusao` | Varchar(200) | NULLABLE | Motivo da exclusão (5 a 200 caracteres, sem caracteres de controle). |
+
+Os três campos de exclusão são preenchidos juntos ou ficam todos nulos. Excluído, o abastecimento sai das listagens, totais, consumo e relatórios e não pode mais ser alterado nem reativado; o veículo de um abastecimento nunca muda (gatilho `trg_proteger_abastecimento_excluido`).
 
 ## 14. Tabela: `viagens_frota`
 Execução efetiva das deslocações administrativas aprovadas.
@@ -413,7 +432,8 @@ Estrutura protegida 1:1 para dados pessoais, institucionais, clínicos, localiza
 | `nome_solicitante` | Varchar(150) | NULLABLE | Nome do cidadão ou representante da instituição solicitante (obrigatório enquanto não anonimizado/expurgado). |
 | `telefone_solicitante` | Varchar(30) | NULLABLE | Telefone de contato do solicitante (`^[0-9+() -]{8,30}$`, editável apenas enquanto em análise). |
 | `email_solicitante` | Varchar(255) | NULLABLE | Correio eletrónico de contato do solicitante (editável apenas enquanto em análise). |
-| `cpf_solicitante` | Char(11) | NULLABLE | CPF do solicitante com 11 dígitos numéricos (`^[0-9]{11}$`, proibidas sequências repetidas; imutável para `frotas_app`). |
+| `cpf_solicitante` | Char(11) | NULLABLE | CPF do solicitante (`PESSOA_FISICA`) ou do representante (`INSTITUICAO`), 11 dígitos numéricos (`^[0-9]{11}$`, proibidas sequências repetidas; imutável para `frotas_app`; mutuamente exclusivo com `cnpj_solicitante` em `SCRUM-411`). |
+| `cnpj_solicitante` | Char(14) | NULLABLE | CNPJ da instituição solicitante (`SCRUM-411`, obrigatório somente quando `INSTITUICAO` optar por CNPJ em vez de CPF; aceita formato numérico legado e alfanumérico vigente desde jul/2026 `^[0-9A-Z]{12}[0-9]{2}$`, imutável para `frotas_app`, removido na retenção). |
 | `tipo_solicitante` | Varchar(20) | NOT NULL | CHECK: `PESSOA_FISICA`, `INSTITUICAO` (`chk_solicitacoes_svo_dados_externos_tipo_instituicao`). |
 | `nome_instituicao` | Varchar(180) | NULLABLE | Nome da instituição solicitante (obrigatório quando `INSTITUICAO`; nulo quando `PESSOA_FISICA`). |
 | `nome_falecido` | Varchar(150) | NULLABLE | Nome da pessoa falecida (imutável para `frotas_app`; nulo apenas após anonimização/expurgo de retenção). |
@@ -483,6 +503,52 @@ Armazena exclusivamente o envelope cifrado autenticado (`AES-256-GCM`) de curta 
 | `criado_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante de geração do envelope temporário. |
 | `expira_em` | Timestamptz | NOT NULL | Limite estrito da janela de recuperação (`expira_em > criado_em` e `<= criado_em + interval '15 minutes'`). |
 | `descartada_em` | Timestamptz | NULLABLE | Preenchido no descarte explícito (revogação/expiração) para invalidar o envelope antes do prazo final. |
+
+## 27. Tabela: `solicitacoes_svo_recuperacoes_acesso`
+Controla códigos temporários de uso único emitidos no fluxo de recuperação assistida de acesso à solicitação externa SVO (`SCRUM-322`), após comprovação institucional de identidade por atendente autorizado.
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | Serial | PRIMARY KEY | Identificador único do registro de recuperação. |
+| `solicitacao_id` | Integer | NOT NULL, FOREIGN KEY | Referencia `solicitacoes_svo_credenciais_externas(solicitacao_id)` com `ON DELETE CASCADE` (expurgado automaticamente na retenção Fase 3). |
+| `codigo_digest` | Varchar(64) | NOT NULL, UNIQUE | Digest `HMAC-SHA-256` em hex minúsculo do código temporário de alta entropia (nunca texto puro). |
+| `versao_chave` | Integer | NOT NULL, DEFAULT 1 | Versão da chave dedicada (`CREDENCIAL_EXTERNA_SVO_KEY_VERSION`) usada no HMAC (`>= 1`). |
+| `canal_verificacao` | Varchar(30) | NOT NULL | Canal institucional usado para comprovar a identidade: `TELEFONE_CADASTRADO`, `EMAIL_CADASTRADO`, `PRESENCIAL_DOCUMENTAL`. |
+| `motivo` | Varchar(200) | NOT NULL | Justificativa da emissão (5 a 200 caracteres, sem caracteres de controle). |
+| `emitido_por` | Integer | NOT NULL, FOREIGN KEY | Atendente autorizado que emitiu o código (`usuarios.id`, `ON DELETE RESTRICT`). |
+| `emitido_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante da emissão do código. |
+| `expira_em` | Timestamptz | NOT NULL | Prazo de expiração (`expira_em > emitido_em` e `<= emitido_em + interval '2 hours'`; padrão de serviço: 30 minutos). |
+| `tentativas_falhas` | Integer | NOT NULL, DEFAULT 0 | Contador monotônico de tentativas com contato divergente (`0..5`; ao atingir 5, o código é cancelado automaticamente). |
+| `usado_em` | Timestamptz | NULLABLE | Preenchido atomicamente no resgate bem-sucedido (uso único; mutuamente exclusivo com `cancelado_em`). |
+| `cancelado_em` | Timestamptz | NULLABLE | Preenchido em substituição por nova emissão, revogação da credencial ou excesso de tentativas. |
+| `cancelado_motivo` | Varchar(120) | NULLABLE | Motivo obrigatório quando `cancelado_em IS NOT NULL`. |
+
+Restrições e índices adicionais:
+- `uq_svo_rec_acesso_ativo`: `UNIQUE (solicitacao_id) WHERE usado_em IS NULL AND cancelado_em IS NULL` (no máximo um código pendente por solicitação).
+- Triggers impedem emissão em solicitação interna, retida/anonimizada ou fora do prazo público, e garantem imutabilidade após uso ou cancelamento.
+
+## 28. Tabela: `solicitacoes_svo_credenciais_rotacionadas`
+Mantém as credenciais secretas emitidas por rotação após recuperação assistida concluída (`SCRUM-322`), preservando integralmente o modelo de menor privilégio sobre `solicitacoes_svo_credenciais_externas`.
+
+| Coluna | Tipo | Restrições / Notas | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | Serial | PRIMARY KEY | Identificador único da credencial rotacionada. |
+| `solicitacao_id` | Integer | NOT NULL, FOREIGN KEY | Referencia `solicitacoes_svo_credenciais_externas(solicitacao_id)` com `ON DELETE CASCADE` (expurgado na retenção Fase 3). |
+| `recuperacao_id` | Integer | NOT NULL, UNIQUE, FOREIGN KEY | Referencia `solicitacoes_svo_recuperacoes_acesso(id)` (`ON DELETE CASCADE`), garantindo proveniência 1:1 com uma recuperação concluída. |
+| `sequencia` | Integer | NOT NULL | Sequência crescente da credencial (`>= 2`; `UNIQUE (solicitacao_id, sequencia)`). |
+| `segredo_digest` | Varchar(64) | NOT NULL | Digest `HMAC-SHA-256` da nova credencial secreta de 256 bits (imutável para `frotas_app`). |
+| `algoritmo_digest` | Varchar(20) | NOT NULL, DEFAULT 'HMAC-SHA-256' | CHECK: `SHA-256`, `HMAC-SHA-256`. |
+| `versao_credencial` | Integer | NOT NULL, DEFAULT 1 | Versão da chave dedicada usada no digest (`>= 1`). |
+| `emitida_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Instante de emissão da credencial rotacionada. |
+| `ultimo_acesso_em` | Timestamptz | NULLABLE | Último acesso autenticado com sucesso por esta credencial. |
+| `revogada_em` | Timestamptz | NULLABLE | Instante de revogação irreversível (manual ou por nova rotação). |
+| `revogada_motivo` | Varchar(120) | NULLABLE | Motivo obrigatório quando `revogada_em IS NOT NULL`. |
+| `atualizado_em` | Timestamptz | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Última atualização de ciclo de vida (`>= emitida_em`). |
+
+Restrições e índices adicionais:
+- `uq_svo_cred_rot_ativa`: `UNIQUE (solicitacao_id) WHERE revogada_em IS NULL` (no máximo uma credencial rotacionada ativa por solicitação).
+- Triggers garantem que só exista inserção após conclusão da recuperação e revogação da credencial inicial, e que `segredo_digest` e `revogada_em` sejam imutáveis.
+
 
 
 

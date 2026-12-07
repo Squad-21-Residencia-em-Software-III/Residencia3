@@ -404,14 +404,14 @@ export default function CamadasRotaMapa({
                   e.stopPropagation();
                   onSelecionar(ativo ? null : { tipo: 'ponto', chave }, e.currentTarget);
                 }}
-                title={`${ponto.rotulo}${ponto.endereco ? ` — ${ponto.endereco}` : ''}`}
+                title={`${ponto.rotulo}${ponto.endereco ? `: ${ponto.endereco}` : ''}`}
                 aria-label={`Ver detalhes de ${ponto.rotulo}`}
                 aria-expanded={ativo}
                 className="group relative inline-flex cursor-pointer items-end rounded-md focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:outline-none"
               >
                 <img
                   src={PIN_FSPH_URL}
-                  alt={`${ponto.rotulo}${ponto.endereco ? ` — ${ponto.endereco}` : ''}`}
+                  alt={`${ponto.rotulo}${ponto.endereco ? `: ${ponto.endereco}` : ''}`}
                   className={`h-9 w-9 drop-shadow-md transition-transform group-hover:scale-110 ${ativo ? 'scale-110' : ''}`}
                   draggable={false}
                 />

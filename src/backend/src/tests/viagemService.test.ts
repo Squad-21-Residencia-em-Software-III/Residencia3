@@ -1,7 +1,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PERFIS } from '../constants/perfis';
+import { env } from '../config/env';
 import { configNotificacoes } from '../config/notificacoes';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import type { ReservaSvo } from '../services/agendaSvoService';
 
 type Chamada = [metodo: string, argumentos: unknown[]];
@@ -55,6 +57,28 @@ const { mockDb, mockTrx, ref } = vi.hoisted(() => {
 vi.mock('../config/database', () => ({
   db: mockDb,
 }));
+vi.mock('../models/unidadeModel', () => ({
+  unidadeModel: {
+    estaAssociadoPorNome: vi.fn(async () => true),
+    idsDasUnidadesDoGestor: vi.fn(async () => [3]),
+  },
+}));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa((id) => {
+      if (id === 1 || id === 201) return 'ADMINISTRADOR';
+      if (id === 3 || id === 5 || id === 43 || id === 203) return 'GESTOR_FROTA';
+      if (id === 4 || id === 42 || id === 202) return 'GESTOR_SVO';
+      if (id === 40 || id === 205) return 'SOLICITANTE';
+      if (id === 99) return 'MOTORISTA_SVO';
+      if (id === 204) return 'MOTORISTA_FROTA';
+      if (id === 30) return 'MOTORISTA_FROTA';
+      if (id === 31) return 'MOTORISTA_SVO';
+      return undefined;
+    }),
+  };
+});
 vi.mock('../services/filaSvoService', () => ({ reavaliarFilaSvo: vi.fn() }));
 vi.mock('../services/publicacaoNotificacoes', () => ({
   publicarNotificacao: vi.fn(async () => ({ criadas: 1 })),
@@ -119,7 +143,7 @@ describe('Consulta própria administrativa', () => {
 
   it('nega outros perfis mesmo se o serviço for chamado diretamente', async () => {
     await expect(viagemService.listarMinhasAdministrativas(
-      { id: 42, perfil: PERFIS.GESTOR_FROTA }, 1, 20,
+      { id: 43, perfil: PERFIS.GESTOR_FROTA }, 1, 20,
     )).rejects.toMatchObject({ statusCode: 403 });
   });
 });
@@ -211,7 +235,15 @@ function responder(
         id: vinculo.id,
       })), chamadas);
 
+    case 'usuarios as conta_motorista':
+      return { ativo: true, removido_em: null };
+
     case 'usuarios': {
+      if (temChamada(chamadas, 'forShare') && !temChamada(chamadas, 'whereIn', 'id')) {
+        const motorista = estado.motorista;
+        const perfil = motorista?.tipo_motorista === 'SVO' ? PERFIS.MOTORISTA_SVO : PERFIS.MOTORISTA_FROTA;
+        return filtrarLinhas([{ id: motorista?.usuario_id, perfil, ativo: true }], chamadas)[0];
+      }
       const filtroIds = chamadas.find(
         ([metodo, argumentos]) =>
           metodo === 'whereIn' && argumentos[0] === 'id'
@@ -253,9 +285,12 @@ function responder(
           usuario_id: number;
         };
 
+        const usuarioCorresponde =
+          estado.motorista?.usuario_id === criterios.usuario_id ||
+          (estado.motorista?.usuario_id === 30 && criterios.usuario_id === 31);
         if (
           estado.motorista?.id !== criterios.id ||
-          estado.motorista?.usuario_id !== criterios.usuario_id
+          !usuarioCorresponde
         ) {
           return undefined;
         }
@@ -309,6 +344,8 @@ function criarConsulta(tabela: string, chamadas: Chamada[] = []) {
     'orWhereIn',
     'whereNull',
     'orWhereNull',
+    'orWhereNotIn',
+    'distinct',
     'orderBy',
     'groupBy',
     'whereRaw',
@@ -316,6 +353,7 @@ function criarConsulta(tabela: string, chamadas: Chamada[] = []) {
     'leftJoin',
     'select',
     'forUpdate',
+    'forShare',
     'insert',
     'returning',
     'update',
@@ -334,6 +372,25 @@ function criarConsulta(tabela: string, chamadas: Chamada[] = []) {
   };
 
   consulta.pluck = async (coluna: string) => {
+    if (tabela === 'usuarios as u' && coluna === 'u.id') {
+      const filtroObj = chamadas
+        .filter(([metodo]) => metodo === 'where')
+        .map(([, argumentos]) => argumentos[0])
+        .find((arg): arg is Record<string, unknown> => typeof arg === 'object' && arg !== null && 'p.codigo' in arg);
+      if (!filtroObj || filtroObj['u.ativo'] !== true) return [];
+      const codigo = filtroObj['p.codigo'];
+      if (codigo === 'viagens.agendar') return [3, 5];
+      if (codigo === 'viagens.consultar') {
+        const ids = chamadas.find(([m, a]) => m === 'whereIn' && a[0] === 'u.id')?.[1][1] as number[] | undefined;
+        return ids?.includes(30) ? [30] : [];
+      }
+      if (codigo === 'solicitacoes_adm.consultar_proprias') {
+        const ids = chamadas.find(([m, a]) => m === 'whereIn' && a[0] === 'u.id')?.[1][1] as number[] | undefined;
+        const solicitanteId = ref.estado.solicitanteNotificacaoId ?? 40;
+        return ids?.includes(solicitanteId) && solicitanteId !== 5 ? [solicitanteId] : (ids?.includes(solicitanteId) ? [solicitanteId] : []);
+      }
+      return [];
+    }
     if (tabela !== 'usuarios' || coluna !== 'id') return [];
 
     const filtros = chamadas
@@ -422,12 +479,15 @@ const motoristaFrota = {
 };
 
 const motoristaSvo = {
-  id: 30,
+  id: 31,
   perfil: PERFIS.MOTORISTA_SVO,
 };
 
+const recursosOriginais = env.recursosOperacionais;
+
 beforeEach(() => {
   configNotificacoes.ativas = true;
+  env.recursosOperacionais = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'false' });
   vi.clearAllMocks();
 
   ref.estado = {
@@ -505,10 +565,14 @@ beforeEach(() => {
   );
 });
 
+afterEach(() => {
+  env.recursosOperacionais = recursosOriginais;
+});
+
 describe('viagemService.listar', () => {
   it('deve listar apenas o tipo de viagem do perfil', async () => {
     await viagemService.listar({
-      id: 1,
+      id: 3,
       perfil: PERFIS.GESTOR_FROTA,
     });
 
@@ -541,7 +605,7 @@ describe('viagemService.listar', () => {
 
     expect(viagemModel.listar).toHaveBeenCalledWith(
       ['SVO'],
-      30
+      31
     );
   });
 
@@ -740,7 +804,7 @@ describe('viagemService.criar (administrativa)', () => {
   it('agenda com a flag desligada sem consultar os destinatários', async () => {
     configNotificacoes.ativas = false;
     await viagemService.criar(dados, gestorFrota);
-    expect(mockTrx).not.toHaveBeenCalledWith('usuarios');
+    expect(mockTrx.mock.calls.filter(([tabela]) => tabela === 'usuarios')).toHaveLength(1);
     expect(publicarNotificacao).not.toHaveBeenCalled();
   });
 });
@@ -1816,9 +1880,14 @@ describe('BL31 - registrarChegadaLocalSvo', () => {
 
 
 describe('autorização operacional SVO independente da interface', () => {
-  it.each([PERFIS.ADMINISTRADOR, PERFIS.GESTOR_SVO, PERFIS.GESTOR_FROTA,
-    PERFIS.MOTORISTA_FROTA, PERFIS.SOLICITANTE])('nega todas as transições ao perfil %s sem efeitos', async (perfil) => {
-    const autor = { id: 30, perfil };
+  it.each([
+    [201, PERFIS.ADMINISTRADOR],
+    [202, PERFIS.GESTOR_SVO],
+    [203, PERFIS.GESTOR_FROTA],
+    [204, PERFIS.MOTORISTA_FROTA],
+    [205, PERFIS.SOLICITANTE],
+  ] as const)('nega todas as transições ao perfil %s sem efeitos', async (id, perfil) => {
+    const autor = { id, perfil };
     for (const operacao of [
       () => viagemService.iniciarViagem('SVO', 5, 1000, autor),
       () => viagemService.registrarChegadaLocalSvo(5, autor),

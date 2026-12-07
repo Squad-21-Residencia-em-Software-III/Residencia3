@@ -49,7 +49,7 @@ export default function MotoristaViagens() {
           className={cn(
             'min-h-12 min-w-0 flex-1 rounded-lg border px-1 text-sm font-semibold',
             aba === id
-              ? 'border-primary bg-primary text-white'
+              ? 'border-primary bg-action-primary text-on-action'
               : 'border-border bg-surface text-text-strong active:bg-surface-hover',
           )}
         >
@@ -118,12 +118,12 @@ export default function MotoristaViagens() {
       <JanelasViagem
         painel={{
           ...painel,
-          salvarInicio: async (km, evidenciaId) => {
-            await painel.salvarInicio(km, evidenciaId);
+          salvarInicio: async (km, evidenciaId, marcoGps) => {
+            await painel.salvarInicio(km, evidenciaId, marcoGps);
             setEscolhida(null);
           },
-          salvarFim: async (km, evidenciaId) => {
-            await painel.salvarFim(km, evidenciaId);
+          salvarFim: async (km, evidenciaId, marcoGps) => {
+            await painel.salvarFim(km, evidenciaId, marcoGps);
             setEscolhida(null);
           },
         }}

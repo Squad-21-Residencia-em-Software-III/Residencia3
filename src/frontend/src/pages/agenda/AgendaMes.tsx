@@ -54,7 +54,7 @@ export function AgendaMes({
                   className={cn(
                     'flex h-[18px] w-[18px] items-center justify-center rounded-full text-[0.625rem] font-bold transition-colors duration-150 md:h-[22px] md:w-[22px] md:text-xs',
                     ehHoje
-                      ? 'bg-primary text-white'
+                      ? 'bg-action-primary text-on-action'
                       : ehPassado
                         ? 'text-text-muted group-hover:text-primary'
                         : 'text-text group-hover:text-primary',

@@ -11,9 +11,10 @@ const mocks = vi.hoisted(() => ({
   podeGerenciar: false,
   usuario: null as null | { id: number; perfil: string },
   versaoSessao: 1,
+  geracaoSessao: 'geracao-1',
 }));
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: mocks.usuario, versaoSessao: mocks.versaoSessao }) }));
+vi.mock('../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: mocks.usuario, versaoSessao: mocks.versaoSessao, geracaoSessao: mocks.geracaoSessao }) }));
 vi.mock('../utils/permissoes', () => ({
   usePermissao: () => ({
     pode: () => mocks.podeGerenciar,
@@ -35,17 +36,24 @@ vi.mock('../services/api/veiculosApi', () => ({
 vi.mock('../services/api/motoristasApi', () => ({ motoristasApi: { listar: async () => [] } }));
 vi.mock('../services/api/documentosApi', () => ({
   documentosApi: {
-    listarVencimentos: async () => [
-      { status_vencimento: 'REVISAO_CADASTRAL', data_vencimento: null, dias_para_vencimento: null },
-      { status_vencimento: 'VENCIDO', data_vencimento: '2001-01-01', dias_para_vencimento: -365 },
-      { status_vencimento: 'VALIDO', data_vencimento: '2099-01-01', dias_para_vencimento: 365 },
-    ],
+    // SCRUM-403: a tela usa o resumo do servidor (escopo inteiro), não a contagem da página
+    listarVencimentos: async () => ({
+      itens: [],
+      resumo: {
+        total: 3,
+        por_status: { REVISAO_CADASTRAL: 1, VENCIDO: 1, PROXIMO_VENCIMENTO: 0, VALIDO: 1 },
+        cnh: { REVISAO_CADASTRAL: 0, VENCIDO: 0, PROXIMO_VENCIMENTO: 0, VALIDO: 0 },
+      },
+      pagina: 1,
+      limite: 1,
+      total_filtrado: 2,
+    }),
   },
 }));
 
 describe('Controles documentais e placa histórica na tela de Multas', () => {
   beforeEach(() => {
-    mocks.usuario = null; mocks.versaoSessao = 1;
+    mocks.usuario = null; mocks.versaoSessao = 1; mocks.geracaoSessao = 'geracao-1';
     mocks.podeGerenciar = false;
     mocks.listarMultas.mockReset().mockResolvedValue([]);
     mocks.resumo.mockReset().mockRejectedValue(new Error('resumo indisponível'));
@@ -54,22 +62,44 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
   });
 
   it.each([
-    ['usuário', { id: 2, perfil: 'GESTOR_FROTA' }, 1],
-    ['perfil', { id: 1, perfil: 'ADMINISTRADOR' }, 1],
-    ['sessão', { id: 1, perfil: 'GESTOR_FROTA' }, 2],
-  ] as const)('descarta a listagem anterior ao trocar %s', async (_caso, usuario, versaoSessao) => {
+    ['usuário', { id: 2, perfil: 'GESTOR_FROTA' }, 'geracao-1'],
+    ['perfil', { id: 1, perfil: 'ADMINISTRADOR' }, 'geracao-1'],
+    ['geração de sessão', { id: 1, perfil: 'GESTOR_FROTA' }, 'geracao-2'],
+  ] as const)('descarta a listagem anterior ao trocar %s', async (_caso, usuario, geracaoSessao) => {
     let resolver!: (valor: Multa[]) => void;
     mocks.usuario = { id: 1, perfil: 'GESTOR_FROTA' };
     mocks.listarMultas.mockImplementationOnce(() => new Promise((resolve) => { resolver = resolve; })).mockResolvedValue([]);
     const tela = render(<MultasPage />);
     await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalled());
-    mocks.usuario = usuario; mocks.versaoSessao = versaoSessao;
+    mocks.usuario = usuario; mocks.geracaoSessao = geracaoSessao;
     tela.rerender(<MultasPage />);
     await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalledTimes(2));
     resolver([{ id: 999, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z', valor: 10, pontos: 0, status_pagamento: 'PENDENTE' }]);
     await vi.waitFor(() => expect(screen.queryByText('MLT-0999')).toBeNull());
   });
 
+  it('preserva os dados e a busca pendente ao renovar apenas o token', async () => {
+    let resolver!: (valor: Multa[]) => void;
+    mocks.usuario = { id: 1, perfil: 'GESTOR_FROTA' };
+    mocks.listarMultas.mockImplementationOnce(() => new Promise((resolve) => { resolver = resolve; }));
+    const tela = render(<MultasPage />);
+    await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenCalledTimes(1));
+
+    mocks.versaoSessao = 2;
+    tela.rerender(<MultasPage />);
+    expect(mocks.listarMultas).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolver([{
+      id: 901,
+      veiculo_id: 1,
+      data_infracao: '2026-11-01T10:00:00Z',
+      valor: 10,
+      pontos: 0,
+      status_pagamento: 'PENDENTE',
+      id_infracao: 'AUTO-TOKEN',
+    }]));
+    expect(await screen.findByText('AUTO-TOKEN')).toBeVisible();
+  });
   it('ignora resposta de busca antiga recebida após a busca mais recente', async () => {
     let resolver!: (valor: Multa[]) => void;
     const multa = (id: number): Multa => ({ id, veiculo_id: 1, data_infracao: '2026-11-01T10:00:00Z',
@@ -236,7 +266,7 @@ const resumoBase = (extra: Partial<ResumoMultas> = {}): ResumoMultas => ({
 
 describe('Acompanhamento de vencimentos e verificação na tela de Multas', () => {
   beforeEach(() => {
-    mocks.usuario = null; mocks.versaoSessao = 1;
+    mocks.usuario = null; mocks.versaoSessao = 1; mocks.geracaoSessao = 'geracao-1';
     mocks.podeGerenciar = false;
     mocks.listarVeiculos.mockReset().mockResolvedValue([]);
     mocks.listarMultas.mockReset().mockResolvedValue([
@@ -306,5 +336,56 @@ describe('Acompanhamento de vencimentos e verificação na tela de Multas', () =
     expect(await screen.findByRole('button', { name: 'Próxima página' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Próxima página' }));
     await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ pagina: '2' })));
+  });
+
+  it('ordena pela infração mais recente por padrão e envia a coluna clicada ao servidor', async () => {
+    render(<MultasPage />);
+    await screen.findByText('Vence hoje');
+
+    expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ ordenar: 'infracao_desc', pagina: '1' }));
+    expect(screen.getByRole('columnheader', { name: /^Data\/Hora/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByRole('columnheader', { name: /^Ações/ })).not.toHaveAttribute('aria-sort');
+
+    const colunas = [
+      ['ID', 'codigo'], ['Veículo', 'veiculo'], ['Condutor', 'condutor'], ['Infração / Órgão', 'descricao'],
+      ['Valor', 'valor'], ['Pontos', 'pontos'], ['Status', 'status'], ['Verificação', 'verificacao'],
+    ] as const;
+    for (const [rotulo, coluna] of colunas) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${rotulo}`) }));
+      await vi.waitFor(() =>
+        expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ ordenar: `${coluna}_asc` })),
+      );
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /^Verificação/ }));
+    await vi.waitFor(() =>
+      expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ ordenar: 'verificacao_desc' })),
+    );
+    expect(screen.getByLabelText('Ordenar multas')).toHaveDisplayValue('Verificação (decrescente)');
+
+    fireEvent.change(screen.getByLabelText('Ordenar multas'), { target: { value: 'valor_desc' } });
+    await vi.waitFor(() =>
+      expect(screen.getByRole('columnheader', { name: /^Valor/ })).toHaveAttribute('aria-sort', 'descending'),
+    );
+  });
+
+  it('abre os detalhes ao clicar na multa e não abre pelos botões da coluna Ações', async () => {
+    mocks.podeGerenciar = true;
+    render(<MultasPage />);
+    await screen.findByText('Vence hoje');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }));
+    expect(screen.getByRole('alertdialog', { name: 'Excluir multa' })).toBeInTheDocument();
+    expect(screen.queryByText('Auto de infração')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    const linha = screen.getByText('A777').closest('tr')!;
+    fireEvent.click(linha);
+    expect(await screen.findByText('Auto de infração')).toBeVisible();
+    expect(linha).toHaveAttribute('data-selecionada');
+    expect(screen.getByText('Grave')).toBeVisible();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Excluir' }).at(-1)!);
+    expect(await screen.findByRole('alertdialog', { name: 'Excluir multa' })).toBeInTheDocument();
   });
 });

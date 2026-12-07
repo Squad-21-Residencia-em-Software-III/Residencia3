@@ -53,7 +53,7 @@ export function IntegrantesSvo({ equipes }: { equipes: EquipeSvo[] }) {
       {editando !== null && <Button type="button" variant="ghost" onClick={() => { setEditando(null); setNome(''); setEmail(''); }}>Cancelar edição</Button>}
     </form>
     {todos.length > 0 && <ul>{todos.map((u) => <li key={u.id} className="flex items-center justify-between gap-2 py-2">
-      <span>{u.nome} — {u.email}</span><Button type="button" variant="outline" size="sm" onClick={() => { setEditando(u.id); setNome(u.nome); setEmail(u.email); setSenha(''); }}>Editar {u.nome}</Button>
+      <span>{u.nome} ({u.email})</span><Button type="button" variant="outline" size="sm" onClick={() => { setEditando(u.id); setNome(u.nome); setEmail(u.email); setSenha(''); }}>Editar {u.nome}</Button>
     </li>)}</ul>}
     <Select label="Equipe" value={equipeId} onChange={(e) => { setEquipeId(e.target.value); setUsuarioId(''); }}>
       <option value="">Selecione uma equipe</option>{equipes.map((e) => <option key={e.id} value={e.id}>{e.nome_equipe}</option>)}

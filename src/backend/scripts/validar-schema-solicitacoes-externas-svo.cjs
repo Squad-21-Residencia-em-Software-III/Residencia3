@@ -9,6 +9,12 @@ const { DADOS, CREDENCIAIS } = require('../database/privilegiosSolicitacoesExter
 const ORIGINAL = '20261127130000_scrum_263_solicitacoes_externas_svo.js';
 const CORRECAO = '20261127140000_scrum_263_integridade_svo_externo.js';
 // A 295 cria view sobre solicitacoes_svo_dados_externos, a 274 adiciona colunas em solicitacoes_svo e a 266 cria FK para a credencial: revertem antes da 263
+const INTEGRIDADE_408 = '20261206170000_scrum_408_integridade_operacional.js';
+const ADMINISTRADOR_418 = '20261206180000_scrum_418_proteger_administrador_original.js';
+const USUARIOS_408 = '20261206160000_scrum_408_remocao_segura_usuarios.js';
+const RECUPERACAO_322 = '20261206140000_scrum_322_recuperacao_acesso_svo_externo.js';
+const EXCLUSAO_317 = '20261206120000_scrum_317_exclusao_logica_solicitacoes.js';
+const CNPJ_411 = '20261206000000_scrum_411_cnpj_portal_svo.js';
 const ALTERACOES_268 = '20261130160000_scrum_268_alteracoes_externas_svo.js';
 const SANEAMENTO_295 = '20261129100000_scrum_295_saneamento_diario.js';
 const CONFERENCIAS_310 = '20261130120000_scrum_310_conferencias_cnh.js';
@@ -105,12 +111,26 @@ async function inserirLegado(db) {
 async function snapshot(db, migrado) {
   const dados = {};
   for (const tabela of BASE) {
-    dados[tabela] = await db(tabela).orderBy('id');
+    const consulta = db(tabela).orderBy('id');
+    if (tabela === 'usuarios') {
+      consulta.select('id', 'nome', 'email', 'senha', 'tipo_usuario', 'perfil', 'ativo', 'versao_sessao');
+    }
+    dados[tabela] = await consulta;
     if (tabela === 'ordens_svo') {
       for (const linha of dados[tabela]) {
         if ('gps_marco_disponivel_em' in linha) {
           assert.equal(linha.gps_marco_disponivel_em, null);
           delete linha.gps_marco_disponivel_em;
+        }
+      }
+    }
+    if (migrado && tabela === 'usuarios') {
+      for (const linha of dados[tabela]) {
+        for (const col of ['removido_em', 'removido_por', 'motivo_remocao', 'email_removido_sha256']) {
+          if (col in linha) {
+            assert.equal(linha[col], null);
+            delete linha[col];
+          }
         }
       }
     }
@@ -120,7 +140,10 @@ async function snapshot(db, migrado) {
         assert.equal(linha.protocolo, null);
         delete linha.canal_origem;
         delete linha.protocolo;
-        for (const col of ['local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng']) {
+        for (const col of [
+          'local_lat', 'local_lng', 'destino', 'destino_lat', 'destino_lng',
+          'excluida_em', 'excluida_por', 'motivo_exclusao',
+        ]) {
           if (col in linha) {
             assert.equal(linha[col], null);
             delete linha[col];
@@ -182,10 +205,37 @@ async function validarOperacao(db, app) {
   assert.equal(await db.schema.hasColumn(DADOS, 'endereco_ocorrencia'), false);
   assert.equal(await db.schema.hasColumn(CREDENCIAIS, 'envelope_recuperacao'), false);
 
-  for (const coluna of ['cpf_solicitante', 'nome_solicitante', 'nome_falecido', 'retencao_ate',
+  for (const coluna of ['cpf_solicitante', 'cnpj_solicitante', 'nome_solicitante', 'nome_falecido', 'retencao_ate',
     'preservacao_legal', 'anonimizado_em', 'expurgado_em', 'ciencia_registrada_em']) {
     await falha(() => mudarDados({ [coluna]: null }), '42501');
   }
+
+  // SCRUM-411: PF rejeita CNPJ; INSTITUICAO aceita CPF OU CNPJ (numérico ou alfanumérico, com zeros iniciais), nunca ambos nem nenhum.
+  await falha(() => inserirExterna(app, 'SVO-TESTE-PF-CNPJ-01', 'teste-pf-cnpj-01', {
+    dados: { cpf_solicitante: null, cnpj_solicitante: '12ABC34501DE35' },
+  }));
+  await falha(() => inserirExterna(app, 'SVO-TESTE-INST-SEM-DOC-01', 'teste-inst-sem-doc-01', {
+    dados: { tipo_solicitante: 'INSTITUICAO', nome_instituicao: 'Hospital Sintético', cpf_solicitante: null, cnpj_solicitante: null },
+  }));
+  await falha(() => inserirExterna(app, 'SVO-TESTE-INST-AMBOS-01', 'teste-inst-ambos-01', {
+    dados: { tipo_solicitante: 'INSTITUICAO', nome_instituicao: 'Hospital Sintético', cnpj_solicitante: '12ABC34501DE35' },
+  }));
+  await falha(() => inserirExterna(app, 'SVO-TESTE-INST-CNPJ-INV-01', 'teste-inst-cnpj-inv-01', {
+    dados: { tipo_solicitante: 'INSTITUICAO', nome_instituicao: 'Hospital Sintético', cpf_solicitante: null, cnpj_solicitante: '12ABC34501DE3A' },
+  }));
+  await falha(() => inserirExterna(app, 'SVO-TESTE-INST-CNPJ-ZERO-01', 'teste-inst-cnpj-zero-01', {
+    dados: { tipo_solicitante: 'INSTITUICAO', nome_instituicao: 'Hospital Sintético', cpf_solicitante: null, cnpj_solicitante: '00000000000000' },
+  }));
+  const idInstCnpjNum = await inserirExterna(app, 'SVO-TESTE-INST-CNPJ-NUM-01', 'teste-inst-cnpj-num-01', {
+    dados: { tipo_solicitante: 'INSTITUICAO', nome_instituicao: 'Hospital Sintético', cpf_solicitante: null, cnpj_solicitante: '00394460005887' },
+  });
+  const idInstCnpjAlfa = await inserirExterna(app, 'SVO-TESTE-INST-CNPJ-ALFA-01', 'teste-inst-cnpj-alfa-01', {
+    dados: { tipo_solicitante: 'INSTITUICAO', nome_instituicao: 'Clínica Sintética', cpf_solicitante: null, cnpj_solicitante: '12ABC34501DE35' },
+  });
+  assert.equal((await app(DADOS).where({ solicitacao_id: idInstCnpjNum }).first()).cnpj_solicitante, '00394460005887');
+  assert.equal((await app(DADOS).where({ solicitacao_id: idInstCnpjAlfa }).first()).cnpj_solicitante, '12ABC34501DE35');
+  assert.equal((await app(DADOS).where({ solicitacao_id: idInstCnpjAlfa }).first()).cpf_solicitante, null);
+  await falha(() => app(DADOS).where({ solicitacao_id: idInstCnpjAlfa }).update({ cnpj_solicitante: null }), '42501');
   for (const coluna of ['segredo_digest', 'chave_idempotencia_criacao', 'payload_criacao_digest',
     'prova_tentativa_digest', 'emitida_em', 'versao_credencial']) {
     await falha(() => mudarCredencial({ [coluna]: null }), '42501');
@@ -248,8 +298,10 @@ async function validarSchemaSolicitacoesExternasSvo() {
 
     await comBanco(admin, env, 'upgrade', async (db, contexto) => {
       const [, pendentes] = await db.migrate.list();
-      const anteriores = pendentes.slice(0, pendentes.findIndex(({ file }) => file === ORIGINAL));
-      assert.ok(anteriores.length > 0);
+      const inicioHistorico = pendentes.findIndex(({ file }) => file === ORIGINAL);
+      const fimHistorico = pendentes.findIndex(({ file }) => file === INTEGRIDADE_408);
+      assert.ok(inicioHistorico > 0 && fimHistorico >= inicioHistorico, 'Intervalo histórico SVO inválido');
+      const anteriores = pendentes.slice(0, inicioHistorico);
       for (const { file } of anteriores) await db.migrate.up({ name: file });
       await inserirLegado(db);
       const antes = await snapshot(db, false);
@@ -284,9 +336,10 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await db.migrate.down({ name: ORIGINAL });
       // A migration deve remover os grants que as novas tabelas herdam dos default privileges.
       await db.raw('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT UPDATE, DELETE ON TABLES TO PUBLIC');
-      executarNpm(contexto, 'migrate:status');
-      executarNpm(contexto, 'migrate');
-      executarNpm(contexto, 'migrate:status');
+      // O rollback histórico termina na SCRUM-408. O schema atual é validado após reaplicar.
+      for (const { file } of pendentes.slice(inicioHistorico, fimHistorico + 1)) {
+        await db.migrate.up({ name: file });
+      }
       assert.deepEqual(await snapshot(db, true), antes);
       assert.deepEqual(await viagens(), viagensAntes);
       console.log('Legado antes/depois: ' + BASE.map((tabela) => `${tabela}=${antes[tabela].length}/${antes[tabela].length}`).join(', '));
@@ -299,6 +352,11 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await assert.rejects(() => db('usuarios').where({ id: reg }).del(),
         (erro) => ['23001', '23503'].includes(erro.code));
 
+      await db.migrate.down({ name: INTEGRIDADE_408 });
+      await db.migrate.down({ name: USUARIOS_408 });
+      await db.migrate.down({ name: RECUPERACAO_322 });
+      await db.migrate.down({ name: EXCLUSAO_317 });
+      await db.migrate.down({ name: CNPJ_411 });
       await db.migrate.down({ name: ALTERACOES_268 });
       await db.migrate.down({ name: CONFERENCIAS_310 });
       await db.migrate.down({ name: SANEAMENTO_295 });
@@ -314,7 +372,7 @@ async function validarSchemaSolicitacoesExternasSvo() {
       await db.migrate.up({ name: ORIGINAL });
       executarNpm(contexto, 'migrate');
       // Um grant por coluna anterior precisa ser removido também no reprovisionamento.
-      await db.raw('GRANT UPDATE (cpf_solicitante) ON ?? TO ??', [DADOS, env.POSTGRES_APP_USER]);
+      await db.raw('GRANT UPDATE (cpf_solicitante, cnpj_solicitante) ON ?? TO ??', [DADOS, env.POSTGRES_APP_USER]);
       executarNpm(contexto, 'db:provisionar-app-user');
       console.log('Rollback das migrations de acompanhamento e cadastro com somente legado e reaplicação: OK.');
 
@@ -344,6 +402,15 @@ async function validarSchemaSolicitacoesExternasSvo() {
       } finally {
         await app.destroy();
       }
+      await assert.rejects(() => db.migrate.down({ name: ADMINISTRADOR_418 }), /SCRUM-418: preserve a proteção/);
+      assert.ok(await db('knex_migrations').where({ name: ADMINISTRADOR_418 }).first());
+      await assert.rejects(() => db('usuarios').where({ id: reg }).update({ ativo: false }), { code: '23514' });
+
+      await assert.rejects(() => db.migrate.down({ name: CNPJ_411 }), /SCRUM-411: rollback bloqueado/);
+      assert.ok(await db.schema.hasColumn(DADOS, 'cnpj_solicitante'));
+      assert.ok(await db('knex_migrations').where({ name: CNPJ_411 }).first());
+      console.log('SCRUM-411: rollback com CNPJ persistido bloqueado; coluna, registros e migration preservados.');
+
       await assert.rejects(() => db.migrate.down({ name: CORRECAO }), /Rollback bloqueado/);
       console.log('Rollback com registros externos: bloqueado.');
     });

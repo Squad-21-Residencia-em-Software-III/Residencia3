@@ -6,11 +6,32 @@ export const PERFIS = {
   MOTORISTA_FROTA: 'MOTORISTA_FROTA',
   MOTORISTA_SVO: 'MOTORISTA_SVO',
   INTEGRANTE_SVO: 'INTEGRANTE_SVO',
+  PERSONALIZADO: 'PERSONALIZADO',
 } as const;
 
 export type Perfil = (typeof PERFIS)[keyof typeof PERFIS];
 
-export const LISTA_PERFIS = Object.values(PERFIS) as [Perfil, ...Perfil[]];
+/** Os 7 perfis legados equivalentes (preservados em `/api/usuarios/perfis`). */
+export const LISTA_PERFIS = [
+  PERFIS.ADMINISTRADOR,
+  PERFIS.SOLICITANTE,
+  PERFIS.GESTOR_FROTA,
+  PERFIS.GESTOR_SVO,
+  PERFIS.MOTORISTA_FROTA,
+  PERFIS.MOTORISTA_SVO,
+  PERFIS.INTEGRANTE_SVO,
+] as const;
+
+export const LISTA_PERFIS_CONTA = [...LISTA_PERFIS, PERFIS.PERSONALIZADO] as [Perfil, ...Perfil[]];
+
+/** Identidades operacionais aceitas para contas vinculadas a classes personalizadas (D36/D39). */
+export const PERFIS_IDENTIDADE_PERSONALIZADA: readonly Perfil[] = [
+  PERFIS.PERSONALIZADO,
+  PERFIS.SOLICITANTE,
+  PERFIS.MOTORISTA_FROTA,
+  PERFIS.MOTORISTA_SVO,
+  PERFIS.INTEGRANTE_SVO,
+];
 
 export const DESCRICAO_PERFIS: Record<Perfil, string> = {
   ADMINISTRADOR: 'Gerenciamento do sistema, usuários, permissões e configurações gerais.',
@@ -20,6 +41,7 @@ export const DESCRICAO_PERFIS: Record<Perfil, string> = {
   MOTORISTA_FROTA: 'Registro de viagens, abastecimentos e consulta dos veículos a ele vinculados.',
   MOTORISTA_SVO: 'Visualização das ordens alocadas e atualização do andamento dos atendimentos.',
   INTEGRANTE_SVO: 'Consulta das coletas para as quais foi designado individualmente.',
+  PERSONALIZADO: 'Permissões governadas dinamicamente pela classe de usuário vinculada.',
 };
 
 export function tipoUsuarioDoPerfil(perfil: Perfil): string {

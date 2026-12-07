@@ -21,6 +21,18 @@ export function erroNumeroCnh(valor: string): string | null {
 }
 
 /** Junta as letras marcadas na string ordenada gravada no banco (ex.: A + D → "AD"). */
+/**
+ * SCRUM-316: B, C, D e E são graus da mesma habilitação (a maior inclui as menores), então a CNH
+ * tem no máximo uma delas; só a A se combina (AB, AC, AD, AE). Marcar outra letra entre B–E troca
+ * a anterior, em vez de formar uma combinação que o servidor recusa (ex.: subir de B para D).
+ */
+const GRAUS_CNH = ['B', 'C', 'D', 'E'];
+export function alternarLetraCategoria(atuais: readonly string[], letra: string): string[] {
+  if (atuais.includes(letra)) return atuais.filter((l) => l !== letra);
+  if (GRAUS_CNH.includes(letra)) return [...atuais.filter((l) => !GRAUS_CNH.includes(l)), letra];
+  return [...atuais, letra];
+}
+
 export function combinarCategorias(letras: readonly string[]): string {
   return [...letras].sort().join('');
 }

@@ -3,6 +3,7 @@ import { Router } from 'express';
 import { db } from '../config/database';
 import { authRoutes } from './authRoutes';
 import { usuarioRoutes } from './usuarioRoutes';
+import { classesAcessoRoutes } from './classesAcessoRoutes';
 import { veiculoRoutes } from './veiculoRoutes';
 import { abastecimentoRoutes } from './abastecimentoRoutes';
 import { solicitacaoViagemRoutes } from './solicitacaoViagemRoutes';
@@ -41,6 +42,7 @@ routes.get('/status', async (_req, res) => {
 
 routes.use('/auth', authRoutes);
 routes.use('/usuarios', usuarioRoutes);
+routes.use('/classes-acesso', classesAcessoRoutes);
 routes.use('/veiculos', veiculoRoutes);
 routes.use('/abastecimentos', abastecimentoRoutes);
 routes.use('/solicitacoes-viagem', solicitacaoViagemRoutes);

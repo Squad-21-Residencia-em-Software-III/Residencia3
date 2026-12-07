@@ -102,7 +102,7 @@ export function SelecaoCondutor({
         </p>
       )}
       {erroBusca && (
-        <p role="alert" className="mb-3 rounded-md border border-rose-200 bg-rose-50 p-2.5 text-sm text-rose-800">
+        <p role="alert" className="mb-3 rounded-md border border-danger/25 bg-danger-soft p-2.5 text-sm text-danger-strong">
           Não foi possível obter sugestões: {erroBusca} Você ainda pode escolher o motorista manualmente.
         </p>
       )}
@@ -112,7 +112,7 @@ export function SelecaoCondutor({
           {sugestao.avisos.map((aviso) => (
             <li
               key={aviso.codigo}
-              className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-sm text-amber-800"
+              className="rounded-md border border-warning/30 bg-warning-bg p-2.5 text-sm text-warning"
             >
               {aviso.mensagem}
             </li>
@@ -171,7 +171,7 @@ export function SelecaoCondutor({
                   <span className="grid gap-1 text-xs text-text-muted">
                     {c.evidencias.map((e) => (
                       <span key={`${e.origem}-${e.registro_id}`}>
-                        {LABELS_ORIGEM_EVIDENCIA[e.origem]} #{e.registro_id} — {LABELS_CONFIANCA_CANDIDATO[e.confianca]} — {fmt(e.janela.inicio)} até {e.janela.fim ? fmt(e.janela.fim) : 'sem encerramento'}{e.no_limite_da_janela ? ' (limite exato)' : ''}. {e.justificativa}
+                        {LABELS_ORIGEM_EVIDENCIA[e.origem]} #{e.registro_id} ({LABELS_CONFIANCA_CANDIDATO[e.confianca]}): {fmt(e.janela.inicio)} até {e.janela.fim ? fmt(e.janela.fim) : 'sem encerramento'}{e.no_limite_da_janela ? ' (limite exato)' : ''}. {e.justificativa}
                       </span>
                     ))}
                   </span>

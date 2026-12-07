@@ -2,7 +2,14 @@ import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
 import { env } from '../config/env';
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import {
+  autorizarNaFrota,
+  carregarAutorizacao,
+  concessaoDaOperacao,
+  operacaoDaFrota,
+  vinculacaoUnidadeSvo,
+} from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { excecoesDoRegistro, apresentarExcecao } from '../models/excecaoOdometroModel';
@@ -23,7 +30,6 @@ import {
 } from './evidenciaOdometroTransicao';
 import {
   buscarParaAtualizar,
-  garantirAcesso,
   garantirAcessoAoRegistro,
   OPERACOES,
 } from './viagemService';
@@ -41,8 +47,6 @@ const EXTENSOES: Record<FormatoFoto, string> = {
   'image/webp': 'webp',
 };
 
-const PERFIS_GESTORES: Perfil[] = [PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO];
-const ehGestor = (perfil: Perfil) => PERFIS_GESTORES.includes(perfil);
 
 function idDaViagem(evidencia: Pick<EvidenciaOdometroRow, 'tipo_operacao' | 'viagem_frota_id' | 'ordem_svo_id'>) {
   return evidencia.tipo_operacao === 'ADMINISTRATIVA' ? evidencia.viagem_frota_id : evidencia.ordem_svo_id;
@@ -218,19 +222,28 @@ function montarFase(
   };
 }
 
-// Quem consulta: gestores pela operação (Administrador as duas, Gestor de Frota só a administrativa,
-// Gestor SVO só o SVO); motoristas só a própria viagem, sem acesso ao arquivo. Demais: 403.
-async function garantirConsulta(autor: Autor, tipo: TipoOperacao, viagemId: number) {
-  if (ehGestor(autor.perfil)) {
-    garantirAcesso(autor.perfil, tipo);
-    return;
-  }
-  if (autor.perfil !== PERFIS.MOTORISTA_FROTA && autor.perfil !== PERFIS.MOTORISTA_SVO) {
+// Quem consulta: gestores pela operação; motoristas só a própria viagem, sem acesso ao arquivo.
+async function garantirConsulta(autor: Autor, tipo: TipoOperacao, viagemId: number): Promise<boolean> {
+  const operacao = operacaoDaFrota(tipo);
+  if (!operacao) throw new AppError('Você não tem permissão para ver as fotos do odômetro', 403);
+  const ator = await carregarAutorizacao(autor.id, db);
+  const concessao = concessaoDaOperacao(ator, 'odometro.consultar', operacao);
+  if (!concessao) {
     throw new AppError('Você não tem permissão para ver as fotos do odômetro', 403);
+  }
+  if (concessao.alcance !== 'VINCULADO') {
+    const unidadeAssociada = operacao === 'SVO' && concessao.alcance === 'UNIDADES'
+      ? await vinculacaoUnidadeSvo(ator, db)
+      : undefined;
+    if (operacao === 'SVO' && concessao.alcance === 'UNIDADES' && !unidadeAssociada) {
+      throw new AppError('Você não está associado à unidade SVO', 403);
+    }
+    return true;
   }
   const viagem = await db(OPERACOES[tipo].tabela).where({ id: viagemId }).first('motorista_id');
   if (!viagem) throw new AppError('Viagem não encontrada', 404);
-  await db.transaction((trx) => garantirAcessoAoRegistro(trx, autor, tipo, viagem));
+  await db.transaction((trx) => garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'odometro.consultar'));
+  return false;
 }
 
 export function configuracaoOdometro() {
@@ -298,7 +311,7 @@ export const evidenciaOdometroService = {
   },
 
   async consultar(tipo: TipoOperacao, viagemId: number, autor: Autor) {
-    await garantirConsulta(autor, tipo, viagemId);
+    const ehGestorConsulta = await garantirConsulta(autor, tipo, viagemId);
     const viagem = await viagemModel.buscarPorId(tipo, viagemId);
     if (!viagem) throw new AppError('Viagem não encontrada', 404);
 
@@ -320,7 +333,7 @@ export const evidenciaOdometroService = {
       if (deslocamento) evidencias = await evidenciasComNomes(tipo, deslocamento.id);
     }
 
-    const contexto = { tipo, viagemId, gestor: ehGestor(autor.perfil) };
+    const contexto = { tipo, viagemId, gestor: ehGestorConsulta };
     const solicitacoes = configuracao.excecoes_disponiveis
       ? await excecoesDoRegistro(db, tipo, viagemId).whereNull('encerrada_em')
         .modify((consulta) => { if (!contexto.gestor) consulta.where('solicitada_por', autor.id); })
@@ -345,8 +358,13 @@ export const evidenciaOdometroService = {
   async arquivo(evidenciaId: number, autor: Autor, baixar: boolean) {
     const evidencia = await db<EvidenciaOdometroRow>('evidencias_odometro').where({ id: evidenciaId }).first();
     if (!evidencia) throw new AppError('Foto não encontrada', 404);
-    if (!ehGestor(autor.perfil)) throw new AppError('Você não tem permissão para ver as fotos do odômetro', 403);
-    garantirAcesso(autor.perfil, evidencia.tipo_operacao);
+    await autorizarNaFrota(
+      db,
+      autor.id,
+      'odometro.consultar_arquivo',
+      evidencia.tipo_operacao,
+      'Você não tem permissão para ver as fotos do odômetro',
+    );
     // Provisórias, rejeitadas, exceções e expurgadas não têm arquivo para mostrar
     if (evidencia.modalidade !== 'FOTO' || evidencia.status !== 'ATIVA' || !evidencia.storage_key ||
       !evidencia.mime_type || !evidencia.sha256 || !evidencia.tamanho_bytes) {

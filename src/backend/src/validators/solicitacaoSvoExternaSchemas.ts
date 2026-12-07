@@ -2,13 +2,26 @@ import { z } from 'zod';
 import { pontoForaDoRetanguloDeSergipe } from '../config/areaCoberturaSvo';
 import { versaoAvisoPrivacidadeReconhecida } from '../config/avisoPrivacidadeSvo';
 import {
+  cnpjValido,
+  cpfValido,
+  normalizarCnpj,
+  normalizarCpf,
+} from '../utils/documentosSvo';
+import {
   CABECALHO_CHAVE_IDEMPOTENCIA,
   CABECALHO_PROVA_TENTATIVA,
   REGEX_CHAVE_IDEMPOTENCIA_CRIACAO,
   REGEX_PROVA_TENTATIVA_CRIACAO,
   chaveIdempotenciaCriacaoSchema,
 } from './acompanhamentoExternoSvoSchemas';
-export { CABECALHO_CHAVE_IDEMPOTENCIA, CABECALHO_PROVA_TENTATIVA };
+export {
+  CABECALHO_CHAVE_IDEMPOTENCIA,
+  CABECALHO_PROVA_TENTATIVA,
+  cnpjValido,
+  cpfValido,
+  normalizarCnpj,
+  normalizarCpf,
+};
 
 /**
  * Contrato de entrada do formulário público do SVO (SCRUM-264).
@@ -72,23 +85,23 @@ function textoOpcional(rotulo: string, max: number, multilinha = false, min = 1)
   );
 }
 
-/** Valida formato e dígitos verificadores. Não afirma nem confirma a identidade de ninguém. */
-export function cpfValido(cpf: string): boolean {
-  if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
-  const digitos = [...cpf].map(Number);
-  const verificador = (quantidade: number): number => {
-    let soma = 0;
-    for (let i = 0; i < quantidade; i += 1) soma += (digitos[i] ?? 0) * (quantidade + 1 - i);
-    const resto = (soma * 10) % 11;
-    return resto === 10 ? 0 : resto;
-  };
-  return verificador(9) === digitos[9] && verificador(10) === digitos[10];
-}
+const cpfOpcionalSchema = z.preprocess(
+  (valor) => (valor === null || (typeof valor === 'string' && valor.trim() === '') ? undefined : valor),
+  z
+    .string({ error: 'CPF inválido' })
+    .transform(normalizarCpf)
+    .pipe(z.string().refine(cpfValido, 'CPF inválido'))
+    .optional(),
+);
 
-const cpfSchema = z
-  .string({ error: 'O CPF é obrigatório' })
-  .transform((valor) => valor.replace(/[.\-\s]/g, ''))
-  .pipe(z.string().refine(cpfValido, 'CPF inválido'));
+const cnpjOpcionalSchema = z.preprocess(
+  (valor) => (valor === null || (typeof valor === 'string' && valor.trim() === '') ? undefined : valor),
+  z
+    .string({ error: 'CNPJ inválido' })
+    .transform(normalizarCnpj)
+    .pipe(z.string().refine(cnpjValido, 'CNPJ inválido'))
+    .optional(),
+);
 
 const telefoneSchema = texto('O telefone', LIMITES_SOLICITACAO_EXTERNA.telefone).pipe(
   z
@@ -141,7 +154,8 @@ export function criarSolicitacaoSvoExternaSchema(agora: () => Date = () => new D
         nome_solicitante: texto('O nome do solicitante', L.nomeSolicitante),
         telefone_solicitante: telefoneSchema,
         email_solicitante: emailSchema,
-        cpf_solicitante: cpfSchema,
+        cpf_solicitante: cpfOpcionalSchema,
+        cnpj_solicitante: cnpjOpcionalSchema,
 
         nome_falecido: texto('O nome do falecido', L.nomeFalecido),
         documento_falecido: textoOpcional('O documento do falecido', L.documentoFalecido.max),
@@ -169,15 +183,47 @@ export function criarSolicitacaoSvoExternaSchema(agora: () => Date = () => new D
       { error: 'Campo não permitido na solicitação externa' },
     )
     .superRefine((dados, ctx) => {
-      if (dados.tipo_solicitante === 'INSTITUICAO' && !dados.nome_instituicao) {
-        ctx.addIssue({ code: 'custom', path: ['nome_instituicao'], message: 'O nome da instituição é obrigatório' });
+      if (dados.tipo_solicitante === 'PESSOA_FISICA') {
+        if (dados.nome_instituicao) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['nome_instituicao'],
+            message: 'O nome da instituição só se aplica a solicitante institucional',
+          });
+        }
+        if (!dados.cpf_solicitante) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['cpf_solicitante'],
+            message: 'O CPF é obrigatório',
+          });
+        }
+        if (dados.cnpj_solicitante) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['cnpj_solicitante'],
+            message: 'O CNPJ só se aplica a solicitante institucional',
+          });
+        }
       }
-      if (dados.tipo_solicitante === 'PESSOA_FISICA' && dados.nome_instituicao) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['nome_instituicao'],
-          message: 'O nome da instituição só se aplica a solicitante institucional',
-        });
+      if (dados.tipo_solicitante === 'INSTITUICAO') {
+        if (!dados.nome_instituicao) {
+          ctx.addIssue({ code: 'custom', path: ['nome_instituicao'], message: 'O nome da instituição é obrigatório' });
+        }
+        if (!dados.cpf_solicitante && !dados.cnpj_solicitante) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['cnpj_solicitante'],
+            message: 'Informe o CPF do representante ou o CNPJ da instituição',
+          });
+        }
+        if (dados.cpf_solicitante && dados.cnpj_solicitante) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['cnpj_solicitante'],
+            message: 'Informe apenas o CPF do representante ou o CNPJ da instituição, não ambos',
+          });
+        }
       }
       if (dados.sem_numero_imovel && dados.numero_imovel) {
         ctx.addIssue({

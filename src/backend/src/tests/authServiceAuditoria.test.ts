@@ -8,6 +8,7 @@ vi.mock('../models/usuarioModel', () => ({
   usuarioModel: {
     buscarPorEmailComSenha: vi.fn(),
     buscarPorIdComSenha: vi.fn(),
+    buscarPorIdParaAtualizar: vi.fn(),
     atualizar: vi.fn(),
     incrementarVersaoSessao: vi.fn(async () => 2),
   },
@@ -41,6 +42,7 @@ const usuario = (ativo = true) =>
     tipo_usuario: 'GESTOR_FROTA',
     ativo,
     versao_sessao: 1,
+    versao_autorizacao: 1,
   }) as unknown as UsuarioComSenha;
 
 const credenciais = { email: 'gestor@exemplo.com', senha: 'Senha123' };
@@ -158,6 +160,7 @@ describe('Auditoria de autenticação (RN18)', () => {
       vi.mocked(senhaService.comparar).mockResolvedValueOnce(true);
       vi.mocked(senhaService.gerarHash).mockResolvedValueOnce('novo-hash');
 
+      vi.mocked(usuarioModel.buscarPorIdParaAtualizar).mockResolvedValueOnce(usuario());
       await authService.alterarPropriaSenha(7, dados);
 
       expect(usuarioModel.atualizar).toHaveBeenCalledWith(7, { senha: 'novo-hash' }, 'trx');

@@ -1,5 +1,7 @@
 import { db } from '../config/database';
-import { PERFIS, type Perfil } from '../constants/perfis';
+import { type Perfil } from '../constants/perfis';
+import { autorizarOperacaoSvo } from './autorizacaoService';
+import type { ConexaoRBAC } from '../models/classesAcessoModel';
 import { AppError } from '../errors/AppError';
 import { acompanhamentoExternoSvoModel } from '../models/acompanhamentoExternoSvoModel';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
@@ -9,7 +11,9 @@ import {
   type SolicitacaoSvo,
 } from '../models/solicitacaoSvoModel';
 import {
+  TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SVO,
   TAMANHO_MAXIMO_MOTIVO_RECUSA_SVO,
+  TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SVO,
   textoJustificativaPublicaSvoSchema,
   type CriarSolicitacaoSvoInput,
   type ListarSolicitacoesSvoInput,
@@ -17,7 +21,7 @@ import {
 import { notificacaoSvoService } from './notificacaoSvoService';
 import type { ListaPaginada } from './usuarioService';
 
-type Autor = { id: number; perfil: Perfil };
+type Autor = { id: number; perfil?: Perfil };
 
 async function indicadoresExternos(ids: number[]) {
   if (!ids.length) return new Map<number, { versao_dados: number; cancelamento_status: string | null; cancelamento_pendente: boolean; correcao_externa_registrada: boolean }>();
@@ -33,8 +37,10 @@ async function indicadoresExternos(ids: number[]) {
 // Solicitação com a ordem de coleta ativa, quando houver (BL27)
 export type SolicitacaoSvoDetalhada = SolicitacaoSvo & {
   ordem: OrdemSvo | null;
+  possui_vinculo_operacional?: boolean;
   analise_iniciada_em: string | null;
   possivel_duplicidade?: boolean;
+  credencial_externa_revogada?: boolean;
   versao_dados?: number;
   cancelamento_status?: string | null;
   cancelamento_pendente?: boolean;
@@ -52,10 +58,33 @@ interface RecusaSvo {
   solicitacao: SolicitacaoSvo;
 }
 
-function garantirAcessoTriagem(autor: Autor): void {
-  if (autor.perfil !== PERFIS.GESTOR_SVO && autor.perfil !== PERFIS.ADMINISTRADOR) {
-    throw new AppError('Você não tem permissão para analisar solicitações SVO', 403);
+function garantirAcessoTriagem(autor: Autor, codigo: string, conn: ConexaoRBAC): Promise<unknown> {
+  return autorizarOperacaoSvo(conn, autor.id, codigo, 'Você não tem permissão para analisar solicitações SVO');
+}
+
+const STATUS_SVO_ELEGIVEIS_EXCLUSAO = new Set(['EM_TRIAGEM', 'RECUSADA', 'CANCELADA']);
+
+function normalizarMotivoExclusao(motivo: string): string {
+  if (typeof motivo !== 'string') {
+    throw new AppError('Informe o motivo da exclusão', 400);
   }
+  const limpo = motivo.trim();
+  if (limpo.length < TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SVO) {
+    throw new AppError(
+      `O motivo da exclusão deve ter no mínimo ${TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SVO} caracteres`,
+      400,
+    );
+  }
+  if (limpo.length > TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SVO) {
+    throw new AppError(
+      `O motivo da exclusão deve ter no máximo ${TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SVO} caracteres`,
+      400,
+    );
+  }
+  if (/[\u0000-\u001f\u007f]/.test(limpo)) {
+    throw new AppError('O motivo da exclusão contém caracteres inválidos', 400);
+  }
+  return limpo;
 }
 
 function normalizarMotivoRecusa(motivo: string): string {
@@ -129,13 +158,17 @@ export const solicitacaoSvoService = {
     if (!solicitacao) {
       throw new AppError('Solicitação SVO não encontrada', 404);
     }
-    const [ordem, analiseIniciadaEm, possivelDuplicidade] = await Promise.all([
+    const [ordem, possuiVinculo, analiseIniciadaEm, possivelDuplicidade, credencialExternaRevogada] = await Promise.all([
       solicitacaoSvoModel.buscarOrdemAtiva(id),
+      solicitacaoSvoModel.possuiOrdemVinculada(id),
       solicitacao.canal_origem === 'EXTERNA'
         ? acompanhamentoExternoSvoModel.buscarInicioAnalise(id)
         : Promise.resolve(null),
       solicitacao.canal_origem === 'EXTERNA'
         ? solicitacaoSvoModel.temPossivelDuplicidadeExterna(id)
+        : Promise.resolve(undefined),
+      solicitacao.canal_origem === 'EXTERNA'
+        ? acompanhamentoExternoSvoModel.credencialRevogadaAdministrativamente(id)
         : Promise.resolve(undefined),
     ]);
     const indicadores = solicitacao.canal_origem === 'EXTERNA' ? (await indicadoresExternos([id])).get(id) : undefined;
@@ -144,8 +177,10 @@ export const solicitacaoSvoService = {
     return {
       ...solicitacao,
       ordem: ordem ?? null,
+      possui_vinculo_operacional: Boolean(possuiVinculo || ordem),
       analise_iniciada_em: analiseIniciadaEm,
       ...(possivelDuplicidade === undefined ? {} : { possivel_duplicidade: possivelDuplicidade }),
+      ...(credencialExternaRevogada === undefined ? {} : { credencial_externa_revogada: credencialExternaRevogada }),
       ...indicadores,
       ...(pedido ? { pedido_cancelamento: pedido } : {}),
     };
@@ -156,10 +191,10 @@ export const solicitacaoSvoService = {
     id: number,
     autor: Autor
   ): Promise<{ solicitacao: SolicitacaoSvo; analise_iniciada_em: string }> {
-    garantirAcessoTriagem(autor);
     return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.iniciar_analise', trx);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
-      if (!solicitacao) {
+      if (!solicitacao || solicitacao.excluida_em) {
         throw new AppError('Solicitação SVO não encontrada', 404);
       }
       if (solicitacao.canal_origem !== 'EXTERNA') {
@@ -201,11 +236,12 @@ export const solicitacaoSvoService = {
   // Confirma a solicitação em triagem e gera a ordem de coleta na mesma transação (RF20/RF21/RN09).
   // Repetir a confirmação devolve a ordem já existente, sem duplicar.
   async confirmar(id: number, autor: Autor): Promise<ConfirmacaoSvo> {
-    garantirAcessoTriagem(autor);
+    await garantirAcessoTriagem(autor, 'solicitacoes_svo.confirmar', db);
     return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.confirmar', trx);
       // Serializa confirmações da mesma solicitação, inclusive entre processos
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
-      if (!solicitacao) {
+      if (!solicitacao || solicitacao.excluida_em) {
         throw new AppError('Solicitação SVO não encontrada', 404);
       }
       if (!['EM_TRIAGEM', 'CONFIRMADA', 'EM_ANDAMENTO'].includes(solicitacao.status)) {
@@ -240,12 +276,13 @@ export const solicitacaoSvoService = {
 
   // Recusa a solicitação em triagem exigindo justificativa, sem gerar nem cancelar ordens
   async recusar(id: number, motivoRecusa: string, autor: Autor, motivoPublico?: string): Promise<RecusaSvo> {
-    garantirAcessoTriagem(autor);
+    await garantirAcessoTriagem(autor, 'solicitacoes_svo.recusar', db);
     const motivoSanitizado = normalizarMotivoRecusa(motivoRecusa);
 
     return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.recusar', trx);
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
-      if (!solicitacao) {
+      if (!solicitacao || solicitacao.excluida_em) {
         throw new AppError('Solicitação SVO não encontrada', 404);
       }
       if (solicitacao.status === 'RECUSADA') {
@@ -305,6 +342,73 @@ export const solicitacaoSvoService = {
       );
 
       return { solicitacao: recusada };
+    });
+  },
+
+  /**
+   * Exclusão lógica de solicitação SVO interna elegível (SCRUM-317).
+   * - Solicitações externas (portal público) nunca podem ser excluídas por atalho (possuem acompanhamento e retenção Fase 3).
+   * - Bloqueia qualquer solicitação com ordem de coleta vinculada ou em estado operacional ativo/confirmado.
+   */
+  async excluir(
+    id: number,
+    motivo: string,
+    autor: Autor,
+  ): Promise<{ id: number; excluida: true; excluida_em: Date | string; excluida_por: number }> {
+    const motivoLimpo = normalizarMotivoExclusao(motivo);
+
+    return db.transaction(async (trx) => {
+      await garantirAcessoTriagem(autor, 'solicitacoes_svo.excluir', trx);
+      const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
+      if (!solicitacao) {
+        throw new AppError('Solicitação SVO não encontrada', 404);
+      }
+      if (solicitacao.excluida_em) {
+        throw new AppError('Esta solicitação SVO já foi excluída', 409, 'SOLICITACAO_JA_EXCLUIDA');
+      }
+      if (solicitacao.canal_origem === 'EXTERNA') {
+        throw new AppError(
+          'Solicitações externas do portal SVO não podem ser excluídas; utilize recusa ou cancelamento conforme o fluxo de retenção',
+          409,
+          'EXCLUSAO_EXTERNA_PROIBIDA',
+        );
+      }
+      if (!STATUS_SVO_ELEGIVEIS_EXCLUSAO.has(solicitacao.status)) {
+        throw new AppError(
+          'Apenas solicitações SVO internas em triagem, recusadas ou canceladas podem ser excluídas',
+          409,
+          'STATUS_NAO_PERMITIDO_EXCLUSAO',
+        );
+      }
+      if (await solicitacaoSvoModel.possuiOrdemVinculada(id, trx)) {
+        throw new AppError(
+          'Não é possível excluir uma solicitação SVO que possui ordem de coleta vinculada',
+          409,
+          'SOLICITACAO_COM_ORDEM_VINCULADA',
+        );
+      }
+
+      const atualizada = await solicitacaoSvoModel.marcarExcluida(id, autor.id, motivoLimpo, trx);
+      if (!atualizada) {
+        throw new AppError('Esta solicitação SVO já foi excluída', 409, 'SOLICITACAO_JA_EXCLUIDA');
+      }
+
+      const resumoMotivo = motivoLimpo.length > 140 ? `${motivoLimpo.slice(0, 137)}...` : motivoLimpo;
+      await auditoriaModel.registrar(
+        {
+          usuario_id: autor.id,
+          acao: `EXCLUIU_LOGICAMENTE_SOLICITACAO_SVO id=${id} status=${solicitacao.status} motivo="${resumoMotivo}"`,
+          modulo: MODULOS_AUDITORIA.SOLICITACOES_SVO,
+        },
+        trx,
+      );
+
+      return {
+        id: atualizada.id,
+        excluida: true,
+        excluida_em: atualizada.excluida_em,
+        excluida_por: atualizada.excluida_por,
+      };
     });
   },
 };

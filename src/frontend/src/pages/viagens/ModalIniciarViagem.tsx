@@ -227,6 +227,7 @@ export function ModalIniciarViagem({
       gerenciarFoco
       ajustarAoTeclado
       bloquearFechamento={salvando}
+      fecharComEscape={false}
       folhaInferior={compacto}
     >
       <form noValidate onSubmit={handleSubmit}>
@@ -262,12 +263,12 @@ export function ModalIniciarViagem({
           </Alert>
         )}
 
-        <div className="mb-4 rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-[0.8125rem]">
-          <div className="font-bold text-slate-900">
+        <div className="mb-4 rounded-md border border-border bg-surface-alt px-4 py-3 text-[0.8125rem]">
+          <div className="font-bold text-text">
             {compacto && !viagem.origem ? '' : `${viagem.origem ?? '—'} → `}
             {viagem.destino ?? '—'}
           </div>
-          <div className="mt-0.5 text-xs text-slate-500">
+          <div className="mt-0.5 text-xs text-text-muted">
             Veículo:{' '}
             <strong>
               {viagem.veiculo_modelo} ({viagem.veiculo_placa})

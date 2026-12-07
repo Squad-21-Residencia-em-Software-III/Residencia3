@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Relógio fixo: todos os cenários usam instantes explícitos em UTC (SCRUM-309).
 vi.mock('../models/documentoModel', () => ({ documentoModel: { listarVencimentos: vi.fn().mockResolvedValue([]) } }));
+vi.mock('../config/conferenciaCnh', () => ({ configConferenciaCnh: { ativa: false } }));
 vi.mock('../models/motoristaModel', () => ({ motoristaModel: { listar: vi.fn() } }));
 
 import { hojeCivil, sqlCategoriaCnhAprovada, sqlNumeroCnhEstrutural } from '../constants/cnh';
@@ -183,8 +184,8 @@ describe('serviços com relógio fixo', () => {
 
   it('vencimentos usam o dia de Brasília, não CURRENT_DATE', async () => {
     vi.setSystemTime(new Date('2026-11-29T02:30:00Z')); // 23:30 de 28/11 em Brasília
-    await documentoService.listarVencimentos();
-    expect(documentoModel.listarVencimentos).toHaveBeenCalledWith('2026-11-28');
+    await documentoService.listarVencimentos(['ADMINISTRATIVA', 'SVO'], {});
+    expect(documentoModel.listarVencimentos).toHaveBeenCalledWith(expect.objectContaining({ hoje: '2026-11-28' }), undefined);
   });
 
   it('a lista de motoristas traz a situação calculada no backend e não expõe a checagem bruta', async () => {

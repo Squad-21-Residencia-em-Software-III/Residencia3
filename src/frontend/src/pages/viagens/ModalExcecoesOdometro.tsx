@@ -316,6 +316,7 @@ export function ModalExcecoesOdometro({
     <Modal
       gerenciarFoco
       bloquearFechamento={salvando}
+      fecharComEscape={pedido === null && emergenciaSelecionada === null}
       onClose={onClose}
       title={tipo === 'SVO' ? 'Pedidos sem foto · SVO' : 'Pedidos sem foto · Administrativo'}
     >
@@ -361,7 +362,7 @@ export function ModalExcecoesOdometro({
           {fila?.dados.length === 0 && <p>Nenhum pedido pendente nesta página.</p>}
           <ul className="grid gap-3">
             {fila?.dados.map((item) => (
-              <li key={item.id} className="min-w-0 rounded-md border border-slate-200 p-3">
+              <li key={item.id} className="min-w-0 rounded-md border border-border p-3">
                 <h3 className="font-semibold">
                   #{item.viagem_id} · {LABELS_FASE_ODOMETRO[item.fase]}
                 </h3>

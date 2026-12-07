@@ -1,19 +1,30 @@
 import { Router } from 'express';
-import { PERFIS } from '../constants/perfis';
 import { documentoController } from '../controllers/documentoController';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar } from '../middlewares/autorizar';
+import { exigirCapacidade, restringirFrotaPorCapacidade } from '../middlewares/exigirCapacidade';
 
 export const documentoRoutes = Router();
 
+documentoRoutes.get('/vencimentos', documentoController.listarVencimentos);
+
 documentoRoutes.use(autenticar);
 
+// SCRUM-402 / SCRUM-418: documentos do veículo com competência por frota validada na borda e sob lock no service.
 documentoRoutes.get(
-  '/vencimentos',
-  (_req, res, next) => {
-    res.set('Cache-Control', 'no-store');
-    next();
-  },
-  autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA),
-  documentoController.listarVencimentos
+  '/veiculos/:veiculoId',
+  exigirCapacidade('documentos.consultar_veiculo'),
+  restringirFrotaPorCapacidade('documentos.consultar_veiculo', 'veiculo-param'),
+  documentoController.listarDoVeiculo,
+);
+documentoRoutes.post(
+  '/veiculos/:veiculoId',
+  exigirCapacidade('documentos.criar_veiculo'),
+  restringirFrotaPorCapacidade('documentos.criar_veiculo', 'veiculo-param'),
+  documentoController.criarNoVeiculo,
+);
+documentoRoutes.put(
+  '/veiculos/:veiculoId/:id',
+  exigirCapacidade('documentos.renovar_veiculo'),
+  restringirFrotaPorCapacidade('documentos.renovar_veiculo', 'veiculo-param'),
+  documentoController.renovarNoVeiculo,
 );

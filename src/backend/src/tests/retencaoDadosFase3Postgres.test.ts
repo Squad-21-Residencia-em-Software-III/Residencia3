@@ -251,7 +251,7 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     await expect(job.raw('SELECT retencao_fase3.exportar_diario()')).rejects.toMatchObject({ code: '42501' });
   });
 
-  async function externo(encerramento: Date, preservar = false) {
+  async function externo(encerramento: Date, preservar = false, cnpj?: string) {
     return schema.transaction(async (trx) => {
       const [s] = await trx('solicitacoes_svo').insert({
         canal_origem: 'EXTERNA', protocolo: 'SVO-' + sufixo().toUpperCase(),
@@ -260,8 +260,12 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
       }).returning('id');
       await trx('solicitacoes_svo_dados_externos').insert({
         solicitacao_id: s.id, nome_solicitante: 'Nome sintético', telefone_solicitante: '79999990000',
-        email_solicitante: 'teste@testes.invalid', cpf_solicitante: '52998224725',
-        tipo_solicitante: 'PESSOA_FISICA', nome_falecido: 'Nome sintético', numero_imovel: '10',
+        email_solicitante: 'teste@testes.invalid',
+        cpf_solicitante: cnpj ? null : '52998224725',
+        cnpj_solicitante: cnpj ?? null,
+        tipo_solicitante: cnpj ? 'INSTITUICAO' : 'PESSOA_FISICA',
+        nome_instituicao: cnpj ? 'Hospital Sintético Retenção' : null,
+        nome_falecido: 'Nome sintético', numero_imovel: '10',
         descricao_ocorrencia: 'Descrição sintética', data_hora_ocorrencia: antiga,
         ciencia_aviso_privacidade: true, versao_aviso_privacidade: 'teste-1',
         criado_em: new Date(antiga.getTime() - 86400000),
@@ -277,17 +281,18 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
     });
   }
 
-  it('remove cópias cadastrais e credenciais externas após o prazo e preserva dados em hold', async () => {
+  it('remove cópias cadastrais (CPF e CNPJ) e credenciais externas após o prazo e preserva dados em hold', async () => {
     const elegivel = await externo(antiga);
+    const elegivelCnpj = await externo(antiga, false, '00ABC123000186');
     const cedo = await externo(recente);
     const protegido = await externo(antiga, true);
     const protegidoRecente = await externo(recente, true);
     await expect(schema('solicitacoes_svo_dados_externos').where({ solicitacao_id: cedo })
       .update({ retencao_ate: antiga })).rejects.toMatchObject({ code: '23514' });
-    const resultado = await executarRetencaoDadosFase3(app, { ...opcoes, politica: 'externa' }, flags);
-    expect(resultado.lotes).toMatchObject([{ elegiveis: 1, bloqueadosPreservacao: 1 }]);
-    expect((await executarRetencaoDadosFase3(job, { ...opcoes, politica: 'externa', aplicar: true, executorId }, flags))
-      .lotes.reduce((total, l) => total + l.tratados, 0)).toBe(1);
+    const resultado = await executarRetencaoDadosFase3(app, { ...opcoes, politica: 'externa', limite: 10 }, flags);
+    expect(resultado.lotes).toMatchObject([{ elegiveis: 2, bloqueadosPreservacao: 1 }]);
+    expect((await executarRetencaoDadosFase3(job, { ...opcoes, politica: 'externa', aplicar: true, executorId, limite: 10 }, flags))
+      .lotes.reduce((total, l) => total + l.tratados, 0)).toBe(2);
     expect(await app('solicitacoes_svo').where({ id: elegivel }).first()).toMatchObject({
       local_ocorrencia: 'Endereço removido', destino: null, destino_lat: null, destino_lng: null, status: 'CONCLUIDA',
     });
@@ -295,8 +300,17 @@ describe.skipIf(!habilitado)('Retenção fase 3 em PostgreSQL descartável', () 
       .toMatchObject({
         nome_solicitante: null,
         cpf_solicitante: null,
+        cnpj_solicitante: null,
         analise_iniciada_em: null,
         analise_iniciada_por: null,
+        expurgado_por: executorId,
+      });
+    expect(await app('solicitacoes_svo_dados_externos').where({ solicitacao_id: elegivelCnpj }).first())
+      .toMatchObject({
+        nome_solicitante: null,
+        nome_instituicao: null,
+        cpf_solicitante: null,
+        cnpj_solicitante: null,
         expurgado_por: executorId,
       });
     expect(await app('solicitacoes_svo_credenciais_externas').orderBy('solicitacao_id').pluck('solicitacao_id'))

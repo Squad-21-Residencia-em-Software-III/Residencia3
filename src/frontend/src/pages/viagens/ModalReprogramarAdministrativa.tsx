@@ -113,14 +113,14 @@ export function ModalReprogramarAdministrativa({ viagem, onClose, onSalva }: Pro
   }
 
   return (
-    <Modal title={`Reprogramar viagem #${viagem.id}`} onClose={() => { if (!emCurso.current) onClose(); }} bloquearFechamento={salvando}>
+    <Modal title={`Reprogramar viagem #${viagem.id}`} onClose={() => { if (!emCurso.current) onClose(); }} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={enviar} className="space-y-4">
-        <div className="rounded-lg border border-slate-200 p-3 text-sm break-words">
+        <div className="rounded-lg border border-border p-3 text-sm break-words">
           <p className="font-semibold">Solicitação #{viagem.solicitacao_id}</p>
           <p>Solicitado: {exibirData(viagem.inicio_solicitado)} até {exibirData(viagem.fim_solicitado)}</p>
           <p>Planejado atual: {exibirData(viagem.inicio_previsto)} até {exibirData(viagem.fim_previsto)}</p>
           <p className="mt-2">Motorista: {viagem.motorista_nome} · Veículo: {viagem.veiculo_placa}</p>
-          <p className="mt-1 text-xs text-slate-600">A aprovação original e os recursos permanecem vinculados.</p>
+          <p className="mt-1 text-xs text-text-muted">A aprovação original e os recursos permanecem vinculados.</p>
         </div>
         {erro && <div role="alert"><Alert tone="danger">{erro}</Alert></div>}
         {impedimento && !erroConsultaCnh && impedimento !== erro && <Alert tone="warning">{impedimento}</Alert>}

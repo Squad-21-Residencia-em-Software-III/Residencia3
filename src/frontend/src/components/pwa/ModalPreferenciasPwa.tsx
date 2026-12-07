@@ -10,6 +10,7 @@ import {
 } from '../../hooks/usePermissoesDispositivo';
 import { AlertasPush } from './AlertasPush';
 import { SecaoAcessibilidade } from '../acessibilidade/SecaoAcessibilidade';
+import { SeletorTema } from '../tema/SeletorTema';
 
 type ModalPreferenciasPwaProps = {
   isOpen: boolean;
@@ -56,6 +57,9 @@ export function ModalPreferenciasPwa({ isOpen, onClose, folhaInferior = false }:
       folhaInferior={folhaInferior}
     >
       <div className="space-y-4 text-sm text-text">
+        {/* Tema visual claro, escuro ou automático (SCRUM-299 / SCRUM-303) */}
+        <SeletorTema />
+
         {/* Tamanho do texto, contraste, animações e cores (SCRUM-305 e SCRUM-307) */}
         <SecaoAcessibilidade toqueGrande={folhaInferior} />
 
@@ -80,7 +84,7 @@ export function ModalPreferenciasPwa({ isOpen, onClose, folhaInferior = false }:
             <div className="flex items-start gap-2.5">
               <Smartphone size={18} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
               <div>
-                <p className="font-display font-semibold text-text">Aplicativo instalado (PWA)</p>
+                <p className="font-display font-semibold text-text">Aplicativo instalado</p>
                 <p className="mt-0.5 text-xs text-text-muted">
                   Acesse rapidamente pela tela inicial do seu celular ou computador.
                 </p>

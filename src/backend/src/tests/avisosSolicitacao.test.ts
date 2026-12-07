@@ -15,7 +15,8 @@ const pedido = {
 /** Consultas de destinatário: devolve sempre o usuário 7; `pedidos` responde a consulta da expiração. */
 const trx = () => {
   const consulta = {
-    whereIn: () => consulta, where: () => consulta, orderBy: () => consulta,
+    join: () => consulta, whereIn: () => consulta, where: () => consulta, whereNull: () => consulta,
+    andWhere: () => consulta, distinct: () => consulta, orderBy: () => consulta,
     pluck: async () => [7], select: async () => [{ id: 12, solicitante_id: 7 }],
   };
   return vi.fn(() => consulta);
@@ -28,7 +29,7 @@ beforeEach(() => {
 afterEach(() => { configNotificacoes.ativas = false; });
 
 describe('Interruptor', () => {
-  it.each([[undefined, false], ['', false], [' ', false], ['false', false], ['true', true], [' true ', true]])(
+  it.each([[undefined, true], ['', true], [' ', true], ['false', false], ['true', true], [' true ', true]])(
     'NOTIFICACOES_ATIVAS=%s', (valor, ligado) => expect(notificacoesLigadas(valor)).toBe(ligado));
 
   it.each(['1', 'sim', 'TRUE'])('recusa %s', (valor) => {

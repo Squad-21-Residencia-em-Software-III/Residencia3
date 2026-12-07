@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PERFIS } from '../constants/perfis';
+import { configNotificacoes } from '../config/notificacoes';
 
 // Banco em memória compartilhado pelas transações. `FOR UPDATE` em `veiculos` bloqueia a
 // linha até o fim da transação, como no PostgreSQL, permitindo reproduzir a edição da
@@ -23,6 +24,18 @@ const { banco } = vi.hoisted(() => {
     },
   };
   return { banco };
+});
+
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'ADMINISTRADOR',
+      4: 'GESTOR_SVO',
+      30: 'MOTORISTA_SVO',
+    }),
+  };
 });
 
 vi.mock('../config/database', () => {
@@ -90,23 +103,38 @@ vi.mock('../config/database', () => {
           return terminal(filtrar(vista()[tabela]));
         }
 
+        const resolverColuna = (coluna: string) => (coluna.includes('.') ? coluna.split('.').pop()! : coluna);
+
         const consulta: Linha = {
           where(coluna: string | Linha, operador?: string, valor?: unknown) {
             if (typeof coluna === 'object') {
-              filtros.push((l) => Object.entries(coluna).every(([c, v]) => l[c] === v));
+              filtros.push((l) => Object.entries(coluna).every(([c, v]) => l[resolverColuna(c)] === v));
             } else if (operador === '>=') {
-              filtros.push((l) => l[coluna] >= (valor as string));
+              filtros.push((l) => l[resolverColuna(coluna)] >= (valor as string));
+            } else if (valor === undefined) {
+              filtros.push((l) => l[resolverColuna(coluna)] === operador);
             } else {
-              filtros.push((l) => l[coluna] === operador);
+              filtros.push((l) => l[resolverColuna(coluna)] === valor);
             }
             return consulta;
           },
           whereIn(coluna: string, valores: unknown[]) {
-            filtros.push((l) => valores.includes(l[coluna]));
+            const campo = resolverColuna(coluna);
+            filtros.push((l) => valores.includes(l[campo]));
+            return consulta;
+          },
+          whereNull(coluna: string) {
+            const campo = resolverColuna(coluna);
+            filtros.push((l) => l[campo] === null || l[campo] === undefined);
+            return consulta;
+          },
+          whereNotNull(coluna: string) {
+            const campo = resolverColuna(coluna);
+            filtros.push((l) => l[campo] !== null && l[campo] !== undefined);
             return consulta;
           },
           whereNot(criterio: Linha) {
-            filtros.push((l) => !Object.entries(criterio).every(([c, v]) => l[c] === v));
+            filtros.push((l) => !Object.entries(criterio).every(([c, v]) => l[resolverColuna(c)] === v));
             return consulta;
           },
           andWhere(callback: (grupo: Linha) => void) {
@@ -129,6 +157,7 @@ vi.mock('../config/database', () => {
             paraAtualizar = true;
             return consulta;
           },
+          forShare() { return consulta; },
           select(...colunas: string[]) {
             if (tabela === 'ordens_svo' && colunas.includes('capacidade_utilizada')) {
               banco.eventos.push(`${nome}:soma ${tabela}`);
@@ -166,9 +195,11 @@ vi.mock('../config/database', () => {
       },
       {
         // Situação do recurso (bool_or) a partir das ordens SVO visíveis na transação
-        raw: (sql: string, params?: number[]) => {
-          if (!params) return sql;
-          const [id] = params;
+        raw: (sql: string, params?: unknown[]) => {
+          if (!params || typeof params[0] !== 'number') {
+            return Promise.resolve({ rows: [{ em_andamento: false, agendada: false }] });
+          }
+          const [id] = params as number[];
           const coluna = sql.includes('motorista_id = ?') ? 'motorista_id' : 'veiculo_id';
           const status = (vista().ordens_svo ?? []).filter((o) => o[coluna] === id).map((o) => o.status);
           return Promise.resolve({
@@ -234,6 +265,10 @@ vi.mock('../services/filaSvoService', () => ({ reavaliarFilaSvo: vi.fn() }));
 import { veiculoService } from '../services/veiculoService';
 import { viagemService } from '../services/viagemService';
 
+afterEach(() => {
+  configNotificacoes.ativas = notificacoesOriginais;
+});
+
 const gestorSvo = { id: 4, perfil: PERFIS.GESTOR_SVO };
 
 function pausa() {
@@ -267,7 +302,10 @@ const novaAlocacao = (capacidade = 2) =>
     gestorSvo
   );
 
+const notificacoesOriginais = configNotificacoes.ativas;
+
 beforeEach(() => {
+  configNotificacoes.ativas = false;
   banco.reiniciar();
   pausas.alocacao = undefined;
   pausas.edicao = undefined;
@@ -284,7 +322,8 @@ beforeEach(() => {
         status: 'RESERVADO',
       },
     ],
-    motoristas: [{ id: 20, tipo_motorista: 'SVO', status: 'DESIGNADO', validade_cnh: '2099-12-31' }],
+    motoristas: [{ id: 20, usuario_id: 30, tipo_motorista: 'SVO', status: 'DESIGNADO', validade_cnh: '2099-12-31' }],
+    usuarios: [{ id: 30, perfil: 'MOTORISTA_SVO', ativo: true }],
     solicitacoes_svo: [
       { id: 7, status: 'EM_ANDAMENTO' },
       // Confirmada na triagem (BL27): a ordem já existe e aguarda alocação
@@ -324,7 +363,13 @@ describe('Concorrência entre edição da capacidade e alocação SVO (BL30)', (
     await darVez();
 
     // A edição (trx2) está bloqueada na trava: não leu a ocupação nem gravou nada
-    expect(banco.eventos).toEqual(['trx1:travou veiculo 10', 'trx1:update ordens_svo', 'trx1:update veiculos', 'trx1:update motoristas', 'trx1:update solicitacoes_svo']);
+    expect(banco.eventos).toEqual([
+      'trx1:travou veiculo 10',
+      'trx1:update ordens_svo',
+      'trx1:update veiculos',
+      'trx1:update motoristas',
+      'trx1:update solicitacoes_svo',
+    ]);
     expect(capacidade()).toBe(4);
 
     // 3. A edição precisa respeitar o compromisso de 3 vagas confirmado.
@@ -332,7 +377,7 @@ describe('Concorrência entre edição da capacidade e alocação SVO (BL30)', (
     await expect(alocacao).resolves.toMatchObject({ tipo_operacao: 'SVO' });
     await expect(resultadoEdicao).resolves.toMatchObject({
       statusCode: 409,
-      message: 'A capacidade não pode ser menor que a ocupação atual do veículo (3)',
+      message: 'A capacidade máxima (2) não pode ser menor que a ocupação simultânea atual do veículo (3)',
     });
 
     expect(capacidade()).toBe(4);
@@ -394,7 +439,7 @@ describe('Concorrência entre edição da capacidade e alocação SVO (BL30)', (
     await expect(alocacao).resolves.toMatchObject({ tipo_operacao: 'SVO' });
     await expect(edicaoB).resolves.toMatchObject({
       statusCode: 409,
-      message: 'A capacidade não pode ser menor que a ocupação atual do veículo (3)',
+      message: 'A capacidade máxima (2) não pode ser menor que a ocupação simultânea atual do veículo (3)',
     });
 
     expect(ocupacao()).toBe(3);

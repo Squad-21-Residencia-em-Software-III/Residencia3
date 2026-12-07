@@ -216,8 +216,8 @@ export function SecaoMarcoGps({
         <div
           className={
             baixa
-              ? 'mb-4 rounded-xl border border-amber-300 bg-amber-50/80 p-3.5'
-              : 'mb-4 rounded-xl border border-emerald-300 bg-emerald-50/75 p-3.5'
+              ? 'mb-4 rounded-xl border border-warning/35 bg-warning-bg p-3.5'
+              : 'mb-4 rounded-xl border border-success/35 bg-success-bg p-3.5'
           }
         >
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -301,7 +301,7 @@ export function SecaoMarcoGps({
     return (
       <>
         {avisoConflito}
-        <div className="mb-4 rounded-xl border border-emerald-300 bg-emerald-50/75 p-3.5">
+        <div className="mb-4 rounded-xl border border-success/35 bg-success-bg p-3.5">
           <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1.5 font-display text-[0.8125rem] font-bold text-text">
               <CheckCircle2 size={16} className="text-success" aria-hidden="true" />
@@ -345,7 +345,7 @@ export function SecaoMarcoGps({
     return (
       <>
         {avisoConflito}
-        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50/85 p-3.5">
+        <div className="mb-4 rounded-xl border border-warning/35 bg-warning-bg p-3.5">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="inline-flex items-center gap-1.5 font-display text-[0.8125rem] font-bold text-text">
               <ShieldAlert size={16} className="text-warning" aria-hidden="true" />

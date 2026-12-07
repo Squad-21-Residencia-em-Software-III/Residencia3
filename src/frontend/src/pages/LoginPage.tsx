@@ -4,7 +4,9 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff } from 'lucide-react';
 import { recursoAtivo } from '../config/recursosBackend';
 import { useAuth } from '../contexts/AuthContext';
+import { useTemaResolvido } from '../contexts/TemaContext';
 import { ApiError } from '../services/api/http';
+import { cn } from '../utils/cn';
 import { Alert, Button, Modal, ModalFooter } from '../components/ui';
 import { BotaoAcessibilidade } from '../components/acessibilidade/BotaoAcessibilidade';
 
@@ -18,6 +20,7 @@ interface FloatingInputProps {
   autoFocus?: boolean;
   disabled?: boolean;
   suffix?: ReactNode;
+  ehEscuro: boolean;
 }
 
 function FloatingInput({
@@ -30,6 +33,7 @@ function FloatingInput({
   autoFocus,
   disabled,
   suffix,
+  ehEscuro,
 }: FloatingInputProps) {
   return (
     <div className="relative mb-5 w-full text-left">
@@ -42,11 +46,19 @@ function FloatingInput({
         autoComplete={autoComplete}
         autoFocus={autoFocus}
         disabled={disabled}
-        className="peer w-full appearance-none rounded-[14px] border border-white/15 bg-black/40 pt-6 pr-11 pb-2.5 pl-4 font-sans text-[0.9375rem] text-white transition-all duration-250 outline-none hover:border-[#314569]/45 focus:border-primary focus:bg-black/55 focus:shadow-[0_0_0_1px_#1554b8,0_0_16px_rgba(21,84,184,0.25)] disabled:cursor-not-allowed disabled:opacity-60"
+        className={cn(
+          'peer w-full appearance-none rounded-[14px] border pt-6 pr-11 pb-2.5 pl-4 font-sans text-[0.9375rem] transition-all duration-250 outline-none disabled:cursor-not-allowed disabled:opacity-60',
+          ehEscuro
+            ? 'border-white/15 bg-black/40 text-white hover:border-[#314569]/45 focus:border-primary focus:bg-black/55 focus:shadow-[0_0_0_1px_#1554b8,0_0_16px_rgba(21,84,184,0.25)]'
+            : 'border-control-border bg-surface-alt text-text hover:border-primary focus:border-primary focus:bg-surface focus:shadow-[0_0_0_1px_#1554b8,0_0_12px_rgba(21,84,184,0.14)]',
+        )}
       />
       <label
         htmlFor={id}
-        className="pointer-events-none absolute top-[18px] left-4 font-sans text-[0.9375rem] font-normal tracking-normal text-[#9ca3af] transition-all duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] peer-focus:top-2 peer-focus:text-[0.6875rem] peer-focus:font-semibold peer-focus:tracking-[0.4px] peer-focus:text-primary peer-[:not(:placeholder-shown)]:top-2 peer-[:not(:placeholder-shown)]:text-[0.6875rem] peer-[:not(:placeholder-shown)]:font-semibold peer-[:not(:placeholder-shown)]:tracking-[0.4px] peer-[:not(:placeholder-shown)]:text-primary"
+        className={cn(
+          'pointer-events-none absolute top-[18px] left-4 font-sans text-[0.9375rem] font-normal tracking-normal transition-all duration-200 ease-[cubic-bezier(0.2,0.8,0.2,1)] peer-focus:top-2 peer-focus:text-[0.6875rem] peer-focus:font-semibold peer-focus:tracking-[0.4px] peer-focus:text-primary peer-[:not(:placeholder-shown)]:top-2 peer-[:not(:placeholder-shown)]:text-[0.6875rem] peer-[:not(:placeholder-shown)]:font-semibold peer-[:not(:placeholder-shown)]:tracking-[0.4px] peer-[:not(:placeholder-shown)]:text-primary',
+          ehEscuro ? 'text-[#9ca3af]' : 'text-text-muted',
+        )}
       >
         {label}
       </label>
@@ -55,8 +67,54 @@ function FloatingInput({
   );
 }
 
+function MarcaLogin({ ehEscuro, compacto = false }: { ehEscuro: boolean; compacto?: boolean }) {
+  if (ehEscuro) {
+    return (
+      <img
+        src="/assets/logo.png"
+        alt="FSPH — Fundação de Saúde Parreiras Horta em Movimento"
+        className={compacto ? 'w-2/3 max-w-[210px] object-contain' : 'w-full max-w-[316px] object-contain'}
+      />
+    );
+  }
+
+  return (
+    <div
+      role="img"
+      aria-label="FSPH — Fundação de Saúde Parreiras Horta em Movimento"
+      className="inline-flex items-center gap-3.5 select-none"
+    >
+      <img
+        src="/assets/FSPH_PIN.png"
+        alt=""
+        aria-hidden="true"
+        className={compacto ? 'h-14 w-auto shrink-0 object-contain' : 'h-20 w-auto shrink-0 object-contain sm:h-24'}
+      />
+      <div className="flex flex-col text-left leading-none">
+        <span
+          className={cn(
+            'font-display font-extrabold tracking-[0.04em] text-text',
+            compacto ? 'text-[2rem]' : 'text-[2.75rem]',
+          )}
+        >
+          FSPH
+        </span>
+        <span
+          className={cn(
+            'mt-1 font-display font-semibold tracking-[0.28em] text-primary uppercase',
+            compacto ? 'text-[0.58rem]' : 'text-[0.72rem]',
+          )}
+        >
+          Em Movimento
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export default function LoginPage() {
   const { login } = useAuth();
+  const ehEscuro = (useTemaResolvido() ?? 'escuro') === 'escuro';
   const navigate = useNavigate();
   const location = useLocation();
   const destino = (location.state as { de?: string } | null)?.de ?? '/inicio';
@@ -128,44 +186,75 @@ export default function LoginPage() {
     <div
       ref={bgRef}
       role="main"
-      className="relative flex min-h-full w-full overflow-hidden bg-[#0b1228] font-sans [--mx:50%] [--my:50%]"
+      className={cn(
+        'relative flex min-h-full w-full overflow-hidden font-sans [--mx:50%] [--my:50%]',
+        ehEscuro ? 'login-escuro bg-[#0b1228]' : 'bg-page-bg',
+      )}
     >
-      {/* Preferências de acessibilidade antes do login (SCRUM-305) */}
-      <BotaoAcessibilidade className="absolute top-4 right-4 z-20" />
+      {/* Preferências de aparência e acessibilidade antes do login (SCRUM-305) */}
+      <BotaoAcessibilidade
+        className="absolute top-4 right-4 z-20"
+        superficie={ehEscuro ? 'escura' : 'clara'}
+        mostrarTema
+      />
 
       {/* Brilho interativo que acompanha o cursor */}
-      <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(600px_circle_at_var(--mx)_var(--my),rgba(21,84,184,0.22)_0%,rgba(21,84,184,0.06)_45%,transparent_70%)]" />
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-0 z-0',
+          ehEscuro
+            ? 'bg-[radial-gradient(600px_circle_at_var(--mx)_var(--my),rgba(21,84,184,0.22)_0%,rgba(21,84,184,0.06)_45%,transparent_70%)]'
+            : 'bg-[radial-gradient(600px_circle_at_var(--mx)_var(--my),rgba(21,84,184,0.09)_0%,rgba(21,84,184,0.03)_45%,transparent_70%)]',
+        )}
+      />
 
       {/* Luz ambiente estática */}
-      <div className="pointer-events-none absolute inset-0 z-0 bg-[radial-gradient(circle_at_15%_50%,rgba(21,84,184,0.05)_0%,transparent_50%),radial-gradient(circle_at_85%_30%,rgba(14,23,46,0.08)_0%,transparent_50%)]" />
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-0 z-0',
+          ehEscuro
+            ? 'bg-[radial-gradient(circle_at_15%_50%,rgba(21,84,184,0.05)_0%,transparent_50%),radial-gradient(circle_at_85%_30%,rgba(14,23,46,0.08)_0%,transparent_50%)]'
+            : 'bg-[radial-gradient(circle_at_15%_50%,rgba(21,84,184,0.06)_0%,transparent_50%),radial-gradient(circle_at_85%_30%,rgba(14,23,46,0.04)_0%,transparent_50%)]',
+        )}
+      />
 
       {/* Container principal em 2 colunas simétricas */}
       <div className="relative z-10 mx-auto flex min-h-full w-full max-w-[1400px] flex-col items-center justify-center px-5 py-8 sm:px-10 lg:flex-row">
         {/* Coluna esquerda — Logo institucional na proporção áurea (316px = 268px visíveis vs 420px do card) */}
         <div className="hidden flex-1 animate-login-left flex-col items-center justify-center gap-8 p-8 lg:flex">
-          <img
-            src="/assets/logo.png"
-            alt="FSPH — Fundação de Saúde Parreiras Horta em Movimento"
-            className="w-full max-w-[316px] object-contain"
-          />
+          <MarcaLogin ehEscuro={ehEscuro} />
         </div>
 
         {/* Coluna direita — Card glassmorphism */}
         <div className="flex w-full flex-1 animate-login-right items-center justify-center">
-          <div className="w-full max-w-[420px] rounded-[24px] border border-white/[0.07] bg-login-card p-8 text-center shadow-login-card backdrop-blur-[30px] backdrop-saturate-120 sm:p-10">
+          <div
+            data-login-card
+            className={cn(
+              'w-full max-w-[420px] rounded-[24px] border p-8 text-center sm:p-10',
+              ehEscuro
+                ? 'border-white/[0.07] bg-login-card shadow-login-card backdrop-blur-[30px] backdrop-saturate-120'
+                : 'border-border bg-surface/95 shadow-[0_18px_45px_rgba(14,23,46,0.08)] backdrop-blur-[20px]',
+            )}
+          >
             {/* Logo compacta (mobile / tablet) */}
             <div className="mb-7 flex justify-center lg:hidden">
-              <img
-                src="/assets/logo.png"
-                alt="FSPH — Fundação de Saúde Parreiras Horta em Movimento"
-                className="w-2/3 max-w-[210px] object-contain"
-              />
+              <MarcaLogin ehEscuro={ehEscuro} compacto />
             </div>
 
-            <h1 className="mb-2 animate-login-cascade font-display text-[1.5rem] font-semibold tracking-[-0.5px] text-[#ebeeff] [animation-delay:300ms]">
+            <h1
+              className={cn(
+                'mb-2 animate-login-cascade font-display text-[1.5rem] font-semibold tracking-[-0.5px] [animation-delay:300ms]',
+                ehEscuro ? 'text-[#ebeeff]' : 'text-text',
+              )}
+            >
               Bem-Vindo De Volta
             </h1>
-            <h2 className="mb-9 animate-login-cascade font-sans text-[0.9375rem] font-medium tracking-[0.3px] text-[#9ca3af] [animation-delay:400ms]">
+            <h2
+              className={cn(
+                'mb-9 animate-login-cascade font-sans text-[0.9375rem] font-medium tracking-[0.3px] [animation-delay:400ms]',
+                ehEscuro ? 'text-[#9ca3af]' : 'text-text-muted',
+              )}
+            >
               Faça login para continuar
             </h2>
 
@@ -184,6 +273,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={setEmail}
                   disabled={enviando}
+                  ehEscuro={ehEscuro}
                 />
               </div>
 
@@ -196,6 +286,7 @@ export default function LoginPage() {
                   value={senha}
                   onChange={setSenha}
                   disabled={enviando}
+                  ehEscuro={ehEscuro}
                   suffix={
                     <button
                       type="button"
@@ -203,7 +294,10 @@ export default function LoginPage() {
                       aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}
                       aria-pressed={mostrarSenha}
                       // Alvo de toque de pelo menos 24 px (WCAG 2.5.8, SCRUM-306)
-                      className="flex size-8 cursor-pointer items-center justify-center rounded-md border-none bg-transparent text-[#9ca3af] transition-colors duration-200 hover:text-white"
+                      className={cn(
+                        'flex size-8 cursor-pointer items-center justify-center rounded-md border-none bg-transparent transition-colors duration-200',
+                        ehEscuro ? 'text-[#9ca3af] hover:text-white' : 'text-text-muted hover:text-text',
+                      )}
                     >
                       {mostrarSenha ? (
                         <EyeOff size={20} strokeWidth={1.8} />
@@ -219,7 +313,12 @@ export default function LoginPage() {
                 <button
                   type="submit"
                   disabled={enviando}
-                  className="relative mt-2.5 mb-6 w-full cursor-pointer rounded-[14px] border-none bg-primary px-5 py-4 font-display text-[0.9375rem] font-semibold text-white transition-all duration-250 hover:not-disabled:-translate-y-px hover:not-disabled:bg-[#1040a0] active:not-disabled:translate-y-px disabled:cursor-not-allowed disabled:opacity-70"
+                  className={cn(
+                    'relative mt-2.5 mb-6 w-full cursor-pointer rounded-[14px] border-none px-5 py-4 font-display text-[0.9375rem] font-semibold transition-all duration-250 hover:not-disabled:-translate-y-px active:not-disabled:translate-y-px disabled:cursor-not-allowed disabled:opacity-70',
+                    ehEscuro
+                      ? 'bg-[#1554b8] text-white hover:not-disabled:bg-[#1040a0]'
+                      : 'bg-action-primary text-on-action hover:not-disabled:bg-action-primary-hover',
+                  )}
                 >
                   {enviando ? (
                     <span className="flex items-center justify-center gap-2">
@@ -255,7 +354,10 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setAjudaAberta(true)}
-                  className="cursor-pointer border-none bg-transparent font-sans text-[0.8125rem] font-medium text-[#9ca3af] transition-colors duration-200 hover:text-white"
+                  className={cn(
+                    'cursor-pointer border-none bg-transparent font-sans text-[0.8125rem] font-medium transition-colors duration-200',
+                    ehEscuro ? 'text-[#9ca3af] hover:text-white' : 'text-text-muted hover:text-text',
+                  )}
                 >
                   Problemas para acessar a conta?
                 </button>
@@ -265,16 +367,29 @@ export default function LoginPage() {
             {(recursoAtivo('portalSvo') || recursoAtivo('acompanhamentoExterno')) && (
               <nav
                 aria-label="Acesso público SVO"
-                className="mt-7 border-t border-white/10 pt-6 text-center"
+                className={cn(
+                  'mt-7 border-t pt-6 text-center',
+                  ehEscuro ? 'border-white/10' : 'border-divider',
+                )}
               >
-                <p className="mb-3 font-sans text-xs font-semibold tracking-wide text-[#cbd5e1] uppercase">
+                <p
+                  className={cn(
+                    'mb-3 font-sans text-xs font-semibold tracking-wide uppercase',
+                    ehEscuro ? 'text-[#cbd5e1]' : 'text-text-secondary',
+                  )}
+                >
                   Atendimento público — SVO
                 </p>
                 <div className="flex flex-col gap-2.5">
                   {recursoAtivo('portalSvo') && (
                     <Link
                       to="/solicitar-svo"
-                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/20 bg-white/10 px-4 py-2.5 font-sans text-sm font-semibold text-white transition-colors duration-150 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                      className={cn(
+                        'flex min-h-11 w-full items-center justify-center rounded-[12px] border px-4 py-2.5 font-sans text-sm font-semibold transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2',
+                        ehEscuro
+                          ? 'border-white/20 bg-white/10 text-white hover:bg-white/15 focus-visible:outline-white'
+                          : 'border-control-border bg-surface-alt text-text hover:bg-surface-hover focus-visible:outline-primary',
+                      )}
                     >
                       Solicitar coleta SVO
                     </Link>
@@ -282,7 +397,12 @@ export default function LoginPage() {
                   {recursoAtivo('acompanhamentoExterno') && (
                     <Link
                       to="/acompanhar"
-                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/15 bg-transparent px-4 py-2.5 font-sans text-sm font-medium text-[#e2e8f0] transition-colors duration-150 hover:border-white/30 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                      className={cn(
+                        'flex min-h-11 w-full items-center justify-center rounded-[12px] border px-4 py-2.5 font-sans text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2',
+                        ehEscuro
+                          ? 'border-white/15 bg-transparent text-[#e2e8f0] hover:border-white/30 hover:bg-white/5 hover:text-white focus-visible:outline-white'
+                          : 'border-control-border bg-surface text-text-secondary hover:bg-surface-alt focus-visible:outline-primary',
+                      )}
                     >
                       Acompanhar solicitação SVO
                     </Link>

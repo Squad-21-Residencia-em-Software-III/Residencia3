@@ -15,4 +15,5 @@ authRoutes.post('/refresh', cookieParser(), verificarOrigem, limitarRenovacoesSe
 // Não exige access token: deve funcionar mesmo com a sessão expirada
 authRoutes.post('/logout', verificarOrigem, authController.logout);
 authRoutes.get('/me', autenticar, authController.me);
+authRoutes.get('/autorizacao', authController.autorizacao);
 authRoutes.patch('/senha', verificarOrigem, autenticar, authController.alterarSenha);

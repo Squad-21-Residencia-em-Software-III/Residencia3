@@ -16,6 +16,8 @@ vi.mock('../models/auditoriaModel', async (importOriginal) => {
 
 import type { Knex } from 'knex';
 import { usuarioModel } from '../models/usuarioModel';
+import { authService } from '../services/authService';
+import { classesAcessoModel } from '../models/classesAcessoModel';
 import { usuarioService } from '../services/usuarioService';
 
 // Conexão falsa que registra a consulta montada pelo model
@@ -58,6 +60,21 @@ describe('usuarioModel.incrementarVersaoSessao', () => {
 describe('usuarioService.redefinirSenha', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    const admin = { id: 1, perfil: 'ADMINISTRADOR', perfil_acesso_id: 1, ativo: true };
+    const alvo = { id: 2, perfil: 'SOLICITANTE', perfil_acesso_id: 2, ativo: true };
+    vi.spyOn(classesAcessoModel, 'buscarUsuario').mockImplementation(async (id) => (id === 1 ? admin : alvo) as never);
+    vi.spyOn(classesAcessoModel, 'buscarAtor').mockResolvedValue({
+      id: 1, nome: 'Admin', ativo: true, perfilLegado: 'ADMINISTRADOR', perfilAcessoId: 1,
+      codigoLegado: 'ADMINISTRADOR', nomeClasse: 'Administrador', estadoClasse: 'ATIVO',
+      versaoPermissoes: 1, versaoAutorizacao: 1,
+    } as never);
+    vi.spyOn(classesAcessoModel, 'buscarConcessoes').mockResolvedValue([
+      { permissao_id: 1, codigo: 'usuarios.redefinir_senha', modulo: 'usuarios', operacao: 'GLOBAL', alcance: 'GLOBAL', sensivel: false, reservada: false, bloqueada: false },
+    ] as never);
+    vi.spyOn(classesAcessoModel, 'bloquearPerfis').mockResolvedValue([{ id: 1, estado: 'ATIVO', codigo_legado: 'ADMINISTRADOR' }] as never);
+    vi.spyOn(classesAcessoModel, 'bloquearUsuarios').mockResolvedValue([admin, alvo] as never);
+    vi.spyOn(authService, 'sessaoDeCaptura').mockResolvedValue({ usuario: admin } as never);
+    vi.spyOn(usuarioModel, 'travarAdministracao').mockResolvedValue(undefined);
     vi.spyOn(usuarioModel, 'buscarPorId').mockResolvedValue({ id: 2 } as never);
     vi.spyOn(usuarioModel, 'atualizar').mockResolvedValue({ id: 2 } as never);
   });
@@ -65,7 +82,7 @@ describe('usuarioService.redefinirSenha', () => {
   it('incrementa a versão da sessão na mesma transação da nova senha', async () => {
     const incrementar = vi.spyOn(usuarioModel, 'incrementarVersaoSessao').mockResolvedValue(3);
 
-    await usuarioService.redefinirSenha(2, 'NovaSenha@456', 1);
+    await usuarioService.redefinirSenha(2, 'NovaSenha@456', 1, 'token-teste');
 
     expect(usuarioModel.atualizar).toHaveBeenCalledWith(2, { senha: 'hash-novo' }, 'trx');
     expect(incrementar).toHaveBeenCalledWith(2, 'trx');
@@ -74,6 +91,6 @@ describe('usuarioService.redefinirSenha', () => {
   it('propaga a falha do incremento (a transação não é confirmada)', async () => {
     vi.spyOn(usuarioModel, 'incrementarVersaoSessao').mockRejectedValue(new Error('falha no banco'));
 
-    await expect(usuarioService.redefinirSenha(2, 'NovaSenha@456', 1)).rejects.toThrow('falha no banco');
+    await expect(usuarioService.redefinirSenha(2, 'NovaSenha@456', 1, 'token-teste')).rejects.toThrow('falha no banco');
   });
 });

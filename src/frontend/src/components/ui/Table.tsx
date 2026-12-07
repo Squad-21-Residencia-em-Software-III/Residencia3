@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import { ChevronLeft, ChevronRight, Filter } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsUpDown,
+  Filter,
+} from 'lucide-react';
 import { cn } from '../../utils/cn';
 import { Button } from './Button';
 import { PlusIcon } from './icons';
@@ -12,6 +19,7 @@ export function Table({ children, className }: { children: ReactNode; className?
           'w-full border-collapse',
           '[&_th]:border-b [&_th]:border-divider [&_th]:px-2.5 [&_th]:py-2.5 [&_th]:text-left [&_th]:font-display [&_th]:text-[0.6875rem] [&_th]:font-bold [&_th]:tracking-[0.05em] [&_th]:whitespace-nowrap [&_th]:text-text-muted [&_th]:uppercase md:[&_th]:px-3.5 md:[&_th]:py-3',
           '[&_td]:px-2.5 [&_td]:py-2.5 [&_td]:align-middle [&_td]:text-[0.8125rem] [&_td]:break-words [&_td]:wrap-anywhere md:[&_td]:px-3.5 md:[&_td]:py-3 md:[&_td]:text-sm',
+          '[&_td_button]:shrink-0 [&_td_button]:whitespace-nowrap',
           '[&_td:first-child]:pl-3 md:[&_td:first-child]:pl-5 [&_th:first-child]:pl-3 md:[&_th:first-child]:pl-5',
           '[&_td:last-child]:pr-3 md:[&_td:last-child]:pr-5 [&_th:last-child]:pr-3 md:[&_th:last-child]:pr-5',
           '[&_tbody_tr]:border-b [&_tbody_tr]:border-border [&_tbody_tr]:transition-colors [&_tbody_tr]:duration-100 [&_tbody_tr:last-child]:border-b-0 [&_tbody_tr:hover]:bg-surface-hover',
@@ -22,6 +30,44 @@ export function Table({ children, className }: { children: ReactNode; className?
         {children}
       </table>
     </div>
+  );
+}
+
+export type SortDirection = 'asc' | 'desc';
+
+type SortableHeaderProps = {
+  label: string;
+  /** Direção da coluna quando ela é a ordenação ativa; undefined quando não é. */
+  direction?: SortDirection;
+  onSort: () => void;
+  className?: string;
+};
+
+/** Cabeçalho de coluna que alterna a ordenação crescente/decrescente ao ser clicado. */
+export function SortableHeader({ label, direction, onSort, className }: SortableHeaderProps) {
+  const Icone = direction === 'asc' ? ArrowUp : direction === 'desc' ? ArrowDown : ChevronsUpDown;
+  return (
+    <th
+      className={className}
+      aria-sort={direction === 'asc' ? 'ascending' : direction === 'desc' ? 'descending' : 'none'}
+    >
+      <button
+        type="button"
+        onClick={onSort}
+        title={`Ordenar por ${label.toLowerCase()}`}
+        className={cn(
+          'group inline-flex cursor-pointer items-center gap-1 uppercase transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+          direction && 'text-text',
+        )}
+      >
+        {label}
+        <Icone
+          size={12}
+          aria-hidden="true"
+          className={cn(!direction && 'opacity-40 group-hover:opacity-80')}
+        />
+      </button>
+    </th>
   );
 }
 
@@ -190,7 +236,7 @@ export function Pagination({
                   className={cn(
                     'inline-flex h-8 min-w-[32px] items-center justify-center rounded-lg px-2 text-xs font-semibold transition-all duration-150',
                     isActive
-                      ? 'border border-primary bg-primary text-white shadow-2xs'
+                      ? 'border border-primary bg-action-primary text-on-action shadow-2xs'
                       : 'border border-transparent bg-transparent text-text-secondary hover:border-border hover:bg-surface hover:text-text',
                   )}
                 >

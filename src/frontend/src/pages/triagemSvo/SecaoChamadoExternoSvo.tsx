@@ -32,20 +32,20 @@ export function SecaoChamadoExternoSvo({
 
   return (
     <section aria-labelledby="analise-externa" className="rounded-lg border border-divider p-4">
-      <h3 id="analise-externa" className="text-sm font-bold text-slate-900">
+      <h3 id="analise-externa" className="text-sm font-bold text-text">
         Chamado externo
       </h3>
       {/* A região existe antes da mensagem para o leitor de tela anunciar quando ela surgir */}
       <div role="status" aria-live="polite">
         {analiseIniciadaEm && (
-          <p ref={mensagemRef} tabIndex={-1} className="mt-2 text-sm text-slate-700 outline-none">
+          <p ref={mensagemRef} tabIndex={-1} className="mt-2 text-sm text-text-strong outline-none">
             Análise iniciada em {formatarDataHora(analiseIniciadaEm)}.
           </p>
         )}
       </div>
       {!analiseIniciadaEm && (
         <>
-          <p className="mt-2 text-sm text-slate-500">
+          <p className="mt-2 text-sm text-text-muted">
             Registre o início da análise para o solicitante acompanhar o andamento.
           </p>
           <Button

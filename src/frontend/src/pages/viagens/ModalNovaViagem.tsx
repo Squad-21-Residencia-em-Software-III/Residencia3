@@ -1,7 +1,6 @@
 import { useRef, useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Modal, Select } from '../../components/ui';
-import { useAuth } from '../../contexts/AuthContext';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
 import { equipesSvoApi } from '../../services/api/equipesSvoApi';
 import { solicitacoesApi } from '../../services/api/solicitacoesApi';
@@ -13,7 +12,7 @@ import type { Motorista, StatusMotorista } from '../../types/motorista';
 import { AGUARDANDO_CNH_NO_PERIODO, impedimentoNoPeriodoAdministrativo, motivoImpedimentoCnh } from '../../utils/situacaoCnh';
 import type { OcupacaoVeiculoSvo, StatusVeiculo, Veiculo } from '../../types/veiculo';
 import type { DisponibilidadeSolicitacao, SolicitacaoViagem } from '../../types/solicitacao';
-import { operacoesAgendaveis } from '../../utils/permissoes';
+import { usePermissao } from '../../utils/permissoes';
 import { periodoConsultaEquipes } from '../../utils/periodoEquipesSvo';
 import type { NovaViagemInput, TipoOperacaoViagem } from '../../types/viagem';
 import { motivoBloqueioSvo, OcupacaoVeiculoSvoPainel, rotuloOcupacao } from './OcupacaoVeiculoSvo';
@@ -35,7 +34,7 @@ interface ModalNovaViagemProps {
 
 // Mesmos bloqueios do backend. RESERVADO/EM_USO e DESIGNADO/EM_VIAGEM continuam na lista
 // porque podem atender outro período; o conflito de datas é validado pelo backend.
-const VEICULO_BLOQUEADO: StatusVeiculo[] = ['MANUTENCAO'];
+const VEICULO_BLOQUEADO: StatusVeiculo[] = ['MANUTENCAO', 'INATIVO'];
 const MOTORISTA_BLOQUEADO: StatusMotorista[] = ['AFASTADO', 'INATIVO'];
 
 const LABEL_OCUPADO: Partial<Record<StatusVeiculo | StatusMotorista, string>> = {
@@ -46,7 +45,7 @@ const LABEL_OCUPADO: Partial<Record<StatusVeiculo | StatusMotorista, string>> = 
 };
 
 const sufixoStatus = (status: StatusVeiculo | StatusMotorista) =>
-  LABEL_OCUPADO[status] ? ` — ${LABEL_OCUPADO[status]}` : '';
+  LABEL_OCUPADO[status] ? ` · ${LABEL_OCUPADO[status]}` : '';
 
 export function ModalNovaViagem({
   solicitacoesAprovadas,
@@ -58,8 +57,8 @@ export function ModalNovaViagem({
   onClose,
   onSalvar,
 }: ModalNovaViagemProps) {
-  const { usuario } = useAuth();
-  const tiposPermitidos = tiposPermitidosProp ?? operacoesAgendaveis(usuario?.perfil);
+  const { operacoesAgendaveis } = usePermissao();
+  const tiposPermitidos = tiposPermitidosProp ?? operacoesAgendaveis();
   const autorizado = tiposPermitidos.length > 0;
   // Gestor SVO só aloca ordens SVO; Gestor de Frota só agenda viagens administrativas
   const tipoInicial: TipoOperacaoViagem = tiposPermitidos[0] ?? 'ADMINISTRATIVA';
@@ -300,14 +299,14 @@ export function ModalNovaViagem({
 
   if (!autorizado) {
     return (
-      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
+      <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
         <Alert tone="warning">Seu perfil não tem permissão para agendar viagens.</Alert>
       </Modal>
     );
   }
 
   return (
-    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando}>
+    <Modal title="Agendar Viagem" onClose={fechar} bloquearFechamento={salvando} fecharComEscape={false}>
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -340,8 +339,8 @@ export function ModalNovaViagem({
           </Alert>
         ) : isSvo ? (
           carregandoSolicitacoesSvo ? (
-            <div className="mb-3.5 flex items-center gap-2 text-xs text-slate-500">
-              <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+            <div className="mb-3.5 flex items-center gap-2 text-xs text-text-muted">
+              <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-strong border-t-transparent" />
               Carregando solicitações SVO...
             </div>
           ) : (
@@ -353,7 +352,7 @@ export function ModalNovaViagem({
               >
                 {solicitacoesSvo.map((s) => (
                   <option key={s.id} value={s.id}>
-                    #{s.id} — {s.local_ocorrencia}
+                    #{s.id}: {s.local_ocorrencia}
                   </option>
                 ))}
               </Select>
@@ -373,7 +372,7 @@ export function ModalNovaViagem({
               <option value="" disabled>Selecione uma solicitação</option>
               {solicitacoesAprovadas.map((s) => (
                 <option key={s.id} value={s.id}>
-                  #{s.id} — {s.solicitante_nome} ({trajetoRevisado[s.id]?.origem ?? s.origem} → {trajetoRevisado[s.id]?.destino ?? s.destino})
+                  #{s.id}: {s.solicitante_nome} ({trajetoRevisado[s.id]?.origem ?? s.origem} → {trajetoRevisado[s.id]?.destino ?? s.destino})
                 </option>
               ))}
             </Select>
@@ -459,8 +458,8 @@ export function ModalNovaViagem({
           </Alert>
         )}
         {isSvo && carregandoOcupacao && (
-          <div className="mt-3.5 flex items-center gap-2 text-xs text-slate-500">
-            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+          <div className="mt-3.5 flex items-center gap-2 text-xs text-text-muted">
+            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-strong border-t-transparent" />
             Carregando ocupação dos veículos SVO...
           </div>
         )}
@@ -479,9 +478,6 @@ export function ModalNovaViagem({
         )}
 
         <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={!podeSalvar || salvando || Boolean(bloqueioSvo)}>
             {salvando ? 'Agendando...' : 'Agendar Viagem'}
           </Button>

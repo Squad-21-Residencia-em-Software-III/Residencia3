@@ -5,6 +5,7 @@ import { idParamSchema } from '../validators/comuns';
 import {
   confirmarSolicitacaoSvoSchema,
   criarSolicitacaoSvoSchema,
+  excluirSolicitacaoSvoSchema,
   listarSolicitacoesSvoQuerySchema,
   recusarSolicitacaoSvoSchema,
 } from '../validators/solicitacaoSvoSchemas';
@@ -25,8 +26,9 @@ export const solicitacaoSvoController = {
   },
 
   async buscarPorId(req: Request, res: Response): Promise<void> {
+    res.set('Cache-Control', 'private, no-store');
     const { id } = idParamSchema.parse(req.params);
-    res.set('Cache-Control', 'private, no-store').json(await solicitacaoSvoService.buscarPorId(id));
+    res.json(await solicitacaoSvoService.buscarPorId(id));
   },
 
   async iniciarAnalise(req: Request, res: Response): Promise<void> {
@@ -47,5 +49,11 @@ export const solicitacaoSvoController = {
     const { motivo_recusa, motivo_recusa_publico } = recusarSolicitacaoSvoSchema.parse(req.body ?? {});
     const resultado = await solicitacaoSvoService.recusar(id, motivo_recusa, usuarioAutenticado(req), motivo_recusa_publico);
     res.status(200).json(resultado);
+  },
+
+  async excluir(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    const { motivo } = excluirSolicitacaoSvoSchema.parse(req.body ?? {});
+    res.status(200).json(await solicitacaoSvoService.excluir(id, motivo, usuarioAutenticado(req)));
   },
 };

@@ -8,6 +8,7 @@ import { AppError } from '../errors/AppError';
 import { auditoriaModel, MODULOS_AUDITORIA } from '../models/auditoriaModel';
 import { usuarioModel, type Usuario, type UsuarioComSenha } from '../models/usuarioModel';
 import type { AlterarSenhaInput, LoginInput } from '../validators/authSchemas';
+import { anexarContextoSessao } from './contextoSessao';
 import { HASH_FICTICIO, senhaService } from './senhaService';
 
 // Política de sessão (docs/seguranca-sessoes.md): somente HS256, emissor e público fixos
@@ -23,6 +24,7 @@ interface PayloadToken {
   perfil: Perfil;
   // Versão da sessão do usuário (usuarios.versao_sessao): muda ao alterar ou redefinir a senha
   sv: number;
+  av?: number;
   sid?: string;
   // Fim absoluto da sessão (segundos); a renovação não o estende
   sessao_exp: number;
@@ -36,6 +38,7 @@ export interface ResultadoLogin {
   tipo: 'Bearer';
   expiraEm: string;
   sessaoExpiraEm: string;
+  versaoAutorizacao: number;
   usuario: Usuario;
 }
 
@@ -64,13 +67,13 @@ async function registrarTentativaRecusada(usuarioId: number | null, acao: string
 const agoraEmSegundos = () => Math.floor(Date.now() / 1000);
 
 function semDadosSensiveis(usuario: UsuarioComSenha): Usuario {
-  const { senha: _hash, versao_sessao: _versao, ...usuarioPublico } = usuario;
-  return usuarioPublico;
+  const { id, nome, email, tipo_usuario, perfil, ativo } = usuario;
+  return { id, nome, email, tipo_usuario, perfil, ativo };
 }
 
 function assinar(usuario: UsuarioComSenha, typ: TipoToken, expiraEm: number, sessaoExp: number, sid: string): string {
   return jwt.sign(
-    { typ, perfil: usuario.perfil, sv: usuario.versao_sessao, sessao_exp: sessaoExp, sid },
+    { typ, perfil: usuario.perfil, sv: usuario.versao_sessao, av: usuario.versao_autorizacao, sessao_exp: sessaoExp, sid },
     env.jwtSecret,
     {
       algorithm: JWT_ALGORITMO,
@@ -94,6 +97,7 @@ function emitirSessao(usuario: UsuarioComSenha, sessaoExp?: number, sid: string 
       tipo: 'Bearer',
       expiraEm: env.jwtExpiresIn,
       sessaoExpiraEm: new Date(fimDaSessao * 1000).toISOString(),
+      versaoAutorizacao: usuario.versao_autorizacao,
       usuario: semDadosSensiveis(usuario),
     },
     refreshToken: assinar(usuario, 'refresh', restante, fimDaSessao, sid),
@@ -111,11 +115,13 @@ function payloadValido(payload: unknown, typ: TipoToken): payload is PayloadToke
     typeof p.sv === 'number' &&
     Number.isInteger(p.sv) &&
     p.sv >= 1 &&
+    (p.av === undefined || (typeof p.av === 'number' && Number.isSafeInteger(p.av) && p.av >= 1)) &&
     (p.sid === undefined || (typeof p.sid === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(p.sid))) &&
     typeof p.iat === 'number' &&
     typeof p.exp === 'number' &&
     typeof p.sessao_exp === 'number' &&
-    p.exp <= p.sessao_exp
+    p.exp <= p.sessao_exp &&
+    p.sessao_exp > agoraEmSegundos()
   );
 }
 
@@ -141,10 +147,16 @@ function verificar(token: string, typ: TipoToken): PayloadToken {
 
 // Confere no banco que o usuário existe, continua ativo e que a versão da sessão não mudou
 // desde a emissão (ela é incrementada ao alterar ou redefinir a senha)
-async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction): Promise<UsuarioComSenha> {
+async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction, bloquear = true): Promise<UsuarioComSenha> {
   const id = Number(payload.sub);
-  const usuario = trx ? await usuarioModel.buscarPorIdComSenha(id, trx) : await usuarioModel.buscarPorIdComSenha(id);
-  if (!usuario || usuario.versao_sessao !== payload.sv) {
+  const usuario = trx
+    ? await (bloquear ? usuarioModel.buscarPorIdComSenha(id, trx) : usuarioModel.buscarPorIdComSenha(id, trx, false))
+    : await usuarioModel.buscarPorIdComSenha(id);
+  if (!usuario || usuario.removido_em || usuario.versao_sessao !== payload.sv) {
+    throw new AppError(TOKEN_INVALIDO, 401);
+  }
+  // Tokens anteriores à versão de autorização só valem para contas ainda na versão inicial.
+  if (payload.typ === 'access' && (payload.av ?? 1) !== usuario.versao_autorizacao) {
     throw new AppError(TOKEN_INVALIDO, 401);
   }
   if (!usuario.ativo) {
@@ -156,25 +168,26 @@ async function usuarioDaSessao(payload: PayloadToken, trx?: Knex.Transaction): P
 export const authService = {
   async login({ email, senha }: LoginInput): Promise<SessaoEmitida> {
     const usuario = await usuarioModel.buscarPorEmailComSenha(email);
-    const senhaConfere = await senhaService.comparar(senha, usuario?.senha ?? HASH_FICTICIO);
+    const contaValida = usuario && !usuario.removido_em ? usuario : undefined;
+    const senhaConfere = await senhaService.comparar(senha, contaValida?.senha ?? HASH_FICTICIO);
 
-    if (!usuario) {
+    if (!contaValida) {
       await registrarTentativaRecusada(null, 'LOGIN_FALHOU motivo=USUARIO_NAO_ENCONTRADO');
       throw new AppError(CREDENCIAIS_INVALIDAS, 401);
     }
     if (!senhaConfere) {
-      await registrarTentativaRecusada(usuario.id, 'LOGIN_FALHOU motivo=SENHA_INCORRETA');
+      await registrarTentativaRecusada(contaValida.id, 'LOGIN_FALHOU motivo=SENHA_INCORRETA');
       throw new AppError(CREDENCIAIS_INVALIDAS, 401);
     }
-    if (!usuario.ativo) {
-      await registrarTentativaRecusada(usuario.id, 'LOGIN_RECUSADO motivo=USUARIO_INATIVO');
+    if (!contaValida.ativo) {
+      await registrarTentativaRecusada(contaValida.id, 'LOGIN_RECUSADO motivo=USUARIO_INATIVO');
       throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403);
     }
 
-    const sessao = emitirSessao(usuario);
+    const sessao = emitirSessao(contaValida);
 
     await auditoriaModel.registrar({
-      usuario_id: usuario.id,
+      usuario_id: contaValida.id,
       acao: 'LOGIN',
       modulo: MODULOS_AUDITORIA.AUTENTICACAO,
     });
@@ -183,26 +196,29 @@ export const authService = {
   },
 
   // Usuário e perfil vêm sempre do banco, nunca do payload do token
-  async usuarioDoToken(token: string, trx?: Knex.Transaction): Promise<Usuario> {
-    return semDadosSensiveis(await usuarioDaSessao(verificar(token, 'access'), trx));
+  async usuarioDoToken(token: string, trx?: Knex.Transaction, bloquear = true): Promise<Usuario> {
+    const payload = verificar(token, 'access');
+    const usuario = semDadosSensiveis(await usuarioDaSessao(payload, trx, bloquear));
+    return anexarContextoSessao(usuario, {
+      usuarioId: usuario.id,
+      versaoSessao: payload.sv,
+      versaoAutorizacao: payload.av ?? 1,
+      sessaoExp: payload.sessao_exp,
+    });
   },
 
-  async sessaoDeCaptura(token: string, trx?: Knex.Transaction) {
+  async sessaoDeCaptura(token: string, trx?: Knex.Transaction, bloquear = true) {
     const payload = verificar(token, 'access');
-    if (!payload.sid || payload.sessao_exp <= agoraEmSegundos()) {
+    if (!payload.sid) {
       throw new AppError(TOKEN_INVALIDO, 401);
     }
-    const usuario = await usuarioDaSessao(payload, trx);
+    const usuario = await usuarioDaSessao(payload, trx, bloquear);
     return { usuario: semDadosSensiveis(usuario), id: payload.sid, versao: payload.sv, expiraEm: payload.sessao_exp * 1000 };
   },
 
   // Emite um novo par de tokens sem estender o fim da sessão aberta no login
   async renovarSessao(refreshToken: string): Promise<SessaoEmitida> {
     const payload = verificar(refreshToken, 'refresh');
-    // A tolerância de relógio do verify não pode prolongar uma sessão já encerrada
-    if (payload.sessao_exp <= agoraEmSegundos()) {
-      throw new AppError(TOKEN_INVALIDO, 401);
-    }
     const usuario = await usuarioDaSessao(payload);
     return emitirSessao(usuario, payload.sessao_exp, payload.sid);
   },
@@ -218,6 +234,11 @@ export const authService = {
 
     const hash = await senhaService.gerarHash(novaSenha);
     const versaoSessao = await db.transaction(async (trx) => {
+      const atual = await usuarioModel.buscarPorIdParaAtualizar(usuarioId, trx);
+      if (!atual?.ativo || atual.removido_em || atual.versao_sessao !== usuario.versao_sessao ||
+          atual.versao_autorizacao !== usuario.versao_autorizacao) {
+        throw new AppError(TOKEN_INVALIDO, 401);
+      }
       await usuarioModel.atualizar(usuarioId, { senha: hash }, trx);
       const versao = await usuarioModel.incrementarVersaoSessao(usuarioId, trx);
       await auditoriaModel.registrar(

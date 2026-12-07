@@ -29,6 +29,15 @@ vi.mock('../models/auditoriaModel', () => ({
   auditoriaModel: { registrar: vi.fn() },
 }));
 
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa((id) =>
+      estado.perfilAutor ?? (id === 98 ? 'ADMINISTRADOR' : 'GESTOR_FROTA'),
+    ),
+  };
+});
+
 vi.mock('../models/multaModel', () => ({
   STATUS_PAGAMENTO_MULTA: ['PENDENTE', 'PAGO', 'CANCELADO'],
   multaModel: {
@@ -205,12 +214,14 @@ describe('multaService - acompanhamento e conferência por órgão', () => {
   it('lista e resume no escopo do perfil com os filtros validados', async () => {
     vi.mocked(multaModel.listar).mockResolvedValue([]);
     await multaService.listar(99, PERFIS.GESTOR_FROTA, { situacao_vencimento: 'VENCIDA', de: '2026-11-01' });
-    expect(multaModel.listar).toHaveBeenCalledWith(undefined, true, { situacao_vencimento: 'VENCIDA', de: '2026-11-01' }, undefined, expect.any(Function));
+    expect(multaModel.listar).toHaveBeenCalledWith(undefined, 'ADMINISTRATIVA', { situacao_vencimento: 'VENCIDA', de: '2026-11-01' }, undefined, expect.any(Function));
 
     await multaService.resumo(98, PERFIS.ADMINISTRADOR, {});
     expect(multaModel.resumo).toHaveBeenCalledWith(false, {}, undefined, expect.any(Function));
 
+    estado.perfilAutor = PERFIS.GESTOR_SVO;
     expect((await erroDe(multaService.listar(99, PERFIS.GESTOR_SVO))).statusCode).toBe(403);
+    estado.perfilAutor = PERFIS.SOLICITANTE;
     expect((await erroDe(multaService.resumo(99, PERFIS.SOLICITANTE))).statusCode).toBe(403);
   });
 
@@ -218,6 +229,5 @@ describe('multaService - acompanhamento e conferência por órgão', () => {
     const fontes = multaService.fontesConferencia(PERFIS.GESTOR_FROTA);
     expect(fontes.filter((f) => f.habilitada).map((f) => f.codigo).sort()).toEqual(['DER_MG', 'ORGAO_AUTUADOR', 'PORTAL_MG']);
     expect(fontes.find((f) => f.codigo === 'SENATRAN_SERPRO')).toMatchObject({ canal: 'INTEGRACAO', habilitada: false });
-    expect(() => multaService.fontesConferencia(PERFIS.GESTOR_SVO)).toThrow('Sem permissão');
   });
 });

@@ -278,13 +278,13 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
   const bloqueado = salvando || conflito !== null;
 
   return (
-    <section aria-labelledby={titulo} className="rounded-md border border-slate-200 bg-white px-4 py-3">
+    <section aria-labelledby={titulo} className="rounded-md border border-border bg-surface px-4 py-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3
           id={titulo}
           ref={tituloRef}
           tabIndex={-1}
-          className="flex items-center gap-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase"
+          className="flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase"
         >
           <Route size={13} className="text-primary" /> Roteiro{vigente ? ` · versão ${vigente.versaoRoteiro}` : ''}
         </h3>
@@ -297,7 +297,7 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
 
       {aviso && !edicao && <Alert tone="success">{aviso}</Alert>}
 
-      {carregando && !vigente && <p className="text-sm text-slate-500">Carregando o roteiro…</p>}
+      {carregando && !vigente && <p className="text-sm text-text-muted">Carregando o roteiro…</p>}
       {erroCarga && (
         <Alert tone="warning">
           <div>Não foi possível carregar o roteiro: {erroCarga}</div>
@@ -309,17 +309,17 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
 
       {vigente && !edicao && (
         <>
-          <ol className="grid gap-1.5 text-[0.8125rem] text-slate-900">
-            <li><span className="text-xs text-slate-500">Origem:</span> <strong className="break-words">{vigente.origem.endereco}</strong></li>
+          <ol className="grid gap-1.5 text-[0.8125rem] text-text">
+            <li><span className="text-xs text-text-muted">Origem:</span> <strong className="break-words">{vigente.origem.endereco}</strong></li>
             {vigente.paradas.map((p, i) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-slate-500">Parada {i + 1}:</span>
+                <span className="text-xs text-text-muted">Parada {i + 1}:</span>
                 <span className="break-words">{p.endereco}</span>
                 <Badge tone={ROTULO_ESTADO[p.estado].tom}>{ROTULO_ESTADO[p.estado].texto}</Badge>
-                {p.justificativaDecisao && <span className="w-full text-xs text-slate-500">{p.justificativaDecisao}</span>}
+                {p.justificativaDecisao && <span className="w-full text-xs text-text-muted">{p.justificativaDecisao}</span>}
               </li>
             ))}
-            <li><span className="text-xs text-slate-500">Destino:</span> <strong className="break-words">{vigente.destino.endereco}</strong></li>
+            <li><span className="text-xs text-text-muted">Destino:</span> <strong className="break-words">{vigente.destino.endereco}</strong></li>
           </ol>
           {recursoAtivo('mapasInternos') && (
             <div className="mt-2">
@@ -340,7 +340,7 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
               />
             </div>
           )}
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-xs text-text-muted">
             {vigente.retornarOrigem ? 'Retorna à origem no fim.' : 'Não retorna à origem.'}
             {vigente.distanciaEstimadaMetros !== null && vigente.metodoCalculoDistancia && vigente.metodoCalculoDistancia !== 'INDISPONIVEL'
               ? ` Distância: ${formatarDistancia(vigente.distanciaEstimadaMetros)} (${ROTULO_METODO[vigente.metodoCalculoDistancia]}).`
@@ -353,7 +353,7 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
                   <History size={14} /> Ver histórico de versões
                 </Button>
               ) : (
-                <ol className="grid gap-1 text-xs text-slate-700" aria-label="Histórico de versões do roteiro">
+                <ol className="grid gap-1 text-xs text-text-strong" aria-label="Histórico de versões do roteiro">
                   {versoes.map((v) => (
                     <li key={v.versao}>
                       <strong>Versão {v.versao}</strong>
@@ -371,7 +371,7 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
 
       {edicao && (
         <div className="grid gap-3">
-          <p className="m-0 text-xs text-slate-500">
+          <p className="m-0 text-xs text-text-muted">
             Editando a partir da versão {edicao.base.versaoRoteiro}. A revisão muda só os locais; horários seguem pela reprogramação da viagem.
           </p>
           {erroSalvar && <Alert tone="danger">{erroSalvar}</Alert>}

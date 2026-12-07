@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EVENTO_SESSAO_EXPIRADA,
+  EVENTO_AUTORIZACAO_ATUALIZADA,
   TIMEOUT_REFRESH_MS,
   TRAVA_COOKIE_AUTH,
   limparResiduosArmazenamento,
@@ -98,6 +99,37 @@ describe('http: token em memória e silent refresh via cookie HttpOnly', () => {
     expect((chamadaRefresh[1] as { body?: string }).body).toBeUndefined();
     expect(autorizacao(fetchMock.mock.calls[2]!)).toBe('Bearer access-novo');
     expect(tokenStorage.get()).toBe('access-novo');
+  });
+
+  it('atualiza a autorização sem reenviar a ação nem aceitar respostas em trânsito', async () => {
+    const usuario = { id: 1, nome: 'Pessoa', email: 'pessoa@exemplo.invalid', perfil: 'GESTOR_FROTA', tipo_usuario: 'GESTOR_FROTA', ativo: true } as const;
+    const reatribuido = { ...usuario, perfil: 'SOLICITANTE', tipo_usuario: 'SOLICITANTE' } as const;
+    tokenStorage.set('access-antigo', usuario, 1);
+    let receber: (valor: ReturnType<typeof resposta>) => void = () => undefined;
+    fetchMock.mockImplementationOnce(() => new Promise((resolver) => { receber = resolver; }))
+      .mockResolvedValueOnce(resposta(401))
+      .mockResolvedValueOnce(resposta(200, { token: 'access-novo', usuario: reatribuido, versaoAutorizacao: 2 }));
+    const pendente = request('GET', '/documentos/vencimentos');
+    const atualizar = vi.fn();
+    window.addEventListener(EVENTO_AUTORIZACAO_ATUALIZADA, atualizar, { once: true });
+
+    await expect(request('PATCH', '/usuarios/2', { body: { ativo: false } })).rejects.toMatchObject({ codigo: CODIGO_SESSAO_RENOVADA });
+    expect(atualizar).toHaveBeenCalledWith(expect.objectContaining({ detail: reatribuido }));
+    expect(tokenStorage.get()).toBe('access-novo');
+    receber(resposta(200, { protegido: true }));
+    await expect(pendente).rejects.toMatchObject({ codigo: 'REQUISICAO_CANCELADA' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('recusa a renovação quando o cookie passou a pertencer a outra conta', async () => {
+    const usuario = { id: 1, nome: 'Pessoa', email: 'pessoa@exemplo.invalid', perfil: 'SOLICITANTE', tipo_usuario: 'SOLICITANTE', ativo: true } as const;
+    tokenStorage.set('access-antigo', usuario, 1);
+    fetchMock.mockResolvedValueOnce(resposta(401))
+      .mockResolvedValueOnce(resposta(200, { token: 'token-outra-conta', usuario: { ...usuario, id: 2 }, versaoAutorizacao: 1 }));
+
+    await expect(request('GET', '/solicitacoes-viagem/minhas')).rejects.toMatchObject({ status: 401 });
+    expect(tokenStorage.get()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('coordena a renovação silenciosa pela trava fsph-auth-cookie entre abas e lê o CSRF mais recente antes de enviar', async () => {

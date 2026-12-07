@@ -1,39 +1,35 @@
 # Configuração dos recursos operacionais
 
-O backend carrega as flags no início do processo. O frontend usa as nove chaves de visibilidade marcadas na tabela, com prefixo `VITE_`, no momento do build. As autorizações e as chaves de retenção ficam no servidor.
+O backend carrega as flags no início do processo. O frontend usa as chaves `VITE_*` de visibilidade no momento do build. As autorizações e as chaves de retenção ficam no servidor. Os antigos aliases `FASE3_*` e `VITE_FASE3_*` foram removidos do código para evitar conflitos ou bloqueios residuais por configuração legada.
 
-| Backend legado | Backend atual | Frontend |
-| --- | --- | --- |
-| `FASE3_MAPAS_INTERNOS` | `MAPAS_INTERNOS_ATIVOS` | `VITE_FASE3_MAPAS_INTERNOS` → `VITE_MAPAS_INTERNOS_ATIVOS` |
-| `FASE3_MULTIPLAS_PARADAS` | `MULTIPLAS_PARADAS_ATIVAS` | `VITE_FASE3_MULTIPLAS_PARADAS` → `VITE_MULTIPLAS_PARADAS_ATIVAS` |
-| `FASE3_MAPAS_SVO` | `MAPAS_SVO_ATIVOS` | `VITE_FASE3_MAPAS_SVO` → `VITE_MAPAS_SVO_ATIVOS` |
-| `FASE3_PORTAL_SVO` | `PORTAL_SVO_ATIVO` | `VITE_FASE3_PORTAL_SVO` → `VITE_PORTAL_SVO_ATIVO` |
-| `FASE3_ACOMPANHAMENTO_EXTERNO` | `ACOMPANHAMENTO_EXTERNO_SVO_ATIVO` | `VITE_FASE3_ACOMPANHAMENTO_EXTERNO` → `VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO` |
-| `FASE3_GPS_OBRIGATORIO` | `GPS_OBRIGATORIO_ATIVO` | `VITE_FASE3_GPS_OBRIGATORIO` → `VITE_GPS_OBRIGATORIO_ATIVO` |
-| `FASE3_EMERGENCIA_GPS` | `EMERGENCIA_GPS_ATIVA` | `VITE_FASE3_EMERGENCIA_GPS` → `VITE_EMERGENCIA_GPS_ATIVA` |
-| `FASE3_CAPTURA_PERIODICA` | `CAPTURA_PERIODICA_GPS_ATIVA` | `VITE_FASE3_CAPTURA_PERIODICA` → `VITE_CAPTURA_PERIODICA_GPS_ATIVA` |
-| `FASE3_CONFIRMACAO_AUTOMATICA` | `CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA` | `VITE_FASE3_CONFIRMACAO_AUTOMATICA` → `VITE_CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA` |
-| — | — | `VITE_FILA_OFFLINE_ATIVA` (controle independente de rollout PWA, padrão `false`) |
-| `FASE3_RETENCAO_GPS_CHECKPOINTS` | `RETENCAO_GPS_CHECKPOINTS_ATIVA` | — |
-| `FASE3_RETENCAO_GPS_INTERMEDIARIOS` | `RETENCAO_GPS_INTERMEDIARIOS_ATIVA` | — |
-| `FASE3_RETENCAO_EXTERNA` | `RETENCAO_SOLICITACOES_EXTERNAS_SVO_ATIVA` | — |
-| `FASE3_EMERGENCIA_GPS_AUTORIZADA` | `EMERGENCIA_GPS_AUTORIZADA` | — |
-| `FASE3_PARAMETROS_CONFIRMACAO_HOMOLOGADOS` | `PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS` | — |
-| `FASE3_RETENCAO_GPS_CHECKPOINTS_INVENTARIO_VALIDADO` | `RETENCAO_GPS_CHECKPOINTS_INVENTARIO_VALIDADO` | — |
-| `FASE3_RETENCAO_GPS_CHECKPOINTS_SIMULACAO_VALIDADA` | `RETENCAO_GPS_CHECKPOINTS_SIMULACAO_VALIDADA` | — |
-| `FASE3_RETENCAO_GPS_CHECKPOINTS_AUTORIZADA` | `RETENCAO_GPS_CHECKPOINTS_AUTORIZADA` | — |
-| `FASE3_RETENCAO_GPS_INTERMEDIARIOS_INVENTARIO_VALIDADO` | `RETENCAO_GPS_INTERMEDIARIOS_INVENTARIO_VALIDADO` | — |
-| `FASE3_RETENCAO_GPS_INTERMEDIARIOS_SIMULACAO_VALIDADA` | `RETENCAO_GPS_INTERMEDIARIOS_SIMULACAO_VALIDADA` | — |
-| `FASE3_RETENCAO_GPS_INTERMEDIARIOS_AUTORIZADA` | `RETENCAO_GPS_INTERMEDIARIOS_AUTORIZADA` | — |
-| `FASE3_RETENCAO_EXTERNA_INVENTARIO_VALIDADO` | `RETENCAO_SOLICITACOES_EXTERNAS_SVO_INVENTARIO_VALIDADO` | — |
-| `FASE3_RETENCAO_EXTERNA_SIMULACAO_VALIDADA` | `RETENCAO_SOLICITACOES_EXTERNAS_SVO_SIMULACAO_VALIDADA` | — |
-| `FASE3_RETENCAO_EXTERNA_AUTORIZADA` | `RETENCAO_SOLICITACOES_EXTERNAS_SVO_AUTORIZADA` | — |
+| Recurso | Backend | Frontend | Padrão |
+| --- | --- | --- | --- |
+| Mapas internos | `MAPAS_INTERNOS_ATIVOS` | `VITE_MAPAS_INTERNOS_ATIVOS` | `true` |
+| Múltiplas paradas | `MULTIPLAS_PARADAS_ATIVAS` | `VITE_MULTIPLAS_PARADAS_ATIVAS` | `true` |
+| Mapas SVO | `MAPAS_SVO_ATIVOS` | `VITE_MAPAS_SVO_ATIVOS` | `true` |
+| Portal público SVO | `PORTAL_SVO_ATIVO` | `VITE_PORTAL_SVO_ATIVO` | `true` |
+| Acompanhamento externo SVO | `ACOMPANHAMENTO_EXTERNO_SVO_ATIVO` | `VITE_ACOMPANHAMENTO_EXTERNO_SVO_ATIVO` | `true` |
+| Checkpoints GPS obrigatórios | `GPS_OBRIGATORIO_ATIVO` | `VITE_GPS_OBRIGATORIO_ATIVO` | `true` |
+| Captura periódica de percurso | `CAPTURA_PERIODICA_GPS_ATIVA` | `VITE_CAPTURA_PERIODICA_GPS_ATIVA` | `true` |
+| Confirmação automática de paradas | `CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA` (`PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS`) | `VITE_CONFIRMACAO_AUTOMATICA_PARADAS_ATIVA` | `true` |
+| Fila offline PWA | — | `VITE_FILA_OFFLINE_ATIVA` | `true` |
+| Escrita/edição de CNH | `MOTORISTAS_ESCRITA_ATIVA` | `VITE_MOTORISTAS_ESCRITA_ATIVA` | `true` |
+| Conferência manual de CNH | `CONFERENCIA_CNH_ATIVA` | `VITE_CONFERENCIA_CNH_ATIVA` | `true` |
+| Publicação de notificações | `NOTIFICACOES_ATIVAS` | — | `true` |
+| Web Push (UI/SW) | Ativado por `VAPID_*` + `NOTIFICACOES_ATIVAS` | `VITE_WEB_PUSH_ATIVO` | `true` (UI/SW) |
+| Fotos e exceções de odômetro | `EVIDENCIAS_STORAGE=postgres`, `EXCECOES_ODOMETRO_ATIVAS=true`, `FOTOS_ODOMETRO_OBRIGATORIAS=false` | Consultado na API | Fotos opcionais + exceções ativas |
+| Emergência GPS | `EMERGENCIA_GPS_ATIVA` + `EMERGENCIA_GPS_AUTORIZADA` | `VITE_EMERGENCIA_GPS_ATIVA` | `false` |
+| Retenção GPS checkpoints | `RETENCAO_GPS_CHECKPOINTS_ATIVA` (+ `_INVENTARIO_VALIDADO`, `_SIMULACAO_VALIDADA`, `_AUTORIZADA`) | — | `false` |
+| Retenção GPS intermediários | `RETENCAO_GPS_INTERMEDIARIOS_ATIVA` (+ `_INVENTARIO_VALIDADO`, `_SIMULACAO_VALIDADA`, `_AUTORIZADA`) | — | `false` |
+| Retenção solicitações externas SVO | `RETENCAO_SOLICITACOES_EXTERNAS_SVO_ATIVA` (+ `_INVENTARIO_VALIDADO`, `_SIMULACAO_VALIDADA`, `_AUTORIZADA`) | — | `false` |
 
 ## Precedência e bloqueios
 
-- A chave atual é a principal. Se estiver ausente, a chave antiga ainda é aceita. Se as duas estiverem definidas, precisam concordar. Qualquer divergência bloqueia a flag ou autorização, inclusive se um dos valores estiver vazio ou for inválido.
-- Mapas internos, mapas SVO, múltiplas paradas, portal público SVO e acompanhamento externo (`MAPAS_INTERNOS_ATIVOS`, `MAPAS_SVO_ATIVOS`, `MULTIPLAS_PARADAS_ATIVAS`, `PORTAL_SVO_ATIVO`, `ACOMPANHAMENTO_EXTERNO_SVO_ATIVO` e seus pares `VITE_*`) ficam ativos por padrão quando ausentes/vazios e podem ser desligados com `false` (kill switch). Em produção, manter o portal/acompanhamento ativos exige configurar `CREDENCIAL_EXTERNA_SVO_SECRET` dedicado e `AVISO_PRIVACIDADE_SVO_VERSOES` compatível com o frontend (padrão `2026-11-v1`). Para todas as demais chaves, somente o valor literal `true` ativa. Valores inválidos ou conflitantes bloqueiam a chave (`false`) e registram o evento `RECURSOS_OPERACIONAIS_CONFIG_BLOQUEADA`, sem registrar seus valores. Atualize filtros de log que ainda busquem `FASE3_CONFIG_BLOQUEADA`.
-- Portal manual, acompanhamento externo e mapas têm flags independentes. A emergência exige GPS obrigatório e autorização. A confirmação automática exige múltiplas paradas, captura periódica e parâmetros homologados. Cada categoria de retenção exige inventário, simulação e autorização próprios.
+- Apenas os nomes atuais são lidos; chaves legadas `FASE3_*` e `VITE_FASE3_*` são ignoradas.
+- Os recursos funcionais prontos ficam ativos por padrão quando ausentes/vazios e aceitam `false` como kill switch explícito. Valores inválidos (diferentes de `true`/`false`) falham fechado (`false`) e registram `RECURSOS_OPERACIONAIS_CONFIG_BLOQUEADA`, sem registrar seus valores.
+- **Requisitos técnicos obrigatórios em produção:** manter o portal/acompanhamento ativos em `NODE_ENV=production` exige configurar `CREDENCIAL_EXTERNA_SVO_SECRET` dedicado e `AVISO_PRIVACIDADE_SVO_VERSOES` compatível com o frontend (padrão `2026-11-v1`). A entrega real de Web Push exige `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `VAPID_SUBJECT` no backend.
+- **Parâmetros seguros sobrescrevíveis de GPS:** captura periódica usa `30 s`, `50 m` e `120 s` por padrão (`CAPTURA_PERIODICA_GPS_INTERVALO_SEGUNDOS`, `CAPTURA_PERIODICA_GPS_DESLOCAMENTO_METROS`, `CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS`) e confirmação automática usa `30000 ms`, `50 m`, frescor `30000 ms` e tolerância `5000 ms` (`CONFIRMACAO_PARADAS_*`). Valores inválidos ou fora de faixa continuam falhando fechado. Para o histórico geográfico, a continuidade visual continua exigindo `CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS` explícita para não inferir ligação visual sem parâmetro.
+- **Travas de segurança mantidas desligadas por padrão:** emergência GPS (`EMERGENCIA_GPS_ATIVA` + `EMERGENCIA_GPS_AUTORIZADA`) e as três políticas destrutivas de retenção permanecem `false` até autorização específica. A emergência exige GPS obrigatório e autorização; a confirmação automática exige múltiplas paradas, captura periódica e `PARAMETROS_CONFIRMACAO_PARADAS_HOMOLOGADOS=true`.
 - O servidor aplica as permissões e valida a disponibilidade por operação. Rotas bloqueadas mantêm o retorno `404 RECURSO_DESATIVADO`. Viagens em andamento continuam utilizando a política registrada na saída.
 
 ## Recursos disponíveis por padrão
@@ -67,10 +63,10 @@ Na Vercel, aplique as chaves `VITE_` no escopo exclusivo de demonstração e ger
 
 ## Transição por ambiente
 
-1. No desenvolvimento e no Docker Compose, aplique a tabela ao `.env` do backend e aos arquivos `.env*` usados pelo Vite. Para instalações novas, use as chaves atuais dos exemplos.
-2. No Render, aplique os nomes de backend ao serviço e a seus grupos de variáveis, se usados. No Vercel, aplique os nomes `VITE_` em cada escopo que usa as flags, incluindo Preview, Development e Production. Preserve o valor efetivo de cada ambiente. Para variáveis ausentes, mantenha o recurso desligado.
-3. Se versões anteriores ainda estiverem implantadas ou puderem voltar por rollback, mantenha os dois nomes com valores idênticos. Reinicie o backend e gere um novo build do frontend após a alteração. Verifique a disponibilidade e as negativas de acesso em homologação antes de solicitar a alteração em produção.
-4. Remova as chaves antigas do código em um PR posterior, após confirmar a configuração atual em todos os ambientes, inclusive previews ativos, e encerrar a janela de rollback para versões que só leem as chaves antigas.
+1. **Política atual (recursos ativos por padrão + kill switches de contingência):** no desenvolvimento, no Docker Compose e nos ambientes hospedados (Render/Vercel), os recursos funcionais concluídos já iniciam ativos quando as variáveis estão ausentes ou vazias. Defina explicitamente `false` (ou `EVIDENCIAS_STORAGE=desativado`) apenas como kill switch de contingência. Aliases legados `FASE3_*` e `VITE_FASE3_*` já foram removidos do código e são ignorados.
+2. **Alinhamento entre Render e Vercel:** no Render, confirme que nenhuma flag funcional necessária ficou travada em `false` e mantenha as dependências técnicas reais configuradas (`CREDENCIAL_EXTERNA_SVO_SECRET`, `AVISO_PRIVACIDADE_SVO_VERSOES` compatível com o frontend, `EVIDENCIAS_STORAGE=postgres` com schema/privilégios prontos, `VAPID_*` para entrega real de Web Push e `CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS` alinhada à captura periódica para classificação visual do histórico geográfico). No Vercel, alinhe as chaves `VITE_*` em cada escopo (Production, Preview e Development) e gere um novo build sempre que alterar qualquer variável Vite.
+3. **Demonstração isolada vs. operação institucional:** os parâmetros padrão de captura periódica (`30 s`, `50 m`, `120 s`) e de confirmação automática (`30000 ms`, `50 m`) permitem operar e demonstrar os fluxos sem bloqueio de rollout, mas **não substituem a homologação institucional** — na operação real, sobrescreva-os pelos parâmetros homologados pela FSPH. Testes de demonstração devem usar ambiente e banco isolados com dados sintéticos, sem apontar previews de demonstração para a API/banco de produção.
+4. **Travas mantidas desligadas por padrão:** `EMERGENCIA_GPS_ATIVA` / `EMERGENCIA_GPS_AUTORIZADA` (`VITE_EMERGENCIA_GPS_ATIVA`) e as três políticas destrutivas de retenção da Fase 3 permanecem `false` até autorização específica. No cron `expiracao-administrativa.yml`, mantenha `FSPH_EXPIRACAO_AVISOS_ATIVOS` desligada até confirmar as permissões mínimas da role de cron na tabela de notificações.
 
 O workflow do GitHub Actions configura no próprio repositório as chaves semânticas das suítes PostgreSQL, incluindo `SOLICITACOES_EXTERNAS_SVO_DB_DESCARTAVEL` para a validação do portal. Reproduções locais devem usar os nomes do workflow e um banco descartável.
 

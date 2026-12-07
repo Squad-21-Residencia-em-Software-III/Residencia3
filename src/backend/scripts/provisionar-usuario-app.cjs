@@ -4,9 +4,13 @@ const knex = require('knex');
 const {
   aplicarPrivilegiosSolicitacoesExternasSvo,
   aplicarPrivilegiosAlteracoesExternasSvo,
+  aplicarPrivilegiosRecuperacaoAcessoSvo,
   DADOS,
   ALTERACOES,
+  RECUPERACOES_ACESSO,
 } = require('../database/privilegiosSolicitacoesExternasSvo.cjs');const aplicarPrivilegiosGps = require('../database/privilegiosGps.cjs');
+const aplicarPrivilegiosRbac = require('../database/privilegiosRbac.cjs');
+const aplicarPrivilegiosRbac417 = require('../database/privilegiosRbac417.cjs');
 const knexConfig = require('../knexfile');
 
 /**
@@ -233,6 +237,18 @@ async function inspecionarEstadoRole(conexao, appUser) {
          WHEN to_regclass('public.solicitacoes_svo_recuperacoes_tentativa') IS NOT NULL THEN
            has_table_privilege(?, 'public.solicitacoes_svo_recuperacoes_tentativa', 'DELETE')
          ELSE false
+       END
+       OR
+       CASE
+         WHEN to_regclass('public.solicitacoes_svo_recuperacoes_acesso') IS NOT NULL THEN
+           has_table_privilege(?, 'public.solicitacoes_svo_recuperacoes_acesso', 'DELETE')
+         ELSE false
+       END
+       OR
+       CASE
+         WHEN to_regclass('public.solicitacoes_svo_credenciais_rotacionadas') IS NOT NULL THEN
+           has_table_privilege(?, 'public.solicitacoes_svo_credenciais_rotacionadas', 'DELETE')
+         ELSE false
        END AS pode_deletar_dados_externos_svo,
        CASE
          WHEN to_regclass('public.conferencias_cnh') IS NOT NULL THEN
@@ -241,6 +257,8 @@ async function inspecionarEstadoRole(conexao, appUser) {
          ELSE false
        END AS pode_alterar_conferencias_cnh`,
     [
+      appUser,
+      appUser,
       appUser,
       appUser,
       appUser,
@@ -496,13 +514,31 @@ async function provisionarUsuarioAplicacao() {
       }
 
       await aplicarPrivilegiosGps(trx, appUser);
+      if (await trx.schema.withSchema('public').hasTable('perfis_acesso')) {
+        await aplicarPrivilegiosRbac(trx, 'public', appUser);
+        if (await trx.schema.withSchema('public').hasTable('knex_migrations')) {
+          const scrum417 = await trx('public.knex_migrations')
+            .where({ name: '20261206020000_scrum_417_grants_api_classes_rbac.js' })
+            .first('id');
+          if (scrum417) await aplicarPrivilegiosRbac417.aplicar(trx, 'public', appUser);
+        }
+      }
 
       // SCRUM-268 — Proteção do histórico de alterações externas SVO
       if (await trx.schema.withSchema('public').hasTable(ALTERACOES)) {
         await aplicarPrivilegiosAlteracoesExternasSvo(
           trx,
           'public',
-        appUser,
+          appUser,
+        );
+      }
+
+      // SCRUM-322 — Proteção de recuperação assistida e credenciais rotacionadas SVO
+      if (await trx.schema.withSchema('public').hasTable(RECUPERACOES_ACESSO)) {
+        await aplicarPrivilegiosRecuperacaoAcessoSvo(
+          trx,
+          'public',
+          appUser,
         );
       }
 

@@ -13,6 +13,9 @@ const { trx, transaction, buscarSolicitacaoTxMock, atualizarSolicitacaoTxMock } 
         forUpdate: vi.fn(() => ({
           first: buscarSolicitacaoTxMock,
         })),
+        forShare: vi.fn(() => ({
+          first: vi.fn(async () => ({ id: 4 })),
+        })),
         update: atualizarSolicitacaoTxMock,
       })),
     }));
@@ -48,6 +51,11 @@ vi.mock('../middlewares/protegerPortalSvo', async (importOriginal) => {
 vi.mock('../services/authService', () => ({
   authService: { usuarioDoToken: vi.fn() },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../models/auditoriaModel', () => ({
   auditoriaModel: { registrar: vi.fn() },
   MODULOS_AUDITORIA: { SOLICITACOES_SVO: 'SOLICITACOES_SVO' },

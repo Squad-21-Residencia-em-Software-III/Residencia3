@@ -8,6 +8,8 @@ import { ApiError } from '../../services/api/http';
 import { notificacoesPushApi } from '../../services/api/notificacoesPushApi';
 import { marcarEncerramento } from '../../utils/encerramentoPush';
 import { invalidarOperacoesPush } from '../../utils/operacoesPush';
+import { MemoryRouter } from 'react-router-dom';
+import { TemaProvider } from '../../contexts/TemaContext';
 import { ModalPreferenciasPwa } from './ModalPreferenciasPwa';
 import { instalarArmazenamentoPushTeste, criarTravasPushTeste, VINCULO_TESTE } from '../../sw/fixturesPush';
 
@@ -23,7 +25,10 @@ vi.mock('../../services/api/notificacoesPushApi', () => ({
 }));
 
 const sessao = vi.hoisted(() => ({ id: 1 }));
-vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: sessao.id } }) }));
+vi.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ usuario: { id: sessao.id } }),
+  useAuthOpcional: () => ({ usuario: { id: sessao.id } }),
+}));
 
 const api = vi.mocked(notificacoesPushApi);
 const recursosOriginais = { ...RECURSOS_BACKEND };
@@ -96,7 +101,11 @@ function jaAssinado() {
   return (navegador.assinatura = novaAssinatura('https://push.exemplo/atual'));
 }
 
-const tela = () => <ModalPreferenciasPwa isOpen onClose={vi.fn()} />;
+const tela = () => (
+  <MemoryRouter>
+    <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
+  </MemoryRouter>
+);
 const abrir = () => render(tela());
 const ligar = () => screen.findByRole('button', { name: 'Ligar alertas' });
 const desligar = () => screen.findByRole('button', { name: 'Desligar neste aparelho' });

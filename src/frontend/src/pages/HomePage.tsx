@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -60,24 +60,56 @@ const ATALHOS = [
 
 export default function HomePage() {
   const navigate = useNavigate();
-  const { usuario } = useAuth();
+  const { usuario, geracaoSessao, versaoSessao } = useAuth();
   const { pode } = usePermissao();
   // Indicadores e filas são do Dashboard gerencial (Admin, Gestor de Frota e Gestor SVO)
   const gerencial = pode('inicio.painelGerencial');
   const podeAnalisar = pode('solicitacoes.analisar');
+  const podeAgendar = pode('solicitacoes.agendar');
+  const contextoOperacao = JSON.stringify([
+    geracaoSessao,
+    versaoSessao,
+    usuario?.id,
+    usuario?.perfil,
+    gerencial,
+    podeAnalisar,
+    podeAgendar,
+  ]);
+  const contextoOperacaoRef = useRef(contextoOperacao);
+  const idRecarregamentoRef = useRef(0);
   const atalhos = ATALHOS.filter((atalho) => pode(atalho.permissao));
   /** Só navega para telas que o perfil pode abrir. */
   const irPara = (rota: string, permissao: Permissao) =>
     pode(permissao) ? () => navigate(rota) : undefined;
   const [metricasApi, setMetricasApi] = useState<DashboardData | null>(null);
   const [solicitacoesPendentes, setSolicitacoesPendentes] = useState<SolicitacaoViagem[]>([]);
+  // SCRUM-318: aprovadas que ainda não viraram viagem; sem isso o gestor esquecia de agendar
+  const [aguardandoAgendamento, setAguardandoAgendamento] = useState<SolicitacaoViagem[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroMetricas, setErroMetricas] = useState<string | null>(null);
   const [erroSolicitacoes, setErroSolicitacoes] = useState<string | null>(null);
   const [modalNovaSolicitacaoAberto, setModalNovaSolicitacaoAberto] = useState(false);
   const [mensagemFeedback, setMensagemFeedback] = useState<string | null>(null);
 
+  useLayoutEffect(() => {
+    if (contextoOperacaoRef.current === contextoOperacao) return;
+    contextoOperacaoRef.current = contextoOperacao;
+    idRecarregamentoRef.current += 1;
+    setMetricasApi(null);
+    setSolicitacoesPendentes([]);
+    setAguardandoAgendamento([]);
+    setErroMetricas(null);
+    setErroSolicitacoes(null);
+    setCarregando(gerencial);
+  }, [contextoOperacao, gerencial]);
+
   const carregarDados = useCallback(async () => {
+    const contexto = contextoOperacao;
+    if (contextoOperacaoRef.current !== contexto) return;
+    const idRecarregamento = ++idRecarregamentoRef.current;
+    const aindaAtual = () =>
+      contextoOperacaoRef.current === contexto && idRecarregamentoRef.current === idRecarregamento;
+
     // Sem o painel gerencial, não consulta a API (evita 403 para quem não tem acesso)
     if (!gerencial) {
       setCarregando(false);
@@ -87,25 +119,32 @@ export default function HomePage() {
     setErroMetricas(null);
     setErroSolicitacoes(null);
 
-    const [metricasRes, solicitacoesRes] = await Promise.allSettled([
+    const [metricasRes, solicitacoesRes, aprovadasRes] = await Promise.allSettled([
       dashboardApi.consultar(),
       podeAnalisar ? solicitacoesApi.listar('PENDENTE_APROVACAO') : Promise.resolve([]),
+      podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
     ]);
+
+    if (!aindaAtual()) return;
 
     if (metricasRes.status === 'fulfilled') {
       setMetricasApi(metricasRes.value);
     } else {
+      setMetricasApi(null);
       setErroMetricas('Não foi possível carregar os indicadores operacionais da frota.');
     }
 
-    if (solicitacoesRes.status === 'fulfilled') {
+    if (solicitacoesRes.status === 'fulfilled' && aprovadasRes.status === 'fulfilled') {
       setSolicitacoesPendentes(solicitacoesRes.value);
+      setAguardandoAgendamento(aprovadasRes.value);
     } else {
+      setSolicitacoesPendentes([]);
+      setAguardandoAgendamento([]);
       setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
     }
 
     setCarregando(false);
-  }, [gerencial, podeAnalisar]);
+  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar]);
 
   useEffect(() => {
     carregarDados();
@@ -120,10 +159,29 @@ export default function HomePage() {
 
   const totalSolicitacoesPendentes =
     metricasApi?.solicitacoes_pendentes ?? solicitacoesPendentes.length;
+  const totalAguardandoAgendamento =
+    metricasApi?.solicitacoes_aguardando_agendamento ?? aguardandoAgendamento.length;
+  const textoAguardando = (n: number) =>
+    n === 1 ? '1 aprovada aguardando agendamento' : `${n} aprovadas aguardando agendamento`;
+  const filaVazia = solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
+  // SCRUM-400: sem os indicadores (carregando ou erro) o cartão mostra "—", nunca um zero falso
+  const semIndicador = carregando ? '…' : '—';
+  const exibir = (n: number | null | undefined) => (metricasApi && n != null ? n : semIndicador);
+  const operacaoSvoSomente = !podeAnalisar && pode('viagens.alocarSvo');
+  const totalOrdensSvoAguardando = metricasApi?.ordens_svo_aguardando_alocacao ?? null;
   const totalViagensAtivas = metricasApi?.viagens_em_andamento ?? 0;
+  const viagensPorFrota = metricasApi?.viagens_em_andamento_por_frota;
   const veiculosDisponiveis = metricasApi?.veiculos_disponiveis.total ?? 0;
-  const frotaAdmDisp = metricasApi?.veiculos_disponiveis.administrativa ?? 0;
-  const svoDisp = metricasApi?.veiculos_disponiveis.svo ?? 0;
+  const frotaAdmDisp = metricasApi?.veiculos_disponiveis.administrativa ?? null;
+  const svoDisp = metricasApi?.veiculos_disponiveis.svo ?? null;
+  /** "2 Adm. • 1 SVO" quando o perfil vê as duas frotas; senão, o nome da única frota. */
+  const porFrota = (adm: number | null | undefined, svo: number | null | undefined, padrao: string) => {
+    if (!metricasApi) return carregando ? 'Carregando…' : 'Indicador indisponível';
+    if (adm != null && svo != null) return `${adm} Adm. • ${svo} SVO`;
+    if (adm != null) return 'Frota administrativa';
+    if (svo != null) return 'Frota SVO';
+    return padrao;
+  };
   const totalAlertas = metricasApi?.alertas.total ?? 0;
   const totalVeiculosManutencao = metricasApi?.alertas.veiculos_em_manutencao ?? 0;
   const totalCnhImpedida = metricasApi?.alertas.motoristas_cnh_impedida ?? metricasApi?.alertas.motoristas_cnh_vencida ?? 0;
@@ -172,39 +230,65 @@ export default function HomePage() {
       {/* 2. Indicadores Operacionais Executivos (KPIs integrados à API REST) */}
       {gerencial && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {operacaoSvoSomente ? (
+            <MetricCard
+              label="Ordens SVO aguardando alocação"
+              value={exibir(totalOrdensSvoAguardando)}
+              tone="warning"
+              icon={<Clock size={20} className="text-warning" />}
+              subtitle={metricasApi ? 'Alocar veículo e equipe' : carregando ? 'Carregando…' : 'Indicador indisponível'}
+              onClick={irPara('/viagens', 'viagens.acessar')}
+            />
+          ) : (
           <MetricCard
             label="Solicitações pendentes"
-            value={totalSolicitacoesPendentes}
+            value={exibir(metricasApi ? totalSolicitacoesPendentes : null)}
             tone="warning"
-            icon={<Clock size={20} className="text-amber-600" />}
-            subtitle="Ação de triagem requerida"
-            onClick={irPara('/solicitacoes', 'solicitacoes.acessar')}
+            icon={<Clock size={20} className="text-warning" />}
+            subtitle={
+              !metricasApi
+                ? carregando ? 'Carregando…' : 'Indicador indisponível'
+                : podeAgendar && totalAguardandoAgendamento > 0
+                  ? textoAguardando(totalAguardandoAgendamento)
+                  : 'Ação de triagem requerida'
+            }
+            onClick={irPara(
+              podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
+                ? '/solicitacoes?status=aprovadas'
+                : '/solicitacoes?status=pendentes',
+              'solicitacoes.acessar',
+            )}
           />
+          )}
 
           <MetricCard
             label="Viagens em andamento"
-            value={totalViagensAtivas}
+            value={exibir(totalViagensAtivas)}
             tone="info"
-            icon={<Navigation size={20} className="text-blue-600" />}
-            subtitle="Em deslocamento agora"
+            icon={<Navigation size={20} className="text-info" />}
+            subtitle={porFrota(viagensPorFrota?.administrativa, viagensPorFrota?.svo, 'Em deslocamento agora')}
             onClick={irPara('/viagens', 'viagens.acessar')}
           />
 
           <MetricCard
             label="Veículos no pátio"
-            value={veiculosDisponiveis}
+            value={exibir(veiculosDisponiveis)}
             tone="success"
-            icon={<ParkingSquare size={20} className="text-emerald-600" />}
-            subtitle={`${frotaAdmDisp} Adm. • ${svoDisp} SVO`}
+            icon={<ParkingSquare size={20} className="text-success" />}
+            subtitle={porFrota(frotaAdmDisp, svoDisp, 'Disponíveis agora')}
             onClick={irPara('/veiculos', 'veiculos.detalhes')}
           />
 
           <MetricCard
             label="Alertas da operação"
-            value={totalAlertas}
+            value={exibir(totalAlertas)}
             tone="danger"
-            icon={<AlertTriangle size={20} className="text-rose-600" />}
-            subtitle={`${totalVeiculosManutencao} manutenção • ${totalCnhImpedida} CNH`}
+            icon={<AlertTriangle size={20} className="text-danger" />}
+            subtitle={
+              metricasApi
+                ? `${totalVeiculosManutencao} manutenção • ${totalCnhImpedida} CNH`
+                : 'Indicador indisponível'
+            }
             onClick={irPara('/veiculos', 'veiculos.detalhes')}
           />
         </div>
@@ -264,8 +348,12 @@ export default function HomePage() {
                     Fila de Aprovação
                   </h2>
                 </div>
-                <Badge tone={solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
-                  {solicitacoesPendentes.length} pendente{solicitacoesPendentes.length !== 1 ? 's' : ''}
+                <Badge tone={carregando || erroSolicitacoes ? 'neutral' : solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
+                  {carregando
+                    ? '…'
+                    : erroSolicitacoes
+                      ? 'Indisponível'
+                      : `${solicitacoesPendentes.length} pendente${solicitacoesPendentes.length !== 1 ? 's' : ''}`}
                 </Badge>
               </div>
 
@@ -282,7 +370,7 @@ export default function HomePage() {
                     Tentar novamente
                   </Button>
                 </div>
-              ) : solicitacoesPendentes.length === 0 ? (
+              ) : filaVazia ? (
                 <div className="px-4 py-8 text-center text-text-muted">
                   <CheckCircle2 size={32} className="mx-auto mb-2 block text-success" />
                   <p className="m-0 text-sm font-semibold text-text-strong">Fila limpa</p>
@@ -292,6 +380,9 @@ export default function HomePage() {
                 </div>
               ) : (
                 <div className="flex flex-col gap-2">
+                  {solicitacoesPendentes.length === 0 && (
+                    <p className="m-0 text-xs text-text-muted">Nenhuma solicitação aguardando aprovação.</p>
+                  )}
                   {solicitacoesPendentes.slice(0, 4).map((s) => (
                     <div
                       key={s.id}
@@ -311,13 +402,57 @@ export default function HomePage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
-                        onClick={() => navigate('/solicitacoes')}
+                        className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
+                        onClick={() => navigate('/solicitacoes?status=pendentes')}
                       >
                         Analisar
                       </Button>
                     </div>
                   ))}
+
+                  {/* SCRUM-318: aprovadas ainda sem viagem */}
+                  {podeAgendar && aguardandoAgendamento.length > 0 && (
+                    <section aria-labelledby="titulo-aguardando-agendamento" className="mt-3 flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 id="titulo-aguardando-agendamento" className="m-0 text-xs font-bold tracking-wider text-text-muted uppercase">
+                          Aguardando agendamento
+                        </h3>
+                        <Badge tone="info">{aguardandoAgendamento.length}</Badge>
+                      </div>
+                      {aguardandoAgendamento.slice(0, 4).map((s) => (
+                        <div
+                          key={s.id}
+                          className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface-alt p-3 transition-all duration-150 hover:border-border-strong hover:bg-surface hover:shadow-xs"
+                        >
+                          <div className="min-w-0">
+                            <div className="mb-0.5 flex items-center gap-2">
+                              <IdBadge id={`#${s.id}`} />
+                              <strong className="truncate text-xs text-text sm:text-sm">
+                                {s.solicitante_nome}
+                              </strong>
+                            </div>
+                            <div className="truncate text-xs text-text-muted">
+                              {s.origem} → {s.destino}
+                            </div>
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
+                            onClick={() => navigate('/solicitacoes?status=aprovadas')}
+                            aria-label={`Agendar a solicitação #${s.id}`}
+                          >
+                            Agendar
+                          </Button>
+                        </div>
+                      ))}
+                      {aguardandoAgendamento.length > 4 && (
+                        <Button variant="ghost" size="sm" onClick={() => navigate('/solicitacoes?status=aprovadas')}>
+                          Ver as {aguardandoAgendamento.length} aprovadas
+                        </Button>
+                      )}
+                    </section>
+                  )}
                 </div>
               )}
 
@@ -325,7 +460,7 @@ export default function HomePage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="w-full justify-center hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                  className="w-full justify-center hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                   onClick={() => navigate('/viagens')}
                 >
                   Gerenciar Todas as Viagens <ArrowRight size={13} className="ml-1" />
@@ -340,7 +475,7 @@ export default function HomePage() {
               <div className="flex items-center gap-2">
                 <ShieldAlert
                   size={18}
-                  className={totalAlertas > 0 ? 'text-danger' : 'text-success'}
+                  className={!metricasApi ? 'text-text-muted' : totalAlertas > 0 ? 'text-danger' : 'text-success'}
                 />
                 <h2 className="m-0 font-display text-sm font-semibold text-text sm:text-base">
                   Bloqueios & Regularidade
@@ -357,7 +492,7 @@ export default function HomePage() {
                 className={cn(
                   'rounded-md border px-4 py-3 transition-all duration-150',
                   temCnhIrregular
-                    ? 'border-rose-200 bg-danger-soft hover:border-danger hover:shadow-xs'
+                    ? 'border-danger/25 bg-danger-soft hover:border-danger hover:shadow-xs'
                     : 'border-border bg-surface-alt hover:border-border-strong hover:bg-surface hover:shadow-xs'
                 )}
               >
@@ -372,7 +507,9 @@ export default function HomePage() {
                       Motoristas com CNH Vencida
                     </div>
                     <div className="mt-0.5 text-xs text-text-muted">
-                      {totalCnhImpedida === 0
+                      {!metricasApi
+                        ? carregando ? 'Carregando…' : 'Indicador indisponível no momento.'
+                        : totalCnhImpedida === 0
                         ? 'Nenhum condutor impedido pela validade cadastrada.'
                         : `${totalCnhImpedida} motorista(s) impedidos pela validade cadastrada.`}
                     </div>
@@ -385,7 +522,7 @@ export default function HomePage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                     onClick={() => navigate('/motoristas')}
                     hidden={!pode('equipe.acessar')}
                   >
@@ -402,7 +539,9 @@ export default function HomePage() {
                       Veículos em Manutenção
                     </div>
                     <div className="mt-0.5 text-xs text-text-muted">
-                      {totalVeiculosManutencao === 0
+                      {!metricasApi
+                        ? carregando ? 'Carregando…' : 'Indicador indisponível no momento.'
+                        : totalVeiculosManutencao === 0
                         ? 'Toda a frota operacional ativa no pátio.'
                         : `${totalVeiculosManutencao} veículo(s) retidos para reparo/revisão.`}
                     </div>
@@ -410,7 +549,7 @@ export default function HomePage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                     onClick={() => navigate('/veiculos')}
                   >
                     Ver
@@ -427,7 +566,7 @@ export default function HomePage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                  className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                   onClick={() => navigate('/agenda')}
                 >
                   Abrir Agenda

@@ -1,24 +1,26 @@
 import type { NextFunction, Request, Response } from 'express';
-import { PERFIS, type Perfil } from '../constants/perfis';
-import { UNIDADES } from '../constants/unidades';
+import { db } from '../config/database';
 import { AppError } from '../errors/AppError';
-import { unidadeModel } from '../models/unidadeModel';
 import { authService } from '../services/authService';
+import { autorizarOperacaoSvo } from '../services/autorizacaoService';
 import { tokenDaRequisicao } from './autenticar';
 
 export const CODIGO_USAR_FLUXO_INTERNO_SVO = 'USAR_FLUXO_INTERNO_SVO';
 export const DESTINO_FLUXO_INTERNO_SVO = '/solicitacoes?aba=svo';
 
 /**
- * Fonte única de verdade para capacidade efetiva de registro interno SVO (SCRUM-272 / Q46 / C05):
- * - ADMINISTRADOR: sempre pode registrar internamente (sem consulta extra).
- * - GESTOR_SVO: depende de associação ativa à unidade SVO.
- * - Demais perfis: não possuem permissão de registro interno SVO.
+ * Fonte única de verdade para capacidade efetiva de registro interno SVO (SCRUM-272 / SCRUM-418):
+ * verifica no avaliador central a concessão `solicitacoes_svo.criar` na operação SVO
+ * (incluindo associação vigente à unidade SVO quando o alcance é UNIDADES).
  */
-export async function possuiPermissaoInternaSvo(usuario: { id: number; perfil: Perfil }): Promise<boolean> {
-  if (usuario.perfil === PERFIS.ADMINISTRADOR) return true;
-  if (usuario.perfil !== PERFIS.GESTOR_SVO) return false;
-  return unidadeModel.estaAssociadoPorNome(UNIDADES.SVO, usuario.id);
+export async function possuiPermissaoInternaSvo(usuario: { id: number }): Promise<boolean> {
+  try {
+    await autorizarOperacaoSvo(db, usuario.id, 'solicitacoes_svo.criar');
+    return true;
+  } catch (err) {
+    if (err instanceof AppError && err.statusCode === 403) return false;
+    throw err;
+  }
 }
 
 /**

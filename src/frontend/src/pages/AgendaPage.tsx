@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Alert, Button, Card } from '../components/ui';
-import { useAuth } from '../contexts/AuthContext';
 import { ApiError } from '../services/api/http';
 import { veiculosApi } from '../services/api/veiculosApi';
 import { viagensApi } from '../services/api/viagensApi';
@@ -12,7 +11,6 @@ import {
   adicionarDias,
   adicionarMeses,
   agruparRecursosAgenda,
-  filtrarVeiculosPorPerfil,
   formatarDataIso,
   formatarTituloDia,
   formatarTituloMes,
@@ -22,6 +20,7 @@ import {
   parseDataIsoLocal,
   projetarViagensNoDia,
 } from '../utils/agenda';
+import { usePermissao } from '../utils/permissoes';
 import { cn } from '../utils/cn';
 import { DrawerDetalhesViagem } from './viagens/DrawerDetalhesViagem';
 import { AgendaGanttHoje } from './agenda/AgendaGanttHoje';
@@ -31,7 +30,8 @@ import { AgendaSemana } from './agenda/AgendaSemana';
 const INTERVALO_POLLING_MS = 30_000;
 
 export default function AgendaPage() {
-  const { usuario } = useAuth();
+  const { frotasAgenda } = usePermissao();
+  const frotasVisiveis = frotasAgenda();
   const hojeIso = formatarDataIso(new Date());
   const [dataReferenciaIso, setDataReferenciaIso] = useState<string>(hojeIso);
   const [modoVisualizacao, setModoVisualizacao] = useState<ModoVisualizacaoAgenda>('hoje');
@@ -116,8 +116,8 @@ export default function AgendaPage() {
   );
 
   const veiculosVisiveis = useMemo(
-    () => filtrarVeiculosPorPerfil(veiculos, usuario?.perfil),
-    [veiculos, usuario?.perfil],
+    () => veiculos.filter((v) => frotasVisiveis.includes(v.tipo_frota)),
+    [veiculos, frotasVisiveis],
   );
 
   const linhasHoje = useMemo(() => {
@@ -225,7 +225,7 @@ export default function AgendaPage() {
           >
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-primary shadow-sm transition-transform duration-300 ease-out"
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-md bg-action-primary shadow-sm transition-transform duration-300 ease-out"
               style={{
                 transform: `translateX(${
                   modoVisualizacao === 'hoje' ? '0%' : modoVisualizacao === 'semana' ? '100%' : '200%'

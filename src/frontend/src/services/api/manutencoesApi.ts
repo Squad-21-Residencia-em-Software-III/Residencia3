@@ -1,5 +1,50 @@
 import { request } from './http';
-import type { Manutencao, NovaManutencaoInput, StatusManutencao } from '../../types/manutencao';
+import {
+  consultarPaginaHistorico,
+  listarHistoricoCompleto,
+  type FiltrosHistoricoBase,
+  type PaginaHistorico,
+} from './historicoPaginado';
+import type {
+  Manutencao,
+  NovaManutencaoInput,
+  StatusManutencao,
+  TipoManutencao,
+} from '../../types/manutencao';
+
+export interface ResumoManutencoes {
+  total_registros: number;
+  custo_total: number;
+  custo_medio: number;
+  por_status: {
+    agendada: number;
+    em_andamento: number;
+    concluida: number;
+  };
+  por_tipo: {
+    preventiva: number;
+    corretiva: number;
+  };
+}
+
+/** Colunas que a API de manutenções sabe ordenar (sempre no servidor). */
+export type ColunaOrdenacaoManutencao =
+  | 'codigo'
+  | 'veiculo'
+  | 'tipo'
+  | 'data'
+  | 'descricao'
+  | 'custo'
+  | 'status';
+
+export interface FiltrosManutencoes extends FiltrosHistoricoBase {
+  tipo_manutencao?: TipoManutencao;
+  status?: StatusManutencao;
+  ordenar?: ColunaOrdenacaoManutencao;
+  direcao?: 'asc' | 'desc';
+}
+
+export type PaginaManutencoes = PaginaHistorico<Manutencao, ResumoManutencoes>;
 
 export const manutencoesApi = {
   criar: (dados: NovaManutencaoInput) => {
@@ -21,20 +66,39 @@ export const manutencoesApi = {
   atualizarStatus: (id: number, status: StatusManutencao) =>
     request<Manutencao>('PATCH', `/manutencoes/${id}/status`, { body: { status } }),
 
-  excluir: (id: number) =>
-    request<void>('DELETE', `/manutencoes/${id}`),
+  excluir: (id: number) => request<void>('DELETE', `/manutencoes/${id}`),
 
+  /** Consulta paginada, filtrada e com indicadores consolidados calculados no servidor. */
+  listarPaginado: (
+    filtros: FiltrosManutencoes = {},
+    opcoes: { signal?: AbortSignal } = {},
+  ): Promise<PaginaManutencoes> =>
+    consultarPaginaHistorico<Manutencao, ResumoManutencoes>(
+      '/manutencoes',
+      {
+        pagina: filtros.pagina ?? 1,
+        limite: filtros.limite ?? 10,
+        veiculo_id: filtros.veiculo_id,
+        tipo_manutencao: filtros.tipo_manutencao,
+        status: filtros.status,
+        data_inicio: filtros.data_inicio,
+        data_fim: filtros.data_fim,
+        busca: filtros.busca?.trim() || undefined,
+        ordenar: filtros.ordenar,
+        direcao: filtros.direcao,
+      },
+      opcoes.signal,
+    ),
+
+  /** Histórico completo de um veículo (sem o teto antigo de 200 registros). */
   listarPorVeiculo: (veiculoId: number) =>
-    request<Manutencao[]>('GET', `/manutencoes/veiculo/${veiculoId}`),
+    listarHistoricoCompleto<Manutencao>('/manutencoes', veiculoId),
 
-  listarTodas: async (veiculosIds: number[]): Promise<Manutencao[]> => {
-    if (!veiculosIds.length) return [];
-    const resultados = await Promise.all(
-      veiculosIds.map((id) =>
-        manutencoesApi.listarPorVeiculo(id).catch(() => [] as Manutencao[]),
-      ),
+  /** Mantido para compatibilidade; telas gerenciais devem usar `listarPaginado`. */
+  listarTodas: async (): Promise<Manutencao[]> => {
+    const todas = await listarHistoricoCompleto<Manutencao>('/manutencoes');
+    return todas.sort(
+      (a, b) => new Date(b.data_manutencao).getTime() - new Date(a.data_manutencao).getTime(),
     );
-    const todas = resultados.flat();
-    return todas.sort((a, b) => new Date(b.data_manutencao).getTime() - new Date(a.data_manutencao).getTime());
   },
 };

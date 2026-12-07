@@ -403,7 +403,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
       {!acessoRevogado && <details className="mt-3 text-sm" onToggle={(e) => setHistoricoAberto((e.currentTarget as HTMLDetailsElement).open)}>
         <summary className="cursor-pointer font-semibold text-text-secondary">Histórico de conferências</summary>
         <div aria-live="polite" className="mt-2">
-          {erroHistorico && <p className="text-rose-700">Não foi possível carregar o histórico: {erroHistorico}</p>}
+          {erroHistorico && <p className="text-danger-strong">Não foi possível carregar o histórico: {erroHistorico}</p>}
           {!erroHistorico && historico === null && <p className="text-text-muted">Carregando…</p>}
           {historico?.length === 0 && <p className="text-text-muted">Nenhuma conferência registrada.</p>}
           {historico && historico.length > 0 && (
@@ -425,7 +425,7 @@ export function ConferenciaMulta({ multa, identificacaoEditada, onRegistrada, on
                     {c.veiculo_conferido_id ? ` · veículo: ${c.veiculo_conferido_id}` : ''}
                   </p>
                   {c.auto_conferido == null && c.placa_conferida == null && c.veiculo_conferido_id == null && (
-                    <p className="text-xs text-text-muted">Identificação histórica incompleta: o registro foi feito antes do snapshot.</p>
+                    <p className="text-xs text-text-muted">Identificação histórica incompleta: o registro foi feito antes da gravação dos dados de referência.</p>
                   )}
                   {!c.identificacao_vigente && (
                     <p className="text-xs text-purple">Feita sobre identificação anterior (versão {c.versao_identificacao}).</p>

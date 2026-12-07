@@ -141,7 +141,7 @@ try {
   });
   await corrigirPortal(inicial.versao_dados, 'Rua B do Portal');
   await painel.getByRole('button', { name: 'Consultar detalhes externos' }).click();
-  await painel.getByText('PESSOA_FISICA').waitFor();
+  await painel.getByText('Pessoa Física').waitFor();
   await interna.setViewportSize({ width: 320, height: 800 });
   const axe = createRequire(join(dist, '..', 'package.json'))('axe-core');
   await interna.addScriptTag({ content: axe.source });

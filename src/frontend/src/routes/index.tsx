@@ -38,7 +38,7 @@ import VeiculosPage from '../pages/VeiculosPage';
 import ViagensPage from '../pages/ViagensPage';
 import AcompanharSolicitacaoPage from '../pages/publico/AcompanharSolicitacaoPage';
 import SolicitarSvoPage from '../pages/publico/SolicitarSvoPage';
-import { LABELS_PERFIS } from '../types/usuario';
+import { nomeClasseDoUsuario } from '../types/usuario';
 import { usePermissao } from '../utils/permissoes';
 import type { Permissao } from '../utils/permissoes';
 import {
@@ -135,7 +135,7 @@ export const navItems: NavItemComPermissao[] = [
 
 function LayoutRoute() {
   const { pathname } = useLocation();
-  const { usuario, logout } = useAuth();
+  const { usuario, autorizacao, logout } = useAuth();
   const { pode } = usePermissao();
   const motoristaMobile = useMotoristaMobile();
 
@@ -143,13 +143,14 @@ function LayoutRoute() {
   const title = pathname.startsWith('/sobre')
     ? 'Sobre Nós'
     : (itensVisiveis.find((item) => pathname.startsWith(item.path))?.label ?? 'FSPH');
+  const papelExibido = autorizacao?.classe.nome || nomeClasseDoUsuario(usuario);
 
   if (motoristaMobile) {
     return (
       <MotoristaLayout
         navItems={itensVisiveis}
         title={title}
-        user={usuario ? { name: usuario.nome, role: LABELS_PERFIS[usuario.perfil] } : undefined}
+        user={usuario ? { name: usuario.nome, role: papelExibido } : undefined}
         onLogout={logout}
       >
         <Outlet />
@@ -161,7 +162,7 @@ function LayoutRoute() {
     <AppLayout
       navItems={itensVisiveis}
       title={title}
-      user={usuario ? { name: usuario.nome, role: LABELS_PERFIS[usuario.perfil] } : undefined}
+      user={usuario ? { name: usuario.nome, role: papelExibido } : undefined}
       onLogout={logout}
     >
       <Outlet />
@@ -266,6 +267,7 @@ export function AppRoutes() {
           {/* Redirecionamentos de rotas legadas para a nova arquitetura */}
           <Route path="/motoristas" element={<Navigate to="/equipe?aba=motoristas" replace />} />
           <Route path="/usuarios" element={<Navigate to="/equipe?aba=usuarios" replace />} />
+          <Route path="/classes-acesso" element={<Navigate to="/equipe?aba=classes" replace />} />
         </Route>
       </Route>
 

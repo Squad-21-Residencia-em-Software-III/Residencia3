@@ -17,21 +17,57 @@ import { ApiError, CODIGO_CANCELADO, CODIGO_USUARIO_INATIVO } from '../services/
 import type { Perfil } from '../types/usuario';
 import { recursoAtivo } from '../config/recursosBackend';
 import type { RecursoBackend } from '../config/recursosBackend';
-import { usePermissao } from '../utils/permissoes';
+import { assinaturaAutorizacaoEfetiva, usePermissao } from '../utils/permissoes';
 import type { Permissao } from '../utils/permissoes';
 
 function TelaCarregando() {
   return <div className="grid h-full place-items-center text-text-muted">Carregando…</div>;
 }
 
-/** Só deixa passar quem está logado. Senão, manda para /login lembrando a página pedida. */
+/** Só deixa passar quem está logado e com autorização efetiva carregada (D51/deny-by-default). */
 export function RotaProtegida() {
-  const { usuario, carregando } = useAuth();
+  const {
+    usuario,
+    autorizacao,
+    carregando,
+    carregandoAutorizacao,
+    erroAutorizacao,
+    recarregarAutorizacao,
+    logout,
+    versaoSessao,
+  } = useAuth();
   const location = useLocation();
 
-  if (carregando) return <TelaCarregando />;
+  if (carregando || carregandoAutorizacao) return <TelaCarregando />;
   if (!usuario) return <Navigate to="/login" replace state={{ de: location.pathname }} />;
-  return <Outlet />;
+  if (erroAutorizacao && !autorizacao) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-bg p-6">
+        <Card className="w-full max-w-md">
+          <div className="flex flex-col gap-4">
+            <Alert tone="danger" title="Não foi possível carregar suas permissões">
+              {erroAutorizacao}
+            </Alert>
+            <div className="flex flex-wrap gap-2">
+              {recarregarAutorizacao && (
+                <Button variant="primary" onClick={recarregarAutorizacao}>
+                  <RefreshCw size={15} aria-hidden="true" />
+                  Tentar novamente
+                </Button>
+              )}
+              <Button variant="outline" onClick={logout}>
+                Sair
+              </Button>
+            </div>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+  const chaveAutorizacao = autorizacao
+    ? assinaturaAutorizacaoEfetiva(autorizacao)
+    : 'legado';
+  return <Outlet key={`${usuario.id}:${versaoSessao}:${chaveAutorizacao}`} />;
 }
 
 /** Só deixa passar quem tem um dos perfis. Se não tiver permissão, redireciona para a página 403. */
@@ -256,7 +292,7 @@ export function RotaPortalSvo() {
           <div className="flex flex-wrap items-center gap-2.5">
             <Link
               to="/login"
-              className="inline-flex min-h-10 items-center justify-center rounded-lg bg-primary px-4 text-sm font-semibold text-white no-underline hover:bg-primary-hover"
+              className="inline-flex min-h-10 items-center justify-center rounded-lg bg-action-primary px-4 text-sm font-semibold text-on-action no-underline hover:bg-action-primary-hover"
             >
               Entrar novamente
             </Link>

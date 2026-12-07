@@ -5,6 +5,7 @@ const { dbMock, criarChainMock } = vi.hoisted(() => {
     const chain: Record<string, any> = {
       where: vi.fn(),
       whereIn: vi.fn(),
+      whereNull: vi.fn(),
       leftJoin: vi.fn(),
       joinRaw: vi.fn(),
       as: vi.fn(),
@@ -17,6 +18,7 @@ const { dbMock, criarChainMock } = vi.hoisted(() => {
     };
     chain.where.mockReturnValue(chain);
     chain.whereIn.mockReturnValue(chain);
+    chain.whereNull.mockReturnValue(chain);
     chain.leftJoin.mockReturnValue(chain);
     chain.joinRaw.mockReturnValue(chain);
     chain.as.mockReturnValue(chain);
@@ -73,6 +75,8 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
 
     await abastecimentoModel.listarPorVeiculo(10);
 
+    // O histórico do veículo não traz abastecimentos excluídos logicamente
+    expect(chainPadrao.whereNull).toHaveBeenCalledWith('excluido_em');
     expect(chainPadrao.orderBy).toHaveBeenNthCalledWith(1, 'data_abastecimento', 'desc');
     expect(chainPadrao.orderBy).toHaveBeenNthCalledWith(2, 'id', 'desc');
     expect(chainPadrao.limit).toHaveBeenCalledWith(LIMITE_MAXIMO_ABASTECIMENTOS);
@@ -147,16 +151,23 @@ describe('Limites explícitos em consultas históricas e integridade sob carga c
   it('documentoModel.listarVencimentos parametriza a faixa de validade da CNH e o limite da consulta', async () => {
     dbMock.raw.mockResolvedValueOnce({ rows: [] });
 
-    await documentoModel.listarVencimentos('2026-11-28');
+    dbMock.raw.mockResolvedValueOnce({ rows: [] });
+    await documentoModel.listarVencimentos({ hoje: '2026-11-28', frotas: ['ADMINISTRATIVA'], limite: 5000 });
 
-    expect(dbMock.raw).toHaveBeenCalledOnce();
-    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, (string | number)[]];
+    // SCRUM-403: uma consulta para a página e outra para o resumo do escopo inteiro
+    expect(dbMock.raw).toHaveBeenCalledTimes(2);
+    const [sql, bindings] = dbMock.raw.mock.calls[0] as [string, (string | number | null)[]];
     expect(sql).toContain('CASE WHEN m.validade_cnh BETWEEN ?::date AND ?::date THEN m.validade_cnh END');
-    expect(sql).toContain('documentos.data_vencimento ASC, id ASC');
-    expect(sql).toContain('LIMIT ?');
+    expect(sql).toContain('data_vencimento ASC, id ASC');
+    expect(sql).toContain('LIMIT ? OFFSET ?');
     // SCRUM-309: o dia de referência vem do backend (Brasília), não de CURRENT_DATE
     expect(sql).not.toContain('CURRENT_DATE');
-    expect(bindings).toEqual(['2026-11-28', '2000-01-01', '2099-12-31', '2026-11-28', 30, LIMITE_MAXIMO_DOCUMENTOS]);
+    expect(bindings).toEqual([
+      'ADMINISTRATIVA', '2000-01-01', '2099-12-31', 'FROTA',
+      '2026-11-28', '2026-11-28', '2026-11-28', 30,
+      null, null, null,
+      LIMITE_MAXIMO_DOCUMENTOS, 0,
+    ]);
   });
 
   it('mantém integridade e respeita o teto de conexões simultâneas do pool sob rajada de carga (30 requisições / max=10)', async () => {

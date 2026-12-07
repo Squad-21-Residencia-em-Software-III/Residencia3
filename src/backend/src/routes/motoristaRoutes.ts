@@ -1,18 +1,15 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { configConferenciaCnh } from '../config/conferenciaCnh';
 import { configMotoristas } from '../config/motoristas';
-import { PERFIS } from '../constants/perfis';
 import { motoristaController } from '../controllers/motoristaController';
 import { AppError } from '../errors/AppError';
 import { autenticar } from '../middlewares/autenticar';
-import { autorizar, exigirAssociacaoSvo } from '../middlewares/autorizar';
+import { exigirCapacidade } from '../middlewares/exigirCapacidade';
 
 export const motoristaRoutes = Router();
 
-const gestores = autorizar(PERFIS.ADMINISTRADOR, PERFIS.GESTOR_FROTA, PERFIS.GESTOR_SVO);
-
 // SCRUM-308: a escrita só existe depois da confirmação institucional (MOTORISTAS_ESCRITA_ATIVA).
-// Fica depois da autorização para que perfis sem permissão recebam 403 com a flag em qualquer estado.
+// Fica depois da autorização para que classes sem permissão recebam 403 com a flag em qualquer estado.
 function exigirEscritaMotoristas(_req: Request, _res: Response, next: NextFunction): void {
   if (!configMotoristas.escritaAtiva) throw new AppError('Recurso não encontrado', 404);
   next();
@@ -30,32 +27,29 @@ motoristaRoutes.use((_req, res, next) => {
 });
 motoristaRoutes.use(autenticar);
 
-motoristaRoutes.get('/me', motoristaController.me);
+motoristaRoutes.get('/me', exigirCapacidade('motoristas.consultar_proprio'), motoristaController.me);
 
-motoristaRoutes.get('/', gestores, exigirAssociacaoSvo, motoristaController.listar);
+motoristaRoutes.get('/', exigirCapacidade('motoristas.consultar'), motoristaController.listar);
 
 motoristaRoutes.get(
   '/usuarios-elegiveis',
-  gestores,
-  exigirAssociacaoSvo,
+  exigirCapacidade('motoristas.consultar_elegiveis'),
   exigirEscritaMotoristas,
-  motoristaController.listarUsuariosElegiveis
+  motoristaController.listarUsuariosElegiveis,
 );
-motoristaRoutes.get('/:id', gestores, exigirAssociacaoSvo, exigirEscritaMotoristas, motoristaController.buscar);
-motoristaRoutes.post('/', gestores, exigirAssociacaoSvo, exigirEscritaMotoristas, motoristaController.criar);
-motoristaRoutes.patch('/:id', gestores, exigirAssociacaoSvo, exigirEscritaMotoristas, motoristaController.atualizar);
+motoristaRoutes.get('/:id', exigirCapacidade('motoristas.consultar_cnh'), exigirEscritaMotoristas, motoristaController.buscar);
+motoristaRoutes.post('/', exigirCapacidade('motoristas.criar'), exigirEscritaMotoristas, motoristaController.criar);
+motoristaRoutes.patch('/:id', exigirCapacidade('motoristas.editar'), exigirEscritaMotoristas, motoristaController.atualizar);
 
 motoristaRoutes.get(
   '/:id/conferencias',
-  gestores,
-  exigirAssociacaoSvo,
+  exigirCapacidade('motoristas.consultar_conferencias'),
   exigirConferenciaCnh,
-  motoristaController.listarConferencias
+  motoristaController.listarConferencias,
 );
 motoristaRoutes.post(
   '/:id/conferencias',
-  gestores,
-  exigirAssociacaoSvo,
+  exigirCapacidade('motoristas.registrar_conferencia'),
   exigirConferenciaCnh,
-  motoristaController.registrarConferencia
+  motoristaController.registrarConferencia,
 );

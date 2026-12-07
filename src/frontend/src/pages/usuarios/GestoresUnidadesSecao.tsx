@@ -3,7 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { Badge, Button, Card, ConfirmDialog, Select } from '../../components/ui';
 import { ApiError } from '../../services/api/http';
 import { unidadesApi } from '../../services/api/unidadesApi';
-import { LABELS_PERFIS, type Usuario } from '../../types/usuario';
+import { nomeClasseDoUsuario, type Usuario } from '../../types/usuario';
 import {
   LABELS_TIPO_UNIDADE,
   PERFIS_GESTORES_POR_UNIDADE,
@@ -67,12 +67,16 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
   const candidatosPorUnidade = useMemo(() => {
     const mapa = new Map<number, Usuario[]>();
     for (const u of unidades) {
-      // Só perfis que a unidade aceita (ex.: Gestor SVO apenas no SVO) e que ainda não estão associados
+      // Mantém filtro de perfis legados e inclui contas de classe personalizada retornadas pela API
       const perfisAceitos = PERFIS_GESTORES_POR_UNIDADE[u.nome] ?? [];
       const jaAssociados = new Set(u.gestores.map((g) => g.id));
       mapa.set(
         u.id,
-        candidatos.filter((c) => perfisAceitos.includes(c.perfil) && !jaAssociados.has(c.id)),
+        candidatos.filter(
+          (c) =>
+            !jaAssociados.has(c.id) &&
+            (perfisAceitos.includes(c.perfil) || c.perfil === 'PERSONALIZADO'),
+        ),
       );
     }
     return mapa;
@@ -116,18 +120,18 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
 
   return (
     <Card>
-      <div className="border-b border-slate-200 px-5 py-4">
-        <div className="text-base font-bold text-slate-900">Gestores por unidade</div>
-        <div className="mt-1 text-xs text-slate-500">
+      <div className="border-b border-border px-5 py-4">
+        <div className="text-base font-bold text-text">Gestores por unidade</div>
+        <div className="mt-1 text-xs text-text-muted">
           Gestores responsáveis pela aprovação das solicitações de cada unidade.
         </div>
       </div>
 
       <div className="grid gap-4 px-5 py-4">
-        {carregando && <div className="text-slate-500">Carregando unidades...</div>}
+        {carregando && <div className="text-text-muted">Carregando unidades...</div>}
 
         {!carregando && erroCarga && (
-          <div className="flex flex-wrap items-center gap-2 text-rose-700">
+          <div className="flex flex-wrap items-center gap-2 text-danger-strong">
             <AlertCircle size={18} className="shrink-0" />
             <span className="text-sm font-semibold">{erroCarga}</span>
             <Button variant="ghost" size="sm" onClick={carregar}>
@@ -137,7 +141,7 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
         )}
 
         {!carregando && !erroCarga && unidades.length === 0 && (
-          <div className="text-slate-500">Nenhuma unidade cadastrada.</div>
+          <div className="text-text-muted">Nenhuma unidade cadastrada.</div>
         )}
 
         {!carregando &&
@@ -148,23 +152,23 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
             return (
               <div
                 key={unidade.id}
-                className="grid gap-3 rounded-md border border-slate-200 px-4 py-3.5"
+                className="grid gap-3 rounded-md border border-border px-4 py-3.5"
               >
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-900">{unidade.nome}</span>
+                  <span className="font-bold text-text">{unidade.nome}</span>
                   <Badge tone="neutral">{LABELS_TIPO_UNIDADE[unidade.tipo] ?? unidade.tipo}</Badge>
                 </div>
 
                 {unidade.gestores.length === 0 ? (
-                  <div className="text-[0.8125rem] font-semibold text-amber-700">
+                  <div className="text-[0.8125rem] font-semibold text-warning">
                     Nenhum gestor associado a esta unidade.
                   </div>
                 ) : (
                   <div className="grid gap-1.5">
                     {unidade.gestores.map((g) => (
                       <div key={g.id} className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900">{g.nome}</span>
-                        <span className="text-xs text-slate-500">{g.email}</span>
+                        <span className="text-sm font-semibold text-text">{g.nome}</span>
+                        <span className="text-xs text-text-muted">{g.email}</span>
                         {!g.ativo && <Badge tone="neutral">Inativo</Badge>}
                         <Button
                           variant="danger-outline"
@@ -203,7 +207,7 @@ export function GestoresUnidadesSecao({ onFeedback }: Props) {
                       </option>
                       {disponiveis.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.nome} — {LABELS_PERFIS[c.perfil]}
+                          {c.nome} ({nomeClasseDoUsuario(c)})
                         </option>
                       ))}
                     </Select>

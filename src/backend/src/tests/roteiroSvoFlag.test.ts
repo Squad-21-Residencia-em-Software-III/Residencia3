@@ -7,6 +7,11 @@ import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 vi.mock('../services/authService', () => ({
   authService: { usuarioDoToken: vi.fn() },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../models/unidadeModel', async (importOriginal) => {
   const original = await importOriginal<typeof import('../models/unidadeModel')>();
   return {

@@ -1,5 +1,6 @@
 import { db } from '../config/database';
-import { PERFIS_ANALISAM_TODAS } from '../constants/unidades';
+import { type Perfil } from '../constants/perfis';
+import { autorizarNaTransacao, carregarAutorizacao, exigirCapacidade } from './autorizacaoService';
 import { AppError } from '../errors/AppError';
 import {
   auditoriaModel,
@@ -18,16 +19,48 @@ import { roteiroAdministrativoSchema } from './roteiroAdministrativo';
 import type {
   montarPlanejamentoAdministrativo as MontarPlanejamentoAdm,
 } from './roteiroAdministrativoService';
-import type { Usuario } from '../models/usuarioModel';
 import type {
   CriarSolicitacaoViagemInput,
   ListarSolicitacoesViagemInput,
 } from '../validators/solicitacaoViagemSchemas';
+import {
+  TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SOLICITACAO,
+  TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SOLICITACAO,
+} from '../validators/solicitacaoViagemSchemas';
 import type { ListaPaginada } from './usuarioService';
 
-type Analista = Pick<Usuario, 'id' | 'perfil'>;
+type Analista = { id: number; perfil?: Perfil };
 
 const TAMANHO_MAXIMO_MOTIVO = 200;
+const STATUS_VIAGEM_ELEGIVEIS_EXCLUSAO = new Set([
+  'PENDENTE_APROVACAO',
+  'RECUSADA',
+  'CANCELADA',
+  'EXPIRADA',
+]);
+
+function normalizarMotivoExclusao(motivo: string): string {
+  if (typeof motivo !== 'string') {
+    throw new AppError('Informe o motivo da exclusão', 400);
+  }
+  const limpo = motivo.trim();
+  if (limpo.length < TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SOLICITACAO) {
+    throw new AppError(
+      `O motivo da exclusão deve ter no mínimo ${TAMANHO_MINIMO_MOTIVO_EXCLUSAO_SOLICITACAO} caracteres`,
+      400,
+    );
+  }
+  if (limpo.length > TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SOLICITACAO) {
+    throw new AppError(
+      `O motivo da exclusão deve ter no máximo ${TAMANHO_MAXIMO_MOTIVO_EXCLUSAO_SOLICITACAO} caracteres`,
+      400,
+    );
+  }
+  if (/[\u0000-\u001f\u007f]/.test(limpo)) {
+    throw new AppError('O motivo da exclusão contém caracteres inválidos', 400);
+  }
+  return limpo;
+}
 
 function paginar<T>(
   resultado: { dados: T[]; total: number },
@@ -95,12 +128,12 @@ export const solicitacaoViagemService = {
     analista: Analista,
     filtros: ListarSolicitacoesViagemInput
   ): Promise<ListaPaginada<SolicitacaoViagemDetalhada>> {
-    if (!PERFIS_ANALISAM_TODAS.includes(analista.perfil)) {
-      throw new AppError(
-        'Você não tem permissão para analisar solicitações de viagem administrativas',
-        403
-      );
-    }
+    exigirCapacidade(
+      await carregarAutorizacao(analista.id, db),
+      'solicitacoes_adm.consultar',
+      { operacao: 'ADM' },
+      'Você não tem permissão para analisar solicitações de viagem administrativas',
+    );
 
     const resultado = await solicitacaoViagemModel.listar(filtros);
     return paginar(resultado, filtros);
@@ -244,19 +277,88 @@ export const solicitacaoViagemService = {
     const motivoValidado = normalizarMotivoRecusa(motivo);
     return analisar(id, 'RECUSADA', autor, motivoValidado);
   },
+
+  /**
+   * Exclusão lógica de solicitação administrativa (SCRUM-317).
+   * - Não apaga a linha fisicamente nem altera o status operacional histórico.
+   * - Bloqueia estados operacionais ativos/aprovados e qualquer vínculo em viagens_frota.
+   * - Restrita a Administrador e Gestor de Frota (qualquer elegível) ou ao próprio solicitante.
+   */
+  async excluir(
+    id: number,
+    autor: Analista,
+    motivo: string,
+  ): Promise<{ id: number; excluida: true; excluida_em: Date | string; excluida_por: number }> {
+    exigirCapacidade(
+      await carregarAutorizacao(autor.id, db),
+      'solicitacoes_adm.excluir',
+      { operacao: 'ADM', titularId: autor.id },
+      'Você não tem permissão para excluir solicitações de viagem',
+    );
+    const motivoLimpo = normalizarMotivoExclusao(motivo);
+
+    return db.transaction(async (trx) => {
+      const solicitacao = await solicitacaoViagemModel.buscarParaAtualizar(id, trx);
+      if (!solicitacao) {
+        throw new AppError('Solicitação de viagem não encontrada', 404);
+      }
+
+      // A concessão decide se a classe exclui qualquer solicitação elegível ou somente as próprias.
+      await autorizarNaTransacao(
+        trx,
+        autor.id,
+        'solicitacoes_adm.excluir',
+        { operacao: 'ADM', titularId: solicitacao.solicitante_id },
+        'Você não tem permissão para excluir esta solicitação de viagem',
+      );
+
+      if (solicitacao.excluida_em) {
+        throw new AppError('Esta solicitação de viagem já foi excluída', 409, 'SOLICITACAO_JA_EXCLUIDA');
+      }
+
+      if (!STATUS_VIAGEM_ELEGIVEIS_EXCLUSAO.has(solicitacao.status)) {
+        throw new AppError(
+          'Apenas solicitações pendentes, recusadas, canceladas ou expiradas podem ser excluídas',
+          409,
+          'STATUS_NAO_PERMITIDO_EXCLUSAO',
+        );
+      }
+
+      if (await solicitacaoViagemModel.possuiViagemVinculada(id, trx)) {
+        throw new AppError(
+          'Não é possível excluir uma solicitação que possui viagem vinculada',
+          409,
+          'SOLICITACAO_COM_VIAGEM_VINCULADA',
+        );
+      }
+
+      const atualizada = await solicitacaoViagemModel.marcarExcluida(id, autor.id, motivoLimpo, trx);
+      if (!atualizada) {
+        throw new AppError('Esta solicitação de viagem já foi excluída', 409, 'SOLICITACAO_JA_EXCLUIDA');
+      }
+
+      const resumoMotivo = motivoLimpo.length > 140 ? `${motivoLimpo.slice(0, 137)}...` : motivoLimpo;
+      await auditoriaModel.registrar(
+        {
+          usuario_id: autor.id,
+          acao: `EXCLUIU_LOGICAMENTE_SOLICITACAO_VIAGEM id=${id} status=${solicitacao.status} motivo="${resumoMotivo}"`,
+          modulo: MODULOS_AUDITORIA.SOLICITACOES_VIAGEM,
+        },
+        trx,
+      );
+
+      return {
+        id: atualizada.id,
+        excluida: true,
+        excluida_em: atualizada.excluida_em,
+        excluida_por: atualizada.excluida_por,
+      };
+    });
+  },
 };
 
-// Apenas Administrador e Gestor de Frota têm competência para aprovar ou recusar viagens administrativas
-function garantirCompetenciaAdministrativa(autor: Analista): void {
-  if (PERFIS_ANALISAM_TODAS.includes(autor.perfil)) {
-    return;
-  }
-
-  throw new AppError(
-    'Você não tem permissão para analisar solicitações de viagem administrativas',
-    403
-  );
-}
+// A competência de aprovar ou recusar vem da concessão vigente da classe, revalidada na transação.
+const MENSAGEM_ANALISE = 'Você não tem permissão para analisar solicitações de viagem administrativas';
 
 // Aprova ou recusa uma solicitação pendente com bloqueio transacional para evitar concorrência inconsistente
 async function analisar(
@@ -266,7 +368,8 @@ async function analisar(
   motivo?: string
 ): Promise<SolicitacaoViagem> {
   const autorId = autor.id;
-  garantirCompetenciaAdministrativa(autor);
+  const codigo = novoStatus === 'APROVADA' ? 'solicitacoes_adm.aprovar' : 'solicitacoes_adm.recusar';
+  exigirCapacidade(await carregarAutorizacao(autorId, db), codigo, { operacao: 'ADM' }, MENSAGEM_ANALISE);
 
   const motivoRecusa =
     novoStatus === 'RECUSADA' ? normalizarMotivoRecusa(motivo ?? '') : null;
@@ -275,17 +378,18 @@ async function analisar(
     const solicitacao =
       await solicitacaoViagemModel.buscarParaAtualizar(id, trx);
 
-    if (!solicitacao) {
+    if (!solicitacao || solicitacao.excluida_em) {
       throw new AppError(
         'Solicitação de viagem não encontrada',
         404
       );
     }
 
-    // Segregação de funções: quem pediu a viagem não decide sobre ela
-    if (solicitacao.solicitante_id === autor.id) {
-      throw new AppError('Você não pode analisar uma solicitação criada por você', 403);
-    }
+    await autorizarNaTransacao(trx, autorId, codigo, { operacao: 'ADM' }, MENSAGEM_ANALISE);
+
+    // SCRUM-321: a regra é por capacidade de aprovação (codigo, acima),
+    // não por igualdade de IDs. Administrador e Gestor de Frota podem decidir a própria solicitação;
+    // o Solicitante e o Gestor SVO não aprovam nenhuma, nem a própria. A auditoria grava o autor real.
 
     if (solicitacao.status !== 'PENDENTE_APROVACAO') {
       throw new AppError(

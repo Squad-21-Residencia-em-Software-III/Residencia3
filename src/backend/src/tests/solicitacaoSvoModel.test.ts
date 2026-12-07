@@ -4,6 +4,7 @@ const { dbMock, consultaBase } = vi.hoisted(() => ({
   dbMock: vi.fn(),
   consultaBase: {
     where: vi.fn(),
+    whereNull: vi.fn(),
     clone: vi.fn(),
   },
 }));
@@ -44,6 +45,7 @@ describe('solicitacaoSvoModel.listar - paginacao', () => {
 
     dbMock.mockReturnValue(consultaBase);
     consultaBase.where.mockReturnValue(consultaBase);
+    consultaBase.whereNull.mockReturnValue(consultaBase);
   });
 
   it('aplica filtro, ordenacao, limite e offset', async () => {
@@ -57,6 +59,7 @@ describe('solicitacaoSvoModel.listar - paginacao', () => {
     });
 
     expect(dbMock).toHaveBeenCalledWith('solicitacoes_svo');
+    expect(consultaBase.whereNull).toHaveBeenCalledWith('excluida_em');
     expect(consultaBase.where).toHaveBeenCalledWith({
       status: 'EM_TRIAGEM',
     });

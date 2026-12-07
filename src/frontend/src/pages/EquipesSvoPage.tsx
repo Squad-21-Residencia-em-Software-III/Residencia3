@@ -52,7 +52,7 @@ export default function EquipesSvoPage() {
     </Card>
     <Card className="p-4">
       {carregando ? <p>Carregando equipes...</p> : erro && equipes.length === 0 ? <p>Não foi possível carregar as equipes.</p> : equipes.length === 0 ? <p>Nenhuma equipe cadastrada.</p> :
-        <ul className="divide-y divide-slate-200">{equipes.map((equipe) => <li key={equipe.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+        <ul className="divide-y divide-border">{equipes.map((equipe) => <li key={equipe.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <span>#{equipe.id} {equipe.nome_equipe}</span>
           <Button type="button" variant="outline" size="sm" aria-label={`Editar ${equipe.nome_equipe}`} onClick={() => { setEditando(equipe.id); setNome(equipe.nome_equipe); setSucesso(null); }}>Editar</Button>
         </li>)}</ul>}

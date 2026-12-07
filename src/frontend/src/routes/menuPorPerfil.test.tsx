@@ -62,10 +62,13 @@ const MENU_POR_PERFIL: Record<Perfil, Tela[]> = {
   ],
   // Manutenções, multas e abastecimentos: o documento só lista Administrador e Gestor de Frota
   [PERFIS.GESTOR_SVO]: ['Início', 'Solicitações', 'Viagens', 'Agenda', 'Veículos', 'Equipe'],
-  [PERFIS.SOLICITANTE]: ['Início', 'Solicitações', 'Veículos'],
+  // SCRUM-326: sem Veículos, como na API (GET /veiculos não inclui o Solicitante)
+  [PERFIS.SOLICITANTE]: ['Início', 'Solicitações'],
   [PERFIS.MOTORISTA_FROTA]: ['Início', 'Viagens', 'Veículos', 'Abastecimento'],
   [PERFIS.MOTORISTA_SVO]: ['Início', 'Viagens', 'Veículos', 'Abastecimento'],
   [PERFIS.INTEGRANTE_SVO]: ['Início', 'Minhas coletas'],
+  // Conta personalizada sem autorização carregada (deny-by-default) só acessa Início
+  [PERFIS.PERSONALIZADO]: ['Início'],
 };
 
 const PERFIS_TESTADOS = Object.keys(MENU_POR_PERFIL) as Perfil[];

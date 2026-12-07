@@ -19,8 +19,7 @@ Cabeçalhos obrigatórios (mesmas regex da SCRUM-266):
 
 Corpo: JSON estrito (campos desconhecidos são rejeitados), limite de 100 KB (413 acima disso).
 Campos: `tipo_solicitante` (PESSOA_FISICA | INSTITUICAO), `nome_instituicao` (mín. 2), `nome_solicitante`,
-`telefone_solicitante`, `email_solicitante`, `cpf_solicitante` (só formato e dígitos verificadores, normalizado
-para 11 dígitos), `nome_falecido`, `documento_falecido`, `local_ocorrencia`, `numero_imovel`,
+`telefone_solicitante`, `email_solicitante`, `cpf_solicitante` (obrigatório para `PESSOA_FISICA`, opcional para `INSTITUICAO` em alternativa exclusiva ao CNPJ; formato e dígitos verificadores normalizados para 11 dígitos), `cnpj_solicitante` (somente `INSTITUICAO`, exclusivo com `cpf_solicitante`; formato numérico legado ou alfanumérico vigente desde jul/2026 conforme IN RFB nº 2.229/2024, normalizado para 14 caracteres — `SCRUM-411`), `nome_falecido`, `documento_falecido`, `local_ocorrencia`, `numero_imovel`,
 `sem_numero_imovel`, `complemento_ocorrencia`, `ponto_referencia`, `latitude_ocorrencia`/`longitude_ocorrencia`
 (sempre em par), `fora_area_cobertura`, `descricao_ocorrencia`, `data_hora_ocorrencia` (ISO com fuso, nunca futura, sem tolerância),
 `informacoes_medicas`, `ciencia_aviso_privacidade` (deve ser `true`), `versao_aviso_privacidade` (reconhecida, ver abaixo).

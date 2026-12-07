@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 import { PERFIS, type Perfil } from '../constants/perfis';
+import { configNotificacoes } from '../config/notificacoes';
 
 const { mockDb } = vi.hoisted(() => ({
   mockDb: {
@@ -45,10 +46,35 @@ vi.mock('../services/authService', () => ({
     usuarioDoToken: vi.fn(),
   },
 }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { concessoesLegadasDoPerfil, criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  const base = criarClassesAcessoMock(auth);
+  const perfilPorId: Record<number, string> = { 9: 'ADMINISTRADOR', 3: 'GESTOR_FROTA', 4: 'GESTOR_SVO', 7: 'SOLICITANTE' };
+  const perfilEfetivo = async (id?: number) => {
+    const fn = vi.mocked(auth.usuarioDoToken);
+    if (fn.mock.results.length > 0) return (await base.buscarAtor(id)).perfilLegado;
+    return (id !== undefined ? perfilPorId[id] : undefined) ?? 'GESTOR_FROTA';
+  };
+  return {
+    classesAcessoModel: {
+      travarAutorParaAutorizacao: async () => undefined,
+      buscarAtor: async (id?: number) => {
+        const p = await perfilEfetivo(id);
+        return {
+          id: id ?? 3, nome: p, perfilLegado: p, ativo: true, estadoClasse: 'ATIVO' as const,
+          codigoLegado: p, perfilAcessoId: id ?? 3, nomeClasse: p, versaoPermissoes: 1, versaoAutorizacao: 1,
+        };
+      },
+      buscarConcessoes: async (perfilAcessoId?: number) => concessoesLegadasDoPerfil(await perfilEfetivo(perfilAcessoId)),
+    },
+  };
+});
 
 import { app } from '../app';
 import { authService } from '../services/authService';
 import { solicitacaoViagemService } from '../services/solicitacaoViagemService';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 import { solicitacaoViagemModel } from '../models/solicitacaoViagemModel';
 import { unidadeModel } from '../models/unidadeModel';
 import { auditoriaModel } from '../models/auditoriaModel';
@@ -75,13 +101,16 @@ const solicitacaoNoBanco = (alteracoes: Record<string, unknown>) =>
   } as Awaited<ReturnType<typeof solicitacaoViagemModel.buscarParaAtualizar>>);
 
 const autenticarComo = (perfil: Perfil, id = 3) =>
-  vi.mocked(authService.usuarioDoToken).mockResolvedValue({
+  vi.mocked(authService.usuarioDoToken).mockResolvedValue(comSessaoTeste({
     id,
     perfil,
-  } as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+  }) as Awaited<ReturnType<typeof authService.usuarioDoToken>>);
+
+const notificacoesOriginais = configNotificacoes.ativas;
 
 beforeEach(() => {
   vi.clearAllMocks();
+  configNotificacoes.ativas = false;
   mockDb.transaction.mockImplementation(async (callback: Function) => callback('trx'));
   vi.mocked(solicitacaoViagemModel.buscarParaAtualizar).mockResolvedValue(
     pendente as Awaited<ReturnType<typeof solicitacaoViagemModel.buscarParaAtualizar>>
@@ -95,6 +124,10 @@ beforeEach(() => {
       }) as Awaited<ReturnType<typeof solicitacaoViagemModel.atualizarStatus>>
   );
   autenticarComo(PERFIS.GESTOR_FROTA);
+});
+
+afterEach(() => {
+  configNotificacoes.ativas = notificacoesOriginais;
 });
 
 describe('solicitacaoViagemService.aprovar / recusar', () => {
@@ -569,38 +602,66 @@ describe('GET /api/solicitacoes-viagem e /minhas', () => {
   });
 });
 
-describe('Segregação de funções: autoaprovação', () => {
-  it.each(['aprovar', 'recusar'] as const)('impede o gestor de %s a própria solicitação', async (acao) => {
+describe('SCRUM-321: autoaprovação por capacidade, não por igualdade de IDs', () => {
+  it.each(['aprovar', 'recusar'] as const)('o Gestor de Frota pode %s a própria solicitação', async (acao) => {
     solicitacaoNoBanco({ solicitante_id: gestorFrota.id });
 
-    await expect(solicitacaoViagemService[acao](1, gestorFrota, 'motivo')).rejects.toMatchObject({
-      statusCode: 403,
-      message: 'Você não pode analisar uma solicitação criada por você',
-    });
-    expect(solicitacaoViagemModel.atualizarStatus).not.toHaveBeenCalled();
-    expect(auditoriaModel.registrar).not.toHaveBeenCalled();
+    const resultado = await solicitacaoViagemService[acao](1, gestorFrota, 'Frota indisponível na data');
+
+    expect(resultado).toMatchObject({ status: acao === 'aprovar' ? 'APROVADA' : 'RECUSADA' });
+    expect(solicitacaoViagemModel.atualizarStatus).toHaveBeenCalled();
+    // a auditoria registra o autor real da decisão
+    expect(auditoriaModel.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ usuario_id: gestorFrota.id }),
+      expect.anything()
+    );
   });
 
-  it('vale também para o administrador', async () => {
-    const admin = { id: 9, perfil: PERFIS.ADMINISTRADOR };
-    solicitacaoNoBanco({ solicitante_id: admin.id });
+  it('o Administrador também pode aprovar a própria solicitação', async () => {
+    solicitacaoNoBanco({ solicitante_id: administrador.id });
 
-    await expect(solicitacaoViagemService.aprovar(1, admin)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(solicitacaoViagemService.aprovar(1, administrador)).resolves.toMatchObject({ status: 'APROVADA' });
   });
 
-  it('permite que outro gestor analise a solicitação', async () => {
+  it('continua permitindo que outro gestor analise a solicitação', async () => {
     solicitacaoNoBanco({ solicitante_id: 50 });
 
     await expect(solicitacaoViagemService.aprovar(1, gestorFrota)).resolves.toMatchObject({ status: 'APROVADA' });
   });
 
-  it('responde 403 pela API quando o gestor tenta aprovar a própria solicitação', async () => {
+  it('o Gestor de Frota aprova a própria solicitação pela API', async () => {
     solicitacaoNoBanco({ solicitante_id: 3 });
 
     const resposta = await request(app)
       .patch('/api/solicitacoes-viagem/1/aprovar')
       .set('Authorization', 'Bearer token');
 
+    expect(resposta.status).toBe(200);
+  });
+
+  it.each([PERFIS.SOLICITANTE, PERFIS.GESTOR_SVO])('%s não aprova nem a própria solicitação pela API', async (perfil) => {
+    autenticarComo(perfil, 7);
+    solicitacaoNoBanco({ solicitante_id: 7 });
+
+    const resposta = await request(app)
+      .patch('/api/solicitacoes-viagem/1/aprovar')
+      .set('Authorization', 'Bearer token');
+
     expect(resposta.status).toBe(403);
+    expect(solicitacaoViagemModel.atualizarStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([PERFIS.SOLICITANTE, PERFIS.GESTOR_SVO])('o serviço também barra %s, mesmo sendo o autor', async (perfil) => {
+    const autor = { id: 7, perfil };
+    solicitacaoNoBanco({ solicitante_id: 7 });
+
+    await expect(solicitacaoViagemService.aprovar(1, autor)).rejects.toMatchObject({ statusCode: 403 });
+    expect(solicitacaoViagemModel.atualizarStatus).not.toHaveBeenCalled();
+  });
+
+  it('a autoaprovação respeita o estado: não reaprova uma solicitação já aprovada', async () => {
+    solicitacaoNoBanco({ solicitante_id: gestorFrota.id, status: 'APROVADA' });
+
+    await expect(solicitacaoViagemService.aprovar(1, gestorFrota)).rejects.toMatchObject({ statusCode: 400 });
   });
 });

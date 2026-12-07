@@ -399,7 +399,7 @@ export function ModalAgendarColetaSvo({
   };
 
   return (
-    <Modal title={viagemReprogramar ? 'Reagendar coleta SVO' : 'Agendar coleta SVO'} onClose={onClose} gerenciarFoco bloquearFechamento={salvando} maxWidth="600px">
+    <Modal title={viagemReprogramar ? 'Reagendar coleta SVO' : 'Agendar coleta SVO'} onClose={onClose} gerenciarFoco bloquearFechamento={salvando} fecharComEscape={false} maxWidth="600px">
       <form onSubmit={handleSubmit} noValidate>
         <fieldset className="min-w-0" disabled={salvando || aguardandoDesignacoes}>
         {erroDesignacoes && <Alert tone="danger" className="mb-4">{erroDesignacoes}</Alert>}
@@ -411,11 +411,11 @@ export function ModalAgendarColetaSvo({
         )}
 
         <div className="mb-4 rounded-lg border border-divider bg-surface-alt p-3.5 text-sm">
-          <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
+          <div className="flex flex-wrap items-center gap-2 font-semibold text-text">
             {ordem.ordem_id !== null && <IdBadge id={`Ordem #${ordem.ordem_id}`} />}
             <span>Solicitação SVO #{ordem.solicitacao_id}</span>
           </div>
-          <p className="mt-1 text-slate-600">{ordem.local_ocorrencia}</p>
+          <p className="mt-1 text-text-muted">{ordem.local_ocorrencia}</p>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -457,7 +457,7 @@ export function ModalAgendarColetaSvo({
               const ocupacao = ocupacoes.find((o) => o.id === v.id);
               return (
                 <option key={v.id} value={v.id}>
-                  {v.modelo} ({v.placa}){ocupacao ? ` — ocupação atual: ${rotuloOcupacao(ocupacao)}` : ''}
+                  {v.modelo} ({v.placa}){ocupacao ? ` · ocupação atual: ${rotuloOcupacao(ocupacao)}` : ''}
                 </option>
               );
             })}
@@ -477,7 +477,7 @@ export function ModalAgendarColetaSvo({
               const atual = viagemReprogramar?.motorista_id === m.id;
               return (
                 <option key={m.id} value={m.id} disabled={Boolean(impedimento)}>
-                  {m.nome} (CNH {m.categoria_cnh}){atual ? ' — designado anteriormente' : ''}{impedimento ? ` — ${impedimento}` : ''}
+                  {m.nome} (CNH {m.categoria_cnh}){atual ? ' · designado anteriormente' : ''}{impedimento ? ` · ${impedimento}` : ''}
                 </option>
               );
             })}
@@ -510,7 +510,7 @@ export function ModalAgendarColetaSvo({
           <legend className="font-semibold">Integrantes da coleta</legend>
           {lotacaoCabine == null
             ? erro !== CABINE_NAO_CADASTRADA && <Alert tone="warning">{CABINE_NAO_CADASTRADA}</Alert>
-            : <p className="text-sm text-slate-600">Vagas para integrantes: {maxIntegrantes} (uma vaga é reservada ao motorista).</p>}
+            : <p className="text-sm text-text-muted">Vagas para integrantes: {maxIntegrantes} (uma vaga é reservada ao motorista).</p>}
           {carregandoIntegrantes && <p>Carregando integrantes...</p>}
           {erroIntegrantes && <Alert tone="danger">{erroIntegrantes}</Alert>}
           {erroDisponibilidade && <Alert tone="danger">{erroDisponibilidade}</Alert>}
@@ -527,7 +527,7 @@ export function ModalAgendarColetaSvo({
           {integrantes.map((item) => <Checkbox key={item.id} checked={selecionados.includes(item.id)}
               disabled={!selecionados.includes(item.id) && (selecionados.length >= maxIntegrantes || disponibilidade?.[item.id] !== true)}
               onChange={(e) => { setSelecionados((atual) => e.target.checked ? [...atual, item.id] : atual.filter((id) => id !== item.id)); setConflitos(null); setTokenConfirmacao(null); setCiente(false); }}>
-            {item.nome}{disponibilidade?.[item.id] === false ? ' — indisponível' : ''}
+            {item.nome}{disponibilidade?.[item.id] === false ? ' (indisponível)' : ''}
           </Checkbox>)}
         </fieldset>}
 
@@ -541,7 +541,7 @@ export function ModalAgendarColetaSvo({
         {conflitos && (
           <div
             role="alert"
-            className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-sm text-amber-900"
+            className="mt-4 rounded-lg border border-warning/35 bg-warning-bg p-3.5 text-sm text-warning"
           >
             <p className="flex items-center gap-1.5 font-bold">
               <AlertTriangle size={15} /> Intervalo menor que 20 minutos
@@ -651,9 +651,6 @@ export function ModalAgendarColetaSvo({
         </section>}
 
         <ModalFooter>
-          <Button variant="ghost" type="button" onClick={onClose} disabled={salvando}>
-            Cancelar
-          </Button>
           {conflitos ? (
             <Button
               type="button"

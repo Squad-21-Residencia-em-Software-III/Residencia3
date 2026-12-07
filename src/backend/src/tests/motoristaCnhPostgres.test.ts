@@ -8,6 +8,7 @@ import { db } from '../config/database';
 import { env } from '../config/env';
 import { configMotoristas } from '../config/motoristas';
 import { normalizarCnh, sqlCnhCanonica } from '../constants/cnh';
+import { classesAcessoModel } from '../models/classesAcessoModel';
 import { motoristaModel } from '../models/motoristaModel';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { auditoriaModel } from '../models/auditoriaModel';
@@ -233,7 +234,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     expect((await buscar(admin, legado.id)).body.validade_cnh).toBe('-infinity');
     const vencimentos = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
     expect(vencimentos.status).toBe(200);
-    expect(vencimentos.body).toContainEqual(expect.objectContaining({
+    expect(vencimentos.body.itens).toContainEqual(expect.objectContaining({
       tipo_documento: 'CNH', referencia_id: legado.id, data_vencimento: null,
       dias_para_vencimento: null, status_vencimento: 'REVISAO_CADASTRAL',
       identificacao: '•••••••' + dados.numero_cnh.slice(-4),
@@ -250,7 +251,7 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     }
     const res = await request(app).get('/api/documentos/vencimentos').set('Authorization', admin.token);
     expect(res.status).toBe(200);
-    const resultado = registros.map(({ id }) => res.body.find((d: { id: string }) => d.id === 'MOTORISTA-' + id));
+    const resultado = registros.map(({ id }) => res.body.itens.find((d: { id: string }) => d.id === 'MOTORISTA-' + id));
     for (const doc of resultado.slice(0, 3)) {
       expect(doc).toMatchObject({ data_vencimento: null, dias_para_vencimento: null, status_vencimento: 'REVISAO_CADASTRAL' });
     }
@@ -295,14 +296,135 @@ describe.skipIf(!habilitado)('SCRUM-308 cadastro de CNH em PostgreSQL descartáv
     const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
     await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
     const dados = await corpo('MOTORISTA_SVO');
-    const original = motoristaModel.travarAutorAtivo;
-    vi.spyOn(motoristaModel, 'travarAutorAtivo').mockImplementationOnce(async (...args) => {
+    const original = classesAcessoModel.travarAutorParaAutorizacao;
+    vi.spyOn(classesAcessoModel, 'travarAutorParaAutorizacao').mockImplementationOnce(async (...args) => {
       await db('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
       return original(...args);
     });
 
     expect((await criar(gestor, dados)).status).toBe(403);
     expect(await db('motoristas').where({ usuario_id: dados.usuario_id })).toHaveLength(0);
+  });
+
+  it('trava a associação SVO na escrita: revogação concorrente bloqueia (403) e operação que trava antes conclui sem deadlock', async () => {
+    const gestor = await conta('GESTOR_SVO');
+    const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
+    await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
+
+    // Caso 1: revogação inicia DELETE antes do lock compartilhado em vinculacaoUnidadeSvo -> escrita supera middleware e bloqueia em FOR SHARE até commit
+    const dadosPerdedor = await corpo('MOTORISTA_SVO');
+    const trxRevogacao = await db.transaction();
+    try {
+      const [{ pid: pidRevogacao }] = (
+        await trxRevogacao.raw<{ rows: Array<{ pid: number }> }>('SELECT pg_backend_pid() AS pid')
+      ).rows;
+      await trxRevogacao('gestores_unidades').where({ unidade_id: svo.id, usuario_id: gestor.id }).del();
+
+      let respostaPrematura: { status: number; body: unknown } | undefined;
+      const promessaBloqueada = criar(gestor, dadosPerdedor).then((r) => {
+        respostaPrematura = { status: r.status, body: r.body };
+        return r;
+      });
+
+      const limiteCaso1 = Date.now() + 5000;
+      let bloqueadaNaAssociacao = false;
+      while (Date.now() < limiteCaso1) {
+        if (respostaPrematura) {
+          throw new Error(`Criação concluiu antes de disputar lock em gestores_unidades: ${JSON.stringify(respostaPrematura)}`);
+        }
+        const { rows } = await db.raw<{ rows: Array<{ pid: number }> }>(
+          `SELECT a.pid
+           FROM pg_stat_activity a
+           WHERE a.datname = current_database()
+             AND a.wait_event_type = 'Lock'
+             AND ? = ANY(pg_blocking_pids(a.pid))
+             AND a.query ILIKE '%gestores_unidades%'
+           LIMIT 1`,
+          [pidRevogacao],
+        );
+        if (rows.length > 0) {
+          bloqueadaNaAssociacao = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(bloqueadaNaAssociacao).toBe(true);
+      await trxRevogacao.commit();
+
+      expect((await promessaBloqueada).status).toBe(403);
+      expect(await db('motoristas').where({ usuario_id: dadosPerdedor.usuario_id })).toHaveLength(0);
+    } catch (erro) {
+      if (!trxRevogacao.isCompleted()) await trxRevogacao.rollback();
+      throw erro;
+    }
+
+    // Caso 2: operação adquire FOR SHARE antes -> revogação fica bloqueada enquanto a trava é mantida, operação conclui (201) e próximas são negadas (403)
+    await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestor.id });
+    const dadosVencedor = await corpo('MOTORISTA_SVO');
+    let sinalizarEntrada!: () => void;
+    const entrouEmTravarCnh = new Promise<void>((resolve) => { sinalizarEntrada = resolve; });
+    let liberarCriacao!: () => void;
+    const aguardarLiberacao = new Promise<void>((resolve) => { liberarCriacao = resolve; });
+    let entrou = false;
+    const original = motoristaModel.travarNumeroCnh;
+    vi.spyOn(motoristaModel, 'travarNumeroCnh').mockImplementationOnce(
+      async (...args: Parameters<typeof motoristaModel.travarNumeroCnh>) => {
+        entrou = true;
+        sinalizarEntrada();
+        await aguardarLiberacao;
+        return original.apply(motoristaModel, args);
+      },
+    );
+
+    let desassociacaoConcluiu = false;
+    const promessaCriacao = criar(gestor, dadosVencedor).then((r) => r);
+    await Promise.race([
+      entrouEmTravarCnh,
+      promessaCriacao.then((r) => {
+        if (!entrou) throw new Error(`Criação terminou antes de travarNumeroCnh: status=${r.status} body=${JSON.stringify(r.body)}`);
+      }),
+    ]);
+
+    const promessaDesassociacao = db('gestores_unidades')
+      .where({ unidade_id: svo.id, usuario_id: gestor.id })
+      .del()
+      .then((n) => {
+        desassociacaoConcluiu = true;
+        return n;
+      });
+
+    try {
+      const limiteCaso2 = Date.now() + 5000;
+      let revogacaoBloqueada = false;
+      while (Date.now() < limiteCaso2) {
+        if (desassociacaoConcluiu) {
+          throw new Error('Revogação concluiu enquanto a operação autorizada ainda mantinha a trava');
+        }
+        const { rows } = await db.raw<{ rows: Array<{ pid: number }> }>(
+          `SELECT a.pid
+           FROM pg_stat_activity a
+           WHERE a.datname = current_database()
+             AND a.wait_event_type = 'Lock'
+             AND cardinality(pg_blocking_pids(a.pid)) > 0
+             AND a.query ILIKE '%delete%gestores_unidades%'
+           LIMIT 1`,
+        );
+        if (rows.length > 0) {
+          revogacaoBloqueada = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(revogacaoBloqueada).toBe(true);
+      expect(desassociacaoConcluiu).toBe(false);
+    } finally {
+      liberarCriacao();
+    }
+
+    const [resCriacao, removidas] = await Promise.all([promessaCriacao, promessaDesassociacao]);
+    expect(resCriacao.status).toBe(201);
+    expect(removidas).toBe(1);
+    expect((await criar(gestor, await corpo('MOTORISTA_SVO'))).status).toBe(403);
   });
 
   it('falha de auditoria em uma edição desfaz o PATCH', async () => {

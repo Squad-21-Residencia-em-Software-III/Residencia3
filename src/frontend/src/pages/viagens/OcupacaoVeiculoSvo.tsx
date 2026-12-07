@@ -43,11 +43,11 @@ export function OcupacaoVeiculoSvoPainel({ veiculo, apenasInformativo = false }:
   return (
     <div className="mt-3.5" data-testid="ocupacao-svo">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-sm">
-        <span className="font-medium text-slate-700">Ocupação atual</span>
+        <span className="font-medium text-text-strong">Ocupação atual</span>
         <Badge tone={toneOcupacao(veiculo)}>{rotuloOcupacao(veiculo)}</Badge>
       </div>
       <div
-        className="barra-indicador h-2 w-full overflow-hidden rounded-full bg-slate-100"
+        className="barra-indicador h-2 w-full overflow-hidden rounded-full bg-neutral-bg"
         role="progressbar"
         aria-label="Ocupação do veículo"
         aria-valuemin={0}
@@ -60,7 +60,7 @@ export function OcupacaoVeiculoSvoPainel({ veiculo, apenasInformativo = false }:
           style={{ width: `${percentual}%` }}
         />
       </div>
-      <p className="mt-1.5 text-xs text-slate-500">
+      <p className="mt-1.5 text-xs text-text-muted">
         {Math.max(veiculo.vagas_disponiveis, 0)} vaga(s) disponível(is)
       </p>
       {bloqueio && !apenasInformativo && (

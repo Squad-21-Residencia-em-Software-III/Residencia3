@@ -259,7 +259,20 @@ export const LABELS_SITUACAO_VENCIMENTO: Record<SituacaoVencimento, string> = {
   ENCERRADA: 'Paga ou cancelada',
 };
 
-export type OrdenacaoMultas = 'infracao_desc' | 'infracao_asc' | 'vencimento_asc' | 'valor_desc';
+/** Colunas da tabela de multas ordenáveis pela API (`infracao` = data/hora da infração). */
+export type ColunaOrdenacaoMultas =
+  | 'codigo'
+  | 'infracao'
+  | 'veiculo'
+  | 'condutor'
+  | 'descricao'
+  | 'valor'
+  | 'pontos'
+  | 'status'
+  | 'verificacao';
+
+/** `<coluna>_<asc|desc>` ou `vencimento_asc`; a ordenação é sempre feita no servidor. */
+export type OrdenacaoMultas = `${ColunaOrdenacaoMultas}_${'asc' | 'desc'}` | 'vencimento_asc';
 
 export interface UltimaConferencia {
   id: number;

@@ -10,6 +10,15 @@ vi.mock('../services/authService', () => ({
   },
 }));
 
+vi.mock('../config/database', () => ({ db: {
+  transaction: (executar: (trx: unknown) => unknown) => executar({}),
+} }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
+
 vi.mock('../services/usuarioService', () => ({
   usuarioService: {
     listarPerfis: vi.fn().mockReturnValue([
@@ -33,6 +42,8 @@ vi.mock('../services/usuarioService', () => ({
     criar: vi.fn(),
     atualizar: vi.fn(),
     redefinirSenha: vi.fn(),
+    avaliarElegibilidadeRemocao: vi.fn(),
+    remover: vi.fn(),
   },
 }));
 
@@ -74,7 +85,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         busca: 'carlos',
         perfil: 'ADMINISTRADOR',
         ativo: true,
-      });
+      }, {});
     });
 
     it('deve retornar 403 para usuários que não sejam Administrador', async () => {
@@ -154,7 +165,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         .send({ nome: 'Maria Silva', ativo: false });
 
       expect(resposta.status).toBe(200);
-      expect(usuarioService.atualizar).toHaveBeenCalledWith(2, { nome: 'Maria Silva', ativo: false }, 1);
+      expect(usuarioService.atualizar).toHaveBeenCalledWith(2, { nome: 'Maria Silva', ativo: false }, 1, expect.any(String));
     });
 
     it('deve rejeitar tentativa de alteração de senha nesta rota (strictObject)', async () => {
@@ -176,7 +187,7 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
         .send({ senha: 'NovaSenha@456' });
 
       expect(resposta.status).toBe(204);
-      expect(usuarioService.redefinirSenha).toHaveBeenCalledWith(2, 'NovaSenha@456', 1);
+      expect(usuarioService.redefinirSenha).toHaveBeenCalledWith(2, 'NovaSenha@456', 1, expect.any(String));
     });
 
     it('deve retornar 400 se a nova senha for fraca', async () => {
@@ -187,6 +198,74 @@ describe('Rotas de Usuários (/api/usuarios)', () => {
 
       expect(resposta.status).toBe(400);
       expect(usuarioService.redefinirSenha).not.toHaveBeenCalled();
+    });
+
+    it('deve rejeitar senha que excede 72 bytes UTF-8 (evitando truncamento do bcrypt)', async () => {
+      const senhaMultiByte = 'Aa1!' + 'é'.repeat(35);
+      const resposta = await request(app)
+        .patch('/api/usuarios/2/senha')
+        .set('Authorization', token)
+        .send({ senha: senhaMultiByte });
+
+      expect(resposta.status).toBe(400);
+      expect(usuarioService.redefinirSenha).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('GET /api/usuarios/:id/elegibilidade-remocao e DELETE /api/usuarios/:id (SCRUM-408)', () => {
+    it('retorna elegibilidade de remoção para o Administrador e bloqueia outros perfis (403)', async () => {
+      vi.mocked(usuarioService.avaliarElegibilidadeRemocao).mockResolvedValueOnce({
+        usuario_id: 2,
+        pode_remover: true,
+        estrategia_permitida: 'ARQUIVAMENTO_DEFINITIVO',
+        bloqueios: [],
+        dependencias_historicas: [{ categoria: 'AUDITORIA', quantidade: 2, descricao: '2 registro(s) de auditoria' }],
+        possui_assinaturas_push: 1,
+      });
+
+      const ok = await request(app).get('/api/usuarios/2/elegibilidade-remocao').set('Authorization', token);
+      expect(ok.status).toBe(200);
+      expect(ok.body.estrategia_permitida).toBe('ARQUIVAMENTO_DEFINITIVO');
+      expect(usuarioService.avaliarElegibilidadeRemocao).toHaveBeenCalledWith(2, 1);
+
+      autenticarComo(PERFIS.GESTOR_FROTA, 9);
+      const negado = await request(app).get('/api/usuarios/2/elegibilidade-remocao').set('Authorization', token);
+      expect(negado.status).toBe(403);
+    });
+
+    it('valida motivo obrigatório estrito no DELETE e encaminha remoção ao serviço', async () => {
+      const curto = await request(app)
+        .delete('/api/usuarios/2')
+        .set('Authorization', token)
+        .send({ motivo: 'abc' });
+      expect(curto.status).toBe(400);
+      expect(usuarioService.remover).not.toHaveBeenCalled();
+
+      const extra = await request(app)
+        .delete('/api/usuarios/2')
+        .set('Authorization', token)
+        .send({ motivo: 'Conta criada por engano', forcar: true });
+      expect(extra.status).toBe(400);
+
+      vi.mocked(usuarioService.remover).mockResolvedValueOnce({
+        id: 2,
+        estrategia: 'EXCLUSAO_FISICA',
+        removido_em: '2026-12-06T15:00:00.000Z',
+        sessoes_revogadas: true,
+        push_removidos: 0,
+      });
+
+      const ok = await request(app)
+        .delete('/api/usuarios/2')
+        .set('Authorization', token)
+        .send({ motivo: 'Conta criada por engano durante cadastro', estrategia: 'EXCLUSAO_FISICA' });
+      expect(ok.status).toBe(200);
+      expect(usuarioService.remover).toHaveBeenCalledWith(
+        2,
+        { motivo: 'Conta criada por engano durante cadastro', estrategia: 'EXCLUSAO_FISICA' },
+        1,
+        'token-teste',
+      );
     });
   });
 });

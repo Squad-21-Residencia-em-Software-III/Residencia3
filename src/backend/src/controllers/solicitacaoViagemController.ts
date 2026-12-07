@@ -2,12 +2,13 @@ import type { Request, Response } from 'express';
 import { solicitacaoViagemService } from '../services/solicitacaoViagemService';
 import {
   criarSolicitacaoViagemSchema,
+  excluirSolicitacaoViagemSchema,
   listarSolicitacoesViagemSchema,
   recusarSolicitacaoViagemSchema,
 } from '../validators/solicitacaoViagemSchemas';
 import { idParamSchema } from '../validators/comuns';
 import { usuarioAutenticado } from '../middlewares/autenticar';
-import { PERFIS } from '../constants/perfis';
+import { autorizacaoDaRequisicao, permiteNaRequisicao } from '../middlewares/exigirCapacidade';
 
 export const solicitacaoViagemController = {
   async criar(req: Request, res: Response): Promise<void> {
@@ -41,7 +42,9 @@ export const solicitacaoViagemController = {
     const solicitante = usuarioAutenticado(req);
 
     const resultado = await solicitacaoViagemService.listarMinhas(solicitante.id, filtros);
-    if (solicitante.perfil === PERFIS.GESTOR_SVO) {
+    // O motorista só aparece para quem recebe a capacidade própria de consultar esse dado.
+    const autorizacao = await autorizacaoDaRequisicao(req);
+    if (!permiteNaRequisicao(autorizacao, 'solicitacoes_adm.consultar_proprias_motorista', { operacao: 'ADM', titularId: solicitante.id })) {
       // A consulta própria não autoriza a divulgação de dados pessoais do motorista.
       res.json({
         ...resultado,
@@ -81,5 +84,13 @@ export const solicitacaoViagemController = {
     const gestor = usuarioAutenticado(req);
 
     res.json(await solicitacaoViagemService.recusar(id, gestor, motivo));
+  },
+
+  async excluir(req: Request, res: Response): Promise<void> {
+    const { id } = idParamSchema.parse(req.params);
+    const { motivo } = excluirSolicitacaoViagemSchema.parse(req.body ?? {});
+    const autor = usuarioAutenticado(req);
+
+    res.json(await solicitacaoViagemService.excluir(id, autor, motivo));
   },
 };

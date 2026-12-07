@@ -7,6 +7,7 @@ import { db } from '../config/database';
 import { env } from '../config/env';
 import { configMotoristas } from '../config/motoristas';
 import { configNotificacoes } from '../config/notificacoes';
+import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { hojeCivil } from '../constants/cnh';
 import { tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 import { travarAgendaSvo } from '../services/agendaSvoService';
@@ -72,8 +73,18 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
     const svo = await db('unidades').where({ nome: 'SVO' }).first('id');
     await db('gestores_unidades').insert({ unidade_id: svo.id, usuario_id: gestorSvo.id });
   });
-  beforeEach(() => { configNotificacoes.ativas = false; env.fotosOdometroObrigatorias = false; configMotoristas.escritaAtiva = true; });
-  afterAll(async () => { configMotoristas.escritaAtiva = false; await db.destroy(); });
+  const recursosOriginais = env.recursosOperacionais;
+  beforeEach(() => {
+    env.recursosOperacionais = carregarRecursosOperacionais({ GPS_OBRIGATORIO_ATIVO: 'false' });
+    configNotificacoes.ativas = false;
+    env.fotosOdometroObrigatorias = false;
+    configMotoristas.escritaAtiva = true;
+  });
+  afterAll(async () => {
+    env.recursosOperacionais = recursosOriginais;
+    configMotoristas.escritaAtiva = false;
+    await db.destroy();
+  });
 
   it('ADM: vale no dia da validade; disponibilidade explica quem ficou de fora; agendamento recusa com motivo', async () => {
     // Viagem de 10/03/2098, 08:00 a 18:00 em Brasília
@@ -284,7 +295,7 @@ describe.skipIf(!habilitado)('SCRUM-309 situação da CNH em PostgreSQL descart�
       });
     }
     expect(dashboard.body.alertas.total).toBe(dashboard.body.alertas.veiculos_em_manutencao + dashboard.body.alertas.motoristas_cnh_impedida);
-    const cnhs = vencimentos.body.filter((d: { origem: string }) => d.origem === 'MOTORISTA');
+    const cnhs = vencimentos.body.itens.filter((d: { origem: string }) => d.origem === 'MOTORISTA');
     if (cnhs.length < 200) {
       expect(cnhs.filter((d: { status_vencimento: string }) => d.status_vencimento === 'VENCIDO').length).toBe(conta('VENCIDA'));
       const revisaoValidade = lista.body.filter((m: { situacao_cnh: { pendencias: string[] } }) => m.situacao_cnh.pendencias.includes('VALIDADE')).length;

@@ -4,7 +4,9 @@ import { tokenDaRequisicao, usuarioAutenticado } from '../middlewares/autenticar
 import { viagemService } from '../services/viagemService';
 import { listarMinhasColetasSvo } from '../services/minhasColetasSvoService';
 import { consultarDesignacoesSvo } from '../services/designacoesSvoService';
-import { garantirPerfilOperacional } from '../services/autorizacaoOperacionalSvo';
+import { AppError } from '../errors/AppError';
+import { autorizacaoDaRequisicao } from '../middlewares/exigirCapacidade';
+import { concessaoDaOperacao } from '../services/autorizacaoService';
 import { idParamSchema } from '../validators/comuns';
 import { z } from 'zod';
 import {
@@ -80,7 +82,13 @@ export const viagemController = {
     const { id } = idParamSchema.parse(req.params);
     const { tipo_operacao, km_inicial, evidencia_id, marco_gps } = iniciarViagemSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
-    garantirPerfilOperacional(tipo_operacao, autor);
+    const autorizacao = await autorizacaoDaRequisicao(req);
+    if (tipo_operacao === 'SVO' && concessaoDaOperacao(autorizacao.ator, 'viagens.iniciar', 'SVO')?.alcance !== 'VINCULADO') {
+      throw new AppError('Apenas o motorista SVO responsável pode operar a coleta', 403);
+    }
+    if (tipo_operacao === 'ADMINISTRATIVA' && !concessaoDaOperacao(autorizacao.ator, 'viagens.iniciar', 'ADM')) {
+      throw new AppError('Você não tem permissão para iniciar esta viagem', 403);
+    }
 
     res.json(await viagemService.iniciarViagem(tipo_operacao, id, km_inicial, { ...autor, tokenOperacional: tokenDaRequisicao(req) }, evidencia_id, marco_gps));
   },
@@ -89,7 +97,13 @@ export const viagemController = {
     const { id } = idParamSchema.parse(req.params);
     const { tipo_operacao, km_final, evidencia_id, marco_gps } = finalizarViagemSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
-    garantirPerfilOperacional(tipo_operacao, autor);
+    const autorizacao = await autorizacaoDaRequisicao(req);
+    if (tipo_operacao === 'SVO' && concessaoDaOperacao(autorizacao.ator, 'viagens.finalizar', 'SVO')?.alcance !== 'VINCULADO') {
+      throw new AppError('Apenas o motorista SVO responsável pode operar a coleta', 403);
+    }
+    if (tipo_operacao === 'ADMINISTRATIVA' && !concessaoDaOperacao(autorizacao.ator, 'viagens.finalizar', 'ADM')) {
+      throw new AppError('Você não tem permissão para finalizar esta viagem', 403);
+    }
 
     res.json(await viagemService.finalizarViagem(tipo_operacao, id, km_final, { ...autor, tokenOperacional: tokenDaRequisicao(req) }, evidencia_id, marco_gps));
   },

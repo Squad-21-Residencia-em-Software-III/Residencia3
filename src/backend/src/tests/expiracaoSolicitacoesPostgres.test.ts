@@ -130,7 +130,7 @@ describe.skipIf(!habilitado)('Expiração administrativa em PostgreSQL descartá
       CREATE ROLE cron_expiracao_ci LOGIN PASSWORD 'cron-expiracao-ci-apenas';
       GRANT CONNECT ON DATABASE frotas_teste TO cron_expiracao_ci;
       GRANT USAGE ON SCHEMA public TO cron_expiracao_ci;
-      GRANT SELECT (id, status, data_saida_desejada), UPDATE (status)
+      GRANT SELECT (id, status, data_saida_desejada, excluida_em), UPDATE (status)
         ON solicitacoes_viagem TO cron_expiracao_ci;
       GRANT SELECT (id, solicitacao_id, status) ON viagens_frota TO cron_expiracao_ci;
       GRANT INSERT (usuario_id, acao, modulo) ON auditorias TO cron_expiracao_ci;
@@ -144,6 +144,7 @@ describe.skipIf(!habilitado)('Expiração administrativa em PostgreSQL descartá
         ...process.env,
         DB_ROLE: 'app', POSTGRES_APP_USER: 'cron_expiracao_ci', POSTGRES_APP_PASSWORD: 'cron-expiracao-ci-apenas',
         POSTGRES_POOL_MIN: '0', POSTGRES_POOL_MAX: '1',
+        NOTIFICACOES_ATIVAS: 'false', PORTAL_SVO_ATIVO: 'false', ACOMPANHAMENTO_EXTERNO_SVO_ATIVO: 'false',
       },
     });
     expect(JSON.parse(stdout.trim())).toMatchObject({ evento: 'expiracao_solicitacoes_viagem', expiradas: 1 });

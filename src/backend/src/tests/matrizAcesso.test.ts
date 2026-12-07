@@ -2,14 +2,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
 // Os serviços destas suítes são simulados; os registros consultados pelo controle de frota também.
-vi.mock('../config/database', () => ({ db: () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }) }));
+vi.mock('../config/database', () => ({ db: Object.assign(
+  () => ({ where: () => ({ first: async () => ({ veiculo_id: 1, tipo_frota: 'ADMINISTRATIVA' }) }) }),
+  { transaction: (executar: (trx: unknown) => unknown) =>
+      executar(() => ({ where: () => ({ forUpdate: () => ({ first: async () => ({ id: 1 }) }) }) })) },
+) }));
 
 // Matriz de acesso (docs/matriz-de-acesso.md) validada contra o app real: autenticação,
 // autorizar(...) e exigirAssociacaoSvo. Os services são substituídos por stubs que sempre
 // respondem, para que só a camada de permissão decida o resultado.
 const { stubDeService, associadoAoSvo } = vi.hoisted(() => ({
   stubDeService: () =>
-    new Proxy(
+    new Proxy<Record<string, () => Promise<unknown>>>(
       {},
       {
         get: (_alvo, chave) => (typeof chave === 'string' && chave !== 'then' ? async () => ({}) : undefined),
@@ -19,6 +23,25 @@ const { stubDeService, associadoAoSvo } = vi.hoisted(() => ({
 }));
 
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { concessoesLegadasDoPerfil } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: {
+      travarAutorParaAutorizacao: async () => undefined,
+      buscarAtor: async () => {
+        const { id, perfil, ativo } = await authService.usuarioDoToken('token-teste');
+        return {
+          id, nome: perfil, perfilLegado: perfil, ativo, estadoClasse: 'ATIVO',
+          codigoLegado: perfil, perfilAcessoId: id, nomeClasse: perfil, versaoPermissoes: 1, versaoAutorizacao: 1,
+        };
+      },
+      buscarConcessoes: async () => {
+        const { perfil } = await authService.usuarioDoToken('token-teste');
+        return concessoesLegadasDoPerfil(perfil);
+      },
+    },
+  };
+});
 vi.mock('../models/unidadeModel', () => ({
   unidadeModel: { estaAssociadoPorNome: vi.fn(async () => associadoAoSvo.valor) },
 }));
@@ -30,12 +53,21 @@ vi.mock('../services/documentoService', () => ({ documentoService: stubDeService
 vi.mock('../services/manutencaoService', () => ({ manutencaoService: stubDeService() }));
 vi.mock('../services/motoristaService', () => ({ motoristaService: stubDeService() }));
 vi.mock('../services/multaService', () => ({ multaService: stubDeService() }));
-vi.mock('../services/notificacaoService', () => ({ notificacaoService: stubDeService() }));
+vi.mock('../services/notificacaoService', () => ({ notificacaoService: stubDeService(), escopoDosAvisos: async () => ({}) }));
 vi.mock('../services/solicitacaoSvoService', () => ({ solicitacaoSvoService: stubDeService() }));
+vi.mock('../services/triagemExternaSvoService', () => ({
+  triagemExternaSvoService: stubDeService(),
+  verificacaoTriagemSchema: { parse: (v: unknown) => v },
+}));
 vi.mock('../services/solicitacaoViagemService', () => ({ solicitacaoViagemService: stubDeService() }));
 vi.mock('../services/unidadeService', () => ({ unidadeService: stubDeService() }));
 vi.mock('../services/usuarioService', () => ({ usuarioService: stubDeService() }));
-vi.mock('../services/veiculoService', () => ({ veiculoService: stubDeService() }));
+vi.mock('../services/veiculoService', async (importOriginal) => {
+  const { veiculoService } = await importOriginal<typeof import('../services/veiculoService')>();
+  return { veiculoService: { criar: veiculoService.criar, listar: stubDeService().listar,
+    listarSvoDisponiveis: stubDeService().listarSvoDisponiveis, listarOcupacaoSvo: stubDeService().listarOcupacaoSvo,
+    atualizar: stubDeService().atualizar } };
+});
 vi.mock('../services/viagemService', () => ({ viagemService: stubDeService() }));
 vi.mock('../services/historicoGeograficoService', () => ({
   historicoGeograficoService: {
@@ -54,6 +86,7 @@ import { PERFIS, type Perfil } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import { app } from '../app';
 import { authService } from '../services/authService';
+import { comSessaoTeste } from './helpers/rbacCatalogoTeste';
 
 const { ADMINISTRADOR: A, SOLICITANTE: S, GESTOR_FROTA: GF, GESTOR_SVO: GS, MOTORISTA_FROTA: MF, MOTORISTA_SVO: MS, INTEGRANTE_SVO: IS } =
   PERFIS;
@@ -71,8 +104,10 @@ const MATRIZ: Regra[] = [
   ['get', '/api/usuarios', [A]],
   ['post', '/api/usuarios', [A]],
   ['get', '/api/usuarios/1', [A]],
+  ['get', '/api/usuarios/1/elegibilidade-remocao', [A]],
   ['patch', '/api/usuarios/1', [A]],
   ['patch', '/api/usuarios/1/senha', [A]],
+  ['delete', '/api/usuarios/1', [A]],
 
   ['get', '/api/veiculos/svo/disponiveis', [A, GS], true],
   ['get', '/api/veiculos/svo/ocupacao', [A, GS], true],
@@ -81,6 +116,7 @@ const MATRIZ: Regra[] = [
   ['put', '/api/veiculos/1', [A, GF, GS], true],
 
   ['post', '/api/abastecimentos', [A, GF, MF, MS]],
+  ['get', '/api/abastecimentos', [A, GF, MF, MS]],
   ['get', '/api/abastecimentos/veiculo/1', [A, GF, MF, MS]],
 
   ['get', '/api/solicitacoes-viagem', [A, GF]],
@@ -89,8 +125,10 @@ const MATRIZ: Regra[] = [
   ['get', '/api/solicitacoes-viagem/1/disponibilidade', [A, GF]],
   ['patch', '/api/solicitacoes-viagem/1/aprovar', [A, GF]],
   ['patch', '/api/solicitacoes-viagem/1/recusar', [A, GF]],
+  ['delete', '/api/solicitacoes-viagem/1', [A, S, GF, GS]],
 
   ['post', '/api/manutencoes', [A, GF]],
+  ['get', '/api/manutencoes', [A, GF]],
   ['get', '/api/manutencoes/veiculo/1', [A, GF]],
   ['put', '/api/manutencoes/1', [A, GF]],
   ['patch', '/api/manutencoes/1/status', [A, GF]],
@@ -136,12 +174,16 @@ const MATRIZ: Regra[] = [
   ['post', '/api/unidades/1/gestores', [A]],
   ['delete', '/api/unidades/1/gestores/2', [A]],
 
-  ['get', '/api/dashboard', [A, GF]],
+  ['get', '/api/dashboard', [A, GF, GS], true],
 
   ['get', '/api/solicitacoes-svo', [A, GS], true],
   ['get', '/api/solicitacoes-svo/1', [A, GS], true],
+  ['get', '/api/solicitacoes-svo/1/detalhes-externos', [A, GS], true],
+  ['post', '/api/solicitacoes-svo/1/detalhes-externos/revelar', [A, GS], true],
   ['post', '/api/solicitacoes-svo', [A, GS], true],
   ['patch', '/api/solicitacoes-svo/1/confirmar', [A, GS], true],
+  ['post', '/api/solicitacoes-svo/1/recuperacao-acesso/emitir', [A, GS], true],
+  ['delete', '/api/solicitacoes-svo/1', [A, GS], true],
 
   ['get', '/api/auditorias', [A]],
 
@@ -168,7 +210,7 @@ const chamar = (metodo: Metodo, rota: string, token?: string) => {
 const autenticarComo = (perfil: Perfil, ativo = true) =>
   vi.mocked(authService.usuarioDoToken).mockImplementation(async () => {
     if (!ativo) throw new AppError('Usuário inativo. Procure o administrador do sistema.', 403);
-    return { id: 7, nome: 'Teste', email: 't@exemplo.com', perfil, tipo_usuario: perfil, ativo } as never;
+    return comSessaoTeste({ id: 7, nome: 'Teste', email: 't@exemplo.com', perfil, tipo_usuario: perfil, ativo }) as never;
   });
 
 beforeEach(() => {

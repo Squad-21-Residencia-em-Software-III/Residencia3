@@ -1,6 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
+import { useAuthOpcional } from '../../contexts/AuthContext';
+import { classesAcessoApi } from '../../services/api/classesAcessoApi';
+import { mensagemDeErro } from '../../services/api/http';
+import type { ClasseAcessoResumo } from '../../types/classesAcesso';
 import {
   DESCRICAO_PERFIS,
   LABELS_PERFIS,
@@ -9,7 +13,7 @@ import {
   type Perfil,
   type Usuario,
 } from '../../types/usuario';
-import { mensagemDeErro } from '../../services/api/http';
+import { autorizacaoPode, perfilPode } from '../../utils/permissoes';
 
 interface ModalUsuarioProps {
   usuarioEditando?: Usuario | null;
@@ -20,13 +24,25 @@ interface ModalUsuarioProps {
     nome: string;
     email: string;
     senha?: string;
-    perfil: Perfil;
+    perfil?: Perfil;
+    perfil_acesso_id?: number;
     ativo?: boolean;
   }) => Promise<void> | void;
 }
 
+const IDENTIDADES_OPERACIONAIS: Array<{ valor: Perfil; rotulo: string }> = [
+  { valor: 'PERSONALIZADO', rotulo: 'Conta padrão (sem vínculo de motorista/integrante)' },
+  { valor: 'MOTORISTA_FROTA', rotulo: 'Motorista da Frota Administrativa' },
+  { valor: 'MOTORISTA_SVO', rotulo: 'Motorista do SVO' },
+  { valor: 'INTEGRANTE_SVO', rotulo: 'Integrante de Equipe SVO' },
+];
+
 function validarSenhaForte(senha: string): string | null {
   if (senha.length < 8) return 'A senha deve ter no mínimo 8 caracteres.';
+  if (senha.length > 72) return 'A senha deve ter no máximo 72 caracteres.';
+  if (new TextEncoder().encode(senha).length > 72) {
+    return 'A senha deve ter no máximo 72 bytes (caracteres acentuados ou símbolos podem ocupar mais espaço).';
+  }
   if (!/[A-Z]/.test(senha)) return 'A senha deve conter ao menos uma letra maiúscula.';
   if (!/[a-z]/.test(senha)) return 'A senha deve conter ao menos uma letra minúscula.';
   if (!/[0-9]/.test(senha)) return 'A senha deve conter ao menos um número.';
@@ -44,19 +60,82 @@ export function ModalUsuario({
   onSalvar,
 }: ModalUsuarioProps) {
   const isEdicao = Boolean(usuarioEditando);
+  const authOpcional = useAuthOpcional();
+  const podeConsultarClasses =
+    authOpcional?.autorizacao !== undefined
+      ? autorizacaoPode(authOpcional.autorizacao, 'classes.acessar')
+      : perfilPode(authOpcional?.usuario?.perfil, 'classes.acessar');
 
   const [nome, setNome] = useState(usuarioEditando?.nome ?? '');
   const [email, setEmail] = useState(usuarioEditando?.email ?? '');
   const [senha, setSenha] = useState('');
   const [confirmarSenha, setConfirmarSenha] = useState('');
   const [perfil, setPerfil] = useState<Perfil>(usuarioEditando?.perfil ?? 'SOLICITANTE');
+  const [classesAtivas, setClassesAtivas] = useState<ClasseAcessoResumo[]>([]);
+  const [classeId, setClasseId] = useState<number | ''>(usuarioEditando?.perfil_acesso_id ?? '');
+  const [identidadePersonalizada, setIdentidadePersonalizada] = useState<Perfil>(
+    usuarioEditando &&
+      ['MOTORISTA_FROTA', 'MOTORISTA_SVO', 'INTEGRANTE_SVO'].includes(usuarioEditando.perfil)
+      ? usuarioEditando.perfil
+      : 'PERSONALIZADO',
+  );
   const [ativo, setAtivo] = useState(usuarioEditando?.ativo ?? true);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
   const envioAtivo = useRef(false);
-  const fechar = () => { if (!envioAtivo.current) onClose(); };
+  const fechar = () => {
+    if (!envioAtivo.current) onClose();
+  };
 
   const isProprioUsuario = isEdicao && usuarioEditando?.id === usuarioLogadoId;
+
+  // D58: busca classes ativas dinamicamente da API
+  useEffect(() => {
+    if (!podeConsultarClasses) return;
+    const controller = new AbortController();
+    let cancelado = false;
+    void classesAcessoApi
+      .listar({ estado: 'ATIVO', limite: 100 }, controller.signal)
+      .then((resp) => {
+        if (cancelado) return;
+        const disponiveis = resp.dados.filter(
+          (c) =>
+            c.estado === 'ATIVO' &&
+            (c.acoes.atribuir || c.id === usuarioEditando?.perfil_acesso_id),
+        );
+        setClassesAtivas(disponiveis);
+        if (usuarioEditando?.perfil_acesso_id) {
+          setClasseId(usuarioEditando.perfil_acesso_id);
+        } else if (usuarioEditando) {
+          const porCodigo = disponiveis.find((c) => c.codigo_legado === usuarioEditando.perfil);
+          if (porCodigo) setClasseId(porCodigo.id);
+        } else {
+          const padrao =
+            disponiveis.find((c) => c.codigo_legado === 'SOLICITANTE') ?? disponiveis[0];
+          if (padrao) setClasseId(padrao.id);
+        }
+      })
+      .catch(() => {
+        // Mantém fallback dos perfis legados caso o ator não possa listar classes
+      });
+    return () => {
+      cancelado = true;
+      controller.abort();
+    };
+  }, [podeConsultarClasses, usuarioEditando]);
+
+  const classeSelecionada = useMemo(
+    () => (classeId !== '' ? classesAtivas.find((c) => c.id === classeId) ?? null : null),
+    [classesAtivas, classeId],
+  );
+  const usaSeletorDinamico = classesAtivas.length > 0;
+  const classeEhPersonalizada = Boolean(classeSelecionada?.personalizada);
+
+  const perfilEfetivo: Perfil = usaSeletorDinamico
+    ? classeSelecionada?.codigo_legado
+      ? (classeSelecionada.codigo_legado as Perfil)
+      : identidadePersonalizada
+    : perfil;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -78,21 +157,26 @@ export function ModalUsuario({
 
     const emailJaExiste = emailsExistentes.some(
       (em) =>
-        em.toLowerCase() === emailTrim && em.toLowerCase() !== usuarioEditando?.email.toLowerCase(),
+        em.toLowerCase() === emailTrim &&
+        em.toLowerCase() !== usuarioEditando?.email.toLowerCase(),
     );
     if (emailJaExiste) {
       setErro('Já existe um usuário cadastrado com este e-mail.');
       return;
     }
 
-    // Validações de auto-proteção do administrador logado (regras do backend)
     if (isProprioUsuario) {
       if (!ativo) {
         setErro('Você não pode desativar a sua própria conta de administrador.');
         return;
       }
-      if (perfil !== 'ADMINISTRADOR') {
-        setErro('Você não pode remover o perfil de administrador da sua própria conta.');
+      if (
+        (usaSeletorDinamico &&
+          usuarioEditando?.perfil_acesso_id &&
+          classeId !== usuarioEditando.perfil_acesso_id) ||
+        (!usaSeletorDinamico && perfil !== usuarioEditando?.perfil)
+      ) {
+        setErro('Você não pode alterar a classe de acesso da sua própria conta.');
         return;
       }
     }
@@ -116,7 +200,12 @@ export function ModalUsuario({
         nome: nomeTrim,
         email: emailTrim,
         ...(isEdicao ? { ativo } : { senha }),
-        perfil,
+        ...(usaSeletorDinamico && classeId !== ''
+          ? {
+              perfil_acesso_id: Number(classeId),
+              perfil: perfilEfetivo,
+            }
+          : { perfil }),
       });
       onClose();
     } catch (err) {
@@ -127,10 +216,15 @@ export function ModalUsuario({
     }
   };
 
-  const tipoPrevisao = tipoUsuarioDoPerfil(perfil);
+  const tipoPrevisao = tipoUsuarioDoPerfil(perfilEfetivo);
 
   return (
-    <Modal title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'} onClose={fechar} bloquearFechamento={salvando}>
+    <Modal
+      title={isEdicao ? 'Editar Usuário' : 'Cadastrar Usuário'}
+      onClose={fechar}
+      bloquearFechamento={salvando}
+      fecharComEscape={false}
+    >
       <form onSubmit={handleSubmit}>
         {erro && (
           <Alert tone="danger" className="mb-4">
@@ -140,8 +234,8 @@ export function ModalUsuario({
 
         {isProprioUsuario && (
           <Alert tone="info" className="mb-4">
-            Você está editando sua própria conta. Por segurança, seu perfil e status ativo estão
-            fixados.
+            Você está editando sua própria conta. Por segurança, sua classe de acesso e status ativo
+            estão fixados.
           </Alert>
         )}
 
@@ -165,36 +259,97 @@ export function ModalUsuario({
           required
         />
 
-        <div className="mb-4">
-          <Select
-            label="Perfil de Acesso *"
-            value={perfil}
-            disabled={isProprioUsuario}
-            onChange={(e: ChangeEvent<HTMLSelectElement>) => setPerfil(e.target.value as Perfil)}
-          >
-            {LISTA_PERFIS.map((p) => (
-              <option key={p} value={p}>
-                {LABELS_PERFIS[p]}
-              </option>
-            ))}
-          </Select>
-          <div className="mt-1 text-xs leading-snug text-slate-500">{DESCRICAO_PERFIS[perfil]}</div>
-          <div className="mt-1 text-[0.6875rem] font-semibold text-primary">
-            Tipo de usuário no banco: {tipoPrevisao}
+        {usaSeletorDinamico ? (
+          <div className="mb-4 space-y-3">
+            <div>
+              <Select
+                label="Classe de Usuário *"
+                value={String(classeId)}
+                disabled={isProprioUsuario}
+                onChange={(e: ChangeEvent<HTMLSelectElement>) => {
+                  const novoId = Number(e.target.value);
+                  setClasseId(novoId);
+                  const encontrada = classesAtivas.find((c) => c.id === novoId);
+                  if (encontrada?.codigo_legado) {
+                    setPerfil(encontrada.codigo_legado as Perfil);
+                  }
+                }}
+              >
+                {classesAtivas.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nome}
+                    {c.personalizada ? ' (Personalizada)' : ''}
+                  </option>
+                ))}
+              </Select>
+              <div className="mt-1 text-xs leading-snug text-text-muted">
+                {classeSelecionada?.codigo_legado
+                  ? DESCRICAO_PERFIS[classeSelecionada.codigo_legado as Perfil]
+                  : DESCRICAO_PERFIS.PERSONALIZADO}
+              </div>
+            </div>
+
+            {classeEhPersonalizada && (
+              <div>
+                <Select
+                  label="Identidade Operacional (D36)"
+                  value={identidadePersonalizada}
+                  disabled={isProprioUsuario}
+                  onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+                    setIdentidadePersonalizada(e.target.value as Perfil)
+                  }
+                >
+                  {IDENTIDADES_OPERACIONAIS.map((op) => (
+                    <option key={op.valor} value={op.valor}>
+                      {op.rotulo}
+                    </option>
+                  ))}
+                </Select>
+                <div className="mt-1 text-[0.6875rem] text-text-muted">
+                  Define apenas vínculos operacionais (CNH/equipe SVO). As permissões continuam
+                  sendo governadas exclusivamente pela classe selecionada.
+                </div>
+              </div>
+            )}
+
+            <div className="text-[0.6875rem] font-semibold text-primary">
+              Tipo operacional no banco: {tipoPrevisao}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="mb-4">
+            <Select
+              label="Perfil de Acesso *"
+              value={perfil}
+              disabled={isProprioUsuario}
+              onChange={(e: ChangeEvent<HTMLSelectElement>) => setPerfil(e.target.value as Perfil)}
+            >
+              {LISTA_PERFIS.map((p) => (
+                <option key={p} value={p}>
+                  {LABELS_PERFIS[p]}
+                </option>
+              ))}
+            </Select>
+            <div className="mt-1 text-xs leading-snug text-text-muted">
+              {DESCRICAO_PERFIS[perfil]}
+            </div>
+            <div className="mt-1 text-[0.6875rem] font-semibold text-primary">
+              Tipo de usuário no banco: {tipoPrevisao}
+            </div>
+          </div>
+        )}
 
         {!isEdicao && (
           <>
             <Input
               label="Senha Inicial *"
               type="password"
-              placeholder="Mínimo 8 dígitos (ex: Senha@123)"
+              placeholder="Mínimo de 8 caracteres"
               value={senha}
               onChange={(e: ChangeEvent<HTMLInputElement>) => setSenha(e.target.value)}
               required
             />
-            <div className="-mt-2 mb-3.5 text-[0.6875rem] text-slate-500">
+            <div className="-mt-2 mb-3.5 text-[0.6875rem] text-text-muted">
               Requisitos: mínimo de 8 caracteres com letras maiúsculas, minúsculas, números e
               símbolo.
             </div>
@@ -225,9 +380,6 @@ export function ModalUsuario({
         )}
 
         <div className="mt-4 flex flex-col justify-end gap-2 border-t-0 p-0 md:mt-5 md:flex-row md:gap-3 [&>button]:w-full [&>button]:justify-center md:[&>button]:w-auto">
-          <Button variant="ghost" type="button" onClick={fechar} disabled={salvando}>
-            Cancelar
-          </Button>
           <Button type="submit" disabled={salvando}>
             {salvando ? 'Salvando...' : isEdicao ? 'Salvar Alterações' : 'Cadastrar Usuário'}
           </Button>

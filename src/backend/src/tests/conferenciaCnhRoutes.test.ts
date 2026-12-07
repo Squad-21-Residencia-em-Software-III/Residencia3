@@ -2,12 +2,17 @@ import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { app } from '../app';
-import { configConferenciaCnh } from '../config/conferenciaCnh';
+import { conferenciaCnhLigada, configConferenciaCnh } from '../config/conferenciaCnh';
 import { PERFIS, type Perfil } from '../constants/perfis';
 import { authService } from '../services/authService';
 import { conferenciaCnhService } from '../services/conferenciaCnhService';
 
 vi.mock('../services/authService', () => ({ authService: { usuarioDoToken: vi.fn() } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMock } = await import('./helpers/rbacCatalogoTeste.js');
+  const { authService: auth } = await import('../services/authService.js');
+  return { classesAcessoModel: criarClassesAcessoMock(auth) };
+});
 vi.mock('../services/conferenciaCnhService', () => ({
   conferenciaCnhService: { listar: vi.fn(), registrar: vi.fn() },
 }));
@@ -44,6 +49,14 @@ afterEach(() => {
 });
 
 describe('flag CONFERENCIA_CNH_ATIVA', () => {
+  it('ativa por padrão com kill switch false e validação estrita', () => {
+    expect(conferenciaCnhLigada(undefined)).toBe(true);
+    expect(conferenciaCnhLigada('')).toBe(true);
+    expect(conferenciaCnhLigada('false')).toBe(false);
+    expect(conferenciaCnhLigada('true')).toBe(true);
+    expect(() => conferenciaCnhLigada('sim')).toThrow('CONFERENCIA_CNH_ATIVA');
+  });
+
   it('desligada responde 404 aos permitidos e 403 aos demais', async () => {
     configConferenciaCnh.ativa = false;
     expect((await request(app).get('/api/motoristas/9/conferencias').set('Authorization', token)).status).toBe(404);

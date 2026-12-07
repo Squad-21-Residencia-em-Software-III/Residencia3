@@ -2,12 +2,11 @@ import { createHash } from 'node:crypto';
 import type { Knex } from 'knex';
 import { db } from '../config/database';
 import { parametrosCapturaPeriodica } from '../config/capturaPeriodicaGps';
-import { PERFIS } from '../constants/perfis';
 import { AppError } from '../errors/AppError';
 import type { AmostraPercursoGps, BatchCapturaPeriodicaGpsInput } from '../validators/capturaPeriodicaGpsSchemas';
-import type { authService } from './authService';
+import { authService } from './authService';
+import { carregarAutorizacao, permiteCapacidade } from './autorizacaoService';
 
-type Sessao = Awaited<ReturnType<typeof authService.sessaoDeCaptura>>;
 type Operacao = BatchCapturaPeriodicaGpsInput['operacao'];
 type Escopo = { viagem_frota_id: number } | { deslocamento_svo_id: number };
 type Registro = { id: number; motorista_id: number; status: string; inicio: Date | null; fim: Date | null };
@@ -26,11 +25,11 @@ type AmostraRow = {
 const JANELA_OFFLINE_MS = 24 * 60 * 60 * 1000;
 const OPERACOES = {
   ADMINISTRATIVA: {
-    tabela: 'viagens_frota', perfil: PERFIS.MOTORISTA_FROTA, statusAtivo: 'EM_ANDAMENTO',
+    tabela: 'viagens_frota', capacidadeOperacao: 'ADM', statusAtivo: 'EM_ANDAMENTO',
     inicio: 'data_hora_efetiva_saida', fim: 'data_hora_efetiva_chegada',
   },
   SVO: {
-    tabela: 'deslocamentos_svo', perfil: PERFIS.MOTORISTA_SVO, statusAtivo: 'EM_CURSO',
+    tabela: 'deslocamentos_svo', capacidadeOperacao: 'SVO', statusAtivo: 'EM_CURSO',
     inicio: 'data_hora_saida', fim: 'data_hora_conclusao',
   },
 } as const;
@@ -72,17 +71,16 @@ function identidadeAmostra(row: AmostraRow) {
   return COLUNAS_AMOSTRA.map((coluna) => row[coluna]);
 }
 
-async function verificarSessao(trx: Knex.Transaction, sessao: Sessao, operacao: Operacao) {
-  if (sessao.usuario.perfil !== OPERACOES[operacao].perfil) throw negado();
-  const usuario = await trx('usuarios').where({ id: sessao.usuario.id }).forShare()
-    .first('versao_sessao', 'ativo', 'perfil');
-  if (!usuario?.ativo || usuario.versao_sessao !== sessao.versao || sessao.expiraEm <= Date.now()) {
-    throw new AppError('Sessão inválida ou expirada.', 401);
+async function carregarMotorista(trx: Knex.Transaction, token: string) {
+  const sessao = await authService.sessaoDeCaptura(token, trx);
+  const ator = await carregarAutorizacao(sessao.usuario.id, trx);
+  const motorista = await trx('motoristas').where({ usuario_id: ator.id }).forShare()
+    .first<{ id: number; tipo_motorista: string }>('id', 'tipo_motorista');
+  if (!motorista || (motorista.tipo_motorista !== 'SVO' && motorista.tipo_motorista !== 'FROTA')) {
+    throw negado();
   }
-  if (usuario.perfil !== OPERACOES[operacao].perfil) throw negado();
-  const motorista = await trx('motoristas').where({ usuario_id: sessao.usuario.id }).forShare().first('id');
-  if (!motorista) throw negado();
-  return motorista.id as number;
+  const operacao: Operacao = motorista.tipo_motorista === 'SVO' ? 'SVO' : 'ADMINISTRATIVA';
+  return { sessao, ator, motoristaId: motorista.id, operacao };
 }
 
 function consultarOperacoes(trx: Knex.Transaction, operacao: Operacao) {
@@ -98,21 +96,27 @@ async function exigirEstrutura(trx: Knex.Transaction) {
   if (!estrutura.disponivel) throw new AppError('Ingestão de GPS indisponível.', 503, 'GPS_BANCO_INDISPONIVEL');
 }
 
-export async function consultarCapturaGps(sessao: Sessao) {
+export async function consultarCapturaGps(token: string) {
   const parametros = parametrosCapturaPeriodica();
-  const operacao = sessao.usuario.perfil === PERFIS.MOTORISTA_SVO ? 'SVO' : 'ADMINISTRATIVA';
   return db.transaction(async (trx) => {
-    const motorista_id = await verificarSessao(trx, sessao, operacao);
+    const { sessao, ator, motoristaId: motorista_id, operacao } = await carregarMotorista(trx, token);
+    const capacidadeOperacao = OPERACOES[operacao].capacidadeOperacao;
+    const codigo = 'gps.consultar_captura';
+    if (!ator.concessoes.some((c) => c.codigo === codigo && c.operacao === capacidadeOperacao && c.alcance === 'VINCULADO')) {
+      throw negado();
+    }
     await exigirEstrutura(trx);
     const ativos = await consultarOperacoes(trx, operacao)
       .where({ motorista_id, status: OPERACOES[operacao].statusAtivo })
       .whereNotNull(OPERACOES[operacao].inicio).limit(2);
     if (ativos.length > 1) throw conflito('Há mais de uma operação ativa.', 'GPS_OPERACAO_AMBIGUA');
     const ativa = ativos[0];
-    return ativa ? {
+    if (!ativa) return null;
+    if (!permiteCapacidade(ator, codigo, { operacao: capacidadeOperacao, vinculado: true })) throw negado();
+    return {
       operacao, viagemId: ativa.id, iniciadaEm: ativa.inicio!.toISOString(), sessao: sessao.id,
       sessaoExpiraEm: new Date(sessao.expiraEm).toISOString(), parametros,
-    } : null;
+    };
   });
 }
 
@@ -175,9 +179,8 @@ async function validarVizinhos(
   if (resultado.conflito) throw conflito('Amostra em conflito com a sequência ou com uma lacuna existente.');
 }
 
-export async function ingerirLotePercursoGps(lote: BatchCapturaPeriodicaGpsInput, sessao: Sessao) {
+export async function ingerirLotePercursoGps(lote: BatchCapturaPeriodicaGpsInput, token: string) {
   parametrosCapturaPeriodica();
-  if (lote.sessao !== sessao.id) throw negado();
   const escopo: Escopo = lote.operacao === 'ADMINISTRATIVA'
     ? { viagem_frota_id: lote.viagemId } : { deslocamento_svo_id: lote.viagemId };
   const amostras = [...lote.amostras].sort((a, b) => a.sequencia - b.sequencia);
@@ -186,11 +189,19 @@ export async function ingerirLotePercursoGps(lote: BatchCapturaPeriodicaGpsInput
     .update(JSON.stringify([lote.sessao, lote.geracao, dados.map(identidadeAmostra)])).digest();
 
   return db.transaction(async (trx) => {
-    const motorista = await verificarSessao(trx, sessao, lote.operacao);
+    const { sessao, ator, motoristaId, operacao } = await carregarMotorista(trx, token);
+    const codigo = 'gps.sincronizar_posicoes';
+    const capacidadeOperacao = OPERACOES[operacao].capacidadeOperacao;
+    if (lote.sessao !== sessao.id || lote.operacao !== operacao ||
+        !ator.concessoes.some((c) => c.codigo === codigo && c.operacao === capacidadeOperacao && c.alcance === 'VINCULADO')) {
+      throw negado();
+    }
     // A mesma trava cobre transições, batches simultâneos e reconciliação de sequências.
-    const registro = await consultarOperacoes(trx, lote.operacao)
-      .where({ id: lote.viagemId, motorista_id: motorista }).forUpdate().first();
-    if (!registro) throw negado();
+    const registro = await consultarOperacoes(trx, operacao)
+      .where({ id: lote.viagemId, motorista_id: motoristaId }).forUpdate().first();
+    if (!registro || !permiteCapacidade(ator, codigo, { operacao: capacidadeOperacao, vinculado: true })) {
+      throw negado();
+    }
     await exigirEstrutura(trx);
     const { rows: [{ agora }] } = await trx.raw<{ rows: [{ agora: Date }] }>('SELECT clock_timestamp() AS agora');
     if (sessao.expiraEm <= agora.getTime()) throw new AppError('Sessão expirada.', 401);

@@ -32,6 +32,16 @@ vi.mock('../models/auditoriaModel', () => ({
   auditoriaModel: { registrar: vi.fn() },
   MODULOS_AUDITORIA: { VIAGENS: 'VIAGENS' },
 }));
+vi.mock('../models/unidadeModel', () => ({ unidadeModel: { estaAssociadoPorNome: vi.fn(async () => true) } }));
+vi.mock('../models/classesAcessoModel', async () => {
+  const { criarClassesAcessoMockPorMapa } = await import('./helpers/rbacCatalogoTeste.js');
+  return {
+    classesAcessoModel: criarClassesAcessoMockPorMapa({
+      1: 'GESTOR_SVO',
+      99: 'INTEGRANTE_SVO',
+    }),
+  };
+});
 
 import { roteiroSvoService } from '../services/roteiroSvoService';
 
@@ -129,6 +139,7 @@ describe('Ajustes de revisão do roteiro SVO (SCRUM-283)', () => {
         whereExists: () => q,
         modify: () => q,
         orderBy: () => q,
+        first: async () => undefined,
         select: async () => [],
       };
       return q;
