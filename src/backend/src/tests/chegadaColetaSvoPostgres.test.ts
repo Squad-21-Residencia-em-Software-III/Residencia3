@@ -150,8 +150,9 @@ describe.skipIf(!habilitado)('Chegada SVO com PostgreSQL descartável e autentic
     expect((await db('ordens_svo').where({ id: proxima.id }).first()).liberada_em).toBeNull();
     await db.transaction((trx) => recalcularStatusVeiculo(trx, r.veiculo.id));
     expect((await db('veiculos').where({ id: r.veiculo.id }).first()).status).toBe('EM_USO');
+    const admin = await usuario('ADMINISTRADOR');
     await expect(manutencaoService.criar({ veiculo_id: r.veiculo.id, tipo_manutencao: 'PREVENTIVA',
-      data_manutencao: '2099-01-01', status: 'EM_ANDAMENTO' }, r.condutor.id)).rejects.toMatchObject({ statusCode: 409 });
+      data_manutencao: '2099-01-01', status: 'EM_ANDAMENTO' }, admin.id)).rejects.toMatchObject({ statusCode: 409 });
     expect(await db('manutencoes').where({ veiculo_id: r.veiculo.id })).toHaveLength(0);
     const gestor = await usuario('GESTOR_SVO');
     const consulta = await request(app).get(`/api/equipes-svo/disponibilidade?inicio=${instante(1).toISOString()}&fim=${instante(20).toISOString()}`)

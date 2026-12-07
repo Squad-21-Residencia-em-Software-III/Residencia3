@@ -414,9 +414,36 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
       }
       return solicitacoes;
     });
+    const usuariosCriados: number[] = [];
     try {
+      const classeAdmin = await admin('perfis_acesso').where({ codigo_legado: 'ADMINISTRADOR' }).first('id');
+      const classeMotorista = await admin('perfis_acesso').where({ codigo_legado: 'MOTORISTA_SVO' }).first('id');
+      const [contaAdmin] = await admin('usuarios')
+        .insert({
+          nome: 'Admin Portal Duplicidade',
+          email: `admin-dup-${randomBytes(4).toString('hex')}@example.invalid`,
+          senha: 'hash-sintetico-teste',
+          tipo_usuario: 'ADMINISTRADOR',
+          perfil: PERFIS.ADMINISTRADOR,
+          perfil_acesso_id: classeAdmin.id,
+          ativo: true,
+        })
+        .returning(['id']);
+      const [contaMotorista] = await admin('usuarios')
+        .insert({
+          nome: 'Motorista Portal Duplicidade',
+          email: `mot-dup-${randomBytes(4).toString('hex')}@example.invalid`,
+          senha: 'hash-sintetico-teste',
+          tipo_usuario: 'MOTORISTA',
+          perfil: PERFIS.MOTORISTA_SVO,
+          perfil_acesso_id: classeMotorista.id,
+          ativo: true,
+        })
+        .returning(['id']);
+      usuariosCriados.push(contaAdmin.id, contaMotorista.id);
+
       const auth = vi.spyOn(authService, 'usuarioDoToken').mockResolvedValue({
-        id: 1, perfil: PERFIS.ADMINISTRADOR, ativo: true,
+        id: contaAdmin.id, perfil: PERFIS.ADMINISTRADOR, ativo: true,
       } as Usuario);
       const consultar = (id: number) => request(app).get('/api/solicitacoes-svo/' + id)
         .set('Authorization', 'Bearer token-sintetico');
@@ -426,13 +453,25 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
           expect(JSON.stringify(body)).not.toContain(documento);
         });
       }
-      auth.mockResolvedValue({ id: 2, perfil: PERFIS.MOTORISTA_SVO, ativo: true } as Usuario);
+      auth.mockResolvedValue({ id: contaMotorista.id, perfil: PERFIS.MOTORISTA_SVO, ativo: true } as Usuario);
       await consultar(ids[0]!).expect(403);
     } finally {
       await admin.transaction(async (trx) => {
         await trx('solicitacoes_svo_credenciais_externas').whereIn('solicitacao_id', ids).delete();
         await trx('solicitacoes_svo_dados_externos').whereIn('solicitacao_id', ids).delete();
         await trx('solicitacoes_svo').whereIn('id', ids).delete();
+        for (const uid of usuariosCriados) {
+          const adminsRestantes = await trx('usuarios')
+            .where({ perfil: PERFIS.ADMINISTRADOR, ativo: true })
+            .whereNull('removido_em')
+            .whereNot({ id: uid })
+            .count<{ total: string }[]>({ total: '*' })
+            .first();
+          const alvo = await trx('usuarios').where({ id: uid }).first('perfil');
+          if (alvo?.perfil !== PERFIS.ADMINISTRADOR || Number(adminsRestantes?.total ?? 0) > 0) {
+            await trx('usuarios').where({ id: uid }).delete();
+          }
+        }
       });
     }
   });
@@ -747,7 +786,15 @@ describe.skipIf(!executarPostgres)('portal SVO por HTTP com PostgreSQL descartá
           await trx('notificacao_outbox').where({ usuario_id: adminSinteticoId }).delete();
           await trx('notificacoes').where({ usuario_id: adminSinteticoId }).delete();
           await trx('auditorias').where({ usuario_id: adminSinteticoId }).delete();
-          await trx('usuarios').where({ id: adminSinteticoId }).delete();
+          const outrosAdmins = await trx('usuarios')
+            .where({ perfil: PERFIS.ADMINISTRADOR, ativo: true })
+            .whereNull('removido_em')
+            .whereNot({ id: adminSinteticoId })
+            .count<{ total: string }[]>({ total: '*' })
+            .first();
+          if (Number(outrosAdmins?.total ?? 0) > 0) {
+            await trx('usuarios').where({ id: adminSinteticoId }).delete();
+          }
         }
       });
     }

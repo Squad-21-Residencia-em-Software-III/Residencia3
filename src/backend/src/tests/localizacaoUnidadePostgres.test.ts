@@ -8,7 +8,7 @@ import { app } from '../app';
 import { db } from '../config/database';
 import { env } from '../config/env';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
-import { PERFIS, tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
+import { LISTA_PERFIS, PERFIS, tipoUsuarioDoPerfil, type Perfil } from '../constants/perfis';
 
 const habilitada = process.env.LOCALIZACAO_UNIDADE_POSTGRES_TESTS === '1';
 const recursosOriginais = env.recursosOperacionais;
@@ -218,10 +218,27 @@ describe.skipIf(!habilitada)('Localização de unidades por HTTP com PostgreSQL 
     const anterior = await ler().expect(200);
     const dados = { endereco: 'Local que não pode ser gravado', versao_esperada: anterior.body.versao };
     await request(app).patch(caminho).send(dados).expect(401);
-    for (const perfil of Object.values(PERFIS).filter((p) => p !== PERFIS.ADMINISTRADOR)) {
+    for (const perfil of LISTA_PERFIS.filter((p) => p !== PERFIS.ADMINISTRADOR)) {
       const usuario = await conta(perfil);
       await editar(dados, usuario.token).expect(403);
     }
+    const [classeSemLocalizacao] = await owner('perfis_acesso')
+      .insert({ nome: `Sem Localizacao ${randomUUID().slice(0, 8)}`, descricao: 'Classe sem edição de unidade', estado: 'ATIVO' })
+      .returning('id');
+    const [contaPersonalizada] = await owner('usuarios')
+      .insert({
+        nome: 'Personalizado Sem Localizacao',
+        email: `${randomUUID()}@testes.invalid`,
+        senha: 'hash-de-teste',
+        perfil: PERFIS.PERSONALIZADO,
+        tipo_usuario: PERFIS.PERSONALIZADO,
+        perfil_acesso_id: classeSemLocalizacao.id,
+        ativo: true,
+      })
+      .returning<{ id: number; versao_sessao: number; versao_autorizacao: number }[]>(
+        ['id', 'versao_sessao', 'versao_autorizacao'],
+      );
+    await editar(dados, tokenPara(contaPersonalizada, PERFIS.PERSONALIZADO)).expect(403);
   });
 
   it('rejeita PATCHs inválidos com o banco real e preserva a unidade', async () => {
