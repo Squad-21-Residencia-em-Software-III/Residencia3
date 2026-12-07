@@ -418,10 +418,18 @@ export const roteiroSvoService = {
           .whereExists(designada)
           .modify((q) => { if (ordemConsultada !== undefined) q.where('e.ordem_id', ordemConsultada); })
           .orderBy('e.sequencia').select<EtapaPersistida[]>('e.*');
-        if (!etapas.length) throw new AppError('Roteiro SVO não disponível para esta designação', 404);
-        return { etapas: etapas.map(({ ordem_id, tipo, endereco, latitude, longitude }) => ({
-          ordemId: ordem_id, tipo, ...ponto(endereco, latitude, longitude),
-        })) };
+        if (etapas.length) {
+          return { etapas: etapas.map(({ ordem_id, tipo, endereco, latitude, longitude }) => ({
+            ordemId: ordem_id, tipo, ...ponto(endereco, latitude, longitude),
+          })) };
+        }
+        const ehIntegranteSvo = ator.perfilLegado === 'INTEGRANTE_SVO'
+          || Boolean(await trx('equipes_svo_integrantes').where({ usuario_id: autor.id }).first('id'))
+          || Boolean(await trx('ordens_svo_integrantes').where({ usuario_id: autor.id }).first('id'));
+        if (ehIntegranteSvo) {
+          throw new AppError('Roteiro SVO não disponível para esta designação', 404);
+        }
+        throw new AppError('Roteiro não vinculado ao motorista autenticado', 403);
       }
       const rota = await trx(ROTEIROS).where({ deslocamento_id: id }).first();
       if (!rota) throw new AppError('Roteiro SVO não encontrado', 404);
