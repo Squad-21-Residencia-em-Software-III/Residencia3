@@ -21,11 +21,11 @@ async function aplicar(knex, schema, appUser) {
   }
   await knex.raw('GRANT USAGE ON SEQUENCE ??.perfis_acesso_id_seq TO ??', [schema, appUser]);
 
-  const { rows } = await knex.raw(
+  const resultadoFn = await knex.raw(
     "SELECT to_regprocedure(format('%I.rbac_usuarios_com_capacidade(text,text,text[],integer[],text[],boolean)', ?::text)) AS fn",
     [schema],
   );
-  if (rows[0]?.fn) {
+  if (resultadoFn?.rows?.[0]?.fn) {
     await knex.raw(
       'REVOKE ALL ON FUNCTION ??.rbac_usuarios_com_capacidade(text, text, text[], integer[], text[], boolean) FROM PUBLIC',
       [schema],

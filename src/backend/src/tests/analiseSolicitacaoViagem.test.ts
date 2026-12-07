@@ -58,6 +58,7 @@ vi.mock('../models/classesAcessoModel', async () => {
   };
   return {
     classesAcessoModel: {
+      travarAutorParaAutorizacao: async () => undefined,
       buscarAtor: async (id?: number) => {
         const p = await perfilEfetivo(id);
         return {
