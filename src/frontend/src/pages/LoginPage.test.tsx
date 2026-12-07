@@ -62,14 +62,14 @@ describe('LoginPage — atalhos públicos SVO', () => {
     expect(screen.queryByRole('navigation', { name: 'Acesso público SVO' })).not.toBeInTheDocument();
   });
 
-  it('abre no tema escuro original por padrão e permite alternar entre claro, escuro e automático sem alterar contas', () => {
+  it('mantém a identidade escura única do login mesmo ao alternar o tema entre claro, escuro e automático sem alterar contas', () => {
     salvarTema(42, 'claro');
     renderizar();
 
     // Sem preferência de visitante: abre na identidade escura original
     expect(document.documentElement.dataset.theme).toBe('dark-graphite-blue');
     expect(screen.getByRole('main')).toHaveClass('bg-[#0b1228]');
-    // Alto contraste só atua no login escuro, por classe e marcador consumidos em acessibilidade.css
+    // Alto contraste atua no login escuro, por classe e marcador consumidos em acessibilidade.css
     expect(screen.getByRole('main')).toHaveClass('login-escuro');
     expect(document.querySelector('[data-login-card]')).not.toBeNull();
 
@@ -85,7 +85,8 @@ describe('LoginPage — atalhos públicos SVO', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
 
     expect(document.documentElement.dataset.theme).toBeUndefined();
-    expect(screen.getByRole('main')).toHaveClass('bg-page-bg');
+    // Mesmo com tema claro ativo, a tela de login permanece na identidade escura única
+    expect(screen.getByRole('main')).toHaveClass('login-escuro', 'bg-[#0b1228]');
     expect(screen.getAllByRole('img', { name: /FSPH/ }).length).toBeGreaterThan(0);
   });
 });
