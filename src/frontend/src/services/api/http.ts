@@ -13,6 +13,7 @@ const CHAVES_LEGADAS_STORAGE = ['fsph.token', 'fsph.refresh'];
 const PREFIXO_LEGADO_STORAGE = '@fsph:';
 export const EVENTO_SESSAO_EXPIRADA = 'auth:expirada';
 export const EVENTO_AUTORIZACAO_ATUALIZADA = 'auth:autorizacao-atualizada';
+export const EVENTO_AUTORIZACAO_REVALIDAR = 'auth:revalidar-autorizacao';
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api';
 
@@ -430,6 +431,9 @@ async function executar<T>(
       if (contaDesativada) {
         tokenStorage.clear();
         window.dispatchEvent(new Event(EVENTO_SESSAO_EXPIRADA));
+      } else if (resposta.status === 403 && caminho !== '/auth/autorizacao') {
+        // D51: negativa 403 em rota protegida (ex.: remoção de associação SVO) aciona revalidação imediata.
+        window.dispatchEvent(new Event(EVENTO_AUTORIZACAO_REVALIDAR));
       } else if (resposta.status === 401) {
         const renovou = podeRenovar && !opcoes.signal?.aborted && (await renovarUmaVez(revisao));
         if (renovou) {

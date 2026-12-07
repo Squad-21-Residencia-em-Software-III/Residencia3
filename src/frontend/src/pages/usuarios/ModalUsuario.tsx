@@ -98,7 +98,11 @@ export function ModalUsuario({
       .listar({ estado: 'ATIVO', limite: 100 }, controller.signal)
       .then((resp) => {
         if (cancelado) return;
-        const disponiveis = resp.dados.filter((c) => c.estado === 'ATIVO');
+        const disponiveis = resp.dados.filter(
+          (c) =>
+            c.estado === 'ATIVO' &&
+            (c.acoes.atribuir || c.id === usuarioEditando?.perfil_acesso_id),
+        );
         setClassesAtivas(disponiveis);
         if (usuarioEditando?.perfil_acesso_id) {
           setClasseId(usuarioEditando.perfil_acesso_id);

@@ -17,7 +17,7 @@ import { ApiError, CODIGO_CANCELADO, CODIGO_USUARIO_INATIVO } from '../services/
 import type { Perfil } from '../types/usuario';
 import { recursoAtivo } from '../config/recursosBackend';
 import type { RecursoBackend } from '../config/recursosBackend';
-import { usePermissao } from '../utils/permissoes';
+import { assinaturaAutorizacaoEfetiva, usePermissao } from '../utils/permissoes';
 import type { Permissao } from '../utils/permissoes';
 
 function TelaCarregando() {
@@ -65,7 +65,7 @@ export function RotaProtegida() {
     );
   }
   const chaveAutorizacao = autorizacao
-    ? `${autorizacao.classe.id}:${autorizacao.versao_autorizacao}:${autorizacao.classe.versao_permissoes}`
+    ? assinaturaAutorizacaoEfetiva(autorizacao)
     : 'legado';
   return <Outlet key={`${usuario.id}:${versaoSessao}:${chaveAutorizacao}`} />;
 }

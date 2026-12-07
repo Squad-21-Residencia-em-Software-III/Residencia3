@@ -28,7 +28,7 @@ export function ModalRealocacaoClasse({
 }: ModalRealocacaoClasseProps) {
   const [usuarios, setUsuarios] = useState<UsuarioVinculadoClasse[]>([]);
   const [pagina, setPagina] = useState(1);
-  const [total, setTotal] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [destinoPorUsuario, setDestinoPorUsuario] = useState<Record<number, number>>({});
   const [ocupadoId, setOcupadoId] = useState<number | null>(null);
@@ -48,6 +48,7 @@ export function ModalRealocacaoClasse({
       setUsuarios(resp.usuarios);
       setTotal(resp.paginacao.total);
     } catch (err) {
+      setTotal(null);
       setErro(mensagemDeErro(err));
     } finally {
       setCarregando(false);
@@ -75,6 +76,7 @@ export function ModalRealocacaoClasse({
       await carregar();
       onAtualizado(`Usuário "${usuario.nome}" realocado para "${res.classe.nome}".`);
     } catch (err) {
+      setTotal(null);
       setErro(mensagemDeErro(err));
     } finally {
       setOcupadoId(null);
@@ -101,6 +103,10 @@ export function ModalRealocacaoClasse({
     }
   };
 
+  const impactoConfirmado = !carregando && !erro && total !== null;
+  const somenteVinculosHistoricos =
+    impactoConfirmado && total > 0 && usuarios.length > 0 && usuarios.every((u) => Boolean(u.removido_em));
+
   return (
     <Modal
       title={`Contas vinculadas à classe "${classe.nome}"`}
@@ -109,25 +115,37 @@ export function ModalRealocacaoClasse({
       hideFooter
     >
       <div className="space-y-4">
-        <Alert tone={total > 0 ? 'warning' : 'success'}>
-          {total > 0 ? (
-            <>
-              Existem <strong>{total}</strong> conta{total === 1 ? '' : 's'} vinculada
-              {total === 1 ? '' : 's'} a esta classe. Para desativar ou arquivar (D08), realoque
-              todas as contas elegíveis abaixo. Contas arquivadas/removidas definitivamente são
-              exibidas para rastreabilidade e nunca são reativadas.
-            </>
-          ) : (
-            <>
-              Nenhuma conta vinculada restante.
-              {estadoAlvo
-                ? ` Você já pode concluir a ação de ${estadoAlvo === 'ARQUIVADO' ? 'arquivamento' : 'desativação'}.`
-                : ' Esta classe está livre de vínculos.'}
-            </>
-          )}
-        </Alert>
+        {carregando ? (
+          <Alert tone="info">
+            Consultando contas vinculadas à classe. Aguarde a confirmação do servidor antes de
+            alterar o estado.
+          </Alert>
+        ) : erro ? (
+          <Alert tone="danger">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>{erro}</span>
+              <Button type="button" variant="outline" size="sm" onClick={() => void carregar()}>
+                Tentar novamente
+              </Button>
+            </div>
+          </Alert>
+        ) : impactoConfirmado && total > 0 ? (
+          <Alert tone="warning">
+            Existem <strong>{total}</strong> conta{total === 1 ? '' : 's'} vinculada
+            {total === 1 ? '' : 's'} a esta classe.{' '}
+            {somenteVinculosHistoricos
+              ? 'As contas listadas foram removidas definitivamente e permanecem vinculadas para preservação de histórico (D08/D63), sem reativação possível, impedindo a desativação ou o arquivamento desta classe.'
+              : 'Para desativar ou arquivar (D08), realoque todas as contas elegíveis abaixo. Contas arquivadas/removidas definitivamente são exibidas para rastreabilidade e nunca são reativadas.'}
+          </Alert>
+        ) : impactoConfirmado ? (
+          <Alert tone="success">
+            Nenhuma conta vinculada restante.
+            {estadoAlvo
+              ? ` Você já pode concluir a ação de ${estadoAlvo === 'ARQUIVADO' ? 'arquivamento' : 'desativação'}.`
+              : ' Esta classe está livre de vínculos.'}
+          </Alert>
+        ) : null}
 
-        {erro && <Alert tone="danger">{erro}</Alert>}
         {sucesso && <Alert tone="success">{sucesso}</Alert>}
 
         <Table>
@@ -220,7 +238,7 @@ export function ModalRealocacaoClasse({
           </tbody>
         </Table>
 
-        {total > 10 && (
+        {impactoConfirmado && total > 10 && (
           <Pagination
             currentPage={pagina}
             pageSize={10}
@@ -233,7 +251,7 @@ export function ModalRealocacaoClasse({
           <Button type="button" variant="outline" onClick={onClose}>
             Fechar
           </Button>
-          {estadoAlvo && total === 0 && (
+          {estadoAlvo && impactoConfirmado && total === 0 && (
             <Button
               type="button"
               variant={estadoAlvo === 'ARQUIVADO' ? 'danger' : 'primary'}

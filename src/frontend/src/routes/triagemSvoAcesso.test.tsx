@@ -73,7 +73,10 @@ describe('Acesso à tela de Triagem SVO', () => {
       expect(
         await screen.findByText('Nenhuma solicitação aguardando triagem.'),
       ).toBeInTheDocument();
-      expect(listar).toHaveBeenCalledWith({ pagina: 1, limite: 20, status: 'EM_TRIAGEM' });
+      expect(listar).toHaveBeenCalledWith(
+        { pagina: 1, limite: 20, status: 'EM_TRIAGEM' },
+        expect.any(AbortSignal),
+      );
     },
   );
 });

@@ -271,6 +271,33 @@ function algumaCapacidade(
   return codigos.some((codigo) => autorizacaoTemCapacidade(auth, codigo, opcoes));
 }
 
+/**
+ * Assinatura determinística da competência efetiva (D51): inclui classe, versões, associação SVO,
+ * operações, capacidades liberadas e condicionadas. Ignora alterações cosméticas (como `classe.nome`)
+ * para não invalidar sessão nem desmontar telas sem mudança real de competência.
+ */
+export function assinaturaAutorizacaoEfetiva(auth: AutorizacaoEfetiva | null | undefined): string {
+  if (!auth) return 'sem-autorizacao';
+  const ops = [...auth.operacoes].sort().join(',');
+  const caps = auth.capacidades
+    .map((c) => `${c.codigo}|${c.operacao}|${c.alcance}`)
+    .sort()
+    .join(';');
+  const conds = (auth.condicionadas ?? [])
+    .map((c) => `${c.codigo}|${c.operacao}|${c.alcance}|${c.motivo ?? ''}`)
+    .sort()
+    .join(';');
+  return [
+    auth.classe.id,
+    auth.versao_autorizacao,
+    auth.classe.versao_permissoes,
+    auth.associado_svo ? '1' : '0',
+    ops,
+    caps,
+    conds,
+  ].join('#');
+}
+
 export function autorizacaoPode(
   auth: AutorizacaoEfetiva | null | undefined,
   permissao: Permissao,
@@ -280,38 +307,36 @@ export function autorizacaoPode(
     case 'inicio.painelGerencial':
       return autorizacaoTemCapacidade(auth, 'dashboard.indicadores');
     case 'solicitacoes.acessar':
-      return algumaCapacidade(auth, [
-        'solicitacoes_adm.criar',
-        'solicitacoes_adm.consultar_todas',
-        'solicitacoes_adm.consultar_proprias',
-        'solicitacoes_svo.consultar',
-        'solicitacoes_svo.criar_interna',
-      ]);
+      return algumaCapacidade(auth, ['solicitacoes_adm.criar', 'solicitacoes_adm.consultar']);
     case 'solicitacoes.criar':
       return autorizacaoTemCapacidade(auth, 'solicitacoes_adm.criar');
     case 'solicitacoes.listarTodas':
-      return autorizacaoTemCapacidade(auth, 'solicitacoes_adm.consultar_todas');
+      return autorizacaoTemCapacidade(auth, 'solicitacoes_adm.consultar');
     case 'solicitacoes.analisar':
       return algumaCapacidade(auth, ['solicitacoes_adm.aprovar', 'solicitacoes_adm.recusar']);
     case 'solicitacoes.agendar':
     case 'viagens.agendar':
-      return autorizacaoTemCapacidade(auth, 'viagens.agendar_adm');
+      return autorizacaoTemCapacidade(auth, 'viagens.agendar', { operacao: 'ADM' });
     case 'solicitacoes.excluir':
       return autorizacaoTemCapacidade(auth, 'solicitacoes_adm.excluir');
 
     case 'triagemSvo.acessar':
-      return algumaCapacidade(auth, ['solicitacoes_svo.consultar', 'solicitacoes_svo.criar_interna']);
+      return algumaCapacidade(auth, ['solicitacoes_svo.consultar', 'solicitacoes_svo.criar']);
     case 'triagemSvo.analisar':
-      return autorizacaoTemCapacidade(auth, 'solicitacoes_svo.triar');
+      return algumaCapacidade(auth, [
+        'solicitacoes_svo.iniciar_analise',
+        'solicitacoes_svo.confirmar',
+        'solicitacoes_svo.recusar',
+      ]);
     case 'triagemSvo.excluir':
       return autorizacaoTemCapacidade(auth, 'solicitacoes_svo.excluir');
 
     case 'viagens.acessar':
       return algumaCapacidade(auth, ['viagens.consultar', 'viagens.consultar_proprias']);
     case 'coletasProprias.acessar':
-      return autorizacaoTemCapacidade(auth, 'ordens_svo.consultar_vinculadas');
+      return autorizacaoTemCapacidade(auth, 'coletas_svo.consultar_designadas');
     case 'viagens.alocarSvo':
-      return autorizacaoTemCapacidade(auth, 'viagens.alocar_svo');
+      return autorizacaoTemCapacidade(auth, 'viagens.agendar', { operacao: 'SVO' });
     case 'viagens.cancelar':
       return autorizacaoTemCapacidade(auth, 'viagens.cancelar');
     case 'viagens.operacaoAdministrativa':
@@ -329,7 +354,7 @@ export function autorizacaoPode(
       });
 
     case 'agenda.acessar':
-      return autorizacaoTemCapacidade(auth, 'agenda.consultar');
+      return autorizacaoTemCapacidade(auth, 'viagens.consultar', { alcances: ['OPERACAO', 'UNIDADES'] });
 
     case 'veiculos.acessar':
     case 'veiculos.detalhes':
@@ -340,17 +365,17 @@ export function autorizacaoPode(
     case 'abastecimentos.acessar':
       return autorizacaoTemCapacidade(auth, 'abastecimentos.consultar');
     case 'abastecimentos.registrar':
-      return autorizacaoTemCapacidade(auth, 'abastecimentos.registrar');
+      return autorizacaoTemCapacidade(auth, 'abastecimentos.criar');
 
     case 'manutencoes.acessar':
       return autorizacaoTemCapacidade(auth, 'manutencoes.consultar');
     case 'manutencoes.gerenciar':
-      return algumaCapacidade(auth, ['manutencoes.criar', 'manutencoes.editar']);
+      return algumaCapacidade(auth, ['manutencoes.criar', 'manutencoes.editar', 'manutencoes.mudar_status']);
 
     case 'multas.acessar':
       return autorizacaoTemCapacidade(auth, 'multas.consultar');
     case 'multas.gerenciar':
-      return algumaCapacidade(auth, ['multas.criar', 'multas.editar', 'multas.conferir']);
+      return algumaCapacidade(auth, ['multas.criar', 'multas.editar', 'multas.registrar_conferencia']);
 
     case 'documentos.gerenciar':
       return algumaCapacidade(auth, [
@@ -372,16 +397,18 @@ export function autorizacaoPode(
       return algumaCapacidade(auth, [
         'motoristas.criar',
         'motoristas.editar',
-        'motoristas.conferir_cnh',
+        'motoristas.registrar_conferencia',
       ]);
     case 'equipeSvo.acessar':
       return autorizacaoTemCapacidade(auth, 'equipes_svo.consultar');
     case 'equipeSvo.gerenciar':
       return algumaCapacidade(auth, [
+        'equipes_svo.criar',
+        'equipes_svo.editar',
         'equipes_svo.criar_integrante',
-        'equipes_svo.criar_equipe',
-        'equipes_svo.editar_equipe',
-        'equipes_svo.gerenciar_membros',
+        'equipes_svo.editar_integrante',
+        'equipes_svo.vincular_integrante',
+        'equipes_svo.desvincular_integrante',
       ]);
     case 'usuarios.consultar':
       return autorizacaoTemCapacidade(auth, 'usuarios.consultar');
@@ -428,13 +455,19 @@ export function autorizacaoPode(
     case 'auditoria.acessar':
       return autorizacaoTemCapacidade(auth, 'auditoria.consultar');
     case 'evidenciasOdometro.ver':
-      return autorizacaoTemCapacidade(auth, 'odometro.consultar_evidencia');
+      return algumaCapacidade(auth, ['odometro.consultar', 'odometro.consultar_arquivo']);
     case 'historicoGps.consultar':
       return autorizacaoTemCapacidade(auth, 'historico_gps.consultar');
     case 'historicoGps.exportar':
       return autorizacaoTemCapacidade(auth, 'historico_gps.exportar');
     case 'relatorios.exportar':
-      return autorizacaoTemCapacidade(auth, 'relatorios.exportar');
+      return algumaCapacidade(auth, [
+        'relatorios.consultar',
+        'relatorios.exportar_viagens',
+        'relatorios.exportar_abastecimentos',
+        'relatorios.exportar_manutencoes',
+        'relatorios.exportar_multas',
+      ]);
     default:
       return false;
   }
@@ -447,17 +480,23 @@ const CAPACIDADES_POR_PERMISSAO_FROTA: Partial<Record<Permissao, string[]>> = {
   'viagens.cancelar': ['viagens.cancelar'],
   'viagens.executar': ['viagens.iniciar', 'viagens.finalizar'],
   'abastecimentos.acessar': ['abastecimentos.consultar'],
-  'abastecimentos.registrar': ['abastecimentos.registrar'],
+  'abastecimentos.registrar': ['abastecimentos.criar'],
   'manutencoes.acessar': ['manutencoes.consultar'],
-  'manutencoes.gerenciar': ['manutencoes.criar', 'manutencoes.editar'],
+  'manutencoes.gerenciar': ['manutencoes.criar', 'manutencoes.editar', 'manutencoes.mudar_status'],
   'multas.acessar': ['multas.consultar'],
-  'multas.gerenciar': ['multas.criar', 'multas.editar', 'multas.conferir'],
+  'multas.gerenciar': ['multas.criar', 'multas.editar', 'multas.registrar_conferencia'],
   'documentos.gerenciar': ['documentos.consultar_veiculo', 'documentos.criar_veiculo', 'documentos.renovar_veiculo'],
-  'motoristas.gerenciar': ['motoristas.criar', 'motoristas.editar', 'motoristas.conferir_cnh'],
-  'evidenciasOdometro.ver': ['odometro.consultar_evidencia'],
+  'motoristas.gerenciar': ['motoristas.criar', 'motoristas.editar', 'motoristas.registrar_conferencia'],
+  'evidenciasOdometro.ver': ['odometro.consultar', 'odometro.consultar_arquivo'],
   'historicoGps.consultar': ['historico_gps.consultar'],
   'historicoGps.exportar': ['historico_gps.exportar'],
-  'relatorios.exportar': ['relatorios.exportar'],
+  'relatorios.exportar': [
+    'relatorios.consultar',
+    'relatorios.exportar_viagens',
+    'relatorios.exportar_abastecimentos',
+    'relatorios.exportar_manutencoes',
+    'relatorios.exportar_multas',
+  ],
 };
 
 export function autorizacaoPodeNaFrota(
@@ -493,7 +532,7 @@ export function autorizacaoPodeGerenciarMotorista(
   if (!auth) return false;
   const op = operacaoDaFrota(tipoMotorista);
   if (!op) return false;
-  return algumaCapacidade(auth, ['motoristas.criar', 'motoristas.editar', 'motoristas.conferir_cnh'], {
+  return algumaCapacidade(auth, ['motoristas.criar', 'motoristas.editar', 'motoristas.registrar_conferencia'], {
     operacao: op,
   });
 }
@@ -501,8 +540,8 @@ export function autorizacaoPodeGerenciarMotorista(
 export function autorizacaoOperacoesAgendaveis(auth: AutorizacaoEfetiva | null | undefined): TipoFrota[] {
   if (!auth) return [];
   const tipos: TipoFrota[] = [];
-  if (autorizacaoTemCapacidade(auth, 'viagens.agendar_adm')) tipos.push('ADMINISTRATIVA');
-  if (autorizacaoTemCapacidade(auth, 'viagens.alocar_svo')) tipos.push('SVO');
+  if (autorizacaoTemCapacidade(auth, 'viagens.agendar', { operacao: 'ADM' })) tipos.push('ADMINISTRATIVA');
+  if (autorizacaoTemCapacidade(auth, 'viagens.agendar', { operacao: 'SVO' })) tipos.push('SVO');
   return tipos;
 }
 
@@ -542,8 +581,12 @@ export function autorizacaoAbasDeVeiculos(auth: AutorizacaoEfetiva | null | unde
 export function autorizacaoFrotasAgenda(auth: AutorizacaoEfetiva | null | undefined): TipoFrota[] {
   if (!auth) return [];
   const frotas: TipoFrota[] = [];
-  if (autorizacaoTemCapacidade(auth, 'agenda.consultar', { operacao: 'ADM' })) frotas.push('ADMINISTRATIVA');
-  if (autorizacaoTemCapacidade(auth, 'agenda.consultar', { operacao: 'SVO' })) frotas.push('SVO');
+  if (autorizacaoTemCapacidade(auth, 'viagens.consultar', { operacao: 'ADM', alcances: ['OPERACAO', 'UNIDADES'] })) {
+    frotas.push('ADMINISTRATIVA');
+  }
+  if (autorizacaoTemCapacidade(auth, 'viagens.consultar', { operacao: 'SVO', alcances: ['OPERACAO', 'UNIDADES'] })) {
+    frotas.push('SVO');
+  }
   return frotas;
 }
 

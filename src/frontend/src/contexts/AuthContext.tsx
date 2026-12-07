@@ -17,10 +17,12 @@ import {
   comTravaDeCookie,
   EVENTO_SESSAO_EXPIRADA,
   EVENTO_AUTORIZACAO_ATUALIZADA,
+  EVENTO_AUTORIZACAO_REVALIDAR,
   tokenStorage,
 } from '../services/api/http';
 import type { AutorizacaoEfetiva } from '../types/classesAcesso';
 import type { Perfil, Usuario } from '../types/usuario';
+import { assinaturaAutorizacaoEfetiva } from '../utils/permissoes';
 import { CHAVE_CLIQUE_PUSH } from '../sw/logicaPushSw';
 import { suspenderApresentacao } from '../sw/estadoPush';
 import {
@@ -199,7 +201,7 @@ export function AuthProvider({
 }) {
   const [usuario, setUsuario] = useState<Usuario | null>(null);
   const [autorizacao, setAutorizacao] = useState<AutorizacaoEfetiva | null>(null);
-  const [autorizacaoSessaoChave, setAutorizacaoSessaoChave] = useState<string | null>(null);
+  const [autorizacaoUsuarioId, setAutorizacaoUsuarioId] = useState<number | null>(null);
   const [erroAutorizacao, setErroAutorizacao] = useState<string | null>(null);
   const [tentativaAutorizacao, setTentativaAutorizacao] = useState(0);
   const [versaoSessao, avancarSessao] = useState(0);
@@ -224,10 +226,9 @@ export function AuthProvider({
   const reqAutorizacaoRef = useRef(0);
   const ultimaConsultaAutorizacaoRef = useRef(0);
 
-  const chaveSessaoAtual = usuario ? `${usuario.id}:${versaoSessao}` : null;
   const possuiEndpointAutorizacao = typeof authApi.autorizacao === 'function';
   const autorizacaoAtual =
-    chaveSessaoAtual && autorizacaoSessaoChave === chaveSessaoAtual ? autorizacao : null;
+    usuario && autorizacaoUsuarioId === usuario.id ? autorizacao : null;
   const carregandoAutorizacao = Boolean(
     usuario &&
       possuiEndpointAutorizacao &&
@@ -243,7 +244,7 @@ export function AuthProvider({
 
   // Carrega a autorização efetiva da sessão vigente (D51: respostas atrasadas são descartadas).
   useEffect(() => {
-    if (!usuario || !chaveSessaoAtual || !possuiEndpointAutorizacao || ehRotaAnonima) {
+    if (!usuario || !possuiEndpointAutorizacao || ehRotaAnonima) {
       return;
     }
     const controller = new AbortController();
@@ -259,22 +260,22 @@ export function AuthProvider({
         if (cancelado || reqAutorizacaoRef.current !== reqId) return;
         if (!dados || typeof dados !== 'object' || !Array.isArray(dados.capacidades)) {
           setAutorizacao(null);
-          setAutorizacaoSessaoChave(null);
+          setAutorizacaoUsuarioId(null);
           setErroAutorizacao('Resposta inválida ao carregar as permissões da sessão.');
           return;
         }
         setAutorizacao((anterior) => {
           if (
             anterior &&
-            (anterior.versao_autorizacao !== dados.versao_autorizacao ||
-              anterior.classe.versao_permissoes !== dados.classe.versao_permissoes ||
-              anterior.classe.id !== dados.classe.id)
+            assinaturaAutorizacaoEfetiva(anterior) !== assinaturaAutorizacaoEfetiva(dados)
           ) {
+            invalidarOperacoesPush();
+            invalidarGravacoesFilaAnteriores();
             avancarSessao((v) => v + 1);
           }
           return dados;
         });
-        setAutorizacaoSessaoChave(chaveSessaoAtual);
+        setAutorizacaoUsuarioId(usuarioEsperadoId);
         setErroAutorizacao(null);
         setUsuario((atual) => {
           if (!atual || atual.id !== usuarioEsperadoId) return atual;
@@ -297,7 +298,7 @@ export function AuthProvider({
           return;
         }
         setAutorizacao(null);
-        setAutorizacaoSessaoChave(null);
+        setAutorizacaoUsuarioId(null);
         setErroAutorizacao(
           erro instanceof ApiError
             ? erro.mensagemCompleta
@@ -309,21 +310,27 @@ export function AuthProvider({
       cancelado = true;
       controller.abort();
     };
-  }, [usuario?.id, chaveSessaoAtual, tentativaAutorizacao, possuiEndpointAutorizacao, ehRotaAnonima]);
+  }, [usuario?.id, tentativaAutorizacao, possuiEndpointAutorizacao, ehRotaAnonima]);
 
-  // Revalidação controlada ao retomar foco da aba (D51) para refletir mudanças de autoridade rapidamente.
+  // Revalidação controlada ao retomar foco da aba ou sofrer 403 (D51) sem polling contínuo.
   useEffect(() => {
     if (!usuario || !possuiEndpointAutorizacao || ehRotaAnonima) return;
     const aoRetomarAba = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (Date.now() - ultimaConsultaAutorizacaoRef.current < 30_000) return;
+      if (Date.now() - ultimaConsultaAutorizacaoRef.current < 5_000) return;
+      setTentativaAutorizacao((n) => n + 1);
+    };
+    const aoRevalidarPorNegativa = () => {
+      if (Date.now() - ultimaConsultaAutorizacaoRef.current < 1_500) return;
       setTentativaAutorizacao((n) => n + 1);
     };
     document.addEventListener('visibilitychange', aoRetomarAba);
     window.addEventListener('focus', aoRetomarAba);
+    window.addEventListener(EVENTO_AUTORIZACAO_REVALIDAR, aoRevalidarPorNegativa);
     return () => {
       document.removeEventListener('visibilitychange', aoRetomarAba);
       window.removeEventListener('focus', aoRetomarAba);
+      window.removeEventListener(EVENTO_AUTORIZACAO_REVALIDAR, aoRevalidarPorNegativa);
     };
   }, [usuario?.id, possuiEndpointAutorizacao, ehRotaAnonima]);
 
@@ -428,7 +435,7 @@ export function AuthProvider({
     geracaoObservadaRef.current = null;
     setGeracaoSessao(null);
     setAutorizacao(null);
-    setAutorizacaoSessaoChave(null);
+    setAutorizacaoUsuarioId(null);
     setErroAutorizacao(null);
     avancarSessao((versao) => versao + 1);
     invalidarOperacoesPush();
@@ -451,12 +458,13 @@ export function AuthProvider({
       const { detail } = evento as CustomEvent<Usuario>;
       reqAutorizacaoRef.current += 1;
       setAutorizacao(null);
-      setAutorizacaoSessaoChave(null);
+      setAutorizacaoUsuarioId(null);
       setErroAutorizacao(null);
       invalidarOperacoesPush();
       invalidarGravacoesFilaAnteriores();
       avancarSessao((versao) => versao + 1);
       setUsuario(detail);
+      setTentativaAutorizacao((n) => n + 1);
     };
     window.addEventListener(EVENTO_SESSAO_EXPIRADA, aoExpirarSessao);
     window.addEventListener(EVENTO_AUTORIZACAO_ATUALIZADA, aoAtualizarAutorizacao);
