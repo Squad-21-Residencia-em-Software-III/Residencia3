@@ -78,9 +78,13 @@ Perfis: `ADMINISTRADOR` e `GESTOR_FROTA` (só frota administrativa). O Gestor SV
 | `GET /api/multas/:id/conferencias` | Histórico de até 200 registros; `antes_em` e `antes_id` permitem buscar a página anterior em ordem de consulta e ID, revalidando o acesso |
 | `POST /api/multas/:id/conferencias` | Registra conferência manual (`201`) e devolve `{ conferencia, verificacao }` |
 
-`de` e `ate` são dias civis inclusivos (`[de 00:00, ate+1 00:00)` em Brasília). `ordenar`: `infracao_desc`
-(padrão), `infracao_asc`, `vencimento_asc` (sem vencimento por último) e `valor_desc`, sempre com
-desempate por ID. Filtro inválido ou desconhecido retorna `400`.
+`de` e `ate` são dias civis inclusivos (`[de 00:00, ate+1 00:00)` em Brasília). `ordenar` aceita
+`<coluna>_asc` ou `<coluna>_desc` para as colunas da tabela: `codigo`, `infracao` (data/hora; `infracao_desc` é o
+padrão), `veiculo` (placa histórica), `condutor`, `descricao` (auto de infração ou descrição), `valor`, `pontos`,
+`status` (pendente, pago, cancelado) e `verificacao` (não verificada primeiro); além de `vencimento_asc`.
+Valores ausentes vão por último e o desempate é a infração mais recente, depois o ID. Na frota administrativa,
+condutor fora do quadro FROTA (vínculo restrito) é ordenado como sem condutor, para o nome não vazar pela ordem.
+Filtro inválido ou desconhecido retorna `400`.
 
 Corpo do `POST` (campos desconhecidos são recusados):
 

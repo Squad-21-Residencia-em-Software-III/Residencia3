@@ -79,8 +79,29 @@ export type SituacaoVencimento = (typeof SITUACOES_VENCIMENTO)[number];
 /** Janela de "próxima do vencimento" (dias corridos, inclusiva). Provisória até aprovação da matriz de avisos. */
 export const DIAS_VENCIMENTO_PROXIMO = 7;
 
-export const ORDENACOES_MULTAS = ['infracao_desc', 'infracao_asc', 'vencimento_asc', 'valor_desc'] as const;
-export type OrdenacaoMultas = (typeof ORDENACOES_MULTAS)[number];
+/** Colunas da listagem de multas que a API ordena (`infracao` = data/hora da infração). */
+export const COLUNAS_ORDENACAO_MULTAS = [
+  'codigo',
+  'infracao',
+  'veiculo',
+  'condutor',
+  'descricao',
+  'valor',
+  'pontos',
+  'status',
+  'verificacao',
+] as const;
+export type ColunaOrdenacaoMultas = (typeof COLUNAS_ORDENACAO_MULTAS)[number];
+
+/**
+ * Valores de `ordenar`: `<coluna>_<asc|desc>` para cada coluna da tabela, além de `vencimento_asc`.
+ * Os valores antigos (`infracao_desc`, `infracao_asc`, `vencimento_asc`, `valor_desc`) seguem válidos.
+ */
+export const ORDENACOES_MULTAS = [
+  ...COLUNAS_ORDENACAO_MULTAS.flatMap((c) => [`${c}_asc`, `${c}_desc`] as const),
+  'vencimento_asc',
+] as const satisfies readonly string[];
+export type OrdenacaoMultas = `${ColunaOrdenacaoMultas}_${'asc' | 'desc'}` | 'vencimento_asc';
 
 export interface FonteConferenciaInfo {
   codigo: CodigoFonteConferencia;

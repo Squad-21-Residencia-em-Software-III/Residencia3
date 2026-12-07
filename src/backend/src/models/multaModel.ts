@@ -8,6 +8,7 @@ import {
   SITUACOES_VENCIMENTO,
   SITUACOES_VERIFICACAO,
   type CanalConferencia,
+  type ColunaOrdenacaoMultas,
   type FonteConferenciaManual,
   type OrdenacaoMultas,
   type OrigemVerificacao,
@@ -331,14 +332,46 @@ function aplicarFiltros(q: Knex.QueryBuilder, filtros: FiltrosListagemMultas, ap
   if (filtros.ate) q.whereRaw('m.data_infracao < ((?::date + 1)::timestamp AT TIME ZONE ?)', [filtros.ate, FUSO_MULTAS]);
 }
 
-function aplicarOrdenacao(q: Knex.QueryBuilder, ordenar: OrdenacaoMultas = 'infracao_desc'): void {
-  if (ordenar === 'infracao_asc') {
-    q.orderBy('m.data_infracao', 'asc').orderBy('m.id', 'asc');
+// Expressões fixas (nunca texto do cliente): o valor de `ordenar` já foi validado contra a whitelist.
+const EXPRESSAO_ORDENACAO: Record<Exclude<ColunaOrdenacaoMultas, 'condutor'>, string> = {
+  codigo: 'm.id',
+  infracao: 'm.data_infracao',
+  veiculo: 'm.placa_veiculo',
+  descricao: "lower(coalesce(m.id_infracao, m.descricao, ''))",
+  valor: 'm.valor',
+  pontos: 'm.pontos',
+  status: "CASE m.status_pagamento WHEN 'PENDENTE' THEN 0 WHEN 'PAGO' THEN 1 WHEN 'CANCELADO' THEN 2 ELSE 3 END",
+  verificacao: `CASE m.situacao_verificacao
+      WHEN 'NAO_VERIFICADA' THEN 0 WHEN 'IDENTIFICACAO_ALTERADA' THEN 1 WHEN 'INCONCLUSIVA' THEN 2
+      WHEN 'CONFERIDA_COM_DIVERGENCIA' THEN 3 WHEN 'CONFERIDA_MANUALMENTE' THEN 4 WHEN 'CONFIRMADA_INTEGRACAO' THEN 5
+      ELSE 6 END`,
+};
+
+function aplicarOrdenacao(q: Knex.QueryBuilder, ordenar: OrdenacaoMultas = 'infracao_desc', apenasAdministrativa = false): void {
+  if (ordenar === 'vencimento_asc') {
+    q.orderByRaw('m.data_vencimento ASC NULLS LAST').orderBy('m.data_infracao', 'desc').orderBy('m.id', 'desc');
     return;
   }
-  if (ordenar === 'vencimento_asc') q.orderByRaw('m.data_vencimento ASC NULLS LAST');
-  if (ordenar === 'valor_desc') q.orderBy('m.valor', 'desc');
-  q.orderBy('m.data_infracao', 'desc').orderBy('m.id', 'desc');
+  const separador = ordenar.lastIndexOf('_');
+  const coluna = ordenar.slice(0, separador) as ColunaOrdenacaoMultas;
+  const sentido = ordenar.slice(separador + 1) === 'asc' ? 'ASC' : 'DESC';
+  if (coluna === 'condutor') {
+    // Nome do condutor no escopo do perfil: na frota administrativa, condutores fora do quadro FROTA
+    // são vínculo restrito e não podem influenciar a ordem (entram como sem nome, no fim).
+    q.orderByRaw(
+      `(SELECT lower(mu.nome) FROM motoristas mot JOIN usuarios mu ON mu.id = mot.usuario_id
+         WHERE mot.id = m.motorista_id AND (? = false OR mot.tipo_motorista = 'FROTA')) ${sentido} NULLS LAST`,
+      [apenasAdministrativa]
+    );
+  } else if (coluna === 'infracao' || coluna === 'codigo') {
+    // Colunas obrigatórias: mesma forma da ordenação padrão de antes (data_infracao DESC, id DESC).
+    q.orderBy(EXPRESSAO_ORDENACAO[coluna], sentido === 'ASC' ? 'asc' : 'desc');
+  } else {
+    q.orderByRaw(`${EXPRESSAO_ORDENACAO[coluna]} ${sentido} NULLS LAST`);
+  }
+  // Desempate estável: infração mais recente primeiro (na própria coluna de data/código, segue a direção pedida)
+  if (coluna === 'infracao') q.orderBy('m.id', sentido === 'ASC' ? 'asc' : 'desc');
+  else if (coluna !== 'codigo') q.orderBy('m.data_infracao', 'desc').orderBy('m.id', 'desc');
 }
 
 function normalizarAcompanhamento({
@@ -488,7 +521,7 @@ export const multaModel = {
       .from(consultaAcompanhamento(conexao, apenasAdministrativa, hoje).as('m'))
       .select('m.*')
       .modify((q) => aplicarFiltros(q, filtros, apenasAdministrativa))
-      .modify((q) => aplicarOrdenacao(q, filtros.ordenar))
+      .modify((q) => aplicarOrdenacao(q, filtros.ordenar, apenasAdministrativa))
 
       .modify((q) => { if (filtros.pagina && filtros.pagina > 1) q.offset((filtros.pagina - 1) * normalizarLimite(limite)); })
       .limit(normalizarLimite(limite));

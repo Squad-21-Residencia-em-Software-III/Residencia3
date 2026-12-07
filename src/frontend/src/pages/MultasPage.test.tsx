@@ -314,4 +314,55 @@ describe('Acompanhamento de vencimentos e verificação na tela de Multas', () =
     fireEvent.click(screen.getByRole('button', { name: 'Próxima página' }));
     await vi.waitFor(() => expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ pagina: '2' })));
   });
+
+  it('ordena pela infração mais recente por padrão e envia a coluna clicada ao servidor', async () => {
+    render(<MultasPage />);
+    await screen.findByText('Vence hoje');
+
+    expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ ordenar: 'infracao_desc', pagina: '1' }));
+    expect(screen.getByRole('columnheader', { name: /^Data\/Hora/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.getByRole('columnheader', { name: /^Ações/ })).not.toHaveAttribute('aria-sort');
+
+    const colunas = [
+      ['ID', 'codigo'], ['Veículo', 'veiculo'], ['Condutor', 'condutor'], ['Infração / Órgão', 'descricao'],
+      ['Valor', 'valor'], ['Pontos', 'pontos'], ['Status', 'status'], ['Verificação', 'verificacao'],
+    ] as const;
+    for (const [rotulo, coluna] of colunas) {
+      fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${rotulo}`) }));
+      await vi.waitFor(() =>
+        expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ ordenar: `${coluna}_asc` })),
+      );
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /^Verificação/ }));
+    await vi.waitFor(() =>
+      expect(mocks.listarMultas).toHaveBeenLastCalledWith(expect.objectContaining({ ordenar: 'verificacao_desc' })),
+    );
+    expect(screen.getByLabelText('Ordenar multas')).toHaveDisplayValue('Verificação (decrescente)');
+
+    fireEvent.change(screen.getByLabelText('Ordenar multas'), { target: { value: 'valor_desc' } });
+    await vi.waitFor(() =>
+      expect(screen.getByRole('columnheader', { name: /^Valor/ })).toHaveAttribute('aria-sort', 'descending'),
+    );
+  });
+
+  it('abre os detalhes ao clicar na multa e não abre pelos botões da coluna Ações', async () => {
+    mocks.podeGerenciar = true;
+    render(<MultasPage />);
+    await screen.findByText('Vence hoje');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }));
+    expect(screen.getByRole('alertdialog', { name: 'Excluir multa' })).toBeInTheDocument();
+    expect(screen.queryByText('Auto de infração')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+
+    const linha = screen.getByText('A777').closest('tr')!;
+    fireEvent.click(linha);
+    expect(await screen.findByText('Auto de infração')).toBeVisible();
+    expect(linha).toHaveAttribute('data-selecionada');
+    expect(screen.getByText('Grave')).toBeVisible();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Excluir' }).at(-1)!);
+    expect(await screen.findByRole('alertdialog', { name: 'Excluir multa' })).toBeInTheDocument();
+  });
 });
