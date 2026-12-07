@@ -24,6 +24,27 @@ import { veiculoModel } from '../models/veiculoModel';
 
 const VEICULO_NAO_VINCULADO = 'Este veículo não está vinculado a uma viagem sua em andamento ou agendada';
 
+function normalizarValorEditavel(campo: keyof CamposEditaveisAbastecimento, valor: unknown): unknown {
+  if (valor == null) return valor;
+  if (campo === 'data_abastecimento') {
+    if (valor instanceof Date) {
+      if (Number.isNaN(valor.getTime())) throw new TypeError('Data de abastecimento inválida');
+      // O parser de DATE do pg cria meia-noite local; os getters preservam o dia civil sem UTC.
+      return [
+        String(valor.getFullYear()).padStart(4, '0'),
+        String(valor.getMonth() + 1).padStart(2, '0'),
+        String(valor.getDate()).padStart(2, '0'),
+      ].join('-');
+    }
+    if (typeof valor === 'string') return valor.slice(0, 10);
+    throw new TypeError('Data de abastecimento inválida');
+  }
+  if (campo === 'litros' || campo === 'valor_total') return Number(valor).toFixed(2);
+  if (campo === 'quilometragem' || campo === 'motorista_id') return Number(valor);
+  if (campo === 'posto_combustivel') return String(valor).trim();
+  return valor;
+}
+
 // O motorista só atua sobre os veículos das próprias viagens/ordens ativas (DVP: "veículos a ele vinculados")
 async function garantirVeiculoVinculado(
   usuarioId: number,
@@ -322,16 +343,8 @@ export const abastecimentoService = {
 
       const campos: CamposEditaveisAbastecimento = {};
 
-      const normalizar = (campo: keyof CamposEditaveisAbastecimento, valor: unknown): unknown => {
-        if (valor == null) return valor;
-        if (campo === 'data_abastecimento') return String(valor).slice(0, 10);
-        if (campo === 'litros' || campo === 'valor_total') return Number(valor).toFixed(2);
-        if (campo === 'quilometragem' || campo === 'motorista_id') return Number(valor);
-        if (campo === 'posto_combustivel') return String(valor).trim();
-        return valor;
-      };
       const mudou = (campo: keyof CamposEditaveisAbastecimento, novo: unknown) =>
-        normalizar(campo, registro[campo]) !== normalizar(campo, novo);
+        normalizarValorEditavel(campo, registro[campo]) !== normalizarValorEditavel(campo, novo);
       if (dados.data_abastecimento !== undefined && mudou('data_abastecimento', dados.data_abastecimento)) campos.data_abastecimento = dados.data_abastecimento;
       if (dados.quilometragem !== undefined && mudou('quilometragem', dados.quilometragem)) campos.quilometragem = dados.quilometragem;
       if (dados.litros !== undefined && mudou('litros', dados.litros)) campos.litros = dados.litros;
@@ -386,17 +399,9 @@ export const abastecimentoService = {
         return registroAtual;
       }
 
-      const formatarValorAuditado = (campo: string, valor: unknown) => {
-        if (valor == null) return valor;
-        if (campo === 'data_abastecimento') return String(valor).slice(0, 10);
-        if (campo === 'litros' || campo === 'valor_total') return Number(valor).toFixed(2);
-        if (campo === 'quilometragem' || campo === 'motorista_id') return Number(valor);
-        if (campo === 'posto_combustivel') return String(valor).trim();
-        return valor;
-      };
       const alteracoes = Object.fromEntries(Object.keys(campos).sort().map((campo) => [campo, {
-        antes: formatarValorAuditado(campo, registro[campo as keyof CamposEditaveisAbastecimento]),
-        depois: formatarValorAuditado(campo, campos[campo as keyof CamposEditaveisAbastecimento]),
+        antes: normalizarValorEditavel(campo as keyof CamposEditaveisAbastecimento, registro[campo as keyof CamposEditaveisAbastecimento]),
+        depois: normalizarValorEditavel(campo as keyof CamposEditaveisAbastecimento, campos[campo as keyof CamposEditaveisAbastecimento]),
       }]));
       const atualizado = await abastecimentoModel.atualizar(registro.id, campos, trx);
 

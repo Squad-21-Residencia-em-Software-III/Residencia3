@@ -26,6 +26,7 @@ exports.up = async (knex) => {
          AND au.modulo = 'VEICULOS'
          AND au.usuario_id IS NOT NULL
        WHERE a.registrado_por_id IS NULL
+         AND a.excluido_em IS NULL
        GROUP BY a.id
       HAVING COUNT(*) = 1
     )

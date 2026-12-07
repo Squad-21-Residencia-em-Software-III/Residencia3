@@ -2,7 +2,7 @@
 
 ## Sequência e pré-requisitos
 
-A migration `20261207130000_abastecimentos_autoria_auditoria.js` depende do schema atual de `abastecimentos` e `auditorias`, incluindo as migrations anteriores até `20261207120000`. Ela é aditiva e executa dentro da transação do Knex. Faça primeiro a validação em um banco descartável local e depois em homologação com backup recente e a janela operacional aprovada.
+A migration `20261207130000_abastecimentos_autoria_auditoria.js` depende do schema atual de `abastecimentos` e `auditorias`; a migration `20261207120000_abastecimentos_edicao_exclusao_logica` precisa estar aplicada antes dela. Ela é aditiva e executa dentro da transação do Knex. Se um ambiente estiver no estado intermediário (12 aplicada, 13 pendente), aplique a 13 pela sequência normal, após backup recente e na janela operacional aprovada; não desative triggers nem reative registros para preparar o backfill. Se a migration 13 já constar aplicada em `knex_migrations`, não a reverta nem reaplique: a correção da migration destina-se a instalações em que ela esteja pendente ou cuja execução tenha falhado sem ser registrada.
 
 Use as credenciais administrativas de migration do fluxo normal da aplicação; nunca use a role `app` para aplicar DDL:
 
@@ -18,7 +18,7 @@ O provisionamento reaplica as permissões de mínimo privilégio depois das alte
 
 ## Efeito sobre o legado
 
-A migration preenche `registrado_por_id` apenas quando há exatamente um evento de criação compatível na auditoria, com usuário identificado. Ausência, duplicidade ou divergência de evidência deixa o campo nulo. Não faça atualização manual para inferir autoria a partir de `motorista_id`. Esses registros permanecem consultáveis, mas motoristas não podem editá-los ou excluí-los; gestores competentes e administradores mantêm as permissões da matriz.
+A migration preenche `registrado_por_id` apenas em registros ativos (`excluido_em IS NULL`) quando há exatamente um evento de criação compatível na auditoria, com usuário identificado. Ausência, duplicidade ou divergência de evidência deixa o campo nulo. Registros já excluídos também permanecem com autor nulo: o trigger da migration 12 bloqueia qualquer UPDATE sobre eles, então o backfill os ignora sem suspender proteção, reativar linhas ou inferir autoria. Não faça atualização manual para inferir autoria a partir de `motorista_id`. Registros sem autor continuam consultáveis, mas motoristas não podem editá-los ou excluí-los; gestores competentes e administradores mantêm as permissões da matriz.
 
 Novos lançamentos exigem o usuário autenticado em `registrado_por_id`. Trigger impede inserir sem esse autor ou trocar a autoria depois. As edições gravam valores anteriores e posteriores no campo JSONB `auditorias.detalhes` dentro da mesma transação da atualização. A migration não remove nem converte registros de abastecimento.
 

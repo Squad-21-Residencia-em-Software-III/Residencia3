@@ -185,15 +185,47 @@ describe.skipIf(!habilitado)('Abastecimentos: edição e exclusão lógica (Post
     expect((await db('abastecimentos').where({ id: doDono }).first()).excluido_por).toBe(dono.autor.id);
   });
 
-  it('trata PATCH sem mudança como no-op sem UPDATE de auditoria', async () => {
+  it('trata PATCH com a mesma data como no-op e audita uma alteração real de data', async () => {
     const gestor = await usuario('GESTOR_FROTA');
     const m = await motorista();
     const v = await veiculo();
-    const alvo = await lancar(v, m.id, 1000, gestor.id);;
+    const alvo = await lancar(v, m.id, 1000, gestor.id);
 
-    const atual = await abastecimentoService.atualizar(alvo, { motorista_id: m.id, litros: 30 }, gestor);
-    expect(Number(atual.litros)).toBe(30);
-    expect(await db('auditorias').where({ usuario_id: gestor.id }).where('acao', 'like', `EDITOU_ABASTECIMENTO id=${alvo} %`)).toHaveLength(0);
+    const original = await db('abastecimentos').where({ id: alvo }).first('data_abastecimento');
+    expect(original.data_abastecimento).toBeInstanceOf(Date);
+    const versaoAntes = await db('abastecimentos')
+      .where({ id: alvo })
+      .select(db.raw('xmin::text AS xmin'))
+      .first();
+
+    await abastecimentoService.atualizar(alvo, { data_abastecimento: '2026-12-01' }, gestor);
+
+    const versaoDepois = await db('abastecimentos')
+      .where({ id: alvo })
+      .select(db.raw('xmin::text AS xmin'))
+      .first();
+    expect(versaoDepois.xmin).toBe(versaoAntes.xmin);
+    expect(await db('auditorias')
+      .where({ usuario_id: gestor.id })
+      .where('acao', 'like', 'EDITOU_ABASTECIMENTO id=' + alvo + ' %')).toHaveLength(0);
+
+    await abastecimentoService.atualizar(alvo, { data_abastecimento: '2026-12-02' }, gestor);
+
+    const atualizada = await db('abastecimentos').where({ id: alvo }).first('data_abastecimento');
+    expect(atualizada.data_abastecimento).toBeInstanceOf(Date);
+    expect([
+      String(atualizada.data_abastecimento.getFullYear()).padStart(4, '0'),
+      String(atualizada.data_abastecimento.getMonth() + 1).padStart(2, '0'),
+      String(atualizada.data_abastecimento.getDate()).padStart(2, '0'),
+    ].join('-')).toBe('2026-12-02');
+    const auditoria = await db('auditorias')
+      .where({ usuario_id: gestor.id })
+      .where('acao', 'like', 'EDITOU_ABASTECIMENTO id=' + alvo + ' %')
+      .first('detalhes');
+    expect(auditoria.detalhes).toMatchObject({
+      abastecimento_id: alvo,
+      alteracoes: { data_abastecimento: { antes: '2026-12-01', depois: '2026-12-02' } },
+    });
   });
 
   it('o Gestor de Frota não altera abastecimento de veículo SVO', async () => {
