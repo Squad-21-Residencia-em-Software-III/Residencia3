@@ -37,7 +37,7 @@ export default function EquipePage() {
       {/* Seletor de Abas - Alinhado à esquerda, visual de pílulas com alto contraste, sem contadores */}
       {(isAdmin || podeGerenciarEquipesSvo) && (
         <div className="flex items-center">
-          <div className="inline-flex items-center rounded-xl bg-slate-200/70 p-1.5 border border-slate-300/50 shadow-2xs">
+          <div className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-xl border border-slate-300/50 bg-slate-200/70 p-1.5 shadow-2xs">
             <button
               type="button"
               onClick={() => mudarAba('motoristas')}
