@@ -241,10 +241,10 @@ export default function AcompanharSolicitacaoPage() {
       <meta name="robots" content="noindex, nofollow" />
       <section className="flex flex-col gap-5" aria-labelledby={idTitulo}>
         <div>
-          <h1 id={idTitulo} className="font-display text-2xl font-extrabold tracking-tight text-slate-900">
+          <h1 id={idTitulo} className="font-display text-2xl font-extrabold tracking-tight text-text">
             Acompanhar solicitação
           </h1>
-          <p className="mt-1 text-sm leading-relaxed text-slate-600">
+          <p className="mt-1 text-sm leading-relaxed text-text-muted">
             Informe o protocolo e o segredo que você recebeu ao registrar o chamado. Não é preciso fazer login. Por
             segurança, não mostramos dados pessoais nem detalhes internos do atendimento.
           </p>
@@ -290,7 +290,7 @@ export default function AcompanharSolicitacaoPage() {
                   onClick={() => setMostrarSegredo((atual) => !atual)}
                   aria-label={mostrarSegredo ? 'Ocultar segredo' : 'Mostrar segredo'}
                   aria-pressed={mostrarSegredo}
-                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-500 hover:text-slate-700"
+                  className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-text-muted hover:text-text-strong"
                 >
                   {mostrarSegredo ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
                 </button>
@@ -328,18 +328,18 @@ export default function AcompanharSolicitacaoPage() {
             <Card className="p-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">Protocolo</p>
-                  <p className="font-display text-lg font-bold break-all text-slate-900">{resultado.protocolo}</p>
+                  <p className="text-xs font-semibold tracking-wide text-text-muted uppercase">Protocolo</p>
+                  <p className="font-display text-lg font-bold break-all text-text">{resultado.protocolo}</p>
                 </div>
                 <Badge tone={apresentacao.tom}>{apresentacao.rotulo}</Badge>
               </div>
 
-              <p className="mt-4 text-sm leading-relaxed text-slate-700">{apresentacao.explicacao}</p>
+              <p className="mt-4 text-sm leading-relaxed text-text-strong">{apresentacao.explicacao}</p>
               {resultado.mensagemPublica && (
-                <p className="mt-2 text-sm leading-relaxed font-medium break-words text-slate-800">{resultado.mensagemPublica}</p>
+                <p className="mt-2 text-sm leading-relaxed font-medium break-words text-text">{resultado.mensagemPublica}</p>
               )}
-              {atualizadoEm && <p className="mt-4 text-xs text-slate-500">Atualizado em {atualizadoEm}</p>}
-              {expiraEm && <p className="mt-1 text-xs text-slate-500">Consulta disponível até {expiraEm}</p>}
+              {atualizadoEm && <p className="mt-4 text-xs text-text-muted">Atualizado em {atualizadoEm}</p>}
+              {expiraEm && <p className="mt-1 text-xs text-text-muted">Consulta disponível até {expiraEm}</p>}
 
               <div className="mt-5 flex flex-col gap-2 sm:flex-row">
                 <Button ref={atualizarRef} variant="outline" onClick={() => void consultar()} disabled={botaoDesativado}>

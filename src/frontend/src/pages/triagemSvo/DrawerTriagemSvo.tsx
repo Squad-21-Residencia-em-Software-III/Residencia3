@@ -43,8 +43,8 @@ interface DrawerTriagemSvoProps {
 function Campo({ rotulo, children, className }: { rotulo: string; children: ReactNode; className?: string }) {
   return (
     <div className={className}>
-      <dt className="text-xs font-semibold tracking-wide text-slate-500 uppercase">{rotulo}</dt>
-      <dd className="mt-1 text-sm break-words whitespace-pre-line text-slate-800">{children}</dd>
+      <dt className="text-xs font-semibold tracking-wide text-text-muted uppercase">{rotulo}</dt>
+      <dd className="mt-1 text-sm break-words whitespace-pre-line text-text">{children}</dd>
     </div>
   );
 }
@@ -683,7 +683,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
         }
       >
         {carregando && !detalhe && (
-          <p className="text-sm text-slate-500" aria-busy="true">
+          <p className="text-sm text-text-muted" aria-busy="true">
             Carregando solicitação...
           </p>
         )}
@@ -882,7 +882,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                   <div className="mt-3 grid gap-3">
                     <Textarea id="cancelamento-justificativa" label="Justificativa interna *" value={justificativaCancelamento} onChange={e => setJustificativaCancelamento(e.target.value)} maxLength={500} disabled={ocupado} />
                     <Textarea id="cancelamento-publico" label="Mensagem pública (opcional)" descricao="Visível ao solicitante: não inclua dados pessoais, de saúde ou informações restritas." value={mensagemCancelamento} onChange={e => setMensagemCancelamento(e.target.value)} maxLength={500} disabled={ocupado} />
-                    {erroCancelamento && <p role="alert" className="text-sm text-rose-700">{erroCancelamento}</p>}
+                    {erroCancelamento && <p role="alert" className="text-sm text-danger-strong">{erroCancelamento}</p>}
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" variant="danger-outline" disabled={ocupado || modoRecusa || dialogoAberto} onClick={() => setDecisaoCancelamento('ACEITO')}>Aceitar cancelamento</Button>
                       <Button size="sm" variant="outline" disabled={ocupado || modoRecusa || dialogoAberto} onClick={() => setDecisaoCancelamento('NEGADO')}>Recusar cancelamento</Button>
@@ -943,14 +943,14 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
               aria-labelledby="ordem-coleta"
               className="rounded-lg border border-divider p-4"
             >
-              <h3 id="ordem-coleta" className="text-sm font-bold text-slate-900">
+              <h3 id="ordem-coleta" className="text-sm font-bold text-text">
                 Ordem de coleta
               </h3>
               {detalhe.ordem ? (
                 <dl className="mt-3 grid gap-4 sm:grid-cols-2">
                   <Campo rotulo="Número">
                     <span className="inline-flex items-center gap-1.5">
-                      <CheckCircle2 size={14} className="text-emerald-600" /> Ordem #
+                      <CheckCircle2 size={14} className="text-success" /> Ordem #
                       {detalhe.ordem.id}
                     </span>
                   </Campo>
@@ -961,7 +961,7 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                   </Campo>
                 </dl>
               ) : (
-                <p className="mt-2 text-sm text-slate-500">
+                <p className="mt-2 text-sm text-text-muted">
                   {detalhe.status === 'EM_TRIAGEM'
                     ? 'A ordem é gerada pelo servidor quando a solicitação é confirmada.'
                     : 'Nenhuma ordem de coleta ativa para esta solicitação.'}
@@ -981,9 +981,9 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
             {modoRecusa && podeConfirmar && (
               <section
                 aria-labelledby="recusa-svo"
-                className="rounded-lg border border-divider bg-slate-50 p-4"
+                className="rounded-lg border border-divider bg-surface-alt p-4"
               >
-                <h3 id="recusa-svo" className="mb-3 text-sm font-bold text-slate-900">
+                <h3 id="recusa-svo" className="mb-3 text-sm font-bold text-text">
                   Recusar solicitação
                 </h3>
                 <p className="mb-2 text-sm">A justificativa interna é restrita à equipe de gestão.</p>
@@ -1000,14 +1000,14 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                   aria-describedby={erroMotivo ? 'motivo-recusa-svo-erro' : undefined}
                   maxLength={MAX_JUSTIFICATIVA_RECUSA_SVO}
                   rows={3}
-                  className="bg-white text-[0.8125rem]"
+                  className="bg-surface text-[0.8125rem]"
                   disabled={ocupado}
                 />
                 {erroMotivo && (
                   <p
                     id="motivo-recusa-svo-erro"
                     role="alert"
-                    className="-mt-2 text-xs font-semibold text-rose-700"
+                    className="-mt-2 text-xs font-semibold text-danger-strong"
                   >
                     {erroMotivo}
                   </p>
@@ -1019,11 +1019,11 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                       value={motivoPublico} onChange={(e) => { setMotivoPublico(e.target.value); setErroMotivoPublico(null); }}
                       required maxLength={500} disabled={ocupado} aria-invalid={Boolean(erroMotivoPublico)}
                       aria-describedby={erroMotivoPublico ? 'motivo-recusa-publico-erro' : undefined} />
-                    {erroMotivoPublico && <p id="motivo-recusa-publico-erro" role="alert" className="text-xs font-semibold text-rose-700">{erroMotivoPublico}</p>}
+                    {erroMotivoPublico && <p id="motivo-recusa-publico-erro" role="alert" className="text-xs font-semibold text-danger-strong">{erroMotivoPublico}</p>}
                   </div>
                 )}
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[0.6875rem] text-slate-500">
+                  <span className="text-[0.6875rem] text-text-muted">
                     {motivo.length}/{MAX_JUSTIFICATIVA_RECUSA_SVO} caracteres
                   </span>
                   <div className="flex gap-2">
@@ -1053,12 +1053,12 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
             {modoExclusao && podeExcluirInterna && (
               <section
                 aria-labelledby="exclusao-svo"
-                className="rounded-lg border border-rose-200 bg-rose-50/60 p-4"
+                className="rounded-lg border border-danger/25 bg-danger-soft p-4"
               >
-                <h3 id="exclusao-svo" className="mb-2 text-sm font-bold text-slate-900">
+                <h3 id="exclusao-svo" className="mb-2 text-sm font-bold text-text">
                   Excluir solicitação SVO
                 </h3>
-                <p className="mb-2 text-sm text-slate-700">
+                <p className="mb-2 text-sm text-text-strong">
                   A solicitação interna será removida da listagem operacional, mantendo o registro,
                   o autor e o motivo gravados na auditoria (exclusão lógica).
                 </p>
@@ -1075,20 +1075,20 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
                   aria-describedby={erroMotivoExclusao ? 'motivo-exclusao-svo-erro' : undefined}
                   maxLength={200}
                   rows={3}
-                  className="bg-white text-[0.8125rem]"
+                  className="bg-surface text-[0.8125rem]"
                   disabled={ocupado}
                 />
                 {erroMotivoExclusao && (
                   <p
                     id="motivo-exclusao-svo-erro"
                     role="alert"
-                    className="-mt-2 text-xs font-semibold text-rose-700"
+                    className="-mt-2 text-xs font-semibold text-danger-strong"
                   >
                     {erroMotivoExclusao}
                   </p>
                 )}
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[0.6875rem] text-slate-500">
+                  <span className="text-[0.6875rem] text-text-muted">
                     {motivoExclusao.length}/200 caracteres
                   </span>
                   <div className="flex gap-2">

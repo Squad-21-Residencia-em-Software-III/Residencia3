@@ -779,7 +779,7 @@ function PainelViagens({
             <tbody>
               {pendentes.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="p-6 text-center text-slate-500">
+                  <td colSpan={4} className="p-6 text-center text-text-muted">
                     {carregandoPendentes
                       ? 'Carregando ordens...'
                       : erroPendentes
@@ -793,7 +793,7 @@ function PainelViagens({
                     <td>
                       <div className="flex flex-col gap-0.5">
                         {o.ordem_id !== null && <IdBadge id={`#${o.ordem_id}`} />}
-                        <span className="text-[0.6875rem] text-slate-500">
+                        <span className="text-[0.6875rem] text-text-muted">
                           Solicitação #{o.solicitacao_id}
                         </span>
                       </div>
@@ -982,7 +982,7 @@ function PainelViagens({
           <tbody>
             {filtradas.length === 0 ? (
               <tr>
-                <td colSpan={somenteProprias ? 6 : 9} className="p-9 text-center text-slate-500">
+                <td colSpan={somenteProprias ? 6 : 9} className="p-9 text-center text-text-muted">
                   {carregando ? textos.carregando : (erroCarga ?? textos.vazio)}
                 </td>
               </tr>
@@ -1009,8 +1009,8 @@ function PainelViagens({
                         className={cn(
                           'rounded px-1.5 py-0.5 text-[0.625rem] font-bold whitespace-nowrap uppercase',
                           v.tipo_operacao === 'ADMINISTRATIVA'
-                            ? 'bg-blue-50 text-blue-700'
-                            : 'bg-violet-50 text-violet-700',
+                            ? 'bg-info-bg text-info'
+                            : 'bg-purple-bg text-purple',
                         )}
                       >
                         {v.tipo_operacao === 'ADMINISTRATIVA' ? 'Frota' : 'SVO'}
@@ -1021,21 +1021,21 @@ function PainelViagens({
                         <div className="flex items-center gap-1.5">
                           <MapPin size={13} className="shrink-0 text-primary" />
                           <span
-                            className="truncate text-xs leading-tight font-semibold text-slate-900"
+                            className="truncate text-xs leading-tight font-semibold text-text"
                             title={v.origem ?? undefined}
                           >
                             {limitarTexto(v.origem, 26)}
                           </span>
                         </div>
                         <div className="flex items-center gap-1 pl-2">
-                          <span className="shrink-0 text-[0.6875rem] text-slate-400">↳</span>
+                          <span className="shrink-0 text-[0.6875rem] text-text-subtle">↳</span>
                           <span
-                            className="truncate text-xs leading-tight text-slate-500"
+                            className="truncate text-xs leading-tight text-text-muted"
                             title={v.destino ?? undefined}
                           >
                             {limitarTexto(v.destino, 26)}
                             {v.tipo_operacao === 'ADMINISTRATIVA' && v.material_sensivel && (
-                              <span className="block text-xs font-semibold text-amber-700">
+                              <span className="block text-xs font-semibold text-warning">
                                 Material sensível
                               </span>
                             )}
@@ -1048,24 +1048,24 @@ function PainelViagens({
                         {v.status === 'AGENDADA' ? (
                           <>
                             <span className="font-semibold text-purple">
-                              <span className="text-[0.6875rem] font-medium text-slate-500">
+                              <span className="text-[0.6875rem] font-medium text-text-muted">
                                 Partida:{' '}
                               </span>
                               {formatarDataHora(v.inicio_previsto ?? v.data_hora_efetiva_saida)}
                             </span>
-                            <span className="text-[0.6875rem] text-slate-500">
+                            <span className="text-[0.6875rem] text-text-muted">
                               Aguardando saída
                             </span>
                           </>
                         ) : (
                           <>
-                            <span className="text-slate-900">
-                              <span className="text-[0.6875rem] text-slate-500">Saída: </span>
+                            <span className="text-text">
+                              <span className="text-[0.6875rem] text-text-muted">Saída: </span>
                               {formatarDataHora(v.data_hora_efetiva_saida)}
                             </span>
                             {v.data_hora_efetiva_chegada ? (
-                              <span className="text-slate-500">
-                                <span className="text-[0.6875rem] text-slate-500">Chegada: </span>
+                              <span className="text-text-muted">
+                                <span className="text-[0.6875rem] text-text-muted">Chegada: </span>
                                 {formatarDataHora(v.data_hora_efetiva_chegada)}
                               </span>
                             ) : (
@@ -1084,7 +1084,7 @@ function PainelViagens({
                       <>
                         <td>
                           <span
-                            className="block max-w-[170px] truncate text-[0.8125rem] font-medium text-slate-900"
+                            className="block max-w-[170px] truncate text-[0.8125rem] font-medium text-text"
                             title={v.motorista_nome}
                           >
                             {v.motorista_nome}
@@ -1093,12 +1093,12 @@ function PainelViagens({
                         <td>
                           <div className="flex flex-col gap-0.5 whitespace-nowrap">
                             <span
-                              className="text-[0.8125rem] leading-tight font-medium text-slate-900"
+                              className="text-[0.8125rem] leading-tight font-medium text-text"
                               title={v.veiculo_modelo}
                             >
                               {v.veiculo_modelo}
                             </span>
-                            <span className="w-fit rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-slate-600">
+                            <span className="w-fit rounded border border-border bg-surface-alt px-1.5 py-0.5 font-mono text-[0.6875rem] font-semibold text-text-muted">
                               {v.veiculo_placa}
                             </span>
                           </div>
@@ -1107,22 +1107,22 @@ function PainelViagens({
                           <div className="flex flex-col gap-0.5 whitespace-nowrap">
                             {kmRodados !== null ? (
                               <>
-                                <span className="text-xs font-bold text-emerald-700">
+                                <span className="text-xs font-bold text-success">
                                   {kmRodados} km rodados
                                 </span>
-                                <span className="font-mono text-[0.625rem] text-slate-500">
+                                <span className="font-mono text-[0.625rem] text-text-muted">
                                   {v.km_inicial?.toLocaleString('pt-BR')} →{' '}
                                   {v.km_final?.toLocaleString('pt-BR')} km
                                 </span>
                               </>
                             ) : (
                               <>
-                                <span className="text-xs font-semibold text-slate-900">
+                                <span className="text-xs font-semibold text-text">
                                   {v.km_inicial !== null
                                     ? `${v.km_inicial.toLocaleString('pt-BR')} km`
                                     : '—'}
                                 </span>
-                                <span className="text-[0.625rem] text-slate-500">
+                                <span className="text-[0.625rem] text-text-muted">
                                   Odômetro inicial
                                 </span>
                               </>
@@ -1134,7 +1134,7 @@ function PainelViagens({
                     <td>
                       <Badge tone={obterBadgeToneStatus(v.status)}>{rotuloStatusViagem(v)}</Badge>
                       {isSvo && v.status === 'AGENDADA' && v.inicio_previsto && (
-                        <span className="block text-xs text-slate-500">
+                        <span className="block text-xs text-text-muted">
                           {v.liberada_em ? 'Liberada para saída' : 'Aguardando liberação'}
                         </span>
                       )}
@@ -1238,7 +1238,7 @@ function PainelViagens({
                         )}
                         <button
                           type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 transition-all duration-200 group-hover:translate-x-0.5 group-hover:bg-primary/10 group-hover:text-primary focus-visible:ring-2 focus-visible:ring-primary"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-all duration-200 group-hover:translate-x-0.5 group-hover:bg-primary/10 group-hover:text-primary focus-visible:ring-2 focus-visible:ring-primary"
                           title="Ver detalhes da viagem"
                           aria-label="Ver detalhes da viagem"
                           onClick={(e) => {

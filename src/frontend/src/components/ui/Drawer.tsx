@@ -113,12 +113,12 @@ export function Drawer({
         <div className="flex shrink-0 items-start justify-between border-b border-divider px-6 py-5">
           <div className="min-w-0 pr-4">
             <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 id={idTitulo} className="font-display text-xl font-bold tracking-tight text-slate-900">
+              <h2 id={idTitulo} className="font-display text-xl font-bold tracking-tight text-text">
                 {title}
               </h2>
             </div>
             {subtitle && (
-              <p id={idSubtitulo} className="mt-1 text-xs text-slate-500 font-sans">
+              <p id={idSubtitulo} className="mt-1 text-xs text-text-muted font-sans">
                 {subtitle}
               </p>
             )}
@@ -129,7 +129,7 @@ export function Drawer({
             aria-label="Fechar painel"
             data-fechar-dialogo
             disabled={bloquearFechamento}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-slate-400 transition-colors hover:bg-surface-hover hover:text-slate-700 disabled:opacity-60 [[data-layout=motorista]_&]:size-11"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-text-subtle transition-colors hover:bg-surface-hover hover:text-text-strong disabled:opacity-60 [[data-layout=motorista]_&]:size-11"
           >
             <CloseIcon size={16} />
           </button>

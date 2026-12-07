@@ -55,11 +55,11 @@ export function CampoFotoOdometro({ fase, arquivo, erro, validando, onChange, ob
   const bloqueado = disabled || validando;
 
   return (
-    <fieldset className="mb-4 min-w-0 rounded-md border border-slate-200 p-3 md:p-4" aria-describedby={idAjuda}>
-      <legend className="px-1 text-[0.8125rem] font-semibold text-slate-800">
+    <fieldset className="mb-4 min-w-0 rounded-md border border-border p-3 md:p-4" aria-describedby={idAjuda}>
+      <legend className="px-1 text-[0.8125rem] font-semibold text-text">
         Foto do odômetro na {rotuloFase}{obrigatoria ? ' *' : ' (opcional)'}
       </legend>
-      <p id={idAjuda} className="mb-3 text-xs text-slate-500">
+      <p id={idAjuda} className="mb-3 text-xs text-text-muted">
         Fotografe o painel com os números legíveis, sem reflexo. {DESCRICAO_FORMATOS}, até{' '}
         {TAMANHO_MAXIMO_FOTO_MB} MB. Se a câmera não abrir, escolha uma foto na galeria.
       </p>
@@ -98,7 +98,7 @@ export function CampoFotoOdometro({ fase, arquivo, erro, validando, onChange, ob
             src={previa}
             alt={`Prévia da foto do odômetro na ${rotuloFase}`}
             className={cn(
-              'w-full rounded-md border border-slate-200 bg-slate-50 object-contain',
+              'w-full rounded-md border border-border bg-surface-alt object-contain',
               ampliada ? 'max-h-[70dvh]' : 'max-h-56',
             )}
           />
@@ -152,7 +152,7 @@ export function CampoFotoOdometro({ fase, arquivo, erro, validando, onChange, ob
           </Button>
         </div>
 
-      <p className={validando ? 'mt-2 text-xs text-slate-500' : 'sr-only'} role="status">
+      <p className={validando ? 'mt-2 text-xs text-text-muted' : 'sr-only'} role="status">
         {validando ? 'Verificando a foto...' : arquivo ? `Foto selecionada: ${arquivo.name}` : fotoRemovida ? 'Foto removida.' : ''}
       </p>
     </fieldset>

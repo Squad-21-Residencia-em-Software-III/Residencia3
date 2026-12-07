@@ -233,7 +233,7 @@ export function ModalManutencoesVeiculo({
             <PlacaMercosul placa={veiculoAtual.placa} size="sm" />
             <div>
               <div className="flex items-center gap-2">
-                <span className="font-display text-sm font-bold text-slate-900">
+                <span className="font-display text-sm font-bold text-text">
                   {veiculoAtual.modelo}
                 </span>
                 <span
@@ -241,7 +241,7 @@ export function ModalManutencoesVeiculo({
                     'rounded px-2 py-0.5 text-[0.625rem] font-bold tracking-wide uppercase',
                     veiculoAtual.tipo_frota === 'SVO'
                       ? 'bg-purple-bg text-purple'
-                      : 'bg-blue-50 text-blue-700',
+                      : 'bg-info-bg text-info',
                   )}
                 >
                   Frota {veiculoAtual.tipo_frota}
@@ -282,7 +282,7 @@ export function ModalManutencoesVeiculo({
           </div>
 
           <div className="flex flex-col items-center justify-center rounded-xl border border-border bg-surface p-3.5 text-center shadow-2xs">
-            <div className="font-display text-lg font-bold tracking-tight text-slate-900">
+            <div className="font-display text-lg font-bold tracking-tight text-text">
               {totais.totalQtd}
             </div>
             <div className="mt-0.5 text-xs text-text-muted">
@@ -294,7 +294,7 @@ export function ModalManutencoesVeiculo({
             <div
               className={cn(
                 'font-display text-lg font-bold tracking-tight',
-                totais.emAndamento > 0 ? 'text-rose-600' : 'text-emerald-600',
+                totais.emAndamento > 0 ? 'text-danger' : 'text-success',
               )}
             >
               {totais.emAndamento > 0 ? `${totais.emAndamento} Em Andamento` : 'Frota Liberada'}
@@ -310,10 +310,10 @@ export function ModalManutencoesVeiculo({
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
               <div className="flex items-center gap-2">
                 <ClipboardList size={16} className="text-primary" />
-                <h3 className="font-display text-sm font-bold text-slate-900">
+                <h3 className="font-display text-sm font-bold text-text">
                   Histórico de Manutenções
                 </h3>
-                <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-600">
+                <span className="rounded-full bg-neutral-bg px-2 py-0.5 text-xs font-semibold text-text-muted">
                   {manutencoes.length}
                 </span>
               </div>
@@ -423,7 +423,7 @@ export function ModalManutencoesVeiculo({
                                     {operacaoEmAndamento === 'inicio' ? 'Iniciando...' : 'Iniciar'}
                                   </Button>
                                 ) : (
-                                  <span className="text-xs font-semibold text-slate-400 select-none pr-2">
+                                  <span className="text-xs font-semibold text-text-subtle select-none pr-2">
                                     —
                                   </span>
                                 )}
@@ -447,14 +447,14 @@ export function ModalManutencoesVeiculo({
                   type="button"
                   onClick={voltarAoHistorico}
                   disabled={emOperacao}
-                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-slate-600 transition-colors hover:bg-surface-hover hover:text-slate-900"
+                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-text-muted transition-colors hover:bg-surface-hover hover:text-text"
                   title="Voltar ao histórico"
                   aria-label="Voltar ao histórico"
                 >
                   <ArrowLeft size={14} />
                 </button>
                 <div>
-                  <h3 className="font-display text-sm font-bold text-slate-900">
+                  <h3 className="font-display text-sm font-bold text-text">
                     Registrar Nova Manutenção
                   </h3>
                   <p className="text-xs text-text-muted">

@@ -21,8 +21,8 @@ interface SeletorEquipeSvoProps {
 export function SeletorEquipeSvo({ equipes, carregando, erro, valor, onChange }: SeletorEquipeSvoProps) {
   if (carregando) {
     return (
-      <div className="mt-3.5 flex items-center gap-2 text-xs text-slate-500" data-testid="equipes-carregando">
-        <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-slate-400 border-t-transparent" />
+      <div className="mt-3.5 flex items-center gap-2 text-xs text-text-muted" data-testid="equipes-carregando">
+        <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-border-strong border-t-transparent" />
         Carregando equipes do SVO...
       </div>
     );
@@ -58,7 +58,7 @@ export function SeletorEquipeSvo({ equipes, carregando, erro, valor, onChange }:
           Nenhuma equipe disponível no momento. A ordem pode ser alocada sem equipe.
         </Alert>
       ) : (
-        <p className="-mt-2 text-xs text-slate-500">{equipes.length} equipe(s) disponível(is) para o período consultado.</p>
+        <p className="-mt-2 text-xs text-text-muted">{equipes.length} equipe(s) disponível(is) para o período consultado.</p>
       )}
     </div>
   );

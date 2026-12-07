@@ -235,7 +235,7 @@ export default function HomePage() {
               label="Ordens SVO aguardando alocação"
               value={exibir(totalOrdensSvoAguardando)}
               tone="warning"
-              icon={<Clock size={20} className="text-amber-600" />}
+              icon={<Clock size={20} className="text-warning" />}
               subtitle={metricasApi ? 'Alocar veículo e equipe' : carregando ? 'Carregando…' : 'Indicador indisponível'}
               onClick={irPara('/viagens', 'viagens.acessar')}
             />
@@ -244,7 +244,7 @@ export default function HomePage() {
             label="Solicitações pendentes"
             value={exibir(metricasApi ? totalSolicitacoesPendentes : null)}
             tone="warning"
-            icon={<Clock size={20} className="text-amber-600" />}
+            icon={<Clock size={20} className="text-warning" />}
             subtitle={
               !metricasApi
                 ? carregando ? 'Carregando…' : 'Indicador indisponível'
@@ -265,7 +265,7 @@ export default function HomePage() {
             label="Viagens em andamento"
             value={exibir(totalViagensAtivas)}
             tone="info"
-            icon={<Navigation size={20} className="text-blue-600" />}
+            icon={<Navigation size={20} className="text-info" />}
             subtitle={porFrota(viagensPorFrota?.administrativa, viagensPorFrota?.svo, 'Em deslocamento agora')}
             onClick={irPara('/viagens', 'viagens.acessar')}
           />
@@ -274,7 +274,7 @@ export default function HomePage() {
             label="Veículos no pátio"
             value={exibir(veiculosDisponiveis)}
             tone="success"
-            icon={<ParkingSquare size={20} className="text-emerald-600" />}
+            icon={<ParkingSquare size={20} className="text-success" />}
             subtitle={porFrota(frotaAdmDisp, svoDisp, 'Disponíveis agora')}
             onClick={irPara('/veiculos', 'veiculos.detalhes')}
           />
@@ -283,7 +283,7 @@ export default function HomePage() {
             label="Alertas da operação"
             value={exibir(totalAlertas)}
             tone="danger"
-            icon={<AlertTriangle size={20} className="text-rose-600" />}
+            icon={<AlertTriangle size={20} className="text-danger" />}
             subtitle={
               metricasApi
                 ? `${totalVeiculosManutencao} manutenção • ${totalCnhImpedida} CNH`
@@ -402,7 +402,7 @@ export default function HomePage() {
                       <Button
                         size="sm"
                         variant="outline"
-                        className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                        className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                         onClick={() => navigate('/solicitacoes?status=pendentes')}
                       >
                         Analisar
@@ -438,7 +438,7 @@ export default function HomePage() {
                           <Button
                             size="sm"
                             variant="outline"
-                            className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                            className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                             onClick={() => navigate('/solicitacoes?status=aprovadas')}
                             aria-label={`Agendar a solicitação #${s.id}`}
                           >
@@ -460,7 +460,7 @@ export default function HomePage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="w-full justify-center hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                  className="w-full justify-center hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                   onClick={() => navigate('/viagens')}
                 >
                   Gerenciar Todas as Viagens <ArrowRight size={13} className="ml-1" />
@@ -492,7 +492,7 @@ export default function HomePage() {
                 className={cn(
                   'rounded-md border px-4 py-3 transition-all duration-150',
                   temCnhIrregular
-                    ? 'border-rose-200 bg-danger-soft hover:border-danger hover:shadow-xs'
+                    ? 'border-danger/25 bg-danger-soft hover:border-danger hover:shadow-xs'
                     : 'border-border bg-surface-alt hover:border-border-strong hover:bg-surface hover:shadow-xs'
                 )}
               >
@@ -522,7 +522,7 @@ export default function HomePage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                     onClick={() => navigate('/motoristas')}
                     hidden={!pode('equipe.acessar')}
                   >
@@ -549,7 +549,7 @@ export default function HomePage() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                    className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                     onClick={() => navigate('/veiculos')}
                   >
                     Ver
@@ -566,7 +566,7 @@ export default function HomePage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-blue-100"
+                  className="shrink-0 hover:border-primary hover:bg-primary-soft hover:text-primary active:bg-primary-soft"
                   onClick={() => navigate('/agenda')}
                 >
                   Abrir Agenda

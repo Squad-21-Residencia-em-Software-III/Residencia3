@@ -12,8 +12,8 @@ const confirmIconVariants = cva(
   {
     variants: {
       variant: {
-        danger: 'bg-rose-50 text-rose-600',
-        primary: 'bg-blue-50 text-blue-600',
+        danger: 'bg-danger-soft text-danger',
+        primary: 'bg-primary-soft text-primary',
       },
     },
     defaultVariants: {

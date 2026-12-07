@@ -148,11 +148,11 @@ export function ErrorLayout({
   const PrimaryIcon = primaryAction.icon === 'refresh' ? RefreshCw : Home;
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-gradient-to-b from-slate-50 via-slate-100 to-slate-200 p-6 font-sans">
-      {/* Elementos decorativos de fundo suaves (bolinhas com tons de anil e cinza claro) */}
+    <div className="relative flex min-h-screen w-full flex-col items-center justify-center overflow-hidden bg-page-bg p-6 font-sans">
+      {/* Elementos decorativos de fundo suaves */}
       <div className="pointer-events-none absolute top-[8%] left-[12%] h-14 w-14 rounded-full bg-primary/6" />
-      <div className="pointer-events-none absolute top-[18%] right-[18%] h-11 w-11 rounded-full bg-slate-200/70" />
-      <div className="pointer-events-none absolute bottom-[22%] left-[16%] h-10 w-10 rounded-full bg-slate-200/60" />
+      <div className="pointer-events-none absolute top-[18%] right-[18%] h-11 w-11 rounded-full bg-border/70" />
+      <div className="pointer-events-none absolute bottom-[22%] left-[16%] h-10 w-10 rounded-full bg-border/60" />
       <div className="pointer-events-none absolute right-[14%] bottom-[15%] h-15 w-15 rounded-full bg-primary/5" />
 
       <div className="relative z-10 flex w-full max-w-[540px] flex-col items-center text-center">
@@ -169,12 +169,12 @@ export function ErrorLayout({
         <StopSignIllustration code={code} signColor={signColor} />
 
         {/* Título Principal */}
-        <h1 className="mt-1 mb-2 font-display text-2xl font-extrabold tracking-tight text-slate-900">
+        <h1 className="mt-1 mb-2 font-display text-2xl font-extrabold tracking-tight text-text">
           {title}
         </h1>
 
         {/* Descrição Amigável */}
-        <p className="mb-7 max-w-[400px] text-sm leading-relaxed text-slate-600">
+        <p className="mb-7 max-w-[400px] text-sm leading-relaxed text-text-muted">
           {description}
         </p>
 
@@ -204,7 +204,7 @@ export function ErrorLayout({
         </div>
 
         {/* Rodapé Corporativo Sutil */}
-        <div className="mt-9 text-[0.6875rem] leading-snug text-slate-500">
+        <div className="mt-9 text-[0.6875rem] leading-snug text-text-muted">
           Sistema Integrado de Gestão de Frotas • FSPH
         </div>
       </div>

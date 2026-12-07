@@ -133,7 +133,7 @@ export function Select({ label, className, id, children, descricao, erro, ...res
       <ChevronDown
         size={14}
         aria-hidden="true"
-        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
+        className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-text-subtle"
       />
     </div>
   );

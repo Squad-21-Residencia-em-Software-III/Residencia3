@@ -70,11 +70,11 @@ export function MapaBase({
     <div
       role="status"
       aria-live="polite"
-      className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-700"
+      className="flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong bg-surface-alt p-6 text-center text-sm text-text-strong"
       style={{ minHeight: altura }}
     >
-      <p className="font-medium text-slate-900">Mapa indisponível no momento</p>
-      <p className="max-w-md text-xs text-slate-600">{mensagemFallback}</p>
+      <p className="font-medium text-text">Mapa indisponível no momento</p>
+      <p className="max-w-md text-xs text-text-muted">{mensagemFallback}</p>
     </div>
   );
 
@@ -86,7 +86,7 @@ export function MapaBase({
     <div
       role="status"
       aria-live="polite"
-      className="flex w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-100 text-sm text-slate-600"
+      className="flex w-full items-center justify-center rounded-xl border border-border bg-neutral-bg text-sm text-text-muted"
       style={{ height: altura }}
     >
       Carregando mapa...

@@ -40,13 +40,13 @@ const STATUS_MAP: Record<
     label: 'Disponível',
     tone: 'success',
     metricTone: 'success',
-    activeClass: 'border-emerald-600 bg-emerald-600 text-white',
+    activeClass: 'border-success bg-success text-white',
   },
   DESIGNADO: {
     label: 'Designado',
     tone: 'warning',
     metricTone: 'warning',
-    activeClass: 'border-amber-600 bg-amber-600 text-white',
+    activeClass: 'border-warning bg-warning text-white',
   },
   EM_VIAGEM: {
     label: 'Em Viagem',
@@ -58,13 +58,13 @@ const STATUS_MAP: Record<
     label: 'Afastado',
     tone: 'danger',
     metricTone: 'danger',
-    activeClass: 'border-rose-600 bg-rose-600 text-white',
+    activeClass: 'border-danger bg-danger text-white',
   },
   INATIVO: {
     label: 'Inativo',
     tone: 'neutral',
     metricTone: 'neutral',
-    activeClass: 'border-slate-500 bg-slate-500 text-white',
+    activeClass: 'border-text-muted bg-neutral text-white',
   },
 };
 
@@ -369,7 +369,7 @@ function ListagemMotoristas() {
           <tbody>
             {filtrados.length === 0 ? (
               <tr>
-                <td colSpan={colunas} className="p-8 text-center text-slate-500">
+                <td colSpan={colunas} className="p-8 text-center text-text-muted">
                   {carregando ? 'Carregando motoristas...' : erroCarga ? 'Listagem indisponível.' : 'Nenhum motorista encontrado para este filtro.'}
                 </td>
               </tr>
@@ -381,7 +381,7 @@ function ListagemMotoristas() {
                     <td>
                       <span className="flex items-center gap-2.5">
                         <Avatar name={m.nome} />
-                        <strong className="font-semibold text-slate-900">{m.nome}</strong>
+                        <strong className="font-semibold text-text">{m.nome}</strong>
                       </span>
                     </td>
                     <td>

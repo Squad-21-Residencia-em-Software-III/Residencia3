@@ -156,7 +156,7 @@ export function AppLayout({
         {telaLarga && (
         <button
           type="button"
-          className="absolute top-[60px] -right-3 z-10 hidden h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-white p-0 leading-none text-text shadow-md md:flex"
+          className="absolute top-[60px] -right-3 z-10 hidden h-6 w-6 cursor-pointer items-center justify-center rounded-full border border-border-strong bg-surface p-0 leading-none text-text shadow-md md:flex"
           onClick={() => setCollapsed((c) => !c)}
           aria-label={collapsed ? 'Expandir menu' : 'Recolher menu'}
           aria-expanded={!collapsed}

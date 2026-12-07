@@ -216,7 +216,7 @@ export default function MapaBaseCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+      className="relative w-full overflow-hidden rounded-xl border border-border bg-neutral-bg"
       style={{ height: altura }}
       role="region"
       aria-label={tituloAcessivel}
@@ -294,7 +294,7 @@ export default function MapaBaseCanvas({
       </Map>
 
       <div
-        className="pointer-events-auto absolute right-2 bottom-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-white/90 px-2 py-1 text-[11px] text-slate-700 shadow-sm backdrop-blur-xs"
+        className="pointer-events-auto absolute right-2 bottom-2 z-10 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-surface/90 px-2 py-1 text-[11px] text-text-strong shadow-sm backdrop-blur-xs"
         aria-label="Atribuições cartográficas"
       >
         {ATRIBUICOES_MAPA.map((item, indice) => (
@@ -304,7 +304,7 @@ export default function MapaBaseCanvas({
               href={item.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="underline decoration-slate-400 underline-offset-2 hover:text-slate-950"
+              className="underline decoration-text-subtle underline-offset-2 hover:text-text"
             >
               {item.nome}
             </a>

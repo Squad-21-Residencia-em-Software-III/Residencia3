@@ -31,7 +31,7 @@ export function BotaoAcessibilidade({
         className={cn(
           'inline-flex cursor-pointer items-center justify-center rounded-full border font-sans text-sm font-semibold transition-all',
           circular
-            ? 'h-12 w-12 shadow-[0_6px_20px_rgba(11,47,92,0.22)] ring-1 ring-slate-900/10 hover:shadow-[0_8px_24px_rgba(11,47,92,0.28)]'
+            ? 'h-12 w-12 shadow-[0_6px_20px_rgba(11,47,92,0.22)] ring-1 ring-border hover:shadow-[0_8px_24px_rgba(11,47,92,0.28)]'
             : 'min-h-11 gap-2 px-4',
           superficie === 'clara'
             ? 'border-border-strong bg-surface text-primary hover:bg-primary-soft'

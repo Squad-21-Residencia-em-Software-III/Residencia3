@@ -161,9 +161,9 @@ function ResumoProposta({ proposta }: { proposta: PropostaLocalizacao }) {
           </li>
         )}
       </ul>
-      {removeEndereco && <p className="font-semibold text-rose-700">O endereço atual será removido.</p>}
+      {removeEndereco && <p className="font-semibold text-danger-strong">O endereço atual será removido.</p>}
       {removeCoordenadas && (
-        <p className="font-semibold text-rose-700">
+        <p className="font-semibold text-danger-strong">
           As coordenadas atuais serão removidas, porque nenhum ponto está definido.
         </p>
       )}
@@ -348,17 +348,17 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback, onAcessoNega
 
   return (
     <div
-      className="grid gap-3 rounded-md border border-slate-200 px-4 py-3.5"
+      className="grid gap-3 rounded-md border border-border px-4 py-3.5"
       aria-busy={ocupado || undefined}
     >
       <div className="flex items-center gap-2">
-        <span className="font-bold text-slate-900">{localizacao.nome}</span>
+        <span className="font-bold text-text">{localizacao.nome}</span>
         <Badge tone="neutral">{LABELS_TIPO_UNIDADE[localizacao.tipo] ?? localizacao.tipo}</Badge>
-        <span className="ml-auto text-xs text-slate-500">Versão {localizacao.versao_localizacao}</span>
+        <span className="ml-auto text-xs text-text-muted">Versão {localizacao.versao_localizacao}</span>
       </div>
 
       {avisoCadastro && (
-        <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-amber-700">
+        <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-warning">
           <MapPinOff size={16} className="shrink-0" aria-hidden="true" />
           {avisoCadastro}
         </div>
@@ -412,7 +412,7 @@ function CartaoLocalizacao({ localizacao, onAtualizada, onFeedback, onAcessoNega
         id={idOrientacao}
         role="status"
         aria-live="polite"
-        className={orientacao ? 'text-xs font-semibold text-amber-700' : 'sr-only'}
+        className={orientacao ? 'text-xs font-semibold text-warning' : 'sr-only'}
       >
         {orientacao}
       </p>
@@ -543,19 +543,19 @@ export function LocalizacaoUnidadesSecao({ onFeedback }: Props) {
 
   return (
     <Card>
-      <div className="border-b border-slate-200 px-5 py-4">
-        <div className="text-base font-bold text-slate-900">Localização das unidades</div>
-        <div className="mt-1 text-xs text-slate-500">
+      <div className="border-b border-border px-5 py-4">
+        <div className="text-base font-bold text-text">Localização das unidades</div>
+        <div className="mt-1 text-xs text-text-muted">
           Endereço e coordenadas oficiais de cada unidade. Use o mapa ou digite o endereço manualmente.
         </div>
       </div>
 
       <div className="grid gap-4 px-5 py-4">
         {acessoNegado && <Alert tone="danger">Você não tem permissão para consultar a localização das unidades.</Alert>}
-        {carregando && <div className="text-slate-500">Carregando localização das unidades...</div>}
+        {carregando && <div className="text-text-muted">Carregando localização das unidades...</div>}
 
         {!carregando && erroCarga && (
-          <div className="flex flex-wrap items-center gap-2 text-rose-700">
+          <div className="flex flex-wrap items-center gap-2 text-danger-strong">
             <AlertCircle size={18} className="shrink-0" />
             <span className="text-sm font-semibold">{erroCarga}</span>
             <Button variant="ghost" size="sm" onClick={carregar}>
@@ -565,7 +565,7 @@ export function LocalizacaoUnidadesSecao({ onFeedback }: Props) {
         )}
 
         {!carregando && !erroCarga && !acessoNegado && errosUnidades.length === 0 && localizacoes.length === 0 && (
-          <div className="text-slate-500">Nenhuma unidade cadastrada.</div>
+          <div className="text-text-muted">Nenhuma unidade cadastrada.</div>
         )}
 
         {!carregando &&

@@ -88,9 +88,9 @@ function CartaoEvidencia({ evidencia, referencia }: { evidencia: EvidenciaOdomet
   };
 
   return (
-    <section aria-label={`Odômetro na ${fase.toLowerCase()}`} className="rounded-md border border-slate-200 p-3">
+    <section aria-label={`Odômetro na ${fase.toLowerCase()}`} className="rounded-md border border-border p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
-        <h3 className="text-sm font-bold text-slate-900">{fase}</h3>
+        <h3 className="text-sm font-bold text-text">{fase}</h3>
         <Badge tone={situacao.tom}>{situacao.rotulo}</Badge>
       </div>
 
@@ -99,10 +99,10 @@ function CartaoEvidencia({ evidencia, referencia }: { evidencia: EvidenciaOdomet
           <img
             src={url}
             alt={`Foto do odômetro na ${fase.toLowerCase()} da viagem #${referencia.id}`}
-            className="mb-2 max-h-72 w-full rounded-md border border-slate-200 bg-slate-50 object-contain"
+            className="mb-2 max-h-72 w-full rounded-md border border-border bg-surface-alt object-contain"
           />
         ) : erroFoto ? null : (
-          <p role="status" className="mb-2 text-xs text-slate-500">Carregando foto...</p>
+          <p role="status" className="mb-2 text-xs text-text-muted">Carregando foto...</p>
         ))}
 
       {erroFoto && (
@@ -112,39 +112,39 @@ function CartaoEvidencia({ evidencia, referencia }: { evidencia: EvidenciaOdomet
       )}
 
       {evidencia.situacao === 'EXCECAO_AUTORIZADA' && evidencia.excecao && (
-        <p className="mb-2 text-xs text-slate-700">
+        <p className="mb-2 text-xs text-text-strong">
           Transição autorizada sem foto por <strong>{evidencia.excecao.autorizada_por_nome}</strong> em{' '}
           {formatarData(evidencia.excecao.autorizada_em)}. Justificativa: {evidencia.excecao.justificativa}
         </p>
       )}
       {evidencia.situacao === 'EXPIRADA' && (
-        <p className="mb-2 text-xs text-slate-700">
+        <p className="mb-2 text-xs text-text-strong">
           A foto foi descartada após o prazo de guarda de 12 meses. O registro da {fase.toLowerCase()} continua.
         </p>
       )}
       {evidencia.situacao === 'SEM_REGISTRO' && (
-        <p className="mb-2 text-xs text-slate-700">
+        <p className="mb-2 text-xs text-text-strong">
           Viagem registrada antes da comprovação por foto: não há evidência deste registro.
         </p>
       )}
       {evidencia.situacao === 'PENDENTE' && (
-        <p className="mb-2 text-xs text-slate-700">A {fase.toLowerCase()} ainda não foi registrada.</p>
+        <p className="mb-2 text-xs text-text-strong">A {fase.toLowerCase()} ainda não foi registrada.</p>
       )}
       {evidencia.compartilhada && (
-        <p className="mb-2 text-xs text-slate-500">
+        <p className="mb-2 text-xs text-text-muted">
           Foto do deslocamento compartilhado: vale para todas as coletas desse trajeto.
         </p>
       )}
 
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-        <dt className="text-slate-500">Km informado</dt>
-        <dd className="font-semibold text-slate-900">
+        <dt className="text-text-muted">Km informado</dt>
+        <dd className="font-semibold text-text">
           {evidencia.km === null ? '—' : `${evidencia.km.toLocaleString('pt-BR')} km`}
         </dd>
-        <dt className="text-slate-500">Registrada em</dt>
-        <dd className="text-slate-900">{formatarData(evidencia.registrada_em)}</dd>
-        <dt className="text-slate-500">Registrada por</dt>
-        <dd className="text-slate-900">{evidencia.autor_nome ?? '—'}</dd>
+        <dt className="text-text-muted">Registrada em</dt>
+        <dd className="text-text">{formatarData(evidencia.registrada_em)}</dd>
+        <dt className="text-text-muted">Registrada por</dt>
+        <dd className="text-text">{evidencia.autor_nome ?? '—'}</dd>
       </dl>
 
       {temArquivo && evidencia.pode_baixar && (
@@ -199,13 +199,13 @@ export function ModalEvidenciasOdometro({ referencia, onClose }: ModalEvidencias
     <Modal title={`Fotos do odômetro · ${operacao} #${referencia.id}`} onClose={onClose} maxWidth="720px">
       {erro && <Alert tone="danger">{erro}</Alert>}
       {!erro && !dados && (
-        <p role="status" className="text-sm text-slate-500">
+        <p role="status" className="text-sm text-text-muted">
           Carregando fotos...
         </p>
       )}
       {dados && (
         <>
-          <p className="mb-3 text-xs text-slate-500">
+          <p className="mb-3 text-xs text-text-muted">
             Veículo <strong>{dados.veiculo_placa ?? '—'}</strong> · Motorista{' '}
             <strong>{dados.motorista_nome ?? '—'}</strong>
           </p>

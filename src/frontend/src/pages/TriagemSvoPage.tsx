@@ -175,7 +175,7 @@ export default function TriagemSvoPage() {
             <tbody>
               {solicitacoes.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-9 text-center text-slate-500">
+                  <td colSpan={6} className="p-9 text-center text-text-muted">
                     {mensagemVazia}
                   </td>
                 </tr>

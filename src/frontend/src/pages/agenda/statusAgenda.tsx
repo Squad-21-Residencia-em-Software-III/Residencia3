@@ -9,20 +9,20 @@ const CRUZADO = 'bg-[repeating-linear-gradient(-45deg,transparent_0_2px,rgb(255_
 
 /** Marcador cheio (barras da semana, pontos dos blocos e amostras da legenda). */
 export const MARCADOR_STATUS: Record<StatusViagem, string> = {
-  EM_ANDAMENTO: 'bg-blue-600',
-  NO_LOCAL: cn('bg-amber-600', LISTRAS),
-  AGENDADA: 'border-2 border-dashed border-violet-600 bg-violet-100',
-  CONCLUIDA: 'bg-slate-400',
-  CANCELADA: cn('bg-red-600 opacity-75', CRUZADO),
+  EM_ANDAMENTO: 'bg-info',
+  NO_LOCAL: cn('bg-warning', LISTRAS),
+  AGENDADA: 'border-2 border-dashed border-purple bg-purple-bg',
+  CONCLUIDA: 'bg-text-subtle',
+  CANCELADA: cn('bg-danger opacity-75', CRUZADO),
 };
 
 /** Bloco com texto (visão do dia). */
 export const BLOCO_STATUS: Record<StatusViagem, string> = {
-  EM_ANDAMENTO: 'border-blue-300 bg-blue-50 text-blue-700 hover:border-blue-600',
-  NO_LOCAL: 'border-amber-300 bg-amber-50 text-amber-700 hover:border-amber-600',
-  AGENDADA: 'border-dashed border-violet-400 bg-violet-50 text-violet-700 hover:border-violet-600',
-  CONCLUIDA: 'border-slate-300 bg-slate-50 text-slate-600 hover:border-slate-500',
-  CANCELADA: 'border-red-200 bg-red-50 text-red-800 opacity-75 hover:border-red-600',
+  EM_ANDAMENTO: 'border-info/40 bg-info-bg text-info hover:border-info',
+  NO_LOCAL: 'border-warning/40 bg-warning-bg text-warning hover:border-warning',
+  AGENDADA: 'border-dashed border-purple/50 bg-purple-bg text-purple hover:border-purple',
+  CONCLUIDA: 'border-border-strong bg-surface-alt text-text-muted hover:border-text-muted',
+  CANCELADA: 'border-danger/30 bg-danger-bg text-danger-strong opacity-75 hover:border-danger',
 };
 
 const ORDEM: StatusViagem[] = ['AGENDADA', 'EM_ANDAMENTO', 'NO_LOCAL', 'CONCLUIDA', 'CANCELADA'];

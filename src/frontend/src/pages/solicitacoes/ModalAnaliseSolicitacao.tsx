@@ -465,16 +465,16 @@ export function ModalAnaliseSolicitacao({
         {erro && <Alert tone="danger">{erro}</Alert>}
 
         {/* 1. Solicitante */}
-        <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4">
+        <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-alt p-4">
           <Avatar name={solicitacao.solicitante_nome} size={42} />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <strong className="text-[0.9375rem] text-slate-900">
+              <strong className="text-[0.9375rem] text-text">
                 {solicitacao.solicitante_nome}
               </strong>
               <IdBadge id={`#${solicitacao.id}`} />
             </div>
-            <div className="mt-0.5 text-xs text-slate-500">
+            <div className="mt-0.5 text-xs text-text-muted">
               Unidade: {solicitacao.unidade_nome ?? 'Não informada'}
             </div>
           </div>
@@ -483,29 +483,29 @@ export function ModalAnaliseSolicitacao({
         {/* 2. Trajeto e Horários */}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {/* Card Trajeto */}
-          <div className="rounded-md border border-slate-200 bg-white px-4 py-3">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase">
+          <div className="rounded-md border border-border bg-surface px-4 py-3">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
               <MapPin size={13} className="text-primary" /> Trajeto Solicitado
             </div>
-            {solicitacao.material_sensivel && <p className="text-sm font-semibold text-amber-700">Material sensível</p>}
-            <div className="text-[0.8125rem] font-semibold text-slate-900">{trajeto.origem}</div>
+            {solicitacao.material_sensivel && <p className="text-sm font-semibold text-warning">Material sensível</p>}
+            <div className="text-[0.8125rem] font-semibold text-text">{trajeto.origem}</div>
             <div className="my-0.5 text-[0.6875rem] font-semibold text-primary">↓ destino</div>
-            <div className="text-[0.8125rem] font-semibold text-slate-900">{trajeto.destino}</div>
+            <div className="text-[0.8125rem] font-semibold text-text">{trajeto.destino}</div>
           </div>
 
           {/* Card Horários */}
-          <div className="rounded-md border border-slate-200 bg-white px-4 py-3">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase">
+          <div className="rounded-md border border-border bg-surface px-4 py-3">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
               <Clock size={13} className="text-primary" /> Período Pretendido
             </div>
-            <div className="text-xs text-slate-500">Saída desejada:</div>
-            <div className="mb-1 text-[0.8125rem] font-semibold text-slate-900">
+            <div className="text-xs text-text-muted">Saída desejada:</div>
+            <div className="mb-1 text-[0.8125rem] font-semibold text-text">
               {formatarDataHora(solicitacao.data_saida_desejada)}
             </div>
             {solicitacao.data_chegada_desejada && (
               <>
-                <div className="text-xs text-slate-500">Retorno previsto:</div>
-                <div className="text-[0.8125rem] font-semibold text-slate-900">
+                <div className="text-xs text-text-muted">Retorno previsto:</div>
+                <div className="text-[0.8125rem] font-semibold text-text">
                   {formatarDataHora(solicitacao.data_chegada_desejada)}
                 </div>
               </>
@@ -537,11 +537,11 @@ export function ModalAnaliseSolicitacao({
         )}
 
         {/* 3. Finalidade e Justificativa */}
-        <div className="rounded-md border border-slate-200 bg-white px-4 py-3">
-          <div className="mb-1 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase">
+        <div className="rounded-md border border-border bg-surface px-4 py-3">
+          <div className="mb-1 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
             <FileText size={13} /> Finalidade & Justificativa Institucional
           </div>
-          <p className="m-0 text-[0.8125rem] leading-relaxed text-slate-900">{solicitacao.finalidade}</p>
+          <p className="m-0 text-[0.8125rem] leading-relaxed text-text">{solicitacao.finalidade}</p>
         </div>
 
         {/* 4. Validação de Disponibilidade de Recursos (SCRUM-73) */}
@@ -566,21 +566,21 @@ export function ModalAnaliseSolicitacao({
             className={cn(
               'rounded-md border px-4 py-3',
               temRecursosDisponiveis
-                ? 'border-emerald-200 bg-emerald-50'
-                : 'border-amber-200 bg-amber-50',
+                ? 'border-success/25 bg-success-bg'
+                : 'border-warning/30 bg-warning-bg',
             )}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 {temRecursosDisponiveis ? (
-                  <ShieldCheck size={18} className="text-emerald-600" />
+                  <ShieldCheck size={18} className="text-success" />
                 ) : (
-                  <AlertTriangle size={18} className="text-amber-600" />
+                  <AlertTriangle size={18} className="text-warning" />
                 )}
                 <strong
                   className={cn(
                     'text-[0.8125rem]',
-                    temRecursosDisponiveis ? 'text-emerald-900' : 'text-amber-900',
+                    temRecursosDisponiveis ? 'text-success' : 'text-warning',
                   )}
                 >
                   Disponibilidade Operacional no Período
@@ -591,24 +591,24 @@ export function ModalAnaliseSolicitacao({
               </Badge>
             </div>
 
-            <div className="mt-2 flex gap-4 text-xs text-slate-900">
+            <div className="mt-2 flex gap-4 text-xs text-text">
               <div className="flex items-center gap-1">
-                <Truck size={14} className="text-slate-500" />
+                <Truck size={14} className="text-text-muted" />
                 <strong>{disponibilidade.veiculos_disponiveis.length}</strong> veículos disponíveis
               </div>
               <div className="flex items-center gap-1">
-                <User size={14} className="text-slate-500" />
+                <User size={14} className="text-text-muted" />
                 <strong>{disponibilidade.motoristas_disponiveis.length}</strong> motoristas
                 habilitados
               </div>
             </div>
 
-            <div className="mt-3 border-t border-black/5 pt-3">
-              <div className="mb-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase">
+            <div className="mt-3 border-t border-border pt-3">
+              <div className="mb-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
                 Veículos disponíveis no período
               </div>
               {disponibilidade.veiculos_disponiveis.length === 0 ? (
-                <p className="m-0 text-xs text-amber-900">
+                <p className="m-0 text-xs text-warning">
                   Nenhum veículo disponível para o período solicitado.
                 </p>
               ) : (
@@ -616,15 +616,15 @@ export function ModalAnaliseSolicitacao({
                   {disponibilidade.veiculos_disponiveis.map((veiculo) => (
                     <li
                       key={veiculo.id}
-                      className="flex items-center justify-between gap-3 rounded-md border border-slate-200 bg-white px-3 py-2"
+                      className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2"
                     >
                       <div className="flex items-center gap-3">
                         <PlacaMercosul placa={veiculo.placa} size="sm" />
-                        <span className="text-[0.8125rem] font-semibold text-slate-900">
+                        <span className="text-[0.8125rem] font-semibold text-text">
                           {veiculo.modelo}
                         </span>
                       </div>
-                      <span className="text-xs whitespace-nowrap text-slate-500">
+                      <span className="text-xs whitespace-nowrap text-text-muted">
                         {veiculo.capacidade_maxima} lugares
                       </span>
                     </li>
@@ -635,19 +635,19 @@ export function ModalAnaliseSolicitacao({
 
             {/* SCRUM-309: livres no período, mas fora pela CNH; o motivo vem do backend */}
             {(disponibilidade.motoristas_impedidos?.length ?? 0) > 0 && (
-              <div className="mt-3 border-t border-black/5 pt-3">
-                <div className="mb-1.5 text-[0.6875rem] font-semibold text-slate-500 uppercase">
+              <div className="mt-3 border-t border-border pt-3">
+                <div className="mb-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
                   Motoristas impedidos pela CNH
                 </div>
                 <ul className="m-0 grid list-none gap-1.5 p-0">
                   {disponibilidade.motoristas_impedidos!.map((m) => (
                     <li
                       key={m.id}
-                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-3 py-2"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2"
                     >
-                      <span className="text-[0.8125rem] font-semibold text-slate-900">{m.nome ?? `Motorista #${m.id}`}</span>
+                      <span className="text-[0.8125rem] font-semibold text-text">{m.nome ?? `Motorista #${m.id}`}</span>
                       <Badge tone="danger">CNH não cobre o período</Badge>
-                      <span className="w-full text-xs text-slate-600">{m.mensagem}</span>
+                      <span className="w-full text-xs text-text-muted">{m.mensagem}</span>
                     </li>
                   ))}
                 </ul>
@@ -661,17 +661,17 @@ export function ModalAnaliseSolicitacao({
           <Alert tone="warning">O prazo de agendamento terminou 30 minutos após a saída pretendida.</Alert>
         )}
         {solicitacao.status === 'RECUSADA' && solicitacao.motivo_recusa && (
-          <div className="rounded-md border border-rose-200 bg-rose-50 px-4 py-3">
-            <div className="mb-0.5 text-[0.6875rem] font-semibold text-rose-700 uppercase">
+          <div className="rounded-md border border-danger/25 bg-danger-soft px-4 py-3">
+            <div className="mb-0.5 text-[0.6875rem] font-semibold text-danger-strong uppercase">
               Motivo da Recusa Registrado
             </div>
-            <div className="text-[0.8125rem] text-rose-700">{solicitacao.motivo_recusa}</div>
+            <div className="text-[0.8125rem] text-danger-strong">{solicitacao.motivo_recusa}</div>
           </div>
         )}
 
         {/* 6. Modo de Recusa com Justificativa (SCRUM-74) */}
         {modoRecusa && solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && (
-          <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="rounded-md border border-border bg-surface-alt px-4 py-3">
             <Textarea
               id="motivo-recusa-input"
               label="Justificativa da Recusa * (máx. 200 caracteres):"
@@ -686,15 +686,15 @@ export function ModalAnaliseSolicitacao({
               placeholder="Ex: Veículos da categoria alocados em outra missão de urgência."
               maxLength={200}
               rows={3}
-              className="bg-white text-[0.8125rem]"
+              className="bg-surface text-[0.8125rem]"
             />
             {erroMotivo && (
-              <p id="motivo-recusa-erro" role="alert" className="-mt-2 text-xs font-semibold text-rose-700">
+              <p id="motivo-recusa-erro" role="alert" className="-mt-2 text-xs font-semibold text-danger-strong">
                 {erroMotivo}
               </p>
             )}
             <div className="mt-2 flex items-center justify-between">
-              <span className="text-[0.6875rem] text-slate-500">
+              <span className="text-[0.6875rem] text-text-muted">
                 {motivoRecusa.length}/200 caracteres
               </span>
               <div className="flex gap-2">
@@ -723,8 +723,8 @@ export function ModalAnaliseSolicitacao({
 
         {/* 7. Modo de Exclusão Lógica com Motivo (SCRUM-317) */}
         {modoExclusao && podeExcluirSolicitacao && (
-          <div className="rounded-md border border-rose-200 bg-rose-50/60 px-4 py-3">
-            <p className="mb-2 text-xs text-slate-700">
+          <div className="rounded-md border border-danger/25 bg-danger-soft px-4 py-3">
+            <p className="mb-2 text-xs text-text-strong">
               A solicitação será removida da listagem operacional, mas continuará preservada na
               auditoria com autor, data e motivo (exclusão lógica).
             </p>
@@ -742,20 +742,20 @@ export function ModalAnaliseSolicitacao({
               placeholder="Ex.: Solicitação cadastrada em duplicidade por engano."
               maxLength={MAX_MOTIVO_EXCLUSAO}
               rows={3}
-              className="bg-white text-[0.8125rem]"
+              className="bg-surface text-[0.8125rem]"
               disabled={processando}
             />
             {erroMotivoExclusao && (
               <p
                 id="motivo-exclusao-solicitacao-erro"
                 role="alert"
-                className="-mt-2 text-xs font-semibold text-rose-700"
+                className="-mt-2 text-xs font-semibold text-danger-strong"
               >
                 {erroMotivoExclusao}
               </p>
             )}
             <div className="mt-2 flex items-center justify-between">
-              <span className="text-[0.6875rem] text-slate-500">
+              <span className="text-[0.6875rem] text-text-muted">
                 {motivoExclusao.length}/{MAX_MOTIVO_EXCLUSAO} caracteres
               </span>
               <div className="flex gap-2">
