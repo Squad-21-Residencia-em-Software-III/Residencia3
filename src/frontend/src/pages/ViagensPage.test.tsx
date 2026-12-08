@@ -344,7 +344,13 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
         </MemoryRouter>,
       );
       await screen.findByText('Rua das Flores, 10');
-      expect(within(linhaDaColeta()).getByRole('button', { name: /Finalizar/ }), status).toBeInTheDocument();
+      if (status === 'EM_ANDAMENTO') {
+        expect(within(linhaDaColeta()).getByRole('button', { name: /Cheguei ao local/ })).toBeInTheDocument();
+        await userEvent.click(within(linhaDaColeta()).getByRole('button', { name: /Ações da viagem/ }));
+        expect(screen.getByRole('menuitem', { name: /Finalizar/ })).toBeInTheDocument();
+      } else {
+        expect(within(linhaDaColeta()).getByRole('button', { name: /Finalizar/ }), status).toBeInTheDocument();
+      }
       tela.unmount();
     }
   });
@@ -406,7 +412,7 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
       abrir('/viagens?aba=svo');
       if (['GESTOR_SVO', 'ADMINISTRADOR'].includes(perfil)) {
         await screen.findByText('Rua das Flores, 10');
-        await userEvent.click(within(linhaDaColeta()).getByRole('button', { name: 'Ver detalhes da viagem' }));
+        await userEvent.click(linhaDaColeta());
         expect(await screen.findByRole('dialog')).toBeInTheDocument();
       }
       expect(screen.queryByRole('button', { name: 'Cheguei ao local' })).not.toBeInTheDocument();
@@ -421,7 +427,7 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
       api.listar.mockResolvedValue([coleta(status)]);
       abrir();
       await screen.findByText('Rua das Flores, 10');
-      await userEvent.click(within(linhaDaColeta()).getByRole('button', { name: 'Ver detalhes da viagem' }));
+      await userEvent.click(linhaDaColeta());
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Cheguei ao local' })).not.toBeInTheDocument();
     },
@@ -435,11 +441,10 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
     abrir();
 
     await screen.findByText('Rua das Flores, 10');
-    const linha = within(linhaDaColeta());
+    const tr = linhaDaColeta();
+    const linha = within(tr);
     const chegadaNaLista = linha.getByRole('button', { name: 'Cheguei ao local' });
-    const detalhes = linha.getByRole('button', { name: 'Ver detalhes da viagem' });
-    detalhes.focus();
-    await userEvent.keyboard('{Enter}');
+    await userEvent.click(tr);
     const drawer = within(await screen.findByRole('dialog'));
     const chegadaNoDrawer = drawer.getByRole('button', { name: 'Cheguei ao local' });
 
@@ -452,7 +457,7 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
     expect(drawer.getByText('A caminho')).toBeInTheDocument();
     expect(linha.getByText('A caminho')).toBeInTheDocument();
     expect(drawer.getByRole('button', { name: 'Registrando chegada…' })).toBeDisabled();
-    expect(detalhes.closest('[inert]')).not.toBeNull();
+    expect(chegadaNaLista.closest('[inert]')).not.toBeNull();
     expect(linha.getByText('Registrando chegada…', { selector: 'button' })).toBeDisabled();
 
     await act(async () => confirmar(coleta('NO_LOCAL')));
@@ -467,7 +472,7 @@ describe('ViagensPage: status e ações da coleta SVO por perfil (SCRUM-110)', (
     await userEvent.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(linha.getByRole('button', { name: 'Finalizar' })).toBeEnabled();
-    await userEvent.click(detalhes);
+    await userEvent.click(tr);
     expect(within(await screen.findByRole('dialog')).getByText('No local')).toBeInTheDocument();
   });
 
@@ -588,14 +593,14 @@ describe('ViagensPage: fotos do odômetro no detalhe (SCRUM-207)', () => {
   it('o detalhe não oferece fotos quando o armazenamento está indisponível', async () => {
     vi.mocked(evidenciasOdometroApi.configuracao).mockResolvedValue({ fotos_disponiveis: false, excecoes_disponiveis: false });
     abrir();
-    fireEvent.click(await screen.findByTitle('Ver detalhes da viagem'));
+    fireEvent.click(await screen.findByTitle('Clique para ver os detalhes da viagem'));
     expect(await screen.findByText('Viagem #7')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Fotos do odômetro/ })).not.toBeInTheDocument();
   });
 
   it('Gestor de Frota abre as fotos da viagem administrativa', async () => {
     abrir();
-    fireEvent.click(await screen.findByTitle('Ver detalhes da viagem'));
+    fireEvent.click(await screen.findByTitle('Clique para ver os detalhes da viagem'));
     fireEvent.click(await screen.findByRole('button', { name: /Fotos do odômetro/ }));
     expect(await screen.findByText(/Fotos do odômetro · Viagem administrativa #7/)).toBeInTheDocument();
     expect(evidenciasOdometroApi.consultar).toHaveBeenCalledWith(expect.objectContaining({ id: 7, tipo_operacao: 'ADMINISTRATIVA' }));
@@ -629,16 +634,16 @@ describe('ViagensPage: ordenação da tabela', () => {
     within(tabela())
       .getAllByRole('row')
       .slice(1)
-      .map((linha) => Number(linha.querySelector('td')?.textContent?.match(/\d+/)?.[0]));
+      .map((linha) => Number(linha.getAttribute('data-viagem-id')));
 
   it('abre com as viagens mais recentes primeiro', async () => {
     abrir();
     await screen.findByText('Alfa');
     expect(destinosNaOrdem()).toEqual(['Alfa', 'Charlie', 'Bravo']);
-    expect(screen.getByRole('columnheader', { name: /^ID/ })).toHaveAttribute('aria-sort', 'descending');
+    expect(screen.queryByRole('columnheader', { name: /^ID/ })).not.toBeInTheDocument();
   });
 
-  it('alterna crescente e decrescente ao clicar no cabeçalho, sem ordenar Ações', async () => {
+  it('alterna crescente e decrescente ao clicar no cabeçalho, sem ordenar colunas compostas nem Ações', async () => {
     const user = userEvent.setup();
     abrir();
     await screen.findByText('Alfa');
@@ -650,16 +655,9 @@ describe('ViagensPage: ordenação da tabela', () => {
     await user.click(motorista);
     expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
 
-    // Sem odômetro fica no fim nas duas direções
-    const odometro = screen.getByRole('button', { name: /Odômetro/ });
-    await user.click(odometro);
-    expect(destinosNaOrdem()).toEqual(['Charlie', 'Bravo', 'Alfa']);
-    await user.click(odometro);
-    expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
-
-    await user.click(screen.getByRole('button', { name: /Origem \/ Destino/ }));
-    expect(destinosNaOrdem()).toEqual(['Alfa', 'Bravo', 'Charlie']);
-
+    expect(within(tabela()).getByRole('columnheader', { name: 'Origem / Destino' })).not.toHaveAttribute('aria-sort');
+    expect(within(tabela()).getByRole('columnheader', { name: 'Veículo' })).not.toHaveAttribute('aria-sort');
+    expect(within(tabela()).getByRole('columnheader', { name: 'Odômetro / Km' })).not.toHaveAttribute('aria-sort');
     expect(within(tabela()).getByRole('columnheader', { name: 'Ações' })).not.toHaveAttribute('aria-sort');
   });
 
@@ -670,109 +668,16 @@ describe('ViagensPage: ordenação da tabela', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('compara origem e destino campo a campo nas duas direções', async () => {
+  it('ordena as viagens da aba SVO por motorista', async () => {
     api.listar.mockResolvedValue([
-      { ...viagem(1, 'ADMINISTRATIVA', 'Z'), origem: 'A' },
-      { ...viagem(2, 'ADMINISTRATIVA', 'A'), origem: 'AA' },
-      { ...viagem(3, 'ADMINISTRATIVA', 'BC'), origem: 'A' },
-      { ...viagem(8, 'ADMINISTRATIVA', 'C'), origem: 'AB' },
-      { ...viagem(5, 'ADMINISTRATIVA', 'B'), origem: 'A' },
-      { ...viagem(6, 'ADMINISTRATIVA', 'Z'), origem: 'A' },
-    ]);
-    abrir();
-    await screen.findByText('C');
-
-    const user = userEvent.setup();
-    const cabecalho = screen.getByRole('button', { name: /Origem \/ Destino/ });
-    await user.click(cabecalho);
-    expect(idsNaOrdem()).toEqual([5, 3, 6, 1, 2, 8]);
-
-    await user.click(cabecalho);
-    expect(idsNaOrdem()).toEqual([8, 2, 6, 1, 3, 5]);
-  });
-
-  it('compara modelo e placa campo a campo nas duas direções', async () => {
-    api.listar.mockResolvedValue([
-      { ...viagem(1, 'ADMINISTRATIVA', 'Linha 1'), veiculo_modelo: 'Ford', veiculo_placa: 'XYZ 9' },
-      { ...viagem(2, 'ADMINISTRATIVA', 'Linha 2'), veiculo_modelo: 'Ford Transit', veiculo_placa: 'AAA 1' },
-      { ...viagem(3, 'ADMINISTRATIVA', 'Linha 3'), veiculo_modelo: 'Ford', veiculo_placa: 'ABC 2' },
-      { ...viagem(4, 'ADMINISTRATIVA', 'Linha 4'), veiculo_modelo: 'Ford', veiculo_placa: 'ABC 2' },
-    ]);
-    abrir();
-    await screen.findByText('Linha 1');
-
-    const user = userEvent.setup();
-    const cabecalho = screen.getByRole('button', { name: /Veículo/ });
-    await user.click(cabecalho);
-    expect(idsNaOrdem()).toEqual([4, 3, 1, 2]);
-
-    await user.click(cabecalho);
-    expect(idsNaOrdem()).toEqual([2, 1, 4, 3]);
-  });
-
-  it('ordena as viagens da aba SVO', async () => {
-    api.listar.mockResolvedValue([
-      { ...viagem(7, 'SVO', 'Destino AA'), origem: 'AA' },
-      { ...viagem(6, 'SVO', 'Destino A'), origem: 'A' },
+      { ...viagem(7, 'SVO', 'Destino AA'), motorista_nome: 'Zélia' },
+      { ...viagem(6, 'SVO', 'Destino A'), motorista_nome: 'Ana' },
     ]);
     abrir('/viagens?aba=svo');
     await screen.findByText('Destino A');
 
-    await userEvent.click(screen.getByRole('button', { name: /Origem \/ Destino/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Motorista/ }));
     expect(idsNaOrdem()).toEqual([6, 7]);
-  });
-
-  it.each([
-    {
-      coluna: 'Origem / Destino',
-      textoCarga: 'C',
-      viagens: [
-        { ...viagem(1, 'ADMINISTRATIVA', 'Linha 1'), origem: 'A', destino: 'C' },
-        { ...viagem(2, 'ADMINISTRATIVA', 'Linha 2'), origem: 'A', destino: '   ' },
-        { ...viagem(6, 'ADMINISTRATIVA', 'Linha 6'), origem: 'B', destino: null },
-        { ...viagem(4, 'ADMINISTRATIVA', 'Linha 4'), origem: '  ', destino: 'B' },
-        { ...viagem(3, 'ADMINISTRATIVA', 'Linha 3'), origem: null, destino: 'Z' },
-        { ...viagem(7, 'ADMINISTRATIVA', 'Linha 7'), origem: undefined as unknown as null, destino: 'A' },
-        { ...viagem(8, 'ADMINISTRATIVA', 'Linha 8'), origem: '', destino: '' },
-        { ...viagem(5, 'ADMINISTRATIVA', 'Linha 5'), origem: null, destino: null },
-      ],
-      crescente: [1, 2, 6, 7, 4, 3, 8, 5],
-      decrescente: [6, 1, 2, 3, 4, 7, 8, 5],
-    },
-    {
-      coluna: 'Veículo',
-      textoCarga: 'Linha 1',
-      viagens: [
-        { ...viagem(1, 'ADMINISTRATIVA', 'Linha 1'), veiculo_modelo: 'A', veiculo_placa: 'Z' },
-        { ...viagem(2, 'ADMINISTRATIVA', 'Linha 2'), veiculo_modelo: 'A', veiculo_placa: '   ' },
-        { ...viagem(6, 'ADMINISTRATIVA', 'Linha 6'), veiculo_modelo: 'B', veiculo_placa: null as unknown as string },
-        { ...viagem(4, 'ADMINISTRATIVA', 'Linha 4'), veiculo_modelo: '  ', veiculo_placa: 'B' },
-        { ...viagem(3, 'ADMINISTRATIVA', 'Linha 3'), veiculo_modelo: null as unknown as string, veiculo_placa: 'Z' },
-        { ...viagem(7, 'ADMINISTRATIVA', 'Linha 7'), veiculo_modelo: undefined as unknown as string, veiculo_placa: 'A' },
-        { ...viagem(8, 'ADMINISTRATIVA', 'Linha 8'), veiculo_modelo: '', veiculo_placa: '' },
-        { ...viagem(5, 'ADMINISTRATIVA', 'Linha 5'), veiculo_modelo: null as unknown as string, veiculo_placa: null as unknown as string },
-      ],
-      crescente: [1, 2, 6, 7, 4, 3, 8, 5],
-      decrescente: [6, 1, 2, 3, 4, 7, 8, 5],
-    },
-  ] satisfies Array<{
-    coluna: string;
-    textoCarga: string;
-    viagens: Viagem[];
-    crescente: number[];
-    decrescente: number[];
-  }>)('mantém campos compostos ausentes no fim ao ordenar $coluna', async ({ coluna, textoCarga, viagens, crescente, decrescente }) => {
-    api.listar.mockResolvedValue(viagens);
-    abrir();
-    await screen.findByText(textoCarga);
-
-    const user = userEvent.setup();
-    const cabecalho = screen.getByRole('button', { name: coluna });
-    await user.click(cabecalho);
-    expect(idsNaOrdem()).toEqual(crescente);
-
-    await user.click(cabecalho);
-    expect(idsNaOrdem()).toEqual(decrescente);
   });
 
   it('ordena a lista filtrada inteira antes da paginação e volta à primeira página', async () => {
@@ -795,7 +700,7 @@ describe('ViagensPage: ordenação da tabela', () => {
     expect(idsNaOrdem()).toEqual([2, 1]);
     expect(screen.getByText(/Exibindo/)).toHaveTextContent('Exibindo 11–12 de 12 registros');
 
-    await user.click(screen.getByRole('button', { name: /Origem \/ Destino/ }));
+    await user.click(screen.getByRole('button', { name: /Motorista/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: '1' })).toHaveAttribute('aria-current', 'page'));
     expect(idsNaOrdem()[0]).toBe(1);
     expect(screen.getByText(/Exibindo/)).toHaveTextContent('Exibindo 1–10 de 12 registros');
@@ -809,11 +714,11 @@ describe('ViagensPage: ordenação da tabela', () => {
 
     await user.click(screen.getByRole('button', { name: /Motorista/ }));
     expect(busca).toHaveValue('Alvo');
-    expect(idsNaOrdem()).toEqual([1, 2]);
+    expect(idsNaOrdem()).toEqual([2, 1]);
     expect(screen.getByText(/Exibindo/)).toHaveTextContent('Exibindo 1–2 de 2 registros');
   });
 
-  it('trata zero como odômetro válido e mantém datas inválidas no fim', async () => {
+  it('mantém datas inválidas no fim ao ordenar por Horários', async () => {
     api.listar.mockResolvedValue([
       { ...viagem(1, 'ADMINISTRATIVA', 'Linha 1'), km_inicial: 5, inicio_previsto: '2026-01-01T10:00:00Z' },
       { ...viagem(2, 'ADMINISTRATIVA', 'Linha 2'), km_inicial: 0, inicio_previsto: 'data inválida' },
@@ -824,12 +729,6 @@ describe('ViagensPage: ordenação da tabela', () => {
     await screen.findByText('Linha 1');
 
     const user = userEvent.setup();
-    const odometro = screen.getByRole('button', { name: /Odômetro/ });
-    await user.click(odometro);
-    expect(idsNaOrdem()).toEqual([2, 4, 1, 3]);
-    await user.click(odometro);
-    expect(idsNaOrdem()).toEqual([1, 4, 2, 3]);
-
     const horarios = screen.getByRole('button', { name: /Horários/ });
     await user.click(horarios);
     expect(idsNaOrdem()).toEqual([1, 3, 4, 2]);

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Badge, Button, Modal, Textarea } from '../../components/ui';
+import { CheckCircle2, RefreshCw } from 'lucide-react';
+import { Alert, Badge, Button, Drawer, Textarea } from '../../components/ui';
+import { cn } from '../../utils/cn';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { useAuth } from '../../contexts/AuthContext';
 import { evidenciasOdometroApi } from '../../services/api/evidenciasOdometroApi';
@@ -313,41 +315,51 @@ export function ModalExcecoesOdometro({
   }
 
   return (
-    <Modal
-      gerenciarFoco
+    <Drawer
+      isOpen
+      width="max-w-xl"
       bloquearFechamento={salvando}
       fecharComEscape={pedido === null && emergenciaSelecionada === null}
       onClose={onClose}
-      title={tipo === 'SVO' ? 'Pedidos sem foto · SVO' : 'Pedidos sem foto · Administrativo'}
+      title={tipo === 'SVO' ? 'Pendências operacionais · SVO' : 'Pendências operacionais · Administrativo'}
+      subtitle="Analise pedidos de dispensa de foto do odômetro e revisões de emergência GPS."
     >
       {exibirAbaEmergencias && (
         <div
           role="tablist"
           aria-label="Tipo de exceção operacional"
-          className="mb-4 flex gap-2 border-b border-border pb-2"
+          className="mb-4 flex w-full items-center rounded-xl border border-border bg-neutral-bg p-1 shadow-2xs"
         >
-          <Button
+          <button
             type="button"
             role="tab"
             aria-selected={aba === 'foto'}
-            variant={aba === 'foto' ? 'primary' : 'outline'}
-            size="sm"
             disabled={salvando}
             onClick={() => setAba('foto')}
+            className={cn(
+              'flex-1 cursor-pointer rounded-lg px-3 py-2 text-center text-xs font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm',
+              aba === 'foto'
+                ? 'bg-surface font-bold text-text shadow-xs'
+                : 'text-text-muted hover:text-text active:bg-surface-hover',
+            )}
           >
             Pedidos sem foto
-          </Button>
-          <Button
+          </button>
+          <button
             type="button"
             role="tab"
             aria-selected={aba === 'emergencias'}
-            variant={aba === 'emergencias' ? 'primary' : 'outline'}
-            size="sm"
             disabled={salvando}
             onClick={() => setAba('emergencias')}
+            className={cn(
+              'flex-1 cursor-pointer rounded-lg px-3 py-2 text-center text-xs font-semibold transition-all duration-200 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm',
+              aba === 'emergencias'
+                ? 'bg-surface font-bold text-text shadow-xs'
+                : 'text-text-muted hover:text-text active:bg-surface-hover',
+            )}
           >
             Revisão de emergências GPS
-          </Button>
+          </button>
         </div>
       )}
 
@@ -358,8 +370,30 @@ export function ModalExcecoesOdometro({
               {erro}
             </Alert>
           )}
-          {!fila && !erro && <p role="status">Carregando pedidos…</p>}
-          {fila?.dados.length === 0 && <p>Nenhum pedido pendente nesta página.</p>}
+          {!fila && !erro && <p role="status" className="text-sm text-text-muted">Carregando pedidos…</p>}
+          {fila?.dados.length === 0 && (
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-surface-alt/40 px-6 py-12 text-center">
+              <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-success-bg/70 text-success">
+                <CheckCircle2 size={24} aria-hidden="true" />
+              </div>
+              <p className="font-display text-sm font-semibold text-text">
+                Nenhuma dispensa de foto pendente
+              </p>
+              <p className="mt-1 text-xs text-text-muted">
+                Tudo em dia nesta fila operacional.
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-4"
+                disabled={salvando}
+                onClick={() => atualizar(pagina)}
+              >
+                <RefreshCw size={13} aria-hidden="true" /> Atualizar
+              </Button>
+            </div>
+          )}
           <ul className="grid gap-3">
             {fila?.dados.map((item) => (
               <li key={item.id} className="min-w-0 rounded-md border border-border p-3">
@@ -416,36 +450,38 @@ export function ModalExcecoesOdometro({
               </li>
             ))}
           </ul>
-          <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={salvando}
-              onClick={() => atualizar(pagina)}
-            >
-              Atualizar
-            </Button>
-            {pagina > 1 && (
+          {(fila && fila.dados.length > 0 || pagina > 1 || fila?.tem_mais) && (
+            <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
               <Button
                 type="button"
                 variant="outline"
                 disabled={salvando}
-                onClick={() => atualizar(pagina - 1)}
+                onClick={() => atualizar(pagina)}
               >
-                Anterior
+                <RefreshCw size={14} aria-hidden="true" /> Atualizar
               </Button>
-            )}
-            {fila?.tem_mais && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={salvando}
-                onClick={() => atualizar(pagina + 1)}
-              >
-                Próxima
-              </Button>
-            )}
-          </div>
+              {pagina > 1 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={salvando}
+                  onClick={() => atualizar(pagina - 1)}
+                >
+                  Anterior
+                </Button>
+              )}
+              {fila?.tem_mais && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={salvando}
+                  onClick={() => atualizar(pagina + 1)}
+                >
+                  Próxima
+                </Button>
+              )}
+            </div>
+          )}
         </>
       ) : (
         <>
@@ -454,11 +490,31 @@ export function ModalExcecoesOdometro({
               {erroEmergencia}
             </Alert>
           )}
-          {!emergencias && !erroEmergencia && <p role="status">Carregando emergências GPS…</p>}
+          {!emergencias && !erroEmergencia && <p role="status" className="text-sm text-text-muted">Carregando emergências GPS…</p>}
           {emergencias?.length === 0 && !temMaisEmergencias && (
-            <p className="text-sm text-text-muted">
-              Nenhuma exceção emergencial de GPS pendente de revisão.
-            </p>
+            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-surface-alt/40 px-6 py-12 text-center">
+              <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-success-bg/70 text-success">
+                <CheckCircle2 size={24} aria-hidden="true" />
+              </div>
+              <p className="font-display text-sm font-semibold text-text">
+                Nenhum alerta de GPS aguardando revisão
+              </p>
+              <p className="mt-1 text-xs text-text-muted">
+                Tudo em dia nesta fila operacional.
+              </p>
+              {!acessoEmergenciaRevogado && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-4"
+                  disabled={salvando || carregandoMaisEmergencias}
+                  onClick={() => void carregarEmergencias('reiniciar')}
+                >
+                  <RefreshCw size={13} aria-hidden="true" /> Atualizar
+                </Button>
+              )}
+            </div>
           )}
           {emergencias?.length === 0 && temMaisEmergencias && (
             <Alert tone="warning" className="mb-3">
@@ -535,30 +591,30 @@ export function ModalExcecoesOdometro({
               Carregando mais emergências GPS…
             </p>
           )}
-          <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
-            {!acessoEmergenciaRevogado && (
+          {!acessoEmergenciaRevogado && ((emergencias && emergencias.length > 0) || temMaisEmergencias) && (
+            <div className="mt-4 flex flex-wrap gap-2 [&>button]:min-h-11">
               <Button
                 type="button"
                 variant="outline"
                 disabled={salvando || carregandoMaisEmergencias}
                 onClick={() => void carregarEmergencias('reiniciar')}
               >
-                Atualizar
+                <RefreshCw size={14} aria-hidden="true" /> Atualizar
               </Button>
-            )}
-            {!acessoEmergenciaRevogado && temMaisEmergencias && (
-              <Button
-                type="button"
-                variant="outline"
-                disabled={salvando || carregandoMaisEmergencias}
-                onClick={() => void carregarEmergencias('mais')}
-              >
-                {emergencias?.length === 0 ? 'Continuar buscando' : 'Carregar mais emergências'}
-              </Button>
-            )}
-          </div>
+              {temMaisEmergencias && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={salvando || carregandoMaisEmergencias}
+                  onClick={() => void carregarEmergencias('mais')}
+                >
+                  {emergencias?.length === 0 ? 'Continuar buscando' : 'Carregar mais emergências'}
+                </Button>
+              )}
+            </div>
+          )}
         </>
       )}
-    </Modal>
+    </Drawer>
   );
 }
