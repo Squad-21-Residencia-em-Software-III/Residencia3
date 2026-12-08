@@ -931,8 +931,8 @@ export function SeletorLocalMapa({
       </div>
 
       {/* Campo de busca único (CEP ou endereço) + ações */}
-      <div className="relative flex flex-col gap-2 sm:flex-row sm:items-stretch">
-        <div className="relative flex-1">
+      <div className="relative flex flex-wrap items-stretch gap-2">
+        <div className="relative min-w-[220px] flex-1">
           {compacto ? (
             <div
               className={cn(

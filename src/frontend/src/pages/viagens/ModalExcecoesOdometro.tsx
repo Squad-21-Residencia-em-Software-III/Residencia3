@@ -47,9 +47,11 @@ function useAuthSeguro() {
 }
 
 export function ModalExcecoesOdometro({
+  isOpen = true,
   tipo,
   onClose,
 }: {
+  isOpen?: boolean;
   tipo: TipoOperacaoViagem;
   onClose: () => void;
 }) {
@@ -316,7 +318,7 @@ export function ModalExcecoesOdometro({
 
   return (
     <Drawer
-      isOpen
+      isOpen={isOpen}
       width="max-w-xl"
       bloquearFechamento={salvando}
       fecharComEscape={pedido === null && emergenciaSelecionada === null}

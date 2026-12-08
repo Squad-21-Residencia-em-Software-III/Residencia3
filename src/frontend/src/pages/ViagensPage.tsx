@@ -1585,8 +1585,12 @@ function PainelViagens({
         }
       />
 
-      {filaExcecoesAberta && podeDecidirExcecoes && (
-        <ModalExcecoesOdometro tipo={operacao} onClose={onFecharExcecoes} />
+      {podeDecidirExcecoes && (
+        <ModalExcecoesOdometro
+          isOpen={filaExcecoesAberta}
+          tipo={operacao}
+          onClose={onFecharExcecoes}
+        />
       )}
       {viagemFotos && (
         <ModalEvidenciasOdometro referencia={viagemFotos} onClose={() => setViagemFotos(null)} />

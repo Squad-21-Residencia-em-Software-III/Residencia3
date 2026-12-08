@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { History, Route } from 'lucide-react';
+import { Calendar, History, Map as MapIcon, MapPin, Route } from 'lucide-react';
 import { Alert, Badge, Button, Textarea } from '../../components/ui';
 import type { BadgeTone } from '../../components/ui';
 import { EditorRoteiro } from '../../components/roteiro/EditorRoteiro';
@@ -86,12 +86,35 @@ interface Props {
   podeRevisar: boolean;
   /** Avisa quem mostra origem, destino ou distância da solicitação de que há uma versão nova. */
   onRevisado?: (roteiro: RoteiroAdministrativo) => void;
+  /** Modo unificado de Trajeto & Horário (usado no DrawerDetalhesViagem). */
+  modoUnificado?: boolean;
+  /** Origem já conhecida da viagem para evitar salto de altura enquanto o roteiro carrega. */
+  origemInicial?: string | null;
+  /** Destino já conhecido da viagem para evitar salto de altura enquanto o roteiro carrega. */
+  destinoInicial?: string | null;
+  /** Horário formatado de partida (ex.: "08/12 · 20:47"). */
+  horarioPartida?: string | null;
+  /** Horário formatado de chegada efetiva, quando houver. */
+  horarioChegada?: string | null;
+  /** Avisa o pai se o endpoint de roteiro versionado estiver desativado. */
+  onIndisponivel?: () => void;
 }
 
 const cancelado = (erro: unknown, sinal: AbortSignal) =>
   sinal.aborted || (erro instanceof ApiError && erro.codigo === CODIGO_CANCELADO);
 
-export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, podeRevisar, onRevisado }: Props) {
+export function SecaoRoteiroAdministrativo({
+  solicitacaoId,
+  statusSolicitacao,
+  podeRevisar,
+  onRevisado,
+  modoUnificado = false,
+  origemInicial,
+  destinoInicial,
+  horarioPartida,
+  horarioChegada,
+  onIndisponivel,
+}: Props) {
   const [vigente, setVigente] = useState<RoteiroAdministrativo | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
@@ -105,12 +128,15 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
   const [aviso, setAviso] = useState('');
   const [versoes, setVersoes] = useState<VersaoRoteiroAdm[] | null>(null);
   const [erroVersoes, setErroVersoes] = useState<string | null>(null);
+  const [mapaAberto, setMapaAberto] = useState(false);
   const travaSalvar = useRef(false);
   const controles = useRef(new Set<AbortController>());
   const geracao = useRef(0);
   const tituloRef = useRef<HTMLHeadingElement>(null);
   const aoRevisar = useRef(onRevisado);
   aoRevisar.current = onRevisado;
+  const aoIndisponivel = useRef(onIndisponivel);
+  aoIndisponivel.current = onIndisponivel;
 
   /** Pedido ligado a esta solicitação e a esta montagem; resposta de outra geração é ignorada. */
   const iniciarPedido = () => {
@@ -135,7 +161,10 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
       setVersoes(null);
     } catch (erro) {
       if (cancelado(erro, pedido.controle.signal) || !pedido.vale()) return;
-      if (erro instanceof ApiError && erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') setIndisponivel(true);
+      if (erro instanceof ApiError && erro.status === 404 && erro.codigo === 'RECURSO_DESATIVADO') {
+        setIndisponivel(true);
+        aoIndisponivel.current?.();
+      }
       else setErroCarga(mensagemDeErro(erro));
     } finally {
       pedido.fim();
@@ -152,6 +181,7 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
     setVersoes(null);
     setAviso('');
     setErroSalvar(null);
+    setMapaAberto(false);
     travaSalvar.current = false;
     void carregar();
     const emAndamento = controles.current;
@@ -278,26 +308,107 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
   const bloqueado = salvando || conflito !== null;
 
   return (
-    <section aria-labelledby={titulo} className="rounded-md border border-border bg-surface px-4 py-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <section
+      aria-labelledby={titulo}
+      className={
+        modoUnificado
+          ? 'rounded-2xl border border-primary/20 bg-primary-soft/45 p-4'
+          : 'rounded-md border border-border bg-surface px-4 py-3'
+      }
+    >
+      <div className={modoUnificado ? 'mb-3 flex flex-wrap items-center justify-between gap-2' : 'mb-2 flex flex-wrap items-center justify-between gap-2'}>
         <h3
           id={titulo}
           ref={tituloRef}
           tabIndex={-1}
-          className="flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase"
+          className="flex items-center gap-1.5 text-[0.6875rem] font-bold tracking-wide text-primary uppercase"
         >
           <Route size={13} className="text-primary" /> Roteiro{vigente ? ` · versão ${vigente.versaoRoteiro}` : ''}
         </h3>
-        {vigente && !edicao && podeRevisar && !encerrada && periodo && (
-          <Button size="sm" variant="outline" onClick={() => abrirEdicao(vigente)} disabled={carregando}>
-            Revisar roteiro
-          </Button>
+        {vigente && !edicao && (
+          <div className="flex items-center gap-1.5">
+            {modoUnificado && recursoAtivo('mapasInternos') && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setMapaAberto((aberto) => !aberto)}
+                aria-expanded={mapaAberto}
+                className="h-7 px-2.5 text-xs"
+              >
+                <MapIcon size={12} aria-hidden="true" /> {mapaAberto ? 'Ocultar mapa' : 'Ver mapa'}
+              </Button>
+            )}
+            {podeRevisar && !encerrada && periodo && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => abrirEdicao(vigente)}
+                disabled={carregando}
+                aria-label="Revisar roteiro"
+                className={modoUnificado ? 'h-7 px-2.5 text-xs' : undefined}
+              >
+                {modoUnificado ? 'Revisar' : 'Revisar roteiro'}
+              </Button>
+            )}
+          </div>
         )}
       </div>
 
       {aviso && !edicao && <Alert tone="success">{aviso}</Alert>}
 
-      {carregando && !vigente && <p className="text-sm text-text-muted">Carregando o roteiro…</p>}
+      {carregando && !vigente && (
+        modoUnificado && (origemInicial || destinoInicial) ? (
+          <>
+            <ol className="relative space-y-3 pl-5">
+              <span
+                aria-hidden="true"
+                className="absolute top-2 bottom-2 left-[5px] w-px bg-primary/25"
+              />
+              <li className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 -left-5 h-2.5 w-2.5 rounded-full border-2 border-primary bg-surface"
+                />
+                <span className="text-[0.6875rem] font-semibold text-text-subtle">Origem</span>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {origemInicial ?? '—'}
+                </div>
+              </li>
+              <li className="relative">
+                <MapPin
+                  size={13}
+                  aria-hidden="true"
+                  className="absolute top-1 -left-[22px] text-primary"
+                />
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
+                  {horarioChegada && (
+                    <span className="text-xs font-semibold text-success">
+                      Chegada: {horarioChegada}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {destinoInicial ?? '—'}
+                </div>
+              </li>
+            </ol>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-primary/15 pt-2.5 text-xs text-text-muted">
+              {horarioPartida ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-text-strong">
+                  <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                  {horarioPartida}
+                </span>
+              ) : (
+                <span />
+              )}
+              <span className="text-text-subtle">Carregando detalhes…</span>
+            </div>
+          </>
+        ) : (
+          <p className="text-sm text-text-muted">Carregando o roteiro…</p>
+        )
+      )}
       {erroCarga && (
         <Alert tone="warning">
           <div>Não foi possível carregar o roteiro: {erroCarga}</div>
@@ -308,65 +419,199 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
       )}
 
       {vigente && !edicao && (
-        <>
-          <ol className="grid gap-1.5 text-[0.8125rem] text-text">
-            <li><span className="text-xs text-text-muted">Origem:</span> <strong className="break-words">{vigente.origem.endereco}</strong></li>
-            {vigente.paradas.map((p, i) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-2">
-                <span className="text-xs text-text-muted">Parada {i + 1}:</span>
-                <span className="break-words">{p.endereco}</span>
-                <Badge tone={ROTULO_ESTADO[p.estado].tom}>{ROTULO_ESTADO[p.estado].texto}</Badge>
-                {p.justificativaDecisao && <span className="w-full text-xs text-text-muted">{p.justificativaDecisao}</span>}
-              </li>
-            ))}
-            <li><span className="text-xs text-text-muted">Destino:</span> <strong className="break-words">{vigente.destino.endereco}</strong></li>
-          </ol>
-          {recursoAtivo('mapasInternos') && (
-            <div className="mt-2">
-              {/* Rota salva da versão vigente (SCRUM-292): nunca consulta o provedor de novo */}
-              <VisualizadorRotaMapa
-                key={vigente.versaoRoteiro}
-                titulo={`Roteiro da versão ${vigente.versaoRoteiro}`}
-                pontos={pontosDoRoteiroSalvo(vigente)}
-                rotaPlanejada={{
-                  geometria: vigente.geometriaRoteiro,
-                  formatoGeometria: vigente.geometriaRoteiro ? 'polyline5' : null,
-                  distanciaMetros: vigente.distanciaEstimadaMetros,
-                  metodo: vigente.metodoCalculoDistancia ?? 'INDISPONIVEL',
-                  aproximada: vigente.metodoCalculoDistancia !== 'OSRM',
-                }}
-                exibicaoMapa="expansivel"
-                alturaMapa="220px"
+        modoUnificado ? (
+          <>
+            <ol className="relative space-y-3 pl-5">
+              <span
+                aria-hidden="true"
+                className="absolute top-2 bottom-2 left-[5px] w-px bg-primary/25"
               />
-            </div>
-          )}
-          <p className="mt-2 text-xs text-text-muted">
-            {vigente.retornarOrigem ? 'Retorna à origem no fim.' : 'Não retorna à origem.'}
-            {vigente.distanciaEstimadaMetros !== null && vigente.metodoCalculoDistancia && vigente.metodoCalculoDistancia !== 'INDISPONIVEL'
-              ? ` Distância: ${formatarDistancia(vigente.distanciaEstimadaMetros)} (${ROTULO_METODO[vigente.metodoCalculoDistancia]}).`
-              : ' Distância não calculada.'}
-          </p>
-          {podeRevisar && (
-            <div className="mt-2">
-              {versoes === null ? (
-                <Button size="sm" variant="ghost" onClick={() => void verHistorico()}>
-                  <History size={14} /> Ver histórico de versões
-                </Button>
+              <li className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 -left-5 h-2.5 w-2.5 rounded-full border-2 border-primary bg-surface"
+                />
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-[0.6875rem] font-semibold text-text-subtle">Origem</span>
+                </div>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {vigente.origem.endereco}
+                </div>
+              </li>
+
+              {vigente.paradas.map((p, i) => (
+                <li key={p.id} className="relative">
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1.5 -left-[19px] h-2 w-2 rounded-full bg-text-subtle/60"
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[0.6875rem] font-semibold text-text-subtle">Parada {i + 1}</span>
+                    <Badge tone={ROTULO_ESTADO[p.estado].tom}>{ROTULO_ESTADO[p.estado].texto}</Badge>
+                  </div>
+                  <div className="mt-0.5 text-sm leading-snug break-words text-text">
+                    {p.endereco}
+                  </div>
+                  {p.justificativaDecisao && (
+                    <div className="mt-0.5 text-xs text-text-muted">{p.justificativaDecisao}</div>
+                  )}
+                </li>
+              ))}
+
+              <li className="relative">
+                <MapPin
+                  size={13}
+                  aria-hidden="true"
+                  className="absolute top-1 -left-[22px] text-primary"
+                />
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
+                  {horarioChegada && (
+                    <span className="text-xs font-semibold text-success">
+                      Chegada: {horarioChegada}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {vigente.destino.endereco}
+                </div>
+              </li>
+            </ol>
+
+            {mapaAberto && recursoAtivo('mapasInternos') && (
+              <div className="mt-3">
+                <VisualizadorRotaMapa
+                  key={vigente.versaoRoteiro}
+                  titulo={`Roteiro da versão ${vigente.versaoRoteiro}`}
+                  pontos={pontosDoRoteiroSalvo(vigente)}
+                  rotaPlanejada={{
+                    geometria: vigente.geometriaRoteiro,
+                    formatoGeometria: vigente.geometriaRoteiro ? 'polyline5' : null,
+                    distanciaMetros: vigente.distanciaEstimadaMetros,
+                    metodo: vigente.metodoCalculoDistancia ?? 'INDISPONIVEL',
+                    aproximada: vigente.metodoCalculoDistancia !== 'OSRM',
+                  }}
+                  exibicaoMapa="aberto"
+                  alturaMapa="220px"
+                />
+              </div>
+            )}
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-primary/15 pt-2.5 text-xs text-text-muted">
+              {horarioPartida ? (
+                <span className="inline-flex items-center gap-1.5 font-medium text-text-strong">
+                  <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                  {horarioPartida}
+                </span>
               ) : (
-                <ol className="grid gap-1 text-xs text-text-strong" aria-label="Histórico de versões do roteiro">
-                  {versoes.map((v) => (
-                    <li key={v.versao}>
-                      <strong>Versão {v.versao}</strong>
-                      {v.criadoEm ? ` · ${formatarData(v.criadoEm)}` : ''} · {v.quantidadeParadas}{' '}
-                      {v.quantidadeParadas === 1 ? 'parada' : 'paradas'} · {v.justificativa}
-                    </li>
-                  ))}
-                </ol>
+                <span />
               )}
-              {erroVersoes && <Alert tone="warning">Não foi possível carregar o histórico: {erroVersoes}</Alert>}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span>
+                  {vigente.retornarOrigem ? 'Retorna à origem' : 'Sem retorno à origem'}
+                  {vigente.distanciaEstimadaMetros !== null &&
+                  vigente.metodoCalculoDistancia &&
+                  vigente.metodoCalculoDistancia !== 'INDISPONIVEL'
+                    ? ` · ${formatarDistancia(vigente.distanciaEstimadaMetros)}`
+                    : ''}
+                </span>
+                {podeRevisar && versoes === null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <button
+                      type="button"
+                      onClick={() => void verHistorico()}
+                      aria-label="Ver histórico de versões"
+                      className="inline-flex items-center gap-1 font-semibold text-primary transition-colors hover:underline"
+                    >
+                      <History size={13} aria-hidden="true" /> Histórico ({vigente.versaoRoteiro})
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
-          )}
-        </>
+
+            {podeRevisar && versoes !== null && (
+              <ol
+                className="mt-2.5 grid gap-1 border-t border-primary/15 pt-2.5 text-xs text-text-strong"
+                aria-label="Histórico de versões do roteiro"
+              >
+                {versoes.map((v) => (
+                  <li key={v.versao}>
+                    <strong>Versão {v.versao}</strong>
+                    {v.criadoEm ? ` · ${formatarData(v.criadoEm)}` : ''} · {v.quantidadeParadas}{' '}
+                    {v.quantidadeParadas === 1 ? 'parada' : 'paradas'} · {v.justificativa}
+                  </li>
+                ))}
+              </ol>
+            )}
+            {erroVersoes && (
+              <div className="mt-2">
+                <Alert tone="warning">Não foi possível carregar o histórico: {erroVersoes}</Alert>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <ol className="grid gap-1.5 text-[0.8125rem] text-text">
+              <li><span className="text-xs text-text-muted">Origem:</span> <strong className="break-words">{vigente.origem.endereco}</strong></li>
+              {vigente.paradas.map((p, i) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-text-muted">Parada {i + 1}:</span>
+                  <span className="break-words">{p.endereco}</span>
+                  <Badge tone={ROTULO_ESTADO[p.estado].tom}>{ROTULO_ESTADO[p.estado].texto}</Badge>
+                  {p.justificativaDecisao && <span className="w-full text-xs text-text-muted">{p.justificativaDecisao}</span>}
+                </li>
+              ))}
+              <li><span className="text-xs text-text-muted">Destino:</span> <strong className="break-words">{vigente.destino.endereco}</strong></li>
+            </ol>
+            {recursoAtivo('mapasInternos') && (
+              <div className="mt-2">
+                {/* Rota salva da versão vigente (SCRUM-292): nunca consulta o provedor de novo */}
+                <VisualizadorRotaMapa
+                  key={vigente.versaoRoteiro}
+                  titulo={`Roteiro da versão ${vigente.versaoRoteiro}`}
+                  pontos={pontosDoRoteiroSalvo(vigente)}
+                  rotaPlanejada={{
+                    geometria: vigente.geometriaRoteiro,
+                    formatoGeometria: vigente.geometriaRoteiro ? 'polyline5' : null,
+                    distanciaMetros: vigente.distanciaEstimadaMetros,
+                    metodo: vigente.metodoCalculoDistancia ?? 'INDISPONIVEL',
+                    aproximada: vigente.metodoCalculoDistancia !== 'OSRM',
+                  }}
+                  exibicaoMapa="expansivel"
+                  alturaMapa="220px"
+                />
+              </div>
+            )}
+            <p className="mt-2 text-xs text-text-muted">
+              {vigente.retornarOrigem ? 'Retorna à origem no fim.' : 'Não retorna à origem.'}
+              {vigente.distanciaEstimadaMetros !== null && vigente.metodoCalculoDistancia && vigente.metodoCalculoDistancia !== 'INDISPONIVEL'
+                ? ` Distância: ${formatarDistancia(vigente.distanciaEstimadaMetros)} (${ROTULO_METODO[vigente.metodoCalculoDistancia]}).`
+                : ' Distância não calculada.'}
+            </p>
+            {podeRevisar && (
+              <div className="mt-2">
+                {versoes === null ? (
+                  <Button size="sm" variant="ghost" onClick={() => void verHistorico()}>
+                    <History size={14} /> Ver histórico de versões
+                  </Button>
+                ) : (
+                  <ol className="grid gap-1 text-xs text-text-strong" aria-label="Histórico de versões do roteiro">
+                    {versoes.map((v) => (
+                      <li key={v.versao}>
+                        <strong>Versão {v.versao}</strong>
+                        {v.criadoEm ? ` · ${formatarData(v.criadoEm)}` : ''} · {v.quantidadeParadas}{' '}
+                        {v.quantidadeParadas === 1 ? 'parada' : 'paradas'} · {v.justificativa}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {erroVersoes && <Alert tone="warning">Não foi possível carregar o histórico: {erroVersoes}</Alert>}
+              </div>
+            )}
+          </>
+        )
       )}
 
       {edicao && (
@@ -395,6 +640,7 @@ export function SecaoRoteiroAdministrativo({ solicitacaoId, statusSolicitacao, p
             origemTravada={origemConsolidada(edicao.base)}
             problemas={problemas}
             desabilitado={bloqueado}
+            variante="timeline"
           />
           <Textarea
             label="Motivo da alteração *"

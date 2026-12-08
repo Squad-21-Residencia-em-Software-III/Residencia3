@@ -422,7 +422,7 @@ export function SecaoDispensasGpsGestor({
     }
   };
 
-  if (!carregando && !erro && !avisoParadas && itens.length === 0) return null;
+  if (!erro && !avisoParadas && itens.length === 0) return null;
 
   return (
     <div className="rounded-xl border border-border bg-surface-alt p-4">

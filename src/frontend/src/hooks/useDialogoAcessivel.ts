@@ -75,7 +75,7 @@ function focarDentro(elemento: HTMLElement, preferirInicial = true) {
   const inicial = preferirInicial ? elemento.querySelector<HTMLElement>('[data-foco-inicial]') : null;
   const destino = (inicial && podeReceberFoco(inicial) ? inicial : null) ??
     itens.find((el) => !el.hasAttribute('data-fechar-dialogo')) ?? itens[0] ?? elemento;
-  destino.focus();
+  destino.focus({ preventScroll: true });
 }
 
 function atualizarIsolamento(moverFoco?: () => void) {

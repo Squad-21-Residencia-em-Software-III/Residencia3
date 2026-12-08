@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Camera, Download, Flag, MapPin, Play } from 'lucide-react';
+import { Calendar, Camera, Download, Flag, MapPin, Play } from 'lucide-react';
 import {
   Alert,
   Avatar,
@@ -113,6 +113,8 @@ export function DrawerDetalhesViagem({
   const gestorSvo = podeNaFrota('viagens.cancelar', 'SVO');
   const [viagemState, setViagemState] = useState<Viagem | null>(viagemProp);
   const [revisaoRoteiro, setRevisaoRoteiro] = useState(0);
+  const [roteiroIndisponivel, setRoteiroIndisponivel] = useState(false);
+  const [finalidadeExpandida, setFinalidadeExpandida] = useState(false);
   const [baixandoFicha, setBaixandoFicha] = useState(false);
   const [erroFicha, setErroFicha] = useState<string | null>(null);
 
@@ -120,6 +122,8 @@ export function DrawerDetalhesViagem({
     if (viagemProp) {
       setViagemState(viagemProp);
     }
+    setRoteiroIndisponivel(false);
+    setFinalidadeExpandida(false);
     setErroFicha(null);
   }, [viagemProp]);
 
@@ -143,10 +147,34 @@ export function DrawerDetalhesViagem({
   );
 
   const dataHoraPartida = viagem.data_hora_efetiva_saida ?? viagem.inicio_previsto ?? null;
+  const rotuloSaida = viagem.data_hora_efetiva_saida ? 'Saída' : 'Saída prevista';
+  const textoSaida = dataHoraPartida
+    ? `${rotuloSaida}: ${formatarHoraCurta(dataHoraPartida).replace(' · ', ' às ')}`
+    : null;
+  const exibirRoteiroAdministrativo = Boolean(
+    viagem.tipo_operacao === 'ADMINISTRATIVA' &&
+      gestorDaFrota &&
+      !somentePropria &&
+      editorParadasDisponivel() &&
+      !roteiroIndisponivel,
+  );
 
   const subtitulo = `${
     viagem.tipo_operacao === 'ADMINISTRATIVA' ? 'Frota Administrativa' : 'Serviço SVO'
   } · Solicitação #${viagem.solicitacao_id}`;
+
+  const temCancelar = viagem.status === 'AGENDADA' && Boolean(onCancelar) && !somentePropria;
+  const temVerFotos =
+    Boolean(onVerFotos) && viagem.status !== 'AGENDADA' && viagem.status !== 'CANCELADA';
+  const temIniciar = viagem.status === 'AGENDADA' && Boolean(onIniciar);
+  const temRegistrarChegada =
+    !somentePropria &&
+    viagem.tipo_operacao === 'SVO' &&
+    viagem.status === 'EM_ANDAMENTO' &&
+    Boolean(onRegistrarChegada);
+  const temFinalizar = viagemEmCurso(viagem.status) && Boolean(onFinalizar);
+  const temAcoesRodape =
+    temCancelar || temVerFotos || temIniciar || temRegistrarChegada || temFinalizar;
 
   return (
     <Drawer
@@ -161,6 +189,31 @@ export function DrawerDetalhesViagem({
         </div>
       }
       subtitle={subtitulo}
+      headerActions={
+        !somentePropria && !compacto ? (
+          <button
+            type="button"
+            disabled={baixandoFicha}
+            aria-busy={baixandoFicha}
+            aria-label={baixandoFicha ? 'Gerando ficha da viagem' : 'Baixar Ficha'}
+            title="Baixar ficha da viagem em PDF"
+            onClick={async () => {
+              setErroFicha(null);
+              setBaixandoFicha(true);
+              try {
+                await viagensApi.baixarFicha(viagem);
+              } catch (erro) {
+                setErroFicha(erro instanceof Error ? erro.message : 'Não foi possível baixar a ficha.');
+              } finally {
+                setBaixandoFicha(false);
+              }
+            }}
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border bg-surface text-text-subtle transition-colors hover:bg-surface-hover hover:text-text-strong disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <Download size={15} aria-hidden="true" />
+          </button>
+        ) : undefined
+      }
       footer={
         compacto ? (
           <div className="flex gap-2 [&>button]:min-h-13 [&>button]:px-4 [&>button:last-child]:flex-1">
@@ -187,12 +240,12 @@ export function DrawerDetalhesViagem({
               )
             )}
           </div>
-        ) : (
-          <div className="flex items-center justify-between gap-3">
-            {viagem.status === 'AGENDADA' && onCancelar && !somentePropria ? (
+        ) : temAcoesRodape ? (
+          <div className="flex flex-wrap items-center gap-3 [&>button]:h-11 [&>button]:px-5 [&>button]:text-sm [&>button]:font-semibold">
+            {viagem.status === 'AGENDADA' && onCancelar && !somentePropria && (
               <Button
                 variant="danger-outline"
-                size="sm"
+                className="shrink-0"
                 onClick={() => {
                   onClose();
                   onCancelar(viagem);
@@ -200,268 +253,298 @@ export function DrawerDetalhesViagem({
               >
                 Cancelar viagem
               </Button>
-            ) : (
-              <div />
             )}
 
-            <div className="flex flex-wrap items-center justify-end gap-2.5">
-              {!somentePropria && (
+            {onVerFotos && viagem.status !== 'AGENDADA' && viagem.status !== 'CANCELADA' && (
+              <Button
+                variant="outline"
+                className="shrink-0"
+                onClick={() => {
+                  onClose();
+                  onVerFotos(viagem);
+                }}
+              >
+                <Camera size={15} className="mr-1.5" /> Fotos do odômetro
+              </Button>
+            )}
+
+            {!somentePropria &&
+              viagem.tipo_operacao === 'SVO' &&
+              viagem.status === 'EM_ANDAMENTO' &&
+              onRegistrarChegada && (
                 <Button
                   variant="outline"
-                  size="sm"
-                  disabled={baixandoFicha}
-                  aria-busy={baixandoFicha}
-                  onClick={async () => {
-                    setErroFicha(null);
-                    setBaixandoFicha(true);
-                    try {
-                      await viagensApi.baixarFicha(viagem);
-                    } catch (erro) {
-                      setErroFicha(erro instanceof Error ? erro.message : 'Não foi possível baixar a ficha.');
-                    } finally {
-                      setBaixandoFicha(false);
-                    }
-                  }}
-                  title="Baixar Ficha da Viagem em PDF"
-                >
-                  <Download size={13} className="mr-1" /> {baixandoFicha ? 'Gerando…' : 'Baixar Ficha'}
-                </Button>
-              )}
-
-              {onVerFotos && viagem.status !== 'AGENDADA' && viagem.status !== 'CANCELADA' && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    onClose();
-                    onVerFotos(viagem);
-                  }}
-                >
-                  <Camera size={13} className="mr-1" /> Fotos do odômetro
-                </Button>
-              )}
-
-              {viagem.status === 'AGENDADA' && onIniciar && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    onClose();
-                    onIniciar(viagem);
-                  }}
-                >
-                  <Play size={13} className="mr-1" /> Iniciar viagem
-                </Button>
-              )}
-
-              {!somentePropria &&
-                viagem.tipo_operacao === 'SVO' &&
-                viagem.status === 'EM_ANDAMENTO' &&
-                onRegistrarChegada && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={registrandoChegada}
-                    aria-busy={registrandoChegada}
-                    onClick={() => void onRegistrarChegada(viagem)}
-                  >
-                    {registrandoChegada ? 'Registrando chegada…' : 'Cheguei ao local'}
-                  </Button>
-                )}
-
-              {viagemEmCurso(viagem.status) && onFinalizar && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    onClose();
-                    onFinalizar(viagem);
-                  }}
+                  className="shrink-0"
                   disabled={registrandoChegada}
+                  aria-busy={registrandoChegada}
+                  onClick={() => void onRegistrarChegada(viagem)}
                 >
-                  <Flag size={13} className="mr-1" /> Finalizar viagem
+                  {registrandoChegada ? 'Registrando chegada…' : 'Cheguei ao local'}
                 </Button>
               )}
-            </div>
+
+            {viagem.status === 'AGENDADA' && onIniciar && (
+              <Button
+                variant="primary"
+                className="flex-1 justify-center"
+                onClick={() => {
+                  onClose();
+                  onIniciar(viagem);
+                }}
+              >
+                <Play size={15} className="mr-1.5" /> Iniciar viagem
+              </Button>
+            )}
+
+            {viagemEmCurso(viagem.status) && onFinalizar && (
+              <Button
+                variant="primary"
+                className="flex-1 justify-center"
+                onClick={() => {
+                  onClose();
+                  onFinalizar(viagem);
+                }}
+                disabled={registrandoChegada}
+              >
+                <Flag size={15} className="mr-1.5" /> Finalizar viagem
+              </Button>
+            )}
           </div>
-        )
+        ) : undefined
       }
     >
       {mensagemSucesso && <Alert tone="success">{mensagemSucesso}</Alert>}
       {mensagemErro && <Alert tone="danger">{mensagemErro}</Alert>}
       {erroFicha && <Alert tone="danger">Ficha não baixada: {erroFicha}</Alert>}
-      <div className="flex flex-col gap-6">
-        {viagemProp?.tipo_operacao === 'SVO' && acessoRoteiroSvo && (
-          <PainelRoteiroSvo key={viagemProp.id} ordem={viagemProp} acesso={acessoRoteiroSvo} />
+      <div className="flex flex-col gap-4.5">
+        {/* 1. Roteiro + Saída Prevista (no topo, conectado ao cabeçalho) */}
+        {viagem.tipo_operacao === 'SVO' && acessoRoteiroSvo && (
+          <PainelRoteiroSvo key={viagem.id} ordem={viagem} acesso={acessoRoteiroSvo} />
         )}
-        {/* SCRUM-282: roteiro versionado da viagem administrativa; a revisão vale também com a viagem em andamento */}
-        {viagemProp?.tipo_operacao === 'ADMINISTRATIVA' &&
-          gestorDaFrota &&
-          !somentePropria &&
-          editorParadasDisponivel() && (
-            <SecaoRoteiroAdministrativo
-              key={`${usuario?.id}-${viagemProp.solicitacao_id}`}
-              solicitacaoId={viagemProp.solicitacao_id}
-              podeRevisar={viagemProp.status === 'AGENDADA' || viagemProp.status === 'EM_ANDAMENTO'}
-              onRevisado={() => {
-                setRevisaoRoteiro((atual) => atual + 1);
-                onRoteiroRevisado?.();
-              }}
-            />
-          )}
-        {viagemProp &&
-          !somentePropria &&
-          ((viagemProp.tipo_operacao === 'ADMINISTRATIVA' && gestorDaFrota) ||
-            (viagemProp.tipo_operacao === 'SVO' && gestorSvo)) && (
+        {/* SCRUM-282: roteiro versionado unificado com partida/destino */}
+        {exibirRoteiroAdministrativo && (
+          <SecaoRoteiroAdministrativo
+            key={`${usuario?.id}-${viagem.solicitacao_id}`}
+            solicitacaoId={viagem.solicitacao_id}
+            podeRevisar={viagem.status === 'AGENDADA' || viagem.status === 'EM_ANDAMENTO'}
+            modoUnificado
+            origemInicial={viagem.origem}
+            destinoInicial={viagem.destino}
+            horarioPartida={textoSaida}
+            horarioChegada={
+              viagem.data_hora_efetiva_chegada
+                ? formatarHoraCurta(viagem.data_hora_efetiva_chegada)
+                : null
+            }
+            onIndisponivel={() => setRoteiroIndisponivel(true)}
+            onRevisado={() => {
+              setRevisaoRoteiro((atual) => atual + 1);
+              onRoteiroRevisado?.();
+            }}
+          />
+        )}
+        {!somentePropria &&
+          ((viagem.tipo_operacao === 'ADMINISTRATIVA' && gestorDaFrota) ||
+            (viagem.tipo_operacao === 'SVO' && gestorSvo)) && (
             <SecaoDispensasGpsGestor
-              key={`gps-${usuario?.id}-${viagemProp.tipo_operacao}-${viagemProp.id}-${viagemProp.status}`}
-              viagem={viagemProp}
+              key={`gps-${usuario?.id}-${viagem.tipo_operacao}-${viagem.id}-${viagem.status}`}
+              viagem={viagem}
               revisaoRoteiro={revisaoRoteiro}
             />
           )}
-        {/* 1. Card de Partida e Destino (Fundo suave estilizado) */}
-        <div className="rounded-2xl border border-info/25 bg-[#f4f8fe] p-5">
-          <div className="grid grid-cols-2 items-start gap-4">
-            <div>
-              <span className="text-[0.6875rem] font-bold tracking-wide text-primary">Partida</span>
-              <div className="mt-1 font-display text-2xl font-bold tracking-tight text-text">
-                {formatarHoraCurta(dataHoraPartida)}
-              </div>
-              {viagem.origem && (
-                <div className="mt-1 flex items-center gap-1 text-xs text-text-muted">
-                  <MapPin size={12} className="shrink-0 text-text-subtle" />
-                  <span className="truncate" title={viagem.origem}>
-                    {viagem.origem}
-                  </span>
+        {/* Card de Trajeto e Horário (quando o roteiro versionado não está ativo) */}
+        {!exibirRoteiroAdministrativo && (
+          <div className="rounded-2xl border border-primary/20 bg-primary-soft/45 p-4">
+            <ol className="relative space-y-3 pl-5">
+              <span
+                aria-hidden="true"
+                className="absolute top-2 bottom-2 left-[5px] w-px bg-primary/25"
+              />
+              <li className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 -left-5 h-2.5 w-2.5 rounded-full border-2 border-primary bg-surface"
+                />
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-[0.6875rem] font-semibold text-text-subtle">Origem</span>
                 </div>
-              )}
-            </div>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {viagem.origem ?? '—'}
+                </div>
+              </li>
 
-            <div className="text-right">
-              <span className="text-[0.6875rem] font-bold tracking-wide text-primary">Destino</span>
-              <div
-                className="mt-1 line-clamp-2 font-display text-base leading-snug font-bold text-text"
-                title={viagem.destino ?? '—'}
-              >
-                {viagem.destino ?? '—'}
-              </div>
-              {viagem.data_hora_efetiva_chegada && (
-                <div className="mt-1 text-xs font-semibold text-success">
-                  Chegada: {formatarHoraCurta(viagem.data_hora_efetiva_chegada)}
+              <li className="relative">
+                <MapPin
+                  size={13}
+                  aria-hidden="true"
+                  className="absolute top-1 -left-[22px] text-primary"
+                />
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                  <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
+                  {viagem.data_hora_efetiva_chegada && (
+                    <span className="text-xs font-semibold text-success">
+                      Chegada: {formatarHoraCurta(viagem.data_hora_efetiva_chegada)}
+                    </span>
+                  )}
                 </div>
-              )}
-            </div>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {viagem.destino ?? '—'}
+                </div>
+              </li>
+            </ol>
+            {textoSaida && (
+              <div className="mt-3 flex items-center gap-1.5 border-t border-primary/15 pt-2.5 text-xs font-medium text-text-strong">
+                <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                <span>{textoSaida}</span>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
-        {/* 2. Equipe e Veículo */}
+        {/* 2. Card de Execução (Motorista + Veículo em container sutil) */}
         {!somentePropria && (
-          <div>
-            <h3 className="mb-3 font-display text-xs font-bold tracking-wider text-text-subtle uppercase">
-              Equipe e Veículo
-            </h3>
-
-            <div className="flex flex-col gap-3.5">
-              {/* Motorista */}
-              <div className="flex items-center gap-3">
-                <Avatar name={viagem.motorista_nome} size={36} />
-                <div className="min-w-0">
-                  <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
-                    Motorista
-                  </div>
-                  <div className="mt-1 truncate font-display text-sm font-bold text-text">
-                    {viagem.motorista_nome}
-                  </div>
+          <div className="grid grid-cols-[minmax(0,44%)_minmax(0,56%)] items-center gap-2.5 rounded-xl border border-divider bg-surface p-3.5">
+            {/* Motorista */}
+            <div className="flex min-w-0 items-center gap-2">
+              <Avatar name={viagem.motorista_nome} size={36} />
+              <div className="min-w-0">
+                <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
+                  Motorista
+                </div>
+                <div className="mt-1 truncate font-display text-sm font-bold text-text">
+                  {viagem.motorista_nome}
                 </div>
               </div>
+            </div>
 
-              {/* Solicitante */}
-              <div className="flex items-center gap-3">
-                <Avatar name={viagem.solicitante_nome ?? 'Solicitante'} size={36} />
-                <div className="min-w-0">
-                  <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
-                    Solicitante
-                  </div>
-                  <div className="mt-1 truncate font-display text-sm font-bold text-text">
-                    {viagem.solicitante_nome ?? '—'}
-                  </div>
+            {/* Veículo / Placa */}
+            <div className="flex min-w-0 items-center gap-2">
+              <PlacaMercosul placa={viagem.veiculo_placa} />
+              <div className="min-w-0">
+                <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
+                  Veículo
                 </div>
-              </div>
-
-              {/* Veículo com badge de placa Mercosul estilizada */}
-              <div className="flex items-center gap-3">
-                <PlacaMercosul placa={viagem.veiculo_placa} />
-                <div className="min-w-0">
-                  <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
-                    Veículo
-                  </div>
-                  <div className="mt-1 truncate text-sm font-bold text-text">
-                    {viagem.veiculo_modelo}{' '}
-                    <span className="font-normal text-text-subtle">· Frota Institucional</span>
-                  </div>
+                <div
+                  className="mt-1 truncate text-sm font-bold text-text"
+                  title={`${viagem.veiculo_modelo} · Frota Institucional`}
+                >
+                  {viagem.veiculo_modelo}
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* 3. Finalidade Institucional (se houver) */}
+        {/* 3. Linha de Metadados Administrativos (Finalidade ~67% + Solicitante ~33%) */}
         {viagem.tipo_operacao === 'ADMINISTRATIVA' && viagem.material_sensivel && (
           <p className="text-sm font-semibold text-warning">Material sensível</p>
         )}
-        {viagem.finalidade && (
-          <div className="rounded-xl border border-divider bg-surface-alt/80 p-3.5">
-            <div className="text-[0.625rem] font-bold tracking-wider text-text-subtle uppercase">
-              Finalidade Institucional
+        {!somentePropria ? (
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="col-span-2 rounded-xl border border-divider bg-surface-alt/80 p-3">
+              <div className="text-[0.625rem] font-bold tracking-wider text-text-subtle uppercase">
+                Finalidade Institucional
+              </div>
+              <p
+                className={`mt-1 text-xs leading-relaxed font-semibold break-words text-text ${
+                  finalidadeExpandida
+                    ? 'max-h-40 overflow-y-auto pr-1'
+                    : (viagem.finalidade?.length ?? 0) > 120
+                      ? 'line-clamp-3'
+                      : ''
+                }`}
+              >
+                {viagem.finalidade ?? '—'}
+              </p>
+              {(viagem.finalidade?.length ?? 0) > 120 && (
+                <button
+                  type="button"
+                  onClick={() => setFinalidadeExpandida((atual) => !atual)}
+                  className="mt-1 text-[0.6875rem] font-semibold text-primary hover:underline"
+                >
+                  {finalidadeExpandida ? 'Ver menos' : 'Ver mais'}
+                </button>
+              )}
             </div>
-            <p className="mt-1 text-xs leading-relaxed text-text-strong">{viagem.finalidade}</p>
+
+            <div className="col-span-1 rounded-xl border border-divider bg-surface-alt/80 p-3">
+              <div className="text-[0.625rem] font-bold tracking-wider text-text-subtle uppercase">
+                Solicitante
+              </div>
+              <div
+                className="mt-1 truncate text-sm font-semibold text-text"
+                title={viagem.solicitante_nome ?? '—'}
+              >
+                {viagem.solicitante_nome ?? '—'}
+              </div>
+            </div>
           </div>
+        ) : (
+          viagem.finalidade && (
+            <div className="rounded-xl border border-divider bg-surface-alt/80 p-3">
+              <div className="text-[0.625rem] font-bold tracking-wider text-text-subtle uppercase">
+                Finalidade Institucional
+              </div>
+              <p
+                className={`mt-1 text-xs leading-relaxed font-semibold break-words text-text ${
+                  finalidadeExpandida
+                    ? 'max-h-40 overflow-y-auto pr-1'
+                    : viagem.finalidade.length > 120
+                      ? 'line-clamp-3'
+                      : ''
+                }`}
+              >
+                {viagem.finalidade}
+              </p>
+              {viagem.finalidade.length > 120 && (
+                <button
+                  type="button"
+                  onClick={() => setFinalidadeExpandida((atual) => !atual)}
+                  className="mt-1 text-[0.6875rem] font-semibold text-primary hover:underline"
+                >
+                  {finalidadeExpandida ? 'Ver menos' : 'Ver mais'}
+                </button>
+              )}
+            </div>
+          )
         )}
 
-        {!somentePropria && <div className="h-px w-full bg-neutral-bg" />}
-
-        {/* 4. Odômetro e Duração */}
+        {/* 4. Odômetro e Duração (1 card único com 3 colunas) */}
         {!somentePropria && (
-          <div>
-            <h3 className="mb-3 font-display text-xs font-bold tracking-wider text-text-subtle uppercase">
-              Odômetro e Duração
-            </h3>
-
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <div className="text-xs text-text-subtle">Km inicial</div>
-                <div className="mt-1 text-sm font-bold text-text">
-                  {viagem.km_inicial !== null
-                    ? `${viagem.km_inicial.toLocaleString('pt-BR')} km`
-                    : 'Aguardando saída'}
-                </div>
+          <div className="grid grid-cols-3 divide-x divide-divider/70 rounded-xl border border-divider bg-surface-alt/60 py-2.5">
+            <div className="px-3">
+              <div className="text-[0.6875rem] text-text-subtle">Km inicial</div>
+              <div className="mt-0.5 text-sm font-bold whitespace-nowrap text-text">
+                {viagem.km_inicial !== null
+                  ? `${viagem.km_inicial.toLocaleString('pt-BR')} km`
+                  : 'Aguardando'}
               </div>
+            </div>
 
-              <div>
-                <div className="text-xs text-text-subtle">Km final</div>
-                <div className="mt-1 text-sm font-bold text-text">
-                  {viagem.km_final !== null && viagem.km_final !== undefined
-                    ? `${viagem.km_final.toLocaleString('pt-BR')} km`
-                    : 'Em aberto'}
-                </div>
-                {kmRodados !== null && (
-                  <span className="text-[0.6875rem] font-bold text-success">
-                    {kmRodados} km rodados
-                  </span>
-                )}
+            <div className="px-3">
+              <div className="text-[0.6875rem] text-text-subtle">Km final</div>
+              <div className="mt-0.5 text-sm font-bold whitespace-nowrap text-text">
+                {viagem.km_final !== null && viagem.km_final !== undefined
+                  ? `${viagem.km_final.toLocaleString('pt-BR')} km`
+                  : 'Em aberto'}
               </div>
+              {kmRodados !== null && (
+                <span className="text-[0.6875rem] font-bold text-success">
+                  {kmRodados} km rodados
+                </span>
+              )}
+            </div>
 
-              <div>
-                <div className="text-xs text-text-subtle">Duração</div>
-                <div className="mt-1 text-sm font-bold text-text">
-                  {duracao
-                    ? duracao
-                    : viagem.status === 'NO_LOCAL'
-                      ? 'No local da coleta'
-                      : viagem.status === 'EM_ANDAMENTO'
-                        ? 'Em trânsito'
-                        : 'Aguardando partida'}
-                </div>
+            <div className="px-3">
+              <div className="text-[0.6875rem] text-text-subtle">Duração</div>
+              <div className="mt-0.5 text-sm font-bold whitespace-nowrap text-text">
+                {duracao
+                  ? duracao
+                  : viagem.status === 'NO_LOCAL'
+                    ? 'No local da coleta'
+                    : viagem.status === 'EM_ANDAMENTO'
+                      ? 'Em trânsito'
+                      : 'Não iniciada'}
               </div>
             </div>
           </div>
