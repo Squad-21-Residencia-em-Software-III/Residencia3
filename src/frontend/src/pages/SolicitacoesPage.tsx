@@ -45,7 +45,7 @@ const FILTRO_POR_PARAMETRO: Record<string, FiltroStatusAba | undefined> = {
   aprovadas: 'APROVADAS',
 };
 
-type ColunaOrdenavel ='id' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
+type ColunaOrdenavel = 'id' | 'criado_em' | 'solicitante' | 'trajeto' | 'periodo' | 'finalidade' | 'status';
 
 type Ordenacao = { coluna: ColunaOrdenavel; direcao: SortDirection };
 
@@ -67,6 +67,7 @@ const COMPARADORES: Record<
   (a: SolicitacaoViagem, b: SolicitacaoViagem) => number
 > = {
   id: (a, b) => a.id - b.id,
+  criado_em: (a, b) => compararData(a.criado_em ?? '', b.criado_em ?? ''),
   solicitante: (a, b) => compararTexto(a.solicitante_nome ?? '', b.solicitante_nome ?? ''),
   trajeto: (a, b) => compararTexto(a.destino, b.destino) || compararTexto(a.origem, b.origem),
   periodo: (a, b) => compararData(a.data_saida_desejada, b.data_saida_desejada),
@@ -669,10 +670,16 @@ function SolicitacoesAdministrativas() {
           <thead>
             <tr>
               <SortableHeader
-                className="w-20"
+                className="w-16 pr-2"
                 label="ID"
                 direction={direcaoDe('id')}
                 onSort={() => alternarOrdenacao('id')}
+              />
+              <SortableHeader
+                className="pl-2"
+                label="Criado em"
+                direction={direcaoDe('criado_em')}
+                onSort={() => alternarOrdenacao('criado_em')}
               />
               <th>Solicitante</th>
               <th>Trajeto Solicitado</th>
@@ -693,7 +700,7 @@ function SolicitacoesAdministrativas() {
           <tbody>
             {ordenadas.length === 0 ? (
               <tr>
-                <td colSpan={7} className="p-9 text-center text-text-muted">
+                <td colSpan={8} className="p-9 text-center text-text-muted">
                   {erroCarga ? (
                     <div className="flex flex-col items-center gap-3">
                       <span role="alert">{mensagemTabela}</span>
@@ -713,8 +720,20 @@ function SolicitacoesAdministrativas() {
                   className="cursor-pointer data-selecionada:!bg-primary-soft"
                   title="Clique para ver os detalhes da solicitação"
                 >
-                  <td>
+                  <td className="pr-2">
                     <IdBadge id={`#${s.id}`} />
+                  </td>
+                  <td className="pl-2">
+                    {s.criado_em ? (
+                      <div
+                        className="text-xs whitespace-nowrap text-text-muted"
+                        title={`Solicitada em ${formatarDataHora(s.criado_em)}`}
+                      >
+                        {formatarDataHora(s.criado_em).replace(/\/\d{4} /, ' · ')}
+                      </div>
+                    ) : (
+                      <span className="text-xs text-text-subtle">—</span>
+                    )}
                   </td>
                   <td>
                     <div className="text-[0.8125rem] font-semibold text-text">
@@ -763,12 +782,12 @@ function SolicitacoesAdministrativas() {
                     </div>
                   </td>
                   <td>
-                    <span
-                      className="line-clamp-2 max-w-[280px] text-xs text-text-muted"
+                    <div
+                      className="line-clamp-2 max-w-[250px] overflow-hidden text-xs leading-snug break-words text-text-muted"
                       title={s.finalidade}
                     >
                       {s.finalidade}
-                    </span>
+                    </div>
                   </td>
                   <td>
                     <Badge tone={obterToneStatus(s.status)}>
@@ -861,6 +880,11 @@ function SolicitacoesAdministrativas() {
                       <Badge tone={obterToneStatus(s.status)}>
                         {LABELS_STATUS_SOLICITACAO[s.status]}
                       </Badge>
+                      {s.criado_em && (
+                        <span className="shrink-0 text-[0.6875rem] text-text-subtle">
+                          · {formatarDataHora(s.criado_em).replace(/\/\d{4} /, ' · ')}
+                        </span>
+                      )}
                       {s.material_sensivel && (
                         <span className="truncate text-[0.6875rem] font-semibold text-warning">
                           Material sensível

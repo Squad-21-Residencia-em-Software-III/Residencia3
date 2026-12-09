@@ -466,7 +466,18 @@ export function ModalAnaliseSolicitacao({
           </Badge>
         </div>
       }
-      subtitle={`Frota Administrativa · ${podeDecidir ? 'Análise da solicitação' : 'Detalhes da solicitação'}`}
+      subtitle={
+        <span className="flex flex-col gap-0.5">
+          {solicitacao.criado_em && (
+            <span className="font-medium text-text-strong">
+              Aberta em {formatarDataHora(solicitacao.criado_em)}
+            </span>
+          )}
+          <span>
+            Frota Administrativa · {podeDecidir ? 'Análise da solicitação' : 'Detalhes da solicitação'}
+          </span>
+        </span>
+      }
       footer={rodape}
     >
       <div className="flex flex-col gap-4.5">

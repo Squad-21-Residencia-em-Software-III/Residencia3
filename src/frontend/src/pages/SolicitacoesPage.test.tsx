@@ -254,7 +254,7 @@ describe('SolicitacoesPage por perfil', () => {
       screen
         .getAllByRole('row')
         .slice(1)
-        .map((linha) => within(linha).getAllByRole('cell')[2].querySelector('span')?.textContent);
+        .map((linha) => within(linha).getAllByRole('cell')[3].querySelector('span')?.textContent);
 
     beforeEach(() => {
       sessao.perfil = 'GESTOR_FROTA';
