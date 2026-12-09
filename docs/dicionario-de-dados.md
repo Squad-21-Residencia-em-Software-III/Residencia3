@@ -118,6 +118,7 @@ Pedidos de deslocação da frota administrativa.
 | `data_chegada_desejada`| Timestamptz | NULLABLE, CHECK: `>= data_saida_desejada` | Fim planeado da viagem (com fuso horário). |
 | `status` | Varchar(30) | NOT NULL, DEFAULT 'PENDENTE_APROVACAO' | CHECK: `PENDENTE_APROVACAO`, `APROVADA`, `AGENDADA`, `CONCLUIDA`, `RECUSADA`, `CANCELADA`. |
 | `motivo_recusa` | Text | NULLABLE | Justificativa gravada na recusa da solicitação (migration 20261104133113). |
+| `criado_em` | Timestamptz | NULLABLE, DEFAULT CURRENT_TIMESTAMP | Data e hora de criação da solicitação administrativa (nulo em registros legados anteriores à migration `20261209073000`; preenchido automaticamente em novos registros). |
 | `excluida_em` | Timestamptz | NULLABLE, DEFAULT NULL | Instante da exclusão lógica da listagem operacional (SCRUM-317). Imutável após preenchimento; bloqueada se houver viagem vinculada ou status `APROVADA`/`AGENDADA`/`CONCLUIDA`. |
 | `excluida_por` | Integer | NULLABLE, FOREIGN KEY | Usuário que registrou a exclusão lógica (`usuarios.id`, `ON DELETE RESTRICT`, SCRUM-317). |
 | `motivo_exclusao` | Varchar(200) | NULLABLE | Justificativa obrigatória (5 a 200 caracteres, sem caracteres de controle) gravada na exclusão lógica (SCRUM-317). |
