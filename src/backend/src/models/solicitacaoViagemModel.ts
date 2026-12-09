@@ -34,6 +34,7 @@ export interface SolicitacaoViagem extends Omit<NovaSolicitacaoViagem, 'unidade_
   motivo_recusa?: string | null;
   inicio_planejado?: Date | null;
   fim_planejado?: Date | null;
+  criado_em?: Date | string | null;
   excluida_em?: Date | string | null;
   excluida_por?: number | null;
   motivo_exclusao?: string | null;
@@ -74,6 +75,7 @@ export interface FiltrosSolicitacoesViagem {
 const COLUNAS_SOLICITACAO = [
   'id', 'solicitante_id', 'unidade_id', 'origem', 'destino', 'finalidade',
   'data_saida_desejada', 'data_chegada_desejada', 'status', 'motivo_recusa', 'material_sensivel',
+  'criado_em',
 ];
 const COLUNAS_SOLICITACAO_SV = COLUNAS_SOLICITACAO.map((coluna) => 'sv.' + coluna);
 
