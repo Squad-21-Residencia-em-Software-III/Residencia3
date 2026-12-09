@@ -241,6 +241,8 @@ function SolicitacoesAdministrativas() {
     const contexto = contextoListagem;
     if (contextoListagemRef.current !== contexto) return;
     const idRecarregamento = ++idRecarregamentoRef.current;
+    setCarregando(true);
+    setErroCarga(null);
     const aindaAtual = () =>
       contextoListagemRef.current === contexto && idRecarregamentoRef.current === idRecarregamento;
     try {
@@ -567,7 +569,7 @@ function SolicitacoesAdministrativas() {
                   {erroCarga ? (
                     <div className="flex flex-col items-center gap-3">
                       <span role="alert">{mensagemTabela}</span>
-                      <Button size="sm" variant="outline" onClick={() => void recarregar()}>
+                      <Button size="sm" variant="outline" disabled={carregando} onClick={() => void recarregar()}>
                         Tentar novamente
                       </Button>
                     </div>

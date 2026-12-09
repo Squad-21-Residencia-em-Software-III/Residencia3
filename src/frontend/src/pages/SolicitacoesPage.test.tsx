@@ -115,6 +115,30 @@ describe('SolicitacoesPage por perfil', () => {
     expect(api.listar).toHaveBeenCalledTimes(2);
   });
 
+  it('reapresenta o carregamento na nova tentativa, evita cliques repetidos e mantém o filtro selecionado', async () => {
+    sessao.perfil = 'ADMINISTRADOR';
+    const tentativa = adiavel<SolicitacaoViagem[]>();
+    api.listar
+      .mockRejectedValueOnce(new Error('Falha temporária'))
+      .mockReturnValueOnce(tentativa.promessa);
+    const user = userEvent.setup();
+
+    abrir();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha temporária');
+    const filtroPendentes = screen.getByRole('button', { name: /Pendentes de Decisão/ });
+    await user.click(filtroPendentes);
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+
+    expect(screen.getByText('Carregando solicitações...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+    expect(api.listar).toHaveBeenCalledTimes(2);
+
+    await act(async () => tentativa.resolver([{ ...pendente, id: 10 }]));
+    expect(await screen.findByText('Hospital Regional')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pendentes de Decisão/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(api.listar).toHaveBeenCalledTimes(2);
+  });
+
   it('descarta o painel de triagem ao trocar de operação', async () => {
     sessao.perfil = 'GESTOR_SVO';
     api.listarMinhas.mockResolvedValue([]);

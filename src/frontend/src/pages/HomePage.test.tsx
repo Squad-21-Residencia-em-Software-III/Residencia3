@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +8,7 @@ import { solicitacoesApi } from '../services/api/solicitacoesApi';
 import { useAuth } from '../contexts/AuthContext';
 import { PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
+import type { SolicitacaoViagem } from '../types/solicitacao';
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
 
@@ -52,6 +53,12 @@ function mockFila(pendentes: any[], aprovadas: any[]) {
   vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) =>
     status === 'APROVADA' ? aprovadas : pendentes,
   );
+}
+
+function adiavel<T>() {
+  let resolver!: (valor: T) => void;
+  const promessa = new Promise<T>((resolve) => { resolver = resolve; });
+  return { promessa, resolver };
 }
 
 function LocalAtual() {
@@ -148,6 +155,44 @@ describe('HomePage (Central de Operações)', () => {
     });
 
     expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+  });
+
+  it('recupera apenas a fila, preserva os indicadores e bloqueia uma segunda tentativa durante o carregamento', async () => {
+    const retry = adiavel<SolicitacaoViagem[]>();
+    let chamadasPendentes = 0;
+    vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) => {
+      if (status === 'PENDENTE_APROVACAO') {
+        chamadasPendentes += 1;
+        return chamadasPendentes === 1 ? Promise.reject(new Error('Network error')) : retry.promessa;
+      }
+      return [];
+    });
+    const user = userEvent.setup();
+    renderComRotas();
+
+    expect(await screen.findByText('Não foi possível carregar a fila de solicitações pendentes.')).toBeInTheDocument();
+    const consultasDashboard = vi.mocked(dashboardApi.consultar).mock.calls.length;
+    await user.click(screen.getByRole('button', { name: /Tentar novamente/i }));
+
+    expect(screen.getByText('Carregando solicitações...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Tentar novamente/i })).not.toBeInTheDocument();
+    expect(vi.mocked(dashboardApi.consultar)).toHaveBeenCalledTimes(consultasDashboard);
+    expect(chamadasPendentes).toBe(2);
+
+    await act(async () => retry.resolver([{
+      id: 77,
+      solicitante_id: 2,
+      solicitante_nome: 'Solicitante sintético',
+      origem: 'Sede',
+      destino: 'Unidade de teste',
+      finalidade: 'Homologação',
+      data_saida_desejada: '2026-12-10T09:00:00Z',
+      status: 'PENDENTE_APROVACAO',
+    } as SolicitacaoViagem]));
+
+    expect(await screen.findByText('Solicitante sintético')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(vi.mocked(dashboardApi.consultar)).toHaveBeenCalledTimes(consultasDashboard);
   });
 
   it('não transforma falha simultânea do dashboard e da fila em indicadores zerados', async () => {

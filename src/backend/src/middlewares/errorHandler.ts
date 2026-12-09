@@ -6,26 +6,153 @@ import { logFalha } from './logRequisicao';
 const VIOLACAO_UNIQUE_POSTGRES = '23505';
 // statement_timeout atingido: o PostgreSQL cancelou a consulta
 const CONSULTA_CANCELADA_POSTGRES = '57014';
+const COLUNA_AUSENTE_POSTGRES = '42703';
+const TABELA_AUSENTE_POSTGRES = '42P01';
+const PERMISSAO_NEGADA_POSTGRES = '42501';
 
 const OPERACAO_DEMORADA = 'A operação demorou mais que o permitido. Tente novamente.';
 
-function colunaSolicitacaoAusente(err: unknown, colunaEsperada: string): boolean {
+type DiagnosticoPostgres = {
+  code?: string;
+  table?: string;
+  column?: string;
+  routine?: string;
+  message?: string;
+};
+
+function diagnosticosPostgres(err: unknown): DiagnosticoPostgres[] {
   const visitados = new Set<object>();
   let atual = err;
+  const diagnosticos: DiagnosticoPostgres[] = [];
 
   while (typeof atual === 'object' && atual !== null && !visitados.has(atual)) {
     visitados.add(atual);
-    if (
-      'code' in atual && atual.code === '42703' &&
-      'table' in atual && atual.table === 'solicitacoes_viagem' &&
-      'column' in atual && atual.column === colunaEsperada
-    ) {
-      return true;
+    if ('code' in atual && typeof atual.code === 'string') {
+      diagnosticos.push({
+        code: atual.code,
+        table: 'table' in atual && typeof atual.table === 'string' ? atual.table : undefined,
+        column: 'column' in atual && typeof atual.column === 'string' ? atual.column : undefined,
+        routine: 'routine' in atual && typeof atual.routine === 'string' ? atual.routine : undefined,
+        message: 'message' in atual && typeof atual.message === 'string' ? atual.message : undefined,
+      });
     }
     atual = 'cause' in atual ? atual.cause : undefined;
   }
 
-  return false;
+  return diagnosticos;
+}
+
+type IdentificadorDiagnostico = { partes: string[]; relacao?: string };
+
+function lerIdentificador(texto: string, inicio: number): { valor: string; fim: number } | undefined {
+  if (texto[inicio] === '"') {
+    let valor = '';
+    for (let indice = inicio + 1; indice < texto.length; indice += 1) {
+      if (texto[indice] !== '"') {
+        valor += texto[indice];
+      } else if (texto[indice + 1] === '"') {
+        valor += '"';
+        indice += 1;
+      } else {
+        return { valor, fim: indice + 1 };
+      }
+    }
+    return undefined;
+  }
+
+  const inicioValido = (caractere: string | undefined) => Boolean(caractere && /[A-Za-z_]/.test(caractere));
+  const caractereValido = (caractere: string | undefined) => Boolean(caractere && /[A-Za-z0-9_$]/.test(caractere));
+  if (!inicioValido(texto[inicio])) return undefined;
+  let fim = inicio + 1;
+  while (caractereValido(texto[fim])) fim += 1;
+  return { valor: texto.slice(inicio, fim).toLowerCase(), fim };
+}
+
+function lerNomeQualificado(texto: string): string[] | undefined {
+  const partes: string[] = [];
+  let indice = 0;
+  while (indice < texto.length) {
+    const identificador = lerIdentificador(texto, indice);
+    if (!identificador) return undefined;
+    partes.push(identificador.valor);
+    indice = identificador.fim;
+    if (indice === texto.length) return partes;
+    if (texto[indice] !== '.') return undefined;
+    indice += 1;
+  }
+  return undefined;
+}
+
+function identificarColunaNoDiagnostico(message: string | undefined): IdentificadorDiagnostico | undefined {
+  const prefixo = 'column ';
+  const sufixo = ' does not exist';
+  if (!message?.startsWith(prefixo) || !message.endsWith(sufixo)) return undefined;
+  const corpo = message.slice(prefixo.length, -sufixo.length);
+  const marcadorRelacao = ' of relation ';
+  const posicaoRelacao = corpo.indexOf(marcadorRelacao);
+  const nomeColuna = posicaoRelacao < 0 ? corpo : corpo.slice(0, posicaoRelacao);
+  const partes = lerNomeQualificado(nomeColuna);
+  if (!partes) return undefined;
+  if (posicaoRelacao < 0) return { partes };
+  const relacao = lerNomeQualificado(corpo.slice(posicaoRelacao + marcadorRelacao.length));
+  return relacao?.length === 1 ? { partes, relacao: relacao[0] } : undefined;
+}
+
+function identificarRelacaoAusente(message: string | undefined): string | undefined {
+  const prefixo = 'relation "';
+  const sufixo = '" does not exist';
+  if (!message?.startsWith(prefixo) || !message.endsWith(sufixo)) return undefined;
+  const partes = lerNomeQualificado(message.slice(prefixo.length, -sufixo.length));
+  return partes?.length === 1 ? partes[0] : undefined;
+}
+
+type IncompatibilidadeSchema = 'SOLICITACOES' | 'MATERIAL_SENSIVEL' | 'SVO';
+
+function classificarIncompatibilidadeSchema(err: unknown, req: Request): IncompatibilidadeSchema | undefined {
+  const caminho = req.path;
+  const rotaSolicitacoes = /^\/api\/solicitacoes-viagem(?:\/|$)/.test(caminho);
+  const rotaSvo = /^\/api\/viagens\/ordens-svo(?:\/|$)/.test(caminho);
+
+  for (const diagnostico of diagnosticosPostgres(err)) {
+    if (diagnostico.code === COLUNA_AUSENTE_POSTGRES) {
+      const detalhe = identificarColunaNoDiagnostico(diagnostico.message);
+      const coluna = diagnostico.column || detalhe?.partes.at(-1);
+      const qualificador = detalhe?.partes.length && detalhe.partes.length > 1 ? detalhe.partes.slice(0, -1).join('.') : undefined;
+      const tabelaConflitante = Boolean(diagnostico.table && diagnostico.table !== 'solicitacoes_viagem') ||
+        Boolean(detalhe?.relacao && detalhe.relacao !== 'solicitacoes_viagem');
+      const confirmacaoDeTabela = !tabelaConflitante &&
+        (diagnostico.table === 'solicitacoes_viagem' || detalhe?.relacao === 'solicitacoes_viagem');
+      const aliasSolicitacaoConhecido = !qualificador || qualificador === 'sv';
+      const contextoSolicitacao = rotaSolicitacoes && diagnostico.routine && !tabelaConflitante && aliasSolicitacaoConhecido;
+      const rotinaDeColunaAusente = ['errorMissingColumn', 'checkInsertTargets'].includes(diagnostico.routine ?? '');
+      if (coluna === 'material_sensivel' && (confirmacaoDeTabela || (contextoSolicitacao && rotinaDeColunaAusente))) {
+        return 'MATERIAL_SENSIVEL';
+      }
+      if (coluna === 'criado_em' && (confirmacaoDeTabela || (contextoSolicitacao && rotinaDeColunaAusente))) {
+        return 'SOLICITACOES';
+      }
+      const tabelaSvoConflitante = Boolean(diagnostico.table && diagnostico.table !== 'ordens_svo') ||
+        Boolean(detalhe?.relacao && detalhe.relacao !== 'ordens_svo');
+      const tabelaSvoConfirmada = !tabelaSvoConflitante &&
+        (diagnostico.table === 'ordens_svo' || detalhe?.relacao === 'ordens_svo');
+      const contextoSvo = rotaSvo && rotinaDeColunaAusente && !tabelaSvoConflitante && (!qualificador || qualificador === 'o');
+      if (coluna === 'liberada_em' && (tabelaSvoConfirmada || contextoSvo)) {
+        return 'SVO';
+      }
+    }
+
+    if (diagnostico.code === TABELA_AUSENTE_POSTGRES) {
+      const relacaoNoDiagnostico = identificarRelacaoAusente(diagnostico.message);
+      if (diagnostico.table && relacaoNoDiagnostico && diagnostico.table !== relacaoNoDiagnostico) continue;
+      const tabela = diagnostico.table || relacaoNoDiagnostico;
+      if (['alertas_atraso_svo', 'ordens_svo_integrantes'].includes(tabela ?? '') &&
+        (rotaSvo || diagnostico.table === tabela)) {
+        return 'SVO';
+      }
+    }
+  }
+
+  return undefined;
 }
 
 function tempoEsgotadoNoBanco(err: object): string | undefined {
@@ -41,7 +168,7 @@ export function rotaNaoEncontrada(_req: Request, res: Response): void {
   res.status(404).json({ erro: 'Rota não encontrada' });
 }
 
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
   // A resposta já foi enviada (ex.: tempo limite da requisição); não há o que responder
   if (res.headersSent) {
     return;
@@ -73,20 +200,25 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
-  // Use os campos de diagnóstico do PostgreSQL, não a mensagem/SQL montada pelo Knex.
-  if (colunaSolicitacaoAusente(err, 'material_sensivel')) {
+  const incompatibilidadeSchema = classificarIncompatibilidadeSchema(err, req);
+  if (incompatibilidadeSchema === 'MATERIAL_SENSIVEL') {
+    logFalha(res, 'SCHEMA_SOLICITACOES');
     res.status(503).json({ erro: 'O registro de material sensível ainda não está disponível: o banco precisa ser atualizado.' });
     return;
   }
-  if (colunaSolicitacaoAusente(err, 'criado_em')) {
+  if (incompatibilidadeSchema === 'SOLICITACOES') {
+    logFalha(res, 'SCHEMA_SOLICITACOES');
     res.status(503).json({ erro: 'A estrutura de solicitações ainda precisa ser atualizada pelo procedimento de banco de dados.' });
     return;
   }
-  if (typeof err === 'object' && err !== null && 'code' in err && 'message' in err &&
-      ((err.code === '42703' && String(err.message).includes('liberada_em')) ||
-       (err.code === '42P01' && /alertas_atraso_svo|ordens_svo_integrantes/.test(String(err.message))))) {
+  if (incompatibilidadeSchema === 'SVO') {
+    logFalha(res, 'SCHEMA_SVO');
     res.status(503).json({ erro: 'A agenda SVO ainda não está disponível: a estrutura do banco precisa ser atualizada pela equipe responsável.' });
     return;
+  }
+
+  if (diagnosticosPostgres(err).some(({ code }) => code === PERMISSAO_NEGADA_POSTGRES)) {
+    logFalha(res, 'BANCO_PERMISSAO_NEGADA');
   }
 
   if (typeof err === 'object' && err !== null && 'type' in err && err.type === 'entity.parse.failed') {
