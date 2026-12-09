@@ -83,11 +83,24 @@ function lerNomeQualificado(texto: string): string[] | undefined {
   return undefined;
 }
 
+function diagnosticoPostgresNoFim(message: string | undefined, prefixo: string, sufixo: string): string | undefined {
+  if (!message) return undefined;
+  if (message.startsWith(prefixo) && message.endsWith(sufixo)) return message;
+
+  // Knex acrescenta a mensagem do PostgreSQL ao texto da consulta no formato "SQL - <diagnóstico>".
+  const separador = ` - ${prefixo}`;
+  const inicio = message.lastIndexOf(separador);
+  if (inicio < 0) return undefined;
+  const diagnostico = message.slice(inicio + 3);
+  return diagnostico.endsWith(sufixo) ? diagnostico : undefined;
+}
+
 function identificarColunaNoDiagnostico(message: string | undefined): IdentificadorDiagnostico | undefined {
   const prefixo = 'column ';
   const sufixo = ' does not exist';
-  if (!message?.startsWith(prefixo) || !message.endsWith(sufixo)) return undefined;
-  const corpo = message.slice(prefixo.length, -sufixo.length);
+  const diagnostico = diagnosticoPostgresNoFim(message, prefixo, sufixo);
+  if (!diagnostico) return undefined;
+  const corpo = diagnostico.slice(prefixo.length, -sufixo.length);
   const marcadorRelacao = ' of relation ';
   const posicaoRelacao = corpo.indexOf(marcadorRelacao);
   const nomeColuna = posicaoRelacao < 0 ? corpo : corpo.slice(0, posicaoRelacao);
@@ -101,8 +114,9 @@ function identificarColunaNoDiagnostico(message: string | undefined): Identifica
 function identificarRelacaoAusente(message: string | undefined): string | undefined {
   const prefixo = 'relation "';
   const sufixo = '" does not exist';
-  if (!message?.startsWith(prefixo) || !message.endsWith(sufixo)) return undefined;
-  const partes = lerNomeQualificado(message.slice(prefixo.length, -sufixo.length));
+  const diagnostico = diagnosticoPostgresNoFim(message, prefixo, sufixo);
+  if (!diagnostico) return undefined;
+  const partes = lerNomeQualificado(diagnostico.slice(prefixo.length, -sufixo.length));
   return partes?.length === 1 ? partes[0] : undefined;
 }
 

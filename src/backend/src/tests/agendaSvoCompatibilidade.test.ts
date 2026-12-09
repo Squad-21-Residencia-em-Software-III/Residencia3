@@ -48,6 +48,20 @@ describe('classificação de incompatibilidades do schema', () => {
     expect(json).toHaveBeenCalledWith({ erro: 'A estrutura de solicitações ainda precisa ser atualizada pelo procedimento de banco de dados.' });
   });
 
+  it('lê o diagnóstico PostgreSQL no sufixo que o Knex acrescenta à consulta', () => {
+    const casos = [
+      [{ code: '42703', routine: 'errorMissingColumn', message: 'select material_sensivel, criado_em from solicitacoes_viagem - column "criado_em" does not exist' }, '/api/solicitacoes-viagem'],
+      [{ code: '42703', routine: 'errorMissingColumn', message: 'select material_sensivel from solicitacoes_viagem - column "material_sensivel" does not exist' }, '/api/solicitacoes-viagem'],
+      [{ code: '42703', routine: 'errorMissingColumn', message: 'select o.liberada_em from ordens_svo o - column o.liberada_em does not exist' }, '/api/viagens/ordens-svo/pendentes'],
+      [{ code: '42P01', routine: 'parserOpenTable', message: 'select * from alertas_atraso_svo - relation "alertas_atraso_svo" does not exist' }, '/api/viagens/ordens-svo/alertas'],
+    ] as const;
+
+    for (const [erro, path] of casos) {
+      const { status } = respostaPara(erro, path);
+      expect(status).toHaveBeenCalledWith(503);
+    }
+  });
+
   it('não mascara erro 42703 sem diagnóstico ou em rota alheia às solicitações', () => {
     for (const [erro, path] of [
       [{ code: '42703', message: 'select material_sensivel, criado_em from solicitacoes_viagem' }, '/api/solicitacoes-viagem'],
