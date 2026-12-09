@@ -196,3 +196,17 @@ Linhas JSON com códigos fixos, sem dado pessoal:
 - `matrizAcesso.test.ts`: a rota para todos os perfis.
 - `vercel.test.ts` (front): cabeçalhos do service worker e do manifesto, proxy com segredo e ordem das rotas.
 - Workflow da expiração: o passo roda com `pipefail`, então uma falha do script derruba o passo mesmo com o `tee`. Conferido executando o bloco do workflow com um `npm` simulado: falha da expiração (antes passava como sucesso), falha depois de imprimir o total, 2 expiradas, nenhuma e segredo ausente. Só o despertar da API é tolerado se falhar, e ele só roda com `FSPH_EXPIRACAO_AVISOS_ATIVOS=true` e `FSPH_API_URL` definida.
+
+
+### 2.1. Conferir disponibilidade e homologar os aparelhos
+
+Depois de salvar as três variáveis VAPID em conjunto no Render e concluir o redeploy:
+
+1. Consulte `GET /api/notificacoes/push-disponivel` pela origem pública do frontend. O resultado esperado é HTTP 200 com `{"ativo":true}`.
+2. Confira no log de inicialização da API `PUSH_LIGADO` e `notificacoes_ativas: true`. Consulte também `GET /api/status` e confirme `banco_conectado: true`.
+3. Na Vercel, confirme que `VITE_WEB_PUSH_ATIVO` não está definida como `false` em produção. Quando ausente, o frontend habilita o recurso por padrão. A chave privada permanece somente no Render.
+4. Faça a homologação com contas de teste autorizadas em Chrome/Edge desktop, Chrome e PWA instalado no Android e Safari/PWA instalado em iOS compatível. Confirme a permissão, o registro do Service Worker, a assinatura vinculada à sessão atual e as preferências de categoria.
+5. Para comprovar entrega, gere apenas um evento elegível de teste e confira as métricas da fila e o aparelho. A disponibilidade do endpoint ou o registro da assinatura, isoladamente, não comprovam recebimento.
+6. Registre plataforma, navegador, resultado da assinatura e da entrega sem guardar dados pessoais, conteúdo sensível, endpoints de assinatura ou segredos.
+
+A ausência completa de VAPID mantém a central In-App funcionando e deixa o endpoint de disponibilidade em `ativo: false`. Preserve o mesmo par VAPID entre deploys e guarde-o no cofre da equipe; a rotação invalida assinaturas existentes. O plano gratuito do Render pode suspender a API por inatividade e atrasar o primeiro envio após o despertar.
