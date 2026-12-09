@@ -72,7 +72,7 @@ describe('rastreabilidade e dados sensíveis', () => {
   it.each([
     [Object.assign(new Error('SQL segredo'), { code: '23505' }), 409],
     [Object.assign(new Error('SQL segredo'), { code: '57014' }), 503],
-    [Object.assign(new Error('material_sensivel SQL'), { code: '42703' }), 503],
+    [Object.assign(new Error('material_sensivel SQL'), { code: '42703', table: 'solicitacoes_viagem', column: 'material_sensivel' }), 503],
     [Object.assign(new Error('liberada_em SQL'), { code: '42703' }), 503],
     [Object.assign(new Error('alertas_atraso_svo SQL'), { code: '42P01' }), 503],
     [z.string().safeParse(1).error, 400],

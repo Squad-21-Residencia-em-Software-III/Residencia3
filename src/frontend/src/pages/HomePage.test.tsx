@@ -150,6 +150,18 @@ describe('HomePage (Central de Operações)', () => {
     expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
   });
 
+  it('não transforma falha simultânea do dashboard e da fila em indicadores zerados', async () => {
+    vi.mocked(dashboardApi.consultar).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(solicitacoesApi.listar).mockRejectedValue(new Error('offline'));
+
+    renderComRotas();
+
+    expect(await screen.findByText('Não foi possível carregar a fila de solicitações pendentes.')).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.queryByText('0 pendentes')).not.toBeInTheDocument();
+    expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+  });
+
   it('deve exibir alerta com opção de tentar novamente quando as métricas do dashboard falharem', async () => {
     vi.mocked(dashboardApi.consultar).mockRejectedValueOnce(new Error('Falha no servidor'));
 

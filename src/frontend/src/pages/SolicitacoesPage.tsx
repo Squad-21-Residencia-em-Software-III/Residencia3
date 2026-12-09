@@ -256,6 +256,7 @@ function SolicitacoesAdministrativas() {
       setErroCarga(null);
     } catch (error) {
       if (!aindaAtual()) return;
+      setSolicitacoes([]);
       setErroCarga(mensagemDeErro(error));
     } finally {
       if (aindaAtual()) setCarregando(false);
@@ -394,6 +395,9 @@ function SolicitacoesAdministrativas() {
   const mensagemTabela = carregando
     ? 'Carregando solicitações...'
     : (erroCarga ?? 'Nenhuma solicitação encontrada para os filtros selecionados.');
+  const indicadoresIndisponiveis = carregando || Boolean(erroCarga);
+  const valorContagem = (valor: number) => indicadoresIndisponiveis ? '—' : valor;
+  const detalheIndicador = carregando ? 'Carregando…' : erroCarga ? 'Indicador indisponível' : undefined;
 
   const handleAgendar = (solicitacao: SolicitacaoViagem) => {
     navigate('/viagens', { state: { solicitacaoId: solicitacao.id } });
@@ -412,42 +416,48 @@ function SolicitacoesAdministrativas() {
         {/* Indicadores clicáveis: filtram a tabela pelo status; clicar no ativo volta a "todos" */}
         <MetricCard
           label="Total de Solicitações"
-          value={totais.total}
+          value={valorContagem(totais.total)}
+          subtitle={detalheIndicador}
           tone="neutral"
           isActive={filtroAba === 'TODAS'}
           onClick={() => filtrarPorStatus('TODAS')}
         />
         <MetricCard
           label="Pendentes de Decisão"
-          value={totais.pendentes}
+          value={valorContagem(totais.pendentes)}
+          subtitle={detalheIndicador}
           tone="warning"
           isActive={filtroAba === 'PENDENTES'}
           onClick={() => filtrarPorStatus('PENDENTES')}
         />
         <MetricCard
           label="Aprovadas (Aguard. Agendamento)"
-          value={totais.aprovadas}
+          value={valorContagem(totais.aprovadas)}
+          subtitle={detalheIndicador}
           tone="success"
           isActive={filtroAba === 'APROVADAS'}
           onClick={() => filtrarPorStatus('APROVADAS')}
         />
         <MetricCard
           label="Viagens Agendadas"
-          value={totais.agendadas}
+          value={valorContagem(totais.agendadas)}
+          subtitle={detalheIndicador}
           tone="primary"
           isActive={filtroAba === 'AGENDADAS'}
           onClick={() => filtrarPorStatus('AGENDADAS')}
         />
         <MetricCard
           label="Solicitações Recusadas"
-          value={totais.recusadas}
+          value={valorContagem(totais.recusadas)}
+          subtitle={detalheIndicador}
           tone="danger"
           isActive={filtroAba === 'RECUSADAS'}
           onClick={() => filtrarPorStatus('RECUSADAS')}
         />
         <MetricCard
           label="Solicitações Expiradas"
-          value={totais.expiradas}
+          value={valorContagem(totais.expiradas)}
+          subtitle={detalheIndicador}
           tone="warning"
           isActive={filtroAba === 'EXPIRADAS'}
           onClick={() => filtrarPorStatus('EXPIRADAS')}
@@ -459,9 +469,13 @@ function SolicitacoesAdministrativas() {
         <TableToolbar
           title={verTodas ? 'Gestão de Solicitações de Viagem' : 'Minhas Solicitações de Viagem'}
           subtitle={
-            verTodas
-              ? `${filtradas.length} de ${solicitacoes.length} solicitações cadastradas no sistema`
-              : `${filtradas.length} de ${solicitacoes.length} solicitações feitas por você`
+            erroCarga
+              ? 'Não foi possível carregar as solicitações.'
+              : carregando
+                ? 'Carregando solicitações…'
+                : verTodas
+                  ? `${filtradas.length} de ${solicitacoes.length} solicitações cadastradas no sistema`
+                  : `${filtradas.length} de ${solicitacoes.length} solicitações feitas por você`
           }
           newLabel={podeCriar ? 'Nova Solicitação' : undefined}
           onNew={podeCriar ? () => setModalNovaAberto(true) : undefined}
@@ -484,13 +498,13 @@ function SolicitacoesAdministrativas() {
             value={filtroAba}
             onChange={(val) => setFiltroAba(val as FiltroStatusAba)}
             options={[
-              { value: 'TODAS', label: `Todos os status (${totais.total})` },
-              { value: 'PENDENTES', label: `Pendentes de Decisão (${totais.pendentes})` },
-              { value: 'APROVADAS', label: `Aprovadas (${totais.aprovadas})` },
-              { value: 'AGENDADAS', label: `Agendadas (${totais.agendadas})` },
-              { value: 'CONCLUIDAS', label: `Concluídas (${totais.concluidas})` },
-              { value: 'EXPIRADAS', label: `Expiradas (${totais.expiradas})` },
-              { value: 'RECUSADAS', label: `Recusadas (${totais.recusadas})` },
+              { value: 'TODAS', label: `Todos os status (${valorContagem(totais.total)})` },
+              { value: 'PENDENTES', label: `Pendentes de Decisão (${valorContagem(totais.pendentes)})` },
+              { value: 'APROVADAS', label: `Aprovadas (${valorContagem(totais.aprovadas)})` },
+              { value: 'AGENDADAS', label: `Agendadas (${valorContagem(totais.agendadas)})` },
+              { value: 'CONCLUIDAS', label: `Concluídas (${valorContagem(totais.concluidas)})` },
+              { value: 'EXPIRADAS', label: `Expiradas (${valorContagem(totais.expiradas)})` },
+              { value: 'RECUSADAS', label: `Recusadas (${valorContagem(totais.recusadas)})` },
             ]}
           />
 
@@ -550,7 +564,14 @@ function SolicitacoesAdministrativas() {
             {ordenadas.length === 0 ? (
               <tr>
                 <td colSpan={7} className="p-9 text-center text-text-muted">
-                  {mensagemTabela}
+                  {erroCarga ? (
+                    <div className="flex flex-col items-center gap-3">
+                      <span role="alert">{mensagemTabela}</span>
+                      <Button size="sm" variant="outline" onClick={() => void recarregar()}>
+                        Tentar novamente
+                      </Button>
+                    </div>
+                  ) : mensagemTabela}
                 </td>
               </tr>
             ) : (
@@ -649,7 +670,9 @@ function SolicitacoesAdministrativas() {
           </tbody>
         </Table>
 
-        <Pagination showing={`1–${filtradas.length}`} total={filtradas.length} />
+        {!carregando && !erroCarga && (
+          <Pagination showing={`1–${filtradas.length}`} total={filtradas.length} />
+        )}
       </Card>
 
       {/* Painel de Análise e Decisão (SCRUM-72 / SCRUM-73 / SCRUM-74) */}

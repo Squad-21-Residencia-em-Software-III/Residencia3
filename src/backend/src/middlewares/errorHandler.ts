@@ -9,6 +9,25 @@ const CONSULTA_CANCELADA_POSTGRES = '57014';
 
 const OPERACAO_DEMORADA = 'A operação demorou mais que o permitido. Tente novamente.';
 
+function colunaSolicitacaoAusente(err: unknown, colunaEsperada: string): boolean {
+  const visitados = new Set<object>();
+  let atual = err;
+
+  while (typeof atual === 'object' && atual !== null && !visitados.has(atual)) {
+    visitados.add(atual);
+    if (
+      'code' in atual && atual.code === '42703' &&
+      'table' in atual && atual.table === 'solicitacoes_viagem' &&
+      'column' in atual && atual.column === colunaEsperada
+    ) {
+      return true;
+    }
+    atual = 'cause' in atual ? atual.cause : undefined;
+  }
+
+  return false;
+}
+
 function tempoEsgotadoNoBanco(err: object): string | undefined {
   if ('code' in err && err.code === CONSULTA_CANCELADA_POSTGRES) return OPERACAO_DEMORADA;
   // query_timeout do driver pg (lado do cliente)
@@ -54,10 +73,13 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
-  // O banco pode ainda aguardar a migration da agenda; não expor SQL nem prometer operação parcial.
-  if (typeof err === 'object' && err !== null && 'code' in err && err.code === '42703' &&
-      'message' in err && String(err.message).includes('material_sensivel')) {
+  // Use os campos de diagnóstico do PostgreSQL, não a mensagem/SQL montada pelo Knex.
+  if (colunaSolicitacaoAusente(err, 'material_sensivel')) {
     res.status(503).json({ erro: 'O registro de material sensível ainda não está disponível: o banco precisa ser atualizado.' });
+    return;
+  }
+  if (colunaSolicitacaoAusente(err, 'criado_em')) {
+    res.status(503).json({ erro: 'A estrutura de solicitações ainda precisa ser atualizada pelo procedimento de banco de dados.' });
     return;
   }
   if (typeof err === 'object' && err !== null && 'code' in err && 'message' in err &&

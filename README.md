@@ -243,6 +243,8 @@ npm run dev
 
 As migrations criam ou atualizam a estrutura do banco. O provisionamento configura e valida os privilégios da role de execução da aplicação. O processo normal do servidor deve usar essa role restrita, e não as credenciais administrativas de migrations.
 
+Em ambientes compartilhados, siga a ordem de backup, verificação e aplicação descrita em [implantação do schema de solicitações administrativas](docs/solicitacoes-administrativas-migration.md). O `npm start` inicia a API e não aplica migrations.
+
 Os seeds adicionam dados sintéticos em sequência e não são idempotentes; eles não limpam previamente o banco. Execute `npm run seed` somente em um banco local descartável, após as migrations e antes de iniciar a API. Se for preciso preparar novamente a demonstração, descarte ou recrie apenas esse banco local: essa operação apaga todo o conteúdo armazenado nele. Nunca execute seeds no Neon de produção, em um banco compartilhado ou em um ambiente com registros que precisam ser preservados.
 
 Os usuários e dados de teste são definidos nos [seeds versionados](src/backend/database/seeds/). Utilize apenas as contas criadas para o seu ambiente de demonstração.

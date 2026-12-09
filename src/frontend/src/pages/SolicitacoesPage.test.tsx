@@ -98,6 +98,23 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.queryByRole('button', { name: 'Analisar' })).not.toBeInTheDocument();
   });
 
+  it('mostra indisponibilidade e indicadores neutros quando a listagem falha, e permite tentar novamente', async () => {
+    sessao.perfil = 'ADMINISTRADOR';
+    api.listar.mockRejectedValueOnce(new Error('Falha temporária')).mockResolvedValueOnce([pendente]);
+    const user = userEvent.setup();
+
+    abrir();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha temporária');
+    expect(screen.getAllByText('—')).toHaveLength(6);
+    expect(screen.queryByText('Nenhuma solicitação encontrada para os filtros selecionados.')).not.toBeInTheDocument();
+    expect(screen.getByText('Não foi possível carregar as solicitações.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByText('Hospital Regional')).toBeInTheDocument();
+    expect(api.listar).toHaveBeenCalledTimes(2);
+  });
+
   it('descarta o painel de triagem ao trocar de operação', async () => {
     sessao.perfil = 'GESTOR_SVO';
     api.listarMinhas.mockResolvedValue([]);

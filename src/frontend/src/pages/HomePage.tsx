@@ -158,9 +158,9 @@ export default function HomePage() {
   };
 
   const totalSolicitacoesPendentes =
-    metricasApi?.solicitacoes_pendentes ?? solicitacoesPendentes.length;
+    metricasApi?.solicitacoes_pendentes ?? (erroSolicitacoes ? null : solicitacoesPendentes.length);
   const totalAguardandoAgendamento =
-    metricasApi?.solicitacoes_aguardando_agendamento ?? aguardandoAgendamento.length;
+    metricasApi?.solicitacoes_aguardando_agendamento ?? (erroSolicitacoes ? null : aguardandoAgendamento.length);
   const textoAguardando = (n: number) =>
     n === 1 ? '1 aprovada aguardando agendamento' : `${n} aprovadas aguardando agendamento`;
   const filaVazia = solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
@@ -248,12 +248,13 @@ export default function HomePage() {
             subtitle={
               !metricasApi
                 ? carregando ? 'Carregando…' : 'Indicador indisponível'
-                : podeAgendar && totalAguardandoAgendamento > 0
+                : podeAgendar && totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
                   ? textoAguardando(totalAguardandoAgendamento)
                   : 'Ação de triagem requerida'
             }
             onClick={irPara(
-              podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
+              podeAgendar && totalSolicitacoesPendentes === 0 &&
+                totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
                 ? '/solicitacoes?status=aprovadas'
                 : '/solicitacoes?status=pendentes',
               'solicitacoes.acessar',
