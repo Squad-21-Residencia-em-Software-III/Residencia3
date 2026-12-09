@@ -210,3 +210,19 @@ Depois de salvar as três variáveis VAPID em conjunto no Render e concluir o re
 6. Registre plataforma, navegador, resultado da assinatura e da entrega sem guardar dados pessoais, conteúdo sensível, endpoints de assinatura ou segredos.
 
 A ausência completa de VAPID mantém a central In-App funcionando e deixa o endpoint de disponibilidade em `ativo: false`. Preserve o mesmo par VAPID entre deploys e guarde-o no cofre da equipe; a rotação invalida assinaturas existentes. O plano gratuito do Render pode suspender a API por inatividade e atrasar o primeiro envio após o despertar.
+
+
+## Registro da verificação de produção — 09/12/2026
+
+Ambiente: produção, frontend Vercel e API Render; código publicado no SHA `5e6c7b81f6e6a10bd739d392125c61e322a0231f`.
+
+- Render: deployment ativo; as três variáveis VAPID estão configuradas (valores omitidos). O log da inicialização após o deployment registrou `PUSH_LIGADO` e `notificacoes_ativas: true`.
+- `GET /api/notificacoes/push-disponivel`: HTTP 200, `{"ativo":true}`. `GET /api/status`: HTTP 200, `banco_conectado: true`.
+- Vercel: `VITE_WEB_PUSH_ATIVO` não está definida em produção; o padrão do frontend é habilitado. `/sw.js` e `/manifest.webmanifest` responderam HTTP 200 com revalidação de cache.
+- A consulta não autenticada a `GET /api/notificacoes/vapid-public-key` respondeu 401, conforme a rota protegida por sessão. Não foi feita consulta com conta de teste.
+- Desde o deployment, a busca de logs por eventos `PUSH_` não encontrou erro de Push. Foram observadas três mensagens genéricas `Connection Error: Connection ended unexpectedly`, sem correlação disponível com uma rota de Push; uma consulta posterior de saúde confirmou o banco conectado. A causa dessas mensagens não foi determinada.
+- CI do PR #343: verificações de backend e frontend aprovadas. O backend executou migrations e testes em PostgreSQL descartável, incluindo validações com role restrita.
+
+A inscrição de uma conta, a entrega e a apresentação em aparelho, o comportamento com o app fechado, cancelamento, preferências e troca de conta ainda não foram homologados em produção. Não há dispositivo nem conta de teste autorizada disponível nesta execução. O estado das migrations da base de produção não foi consultado e nenhuma migration foi executada.
+
+O armazenamento de uma cópia independente do par VAPID no cofre da equipe não foi confirmado: a integração do Render permite verificar os nomes, mas não recuperar os valores. Preserve a configuração atual; não remova nem rotacione o par até que o responsável confirme um backup seguro.
