@@ -5,8 +5,8 @@ import type { NextFunction, Request, Response } from 'express';
 import { errorHandler } from '../middlewares/errorHandler';
 
 const habilitado = process.env.PG_ERROR_DIAGNOSTICS_TESTS === '1';
-const schema = `pg_error_diag_${process.pid}`;
-const role = `pg_error_role_${process.pid}`;
+const schema = `error_diag_test_${process.pid}`;
+const role = `error_diag_role_${process.pid}`;
 let db: Knex;
 let roleCriada = false;
 
