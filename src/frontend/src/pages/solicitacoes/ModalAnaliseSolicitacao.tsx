@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
   ArrowRight,
+  Calendar,
   CheckCircle2,
-  Clock,
-  FileText,
   MapPin,
   ShieldCheck,
-  Trash2,
   Truck,
   User,
   XCircle,
 } from 'lucide-react';
-import { Alert, Avatar, Badge, Button, ConfirmDialog, Drawer, IdBadge, PlacaMercosul, Textarea } from '../../components/ui';
+import { Alert, Badge, Button, ConfirmDialog, Drawer, Textarea } from '../../components/ui';
 import { erroDaJustificativa } from '../../utils/justificativaRecusa';
 import type { BadgeTone } from '../../components/ui';
 import { ApiError, mensagemDeErro } from '../../services/api/http';
@@ -43,6 +42,8 @@ interface ModalAnaliseSolicitacaoProps {
   podeDecidir?: boolean;
   /** Mostra a ação de exclusão lógica quando a solicitação é elegível ao usuário atual. */
   podeExcluir?: boolean;
+  /** Abre o painel já no formulário de exclusão (acionado pelo menu de ações da tabela). */
+  iniciarEmExclusao?: boolean;
   /** Nova versão do roteiro publicada: a lista atrás do modal recarrega origem, destino e distância. */
   onRoteiroRevisado?: () => void;
 }
@@ -110,6 +111,7 @@ export function ModalAnaliseSolicitacao({
   onAgendar,
   podeDecidir = true,
   podeExcluir = false,
+  iniciarEmExclusao = false,
   onRoteiroRevisado,
 }: ModalAnaliseSolicitacaoProps) {
   const idSessao = idSessaoProp === undefined ? solicitacaoProp?.id ?? null : idSessaoProp;
@@ -126,6 +128,13 @@ export function ModalAnaliseSolicitacao({
   const [disponibilidade, setDisponibilidade] = useState<DisponibilidadeSolicitacao | null>(null);
   const [carregandoDisponibilidade, setCarregandoDisponibilidade] = useState(false);
   const [erroDisponibilidade, setErroDisponibilidade] = useState<string | null>(null);
+  const [roteiroIndisponivel, setRoteiroIndisponivel] = useState(false);
+  const [finalidadeExpandida, setFinalidadeExpandida] = useState(false);
+
+  useEffect(() => {
+    setRoteiroIndisponivel(false);
+    setFinalidadeExpandida(false);
+  }, [solicitacaoProp?.id]);
   // Incrementado por "Tentar novamente" para repetir a consulta sem fechar o modal.
   const [tentativaDisponibilidade, setTentativaDisponibilidade] = useState(0);
   const [operacoesPendentes, setOperacoesPendentes] = useState<ReadonlySet<number>>(() => new Set());
@@ -184,7 +193,7 @@ export function ModalAnaliseSolicitacao({
     setModoRecusa(false);
     setMotivoRecusa('');
     setErroMotivo(null);
-    setModoExclusao(false);
+    setModoExclusao(Boolean(iniciarEmExclusao && podeExcluir));
     setMotivoExclusao('');
     setErroMotivoExclusao(null);
     setConfirmarExclusaoAberto(false);
@@ -202,7 +211,7 @@ export function ModalAnaliseSolicitacao({
     setModoRecusa(false);
     setMotivoRecusa('');
     setErroMotivo(null);
-    setModoExclusao(false);
+    setModoExclusao(Boolean(iniciarEmExclusao && podeExcluir));
     setMotivoExclusao('');
     setErroMotivoExclusao(null);
     setConfirmarExclusaoAberto(false);
@@ -239,7 +248,9 @@ export function ModalAnaliseSolicitacao({
   // A API libera essa rota somente para o Gestor de Frota.
   // A disponibilidade só interessa a quem decide a solicitação
   const podeConsultarDisponibilidade =
-    aberto && podeDecidir && solicitacao?.status !== 'EXPIRADA';
+    aberto &&
+    podeDecidir &&
+    (solicitacao?.status === 'PENDENTE_APROVACAO' || solicitacao?.status === 'APROVADA');
   const solicitacaoId = solicitacao?.id;
 
   useEffect(() => {
@@ -387,31 +398,16 @@ export function ModalAnaliseSolicitacao({
     disponibilidade.motoristas_disponiveis.length > 0;
 
   const podeExcluirSolicitacao = Boolean(podeExcluir && onExcluir);
-  const mostraExcluir = podeExcluirSolicitacao && !modoRecusa && !modoExclusao;
   const mostraDecisao = solicitacao.status === 'PENDENTE_APROVACAO' && podeDecidir && !modoRecusa && !modoExclusao;
   const mostraAgendar = solicitacao.status === 'APROVADA' && Boolean(onAgendar) && !modoExclusao;
   // Sem ação para mostrar, o painel fica sem rodapé: o X do cabeçalho já fecha.
-  const rodape = (mostraExcluir || mostraDecisao || mostraAgendar) ? (
-    <div className="flex flex-wrap justify-end gap-2">
-      {mostraExcluir && (
-        <Button
-          variant="danger-outline"
-          onClick={() => {
-            setModoExclusao(true);
-            setErroMotivoExclusao(null);
-            setErro(null);
-          }}
-          disabled={processando}
-        >
-          <Trash2 size={15} className="mr-1.5" />
-          Excluir
-        </Button>
-      )}
-
+  const rodape = (mostraDecisao || mostraAgendar) ? (
+    <div className="flex flex-wrap items-center gap-3 [&>button]:h-11 [&>button]:px-5 [&>button]:text-sm [&>button]:font-semibold">
       {mostraDecisao && (
         <>
           <Button
             variant="danger-outline"
+            className="shrink-0"
             onClick={() => {
               setModoRecusa(true);
               setErro(null);
@@ -421,7 +417,12 @@ export function ModalAnaliseSolicitacao({
             <XCircle size={15} className="mr-1.5" />
             Recusar
           </Button>
-          <Button variant="primary" onClick={handleConfirmarAprovacao} disabled={processando}>
+          <Button
+            variant="primary"
+            className="flex-1 justify-center"
+            onClick={handleConfirmarAprovacao}
+            disabled={processando}
+          >
             <CheckCircle2 size={15} className="mr-1.5" />
             Aprovar Solicitação
           </Button>
@@ -431,15 +432,22 @@ export function ModalAnaliseSolicitacao({
       {mostraAgendar && onAgendar && (
         <Button
           variant="primary"
+          className="flex-1 justify-center"
           onClick={() => {
             if (fecharPainel(idSessao, contextoSessao)) onAgendar(solicitacao);
           }}
         >
-          Agendar Viagem <ArrowRight size={14} className="ml-1.5" />
+          Agendar Viagem <ArrowRight size={15} className="ml-1.5" />
         </Button>
       )}
     </div>
   ) : undefined;
+
+  const exibirRoteiroAdministrativo = editorParadasDisponivel() && !roteiroIndisponivel;
+  const textoSaida = `Saída desejada: ${formatarDataHora(solicitacao.data_saida_desejada)}`;
+  const textoRetorno = solicitacao.data_chegada_desejada
+    ? `Retorno previsto: ${formatarDataHora(solicitacao.data_chegada_desejada)}`
+    : null;
 
   return (
     <>
@@ -461,65 +469,26 @@ export function ModalAnaliseSolicitacao({
       subtitle={`Frota Administrativa · ${podeDecidir ? 'Análise da solicitação' : 'Detalhes da solicitação'}`}
       footer={rodape}
     >
-      <div className="grid gap-4">
+      <div className="flex flex-col gap-4.5">
         {erro && <Alert tone="danger">{erro}</Alert>}
 
-        {/* 1. Solicitante */}
-        <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-alt p-4">
-          <Avatar name={solicitacao.solicitante_nome} size={42} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <strong className="text-[0.9375rem] text-text">
-                {solicitacao.solicitante_nome}
-              </strong>
-              <IdBadge id={`#${solicitacao.id}`} />
-            </div>
-            <div className="mt-0.5 text-xs text-text-muted">
-              Unidade: {solicitacao.unidade_nome ?? 'Não informada'}
-            </div>
-          </div>
-        </div>
-
-        {/* 2. Trajeto e Horários */}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {/* Card Trajeto */}
-          <div className="rounded-md border border-border bg-surface px-4 py-3">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
-              <MapPin size={13} className="text-primary" /> Trajeto Solicitado
-            </div>
-            {solicitacao.material_sensivel && <p className="text-sm font-semibold text-warning">Material sensível</p>}
-            <div className="text-[0.8125rem] font-semibold text-text">{trajeto.origem}</div>
-            <div className="my-0.5 text-[0.6875rem] font-semibold text-primary">↓ destino</div>
-            <div className="text-[0.8125rem] font-semibold text-text">{trajeto.destino}</div>
-          </div>
-
-          {/* Card Horários */}
-          <div className="rounded-md border border-border bg-surface px-4 py-3">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
-              <Clock size={13} className="text-primary" /> Período Pretendido
-            </div>
-            <div className="text-xs text-text-muted">Saída desejada:</div>
-            <div className="mb-1 text-[0.8125rem] font-semibold text-text">
-              {formatarDataHora(solicitacao.data_saida_desejada)}
-            </div>
-            {solicitacao.data_chegada_desejada && (
-              <>
-                <div className="text-xs text-text-muted">Retorno previsto:</div>
-                <div className="text-[0.8125rem] font-semibold text-text">
-                  {formatarDataHora(solicitacao.data_chegada_desejada)}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* Roteiro versionado com paradas (SCRUM-282 / API da SCRUM-281) */}
-        {editorParadasDisponivel() && (
+        {/* 1. Roteiro + Período Pretendido (no topo, conectado ao cabeçalho) */}
+        {exibirRoteiroAdministrativo ? (
           <SecaoRoteiroAdministrativo
             key={JSON.stringify([idSessaoVisual, solicitacao.id, contextoVisual])}
             solicitacaoId={solicitacao.id}
             statusSolicitacao={solicitacao.status}
-            podeRevisar={podeDecidir}
+            podeRevisar={
+              podeDecidir &&
+              solicitacao.status !== 'AGENDADA' &&
+              solicitacao.status !== 'RECUSADA'
+            }
+            modoUnificado
+            origemInicial={trajeto.origem}
+            destinoInicial={trajeto.destino}
+            horarioPartida={textoSaida}
+            horarioChegada={textoRetorno}
+            onIndisponivel={() => setRoteiroIndisponivel(true)}
             onRevisado={(roteiro) => {
               if (
                 roteiro.solicitacaoId === solicitacao.id &&
@@ -534,15 +503,132 @@ export function ModalAnaliseSolicitacao({
               if (contextoVisual === contextoSessao) onRoteiroRevisado?.();
             }}
           />
+        ) : (
+          <div className="rounded-2xl border border-primary/20 bg-primary-soft/45 p-4">
+            <ol className="relative space-y-3 pl-5">
+              <span
+                aria-hidden="true"
+                className="absolute top-2 bottom-2 left-[5px] w-px bg-primary/25"
+              />
+              <li className="relative">
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 -left-5 h-2.5 w-2.5 rounded-full border-2 border-primary bg-surface"
+                />
+                <span className="text-[0.6875rem] font-semibold text-text-subtle">Origem</span>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {trajeto.origem}
+                </div>
+              </li>
+
+              <li className="relative">
+                <MapPin
+                  size={13}
+                  aria-hidden="true"
+                  className="absolute top-1 -left-[22px] text-primary"
+                />
+                <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
+                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                  {trajeto.destino}
+                </div>
+              </li>
+            </ol>
+            <div className="mt-3 flex flex-col gap-0.5 border-t border-primary/15 pt-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-medium text-text-strong">
+                <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                <span>{textoSaida}</span>
+              </span>
+              {textoRetorno && (
+                <span className="pl-[19px] font-medium text-text-muted">{textoRetorno}</span>
+              )}
+            </div>
+          </div>
         )}
 
-        {/* 3. Finalidade e Justificativa */}
-        <div className="rounded-md border border-border bg-surface px-4 py-3">
-          <div className="mb-1 flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
-            <FileText size={13} /> Finalidade & Justificativa Institucional
+        {/* 2. Metadados Administrativos (Finalidade ~58% + Solicitante/Unidade ~42%) */}
+        {solicitacao.material_sensivel && (
+          <p className="text-sm font-semibold text-warning">Material sensível</p>
+        )}
+        <div className="grid grid-cols-12 gap-2.5">
+          <div className="col-span-7 rounded-xl border border-divider bg-surface-alt/80 p-3">
+            <div className="text-[0.625rem] font-bold tracking-wider text-text-subtle uppercase">
+              Finalidade Institucional
+            </div>
+            <p
+              className={`m-0 mt-1 text-xs leading-relaxed font-semibold break-words text-text ${
+                finalidadeExpandida
+                  ? 'max-h-40 overflow-y-auto pr-1'
+                  : solicitacao.finalidade.length > 120
+                    ? 'line-clamp-3'
+                    : ''
+              }`}
+            >
+              {solicitacao.finalidade}
+            </p>
+            {solicitacao.finalidade.length > 120 && (
+              <button
+                type="button"
+                onClick={() => setFinalidadeExpandida((atual) => !atual)}
+                className="mt-1 text-[0.6875rem] font-semibold text-primary hover:underline"
+              >
+                {finalidadeExpandida ? 'Ver menos' : 'Ver mais'}
+              </button>
+            )}
           </div>
-          <p className="m-0 text-[0.8125rem] leading-relaxed text-text">{solicitacao.finalidade}</p>
+
+          <div className="col-span-5 rounded-xl border border-divider bg-surface-alt/80 p-3">
+            <div className="text-[0.625rem] font-bold tracking-wider text-text-subtle uppercase">
+              Solicitante
+            </div>
+            <div
+              className="mt-1 truncate text-sm font-semibold text-text"
+              title={solicitacao.solicitante_nome}
+            >
+              {solicitacao.solicitante_nome}
+            </div>
+            <div
+              className="mt-0.5 truncate text-xs text-text-muted"
+              title={solicitacao.unidade_nome ?? 'Unidade não informada'}
+            >
+              {solicitacao.unidade_nome ?? 'Unidade não informada'}
+            </div>
+          </div>
         </div>
+
+        {/* 3b. Vínculo operacional quando já agendada */}
+        {(solicitacao.status === 'AGENDADA' || solicitacao.viagem_id) && (
+          <Link
+            to={
+              solicitacao.viagem_id
+                ? `/viagens?viagem=${solicitacao.viagem_id}&solicitacao=${solicitacao.id}`
+                : `/viagens?solicitacao=${solicitacao.id}`
+            }
+            onClick={() => fecharPainel(idSessao, contextoSessao)}
+            className="group flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary-soft/45 px-3.5 py-3 transition-colors hover:border-primary/45 hover:bg-primary-soft/75 focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Truck size={16} aria-hidden="true" className="shrink-0 text-primary" />
+              <div className="min-w-0">
+                <div className="text-[0.6875rem] leading-none font-medium text-text-subtle">
+                  Viagem vinculada
+                </div>
+                <div className="mt-1 truncate text-sm font-bold text-text">
+                  {solicitacao.viagem_id
+                    ? `Viagem #${solicitacao.viagem_id}`
+                    : 'Agendada na frota administrativa'}
+                </div>
+              </div>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary">
+              Abrir viagem{' '}
+              <ArrowRight
+                size={13}
+                aria-hidden="true"
+                className="transition-transform group-hover:translate-x-0.5"
+              />
+            </span>
+          </Link>
+        )}
 
         {/* 4. Validação de Disponibilidade de Recursos (SCRUM-73) */}
         {podeConsultarDisponibilidade && carregandoDisponibilidade && (
@@ -564,18 +650,18 @@ export function ModalAnaliseSolicitacao({
         {podeConsultarDisponibilidade && disponibilidade && (
           <div
             className={cn(
-              'rounded-md border px-4 py-3',
+              'rounded-xl border px-4 py-3',
               temRecursosDisponiveis
                 ? 'border-success/25 bg-success-bg'
                 : 'border-warning/30 bg-warning-bg',
             )}
           >
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {temRecursosDisponiveis ? (
-                  <ShieldCheck size={18} className="text-success" />
+                  <ShieldCheck size={16} className="shrink-0 text-success" />
                 ) : (
-                  <AlertTriangle size={18} className="text-warning" />
+                  <AlertTriangle size={16} className="shrink-0 text-warning" />
                 )}
                 <strong
                   className={cn(
@@ -583,7 +669,7 @@ export function ModalAnaliseSolicitacao({
                     temRecursosDisponiveis ? 'text-success' : 'text-warning',
                   )}
                 >
-                  Disponibilidade Operacional no Período
+                  Disponibilidade Operacional
                 </strong>
               </div>
               <Badge tone={temRecursosDisponiveis ? 'success' : 'warning'}>
@@ -591,41 +677,39 @@ export function ModalAnaliseSolicitacao({
               </Badge>
             </div>
 
-            <div className="mt-2 flex gap-4 text-xs text-text">
-              <div className="flex items-center gap-1">
-                <Truck size={14} className="text-text-muted" />
-                <strong>{disponibilidade.veiculos_disponiveis.length}</strong> veículos disponíveis
-              </div>
-              <div className="flex items-center gap-1">
-                <User size={14} className="text-text-muted" />
-                <strong>{disponibilidade.motoristas_disponiveis.length}</strong> motoristas
-                habilitados
-              </div>
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
+              <span className="inline-flex items-center gap-1">
+                <Truck size={13} aria-hidden="true" />
+                <strong className="text-text">{disponibilidade.veiculos_disponiveis.length}</strong>{' '}
+                {disponibilidade.veiculos_disponiveis.length === 1 ? 'veículo' : 'veículos'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1">
+                <User size={13} aria-hidden="true" />
+                <strong className="text-text">{disponibilidade.motoristas_disponiveis.length}</strong>{' '}
+                {disponibilidade.motoristas_disponiveis.length === 1 ? 'motorista' : 'motoristas'}
+              </span>
             </div>
 
-            <div className="mt-3 border-t border-border pt-3">
-              <div className="mb-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
-                Veículos disponíveis no período
-              </div>
+            <div className="mt-2.5 border-t border-border/70 pt-2.5">
               {disponibilidade.veiculos_disponiveis.length === 0 ? (
                 <p className="m-0 text-xs text-warning">
                   Nenhum veículo disponível para o período solicitado.
                 </p>
               ) : (
-                <ul className="m-0 grid max-h-48 list-none gap-1.5 overflow-y-auto p-0">
+                <ul className="m-0 flex max-h-36 list-none flex-wrap gap-1.5 overflow-y-auto p-0">
                   {disponibilidade.veiculos_disponiveis.map((veiculo) => (
                     <li
                       key={veiculo.id}
-                      className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs text-text"
                     >
-                      <div className="flex items-center gap-3">
-                        <PlacaMercosul placa={veiculo.placa} size="sm" />
-                        <span className="text-[0.8125rem] font-semibold text-text">
-                          {veiculo.modelo}
-                        </span>
-                      </div>
-                      <span className="text-xs whitespace-nowrap text-text-muted">
-                        {veiculo.capacidade_maxima} lugares
+                      <span className="font-mono text-[0.6875rem] font-bold tracking-wide text-primary">
+                        {veiculo.placa}
+                      </span>
+                      <span aria-hidden="true" className="text-text-subtle">·</span>
+                      <span className="font-semibold">{veiculo.modelo}</span>
+                      <span className="text-[0.6875rem] text-text-muted">
+                        ({veiculo.capacidade_maxima} lug.)
                       </span>
                     </li>
                   ))}

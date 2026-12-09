@@ -165,7 +165,8 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.getByRole('button', { name: /Nova Solicitação/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Analisar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Agendar/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Detalhes/ })).toHaveLength(2);
+    await userEvent.click(screen.getAllByText('Hospital Regional')[0]);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it.each(['SOLICITANTE', 'GESTOR_FROTA'])('mostra o vencimento sem ação de agendar para %s', async (perfil) => {
@@ -178,8 +179,8 @@ describe('SolicitacoesPage por perfil', () => {
 
     expect(await screen.findByText('Expirada')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Agendar/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Detalhes/ }));
-    expect(screen.getByText(/O prazo de agendamento terminou 30 minutos/)).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Hospital Regional'));
+    expect(await screen.findByText(/O prazo de agendamento terminou 30 minutos/)).toBeInTheDocument();
   });
 
   it('Gestor de Frota analisa as pendentes e também cria solicitação (SCRUM-321)', async () => {
@@ -253,7 +254,7 @@ describe('SolicitacoesPage por perfil', () => {
       screen
         .getAllByRole('row')
         .slice(1)
-        .map((linha) => within(linha).getAllByRole('cell')[2].textContent?.replace(/Origem:.*/, ''));
+        .map((linha) => within(linha).getAllByRole('cell')[2].querySelector('span')?.textContent);
 
     beforeEach(() => {
       sessao.perfil = 'GESTOR_FROTA';
@@ -270,20 +271,14 @@ describe('SolicitacoesPage por perfil', () => {
     it('alterna crescente e decrescente ao clicar no cabeçalho', async () => {
       abrir();
       await screen.findByText('Alfa');
-      const trajeto = screen.getByRole('button', { name: /Trajeto Solicitado/ });
+      const periodo = screen.getByRole('button', { name: /Período Pretendido/ });
 
-      await userEvent.click(trajeto);
-      expect(destinosNaOrdem()).toEqual(['Alfa', 'Bravo', 'Charlie']);
-      expect(screen.getByRole('columnheader', { name: /Trajeto/ })).toHaveAttribute('aria-sort', 'ascending');
-
-      await userEvent.click(trajeto);
-      expect(destinosNaOrdem()).toEqual(['Charlie', 'Bravo', 'Alfa']);
-
-      await userEvent.click(screen.getByRole('button', { name: /Período Pretendido/ }));
+      await userEvent.click(periodo);
       expect(destinosNaOrdem()).toEqual(['Charlie', 'Alfa', 'Bravo']);
+      expect(screen.getByRole('columnheader', { name: /Período Pretendido/ })).toHaveAttribute('aria-sort', 'ascending');
 
-      await userEvent.click(screen.getByRole('button', { name: /Finalidade/ }));
-      expect(destinosNaOrdem()).toEqual(['Alfa', 'Charlie', 'Bravo']);
+      await userEvent.click(periodo);
+      expect(destinosNaOrdem()).toEqual(['Bravo', 'Alfa', 'Charlie']);
 
       await userEvent.click(screen.getByRole('button', { name: /^ID/ }));
       expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
@@ -292,7 +287,7 @@ describe('SolicitacoesPage por perfil', () => {
     it('não torna a coluna Ação ordenável', async () => {
       abrir();
       await screen.findByText('Alfa');
-      expect(screen.getByRole('columnheader', { name: 'Ação' })).not.toHaveAttribute('aria-sort');
+      expect(screen.getByRole('columnheader', { name: 'Ações' })).not.toHaveAttribute('aria-sort');
       expect(screen.queryByRole('button', { name: /Ação/ })).not.toBeInTheDocument();
     });
   });
@@ -516,16 +511,16 @@ describe('SolicitacoesPage por perfil', () => {
       const user = userEvent.setup();
       abrir();
 
-      // Solicitação aprovada não oferece botão Excluir
-      await user.click(await screen.findByText('Unidade Aprovada'));
-      let painel = await screen.findByRole('dialog');
-      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
-      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+      // Solicitação aprovada não oferece opção de exclusão no menu ⋮
+      await screen.findByText('Unidade Aprovada');
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #71' }));
+      expect(screen.queryByRole('menuitem', { name: 'Excluir solicitação' })).not.toBeInTheDocument();
+      await user.keyboard('{Escape}');
 
-      // Solicitação própria pendente permite excluir com validação de motivo + diálogo de confirmação
-      await user.click(screen.getByText('Hospital Regional'));
-      painel = await screen.findByRole('dialog');
-      await user.click(within(painel).getByRole('button', { name: /^Excluir$/ }));
+      // Solicitação própria pendente permite excluir pelo menu ⋮ com validação de motivo + diálogo de confirmação
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #70' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Excluir solicitação' }));
+      const painel = await screen.findByRole('dialog');
       await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'abc');
       await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
       expect(within(painel).getByText(/pelo menos 5 caracteres/)).toBeInTheDocument();
@@ -574,15 +569,15 @@ describe('SolicitacoesPage por perfil', () => {
       abrir();
 
       // Solicitação com vínculo histórico (viagem_id=null, possui_vinculo_operacional=true) não oferece Excluir
-      await user.click(await screen.findByText('Destino Com Histórico'));
-      let painel = await screen.findByRole('dialog');
-      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
-      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+      await screen.findByText('Destino Com Histórico');
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #72' }));
+      expect(screen.queryByRole('menuitem', { name: 'Excluir solicitação' })).not.toBeInTheDocument();
+      await user.keyboard('{Escape}');
 
-      // Conflito 409 recarrega a lista, limpa o modo de exclusão/confirmação e remove o botão Excluir
-      await user.click(screen.getByText('Destino Conflito 409'));
-      painel = await screen.findByRole('dialog');
-      await user.click(within(painel).getByRole('button', { name: /^Excluir$/ }));
+      // Conflito 409 recarrega a lista, limpa o modo de exclusão/confirmação e remove o menu de exclusão
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #73' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Excluir solicitação' }));
+      let painel = await screen.findByRole('dialog');
       await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'Motivo válido para exclusão');
       await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
       const dialogo = await screen.findByRole('alertdialog');
@@ -593,7 +588,9 @@ describe('SolicitacoesPage por perfil', () => {
       painel = screen.getByRole('dialog');
       expect(await within(painel).findByText('Já existe viagem vinculada a esta solicitação.')).toBeInTheDocument();
       expect(within(painel).queryByLabelText(/Motivo da exclusão/)).not.toBeInTheDocument();
-      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #73' }));
+      expect(screen.queryByRole('menuitem', { name: 'Excluir solicitação' })).not.toBeInTheDocument();
     });
   });
 

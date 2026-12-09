@@ -356,66 +356,78 @@ export function SecaoRoteiroAdministrativo({
 
       {aviso && !edicao && <Alert tone="success">{aviso}</Alert>}
 
-      {carregando && !vigente && (
-        modoUnificado && (origemInicial || destinoInicial) ? (
-          <>
-            <ol className="relative space-y-3 pl-5">
+      {!vigente && !edicao && modoUnificado && (origemInicial || destinoInicial) ? (
+        <>
+          <ol className="relative space-y-3 pl-5">
+            <span
+              aria-hidden="true"
+              className="absolute top-2 bottom-2 left-[5px] w-px bg-primary/25"
+            />
+            <li className="relative">
               <span
                 aria-hidden="true"
-                className="absolute top-2 bottom-2 left-[5px] w-px bg-primary/25"
+                className="absolute top-1.5 -left-5 h-2.5 w-2.5 rounded-full border-2 border-primary bg-surface"
               />
-              <li className="relative">
-                <span
-                  aria-hidden="true"
-                  className="absolute top-1.5 -left-5 h-2.5 w-2.5 rounded-full border-2 border-primary bg-surface"
-                />
-                <span className="text-[0.6875rem] font-semibold text-text-subtle">Origem</span>
-                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
-                  {origemInicial ?? '—'}
-                </div>
-              </li>
-              <li className="relative">
-                <MapPin
-                  size={13}
-                  aria-hidden="true"
-                  className="absolute top-1 -left-[22px] text-primary"
-                />
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                  <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
-                  {horarioChegada && (
-                    <span className="text-xs font-semibold text-success">
-                      Chegada: {horarioChegada}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
-                  {destinoInicial ?? '—'}
-                </div>
-              </li>
-            </ol>
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-primary/15 pt-2.5 text-xs text-text-muted">
-              {horarioPartida ? (
-                <span className="inline-flex items-center gap-1.5 font-medium text-text-strong">
-                  <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
-                  {horarioPartida}
-                </span>
-              ) : (
-                <span />
-              )}
-              <span className="text-text-subtle">Carregando detalhes…</span>
+              <span className="text-[0.6875rem] font-semibold text-text-subtle">Origem</span>
+              <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                {origemInicial ?? '—'}
+              </div>
+            </li>
+            <li className="relative">
+              <MapPin
+                size={13}
+                aria-hidden="true"
+                className="absolute top-1 -left-[22px] text-primary"
+              />
+              <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
+              <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
+                {destinoInicial ?? '—'}
+              </div>
+            </li>
+          </ol>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-primary/15 pt-2.5 text-xs text-text-muted">
+            {horarioPartida || horarioChegada ? (
+              <div className="flex flex-col gap-0.5">
+                {horarioPartida && (
+                  <span className="inline-flex items-center gap-1.5 font-medium text-text-strong">
+                    <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                    {horarioPartida}
+                  </span>
+                )}
+                {horarioChegada && (
+                  <span className="pl-[19px] font-medium text-text-muted">
+                    {horarioChegada}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span />
+            )}
+            {carregando && <span className="text-text-subtle">Carregando detalhes…</span>}
+          </div>
+          {erroCarga && (
+            <div className="mt-3">
+              <Alert tone="warning">
+                <div>Não foi possível carregar o roteiro: {erroCarga}</div>
+                <Button size="sm" variant="outline" className="mt-2" onClick={() => void carregar()} disabled={carregando}>
+                  Tentar novamente
+                </Button>
+              </Alert>
             </div>
-          </>
-        ) : (
-          <p className="text-sm text-text-muted">Carregando o roteiro…</p>
-        )
-      )}
-      {erroCarga && (
-        <Alert tone="warning">
-          <div>Não foi possível carregar o roteiro: {erroCarga}</div>
-          <Button size="sm" variant="outline" className="mt-2" onClick={() => void carregar()} disabled={carregando}>
-            Tentar novamente
-          </Button>
-        </Alert>
+          )}
+        </>
+      ) : (
+        <>
+          {carregando && !vigente && <p className="text-sm text-text-muted">Carregando o roteiro…</p>}
+          {erroCarga && (
+            <Alert tone="warning">
+              <div>Não foi possível carregar o roteiro: {erroCarga}</div>
+              <Button size="sm" variant="outline" className="mt-2" onClick={() => void carregar()} disabled={carregando}>
+                Tentar novamente
+              </Button>
+            </Alert>
+          )}
+        </>
       )}
 
       {vigente && !edicao && (
@@ -464,14 +476,7 @@ export function SecaoRoteiroAdministrativo({
                   aria-hidden="true"
                   className="absolute top-1 -left-[22px] text-primary"
                 />
-                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-                  <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
-                  {horarioChegada && (
-                    <span className="text-xs font-semibold text-success">
-                      Chegada: {horarioChegada}
-                    </span>
-                  )}
-                </div>
+                <span className="text-[0.6875rem] font-semibold text-text-subtle">Destino</span>
                 <div className="mt-0.5 text-sm leading-snug font-semibold break-words text-text">
                   {vigente.destino.endereco}
                 </div>
@@ -498,11 +503,20 @@ export function SecaoRoteiroAdministrativo({
             )}
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-primary/15 pt-2.5 text-xs text-text-muted">
-              {horarioPartida ? (
-                <span className="inline-flex items-center gap-1.5 font-medium text-text-strong">
-                  <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
-                  {horarioPartida}
-                </span>
+              {horarioPartida || horarioChegada ? (
+                <div className="flex flex-col gap-0.5">
+                  {horarioPartida && (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-text-strong">
+                      <Calendar size={13} aria-hidden="true" className="shrink-0 text-primary" />
+                      {horarioPartida}
+                    </span>
+                  )}
+                  {horarioChegada && (
+                    <span className="pl-[19px] font-medium text-text-muted">
+                      {horarioChegada}
+                    </span>
+                  )}
+                </div>
               ) : (
                 <span />
               )}

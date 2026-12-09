@@ -333,7 +333,7 @@ export function DrawerDetalhesViagem({
             horarioPartida={textoSaida}
             horarioChegada={
               viagem.data_hora_efetiva_chegada
-                ? formatarHoraCurta(viagem.data_hora_efetiva_chegada)
+                ? `Chegada: ${formatarHoraCurta(viagem.data_hora_efetiva_chegada).replace(' · ', ' às ')}`
                 : null
             }
             onIndisponivel={() => setRoteiroIndisponivel(true)}

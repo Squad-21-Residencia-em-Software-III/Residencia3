@@ -86,7 +86,7 @@ export function MenuAcoesViagem({ itens, ariaLabel = 'Mais ações' }: MenuAcoes
           setAberto((atual) => !atual);
         }}
         className={cn(
-          'inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-primary sm:h-8 sm:w-8',
+          'inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-sm border transition-colors focus-visible:outline-2 focus-visible:outline-primary sm:h-[34px] sm:w-[34px]',
           aberto
             ? 'border-primary/50 bg-primary-soft text-primary'
             : 'border-border bg-surface text-text-muted hover:border-border-strong hover:bg-surface-hover hover:text-text',

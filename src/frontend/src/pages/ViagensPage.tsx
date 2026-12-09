@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { CalendarClock, ChevronRight, Filter, Flag, MapPin, Play, ShieldAlert, X } from 'lucide-react';
 import {
   Alert,
@@ -437,6 +437,29 @@ function PainelViagens({
     }
   }, [location.state, podeAgendar]);
   const [chaveDetalhes, setChaveDetalhes] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const viagemParam = searchParams.get('viagem');
+    const solicitacaoParam = searchParams.get('solicitacao');
+    if (!viagemParam && !solicitacaoParam) return;
+    if (viagens.length === 0) return;
+
+    const viagemId = viagemParam ? Number(viagemParam) : null;
+    const solicitacaoId = solicitacaoParam ? Number(solicitacaoParam) : null;
+    const encontrada = viagens.find(
+      (v) =>
+        (viagemId !== null && v.id === viagemId && v.tipo_operacao === 'ADMINISTRATIVA') ||
+        (solicitacaoId !== null && v.solicitacao_id === solicitacaoId),
+    );
+    if (!encontrada) return;
+
+    setChaveDetalhes(chaveViagem(encontrada));
+    const proximos = new URLSearchParams(searchParams);
+    proximos.delete('viagem');
+    proximos.delete('solicitacao');
+    setSearchParams(proximos, { replace: true });
+  }, [searchParams, setSearchParams, viagens]);
   const viagemDetalhes = viagens.find((v) => chaveViagem(v) === chaveDetalhes) ?? null;
   useMarcarReferenciaLida(
     viagemDetalhes ? (viagemDetalhes.tipo_operacao === 'SVO' ? 'ORDEM_SVO' : 'VIAGEM_FROTA') : null,
