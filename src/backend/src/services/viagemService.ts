@@ -252,1113 +252,815 @@ async function bloquearVeiculo(trx: Knex.Transaction, id: number) {
 async function bloquearMotorista(trx: Knex.Transaction, id: number) {
   const motorista = await trx('motoristas').where({ id }).forUpdate().first();
   if (!motorista) {
-    throw new AppError('Motorista nÃ£o encontrado', 404);
-  }
-  const conta = motorista.usuario_id == null ? undefined
-    : await trx('usuarios as conta_motorista').where({ id: motorista.usuario_id }).forShare().first('ativo', 'removido_em');
-  if ((conta && (!conta.ativo || conta.removido_em)) || STATUS_MOTORISTA_BLOQUEADO.includes(motorista.status)) {
-    throw new AppError('O motorista nÃ£o estÃ¡ disponÃ­vel', 400);
-  }
-  return motorista;
-}
-
-/**
- * Contrato de validade (SCRUM-309): a CNH vale atÃ© o fim do dia da validade, inclusive, e precisa
- * cobrir o Ãºltimo dia civil (BrasÃ­lia) do perÃ­odo previsto. Roda depois do FOR UPDATE do motorista,
- * entÃ£o uma ediÃ§Ã£o concorrente da CNH (SCRUM-308) espera ou Ã© esperada.
- */
-async function garantirCnhValida(trx: Knex.Transaction, motoristaId: number, ultimoDia: string) {
-  // Mesma comparaÃ§Ã£o de antes (validade >= Ãºltimo dia), feita no banco sobre a coluna date.
-  const cnhValida = await trx('motoristas')
-    .where({ id: motoristaId })
-    .where('validade_cnh', '>=', ultimoDia)
-    .whereRaw('isfinite(validade_cnh)')
-    .first('id');
-  if (!cnhValida) {
-    const motorista: { validade_cnh?: Date | string | null } | undefined = await trx('motoristas')
-      .where({ id: motoristaId })
-      .first('validade_cnh');
-    const validade = dataCivilDoBanco(motorista?.validade_cnh);
-    throw new AppError(mensagemCnhVencidaNoPeriodo(validade, ultimoDia), 400, MOTIVO_CNH_VENCIDA_NO_PERIODO, {
-      validade_cnh: validade,
-      ultimo_dia: ultimoDia,
-    });
-  }
-}
-
-function erroSolicitacaoExpirada(): AppError {
-  return new AppError(
-    'A solicitaÃ§Ã£o expirou 30 minutos apÃ³s a saÃ­da pretendida e nÃ£o pode mais ser agendada.',
-    409,
-    'SOLICITACAO_EXPIRADA',
-  );
-}
-
-async function criarViagemFrota(
-  trx: Knex.Transaction,
-  dados: CriarViagemFrotaInput,
-  autor: Autor,
-  estimativaRoteiroAdm?: ResultadoCalculoRoteiroAdministrativo,
-) {
-  // 1. Valida a solicitaÃ§Ã£o
-  const solicitacao = await trx('solicitacoes_viagem').where({ id: dados.solicitacao_id }).forUpdate().first();
-  if (!solicitacao || solicitacao.excluida_em) {
-    throw new AppError('SolicitaÃ§Ã£o de viagem nÃ£o encontrada', 404);
-  }
-  if (solicitacao.status === 'EXPIRADA') throw erroSolicitacaoExpirada();
-  if (solicitacao.status !== 'APROVADA') {
-    throw new AppError('Apenas solicitaÃ§Ãµes aprovadas podem ser agendadas', 400);
-  }
-  const viagemAtiva = await trx('viagens_frota')
-    .where({ solicitacao_id: dados.solicitacao_id })
-    .whereIn('status', ['AGENDADA', 'EM_ANDAMENTO'])
-    .first('id');
-  if (viagemAtiva) {
-    throw new AppError('A solicitaÃ§Ã£o jÃ¡ possui uma viagem ativa', 409);
-  }
-  if (await solicitacaoViagemModel.prazoDeAgendamentoVencido(trx, solicitacao.id)) {
-    throw erroSolicitacaoExpirada();
-  }
-  let versaoRoteiroAprovada: number | null = solicitacao.versao_roteiro ?? null;
-  if (dados.roteiro_administrativo) {
-    if (!env.recursosOperacionais.flags.multiplasParadas) {
-      throw new AppError(
-        'O planejamento de mÃºltiplas paradas estÃ¡ desativado neste ambiente.',
-        404,
-        'RECURSO_DESATIVADO',
-      );
-    }
-    const { versao } = await persistirRevisaoRoteiroAdministrativoNaTransacao(
-      trx,
-      solicitacao,
-      dados.roteiro_administrativo,
-      autor,
-      estimativaRoteiroAdm ?? { metodo: 'INDISPONIVEL', motivo: 'SEM_COORDENADAS' },
-      undefined,
-    );
-    versaoRoteiroAprovada = versao.versao;
-  }
-  const { inicio, fim } = periodoDaSolicitacao(solicitacao);
-
-  // 2. Valida veiculo
-  const veiculo = await bloquearVeiculo(trx, dados.veiculo_id);
-  if (veiculo.tipo_frota !== 'ADMINISTRATIVA') {
-    throw new AppError('O veÃ­culo nÃ£o pertence Ã  frota administrativa', 400);
-  }
-  const conflitoVeiculo = await viagensConflitantes(trx, inicio, fim)
-    .where('vf.veiculo_id', dados.veiculo_id)
-    .first('vf.id');
-  if (conflitoVeiculo) {
-    throw new AppError('O veÃ­culo jÃ¡ possui viagem no perÃ­odo solicitado', 409);
-  }
-
-  // 3. Valida motorista
-  const motorista = await bloquearMotorista(trx, dados.motorista_id);
-  if (motorista.tipo_motorista !== 'FROTA') {
-    throw new AppError('O motorista nÃ£o pertence Ã  frota administrativa', 400);
-  }
-  await exigirContaMotoristaElegivel(trx, motorista);
-  await garantirCnhValida(trx, dados.motorista_id, ultimoDiaDaSolicitacao(solicitacao));
-  const conflitoMotorista = await viagensConflitantes(trx, inicio, fim)
-    .where('vf.motorista_id', dados.motorista_id)
-    .first('vf.id');
-  if (conflitoMotorista) {
-    throw new AppError('O motorista jÃ¡ possui viagem no perÃ­odo solicitado', 409);
-  }
-
-  // Os locks dos recursos podem ter demorado. Confira o prazo junto da gravaÃ§Ã£o.
-  if (await solicitacaoViagemModel.prazoDeAgendamentoVencido(trx, solicitacao.id)) {
-    throw erroSolicitacaoExpirada();
-  }
-
-  // 4. Cria o registro da viagem
-  const [viagem] = await trx('viagens_frota')
-    .insert({
-      solicitacao_id: dados.solicitacao_id,
-      veiculo_id: dados.veiculo_id,
-      motorista_id: dados.motorista_id,
-      status: 'AGENDADA',
-      inicio_previsto: inicio,
-      fim_previsto: fim,
-      ...(versaoRoteiroAprovada !== null ? { versao_roteiro_aprovada: versaoRoteiroAprovada } : {}),
-    })
-    .returning('id');
-
-  return viagem.id as number;
-}
-
-async function alocarOrdemSvo(
-  trx: Knex.Transaction,
-  dados: AlocarOrdemSvoInput,
-  autorId: number,
-  ordemReprogramada?: number,
-  estimativaRoteiro?: EstimativaRoteiroSvo,
-) {
-  // 1. Valida a solicitaÃ§Ã£o SVO
-  const solicitacao = await trx('solicitacoes_svo').where({ id: dados.solicitacao_id }).forUpdate().first();
-  if (!solicitacao || solicitacao.excluida_em) {
-    throw new AppError('SolicitaÃ§Ã£o SVO nÃ£o encontrada', 404);
-  }
-  if (solicitacao.status !== (ordemReprogramada ? 'EM_ANDAMENTO' : 'CONFIRMADA')) {
-    throw new AppError('A solicitaÃ§Ã£o SVO deve estar confirmada antes da alocaÃ§Ã£o', 409);
-  }
-  const ordemPendente = await trx('ordens_svo')
-    .where({ solicitacao_id: dados.solicitacao_id })
-    .where({ status: ordemReprogramada ? 'ALOCADA' : 'AGUARDANDO_ALOCACAO' })
-    .modify((q) => { if (ordemReprogramada) q.where('id', ordemReprogramada); })
-    .forUpdate()
-    .first('id', 'equipe_id');
-  if (!ordemPendente) {
-    throw new AppError('A solicitaÃ§Ã£o SVO nÃ£o possui ordem aguardando alocaÃ§Ã£o', 409);
-  }
-
-  // 2. Valida veiculo e capacidade (RNF10)
-  const veiculo = await bloquearVeiculo(trx, dados.veiculo_id);
-  if (veiculo.tipo_frota !== 'SVO') {
-    throw new AppError('O veÃ­culo nÃ£o pertence Ã  frota SVO', 400);
-  }
-  if (!Number.isInteger(dados.capacidade_utilizada) || dados.capacidade_utilizada < 1 ||
-      dados.capacidade_utilizada > 4 || dados.capacidade_utilizada > veiculo.capacidade_maxima) {
-    throw new AppError('O veÃ­culo nÃ£o tem capacidade suficiente', 409);
-  }
-
-  // 3. Valida motorista
-  const motorista = await bloquearMotorista(trx, dados.motorista_id);
-  if (motorista.tipo_motorista !== 'SVO') {
-    throw new AppError('O motorista nÃ£o pertence ao SVO', 400);
-  }
-  const inicio = new Date(dados.inicio_previsto);
-  const fim = new Date(dados.fim_previsto);
-  await garantirCnhValida(trx, dados.motorista_id, ultimoDiaDaSolicitacao({
-    data_saida_desejada: inicio, data_chegada_desejada: fim,
-  }));
-
-  // 4. Valida a equipe, se informada
-  const mesmaEquipe = ordemReprogramada !== undefined && ordemPendente.equipe_id === (dados.equipe_id ?? null);
-  const designacoesAtuais: { usuario_id: number }[] = mesmaEquipe && dados.integrantes_ids === undefined && dados.equipe_id
-    ? await trx('ordens_svo_integrantes').where({ ordem_id: ordemPendente.id })
-      .whereNull('revogado_em').select('usuario_id')
-    : [];
-  const integrantes = dados.integrantes_ids ?? designacoesAtuais.map((d) => d.usuario_id);
-  if (dados.equipe_id) {
-    const equipe = await trx('equipes_svo').where({ id: dados.equipe_id }).forUpdate().first('id');
-    if (!equipe) {
-      throw new AppError('Equipe SVO nÃ£o encontrada', 404);
-    }
-  }
-  await exigirContaMotoristaElegivel(trx, motorista, integrantes);
-
-  const conflitoAdministrativo = await viagensConflitantes(trx, inicio, fim)
-    .andWhere((q) => q.where('vf.veiculo_id', dados.veiculo_id).orWhere('vf.motorista_id', dados.motorista_id))
-    .first('vf.id');
-  if (conflitoAdministrativo) throw new AppError('Um recurso jÃ¡ estÃ¡ reservado no perÃ­odo solicitado', 409, 'CONFLITO_AGENDA');
-  const roteiro = dados.roteiro_svo;
-  if (roteiro && !env.recursosOperacionais.flags.mapasSvo) {
-    throw new AppError(
-      'O roteiro compartilhado SVO estÃ¡ desativado neste ambiente.',
-      404,
-      'RECURSO_DESATIVADO'
-    );
-  }
-  const vinculado = ordemReprogramada ? await deslocamentoDaOrdem(trx, ordemReprogramada, true) : undefined;
-  if (vinculado?.tem_roteiro && roteiro?.deslocamentoId !== vinculado.id) {
-    throw new AppError('Reprograme a ordem junto ao roteiro que a contÃ©m', 409);
-  }
-  const ordensCompartilhadas = roteiro?.deslocamentoId
-    ? await contextoAgendaRoteiroSvo(
-      trx,
-      roteiro.deslocamentoId,
-      dados.veiculo_id,
-      dados.motorista_id,
-      { inicio, fim },
-      ordemReprogramada,
-    )
-    : undefined;
-  const conflitos = await validarAgendaSvo(trx, {
-    ordemId: ordemPendente.id, autorId, veiculoId: dados.veiculo_id,
-    motoristaId: dados.motorista_id, equipeId: dados.equipe_id, integrantesIds: integrantes, inicio, fim,
-    confirmar: dados.confirmar_intervalo_reduzido, token: dados.token_confirmacao,
-    deslocamentoId: roteiro?.deslocamentoId, ordensCompartilhadas,
-  });
-
-  if (dados.equipe_id || integrantes.length || ordemReprogramada) {
-    await atualizarDesignacoesSvo(trx, { ordemId: ordemPendente.id, equipeId: dados.equipe_id ?? null,
-      integrantes, lotacao: veiculo.lotacao_cabine, inicio, fim, autorId, ordensCompartilhadas });
-  }
-
-  // 5. Aloca a ordem gerada na confirmaÃ§Ã£o, preservando seu identificador.
-  await trx('ordens_svo')
-    .where({ id: ordemPendente.id })
-    .update({
-      veiculo_id: dados.veiculo_id,
-      motorista_id: dados.motorista_id,
-      equipe_id: dados.equipe_id ?? null,
-      capacidade_utilizada: dados.capacidade_utilizada,
-      inicio_previsto: inicio,
-      fim_previsto: fim,
-      liberada_em: null,
-      status: 'ALOCADA',
-    });
-
-  if (roteiro) {
-    await salvarRoteiroNoAgendamentoSvo(
-      trx,
-      ordemPendente.id,
-      dados.veiculo_id,
-      dados.motorista_id,
-      roteiro,
-      autorId,
-      estimativaRoteiro,
-    );
-  }
-  if (conflitos.length) {
-    await registrarAuditoria(trx, autorId, `CONFIRMOU_INTERVALO_SVO ordem=${ordemPendente.id} inicio=${inicio.toISOString()} fim=${fim.toISOString()}`);
-    for (const conflito of conflitos) {
-      await registrarAuditoria(trx, autorId, `INTERVALO_SVO ordem=${ordemPendente.id} recurso=${conflito.recurso}${conflito.descricao} reserva=${conflito.ordem_id} inicio=${conflito.inicio} fim=${conflito.fim} minutos=${conflito.intervalo_minutos}`);
-    }
-  }
-  return ordemPendente.id as number;
-}
-
-async function registrarAuditoria(trx: Knex.Transaction, autorId: number, acao: string) {
-  await auditoriaModel.registrar(
-    {
-      usuario_id: autorId,
-      acao,
-      modulo: MODULOS_AUDITORIA.VIAGENS,
-    },
-    trx
-  );
-}
-
-export async function travarSolicitacaoAntesDaViagemAdministrativa(
-  trx: Knex.Transaction,
-  viagemId: number,
-  modo: 'SHARE' | 'UPDATE',
-): Promise<void> {
-  // Ordem canÃ´nica de bloqueio alinhada aos triggers da SCRUM-280, revisÃµes da SCRUM-281 e paradas da SCRUM-285:
-  // sempre travar solicitacoes_viagem antes de viagens_frota para impedir deadlock (40P01).
-  const ref = await trx('viagens_frota')
-    .where({ id: viagemId })
-    .first<{ solicitacao_id: number | null }>('solicitacao_id');
-  if (ref?.solicitacao_id == null) return;
-  const consulta = trx('solicitacoes_viagem').where({ id: ref.solicitacao_id });
-  await (modo === 'UPDATE' ? consulta.forUpdate() : consulta.forShare()).first('id');
-}
-
-export async function buscarParaAtualizar(trx: Knex.Transaction, tipo: TipoOperacao, id: number) {
-  const viagem = await trx(OPERACOES[tipo].tabela).where({ id }).forUpdate().first();
-  if (!viagem) {
-    throw new AppError('Viagem nÃ£o encontrada', 404);
-  }
-  return viagem;
-}
-
-async function detalhar(trx: Knex.Transaction, tipo: TipoOperacao, id: number): Promise<ViagemDetalhada> {
-  const viagem = await viagemModel.buscarPorId(tipo, id, trx);
-  if (!viagem) {
-    throw new AppError('Viagem nÃ£o encontrada', 404);
-  }
-  return viagem;
-}
-
-export async function registrarCheckpointParadaAdministrativa(
-  trx: Knex.Transaction,
-  viagemId: number,
-  paradaId: number,
-  autor: AutorMarcoGps,
-  gps: EntradaMarcoGps,
-  opcoes?: { sessaoValidada?: SessaoOperacionalValidada; auditorId?: number },
-) {
-  const executar = async () => {
-    await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
-    const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', viagemId);
-    await garantirAcessoAoRegistro(trx, autor, 'ADMINISTRATIVA', viagem, 'paradas_adm.decidir_confirmacao');
-    if (gps.versao === null) throw new AppError('Informe a versÃ£o da parada.', 422, 'GPS_MARCO_CONFLITO');
-    const marco = { operacao: 'ADMINISTRATIVA', viagemId, etapa: 'PARADA', paradaId, versao: gps.versao } as const;
-    await validarParadaDoMarco(trx, marco);
-    const parada = await trx('solicitacoes_viagem_paradas')
-      .where({ id: paradaId, solicitacao_id: viagem.solicitacao_id }).forShare().first('estado');
-    if (parada?.estado !== 'REALIZADA') {
-      throw new AppError('A decisÃ£o operacional da parada Ã© necessÃ¡ria.', 409, 'GPS_PARADA_SEM_DECISAO');
-    }
-    const recibo = await prepararReenvioMarco(
-      trx,
-      autor,
-      viagem,
-      'ADMINISTRATIVA:PARADA:' + viagemId + ':' + paradaId,
-      gps,
-      undefined,
-      undefined,
-      opcoes?.sessaoValidada,
-    );
-    if (recibo?.existente) return recibo.existente;
-    if (viagem.status !== 'EM_ANDAMENTO') throw new AppError('A viagem precisa estar em andamento.', 409);
-    const anterior = await trx('checkpoints_gps').where({ viagem_frota_id: viagemId, etapa: 'PARADA', parada_id: paradaId }).first('id');
-    if (anterior) throw new AppError('Parada jÃ¡ possui checkpoint.', 409, 'GPS_MARCO_CONFLITO');
-    const checkpointId = await gravarMarcoGps(trx, marco, autor, viagem, gps, true, viagem.data_hora_efetiva_saida);
-    await registrarAuditoria(trx, opcoes?.auditorId ?? autor.id, 'REGISTROU_CHECKPOINT_PARADA viagem=' + viagemId + ' parada=' + paradaId);
-    return recibo!.confirmar(checkpointId);
-  };
-
-  if (opcoes?.sessaoValidada && opcoes?.auditorId !== undefined) {
-    // O disparo por gestor jÃ¡ teve a sessÃ£o HTTP revalidada no chamador; valida sob lock a sessÃ£o do motorista titular.
-    return executarComSessaoTerceiro(
-      {
-        usuarioId: autor.id,
-        versaoSessao: opcoes.sessaoValidada.versao,
-        sessaoExp: Math.floor(opcoes.sessaoValidada.expiraEm / 1000),
-      },
-      executar,
-    );
-  }
-  return executar();
-}
-
-export const viagemService = {
-  async consultarPoliticaGps(tipo: TipoOperacao, id: number, autor: AutorMarcoGps) {
-    return db.transaction(async trx => {
-      if (tipo === 'SVO') await travarAgendaSvo(trx);
-      else await travarSolicitacaoAntesDaViagemAdministrativa(trx, id, 'SHARE');
-      const viagem = await buscarParaAtualizar(trx, tipo, id);
-      await garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'gps.consultar_politica');
-      await revalidarAutorGps(trx, autor);
-      const modoNova = env.recursosOperacionais.flags.gpsObrigatorio;
-      const ligado = tipo === 'SVO' ? await deslocamentoDaOrdem(trx, id, true) : undefined;
-      const emCurso = tipo === 'SVO' && !ligado && viagem.veiculo_id
-        ? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id, true)
-        : undefined;
-      const deslocamento = ligado ?? (emCurso?.motorista_id === viagem.motorista_id && !emCurso?.tem_roteiro ? emCurso : undefined);
-      const marco: Marco = tipo === 'SVO'
-        ? { operacao: tipo, deslocamentoId: deslocamento?.id ?? 0, etapa: 'SAIDA' }
-        : { operacao: tipo, viagemId: id, etapa: 'SAIDA' };
-      const atorPolitica = await carregarAutorizacaoTravada(autor.id, trx);
-      const opPolitica = operacaoDaFrota(tipo)!;
-      const ehGestorPolitica = concessaoDaOperacao(atorPolitica, 'gps.consultar_politica', opPolitica)?.alcance !== 'VINCULADO';
-      if (ehGestorPolitica && !atorPolitica.administradorOriginal &&
-          !await gestorCompetenteGps(trx, autor.id, marco)) throw new AppError('Gestor sem acesso ao marco.', 403);
-      const versao = tipo === 'SVO' && !deslocamento ? null : await versaoAtualMarco(trx, marco);
-      const gpsObrigatorio = tipo === 'ADMINISTRATIVA'
-        ? viagem.status === 'AGENDADA' ? modoNova : viagem.gps_obrigatorio_na_saida === true
-        : !deslocamento || deslocamento.status === 'PLANEJADO' ? modoNova : deslocamento.gps_obrigatorio_na_saida === true;
-      const referencia = deslocamento?.status === 'EM_CURSO' && exigeEncerramentoFisicoSvo(deslocamento)
-        ? await ordemReferenciaFinalizacaoSvo(trx, deslocamento.id) : undefined;
-      return {
-        versao, gpsObrigatorio, deslocamentoId: deslocamento?.id ?? null,
-        saidaFisicaRegistrada: tipo === 'SVO' ? !!deslocamento && deslocamento.status !== 'PLANEJADO' : !!viagem.data_hora_efetiva_saida,
-        ordemReferenciaFinal: referencia && !referencia.pendente ? referencia.referenciaId ?? null : null,
-      };
-    });
-  },
-  async registrarChegadaLocalSvo(ordemId: number, autor: AutorMarcoGps, gps?: EntradaMarcoGps) {
-    const atorInicial = await carregarAutorizacao(autor.id, db);
-    if (concessaoDaOperacao(atorInicial, 'coletas_svo.registrar_chegada', 'SVO')?.alcance !== 'VINCULADO') {
-      throw new AppError('Apenas o motorista SVO responsÃ¡vel pode registrar a chegada ao local', 403);
-    }
-    return db.transaction(async (trx) => {
-      await travarAgendaSvo(trx);
-
-      const ordem = await buscarParaAtualizar(trx, 'SVO', ordemId);
-
-      await garantirAcessoAoRegistro(trx, autor, 'SVO', ordem, 'coletas_svo.registrar_chegada');
-      await garantirMotoristaSvoResponsavel(trx, autor.id, ordem.motorista_id);
-
-      const recibo = await prepararReenvioMarco(trx, autor, ordem, 'SVO:CHEGADA:' + ordemId, gps);
-      if (recibo?.existente) return { ...await detalhar(trx, 'SVO', ordemId), marcoGps: recibo.existente };
-
-      if (ordem.status !== 'EM_DESLOCAMENTO') {
-        throw new AppError(
-          'Apenas coletas em deslocamento podem registrar chegada ao local',
-          409
-        );
-      }
-
-      const deslocamento = await deslocamentoDaOrdem(trx, ordemId, true);
-      const checkpointId = deslocamento
-        ? await gravarMarcoGps(trx, { operacao: 'SVO', deslocamentoId: deslocamento.id, ordemId, etapa: 'CHEGADA' },
-          autor, ordem, gps, deslocamento.gps_obrigatorio_na_saida === true, deslocamento.data_hora_saida)
-        : null;
-      if (!deslocamento && gps) throw new AppError('Deslocamento fÃ­sico nÃ£o identificado.', 409);
-      const marcoGps = await recibo?.confirmar(checkpointId);
-      if (deslocamento?.tem_roteiro) await registrarEtapaRoteiroSvo(trx, deslocamento.id, ordemId, 'COLETA', autor.id);
-      await trx('ordens_svo')
-        .where({ id: ordemId })
-        .update({ status: 'NO_LOCAL' });
-
-      await registrarAuditoria(
-        trx,
-        autor.id,
-        `CHEGOU_LOCAL_SVO id=${ordemId}`
-      );
-      // S6 (SCRUM-235): sÃ³ na central, sem push
-      await notificacaoSvoService.publicarChegadaLocal(ordemId, autor.id, trx);
-
-      return { ...await detalhar(trx, 'SVO', ordemId), ...(marcoGps && { marcoGps }) };
-    });
-  },
-
-  async reprogramarOrdemSvo(id: number, dados: AlocarOrdemSvoInput, autor: Autor) {
-    await autorizarOperacaoSvo(db, autor.id, 'coletas_svo.reprogramar', 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-    if (dados.roteiro_svo && !env.recursosOperacionais.flags.mapasSvo) {
-      throw new AppError(
-        'O roteiro compartilhado SVO estÃ¡ desativado neste ambiente.',
-        404,
-        'RECURSO_DESATIVADO'
-      );
-    }
-    const estimativaRoteiro = dados.roteiro_svo
-      ? await estimarRoteiroSvo(dados.roteiro_svo.roteiro)
-      : undefined;
-    return db.transaction(async (trx) => {
-      await travarAgendaSvo(trx);
-      await autorizarOperacaoSvo(trx, autor.id, 'coletas_svo.reprogramar', 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-      const anterior = await buscarParaAtualizar(trx, 'SVO', id);
-      if (anterior.status !== 'ALOCADA') throw new AppError('Apenas coletas agendadas podem ser reprogramadas', 409);
-      if (dados.solicitacao_id !== anterior.solicitacao_id) throw new AppError('SolicitaÃ§Ã£o nÃ£o corresponde Ã  ordem', 409);
-      const equipeAntes = await notificacaoSvoService.equipeParaAvisos(trx, id);
-      await alocarOrdemSvo(trx, dados, autor.id, id, estimativaRoteiro);
-      await trx('alertas_atraso_svo').where({ ordem_afetada_id: id }).whereNull('resolvido_em')
-        .update({ resolvido_em: trx.fn.now() });
-      await sincronizarStatus(trx, anterior.veiculo_id, anterior.motorista_id);
-      await sincronizarStatus(trx, dados.veiculo_id, dados.motorista_id);
-      await reavaliarFilaSvo(trx, autor.id);
-      const acao = `REPROGRAMOU_SVO id=${id} inicio=${dados.inicio_previsto} fim=${dados.fim_previsto} veiculo=${dados.veiculo_id} motorista=${dados.motorista_id} equipe=${dados.equipe_id ?? 'nenhuma'}`;
-      const equipeDepois = await notificacaoSvoService.equipeParaAvisos(trx, id);
-      if (equipeAntes && equipeDepois) {
-        const auditoriaId = await auditoriaModel.registrarComId({
-          usuario_id: autor.id, modulo: MODULOS_AUDITORIA.VIAGENS, acao,
-        }, trx);
-        await notificacaoSvoService.publicarDesignacoes(equipeAntes, equipeDepois, autor.id, trx, auditoriaId);
-      } else {
-        await registrarAuditoria(trx, autor.id, acao);
-      }
-      return detalhar(trx, 'SVO', id);
-    });
-  },
-  async consultarAlertasSvo(autor: Autor, pagina: number, limite: number) {
-    return db.transaction(async (trx) => {
-      await travarAgendaSvo(trx);
-      await autorizarOperacaoSvo(trx, autor.id, 'coletas_svo.consultar_alertas', 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-      await reavaliarFilaSvo(trx, autor.id);
-      const consulta = () => trx('alertas_atraso_svo as a')
-        .join('ordens_svo as anterior', 'anterior.id', 'a.ordem_em_atraso_id')
-        .join('ordens_svo as afetada', 'afetada.id', 'a.ordem_afetada_id')
-        .whereNull('a.resolvido_em');
-      const [dados, contagem] = await Promise.all([
-        consulta()
-        .select('a.id', 'a.ordem_em_atraso_id', 'a.ordem_afetada_id', 'a.criado_em',
-          'anterior.fim_previsto as fim_previsto_anterior', 'afetada.inicio_previsto as inicio_previsto_afetada')
-        .orderBy('afetada.inicio_previsto').orderBy('afetada.id').orderBy('a.id')
-        .limit(limite).offset((pagina - 1) * limite),
-        consulta().count<{ total: string }[]>({ total: 'a.id' }).first(),
-      ]);
-      const total = Number(contagem?.total ?? 0);
-      return { dados, paginacao: { pagina, limite, total, totalPaginas: Math.ceil(total / limite) } };
-    });
-  },
-  async listarOrdensPendentesSvo(autor: Autor, pagina: number, limite: number) {
-    await autorizarOperacaoSvo(db, autor.id, 'coletas_svo.consultar_pendentes', 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-    return viagemModel.listarOrdensPendentesSvo(pagina, limite);
-  },
-  async listarMinhasAdministrativas(autor: Autor, pagina: number, limite: number) {
-    exigirCapacidade(
-      await carregarAutorizacao(autor.id, db),
-      'viagens.consultar_proprias',
-      { operacao: 'ADM', titularId: autor.id },
-      'VocÃª nÃ£o tem permissÃ£o para esta consulta',
-    );
-    return viagemModel.listarAdministrativasDoSolicitante(autor.id, pagina, limite);
-  },
-  async listar(autor: Autor): Promise<ViagemDetalhada[]> {
-    const ator = await carregarAutorizacao(autor.id, db);
-    const frotasGerenciais = await frotasGerenciaisAutorizadas(db, ator, 'viagens.consultar');
-    const frotasVinculadas: TipoOperacao[] = [
-      ...(!frotasGerenciais.includes('ADMINISTRATIVA') && permiteCapacidade(ator, 'viagens.consultar', { operacao: 'ADM', vinculado: true })
-        ? (['ADMINISTRATIVA'] as const) : []),
-      ...(!frotasGerenciais.includes('SVO') && permiteCapacidade(ator, 'viagens.consultar', { operacao: 'SVO', vinculado: true })
-        ? (['SVO'] as const) : []),
-    ];
-    if (!frotasGerenciais.length && !frotasVinculadas.length) {
-      throw new AppError('VocÃª nÃ£o tem permissÃ£o para consultar viagens', 403);
-    }
-
-    const listas: ViagemDetalhada[] = [];
-    if (frotasGerenciais.length) {
-      listas.push(...await viagemModel.listar(frotasGerenciais));
-    }
-    if (frotasVinculadas.length) {
-      listas.push(...await viagemModel.listar(frotasVinculadas, autor.id));
-    }
-    if (!listas.length || !frotasGerenciais.includes('ADMINISTRATIVA')) return listas;
-
-    const concessaoReprogramar = concessaoDaOperacao(ator, 'viagens.reprogramar_adm', 'ADM');
-    const reprogramarTodas = concessaoReprogramar?.alcance === 'OPERACAO';
-    const unidades = concessaoReprogramar?.alcance === 'UNIDADES'
-      ? await unidadeModel.idsDasUnidadesDoGestor(autor.id) : [];
-    return listas.map((v) => v.tipo_operacao === 'ADMINISTRATIVA' ? {
-      ...v,
-      pode_reprogramar: v.status === 'AGENDADA' && !v.data_hora_efetiva_saida && !v.data_hora_efetiva_chegada &&
-        (reprogramarTodas || (concessaoReprogramar?.alcance === 'UNIDADES' && v.unidade_id != null && unidades.includes(v.unidade_id))),
-    } : v);
-  },
-  // A6: somente o perÃ­odo muda; os recursos, a aprovaÃ§Ã£o, as evidÃªncias e os horÃ¡rios reais permanecem.
-  async reprogramarAdministrativa(id: number, dados: ReprogramarViagemAdministrativaInput, autor: Autor): Promise<ViagemDetalhada> {
-    if (!concessaoDaOperacao(await carregarAutorizacao(autor.id, db), 'viagens.reprogramar_adm', 'ADM')) {
-      throw new AppError('Sem permissÃ£o para reprogramar', 403);
-    }
-    if (dados.tipo_operacao !== 'ADMINISTRATIVA') throw new AppError('OperaÃ§Ã£o invÃ¡lida', 400);
-    const inicio = new Date(dados.inicio_previsto);
-    const fim = new Date(dados.fim_previsto);
-    if (!Number.isFinite(inicio.getTime()) || !Number.isFinite(fim.getTime()) || fim <= inicio) {
-      throw new AppError('O tÃ©rmino planejado deve ser posterior ao inÃ­cio', 400);
-    }
-    return db.transaction(async (trx) => {
-      await travarSolicitacaoAntesDaViagemAdministrativa(trx, id, 'SHARE');
-      const viagem = await buscarParaAtualizar(trx, 'ADMINISTRATIVA', id);
-      const solicitacao = await trx('solicitacoes_viagem').where({ id: viagem.solicitacao_id }).first();
-      if (!solicitacao) throw new AppError('SolicitaÃ§Ã£o da viagem nÃ£o encontrada', 404);
-      // A competÃªncia geral para analisar solicitaÃ§Ãµes nÃ£o concede reprogramaÃ§Ã£o de unidade alheia.
-      const ator = await carregarAutorizacaoTravada(autor.id, trx);
-      const concessao = concessaoDaOperacao(ator, 'viagens.reprogramar_adm', 'ADM');
-      const unidadeAssociada = concessao?.alcance === 'UNIDADES' && solicitacao.unidade_id != null
-        ? Boolean(await trx('gestores_unidades')
-            .where({ unidade_id: solicitacao.unidade_id, usuario_id: autor.id }).forShare().first('unidade_id'))
-        : undefined;
-      exigirCapacidade(
-        ator,
-        'viagens.reprogramar_adm',
-        { operacao: 'ADM', unidadeAssociada },
-        concessao?.alcance === 'UNIDADES'
-          ? 'VocÃª nÃ£o tem autorizaÃ§Ã£o para reprogramar esta unidade'
-          : 'Sem permissÃ£o para reprogramar',
-      );
-      const chave = dados.chave_idempotencia.toLowerCase();
-      const anterior = await trx('reprogramacoes_viagem_frota').where({ viagem_id: id, chave }).first();
-      if (anterior) {
-        if (anterior.autor_id !== autor.id || anterior.versao_esperada !== dados.versao_programacao ||
-          new Date(anterior.inicio_previsto).getTime() !== inicio.getTime() ||
-          new Date(anterior.fim_previsto).getTime() !== fim.getTime()) {
-          throw new AppError('Chave de reprogramaÃ§Ã£o jÃ¡ utilizada com outros dados', 409);
-        }
-        // Mesmo se a viagem foi reprogramada novamente, o retry nunca reaplica o comando.
-        return detalhar(trx, 'ADMINISTRATIVA', id);
-      }
-      if (viagem.status !== 'AGENDADA' || solicitacao.status !== 'AGENDADA' ||
-          viagem.data_hora_efetiva_saida != null || viagem.data_hora_efetiva_chegada != null) {
-        throw new AppError('Somente viagens agendadas e ainda nÃ£o iniciadas podem ser reprogramadas', 409);
-      }
-      if (viagem.versao_programacao !== dados.versao_programacao) {
-        throw new AppError('A programaÃ§Ã£o mudou. Atualize a viagem antes de tentar novamente.', 409, 'PROGRAMACAO_DESATUALIZADA');
-      }
-      const periodo = periodoDaSolicitacao({
-        data_saida_desejada: viagem.inicio_previsto ?? solicitacao.data_saida_desejada,
-        data_chegada_desejada: viagem.fim_previsto ?? solicitacao.data_chegada_desejada,
-      });
-      const mudou = periodo.inicio.getTime() !== inicio.getTime() || periodo.fim.getTime() !== fim.getTime();
-      let auditoriaId: number | null = null;
-      if (mudou) {
-        // Mesma ordem e mesmas linhas bloqueadas pela criaÃ§Ã£o/alocaÃ§Ã£o e inÃ­cio: veÃ­culo, motorista.
-        // A viagem estÃ¡ bloqueada desde a leitura, portanto cancelamento/inÃ­cio e retries sÃ£o serializados.
-        const veiculo = await bloquearVeiculo(trx, viagem.veiculo_id);
-        if (veiculo.tipo_frota !== 'ADMINISTRATIVA') throw new AppError('VeÃ­culo fora da frota administrativa', 400);
-        const motorista = await bloquearMotorista(trx, viagem.motorista_id);
-        if (motorista.tipo_motorista !== 'FROTA') throw new AppError('Motorista fora da frota administrativa', 400);
-        await exigirContaMotoristaElegivel(trx, motorista);
-        await garantirCnhValida(trx, viagem.motorista_id, ultimoDiaDaSolicitacao({
-          data_saida_desejada: inicio, data_chegada_desejada: fim,
-        }));
-        const conflito = () => viagensConflitantes(trx, inicio, fim).whereNot('vf.id', id);
-        if (await conflito().where('vf.veiculo_id', viagem.veiculo_id).first('vf.id')) {
-          throw new AppError('O veÃ­culo jÃ¡ possui viagem no perÃ­odo planejado', 409, 'CONFLITO_AGENDA');
-        }
-        if (await conflito().where('vf.motorista_id', viagem.motorista_id).first('vf.id')) {
-          throw new AppError('O motorista jÃ¡ possui viagem no perÃ­odo planejado', 409, 'CONFLITO_AGENDA');
-        }
-        // EvidÃªncias e exceÃ§Ãµes sÃ£o vinculadas ao mesmo registro, condutor, veÃ­culo e fase.
-        // Nenhum desses vÃ­nculos muda: preserva-se a autorizaÃ§Ã£o e a validade original das evidÃªncias.
-        await trx('viagens_frota').where({ id }).update({
-          inicio_previsto: inicio, fim_previsto: fim, versao_programacao: viagem.versao_programacao + 1,
-        });
-        auditoriaId = await auditoriaModel.registrarComId({
-          usuario_id: autor.id, modulo: MODULOS_AUDITORIA.VIAGENS,
-          acao: `REPROGRAMOU_VIAGEM id=${id} antes=${periodo.inicio.toISOString()}/${periodo.fim.toISOString()} depois=${inicio.toISOString()}/${fim.toISOString()}`,
-        }, trx);
-        if (configNotificacoes.ativas) {
-          const destinatarios = await buscarDestinatariosViagemAdministrativa(trx, id);
-          const avisos = montarAvisosViagemReprogramada(id, `auditoria:${auditoriaId}`);
-          await publicarNotificacao(trx, prepararEventoViagem(id, avisos.motorista, autor.id, destinatarios.motorista));
-          const motoristas = new Set(destinatarios.motorista);
-          await publicarNotificacao(trx, prepararEventoViagem(id, avisos.solicitante, autor.id,
-            destinatarios.solicitante.filter((uid) => !motoristas.has(uid))));
-        }
-      }
-      // Persiste inclusive a resposta sem alteraÃ§Ã£o: retry posterior nÃ£o se transforma em mudanÃ§a.
-      await trx('reprogramacoes_viagem_frota').insert({
-        viagem_id: id, chave, autor_id: autor.id, versao_esperada: dados.versao_programacao,
-        inicio_previsto: inicio, fim_previsto: fim, auditoria_id: auditoriaId,
-      });
-      return detalhar(trx, 'ADMINISTRATIVA', id);
-    });
-  },
-
-  async criar(dados: CriarViagemInput, autor: Autor): Promise<ViagemDetalhada> {
-    await autorizarNaFrota(db, autor.id, 'viagens.agendar', dados.tipo_operacao, 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-    let estimativaRoteiro: EstimativaRoteiroSvo | undefined;
-    let estimativaRoteiroAdm: ResultadoCalculoRoteiroAdministrativo | undefined;
-    if (dados.tipo_operacao === 'SVO' && dados.roteiro_svo) {
-      if (!env.recursosOperacionais.flags.mapasSvo) {
-        throw new AppError(
-          'O roteiro compartilhado SVO estÃ¡ desativado neste ambiente.',
-          404,
-          'RECURSO_DESATIVADO'
-        );
-      }
-      estimativaRoteiro = await estimarRoteiroSvo(dados.roteiro_svo.roteiro);
-    }
-    if (dados.tipo_operacao === 'ADMINISTRATIVA' && dados.roteiro_administrativo) {
-      if (!env.recursosOperacionais.flags.multiplasParadas) {
-        throw new AppError(
-          'O planejamento de mÃºltiplas paradas estÃ¡ desativado neste ambiente.',
-          404,
-          'RECURSO_DESATIVADO'
-        );
-      }
-      await preValidarGestorSolicitacaoRoteiro(dados.solicitacao_id, autor);
-      estimativaRoteiroAdm = await estimarRoteiroAdministrativo(dados.roteiro_administrativo.roteiro);
-    }
-
-    return db.transaction(async (trx) => {
-      const id =
-        dados.tipo_operacao === 'SVO'
-          ? (await travarAgendaSvo(trx), await alocarOrdemSvo(trx, dados, autor.id, undefined, estimativaRoteiro))
-          : await criarViagemFrota(trx, dados, autor, estimativaRoteiroAdm);
-
-      // VeÃ­culo â†’ RESERVADO e motorista â†’ DESIGNADO
-      await sincronizarStatus(trx, dados.veiculo_id, dados.motorista_id);
-      await atualizarSolicitacao(
-        trx,
-        dados.tipo_operacao,
-        dados.solicitacao_id,
-        OPERACOES[dados.tipo_operacao].solicitacaoAtendida
-      );
-      if (dados.tipo_operacao === 'SVO') {
-        await reavaliarFilaSvo(trx, autor.id);
-        // S3 (SCRUM-234): motorista e integrantes designados, individualmente
-        await notificacaoSvoService.publicarDesignacoes(null, await notificacaoSvoService.equipeParaAvisos(trx, id), autor.id, trx);
-      }
-
-      await registrarAuditoria(
-        trx,
-        autor.id,
-        `${dados.tipo_operacao === 'SVO' ? 'ALOCOU_ORDEM_SVO' : 'CRIOU_VIAGEM'} tipo=${dados.tipo_operacao} id=${id} veiculo=${dados.veiculo_id} motorista=${dados.motorista_id}`
-      );
-
-      if (dados.tipo_operacao === 'ADMINISTRATIVA' && configNotificacoes.ativas) {
-        const destinatarios = await buscarDestinatariosViagemAdministrativa(trx, id);
-        const aviso = montarAvisoViagemAgendada(id);
-        await publicarNotificacao(
-          trx,
-          prepararEventoViagem(id, aviso, autor.id, destinatarios.motorista)
-        );
-      }
-
-      return detalhar(trx, dados.tipo_operacao, id);
-    });
-  },
-
-  // evidenciaId: foto do odÃ´metro enviada antes em POST /evidencias-odometro (SCRUM-208)
-  async iniciarViagem(tipo: TipoOperacao, viagemId: number, kmInicial: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
-    const operacao = OPERACOES[tipo];
-    const operacaoRbac = operacaoDaFrota(tipo);
-    const atorInicial = await carregarAutorizacao(autor.id, db);
-    const concessaoInicial = operacaoRbac ? concessaoDaOperacao(atorInicial, 'viagens.iniciar', operacaoRbac) : undefined;
-    if (!concessaoInicial || (tipo === 'SVO' && concessaoInicial.alcance !== 'VINCULADO')) {
-      throw new AppError('VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem', 403);
-    }
-
-    return db.transaction(async (trx) => {
-      if (tipo === 'SVO') {
-        await travarAgendaSvo(trx);
-      } else {
-        await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'SHARE');
-      }
-      let viagem = await buscarParaAtualizar(trx, tipo, viagemId);
-      await garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'viagens.iniciar');
-      if (tipo === 'SVO') await garantirMotoristaSvoResponsavel(trx, autor.id, viagem.motorista_id);
-      const recibo = await prepararReenvioMarco(trx, autor, viagem, tipo + ':SAIDA:' + viagemId, gps, kmInicial, evidenciaId);
-      if (recibo?.existente) return { ...await detalhar(trx, tipo, viagemId), marcoGps: recibo.existente };
-
-      if (viagem.status !== operacao.agendada) {
-        throw new AppError('Apenas viagens agendadas podem ser iniciadas', 400);
-      }
-      if (tipo === 'SVO') {
-        await reavaliarFilaSvo(trx, autor.id);
-        viagem = await buscarParaAtualizar(trx, tipo, viagemId);
-      }
-      if (tipo === 'SVO' && viagem.inicio_previsto && !viagem.liberada_em) {
-        throw new AppError('Coleta ainda nÃ£o liberada: verifique prioridade e disponibilidade dos recursos', 409);
-      }
-
-      // A saÃ­da sÃ³ pode ser registrada com destino definido (BL18), independentemente da interface
-      const colunasSolicitacao = tipo === 'ADMINISTRATIVA'
-        ? [operacao.colunaDestino, 'versao_roteiro']
-        : [operacao.colunaDestino];
-      const solicitacao = await trx(operacao.tabelaSolicitacao)
-        .where({ id: viagem.solicitacao_id })
-        .first(...colunasSolicitacao);
-      const destino = solicitacao?.[operacao.colunaDestino];
-      if (typeof destino !== 'string' || destino.trim() === '') {
-        throw new AppError('Informe o destino antes de registrar a saÃ­da do veÃ­culo', 400);
-      }
-
-      // Valida veiculo e quilometragem
-      const veiculo = await bloquearVeiculo(trx, viagem.veiculo_id);
-      if (await manutencaoModel.temManutencaoAtiva(viagem.veiculo_id, undefined, trx)) {
-        throw new AppError('O veÃ­culo estÃ¡ em manutenÃ§Ã£o', 400);
-      }
-      if (kmInicial < veiculo.km_atual) {
-        throw new AppError(
-          `O km inicial nÃ£o pode ser menor que o km atual do veÃ­culo (${veiculo.km_atual})`,
-          400
-        );
-      }
-      await exigirContaMotoristaElegivel(trx, await bloquearMotorista(trx, viagem.motorista_id));
-
-      // Na frota administrativa, o veÃ­culo e o motorista fazem uma viagem por vez.
-      // No SVO, as ordens alocadas no mesmo veÃ­culo seguem juntas.
-      if (tipo === 'ADMINISTRATIVA') {
-        if ((await situacaoDoRecurso(trx, 'veiculo_id', viagem.veiculo_id)).emAndamento) {
-          throw new AppError('O veÃ­culo jÃ¡ estÃ¡ em outra viagem em andamento', 409);
-        }
-        if ((await situacaoDoRecurso(trx, 'motorista_id', viagem.motorista_id)).emAndamento) {
-          throw new AppError('O motorista jÃ¡ estÃ¡ em outra viagem em andamento', 409);
-        }
-      }
-
-      const gpsObrigatorio = env.recursosOperacionais.flags.gpsObrigatorio;
-      const deslocamentoAnterior = tipo === 'SVO' && (gpsObrigatorio || gps)
-        ? await deslocamentoDaOrdem(trx, viagemId, true) ?? await deslocamentoEmCursoDoVeiculo(trx, viagem.veiculo_id, true)
-        : undefined;
-      const primeiraSaida = deslocamentoAnterior?.status !== 'EM_CURSO';
-
-      // Foto da saÃ­da: confirmada na mesma transaÃ§Ã£o, ou a transiÃ§Ã£o nÃ£o acontece
-      const evidenciaSaida = await registrarEvidenciaNaTransicao(trx, {
-        tipo, viagemId, viagem, fase: 'SAIDA', km: kmInicial, evidenciaId, autorId: autor.id,
-      });
-
-      let checkpointId: number | null = null;
-      if (tipo === 'ADMINISTRATIVA') {
-        checkpointId = await gravarMarcoGps(trx, { operacao: tipo, viagemId, etapa: 'SAIDA' }, autor, viagem, gps,
-          gpsObrigatorio, viagem.gps_marco_disponivel_em, evidenciaSaida);
-      } else if (gpsObrigatorio || gps) {
-        const deslocamento = await deslocamentoDaOrdem(trx, viagemId, true);
-        if (!deslocamento) throw new AppError('Deslocamento fÃ­sico nÃ£o identificado.', 409);
-        if (primeiraSaida) {
-          checkpointId = await gravarMarcoGps(trx, { operacao: tipo, deslocamentoId: deslocamento.id, etapa: 'SAIDA' },
-            autor, viagem, gps, gpsObrigatorio, viagem.gps_marco_disponivel_em ?? viagem.data_hora_chamado, evidenciaSaida, viagemId);
-          if (gpsObrigatorio) await trx('deslocamentos_svo').where({ id: deslocamento.id }).update({ gps_obrigatorio_na_saida: true });
-        } else if (gps?.evidencia) {
-          throw new AppError('A saÃ­da fÃ­sica do deslocamento jÃ¡ foi registrada.', 409, 'GPS_MARCO_CONFLITO');
-        }
-      }
-      const marcoGps = await recibo?.confirmar(checkpointId);
-      // Atualiza a viagem
-      const versaoRoteiroInicio = tipo === 'ADMINISTRATIVA' && typeof solicitacao?.versao_roteiro === 'number'
-        ? solicitacao.versao_roteiro
-        : undefined;
-      await trx(operacao.tabela)
-        .where({ id: viagemId })
-        .update({
-          status: operacao.emAndamento,
-          km_inicial: kmInicial,
-          ...(tipo === 'ADMINISTRATIVA' && gpsObrigatorio && { gps_obrigatorio_na_saida: true }),
-          ...(versaoRoteiroInicio !== undefined && { versao_roteiro_inicio: versaoRoteiroInicio }),
-          ...(operacao.colunaSaida && { [operacao.colunaSaida]: new Date() }),
-        });
-
-      // VeÃ­culo â†’ EM_USO e motorista â†’ EM_VIAGEM
-      await sincronizarStatus(trx, viagem.veiculo_id, viagem.motorista_id);
-
-      await registrarAuditoria(trx, autor.id,
-        `INICIOU_VIAGEM tipo=${tipo} id=${viagemId} km_inicial=${kmInicial}${evidenciaSaida ? ` evidencia=${evidenciaSaida}` : ''}`);
-
-      if (tipo === 'ADMINISTRATIVA' && configNotificacoes.ativas) {
-        const destinatarios = await buscarDestinatariosViagemAdministrativa(trx, viagemId);
-        const avisos = montarAvisosAndamentoViagem(viagemId, 'INICIADA');
-
-        await publicarNotificacao(
-          trx,
-          prepararEventoViagem(viagemId, avisos.gestor, autor.id, destinatarios.gestores)
-        );
-
-        const gestores = new Set(destinatarios.gestores);
-        const solicitantes = destinatarios.solicitante.filter(id => !gestores.has(id));
-
-        await publicarNotificacao(
-          trx,
-          prepararEventoViagem(viagemId, avisos.solicitante, autor.id, solicitantes)
-        );
-      }
-
-      return { ...await detalhar(trx, tipo, viagemId), ...(marcoGps && { marcoGps }) };
-    });
-  },
-
-  async finalizarViagem(tipo: TipoOperacao, viagemId: number, kmFinal: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
-    const operacao = OPERACOES[tipo];
-    const operacaoRbac = operacaoDaFrota(tipo);
-    const atorInicial = await carregarAutorizacao(autor.id, db);
-    const concessaoInicial = operacaoRbac ? concessaoDaOperacao(atorInicial, 'viagens.finalizar', operacaoRbac) : undefined;
-    if (!concessaoInicial || (tipo === 'SVO' && concessaoInicial.alcance !== 'VINCULADO')) {
-      throw new AppError('VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem', 403);
-    }
-
-    return db.transaction(async (trx) => {
-      if (tipo === 'SVO') await travarAgendaSvo(trx);
-      else await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'UPDATE');
-      const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
-      await garantirAcessoAoRegistro(trx, autor, tipo, viagem, 'viagens.finalizar');
-      if (tipo === 'SVO') await garantirMotoristaSvoResponsavel(trx, autor.id, viagem.motorista_id);
-      const recibo = await prepararReenvioMarco(trx, autor, viagem, tipo + ':FINALIZAR:' + viagemId, gps, kmFinal, evidenciaId);
-      if (recibo?.existente) return { ...await detalhar(trx, tipo, viagemId), marcoGps: recibo.existente };
-
-      const emAndamento = tipo === 'SVO' ? ordemSvoEmCurso(viagem.status) : viagem.status === operacao.emAndamento;
-      if (!emAndamento) {
-        throw new AppError('Apenas viagens em andamento podem ser finalizadas', 400);
-      }
-
-      // A quilometragem final Ã© validada aqui, independentemente da interface (BL17)
-      if (viagem.km_inicial === null || viagem.km_inicial === undefined) {
-        throw new AppError('A viagem nÃ£o possui km inicial registrado', 409);
-      }
-      if (kmFinal < viagem.km_inicial) {
-        throw new AppError(`O km final nÃ£o pode ser menor que o km inicial (${viagem.km_inicial})`, 400);
-      }
-
-      // Foto da chegada: confirmada na mesma transaÃ§Ã£o, ou a transiÃ§Ã£o nÃ£o acontece
-      const transicao = {
-        tipo, viagemId, viagem, fase: 'CHEGADA' as const, km: kmFinal, evidenciaId, autorId: autor.id,
-      };
-      const deslocamento = tipo === 'SVO' ? await deslocamentoDaOrdem(trx, viagemId, true) : undefined;
-      const conclusaoFisicaSeparada = deslocamento && exigeEncerramentoFisicoSvo(deslocamento);
-      if (deslocamento?.gps_obrigatorio_na_saida && viagem.status !== 'NO_LOCAL') {
-        throw new AppError('Registre a chegada ao local antes de entregar a ordem.', 409);
-      }
-      if (conclusaoFisicaSeparada && evidenciaId !== undefined) {
-        throw new AppError('Informe a foto de chegada somente na finalizaÃ§Ã£o fÃ­sica do deslocamento', 409);
-      }
-      const evidenciaChegada = conclusaoFisicaSeparada ? undefined : await registrarEvidenciaNaTransicao(trx, transicao);
-      const alvoGps = deslocamento ?? (tipo === 'SVO' && gps ? await deslocamentoDaOrdem(trx, viagemId, true) : undefined);
-      if (tipo === 'SVO' && gps && !alvoGps) throw new AppError('Deslocamento fÃ­sico nÃ£o identificado.', 409);
-      const checkpointId = tipo === 'ADMINISTRATIVA'
-        ? await gravarMarcoGps(trx, { operacao: tipo, viagemId, etapa: 'FINAL' }, autor, viagem, gps,
-          viagem.gps_obrigatorio_na_saida === true, viagem.data_hora_efetiva_saida, evidenciaChegada)
-        : alvoGps
-          ? await gravarMarcoGps(trx, { operacao: tipo, etapa: 'ENTREGA', deslocamentoId: alvoGps.id, ordemId: viagemId },
-            autor, viagem, gps, alvoGps.gps_obrigatorio_na_saida === true, viagem.data_hora_saida)
-          : null;
-      const marcoGps = await recibo?.confirmar(checkpointId);
-      if (conclusaoFisicaSeparada && deslocamento) await validarProgressaoOdometroSvo(trx, deslocamento, kmFinal);
-      if (deslocamento?.tem_roteiro) {
-        await registrarEtapaRoteiroSvo(trx, deslocamento.id, viagemId, 'ENTREGA', autor.id);
-      }
-
-      // Atualiza a viagem
-      const agoraConclusao = new Date();
-      await trx(operacao.tabela)
-        .where({ id: viagemId })
-        .update({
-          status: 'CONCLUIDA',
-          km_final: kmFinal,
-          [operacao.colunaChegada]: agoraConclusao,
-        });
-      // Prazo de guarda das fotos (12 meses) conta da conclusÃ£o real
-      const conclusao = await concluirOperacao(trx, transicao);
-
-      // Atualiza km do veiculo sem reduzir o valor jÃ¡ registrado
-      await trx('veiculos')
-        .where({ id: viagem.veiculo_id })
-        .update({ km_atual: trx.raw('GREATEST(km_atual, ?)', [kmFinal]) });
-
-      // VeÃ­culo e motorista voltam para DISPONIVEL (ou RESERVADO/DESIGNADO, se houver outra viagem agendada)
-      await sincronizarStatus(trx, viagem.veiculo_id, viagem.motorista_id);
-      await atualizarSolicitacao(trx, tipo, viagem.solicitacao_id, operacao.solicitacaoConcluida);
-      if (tipo === 'SVO') {
-        const solSvo = await trx('solicitacoes_svo')
-          .where({ id: viagem.solicitacao_id })
-          .first('canal_origem');
-        if (solSvo?.canal_origem === 'EXTERNA') {
-          await acompanhamentoExternoSvoModel.registrarEncerramentoOperacional(
-            viagem.solicitacao_id,
-            agoraConclusao,
-            trx
-          );
-        }
-        await trx('alertas_atraso_svo').where({ ordem_em_atraso_id: viagemId })
-          .whereNull('resolvido_em').update({ resolvido_em: trx.fn.now() });
-        await reavaliarFilaSvo(trx, autor.id);
-        // S7 (SCRUM-235): uma vez por deslocamento fÃ­sico, quando a Ãºltima ordem termina. Sem push
-        if (conclusao) await notificacaoSvoService.publicarConclusaoColeta(conclusao, viagemId, autor.id, trx);
-        else await notificacaoSvoService.avisarProximoPedidoDoDeslocamento(viagemId, 'CHEGADA', trx);
-      }
-
-      await registrarAuditoria(trx, autor.id,
-        `FINALIZOU_VIAGEM tipo=${tipo} id=${viagemId} km_final=${kmFinal}${evidenciaChegada ? ` evidencia=${evidenciaChegada}` : ''}`);
-
-      if (tipo === 'ADMINISTRATIVA' && configNotificacoes.ativas) {
-        const destinatarios = await buscarDestinatariosViagemAdministrativa(trx, viagemId);
-        const avisos = montarAvisosAndamentoViagem(viagemId, 'FINALIZADA');
-
-        await publicarNotificacao(
-          trx,
-          prepararEventoViagem(viagemId, avisos.gestor, autor.id, destinatarios.gestores)
-        );
-
-        const gestores = new Set(destinatarios.gestores);
-        const solicitantes = destinatarios.solicitante.filter(id => !gestores.has(id));
-
-        await publicarNotificacao(
-          trx,
-          prepararEventoViagem(viagemId, avisos.solicitante, autor.id, solicitantes)
-        );
-      }
-
-      return { ...await detalhar(trx, tipo, viagemId), ...(marcoGps && { marcoGps }) };
-    });
-  },
-
-  async finalizarDeslocamentoSvo(id: number, kmFinal: number, autor: AutorMarcoGps, evidenciaId?: number, gps?: EntradaMarcoGps) {
-    return db.transaction(async (trx) => {
-      await travarAgendaSvo(trx);
-      const deslocamento = await trx('deslocamentos_svo as d')
-        .leftJoin('deslocamentos_svo_roteiros as r', 'r.deslocamento_id', 'd.id')
-        .where('d.id', id).andWhere(q => q.whereNotNull('r.deslocamento_id').orWhere('d.gps_obrigatorio_na_saida', true))
-        .forUpdate('d').first('d.*');
-      if (!deslocamento) throw new AppError('Deslocamento com roteiro nÃ£o encontrado', 404);
-      await garantirAcessoAoRegistro(trx, autor, 'SVO', deslocamento, 'coletas_svo.finalizar_deslocamento');
-      await garantirMotoristaSvoResponsavel(trx, autor.id, deslocamento.motorista_id);
-      const recibo = await prepararReenvioMarco(trx, autor, deslocamento, 'SVO:FISICO_FINAL:' + id, gps, kmFinal, evidenciaId);
-      if (recibo?.existente) return { deslocamentoId: id, status: 'CONCLUIDO', marcoGps: recibo.existente };
-      if (deslocamento.status !== 'EM_CURSO') throw new AppError('Deslocamento nÃ£o estÃ¡ em curso', 409);
-
-      const referencia = await ordemReferenciaFinalizacaoSvo(trx, id);
-      if (referencia.pendente) {
-        throw new AppError('Conclua as ordens pendentes antes da finalizaÃ§Ã£o fÃ­sica', 409);
-      }
-      if (referencia.referenciaId === undefined) throw new AppError('Deslocamento sem ordens vinculadas', 409);
-      const ultima = referencia.ultimaConcluida;
-      const transicao = { tipo: 'SVO' as const, viagemId: referencia.referenciaId, viagem: deslocamento, fase: 'CHEGADA' as const,
-        km: kmFinal, evidenciaId, autorId: autor.id };
-      const evidenciaChegada = await registrarEvidenciaNaTransicao(trx, transicao);
-      const checkpointId = await gravarMarcoGps(trx, { operacao: 'SVO', deslocamentoId: id, etapa: 'FINAL' },
-        autor, deslocamento, gps, deslocamento.gps_obrigatorio_na_saida === true, deslocamento.data_hora_saida, evidenciaChegada);
-      const marcoGps = await recibo?.confirmar(checkpointId);
-      const conclusao = await concluirOperacao(trx, transicao, true);
-      if (!conclusao) throw new AppError('O deslocamento nÃ£o pode ser finalizado', 409);
-      await trx('veiculos').where({ id: deslocamento.veiculo_id })
-        .update({ km_atual: trx.raw('GREATEST(km_atual, ?)', [kmFinal]) });
-      await sincronizarStatus(trx, deslocamento.veiculo_id, deslocamento.motorista_id);
-      if (ultima) await notificacaoSvoService.publicarConclusaoColeta(conclusao, ultima.id, autor.id, trx);
-      await reavaliarFilaSvo(trx, autor.id);
-      await registrarAuditoria(trx, autor.id, 'FINALIZOU_DESLOCAMENTO_SVO id=' + id);
-      return { deslocamentoId: id, status: 'CONCLUIDO', ...(marcoGps && { marcoGps }) };
-    });
-  },
-
-  // cancelarSolicitacao: tambÃ©m cancela a solicitaÃ§Ã£o; sem ele, a solicitaÃ§Ã£o pode ser atendida de novo
-  async cancelarViagem(tipo: TipoOperacao, viagemId: number, autor: Autor, cancelarSolicitacao = false, trxExistente?: Knex.Transaction) {
-    const operacao = OPERACOES[tipo];
-
-    const executar = async (trx: Knex.Transaction) => {
-      if (tipo === 'SVO') await travarAgendaSvo(trx);
-      else await travarSolicitacaoAntesDaViagemAdministrativa(trx, viagemId, 'UPDATE');
-      if (trxExistente && tipo === 'SVO') {
-        // Quando chamado pelo cancelamento externo SVO, aceita decidir_cancelamento ou viagens.cancelar
-        try {
-          await autorizarNaFrota(trx, autor.id, 'viagens.cancelar', tipo, 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-        } catch (err) {
-          if (err instanceof AppError && err.statusCode === 403) {
-            await autorizarNaFrota(trx, autor.id, 'solicitacoes_svo.decidir_cancelamento', tipo, 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-          } else {
-            throw err;
-          }
-        }
-      } else {
-        await autorizarNaFrota(trx, autor.id, 'viagens.cancelar', tipo, 'VocÃª nÃ£o tem permissÃ£o para gerenciar este tipo de viagem');
-      }
-      const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
-      // Ordem SVO confirmada e ainda sem recursos (BL27) tambÃ©m pode ser cancelada,
-      // senÃ£o a solicitaÃ§Ã£o ficaria presa em CONFIRMADA
-      const aguardandoAlocacao = tipo === 'SVO' && viagem.status === 'AGUARDANDO_ALOCACAO';
-      if (viagem.status !== operacao.agendada && !aguardandoAlocacao) {
-        throw new AppError(
-          tipo === 'SVO'
-            ? 'Apenas ordens aguardando alocaÃ§Ã£o ou alocadas podem ser canceladas'
-            : 'Apenas viagens agendadas podem ser canceladas',
-          400
-        );
-      }
-
-      // S5 (SCRUM-234): quem estava designado na ordem alocada (a aguardando alocaÃ§Ã£o nÃ£o tem ninguÃ©m)
-      const equipeCancelada = tipo === 'SVO' && !aguardandoAlocacao ? await notificacaoSvoService.equipeParaAvisos(trx, viagemId) : null;
-      await trx(operacao.tabela).where({ id: viagemId }).update({ status: 'CANCELADA' });
-      if (equipeCancelada) await notificacaoSvoService.publicarCancelamento(equipeCancelada, autor.id, trx);
-
-      // Libera veÃ­culo e motorista, se nÃ£o houver outra viagem ativa.
-      // A ordem aguardando alocaÃ§Ã£o nÃ£o tem recursos a liberar.
-      if (!aguardandoAlocacao) {
-        await sincronizarStatus(trx, viagem.veiculo_id, viagem.motorista_id);
-      }
-      await atualizarSolicitacao(
-        trx,
-        tipo,
-        viagem.solicitacao_id,
-        cancelarSolicitacao ? 'CANCELADA' : operacao.solicitacaoReaberta
-      );
-      if (tipo === 'SVO') {
-        if (cancelarSolicitacao) {
-          const solSvo = await trx('solicitacoes_svo')
-            .where({ id: viagem.solicitacao_id })
-            .first('canal_origem');
-          if (solSvo?.canal_origem === 'EXTERNA') {
-            await acompanhamentoExternoSvoModel.registrarEncerramentoOperacional(
-              viagem.solicitacao_id,
-              new Date(),
-              trx
-            );
-          }
-        }
-        await trx('alertas_atraso_svo').where({ ordem_afetada_id: viagemId })
-          .whereNull('resolvido_em').update({ resolvido_em: trx.fn.now() });
-        await reavaliarFilaSvo(trx, autor.id);
-      }
-
-      await registrarAuditoria(
-        trx,
-        autor.id,
-        `CANCELOU_VIAGEM tipo=${tipo} id=${viagemId}${cancelarSolicitacao ? ' solicitacao_cancelada' : ''}`
-      );
-
-      if (tipo === 'ADMINISTRATIVA' && configNotificacoes.ativas) {
-        const destinatarios = await buscarDestinatariosViagemAdministrativa(trx, viagemId);
-        const avisos = montarAvisosViagemCancelada(viagemId);
-
-        await publicarNotificacao(
-          trx,
-          prepararEventoViagem(viagemId, avisos.motorista, autor.id, destinatarios.motorista)
-        );
-
-        const motoristas = new Set(destinatarios.motorista);
-        const solicitantes = destinatarios.solicitante.filter(id => !motoristas.has(id));
-
-        await publicarNotificacao(
-          trx,
-          prepararEventoViagem(viagemId, avisos.solicitante, autor.id, solicitantes)
-        );
-      }
-
-      return detalhar(trx, tipo, viagemId);
-    };
-    return trxExistente ? executar(trxExistente) : db.transaction(executar);
-  },
-};
+    throw new AppError('Motorista nÃ£o encontrado', 46ï½¶‰ËkºwµçH[JNÂ‚ˆ™]\›ˆÛÛœİ[NÂŸB‚™[˜İ[ÛˆÚ]XXØ[ÊÜ[ˆİš[™ÊHÂˆÛÛœİ\İYÈH™Y‹™\İYÎÂ‚ˆÛÛœİÛÛ[˜HHÜ[š[˜ÛY\Ê	Û[İÜš\İWÚY	ÊBˆÈ	Û[İÜš\İWÚY	Âˆˆ	İ™ZXİ[×ÚY	ÎÂ‚ˆÛÛœİİ]\Ğ]X[Bˆ\İYË\]\Âˆ™š[\Š
+JHO‚ˆÉİšXYÙ[œ×Ùœ›İIË	ÛÜ™[œ×Üİ›É×Kš[˜ÛY\ÊKX™[JBˆ
+Bˆ˜]
+LJOË˜[Ü™\Ëœİ]\ÈÏÂˆ
+\İYËš[œÙ\Ë›[™İˆÈ	ĞQÑS‘QIÂˆˆ
+\İYËšXYÙ[H\ÈÈİ]\ÏÎˆİš[™ÈH[™Yš[™Y
+BˆËœİ]\ÊNÂ‚ˆ™]\›ˆÂˆ›İÜÎˆÂˆÂˆ[WØ[™[Y[Î‚ˆ\İYË›İ]˜\ÕšXYÙ[œÖØÛÛ[˜WK™[WØ[™[Y[ÈˆÉÑSWĞS‘SQS•ÉË	ÑSWÑTÓĞĞSQS•ÉË	Ó“×ÓĞĞS	×Kš[˜ÛY\Êˆİš[™Êİ]\Ğ]X[
+Bˆ
+K‚ˆYÙ[™YN‚ˆ\İYË›İ]˜\ÕšXYÙ[œÖØÛÛ[˜WK˜YÙ[™YHˆÉĞQÑS‘QIË	ĞSĞĞQI×Kš[˜ÛY\Êˆİš[™Êİ]\Ğ]X[
+Bˆ
+KˆKˆKˆNÂŸB‚˜ÛÛœİÙ\İÜ‘œ›İHHÂˆYˆËˆ\™š[ˆT‘’TË‘ÑTÕÔ—Ñ”“ÕKŸNÂ‚˜ÛÛœİÙ\İÜ”İ›ÈHÂˆYˆˆ\™š[ˆT‘’TË‘ÑTÕÔ—ÔÕ“ËŸNÂ‚˜ÛÛœİ[İÜš\İQœ›İHHÂˆYˆÌˆ\™š[ˆT‘’TË“SÕÔ’TÕWÑ”“ÕKŸNÂ‚˜ÛÛœİ[İÜš\İTİ›ÈHÂˆYˆÌKˆ\™š[ˆT‘’TË“SÕÔ’TÕWÔÕ“ËŸNÂ‚˜ÛÛœİ™Xİ\œÛÜÓÜšYÚ[˜Z\ÈH[‹œ™Xİ\œÛÜÓÜ\˜XÚ[Û˜Z\ÎÂ‚˜™Y›Ü™QXXÚ
+
+
+HOˆÂˆÛÛ™šYÓ›İYšXØXÛÙ\Ë˜]]˜\ÈHYNÂˆ[‹œ™Xİ\œÛÜÓÜ\˜XÚ[Û˜Z\ÈHØ\œ™YØ\”™Xİ\œÛÜÓÜ\˜XÚ[Û˜Z\ÊÈÔ×ÓĞ”’QĞUÔ’S×ĞUU“Îˆ	Ù˜[ÙIÈJNÂˆšK˜ÛX\[[ØÚÜÊ
+NÂ‚ˆ™Y‹™\İYÈHÂˆÛÛXÚ]XØ[ÎˆÂˆYˆKˆÛÛXÚ][WÚYˆˆ[šYYWÚYˆËˆİ]\Îˆ	ĞT“ÕQIËˆ\İ[›Îˆ	Ò]X˜ZX[˜IËˆ]WÜØZYWÙ\ÙZ˜YNˆ	ÌŒ‹LLKLLŒŒ	Ëˆ]WØÚYØYWÙ\ÙZ˜YNˆ	ÌŒ‹LLKLLMÎŒŒ	ËˆK‚ˆÛÛXÚ]XØ[Ôİ›ÎˆÂˆYˆËˆİ]\Îˆ	ÑSWÕ’PQÑSIËˆØØ[ÛØÛÜœ™[˜ÚXNˆ	ÔXHKL	ËˆK‚ˆ™ZXİ[ÎˆÂˆYˆLˆ\×Ùœ›İNˆ	ĞQRS’TÕUUIËˆİ]\Îˆ	ÑTÔÓ’U‘S	ËˆÛWØ]X[ˆLˆØ\XÚYYWÛX^[XNˆˆK‚ˆ[İÜš\İNˆÂˆYˆŒˆ\İX\š[×ÚYˆÌˆ\×Û[İÜš\İNˆ	Ñ”“ÕIËˆİ]\Îˆ	ÑTÔÓ’U‘S	ËˆK‚ˆÛš˜[YNˆYKˆÛÛ™›]ÎˆßKˆÜ™[œÑPYÙ[™Nˆ×Kˆ\ÚYÛ˜XÛÙ\Îˆ×Kˆš[˜İ[ÜÎˆ×Kˆ\]Z\NˆÈYˆˆK‚ˆİ]˜\ÕšXYÙ[œÎˆÂˆ™ZXİ[×ÚYˆÂˆ[WØ[™[Y[Îˆ˜[ÙKˆYÙ[™YNˆ˜[ÙKˆKˆ[İÜš\İWÚYˆÂˆ[WØ[™[Y[Îˆ˜[ÙKˆYÙ[™YNˆ˜[ÙKˆKˆK‚ˆ[œÙ\Îˆ×Kˆ\]\Îˆ×KˆNÂ‚ˆ[ØÚÕ›[ØÚÒ[\[Y[][ÛŠ
+X™[Nˆİš[™ÊHOˆÂˆÛÛœİÛÛœİ[HHÜšX\ÛÛœİ[JX™[JNÂˆÛÛœİ[œÙ\HÛÛœİ[Kš[œÙ\Â‚ˆÛÛœİ[Kš[œÙ\H
+ˆ˜[Ü™\Îˆ™XÛÜ™İš[™Ë[šÛ›İÛ‚ˆ
+HOˆÂˆ™Y‹™\İYËš[œÙ\Ëœ\Ú
+ÈX™[K˜[Ü™\ÈJNÂˆ™]\›ˆ[œÙ\
+˜[Ü™\ÊNÂˆNÂ‚ˆ™]\›ˆÛÛœİ[NÂˆJNÂ‚ˆ[ØÚÕœ˜]Ë›[ØÚÒ[\[Y[][ÛŠ
+Ü[ˆİš[™ÊHO‚ˆÜ[š[˜ÛY\Ê	Ø›ÛÛÛÜ‰ÊBˆÈ›ÛZ\ÙKœ™\ÛÛ™JÚ]XXØ[ÊÜ[
+JBˆˆÜ[ˆ
+NÂŸJNÂ‚˜Y\‘XXÚ
+
+
+HOˆÂˆ[‹œ™Xİ\œÛÜÓÜ\˜XÚ[Û˜Z\ÈH™Xİ\œÛÜÓÜšYÚ[˜Z\ÎÂŸJNÂ‚™\ØÜšX™J	İšXYÙ[TÙ\šXÙK›\İ\‰Ë
+
+HOˆÂˆ]
+	Ù]™H\İ\ˆ\[˜\ÈÈ\ÈHšXYÙ[HÈ\™š[	Ë\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙK›\İ\ŠÂˆYˆËˆ\™š[ˆT‘’TË‘ÑTÕÔ—Ñ”“ÕKˆJNÂ‚ˆ^Xİ
+šXYÙ[S[Ù[›\İ\ŠKÒ]™P™Y[Ø[YÚ]
+Âˆ	ĞQRS’TÕUUIËˆJNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK›\İ\ŠÂˆYˆKˆ\™š[ˆT‘’TËQRS’TÕQÔ‹ˆJNÂ‚ˆ^Xİ
+šXYÙ[S[Ù[›\İ\ŠKÒ]™P™Y[Ø[YÚ]
+Âˆ	ĞQRS’TÕUUIËˆ	ÔÕ“ÉËˆJNÂˆJNÂ‚ˆ]
+	Ù]™Hš[˜\ˆšXYÙ[œÈYZ[š\İ˜]]˜\È[È[İÜš\İH]][XØYÉË\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙK›\İ\Š[İÜš\İQœ›İJNÂ‚ˆ^Xİ
+šXYÙ[S[Ù[›\İ\ŠKÒ]™P™Y[Ø[YÚ]
+ˆÉĞQRS’TÕUUI×KˆÌˆ
+NÂˆJNÂ‚ˆ]
+	Ù]™Hš[˜\ˆÜ™[œÈÕ“È[È[İÜš\İH]][XØYÉË\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙK›\İ\Š[İÜš\İTİ›ÊNÂ‚ˆ^Xİ
+šXYÙ[S[Ù[›\İ\ŠKÒ]™P™Y[Ø[YÚ]
+ˆÉÔÕ“É×KˆÌBˆ
+NÂˆJNÂ‚ˆ]
+	Ù]™HX[\ˆHÛÛœİ[HÈÙ\İÜˆÕ“ÈÙ[Hš[›ÈH[İÜš\İIË\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙK›\İ\ŠÙ\İÜ”İ›ÊNÂ‚ˆ^Xİ
+šXYÙ[S[Ù[›\İ\ŠKÒ]™P™Y[Ø[YÚ]
+Âˆ	ÔÕ“ÉËˆJNÂˆJNÂŸJNÂ‚™\ØÜšX™J	İšXYÙ[TÙ\šXÙK˜ÜšX\ˆ
+YZ[š\İ˜]]˜JIË
+
+HOˆÂˆÛÛœİYÜÈHÂˆ\×ÛÜ\˜XØ[Îˆ	ĞQRS’TÕUUIÈ\ÈÛÛœİˆÛÛXÚ]XØ[×ÚYˆKˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]
+	Ù]™H[\Y\ˆÈÙ\İÜˆÕ“ÈHÜšX\ˆšXYÙ[HYZ[š\İ˜]]˜IË\Ş[˜È
+
+HOˆÂˆÛÛœİ[Ğ]]Üš^˜\ˆHšK™›Š
+NÂˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›Ë[Ğ]]Üš^˜\ŠBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂ‚ˆ^Xİ
+[Ğ]]Üš^˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+[ØÚÑ‹˜[œØXİ[ÛŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆÛÛXÚ]péğèÛÈ[™^\İ[IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËœÛÛXÚ]XØ[ÈH[™Yš[™YÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆÛÛXÚ]péğèÛÈ]YH°èÛÈ\İ0èH\›İ˜YIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËœÛÛXÚ]XØ[ÈHÂˆ‹‹œ™Y‹™\İYËœÛÛXÚ]XØ[Ëˆİ]\Îˆ	ÔS‘S•WĞT“ÕPĞSÉËˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆˆY\ÜØYÙNˆ	Ğ\[˜\ÈÛÛXÚ]péğíY\È\›İ˜Y\ÈÙ[HÙ\ˆYÙ[™Y\ÉËˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆÛÛXÚ]péğèÛÈ]YH°èH[HšXYÙ[H]]˜IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[P]]˜QTÛÛXÚ]XØ[ÈHÈYˆHNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆHJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ™pëXİ[ÈHœ›İHÕ“ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË™ZXİ[ÈHÂˆ‹‹œ™Y‹™\İYË™ZXİ[Ëˆ\×Ùœ›İNˆ	ÔÕ“ÉËˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ™pëXİ[È[HX[][°éğèÛÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË™ZXİ[ÈHÂˆ‹‹œ™Y‹™\İYË™ZXİ[Ëˆİ]\Îˆ	ÓPS•USĞSÉËˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ™pëXİ[ÈÛÛHšXYÙ[H›ÈY\Û[È\°ë[ÙÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË˜ÛÛ™›]Ë™ZXİ[ÈHÈYˆHNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆHJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ[İÜš\İHÈÕ“ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›[İÜš\İHHÂˆ‹‹œ™Y‹™\İYË›[İÜš\İKˆ\×Û[İÜš\İNˆ	ÔÕ“ÉËˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ[İÜš\İHÛÛHÓ’™[˜ÚYIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË˜Ûš˜[YHH˜[ÙNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ[İÜš\İHÛÛHšXYÙ[H›ÈY\Û[È\°ë[ÙÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË˜ÛÛ™›]Ë›[İÜš\İHHÈYˆHNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆHJNÂˆJNÂ‚ˆ]
+	Ü™Z™Z]HÙHÈ˜^›È™[˜Ù]H[œ]X[ÈH˜[œØpéğèÛÈYİX\™]˜HÜÈ™Xİ\œÛÜÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËœ™\İ[YÜÔ˜^›ÈHÙ˜[ÙKYWNÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJJKœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆKÛÙYÛÎˆ	ÔÓÓPÒUPĞS×ÑVTQIËˆJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆJNÂ‚ˆ]
+	Ù]™HYÙ[™\‹™\Ù\˜\ˆÜÈ™Xİ\œÛÜÈH]Y]\ˆ›ÈpìÙ[ÈHšXYÙ[œÉË\Ş[˜È
+
+HOˆÂˆÛÛœİ[Ğ]]Üš^˜\ˆHšK™›Š
+NÂˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İK[Ğ]]Üš^˜\ŠBˆ
+Kœ™\ÛÛ™\ËÑ\]X[
+ÂˆYˆNKˆ\×ÛÜ\˜XØ[Îˆ	ĞQRS’TÕUUIËˆJNÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÛ˜ÙJ
+NÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÚ]
+	ĞQRS’TÕUUIÊNÂ‚ˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İšXYÙ[œ×Ùœ›İIËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞQÑS‘QIËˆJKˆJNÂ‚ˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆLˆ	Ô‘TÑT•QÉËˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+[İÜš\İS[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆŒˆ	ÑTÒQÓQÉËˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠKÒ]™P™Y[Ø[YÚ]
+ˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ[Ù[Îˆ	Õ’PQÑS”ÉËˆJKˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[Y[Y\ÊJNÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[YÚ]
+ˆ[ØÚÕˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWĞQÑS‘QIËˆÜ\˜XØ[Îˆ	ĞYZ[š\İ˜]]›ÉËˆ™Y™\™[˜ÚXNˆÈ\Îˆ	Õ’PQÑSWÑ”“ÕIËYˆNHKˆ]]Ü’YˆËˆ\İ[˜]\š[ÜÎˆÌÌKˆ\›\İ[›Îˆ	ËİšXYÙ[œÉËˆ\Úˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈØ]YÛÜšXNˆ	Õ’PQÑS”ÉÈJKˆJBˆ
+NÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×İšXYÙ[IËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞQÑS‘QIÈKˆJNÂˆJNÂ‚ˆ]
+	Û°èÛÈ]™HÛØœ™\ØÜ™]™\ˆÈİ]\ÈH™Xİ\œÛÜÈ[Hİ]˜HšXYÙ[H[H[™[Y[ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›İ]˜\ÕšXYÙ[œË™ZXİ[×ÚY™[WØ[™[Y[ÈHYNÂˆ™Y‹™\İYË›İ]˜\ÕšXYÙ[œË›[İÜš\İWÚY™[WØ[™[Y[ÈHYNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJNÂ‚ˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆLˆ	ÑSWÕTÓÉËˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+[İÜš\İS[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆŒˆ	ÑSWÕ’PQÑSIËˆ[ØÚÕˆ
+NÂˆJNÂ‚ˆ]
+	ØYÙ[™HÛÛHH›YÈ\ÛYØYHÙ[HÛÛœİ[\ˆÜÈ\İ[˜]0è\š[ÜÉË\Ş[˜È
+
+HOˆÂˆÛÛ™šYÓ›İYšXØXÛÙ\Ë˜]]˜\ÈH˜[ÙNÂˆ]ØZ]šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İJNÂˆ^Xİ
+[ØÚÕ›[ØÚË˜Ø[Ë™š[\Š
+İX™[WJHOˆX™[HOOH	İ\İX\š[ÜÉÊJKÒ]™S[™İ
+JNÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂŸJNÂ‚™\ØÜšX™J	İšXYÙ[TÙ\šXÙK˜ÜšX\ˆ
+Õ“ÊIË
+
+HOˆÂˆÛÛœİYÜÈHÂˆ\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉÈ\ÈÛÛœİˆÛÛXÚ]XØ[×ÚYˆËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆ\]Z\WÚYˆ‹ˆ[YÜ˜[\×ÚYÎˆÍKˆ[šXÚ[×Ü™]š\İÎˆ	ÌŒNKLLKLŒMŒŒ‰Ëˆš[WÜ™]š\İÎˆ	ÌŒNKLLKLŒNŒŒ‰ËˆØ\XÚYYWİ][^˜YNˆ‹ˆNÂˆÛÛœİ™\Ù\˜NˆÜ™[PYÙ[™HHÂˆYˆËˆİ]\Îˆ	ĞSĞĞQIËˆ™ZXİ[×ÚYˆLKˆ[İÜš\İWÚYˆŒKˆ\]Z\WÚYˆ‹ˆ[šXÚ[×Ü™]š\İÎˆ	ÌŒNKLLKLŒMNŒŒ‰Ëˆš[WÜ™]š\İÎˆ	ÌŒNKLLKLŒMÎŒŒ‰ËˆNÂˆÛÛœİ\ÚYÛ˜XØ[Îˆ\ÚYÛ˜XØ[ÈHÂˆYˆKÜ™[WÚYˆË\]Z\WÚYˆK\İX\š[×ÚYˆ™]›ÙØY×Ù[Nˆ[ˆNÂ‚ˆY\‘XXÚ
+
+
+HOˆšK\ÙT™X[[Y\œÊ
+JNÂ‚ˆ™Y›Ü™QXXÚ
+
+
+HOˆÂˆ™Y‹™\İYË™ZXİ[ÈHÈ‹‹œ™Y‹™\İYË™ZXİ[Ë\×Ùœ›İNˆ	ÔÕ“ÉËİXØ[×ØØXš[™NˆˆNÂˆ™Y‹™\İYË›[İÜš\İHHÈ‹‹œ™Y‹™\İYË›[İÜš\İK\×Û[İÜš\İNˆ	ÔÕ“ÉÈNÂˆ™Y‹™\İYËœÛÛXÚ]XØ[Ôİ›ÈHÈYˆËİ]\Îˆ	ĞÓÓ‘’T“PQIÈNÂˆ™Y‹™\İYË›Ü™[T[™[HHÈYˆNK]WÚÜ˜WÜØZYNˆ[NÂˆ™Y‹™\İYËš[˜İ[ÜÈHŞÂˆYˆ\]Z\WÚYˆ‹\™š[ˆT‘’TË’S•QÔS•WÔÕ“Ë]]›ÎˆYK\İš[˜İ[Y×Ù[Nˆ[ˆWNÂˆJNÂ‚ˆ]
+	Ù]™H[\Y\ˆÈÙ\İÜˆHœ›İHH[ØØ\ˆÜ™[HÕ“ÉË\Ş[˜È
+
+HOˆÂˆÛÛœİ[Ğ]]Üš^˜\ˆHšK™›Š
+NÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ‘œ›İK[Ğ]]Üš^˜\ŠJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂˆ^Xİ
+[Ğ]]Üš^˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆÛÛXÚ]péğèÛÈÕ“ÈÛÛ˜ÛpëYIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËœÛÛXÚ]XØ[Ôİ›ÈHÈYˆËİ]\Îˆ	ĞÓÓÓRQIÈNÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆHJNÂˆJNÂ‚ˆ]™XXÚ
+ÉÑSWÕ’PQÑSIË	ÑSWĞS‘SQS•ÉË	ĞĞSÑSQI×JJ	Ù]™H™Z™Z]\ˆ[ØØpéğèÛÈHÛÛXÚ]péğèÛÈ	\ÉË\Ş[˜È
+İ]\ÊHOˆÂˆ™Y‹™\İYËœÛÛXÚ]XØ[Ôİ›ÈHÈYˆËİ]\ÈNÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆHJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆÛÛXÚ]péğèÛÈÛÛ™š\›XYHÙ[HÜ™[H[™[IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›Ü™[T[™[HH[™Yš[™YÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆHJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆJNÂ‚ˆ]™XXÚ
+ÂˆÈ\×Ùœ›İNˆ	ĞQRS’TÕUUIËİ]\Îˆ	ÑTÔÓ’U‘S	ËY[œØYÙ[Nˆ	ÓÈ™pëXİ[È°èÛÈ\[˜ÙH0èœ›İHÕ“ÉÈKˆÈ\×Ùœ›İNˆ	ÔÕ“ÉËİ]\Îˆ	ÓPS•USĞSÉËY[œØYÙ[Nˆ	ÓÈ™pëXİ[È\İ0èH[HX[][°éğèÛÉÈKˆJJ	Ù]™H™Z™Z]\ˆ™pëXİ[ÈHœ›İH	\×Ùœ›İHÛÛHİ]\È	İ]\ÉË\Ş[˜È
+È\×Ùœ›İKİ]\ËY[œØYÙ[HJHOˆÂˆ™Y‹™\İYË™ZXİ[ÈHÈ‹‹œ™Y‹™\İYË™ZXİ[Ë\×Ùœ›İKİ]\ÈNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆY\ÜØYÙNˆY[œØYÙ[HJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]™XXÚ
+ÌK‹JJ	Ù]™HXÙZ]\ˆ	ZH0ìØš]ÊÊH›È[Z]HÈ™pëXİ[ÈÛÛH[H[YÜ˜[H\ÚYÛ˜YÉË\Ş[˜È
+Ø\XÚYYJHOˆÂˆ™Y‹™\İYË™ZXİ[ÈHÈ‹‹œ™Y‹™\İYË™ZXİ[ËØ\XÚYYWÛX^[XNˆØ\XÚYYHNÂˆÛÛœİ[Ğ]]Üš^˜\ˆHšK™›Š
+NÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠÈ‹‹™YÜËØ\XÚYYWİ][^˜YNˆØ\XÚYYHKÙ\İÜ”İ›Ë[Ğ]]Üš^˜\ŠJBˆœ™\ÛÛ™\ËÑ\]X[
+ÈYˆNK\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉÈJNÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÛ˜ÙJ
+NÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÚ]
+	ÔÕ“ÉÊNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈØ\XÚYYWİ][^˜YNˆØ\XÚYYKİ]\Îˆ	ĞSĞĞQIÈJKˆJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+ŞÂˆX™[Nˆ	ÛÜ™[œ×Üİ›×Ú[YÜ˜[\ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈÜ™[WÚYˆNK\İX\š[×ÚYˆJKˆWJNÂˆJNÂ‚ˆ]™XXÚ
+ÂˆÈØ\XÚYYSX^[XNˆKØ\XÚYYU][^˜YNˆˆKˆÈØ\XÚYYSX^[XNˆ‹Ø\XÚYYU][^˜YNˆÈKˆÈØ\XÚYYSX^[XNˆKØ\XÚYYU][^˜YNˆHKˆJJ	Ù]™H™Z™Z]\ˆØ\XÚYYH][^˜YH	Ø\XÚYYU][^˜YH[H™pëXİ[ÈÛÛHØ\XÚYYH	Ø\XÚYYSX^[XIËˆ\Ş[˜È
+ÈØ\XÚYYSX^[XKØ\XÚYYU][^˜YHJHOˆÂˆ™Y‹™\İYË™ZXİ[ÈHÈ‹‹œ™Y‹™\İYË™ZXİ[ËØ\XÚYYWÛX^[XNˆØ\XÚYYSX^[XHNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠÈ‹‹™YÜËØ\XÚYYWİ][^˜YNˆØ\XÚYYU][^˜YHKÙ\İÜ”İ›ÊJBˆœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆKY\ÜØYÙNˆ	ÓÈ™pëXİ[È°èÛÈ[HØ\XÚYYHİYšXÚY[IÈJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+™X]˜[X\‘š[Tİ›ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆKˆ
+NÂ‚ˆ]™XXÚ
+ÂˆÈİ]\ÓÜ™[Nˆ	ĞSĞĞQIËİ]\Õ™ZXİ[Îˆ	Ô‘TÑT•QÉËYÛÜ˜Nˆ	ÌŒNKLLKLŒLŒŒ‰ÈKˆÈİ]\ÓÜ™[Nˆ	ÑSWÑTÓĞĞSQS•ÉËİ]\Õ™ZXİ[Îˆ	ÑSWÕTÓÉËYÛÜ˜Nˆ	ÌŒNKLLKLŒLÎŒÌŒ‰ÈKˆJJ	Ù]™H™\Ù\˜\ˆ™pëXİ[È	İ]\Õ™ZXİ[È\˜Hİ]›È[İÜš\İH[H\°ë[ÙÈ\İ[ÉË\Ş[˜È
+Èİ]\ÓÜ™[Kİ]\Õ™ZXİ[ËYÛÜ˜HJHOˆÂˆšK\ÙQ˜ZÙU[Y\œÊÈÑ˜ZÙNˆÉÑ]I×HJNÂˆšKœÙ]Ş\İ[U[YJ™]È]JYÛÜ˜JJNÂˆ™Y‹™\İYË™ZXİ[ÈHÈ‹‹œ™Y‹™\İYË™ZXİ[Ëİ]\Îˆİ]\Õ™ZXİ[ÈNÂˆÛÛœİÛÛ]P[\š[ÜˆHÂˆ‹‹œ™\Ù\˜Kİ]\Îˆİ]\ÓÜ™[K™ZXİ[×ÚYˆL\]Z\WÚYˆKØ\XÚYYWİ][^˜YNˆËˆ[šXÚ[×Ü™]š\İÎˆ	ÌŒNKLLKLŒLÎŒŒ‰Ëš[WÜ™]š\İÎˆ	ÌŒNKLLKLŒMŒŒ‰ËˆNÂˆ™Y‹™\İYË›Ü™[œÑPYÙ[™HHØÛÛ]P[\š[Ü—NÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠÈ‹‹™YÜËØ\XÚYYWİ][^˜YNˆÈKÙ\İÜ”İ›ÊJBˆœ™\ÛÛ™\ËÑ\]X[
+ÈYˆNK\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉÈJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ™ZXİ[×ÚYˆL[İÜš\İWÚYˆŒØ\XÚYYWİ][^˜YNˆËİ]\Îˆ	ĞSĞĞQIËX™\˜YWÙ[Nˆ[ˆ[šXÚ[×Ü™]š\İÎˆ™]È]JYÜËš[šXÚ[×Ü™]š\İÊKš[WÜ™]š\İÎˆ™]È]JYÜË™š[WÜ™]š\İÊKˆJKˆJNÂˆJNÂ‚ˆ]™XXÚ
+ÂˆÈ™Xİ\œÛÎˆ	İ™pëXİ[È[ØØYÈHİ]›È[İÜš\İIËÜ™[NˆÈ™ZXİ[×ÚYˆLHKˆÈ™Xİ\œÛÎˆ	İ™pëXİ[È[H\ÛØØ[Y[ÉËÜ™[NˆÈ™ZXİ[×ÚYˆLİ]\Îˆ	ÑSWÑTÓĞĞSQS•ÉÈHKˆÈ™Xİ\œÛÎˆ	Û[İÜš\İH[ØØYÈ[Hİ]›È™pëXİ[ÉËÜ™[NˆÈ[İÜš\İWÚYˆŒHKˆJJ	Ù]™H™Z™Z]\ˆÛØœ™\ÜÚpéğèÛÈÜˆ	™Xİ\œÛÉË\Ş[˜È
+ÈÜ™[HJHOˆÂˆ™Y‹™\İYË›Ü™[œÑPYÙ[™HHŞÈ‹‹œ™\Ù\˜K\]Z\WÚYˆK‹‹›Ü™[HWNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJBˆœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆKÛÙYÛÎˆ	ĞÓÓ‘“U×ĞQÑS‘IÈJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ\]Z\H[™^\İ[IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË™\]Z\HH[™Yš[™YÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ\]Z\H°èH™\Ù\˜YH[Hİ]˜HÛÛ]KY\Û[ÈÛÛH™pëXİ[ÈH[İÜš\İHY™\™[\ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›Ü™[œÑPYÙ[™HHÜ™\Ù\˜WNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJBˆœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆKÛÙYÛÎˆ	ĞÓÓ‘“U×ĞQÑS‘IÈJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+™X]˜[X\‘š[Tİ›ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™H[ØØ\ˆ\]Z\HÙ[H\ØØ[H]X[™ÈH™\Ù\˜HÛØœ™\ÜİH0êHHİ]˜H\]Z\HÛÛH™Xİ\œÛÜÈ\İ[ÜÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›Ü™[œÑPYÙ[™HHŞÈ‹‹œ™\Ù\˜K\]Z\WÚYˆHWNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJKœ™\ÛÛ™\ËÑ\]X[
+ÈYˆNK\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉÈJNÂˆ^Xİ
+[ØÚÕ
+K››İÒ]™P™Y[Ø[YÚ]
+	Ù\ØØ[\×Üİ›ÉÊNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈİ]\Îˆ	ĞSĞĞQIË\]Z\WÚYˆ‹™ZXİ[×ÚYˆL[İÜš\İWÚYˆŒJKˆJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+ŞÂˆX™[Nˆ	ÛÜ™[œ×Üİ›×Ú[YÜ˜[\ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈÜ™[WÚYˆNK\]Z\WÚYˆ‹\İX\š[×ÚYˆJKˆWJNÂˆJNÂ‚ˆ]™XXÚ
+ÂˆÈØ\ÛÎˆ	Ü™\Ù\˜HHY\ÛXH\]Z\H›Ü˜HÈ\°ë[ÙÉËÜ™[NˆÈ[šXÚ[×Ü™]š\İÎˆ	ÌŒNKLLKLŒNNŒŒ‰Ëš[WÜ™]š\İÎˆ	ÌŒNKLLKLŒŒNŒŒ‰ÈHKˆÈØ\ÛÎˆ	ØÛÛ]HHY\ÛXH\]Z\H°èHÛÛ˜ÛpëYIËÜ™[NˆÈİ]\Îˆ	ĞÓÓÓRQIÈHKˆJJ	Ù]™H[ØØ\ˆH\]Z\HÛÛH	Ø\ÛÉË\Ş[˜È
+ÈÜ™[HJHOˆÂˆ™Y‹™\İYË›Ü™[œÑPYÙ[™HHŞÈ‹‹œ™\Ù\˜K‹‹›Ü™[HWNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJKœ™\ÛÛ™\ËÑ\]X[
+ÈYˆNK\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉÈJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈİ]\Îˆ	ĞSĞĞQIË\]Z\WÚYˆˆJKˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ[YÜ˜[H™\Ù\˜YÈ[Hİ]˜HÛÛ]HÛÛH\]Z\K™pëXİ[ÈH[İÜš\İH\İ[ÜÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›Ü™[œÑPYÙ[™HHŞÈ‹‹œ™\Ù\˜K\]Z\WÚYˆHWNÂˆ™Y‹™\İYË™\ÚYÛ˜XÛÙ\ÈHÙ\ÚYÛ˜XØ[×NÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠYÜËÙ\İÜ”İ›ÊJBˆœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆKÛÙYÛÎˆ	ĞÓÓ‘“U×ĞQÑS‘IÈJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆJNÂ‚ˆ]
+	Ù]™H™\›ÙÜ˜[X\ˆHÜ™[HÙ[HÛÛ™›]ÈÛÛHH°ìÜšXH™\Ù\˜HH™\Ù\˜\ˆİXH\ÚYÛ˜péğèÛÉË\Ş[˜È
+
+HOˆÂˆÛÛœİ]X[HÈ‹‹œ™\Ù\˜KYˆNKÛÛXÚ]XØ[×ÚYˆË™ZXİ[×ÚYˆL[İÜš\İWÚYˆŒNÂˆ™Y‹™\İYËœÛÛXÚ]XØ[Ôİ›ÈHÈYˆËİ]\Îˆ	ÑSWĞS‘SQS•ÉÈNÂˆ™Y‹™\İYËšXYÙ[HH]X[Âˆ™Y‹™\İYË›Ü™[œÑPYÙ[™HHØ]X[NÂˆ™Y‹™\İYË™\ÚYÛ˜XÛÙ\ÈHŞÈ‹‹™\ÚYÛ˜XØ[ËÜ™[WÚYˆNK\]Z\WÚYˆˆWNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙKœ™\›ÙÜ˜[X\“Ü™[Tİ›ÊNKÈ‹‹™YÜË[YÜ˜[\×ÚYÎˆ[™Yš[™YKÙ\İÜ”İ›ÊJBˆœ™\ÛÛ™\ËÑ\]X[
+ÈYˆNK\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉÈJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞSĞĞQIË\]Z\WÚYˆ‹[šXÚ[×Ü™]š\İÎˆ™]È]JYÜËš[šXÚ[×Ü™]š\İÊKˆš[WÜ™]š\İÎˆ™]È]JYÜË™š[WÜ™]š\İÊKˆJKˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ËœÛÛYJ
+ÈX™[HJHOˆX™[HOOH	ÛÜ™[œ×Üİ›×Ú[YÜ˜[\ÉÊJKĞ™J˜[ÙJNÂˆJNÂ‚ˆ]
+	Ù]™H[ØØ\ˆÙ[H\]Z\HHÜ™[H^\İ[HÛÛHHØ\XÚYYH[™›Ü›XYHÙ[HÜšX\ˆİ]˜IË\Ş[˜È
+
+HOˆÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜ÜšX\ŠÈ‹‹™YÜË\]Z\WÚYˆ[[YÜ˜[\×ÚYÎˆ[™Yš[™YKÙ\İÜ”İ›ÊJBˆœ™\ÛÛ™\ËÑ\]X[
+ÈYˆNK\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉÈJNÂˆ^Xİ
+™Y‹™\İYËš[œÙ\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞSĞĞQIËˆØ\XÚYYWİ][^˜YNˆ‹ˆ\]Z\WÚYˆ[ˆJKˆJNÂ‚ˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆLˆ	Ô‘TÑT•QÉËˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ÑSWĞS‘SQS•ÉÈKˆJNÂˆJNÂŸJNÂ‚™\ØÜšX™J	İšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[IË
+
+HOˆÂˆ™Y›Ü™QXXÚ
+
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆİ]\Îˆ	ĞQÑS‘QIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂˆJNÂ‚ˆ]
+	Ú[\YHÙ\İÜˆH[šXÚX\ˆÛÛ]HÕ“ÉË\Ş[˜È
+
+HOˆÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[J	ÔÕ“ÉËKLÙ\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆšXYÙ[H]YH°èÛÈ\İ0èHYÙ[™YIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆİ]\Îˆ	ĞÓÓÓRQIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLˆÙ\İÜ‘œ›İBˆ
+Bˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]™XXÚ
+İ[™Yš[™Y[	ÉË	È	×JJ	Ù]™H›Ü]YX\ˆHØpëYHÙ[H\İ[›È
+	ZŠIË\Ş[˜È
+\İ[›ÊHOˆÂˆ™Y‹™\İYËœÛÛXÚ]XØ[ÈHÈ‹‹œ™Y‹™\İYËœÛÛXÚ]XØ[Ë\İ[›ÈNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[J	ĞQRS’TÕUUIËKLÙ\İÜ‘œ›İJJKœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆˆY\ÜØYÙNˆ	Ò[™›Ü›YHÈ\İ[›È[\ÈH™YÚ\İ˜\ˆHØpëYHÈ™pëXİ[ÉËˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™H›Ü]YX\ˆHØpëYHHÜ™[HÕ“ÈÙ[HØØ[HØÛÜœ°ê›˜ÚXIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÈYˆKİ]\Îˆ	ĞSĞĞQIË™ZXİ[×ÚYˆL[İÜš\İWÚYˆŒNÂˆ™Y‹™\İYËœÛÛXÚ]XØ[Ôİ›ÈHÈYˆËİ]\Îˆ	ÑSWĞS‘SQS•ÉËØØ[ÛØÛÜœ™[˜ÚXNˆ	È	ÈNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[J	ÔÕ“ÉËKL[İÜš\İTİ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆÛH[šXÚX[Y[›Üˆ]YHÈÛH]X[È™pëXİ[ÉË\Ş[˜È
+
+HOˆÂˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆNNKˆÙ\İÜ‘œ›İBˆ
+Bˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆˆY\ÜØYÙN‚ˆ	ÓÈÛH[šXÚX[°èÛÈÙHÙ\ˆY[›Üˆ]YHÈÛH]X[È™pëXİ[È
+L
+IËˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆ™pëXİ[È[Hİ]˜HšXYÙ[H[H[™[Y[ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›İ]˜\ÕšXYÙ[œË™ZXİ[×ÚY™[WØ[™[Y[ÈHYNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLˆÙ\İÜ‘œ›İBˆ
+Bˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆHJNÂˆJNÂ‚ˆ]
+	Ù]™H[šXÚX\ˆHšXYÙ[HHX\˜Ø\ˆ™pëXİ[ÈH[İÜš\İH[H\ÛÉË\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLˆÙ\İÜ‘œ›İBˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İšXYÙ[œ×Ùœ›İIËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ÑSWĞS‘SQS•ÉËˆÛWÚ[šXÚX[ˆLˆ]WÚÜ˜WÙY™]]˜WÜØZYNˆ^Xİ˜[J]JKˆJKˆJNÂ‚ˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆLˆ	ÑSWÕTÓÉËˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+[İÜš\İS[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆŒˆ	ÑSWÕ’PQÑSIËˆ[ØÚÕˆ
+NÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[Y[Y\ÊŠNÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[YÚ]
+ˆ[ØÚÕˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWÒS’PÒPQIËˆ\İ[˜]\š[ÜÎˆÍWKˆ\›\İ[›Îˆ	ËİšXYÙ[œÉËˆJBˆ
+NÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[YÚ]
+ˆ[ØÚÕˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWÒS’PÒPQIËˆ\İ[˜]\š[ÜÎˆÍKˆ\›\İ[›Îˆ	ËÜÛÛXÚ]XÛÙ\ÉËˆJBˆ
+NÂˆ›Üˆ
+ÛÛœİË]™[×HÙˆšK›[ØÚÙY
+X›XØ\“›İYšXØXØ[ÊK›[ØÚË˜Ø[ÊHÂˆ^Xİ
+]™[Ëœ\Ú
+KĞ™U[™Yš[™Y
+
+NÂˆBˆJNÂ‚ˆ]
+	ĞN˜[È\XØH]š\ÛÈ]X[™ÈÛÛXÚ][H[X™[HHÙ\İÜ‰Ë\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËœÛÛXÚ][S›İYšXØXØ[ÒYHNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLˆÙ\İÜ‘œ›İBˆ
+NÂ‚ˆÛÛœİ]™[ÜÈHšK›[ØÚÙY
+X›XØ\“›İYšXØXØ[ÊK›[ØÚË˜Ø[Âˆ›X\
+
+Ë]™[×JHOˆ]™[ÊNÂ‚ˆ^Xİ
+]™[ÜÊKÒ]™S[™İ
+ŠNÂˆ^Xİ
+]™[ÜÖÌJKÑ\]X[
+^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWÒS’PÒPQIËˆ\İ[˜]\š[ÜÎˆÍWKˆ\›\İ[›Îˆ	ËİšXYÙ[œÉËˆJJNÂˆ^Xİ
+]™[ÜÖÌWJKÑ\]X[
+^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWÒS’PÒPQIËˆ\İ[˜]\š[ÜÎˆ×Kˆ\›\İ[›Îˆ	ËÜÛÛXÚ]XÛÙ\ÉËˆJJNÂ‚ˆÛÛœİÙ\Ô\ÜÛØ\ÈH]™[ÜË™›]X\
+
+]™[ÊHOˆ]™[Ë™\İ[˜]\š[ÜÊNÂˆ^Xİ
+Ù\Ô\ÜÛØ\ÊKÑ\]X[
+ÍWJNÂˆ^Xİ
+]™[ÜË™]™\J
+]™[ÊHOˆ]™[Ëœ\ÚOOH[™Yš[™Y
+JKĞ™JYJNÂˆJNÂ‚ˆ]
+	Ù]™H[šXÚX\ˆÜ™[HÕ“È[H\ÛØØ[Y[ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆİ]\Îˆ	ĞSĞĞQIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ÔÕ“ÉËˆKˆLˆ[İÜš\İTİ›Âˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ÑSWÑTÓĞĞSQS•ÉËˆÛWÚ[šXÚX[ˆLˆ]WÚÜ˜WÜØZYNˆ^Xİ˜[J]JKˆJKˆJNÂˆJNÂ‚ˆ]
+	Ù]™H\›Z]\ˆ[İÜš\İHHœ›İH[šXÚX\ˆİXH°ìÜšXHšXYÙ[IË\Ş[˜È
+
+HOˆÂˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLˆ[İÜš\İQœ›İBˆ
+Bˆ
+Kœ™\ÛÛ™\ËÑ\]X[
+ÂˆYˆKˆ\×ÛÜ\˜XØ[Îˆ	ĞQRS’TÕUUIËˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İšXYÙ[œ×Ùœ›İIËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ÑSWĞS‘SQS•ÉËˆÛWÚ[šXÚX[ˆLˆJKˆJNÂ‚ˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠKÒ]™P™Y[Ø[YÚ]
+ˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈ\İX\š[×ÚYˆÌJKˆ[ØÚÕˆ
+NÂˆJNÂ‚ˆ]
+	Ù]™H\›Z]\ˆ[İÜš\İHÕ“È[šXÚX\ˆİXH°ìÜšXHÜ™[IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆİ]\Îˆ	ĞSĞĞQIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ÔÕ“ÉËˆKˆLˆ[İÜš\İTİ›Âˆ
+Bˆ
+Kœ™\ÛÛ™\ËÑ\]X[
+ÂˆYˆKˆ\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉËˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ÑSWÑTÓĞĞSQS•ÉËˆÛWÚ[šXÚX[ˆLˆJKˆJNÂˆJNÂ‚ˆ]
+	Ù]™H[\Y\ˆ[İÜš\İHH[šXÚX\ˆšXYÙ[HHİ]›È[İÜš\İIË\Ş[˜È
+
+HOˆÂˆÛÛœİİ]›Ó[İÜš\İHHÂˆYˆNKˆ\™š[ˆT‘’TË“SÕÔ’TÕWÑ”“ÕKˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLˆİ]›Ó[İÜš\İBˆ
+Bˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKÒ]™S[™İ
+
+NÂˆJNÂŸJNÂ‚™\ØÜšX™J	İšXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[IË
+
+HOˆÂˆ]
+	Ú[\YHÙ\İÜˆHš[˜[^˜\ˆÛÛ]HÕ“ÉË\Ş[˜È
+
+HOˆÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[J	ÔÕ“ÉËKLÙ\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂˆJNÂˆ™Y›Ü™QXXÚ
+
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆKˆİ]\Îˆ	ÑSWĞS‘SQS•ÉËˆÛWÚ[šXÚX[ˆLˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂˆJNÂ‚ˆ]
+	Ù]™H[\Y\ˆ[İÜš\İHHš[˜[^˜\ˆšXYÙ[HHİ]›È[İÜš\İIË\Ş[˜È
+
+HOˆÂˆÛÛœİİ]›Ó[İÜš\İHHÂˆYˆNKˆ\™š[ˆT‘’TË“SÕÔ’TÕWÑ”“ÕKˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLLˆİ]›Ó[İÜš\İBˆ
+Bˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKÒ]™S[™İ
+
+NÂˆJNÂ‚ˆËÈ“MÎˆHTH˜[YHH]Z[ÛY]˜YÙ[Hš[˜[Ù[H\[™\ˆH[\™˜XÙBˆ]™XXÚ
+ÂˆÉĞQRS’TÕUUIË	ÑSWĞS‘SQS•ÉË
+
+HOˆÙ\İÜ‘œ›İWKˆÉÔÕ“ÉË	ÑSWÑTÓĞĞSQS•ÉË
+
+HOˆ[İÜš\İTİ›×KˆH\ÈÛÛœİ
+J	Ù]™H™Z™Z]\ˆÛHš[˜[Y[›Üˆ]YHÈÛH[šXÚX[
+	\ÊHÙ[HÜ˜]˜\ˆ˜YIË\Ş[˜È
+\Ëİ]\Ë]]ÜŠHOˆÂˆ™Y‹™\İYËšXYÙ[HHÈ‹‹œ™Y‹™\İYËšXYÙ[Kİ]\ÈNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[J\ËKNNK]]ÜŠ
+JJKœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆˆY\ÜØYÙNˆ	ÓÈÛHš[˜[°èÛÈÙHÙ\ˆY[›Üˆ]YHÈÛH[šXÚX[
+L
+IËˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÒ]™S[™İ
+
+NÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™H\›Z]\ˆÛHš[˜[YİX[[ÈÛH[šXÚX[	Ë\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[J	ĞQRS’TÕUUIËKLÙ\İÜ‘œ›İJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İšXYÙ[œ×Ùœ›İIËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈİ]\Îˆ	ĞÓÓÓRQIËÛWÙš[˜[ˆLJKˆJNÂˆJNÂ‚ˆ]™XXÚ
+Û[[™Yš[™YJJ	Ù]™H™Z™Z]\ˆHš[˜[^˜péğèÛÈ]X[™ÈÈÛH[šXÚX[0êH	\ÉË\Ş[˜È
+ÛR[šXÚX[
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÈ‹‹œ™Y‹™\İYËšXYÙ[KÛWÚ[šXÚX[ˆÛR[šXÚX[NÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[J	ĞQRS’TÕUUIËKLLÙ\İÜ‘œ›İJJKœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆKˆY\ÜØYÙNˆ	ĞHšXYÙ[H°èÛÈÜÜİZHÛH[šXÚX[™YÚ\İ˜YÉËˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÒ]™S[™İ
+
+NÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™HÛÛ˜ÛZ\‹]X[^˜\ˆÈÛHÈ™pëXİ[ÈHX™\˜\ˆÜÈ™Xİ\œÛÜÉË\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLLˆÙ\İÜ‘œ›İBˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İšXYÙ[œ×Ùœ›İIËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞÓÓÓRQIËˆÛWÙš[˜[ˆLLˆJKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×İšXYÙ[IËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞÓÓÓRQIÈKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İ™ZXİ[ÜÉËˆ˜[Ü™\ÎˆÂˆÛWØ]X[ˆ	ÑÔ‘PUTÕ
+ÛWØ]X[ÊIËˆKˆJNÂ‚ˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆLˆ	ÑTÔÓ’U‘S	Ëˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+[İÜš\İS[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆŒˆ	ÑTÔÓ’U‘S	Ëˆ[ØÚÕˆ
+NÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[Y[Y\ÊŠNÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[YÚ]
+ˆ[ØÚÕˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWÑ’SSVQIËˆ\İ[˜]\š[ÜÎˆÍWKˆ\›\İ[›Îˆ	ËİšXYÙ[œÉËˆJBˆ
+NÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[YÚ]
+ˆ[ØÚÕˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWÑ’SSVQIËˆ\İ[˜]\š[ÜÎˆÍKˆ\›\İ[›Îˆ	ËÜÛÛXÚ]XÛÙ\ÉËˆJBˆ
+NÂˆ›Üˆ
+ÛÛœİË]™[×HÙˆšK›[ØÚÙY
+X›XØ\“›İYšXØXØ[ÊK›[ØÚË˜Ø[ÊHÂˆ^Xİ
+]™[Ëœ\Ú
+KĞ™U[™Yš[™Y
+
+NÂˆBˆJNÂ‚ˆ]
+	Ù]™HX[\ˆÈ™pëXİ[È™\Ù\˜YÈÙHİ]™\ˆİ]˜HšXYÙ[HYÙ[™YIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYË›İ]˜\ÕšXYÙ[œË™ZXİ[×ÚY˜YÙ[™YHHYNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLLˆÙ\İÜ‘œ›İBˆ
+NÂ‚ˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆLˆ	Ô‘TÑT•QÉËˆ[ØÚÕˆ
+NÂˆJNÂ‚ˆ]™XXÚ
+ÉÑSWÑTÓĞĞSQS•ÉË	Ó“×ÓĞĞS	×JJ	Ù]™HÛÛ˜ÛZ\ˆHÛÛXÚ]péğèÛÈÕ“È[ÈÛÛHHÜ™[H[H	\ÉË\Ş[˜È
+İ]\ÊHOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆËˆİ]\ËˆÛWÚ[šXÚX[ˆLˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[Jˆ	ÔÕ“ÉËˆKˆLLˆ[İÜš\İTİ›Âˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞÓÓÓRQIËˆ]WÚÜ˜WØÛÛ˜Û\Ø[Îˆ^Xİ˜[J]JKˆJKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞÓÓÓRQIÈKˆJNÂˆJNÂ‚ˆ]
+	Ù]™H\›Z]\ˆ[İÜš\İHHœ›İHš[˜[^˜\ˆİXH°ìÜšXHšXYÙ[IË\Ş[˜È
+
+HOˆÂˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆLLˆ[İÜš\İQœ›İBˆ
+Bˆ
+Kœ™\ÛÛ™\ËÑ\]X[
+ÂˆYˆKˆ\×ÛÜ\˜XØ[Îˆ	ĞQRS’TÕUUIËˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İšXYÙ[œ×Ùœ›İIËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞÓÓÓRQIËˆÛWÙš[˜[ˆLLˆJKˆJNÂ‚ˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠKÒ]™P™Y[Ø[YÚ]
+ˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈ\İX\š[×ÚYˆÌJKˆ[ØÚÕˆ
+NÂˆJNÂ‚ˆ]
+	Ù]™H\›Z]\ˆ[İÜš\İHÕ“Èš[˜[^˜\ˆİXH°ìÜšXHÜ™[IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆËˆİ]\Îˆ	ÑSWÑTÓĞĞSQS•ÉËˆÛWÚ[šXÚX[ˆLˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[Jˆ	ÔÕ“ÉËˆKˆLLˆ[İÜš\İTİ›Âˆ
+Bˆ
+Kœ™\ÛÛ™\ËÑ\]X[
+ÂˆYˆKˆ\×ÛÜ\˜XØ[Îˆ	ÔÕ“ÉËˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞÓÓÓRQIËˆÛWÙš[˜[ˆLLˆJKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞÓÓÓRQIÈKˆJNÂˆJNÂŸJNÂ‚™\ØÜšX™J	İšXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[IË
+
+HOˆÂˆ]
+	Û°èÛÈYš[™HÛÛ^È]X[™ÈÈÙ\İÜˆ°èÛÈ\İ0èH]]Üš^˜YÈHØ[˜Ù[\ˆHÜ\˜péğèÛÉË\Ş[˜È
+
+HOˆÂˆÛÛœİ[Ğ]]Üš^˜\ˆHšK™›Š
+NÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[J	ĞQRS’TÕUUIËKÙ\İÜ”İ›Ë˜[ÙK[™Yš[™Y[Ğ]]Üš^˜\ŠJBˆœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂˆ^Xİ
+[Ğ]]Üš^˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆšXYÙ[H[H[™[Y[ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆİ]\Îˆ	ÑSWĞS‘SQS•ÉËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆÙ\İÜ‘œ›İBˆ
+Bˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™H™Z™Z]\ˆšXYÙ[H[™^\İ[IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HH[™Yš[™YÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆÙ\İÜ‘œ›İBˆ
+Bˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆJNÂ‚ˆ]
+	Ù]™HØ[˜Ù[\‹X™\˜\ˆÜÈ™Xİ\œÛÜÈHX[\ˆHÛÛXÚ]péğèÛÈ\›İ˜YIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆKˆİ]\Îˆ	ĞQÑS‘QIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆÛÛœİ[Ğ]]Üš^˜\ˆHšK™›Š
+NÂˆ]ØZ]šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆÙ\İÜ‘œ›İKˆ˜[ÙKˆ[™Yš[™Yˆ[Ğ]]Üš^˜\‹ˆ
+NÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÛ˜ÙJ
+NÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÚ]
+	ĞQRS’TÕUUIÊNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	İšXYÙ[œ×Ùœ›İIËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞĞSÑSQIÈKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×İšXYÙ[IËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞT“ÕQIÈKˆJNÂ‚ˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆLˆ	ÑTÔÓ’U‘S	Ëˆ[ØÚÕˆ
+NÂ‚ˆ^Xİ
+[İÜš\İS[Ù[˜]X[^˜\”İ]\ÊKÒ]™P™Y[Ø[YÚ]
+ˆŒˆ	ÑTÔÓ’U‘S	Ëˆ[ØÚÕˆ
+NÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[Y[Y\ÊŠNÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[YÚ]
+ˆ[ØÚÕˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWĞĞSÑSQIËˆ\İ[˜]\š[ÜÎˆÌÌKˆ\›\İ[›Îˆ	ËİšXYÙ[œÉËˆ\Úˆ^Xİ›Øš™XİÛÛZ[š[™ÊÈØ]YÛÜšXNˆ	Õ’PQÑS”ÉÈJKˆJBˆ
+NÂˆ^Xİ
+X›XØ\“›İYšXØXØ[ÊKÒ]™P™Y[Ø[YÚ]
+ˆ[ØÚÕˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWĞĞSÑSQIËˆ\İ[˜]\š[ÜÎˆÍKˆ\›\İ[›Îˆ	ËÜÛÛXÚ]XÛÙ\ÉËˆJBˆ
+NÂˆJNÂ‚ˆ]
+	ĞMÈ˜[È›İYšXØHÙ\İÜˆ]YH[X™[HHÛÛXÚ][IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËœÛÛXÚ][S›İYšXØXØ[ÒYHÎÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆKˆİ]\Îˆ	ĞQÑS‘QIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[Jˆ	ĞQRS’TÕUUIËKÙ\İÜ‘œ›İBˆ
+NÂ‚ˆÛÛœİ]™[ÜÈHšK›[ØÚÙY
+X›XØ\“›İYšXØXØ[ÊK›[ØÚË˜Ø[Âˆ›X\
+
+Ë]™[×JHOˆ]™[ÊNÂ‚ˆ^Xİ
+]™[ÜÊKÒ]™S[™İ
+ŠNÂˆ^Xİ
+]™[ÜÖÌJKÑ\]X[
+^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWĞĞSÑSQIËˆ\İ[˜]\š[ÜÎˆÌÌKˆ\›\İ[›Îˆ	ËİšXYÙ[œÉËˆJJNÂˆ^Xİ
+]™[ÜÖÌWJKÑ\]X[
+^Xİ›Øš™XİÛÛZ[š[™ÊÂˆ\Îˆ	Õ’PQÑSWĞĞSÑSQIËˆ\İ[˜]\š[ÜÎˆ×Kˆ\›\İ[›Îˆ	ËÜÛÛXÚ]XÛÙ\ÉËˆJJNÂ‚ˆ^Xİ
+]™[ÜË™›]X\
+
+]™[ÊHOˆ]™[Ë™\İ[˜]\š[ÜÊJBˆÑ\]X[
+ÌÌJNÂˆJNÂ‚ˆ]
+	Ù]™HØ[˜Ù[\ˆ[X°ê[HHÛÛXÚ]péğèÛÈ]X[™ÈYYÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆKˆİ]\Îˆ	ĞQÑS‘QIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[Jˆ	ĞQRS’TÕUUIËˆKˆÙ\İÜ‘œ›İKˆYBˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×İšXYÙ[IËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞĞSÑSQIÈKˆJNÂˆJNÂ‚ˆ]
+	Ù]™H]›Û™\ˆHÛÛXÚ]péğèÛÈÕ“È\˜HšXYÙ[H[ÈØ[˜Ù[\ˆHÜ™[HH[\\ˆHÛÛ™š\›XpéğèÛÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆËˆİ]\Îˆ	ĞSĞĞQIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[Jˆ	ÔÕ“ÉËˆKˆÙ\İÜ”İ›Âˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞĞSÑSQIÈKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ÑSWÕ’PQÑSIËÛÛ™š\›XY×ÜÜˆ[ÛÛ™š\›XY×Ù[Nˆ[KˆJNÂˆJNÂ‚ˆ]
+	Ù]™HØ[˜Ù[\ˆÜ™[HÕ“ÈYİX\™[™È[ØØpéğèÛÈH]›Û™\ˆHÛÛXÚ]péğèÛÈ0èšXYÙ[IË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆ‹ˆÛÛXÚ]XØ[×ÚYˆËˆİ]\Îˆ	ĞQÕPT‘S‘×ĞSĞĞPĞSÉËˆ™ZXİ[×ÚYˆ[ˆ[İÜš\İWÚYˆ[ˆNÂ‚ˆÛÛœİ[Ğ]]Üš^˜\ˆHšK™›Š
+NÂˆ]ØZ]šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[J	ÔÕ“ÉË‹Ù\İÜ”İ›Ë˜[ÙK[™Yš[™Y[Ğ]]Üš^˜\ŠNÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÛ˜ÙJ
+NÂˆ^Xİ
+[Ğ]]Üš^˜\ŠKÒ]™P™Y[Ø[YÚ]
+	ÔÕ“ÉÊNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞĞSÑSQIÈKˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ÑSWÕ’PQÑSIËÛÛ™š\›XY×ÜÜˆ[ÛÛ™š\›XY×Ù[Nˆ[KˆJNÂˆËÈÙ[H™pëXİ[È™[H[İÜš\İK˜YHHX™\˜\‚ˆ^Xİ
+™Y‹™\İYË\]\ËœÛÛYJ
+JHOˆKX™[HOOH	İ™ZXİ[ÜÉÈKX™[HOOH	Û[İÜš\İ\ÉÊJKĞ™J˜[ÙJNÂˆJNÂ‚ˆ]
+	Ù]™HØ[˜Ù[\ˆÜ™[HÕ“ÈYİX\™[™È[ØØpéğèÛÈ[ÈÛÛHHÛÛXÚ]péğèÛÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆ‹ˆÛÛXÚ]XØ[×ÚYˆËˆİ]\Îˆ	ĞQÕPT‘S‘×ĞSĞĞPĞSÉËˆ™ZXİ[×ÚYˆ[ˆ[İÜš\İWÚYˆ[ˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[J	ÔÕ“ÉË‹Ù\İÜ”İ›ËYJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞĞSÑSQIÈKˆJNÂˆJNÂ‚ˆ]
+	Û°èÛÈ]™HØ[˜Ù[\ˆÜ™[HÕ“È[H\ÛØØ[Y[ÉË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆ‹ˆÛÛXÚ]XØ[×ÚYˆËˆİ]\Îˆ	ÑSWÑTÓĞĞSQS•ÉËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[J	ÔÕ“ÉË‹Ù\İÜ”İ›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆJNÂ‚ˆ]
+	Ù]™HX[\ˆHÛÛ™š\›XpéğèÛÈ]X[™ÈHÛÛXÚ]péğèÛÈÕ“È[X°ê[H0êHØ[˜Ù[YIË\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆËˆİ]\Îˆ	ĞSĞĞQIËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK˜Ø[˜Ù[\•šXYÙ[J	ÔÕ“ÉËKÙ\İÜ”İ›ËYJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞĞSÑSQIÈKˆJNÂˆJNÂŸJNÂ‚™\ØÜšX™J	Ğ“ÌHH™YÚ\İ˜\ÚYØYSØØ[İ›ÉË
+
+HOˆÂˆ™Y›Ü™QXXÚ
+
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆİ]\Îˆ	ÑSWÑTÓĞĞSQS•ÉËˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂˆJNÂ‚ˆ]
+	Ù]™H\›Z]\ˆ]YHÈ[İÜš\İHÕ“È™YÚ\İ™HHÚYØYH[ÈØØ[	Ë\Ş[˜È
+
+HOˆÂˆ]ØZ]šXYÙ[TÙ\šXÙKœ™YÚ\İ˜\ÚYØYSØØ[İ›ÊK[İÜš\İTİ›ÊNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	Ó“×ÓĞĞS	ÈKˆJNÂ‚ˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠKÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ğ“ÌHH]™Hš[˜[^˜\ˆ[XHÛÛ]HÕ“ÈÛÛHİ]\È“×ÓĞĞS	Ë\Ş[˜È
+
+HOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆÛÛXÚ]XØ[×ÚYˆËˆİ]\Îˆ	Ó“×ÓĞĞS	ËˆÛWÚ[šXÚX[ˆLˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]šXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[Jˆ	ÔÕ“ÉËˆKˆLLˆ[İÜš\İTİ›Âˆ
+NÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÛÜ™[œ×Üİ›ÉËˆ˜[Ü™\Îˆ^Xİ›Øš™XİÛÛZ[š[™ÊÂˆİ]\Îˆ	ĞÓÓÓRQIËˆ]WÚÜ˜WØÛÛ˜Û\Ø[Îˆ^Xİ˜[J]JKˆJKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKĞÛÛZ[‘\]X[
+ÂˆX™[Nˆ	ÜÛÛXÚ]XÛÙ\×Üİ›ÉËˆ˜[Ü™\ÎˆÈİ]\Îˆ	ĞÓÓÓRQIÈKˆJNÂˆJNÂ‚ˆ]™XXÚ
+ÉĞSĞĞQIË	Ó“×ÓĞĞS	Ë	ĞÓÓÓRQIË	ĞĞSÑSQI×JJ	Ü™Z™Z]HÚYØYHÛÛHİ]\È	\ÈÙ[H]]péğèÛÉË\Ş[˜È
+İ]\ÊHOˆÂˆ™Y‹™\İYËšXYÙ[HHÂˆYˆKˆİ]\Ëˆ™ZXİ[×ÚYˆLˆ[İÜš\İWÚYˆŒˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKœ™YÚ\İ˜\ÚYØYSØØ[İ›ÊK[İÜš\İTİ›ÊBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆKˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKÒ]™S[™İ
+
+NÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂ‚ˆ]
+	Ù]™H[\Y\ˆ[İÜš\İHÕ“ÈH™YÚ\İ˜\ˆÚYØYHHİ]›È[İÜš\İIË\Ş[˜È
+
+HOˆÂˆÛÛœİİ]›Ó[İÜš\İHHÂˆYˆNKˆ\™š[ˆT‘’TË“SÕÔ’TÕWÔÕ“ËˆNÂ‚ˆ]ØZ]^Xİ
+ˆšXYÙ[TÙ\šXÙKœ™YÚ\İ˜\ÚYØYSØØ[İ›ÊKİ]›Ó[İÜš\İJBˆ
+Kœ™Z™XİËÓX]ÚØš™Xİ
+Âˆİ]\ĞÛÙNˆËˆJNÂ‚ˆ^Xİ
+™Y‹™\İYË\]\ÊKÒ]™S[™İ
+
+NÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂŸJNÂ‚‚™\ØÜšX™J	Ø]]Üš^˜péğèÛÈÜ\˜XÚ[Û˜[Õ“È[™\[™[HH[\™˜XÙIË
+
+HOˆÂˆ]™XXÚ
+ÂˆÌŒKT‘’TËQRS’TÕQÔ—KˆÌŒ‹T‘’TË‘ÑTÕÔ—ÔÕ“×KˆÌŒËT‘’TË‘ÑTÕÔ—Ñ”“ÕWKˆÌŒT‘’TË“SÕÔ’TÕWÑ”“ÕWKˆÌŒKT‘’TË”ÓÓPÒUS•WKˆH\ÈÛÛœİ
+J	Û™YØHÙ\È\È˜[œÚpéğíY\È[È\™š[	\ÈÙ[HY™Z]ÜÉË\Ş[˜È
+Y\™š[
+HOˆÂˆÛÛœİ]]ÜˆHÈY\™š[NÂˆ›Üˆ
+ÛÛœİÜ\˜XØ[ÈÙˆÂˆ
+
+HOˆšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[J	ÔÕ“ÉËKL]]ÜŠKˆ
+
+HOˆšXYÙ[TÙ\šXÙKœ™YÚ\İ˜\ÚYØYSØØ[İ›ÊK]]ÜŠKˆ
+
+HOˆšXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[J	ÔÕ“ÉËKLL]]ÜŠKˆJH]ØZ]^Xİ
+Ü\˜XØ[Ê
+JKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂˆ^Xİ
+[ØÚÑ‹˜[œØXİ[ÛŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+™ZXİ[Ó[Ù[˜]X[^˜\”İ]\ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+[İÜš\İS[Ù[˜]X[^˜\”İ]\ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂˆ]™XXÚ
+ÉÚ[šXÚX\‰Ë	Ùš[˜[^˜\‰×H\ÈÛÛœİ
+J	Û™YØH	\ÈHİ]›È[İÜš\İHÙ[HØØ\ˆ]šY0ê›˜ÚX\ÈİHš[IË\Ş[˜È
+XØ[ÊHOˆÂˆ™Y‹™\İYËšXYÙ[HHÈYˆK[İÜš\İWÚYˆŒ™ZXİ[×ÚYˆLˆİ]\ÎˆXØ[ÈOOH	Ú[šXÚX\‰ÈÈ	ĞSĞĞQIÈˆ	Ó“×ÓĞĞS	ËÛWÚ[šXÚX[ˆLNÂˆÛÛœİİ]›ÈHÈYˆNK\™š[ˆT‘’TË“SÕÔ’TÕWÔÕ“ÈNÂˆ]ØZ]^Xİ
+XØ[ÈOOH	Ú[šXÚX\‰ÈÈšXYÙ[TÙ\šXÙKš[šXÚX\•šXYÙ[J	ÔÕ“ÉËKLİ]›ÊBˆˆšXYÙ[TÙ\šXÙK™š[˜[^˜\•šXYÙ[J	ÔÕ“ÉËKLLİ]›ÊJKœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆÈJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+™X]˜[X\‘š[Tİ›ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+™YÚ\İ˜\‘]šY[˜ÚXS˜U˜[œÚXØ[ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆ^Xİ
+ÛÛ˜ÛZ\“Ü\˜XØ[ÊK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂˆ]
+	Ü™]Ü›˜H]X[™ÈHÜ™[H°èÛÈ^\İIË\Ş[˜È
+
+HOˆÂˆ]ØZ]^Xİ
+šXYÙ[TÙ\šXÙKœ™YÚ\İ˜\ÚYØYSØØ[İ›Ê[İÜš\İTİ›ÊJBˆœ™Z™XİËÓX]ÚØš™Xİ
+Èİ]\ĞÛÙNˆJNÂˆ^Xİ
+™Y‹™\İYË\]\ÊKÑ\]X[
+×JNÂˆ^Xİ
+]Y]ÜšXS[Ù[œ™YÚ\İ˜\ŠK››İÒ]™P™Y[Ø[Y
+
+NÂˆJNÂŸJNÂ

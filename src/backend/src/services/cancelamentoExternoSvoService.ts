@@ -65,12 +65,13 @@ export const cancelamentoExternoSvoService = {
     });
   },
 
-  async decidir(id: number, entrada: DecisaoCancelamentoExternoSvoInput, autor: Autor) {
+  async decidir(id: number, entrada: DecisaoCancelamentoExternoSvoInput, autor: Autor, aoAutorizar?: () => void) {
     const dados = decisaoCancelamentoExternoSvoSchema.parse(entrada);
     return db.transaction(async (trx) => {
       // O lock da agenda precede os locks das linhas, como nas transições operacionais SVO.
       await travarAgendaSvo(trx);
       await autorizarOperacaoSvo(trx, autor.id, 'solicitacoes_svo.decidir_cancelamento', 'Acesso não permitido');
+      aoAutorizar?.();
       const solicitacao = await solicitacaoSvoModel.buscarParaAtualizar(id, trx);
       if (!solicitacao) throw new AppError('Solicitação SVO não encontrada', 404);
       if (solicitacao.canal_origem !== 'EXTERNA') throw conflito('Solicitação sem pedido externo');

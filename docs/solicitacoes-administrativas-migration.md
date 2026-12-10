@@ -2,7 +2,9 @@
 
 A API usa `solicitacoes_viagem.criado_em` para listar e devolver a data de criação. A migration existente `20261209073000_adiciona_criado_em_solicitacoes_viagem.js` cria a coluna como `TIMESTAMPTZ`, define `CURRENT_TIMESTAMP` para novas solicitações e conserva `NULL` nos registros legados sem data confiável. Não crie outra migration para a mesma alteração nem estime datas históricas.
 
-Em 10/12/2026, Gabriel Arruda informou que executou `npm run migrate`. Essa confirmação operacional foi fornecida pelo responsável pelo banco; não foi verificada independentemente no Neon nesta rodada porque não havia conexão Neon autorizada configurada. Nenhuma migration foi reaplicada. A confirmação não substitui a checagem somente de leitura do histórico, schema, constraints, índice e grants descrita abaixo.
+Em 10/12/2026, Gabriel Arruda e a liderança do Squad 21 confirmaram operacionalmente que o Neon está atualizado e funcionando. A confirmação foi fornecida pelos responsáveis; não foi verificada independentemente no Neon nesta rodada porque não havia conexão Neon autorizada configurada. Nenhuma migration foi reaplicada. A confirmação não substitui a checagem somente de leitura do histórico, schema, constraints, índice e grants descrita abaixo.
+
+O diagnóstico HTTP diferencia falhas conhecidas de schema SVO em rotas dedicadas e em operações compartilhadas somente depois da autorização correspondente. Isso inclui alocação via `POST /api/viagens`, cancelamento via `/api/viagens/:id/cancelar` e decisão de cancelamento externo; criação administrativa e requisições sem contexto autorizado mantêm o tratamento genérico. Não houve alteração de schema nem migration nesta rodada.
 
 ## Pré-requisitos para qualquer execução compartilhada
 

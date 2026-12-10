@@ -66,7 +66,7 @@ export const viagemController = {
     const dados = criarViagemSchema.parse(req.body);
     const autor = usuarioAutenticado(req);
 
-    const viagem = await viagemService.criar(dados, autor);
+    const viagem = await viagemService.criar(dados, autor, (tipo) => { res.locals.operacaoViagem = tipo; });
     res.status(dados.tipo_operacao === 'SVO' ? 200 : 201).json(viagem);
   },
 
@@ -116,7 +116,13 @@ export const viagemController = {
     const { tipo_operacao, cancelar_solicitacao } = cancelarViagemSchema.parse(req.body ?? {});
     const autor = usuarioAutenticado(req);
 
-    res.locals.operacaoViagem = tipo_operacao;
-    res.json(await viagemService.cancelarViagem(tipo_operacao, id, autor, cancelar_solicitacao));
+    res.json(await viagemService.cancelarViagem(
+      tipo_operacao,
+      id,
+      autor,
+      cancelar_solicitacao,
+      undefined,
+      (tipo) => { res.locals.operacaoViagem = tipo; },
+    ));
   },
 };

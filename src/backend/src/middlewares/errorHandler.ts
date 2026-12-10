@@ -128,7 +128,10 @@ function classificarIncompatibilidadeSchema(err: unknown, req: Request, res: Res
   // Rotas comprovadamente SVO, incluindo consultas e roteiros que não usam o prefixo /ordens-svo.
   // Rotas genéricas de viagem ficam fora porque podem executar operações ADM ou SVO.
   const rotaSvoExclusiva = /^\/api\/viagens\/(?:ordens-svo(?:\/|$)|coletas-svo\/minhas(?:\/|$)|deslocamentos-svo(?:\/|$)|svo\/\d+\/(?:historico-geografico(?:\/|$)|ficha(?:\/|$)))/.test(caminho);
-  const rotaCompartilhada = /^\/api\/viagens\/\d+\/(?:iniciar|finalizar|cancelar)$/.test(caminho);
+  const rotaCriacaoCompartilhada = req.method === 'POST' && /^\/api\/viagens\/?$/.test(caminho);
+  const rotaAcaoCompartilhada = req.method === 'PATCH' && /^\/api\/viagens\/\d+\/(?:iniciar|finalizar|cancelar)$/.test(caminho);
+  const rotaDecisaoCancelamentoSvo = req.method === 'PATCH' && /^\/api\/solicitacoes-svo\/\d+\/pedido-cancelamento\/decidir$/.test(caminho);
+  const rotaCompartilhada = rotaCriacaoCompartilhada || rotaAcaoCompartilhada || rotaDecisaoCancelamentoSvo;
   const contextoSvoDaRota = rotaSvoExclusiva || (rotaCompartilhada && res.locals?.operacaoViagem === 'SVO');
 
   for (const diagnostico of diagnosticosPostgres(err)) {
