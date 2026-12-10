@@ -222,7 +222,7 @@ const osrmSchema = z.discriminatedUnion('code', [
 type EnderecoViaCep = z.infer<typeof cepViaCep>;
 export type RecursosProvedoresMapa = ReturnType<typeof criarProvedoresMapa>;
 
-export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetricaMapa) {
+export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetricaMapa, osrmBaseUrl?: string) {
   const ultimasChamadas: Record<Provedor, number[]> = { osrm: [], photon: [], viacep: [] };
   const consultasPorMinuto = { osrm: 30, photon: 60, viacep: 30 };
   const bloqueadoAte: Partial<Record<Provedor, number>> = {};
@@ -242,8 +242,8 @@ export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetr
         throw new FalhaProvedor('limite_local');
       }
       ultimasChamadas[provedor] = [...ultimas, inicio];
-      const url = new URL(PROVEDORES[provedor]);
-      url.pathname = caminho;
+      const url = new URL(provedor === 'osrm' && osrmBaseUrl ? osrmBaseUrl : PROVEDORES[provedor]);
+      url.pathname = url.pathname.replace(/\/$/, '') + caminho;
       url.search = new URLSearchParams(params).toString();
       resposta = await http(url, {
         signal, redirect: 'error',
@@ -286,7 +286,7 @@ export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetr
     reverso: ({ latitude, longitude }: CoordenadasMapa, sinal: AbortSignal) => consultar('photon', '/reverse',
       { lat: String(latitude), lon: String(longitude), limit: '1' }, photonSchema, sinal),
     rota: (pontos: readonly CoordenadasMapa[], sinal: AbortSignal) => consultar('osrm',
-      '/routed-car/route/v1/driving/' + pontos.map(({ longitude, latitude }) => longitude + ',' + latitude).join(';'),
+      (osrmBaseUrl ? '/route/v1/driving/' : '/routed-car/route/v1/driving/') + pontos.map(({ longitude, latitude }) => longitude + ',' + latitude).join(';'),
       { overview: 'full', geometries: 'polyline', generate_hints: 'false', skip_waypoints: 'true' }, osrmSchema, sinal),
   };
 }

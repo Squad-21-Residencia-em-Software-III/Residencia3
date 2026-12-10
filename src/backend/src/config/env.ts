@@ -491,6 +491,7 @@ export function carregarEnv(origem: Origem = process.env) {
     throw new Error('AVISO_PRIVACIDADE_SVO_VERSOES é obrigatória quando o cadastro público está ativo em produção');
   }
 
+  const historicoGpsRoteamento = configuracaoRoteamentoHistoricoGps(origem, maximoMapasMs, producao);
   return {
     nodeEnv,
     producao,
@@ -514,12 +515,13 @@ export function carregarEnv(origem: Origem = process.env) {
     maxRequisicoesSimultaneas: inteiroNaFaixa('MAX_REQUISICOES_SIMULTANEAS', origem.MAX_REQUISICOES_SIMULTANEAS, 50, 1, 1000),
     requestTimeoutMs,
     mapas: {
+      osrmBaseUrl: historicoGpsRoteamento.ativo ? historicoGpsRoteamento.baseUrl ?? undefined : undefined,
       entradas: inteiroNaFaixa('MAPAS_CACHE_ENTRADAS', origem.MAPAS_CACHE_ENTRADAS, 750, 500, 1000),
       orcamentoMs: inteiroNaFaixa(
         'MAPAS_ORCAMENTO_MS', origem.MAPAS_ORCAMENTO_MS, Math.min(10500, maximoMapasMs), 200, maximoMapasMs,
       ),
     },
-    historicoGpsRoteamento: configuracaoRoteamentoHistoricoGps(origem, maximoMapasMs, producao),
+    historicoGpsRoteamento,
     ...configuracaoEvidenciasOdometro(origem, nodeEnv),
     ...configuracaoWebPush(origem),
     recursosOperacionais,

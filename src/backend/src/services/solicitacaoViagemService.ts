@@ -237,6 +237,7 @@ export const solicitacaoViagemService = {
               distancia_estimada_metros: planejamentoInicial.distancia_estimada_metros,
               metodo_calculo_distancia: planejamentoInicial.metodo_calculo_distancia,
               geometria_roteiro: planejamentoInicial.geometria_roteiro,
+              duracao_estimada_segundos: planejamentoInicial.duracao_estimada_segundos,
             } : {}),
             ...(material_sensivel ? { material_sensivel: true } : {}),
             solicitante_id: solicitanteId,

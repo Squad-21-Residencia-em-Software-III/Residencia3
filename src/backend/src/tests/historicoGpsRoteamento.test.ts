@@ -124,6 +124,29 @@ function roteadorComResposta(resposta: unknown, geometriaCompativel = true) {
 const opcoes = { permiteEstimativaDeLacuna: true, intervaloMaximoMs: 120_000 };
 
 describe('roteamento rodoviário de histórico GPS', () => {
+  it.skipIf(process.env.HISTORICO_GPS_ROTEAMENTO_AUTORIZADO !== 'true' ||
+    process.env.HISTORICO_GPS_ROTEAMENTO_URL !== 'http://127.0.0.1:5000')(
+    'usa OSRM real para reconstruir amostras densas e estimar a lacuna em Aracaju', async () => {
+      const baseUrl = 'http://127.0.0.1:5000';
+      // Amostra coordenadas da própria malha pública, sem reutilizar dados de viagens.
+      const resposta = await fetch(baseUrl + '/route/v1/driving/-37.073093,-10.947211;-37.0512,-10.9167'
+        + '?geometries=geojson&overview=full', { redirect: 'error', signal: AbortSignal.timeout(3500) });
+      expect(resposta.ok).toBe(true);
+      const rota = (await resposta.json()).routes[0].geometry.coordinates as [number, number][];
+      expect(rota.length).toBeGreaterThan(20);
+      const evidencias = [0, 2, 4, 6, rota.length - 1].map((indice, i) => {
+        const [longitude, latitude] = rota[indice]!;
+        return { ...pontoPeriodico('qa-' + i, i === 4 ? 12 : i), coordenadas: { longitude, latitude } };
+      });
+      const roteador = criarRoteadorHistoricoGps({ ativo: true, baseUrl, timeoutMs: 3500 });
+      const resultado = await roteador.reconstruir(evidencias, opcoes);
+      expect(resultado.trechos).toEqual(expect.arrayContaining([
+        expect.objectContaining({ classificacao: 'RECONSTRUIDO', metodo: 'OSRM_MATCH' }),
+        expect.objectContaining({ classificacao: 'ESTIMADO', metodo: 'OSRM_ROUTE', confianca: null }),
+      ]));
+    },
+  );
+
   it('não chama provedor quando desativado ou quando a retenção impede inferência', async () => {
     const http = vi.fn<typeof fetch>();
     const desativado = criarRoteadorHistoricoGps({ ativo: false, baseUrl: null, timeoutMs: 3500, http });

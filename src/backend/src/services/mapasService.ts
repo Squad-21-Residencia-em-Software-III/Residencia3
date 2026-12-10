@@ -39,6 +39,7 @@ type ConsultaEmCurso = { controle: AbortController; clientes: number; tarefa: Pr
 interface ConfiguracaoMapa {
   entradas: number;
   orcamentoMs: number;
+  osrmBaseUrl?: string;
   http?: typeof fetch;
   agora?: () => number;
   registrar?: RegistrarMetricaMapa;
@@ -99,7 +100,7 @@ export function criarMapasService(config: ConfiguracaoMapa) {
   const registrar = config.registrar ?? ((metrica) => console.log(JSON.stringify({
     timestamp: new Date().toISOString(), level: 'INFO', ...metrica,
   })));
-  const provedores = criarProvedoresMapa(config.http ?? ((...args) => fetch(...args)), registrar);
+  const provedores = criarProvedoresMapa(config.http ?? ((...args) => fetch(...args)), registrar, config.osrmBaseUrl);
   const cache = new CacheMapas<Resposta>(config.entradas, agora);
   const emCurso = new Map<string, ConsultaEmCurso>();
   let ativas = 0;

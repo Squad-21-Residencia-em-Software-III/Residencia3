@@ -695,4 +695,128 @@ describe.skipIf(!habilitado)('SCRUM-281 roteiros administrativos por HTTP com Po
     expect([200, 409]).toContain(r3A6.status);
     expect(r3Can.status).toBe(200);
   });
+  it('grava a geometria calculada e recupera a mesma versão pela API e pelo PostgreSQL', async () => {
+    env.recursosOperacionais = carregarRecursosOperacionais({ MULTIPLAS_PARADAS_ATIVAS: 'true', GPS_OBRIGATORIO_ATIVO: 'false' });
+    const [solicitante, gestor] = await Promise.all([
+      criarUsuario(PERFIS.SOLICITANTE), criarUsuario(PERFIS.GESTOR_FROTA, unidadeA),
+    ]);
+    const urlLocal = env.mapas.osrmBaseUrl;
+    if (urlLocal && new URL(urlLocal).origin !== 'http://127.0.0.1:5000') {
+      throw new Error('A homologação aceita somente o OSRM descartável em 127.0.0.1:5000');
+    }
+    const fetchReal = globalThis.fetch;
+    const respostaControle = {
+      geometry: Buffer.from('YGN5YUF4eWdhRlBcVlJERHBAYEBEP0ZDQEFAQz9BQUdXZ0BTT2VBZUFjQXdBY0BvQGlCX0NvQHFAY0dvSHFAeUBFSVldb0pnTFFTRUVPU1lbQ0VdYUB5QGNBaUJ7Ql9Db0NzQmNDX0BfQGFAXU1HfUF7QH1BYUFPSUVDX0BRV0tdS1tJU0VTQ3FAaEFDRj9KP04/WkNuQEFSRWJAP05FekBBZkBDbEA/XE5oQURYSnZARmJAakBgRUx4QUFQR1hLUlNSY0BYWVJRUltoQGFAfkBBQF9AaEFfRGBCbUFyQGVCYkFjRj9fQkNjQz91QD9NP00/aUNDcUFBZ0BDRT9tQldTY0NhQHtFP1FAU0JJSl9AYkBnQkBJRldkQGFDSGtARFtCT2hAfURCT05nQUp1QE5HTElKSUZJSFNCUUBNP0tBTUdbQU0/SURTQlFWY0FUfUBCSUZJRk9EUVp3QUhhQERLQkVERUZBRj9UP0o/UEFgQVRQRFRGdkNuQmhAXnpAZkBgQHFATFNPSWVBaUBRSVFLeUFjQGtCY0BNQ19EdUBXR2FFY0FpRGdBRUFfQmlAX0JpQGFBX0BxQGFAd0BvQGVCd0FhQXdAbEFxQntDfUFzQGZBQUJBQj9CP0REZkBKSGhCfEFzQG5BS0xPTktDSUFLP1E/fUJCcUE/T0BZPz9OUT9xQD95Q0FTP19CQEM/YUJAP2dGQH1CQWlBP11NVUFLb0BhRUNVQ09pQHtESHlAT0lPRX1CY0I/R0FFR0dHQUU/RUJNQWVDR1dBQ3NCQWVCP00/UUF5RT9NQFNWfUZzRUFPP0s/cUFAbURAaUZCcUE/b0M/QGZDP2BAbkJC', 'base64').toString('utf8'),
+      distance: 8050.5,
+      duration: 900,
+    };
+    const rotear = vi.fn<typeof fetch>(async (url, init) => {
+      if (urlLocal) {
+        expect(new URL(String(url)).origin).toBe('http://127.0.0.1:5000');
+        expect(init?.redirect).toBe('error');
+        const resposta = await fetchReal(url, init);
+        if (rotear.mock.calls.length === 1) Object.assign(respostaControle, (await resposta.clone().json()).routes[0]);
+        return resposta;
+      }
+      return Response.json({ code: 'Ok', routes: [respostaControle] });
+    });
+    vi.stubGlobal('fetch', rotear);
+    // O cliente compartilhado limita chamadas consecutivas ao OSRM a uma por segundo.
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+
+    const criada = await request(app).post('/api/solicitacoes-viagem')
+      .set('Authorization', solicitante.token)
+      .send({
+        unidade_id: unidadeA, origem: 'Origem QA', destino: 'Destino QA', finalidade: 'Rota sintética',
+        origem_lat: -10.947211, origem_lng: -37.073093, destino_lat: -10.9167, destino_lng: -37.0512,
+        data_saida_desejada: instante(60), data_chegada_desejada: instante(120),
+        roteiro: {
+          paradas: [
+            { endereco: 'Parada QA 1', coordenadas: { latitude: -10.930928, longitude: -37.064983 } },
+            { endereco: 'Parada QA 2', coordenadas: { latitude: -10.925003, longitude: -37.059677 } },
+          ],
+          retornarOrigem: Boolean(urlLocal),
+        },
+      }).expect(201);
+    expect(rotear).toHaveBeenCalledTimes(1);
+    const caminho = `/api/solicitacoes-viagem/${criada.body.id}/roteiro`;
+    const salvo = {
+      geometria_roteiro: respostaControle.geometry,
+      duracao_estimada_segundos: Math.round(respostaControle.duration),
+      distancia_estimada_metros: Math.round(respostaControle.distance),
+      metodo_calculo_distancia: 'OSRM',
+    };
+    expect(await db('solicitacoes_viagem').where({ id: criada.body.id }).first())
+      .toMatchObject({ ...salvo, versao_roteiro: 1 });
+    expect(await db('solicitacoes_viagem_roteiro_versoes').where({ solicitacao_id: criada.body.id }).first())
+      .toMatchObject({ ...salvo, versao: 1 });
+    const recuperada = await request(app).get(caminho).set('Authorization', gestor.token).expect(200);
+    expect(recuperada.body).toMatchObject({
+      geometriaRoteiro: salvo.geometria_roteiro, distanciaEstimadaMetros: salvo.distancia_estimada_metros,
+      duracaoEstimadaSegundos: salvo.duracao_estimada_segundos,
+      metodoCalculoDistancia: 'OSRM', versaoRoteiro: 1, retornarOrigem: Boolean(urlLocal),
+      paradas: [{ ordem: 1 }, { ordem: 2 }],
+    });
+    const motoristaUser = await criarUsuario(PERFIS.MOTORISTA_FROTA);
+    const [veiculo] = await db('veiculos').insert({
+      placa: 'Q' + chave().slice(0, 6).toUpperCase(), modelo: 'QA rodoviário',
+      tipo_frota: 'ADMINISTRATIVA', capacidade_maxima: 4, lotacao_cabine: 3, km_atual: 1000, status: 'DISPONIVEL',
+    }).returning('id');
+    const [motorista] = await db('motoristas').insert({
+      usuario_id: motoristaUser.id, numero_cnh: '8' + randomBytes(5).readUIntBE(0, 5).toString().slice(-10).padStart(10, '0'),
+      categoria_cnh: 'B', validade_cnh: '2099-12-31', tipo_motorista: 'FROTA', status: 'DISPONIVEL',
+    }).returning('id');
+    await request(app).patch(`/api/solicitacoes-viagem/${criada.body.id}/aprovar`)
+      .set('Authorization', gestor.token).expect(200);
+    const viagem = await request(app).post('/api/viagens').set('Authorization', gestor.token)
+      .send({ tipo_operacao: 'ADMINISTRATIVA', solicitacao_id: criada.body.id, veiculo_id: veiculo.id, motorista_id: motorista.id })
+      .expect(201);
+    await request(app).patch(`/api/viagens/${viagem.body.id}/iniciar`)
+      .set('Authorization', motoristaUser.token).send({ tipo_operacao: 'ADMINISTRATIVA', km_inicial: 1000 })
+      .expect(({ status, body }) => expect(status, JSON.stringify(body)).toBe(200));
+    for (const parada of recuperada.body.paradas) {
+      await request(app).post(`/api/viagens/administrativas/${viagem.body.id}/paradas/${parada.id}/decidir`)
+        .set('Authorization', motoristaUser.token)
+        .send({ paradaId: parada.id, versaoRoteiro: 1, chaveIdempotencia: randomUUID(), decisao: 'NAO_REALIZADA', motivo: 'Simulação de homologação' })
+        .expect(200);
+    }
+    if (urlLocal) {
+      const resposta = await fetchReal(urlLocal + '/route/v1/driving/-37.073093,-10.947211;-37.0512,-10.9167'
+        + '?geometries=geojson&overview=full', { redirect: 'error', signal: AbortSignal.timeout(3500) });
+      const vertices = (await resposta.json()).routes[0].geometry.coordinates as [number, number][];
+      const viagemId = viagem.body.id;
+      const origemTempo = Date.now() - 20 * 60_000;
+      const instanteGps = (segundos: number) => new Date(origemTempo + segundos * 1000);
+      const [lote] = await db('lotes_percurso_gps').insert({
+        viagem_frota_id: viagemId, chave: randomUUID(), motorista_id: motoristaUser.id,
+        hash_conteudo: randomBytes(32),
+      }).returning('id');
+      const comum = { operacao: 'ADMINISTRATIVA', viagem_frota_id: viagemId, lote_id: lote.id, geracao: randomUUID() };
+      // Semeia somente evidências sintéticas. A leitura, a reconstrução e o roteamento passam pela API.
+      const amostras = [0, 2, 4, 6, vertices.length - 1].map((indice, i) => ({
+        ...comum, tipo: 'PONTO', longitude: vertices[indice]![0], latitude: vertices[indice]![1],
+        precisao_metros: 12, capturado_em: instanteGps(i === 4 ? 720 : i * 30), sequencia: i === 4 ? 6 : i + 1,
+      }));
+      await db('pontos_percurso_gps').insert([...amostras, {
+        ...comum, tipo: 'LACUNA', capturado_em: instanteGps(710), lacuna_inicio_em: instanteGps(100),
+        lacuna_fim_em: instanteGps(710), lacuna_motivo: 'SINAL_PERDIDO', sequencia: 5,
+      }]);
+    }
+    await request(app).patch(`/api/viagens/${viagem.body.id}/finalizar`)
+      .set('Authorization', motoristaUser.token).send({ tipo_operacao: 'ADMINISTRATIVA', km_final: 1016 }).expect(200);
+    const historico = await request(app).get(`/api/viagens/administrativas/${viagem.body.id}/historico-geografico`)
+      .set('Authorization', gestor.token).expect(200);
+    expect(historico.body.roteiroOriginal).toMatchObject({
+      versao: 1, metodo: 'OSRM', distanciaMetros: salvo.distancia_estimada_metros, geometriaPlanejada: salvo.geometria_roteiro,
+    });
+    if (urlLocal) {
+      expect(historico.body.reconstrucaoRodoviaria.trechos).toEqual(expect.arrayContaining([
+        expect.objectContaining({ classificacao: 'RECONSTRUIDO', metodo: 'OSRM_MATCH' }),
+        expect.objectContaining({ classificacao: 'ESTIMADO', metodo: 'OSRM_ROUTE', confianca: null }),
+      ]));
+      expect(historico.body.evidencias.filter((e: { tipo: string }) => e.tipo === 'LACUNA')).toHaveLength(1);
+    } else {
+      expect(rotear).toHaveBeenCalledTimes(1);
+    }
+  }, 45_000);
 });
