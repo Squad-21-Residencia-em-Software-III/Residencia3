@@ -672,7 +672,7 @@ export default function HomePage() {
                         key={atalho.id}
                         type="button"
                         onClick={handleClick}
-                        className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-surface-alt active:bg-surface-hover"
+                        className="group flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-primary-soft/80 active:bg-primary-soft"
                       >
                         <div className="flex min-w-0 items-center gap-3">
                           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
@@ -776,10 +776,15 @@ export default function HomePage() {
 
               return (
                 <Card className="flex flex-col p-5">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <h2 className="m-0 font-display text-sm font-semibold whitespace-nowrap text-text sm:text-base">
-                      Alertas e Bloqueios
-                    </h2>
+                  <div className="mb-3 flex items-start justify-between gap-2">
+                    <div>
+                      <h2 className="m-0 font-display text-sm font-semibold whitespace-nowrap text-text sm:text-base">
+                        Alertas e Bloqueios
+                      </h2>
+                      <p className="mt-0.5 text-xs text-text-muted">
+                        Manutenções e infrações
+                      </p>
+                    </div>
                     {!metricasApi ? (
                       <Badge tone="neutral">{carregando ? '…' : 'Indisponível'}</Badge>
                     ) : totalSinais === 0 ? (
@@ -822,7 +827,7 @@ export default function HomePage() {
                             className={cn(
                               'group flex w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors',
                               alerta.visivelAcao
-                                ? 'cursor-pointer hover:bg-surface-alt active:bg-surface-hover'
+                                ? 'cursor-pointer hover:bg-danger-bg/65 active:bg-danger-bg'
                                 : 'cursor-default',
                             )}
                           >
