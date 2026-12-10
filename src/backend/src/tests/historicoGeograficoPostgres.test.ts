@@ -1351,8 +1351,11 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       const completo = await request(app).get(`${urlPag}?limite=100`).set('Authorization', gestorA.token);
       expect(completo.status).toBe(200);
       expect(completo.body.evidencias).toHaveLength(10);
-      expect(completo.body.segmentos).toHaveLength(6);
+      expect(completo.body.segmentos).toHaveLength(8);
       expect(completo.body.segmentos.map((s: { classificacao: string; motivo?: string }) => s.motivo ?? s.classificacao)).toEqual([
+        // Checkpoints GPS entram na continuidade antes e depois das amostras periódicas.
+        'LIGACAO_VISUAL',
+        'LIGACAO_VISUAL',
         'LIGACAO_VISUAL',
         'LIGACAO_VISUAL',
         'LIGACAO_VISUAL',
