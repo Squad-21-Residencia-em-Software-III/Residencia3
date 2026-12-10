@@ -112,16 +112,15 @@ describe('HomePage (Central de Operações)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Carlos Enfermeiro')).toBeInTheDocument();
-      expect(screen.getByText('Base Central → Hospital Regional')).toBeInTheDocument();
+      expect(screen.getByText('Hospital Regional')).toBeInTheDocument();
+      expect(screen.getByText('Base Central')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Central de Operações da Frota')).toBeInTheDocument();
     expect(screen.getByText('Solicitações pendentes')).toBeInTheDocument();
     expect(screen.getByText('Viagens em andamento')).toBeInTheDocument();
     expect(screen.getByText('Veículos no pátio')).toBeInTheDocument();
-    expect(screen.getByText('Alertas da operação')).toBeInTheDocument();
     expect(screen.getByText('Fila de Aprovação')).toBeInTheDocument();
-    expect(screen.getByText('Bloqueios & Regularidade')).toBeInTheDocument();
+    expect(screen.getByText('Alertas e Bloqueios')).toBeInTheDocument();
   });
 
   it('deve exibir "Fila limpa" quando a API retornar lista vazia de solicitações', async () => {
@@ -241,7 +240,7 @@ describe('HomePage (Central de Operações)', () => {
     // Só os atalhos do perfil
     expect(screen.getByText('Nova Solicitação')).toBeInTheDocument();
     expect(screen.queryByText('Registrar Abastecimento')).not.toBeInTheDocument();
-    expect(screen.queryByText('Gestão de Veículos')).not.toBeInTheDocument();
+    expect(screen.queryByText('Registrar Multa')).not.toBeInTheDocument();
   });
 
   it('Gestor SVO vê os indicadores, mas não a fila de aprovação da frota administrativa', async () => {
@@ -252,7 +251,7 @@ describe('HomePage (Central de Operações)', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Central de Operações da Frota')).toBeInTheDocument();
+    expect(await screen.findByText('Viagens em andamento')).toBeInTheDocument();
     await waitFor(() => expect(dashboardApi.consultar).toHaveBeenCalled());
     expect(screen.queryByText('Fila de Aprovação')).not.toBeInTheDocument();
     expect(solicitacoesApi.listar).not.toHaveBeenCalled();
@@ -267,7 +266,7 @@ describe('HomePage (Central de Operações)', () => {
     );
 
     expect(await screen.findByText('Registrar Abastecimento')).toBeInTheDocument();
-    expect(screen.getByText('Gestão de Veículos')).toBeInTheDocument();
+    expect(screen.queryByText('Registrar Multa')).not.toBeInTheDocument();
     expect(screen.queryByText('Nova Solicitação')).not.toBeInTheDocument();
     expect(screen.queryByText('Ver Agenda')).not.toBeInTheDocument();
     expect(dashboardApi.consultar).not.toHaveBeenCalled();
@@ -279,7 +278,7 @@ describe('HomePage (Central de Operações)', () => {
       const user = userEvent.setup();
       renderComRotas();
 
-      expect(await screen.findByText('Aguardando agendamento')).toBeInTheDocument();
+      expect(await screen.findByText(/Aguardando agendamento \(1\)/)).toBeInTheDocument();
       expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
       expect(screen.getByText('Nenhuma solicitação aguardando aprovação.')).toBeInTheDocument();
       expect(screen.getByText('Joana Lima')).toBeInTheDocument();
@@ -300,7 +299,7 @@ describe('HomePage (Central de Operações)', () => {
       });
       mockFila([], [aprovada(7, 'Joana Lima')]);
       const { unmount } = renderComRotas();
-      expect(await screen.findByText('1 aprovada aguardando agendamento')).toBeInTheDocument();
+      expect(await screen.findByText('1 aguardando agendamento')).toBeInTheDocument();
       unmount();
 
       vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
@@ -312,7 +311,7 @@ describe('HomePage (Central de Operações)', () => {
         alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
       });
       renderComRotas();
-      expect(await screen.findByText('3 aprovadas aguardando agendamento')).toBeInTheDocument();
+      expect(await screen.findByText('3 aguardando agendamento')).toBeInTheDocument();
     });
 
     it('sem pendentes, o cartão leva às aprovadas', async () => {
@@ -328,7 +327,7 @@ describe('HomePage (Central de Operações)', () => {
       const user = userEvent.setup();
       renderComRotas();
 
-      await user.click(await screen.findByText('2 aprovadas aguardando agendamento'));
+      await user.click(await screen.findByText('2 aguardando agendamento'));
       expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
     });
 
@@ -429,10 +428,10 @@ describe('HomePage (Central de Operações)', () => {
       renderComRotas();
 
       expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
-      expect(screen.getAllByText('—')).toHaveLength(4);
+      expect(screen.getAllByText('—')).toHaveLength(3);
       expect(screen.queryByText('0')).not.toBeInTheDocument();
-      expect(screen.getAllByText('Indicador indisponível')).toHaveLength(4);
-      expect(screen.getAllByText('Indicador indisponível no momento.')).toHaveLength(2);
+      expect(screen.getAllByText('Indicador indisponível')).toHaveLength(3);
+      expect(screen.getAllByText('Indicador indisponível no momento.')).toHaveLength(1);
       expect(screen.queryByText('Nenhum condutor impedido pela validade cadastrada.')).not.toBeInTheDocument();
       expect(screen.queryByText('Toda a frota operacional ativa no pátio.')).not.toBeInTheDocument();
     });
@@ -467,7 +466,7 @@ describe('HomePage (Central de Operações)', () => {
       expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
       expect(screen.queryByText('4')).not.toBeInTheDocument();
       expect(screen.queryByText('Frota administrativa')).not.toBeInTheDocument();
-      expect(screen.getAllByText('—')).toHaveLength(4);
+      expect(screen.getAllByText('—')).toHaveLength(3);
     });
   });
 });

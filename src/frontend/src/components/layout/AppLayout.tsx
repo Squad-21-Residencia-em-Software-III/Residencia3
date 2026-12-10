@@ -357,7 +357,9 @@ export function AppLayout({
           </div>
         </header>
         <main id={ID_CONTEUDO} tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto px-3 py-4 outline-none md:px-6 md:py-6">
-          {children}
+          <div key={location.pathname} className="motion-safe:animate-tab-fade">
+            {children}
+          </div>
         </main>
       </div>
       <ModalPreferenciasPwa

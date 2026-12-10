@@ -783,7 +783,7 @@ function SolicitacoesAdministrativas() {
                   </td>
                   <td>
                     <div
-                      className="line-clamp-2 max-w-[250px] overflow-hidden text-xs leading-snug break-words text-text-muted"
+                      className="line-clamp-2 max-w-[160px] overflow-hidden text-xs leading-snug break-words text-text-muted xl:max-w-[190px]"
                       title={s.finalidade}
                     >
                       {s.finalidade}
