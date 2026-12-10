@@ -23,6 +23,7 @@ const LIMITE_USER_AGENT = 255;
 export interface DadosAssinatura {
   endpoint: string;
   keys: { p256dh: string; auth: string };
+  vinculoEsperado?: string | null;
 }
 
 export interface CategoriaPreferencia {
@@ -68,6 +69,14 @@ export const pushService = {
   /** `criada: false` é renovação do mesmo aparelho (idempotente). */
   async assinar(usuario: AutorPush, dados: DadosAssinatura, userAgent: string | undefined, conexao: Knex): Promise<{ criada: boolean }> {
     configuracao();
+    if (dados.vinculoEsperado !== undefined) {
+      // O controller já serializa as inscrições da conta pela linha do usuário.
+      const atual = await pushAssinaturaModel.chavesDaAssinaturaAtiva(usuario.id, dados.endpoint, conexao);
+      const vinculoAtual = atual ? identificarVinculoPush({ endpoint: dados.endpoint, ...atual }) : null;
+      if (vinculoAtual !== dados.vinculoEsperado) {
+        throw new AppError('A assinatura mudou durante a confirmação.', 409, 'PUSH_VINCULO_ALTERADO');
+      }
+    }
     try {
       return await pushAssinaturaModel.assinar(
         {
@@ -85,14 +94,23 @@ export const pushService = {
   },
 
   /** `true` só se a assinatura existe, está ativa e é do usuário da sessão. */
-  async situacao(usuario: AutorPush, endpoint: string, conexao: Knex): Promise<{ ativa: boolean; vinculo?: string }> {
+  async situacao(usuario: AutorPush, endpoint: string, conexao: Knex, keys?: DadosAssinatura['keys']) {
     const chaves = await pushAssinaturaModel.chavesDaAssinaturaAtiva(usuario.id, endpoint, conexao);
-    return chaves ? { ativa: true, vinculo: identificarVinculoPush({ endpoint, ...chaves }) } : { ativa: false };
+    if (!chaves) return { ativa: false };
+    return {
+      ativa: true,
+      vinculo: identificarVinculoPush({ endpoint, ...chaves }),
+      ...(keys && { chavesCorrespondem: keys.p256dh === chaves.p256dh && keys.auth === chaves.auth }),
+    };
   },
 
   /** Também funciona com o push desligado: a pessoa sempre consegue encerrar a assinatura. */
-  async cancelar(usuario: AutorPush, endpoint: string, conexao: Knex): Promise<void> {
-    await pushAssinaturaModel.cancelar(usuario.id, endpoint, conexao);
+  async cancelar(usuario: AutorPush, endpoint: string, conexao: Knex, vinculo?: string): Promise<void> {
+    if (!vinculo) return pushAssinaturaModel.cancelar(usuario.id, endpoint, conexao);
+    const inscricao = await pushAssinaturaModel.chavesDaAssinaturaAtiva(usuario.id, endpoint, conexao);
+    if (inscricao && identificarVinculoPush({ endpoint, ...inscricao }) === vinculo) {
+      await pushAssinaturaModel.cancelar(usuario.id, endpoint, conexao, inscricao);
+    }
   },
 
   /** Só as categorias autorizadas pela classe atual. Sem escolha registrada, desligada (padrão da SCRUM-236). */

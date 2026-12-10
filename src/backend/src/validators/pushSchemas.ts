@@ -32,6 +32,13 @@ const endpointSchema = z
     message: 'Endereço de assinatura inválido',
   });
 
+const chavesPushSchema = z.object({
+  p256dh: z.string().min(16).max(512).regex(BASE64URL),
+  auth: z.string().min(8).max(256).regex(BASE64URL),
+}).strict();
+
+const vinculoPushSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
 export const criarSchemasPush = (hostsPermitidos: readonly string[]) => {
   const endpointPermitido = endpointSchema.refine((valor) => hostPushPermitido(valor, hostsPermitidos), {
     message: 'Serviço de alertas do navegador não reconhecido',
@@ -40,12 +47,8 @@ export const criarSchemasPush = (hostsPermitidos: readonly string[]) => {
     assinatura: z
       .object({
         endpoint: endpointPermitido,
-        keys: z
-          .object({
-            p256dh: z.string().min(16).max(512).regex(BASE64URL),
-            auth: z.string().min(8).max(256).regex(BASE64URL),
-          })
-          .strict(),
+        keys: chavesPushSchema,
+        vinculoEsperado: vinculoPushSchema.nullable().optional(),
       })
       .strict()
       .refine(({ keys }) => keys.p256dh !== keys.auth, { message: 'Chaves da assinatura inválidas', path: ['keys'] }),
@@ -53,7 +56,11 @@ export const criarSchemasPush = (hostsPermitidos: readonly string[]) => {
 };
 
 // Situação e cancelamento só leem o banco: qualquer endpoint bem formado vale (inclusive de um host que deixou de ser aceito)
-export const endpointPushSchema = z.object({ endpoint: endpointSchema }).strict();
+export const situacaoPushSchema = z.object({ endpoint: endpointSchema, keys: chavesPushSchema.optional() }).strict();
+export const cancelarPushSchema = z.object({
+  endpoint: endpointSchema,
+  vinculo: vinculoPushSchema.optional(),
+}).strict();
 
 export const codigoCategoriaSchema = z.object({ codigo: z.string().regex(/^[A-Z][A-Z0-9_]{1,59}$/) });
 

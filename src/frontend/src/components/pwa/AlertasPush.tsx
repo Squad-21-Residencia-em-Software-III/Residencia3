@@ -28,8 +28,15 @@ const SELO: Partial<Record<SituacaoPush, { rotulo: string; tom: BadgeTone }>> = 
 export function AlertasPush({
   online, iosSemInstalar, permissao, solicitarPermissao, toqueGrande = false,
 }: AlertasPushProps) {
-  const usuario = useAuthOpcional()?.usuario ?? null;
-  const push = useAssinaturaPush({ usuarioId: usuario?.id, online, permissao, solicitarPermissao });
+  const auth = useAuthOpcional();
+  const usuario = auth?.usuario ?? null;
+  const push = useAssinaturaPush({
+    usuarioId: usuario?.id,
+    versaoSessao: auth?.versaoSessao ?? 0,
+    online,
+    permissao,
+    solicitarPermissao,
+  });
   const { situacao } = push;
   const selo = SELO[situacao];
   const classeBotao = cn('w-full sm:w-auto', toqueGrande ? 'min-h-13 sm:w-full' : 'min-h-11');
@@ -52,7 +59,7 @@ export function AlertasPush({
       </div>
 
       {!online && (
-        <Alert tone="warning">Sem conexão. Conecte-se à internet para mudar os alertas.</Alert>
+        <Alert tone="warning">Sem conexão. Você pode desligar os alertas neste aparelho. Conecte-se para ligar ou mudar categorias.</Alert>
       )}
       {online && situacao === 'verificando' && (
         <p role="status" className="text-xs text-text-muted">Verificando este aparelho...</p>
@@ -83,12 +90,12 @@ export function AlertasPush({
           {push.ocupado ? 'Ligando...' : 'Ligar alertas'}
         </Button>
       )}
-      {situacao === 'ativa' && (
+      {(situacao === 'ativa' || push.consentiu) && (
         <Button
           type="button"
           variant="outline"
           className={classeBotao}
-          disabled={!online || push.ocupado}
+          disabled={push.ocupado}
           aria-busy={push.ocupado}
           onClick={() => void push.desligar()}
         >

@@ -3,11 +3,21 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
+import { useAssinaturaPush } from '../../hooks/useAssinaturaPush';
 import { useVinculoPush } from '../../hooks/useVinculoPush';
-import { ApiError } from '../../services/api/http';
+import { ApiError, tokenStorage } from '../../services/api/http';
 import { notificacoesPushApi } from '../../services/api/notificacoesPushApi';
 import { marcarEncerramento } from '../../utils/encerramentoPush';
 import { invalidarOperacoesPush } from '../../utils/operacoesPush';
+import {
+  lerConsentimentoPush,
+  lerEstadoPush,
+  lerIntencaoPush,
+  prepararEstadoPush,
+  registrarIntencaoPush,
+  registrarRecuperacaoPush,
+  registrarVinculo,
+} from '../../sw/estadoPush';
 import { MemoryRouter } from 'react-router-dom';
 import { TemaProvider } from '../../contexts/TemaContext';
 import { ModalPreferenciasPwa } from './ModalPreferenciasPwa';
@@ -101,6 +111,22 @@ function jaAssinado() {
   return (navegador.assinatura = novaAssinatura('https://push.exemplo/atual'));
 }
 
+async function aparelhoAutorizado(usuarioId = sessao.id) {
+  const assinatura = jaAssinado();
+  await autorizarAssinaturaPush(usuarioId);
+  return assinatura;
+}
+
+async function autorizarAssinaturaPush(usuarioId = 1) {
+  const intencao = (await registrarIntencaoPush(usuarioId, true)).identidade;
+  const estado = await prepararEstadoPush(intencao);
+  const confirmado = await registrarVinculo(
+    usuarioId, estado?.geracao, VINCULO_TESTE, new AbortController().signal, intencao, true,
+  );
+  if (!confirmado) throw new Error('Fixture de consentimento Push não foi confirmada.');
+  return { intencao, estado };
+}
+
 const tela = () => (
   <MemoryRouter>
     <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
@@ -118,12 +144,13 @@ beforeEach(() => {
   vi.clearAllMocks();
   invalidarOperacoesPush();
   sessao.id = 1;
+  tokenStorage.set('token-1');
   RECURSOS_BACKEND.webPush = true;
   prepararNavegador();
   api.chavePublica.mockResolvedValue({ publicKey: 'AQID_-8' });
   api.assinar.mockResolvedValue(undefined);
   api.cancelar.mockResolvedValue(undefined);
-  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE });
+  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
   api.preferencias.mockResolvedValue({
     categorias: [
       { codigo: 'VIAGENS', titulo: 'Viagens', descricao: 'Agendamento e mudanças.', push: true },
@@ -138,7 +165,163 @@ afterEach(() => {
   Object.assign(RECURSOS_BACKEND, recursosOriginais);
   semPush();
   for (const nome of ['onLine', 'locks']) delete (navigator as unknown as Record<string, unknown>)[nome];
+  tokenStorage.clear();
   localStorage.clear();
+});
+
+describe('Opt-out durante recuperação', () => {
+  it('interrompe retry sem assinatura local e ignora anúncio antigo de sucesso', async () => {
+    navegador.permissao = 'granted';
+    const { intencao } = await autorizarAssinaturaPush();
+    await registrarRecuperacaoPush(1, 'aguardando-retry', { intencao });
+    abrir();
+    await userEvent.click(await desligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+    window.dispatchEvent(new CustomEvent('fsph-push-change', { detail: 'estado-recuperacao' }));
+    await waitFor(() => expect(screen.getByText('Desligados')).toBeInTheDocument());
+    expect(api.assinar).not.toHaveBeenCalled();
+    expect(api.salvarPreferencia).not.toHaveBeenCalled();
+  });
+
+  it('impede que um status atrasado restaure o consentimento após desligar', async () => {
+    jaAssinado();
+    await autorizarAssinaturaPush();
+    let confirmar!: () => void;
+    api.situacao.mockReturnValueOnce(new Promise((resolve) => {
+      confirmar = () => resolve({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
+    }));
+    abrir();
+    await waitFor(() => expect(api.situacao).toHaveBeenCalledOnce());
+    await userEvent.click(await desligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+    await act(async () => confirmar());
+    expect(await ligar()).toBeInTheDocument();
+    expect(screen.queryByText('Ligados')).not.toBeInTheDocument();
+  });
+
+  it('reproduz a corrida entre ativação antiga e opt-out em outra aba', async () => {
+    jaAssinado();
+    await autorizarAssinaturaPush();
+
+    const opcoes = {
+      usuarioId: 1, online: true, permissao: 'granted' as const, solicitarPermissao: async () => 'granted' as const,
+    };
+    const abaA = renderHook(() => useAssinaturaPush(opcoes));
+    const abaB = renderHook(() => useAssinaturaPush(opcoes));
+    await waitFor(() => expect(api.situacao).toHaveBeenCalledTimes(2));
+
+    let liberarStatus!: () => void;
+    api.situacao.mockClear();
+    api.situacao.mockReturnValueOnce(new Promise((resolve) => {
+      liberarStatus = () => resolve({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
+    }));
+
+    let ativacao!: Promise<void>;
+    act(() => { ativacao = abaA.result.current.ligar(); });
+    await waitFor(() => expect(api.situacao).toHaveBeenCalledOnce());
+
+    let desativacao!: Promise<void>;
+    act(() => { desativacao = abaB.result.current.desligar(); });
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+
+    await act(async () => liberarStatus());
+    await act(async () => { await Promise.all([ativacao, desativacao]); });
+
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
+    expect((await lerEstadoPush())?.vinculo).toBeNull();
+    await waitFor(() => expect(abaA.result.current.situacao).not.toBe('ativa'));
+  });
+
+  it('opt-out aceito durante o pedido de permissão invalida a ativação antes de qualquer chamada à API', async () => {
+    let liberarPermissao!: (estado: 'granted') => void;
+    const solicitarPermissao = vi.fn(() => new Promise<'granted'>((resolve) => { liberarPermissao = resolve; }));
+    const opcoes = { usuarioId: 1, online: true, permissao: 'prompt' as const, solicitarPermissao };
+    const abaA = renderHook(() => useAssinaturaPush(opcoes));
+    const abaB = renderHook(() => useAssinaturaPush({ ...opcoes, solicitarPermissao: async () => 'granted' as const }));
+
+    let ativacao!: Promise<void>;
+    act(() => { ativacao = abaA.result.current.ligar(); });
+    expect(solicitarPermissao).toHaveBeenCalledOnce();
+    await waitFor(async () => expect(await lerIntencaoPush()).toMatchObject({ usuarioId: 1, ativo: true }));
+
+    let desativacao!: Promise<void>;
+    act(() => { desativacao = abaB.result.current.desligar(); });
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+    await act(async () => liberarPermissao('granted'));
+    await act(async () => { await Promise.all([ativacao, desativacao]); });
+
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
+    expect(api.situacao).not.toHaveBeenCalled();
+    expect(api.assinar).not.toHaveBeenCalled();
+    expect(navegador.assinar).not.toHaveBeenCalled();
+  });
+
+  it('encerra uma recuperação automática que conclui subscribe depois do opt-out', async () => {
+    navegador.permissao = 'granted';
+    await autorizarAssinaturaPush();
+    let liberarSubscribe!: () => void;
+    api.assinar.mockReturnValueOnce(new Promise<void>((resolve) => { liberarSubscribe = resolve; }));
+
+    renderHook(() => useVinculoPush(1));
+    await waitFor(() => expect(api.assinar).toHaveBeenCalledOnce());
+    abrir();
+    await userEvent.click(await desligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+
+    await act(async () => liberarSubscribe());
+    await waitFor(() => expect(navegador.assinatura).toBeNull());
+    await waitFor(() => expect(api.cancelar).toHaveBeenCalledWith(
+      'https://push.exemplo/novo', expect.objectContaining({ token: 'token-1', vinculo: VINCULO_TESTE }),
+    ));
+    expect((await lerEstadoPush())?.vinculo).toBeNull();
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
+  });
+
+  it('permite uma nova ativação explícita depois do opt-out', async () => {
+    jaAssinado();
+    await autorizarAssinaturaPush();
+    abrir();
+
+    await userEvent.click(await desligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+    await waitFor(() => expect(navegador.assinatura).toBeNull());
+
+    await userEvent.click(await ligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: true }));
+    expect((await lerEstadoPush())?.vinculo).toBe(VINCULO_TESTE);
+    expect(screen.getByText('Ligados')).toBeInTheDocument();
+  });
+
+  it('um sucesso persistido não ativa a interface quando a assinatura sumiu', async () => {
+    navegador.permissao = 'granted';
+    const { intencao } = await autorizarAssinaturaPush();
+    await registrarRecuperacaoPush(1, 'ativa', { intencao });
+    abrir();
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('fsph-push-change', { detail: 'estado-recuperacao' }));
+    });
+    expect(await ligar()).toBeEnabled();
+    expect(screen.queryByText('Ligados')).not.toBeInTheDocument();
+  });
+});
+
+describe('Expiração da recuperação', () => {
+  it('oferece ação manual após 30 segundos sem receber outro evento', async () => {
+    navegador.permissao = 'granted';
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    try {
+      const { intencao } = await autorizarAssinaturaPush();
+      await registrarRecuperacaoPush(1, 'recuperando', { intencao });
+      abrir();
+      await act(async () => undefined);
+      await act(async () => { await vi.advanceTimersByTimeAsync(29_999); });
+      expect(screen.getByText('Verificando este aparelho...')).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByRole('button', { name: 'Ligar alertas' })).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('Interruptor', () => {
@@ -173,8 +356,9 @@ describe('Ligar e desligar neste aparelho', () => {
     });
     expect(api.assinar).toHaveBeenCalledExactlyOnceWith(
       { endpoint: 'https://push.exemplo/novo', keys: { p256dh: 'chave-p256dh', auth: 'chave-auth' } },
-      expect.any(AbortSignal),
+      expect.any(AbortSignal), null,
     );
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: true });
     expect(screen.getByText('Ligados')).toBeInTheDocument();
   });
 
@@ -214,6 +398,17 @@ describe('Ligar e desligar neste aparelho', () => {
     expect(screen.queryByRole('button', { name: 'Ligar alertas' })).not.toBeInTheDocument();
   });
 
+  it('não apresenta a assinatura quando o servidor antigo não confirma as chaves', async () => {
+    await aparelhoAutorizado();
+    api.situacao.mockResolvedValueOnce({ ativa: true, vinculo: VINCULO_TESTE });
+    abrir();
+    expect(await screen.findByText(/Atualize o backend antes de ativar o frontend/)).toBeInTheDocument();
+    expect(screen.getByText('Desligados')).toBeInTheDocument();
+    expect((await lerEstadoPush())?.vinculo).toBeNull();
+    expect(api.assinar).not.toHaveBeenCalled();
+    expect(api.cancelar).not.toHaveBeenCalled();
+  });
+
   it('pedido fechado sem resposta: avisa e deixa tentar de novo', async () => {
     navegador.resposta = 'default';
     abrir();
@@ -245,18 +440,20 @@ describe('Ligar e desligar neste aparelho', () => {
   });
 
   it('desliga no servidor e no navegador', async () => {
-    const assinatura = jaAssinado();
+    const assinatura = await aparelhoAutorizado();
     abrir();
     await userEvent.click(await desligar());
     expect(await ligar()).toBeInTheDocument();
+    await waitFor(() => expect(api.cancelar).toHaveBeenCalledOnce());
     expect(api.cancelar).toHaveBeenCalledExactlyOnceWith(
-      'https://push.exemplo/atual', { signal: expect.any(AbortSignal) },
+      'https://push.exemplo/atual', { token: 'token-1', vinculo: VINCULO_TESTE, signal: expect.any(AbortSignal) },
     );
     expect(assinatura.unsubscribe).toHaveBeenCalledOnce();
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
   });
 
   it('desliga no aparelho mesmo se o servidor falhar', async () => {
-    const assinatura = jaAssinado();
+    const assinatura = await aparelhoAutorizado();
     api.cancelar.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
     await userEvent.click(await desligar());
@@ -264,38 +461,38 @@ describe('Ligar e desligar neste aparelho', () => {
     expect(assinatura.unsubscribe).toHaveBeenCalledOnce();
   });
 
-  it('se nada desligou, continua ligado e mostra o erro', async () => {
-    const assinatura = jaAssinado();
+  it('persiste a recusa e explica que a limpeza remota não foi confirmada', async () => {
+    const assinatura = await aparelhoAutorizado();
     assinatura.unsubscribe.mockRejectedValueOnce(new Error('falhou'));
     api.cancelar.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
     await userEvent.click(await desligar());
-    expect(await screen.findByText('Servidor indisponível.')).toBeInTheDocument();
-    expect(await desligar()).toBeInTheDocument();
+    expect(await screen.findByText(/O encerramento no servidor não foi confirmado/)).toBeInTheDocument();
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
   });
 });
 
 describe('Navegador que não confirma o encerramento', () => {
-  it('se o servidor também falhar e a assinatura continuar, segue ligado e mostra o erro', async () => {
-    const assinatura = jaAssinado();
+  it('suspende a apresentação mesmo se a assinatura continuar no navegador', async () => {
+    const assinatura = await aparelhoAutorizado();
     assinatura.unsubscribe.mockResolvedValue(false);
     api.cancelar.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
     await userEvent.click(await desligar());
-    expect(await screen.findByText('Servidor indisponível.')).toBeInTheDocument();
-    expect(await desligar()).toBeInTheDocument();
-    expect(screen.getByText('Ligados')).toBeInTheDocument();
+    expect(await screen.findByText(/O encerramento no servidor não foi confirmado/)).toBeInTheDocument();
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
+    expect(screen.queryByText('Ligados')).not.toBeInTheDocument();
   });
 
   it('se o servidor cancelou, fica desligado', async () => {
-    jaAssinado().unsubscribe.mockResolvedValue(false);
+    (await aparelhoAutorizado()).unsubscribe.mockResolvedValue(false);
     abrir();
     await userEvent.click(await desligar());
     expect(await ligar()).toBeInTheDocument();
   });
 
   it('se a assinatura já não existe mais, fica desligado mesmo sem o servidor', async () => {
-    jaAssinado().unsubscribe.mockImplementation(async () => {
+    (await aparelhoAutorizado()).unsubscribe.mockImplementation(async () => {
       navegador.assinatura = null;
       return false;
     });
@@ -347,7 +544,7 @@ describe('Operações ao mesmo tempo', () => {
   });
 
   it('desligar em uma não remove a assinatura que a outra acabou de criar', async () => {
-    const antiga = jaAssinado();
+    const antiga = await aparelhoAutorizado();
     const { aba: a } = abrirAba();
     const botaoA = await a.findByRole('button', { name: 'Desligar neste aparelho', hidden: true });
     api.situacao.mockResolvedValueOnce({ ativa: false });
@@ -377,7 +574,10 @@ describe('Operações ao mesmo tempo', () => {
     api.assinar.mockReturnValueOnce(new Promise<void>((resolve) => {
       registrar = () => { registrada = true; resolve(); };
     }));
-    api.situacao.mockImplementation(async () => ({ ativa: registrada, ...(registrada ? { vinculo: VINCULO_TESTE } : {}) }));
+    api.situacao.mockImplementation(async () => ({
+      ativa: registrada,
+      ...(registrada ? { vinculo: VINCULO_TESTE, chavesCorrespondem: true } : {}),
+    }));
     const { aba } = abrirAba();
     fireEvent.click(await aba.findByRole('button', { name: 'Ligar alertas', hidden: true }));
     await waitFor(() => expect(api.assinar).toHaveBeenCalledOnce());
@@ -400,7 +600,7 @@ describe('Operações ao mesmo tempo', () => {
     unmount();
 
     const { aba: reaberta } = abrirAba();
-    expect(await reaberta.findByText('Verificando este aparelho...')).toBeInTheDocument();
+    expect(reaberta.getByText('Verificando este aparelho...')).toBeInTheDocument();
     await act(async () => registrar());
     expect(await reaberta.findByText('Ligados')).toBeInTheDocument();
     expect(navegador.assinar).toHaveBeenCalledOnce();
@@ -429,7 +629,7 @@ describe('Navegador sem Web Locks', () => {
 
 describe('Encerramento que ficou marcado ao sair', () => {
   it('é cumprido antes de mostrar a situação, mesmo que o servidor ainda diga que vale', async () => {
-    const antiga = jaAssinado();
+    const antiga = await aparelhoAutorizado();
     marcarEncerramento();
     abrir();
     expect(await ligar()).toBeInTheDocument();
@@ -442,7 +642,7 @@ describe('Encerramento que ficou marcado ao sair', () => {
     ['responde false', async () => false],
     ['dá erro', async () => { throw new Error('texto do navegador'); }],
   ])('se o navegador %s, avisa e deixa tentar de novo', async (_, falha) => {
-    const antiga = jaAssinado();
+    const antiga = await aparelhoAutorizado();
     antiga.unsubscribe.mockImplementationOnce(falha);
     marcarEncerramento();
     abrir();
@@ -503,7 +703,8 @@ describe('Estado do aparelho', () => {
     const todosDialogs = screen.getAllByRole('dialog', { name: 'Preferências do Aplicativo' });
     const segundo = todosDialogs.find((d) => !dialogs.includes(d))!;
     fireEvent.click(within(segundo).getByRole('tab', { name: 'Dispositivo & Permissões' }));
-    const botoes = await screen.findAllByRole('button', { name: 'Ligar alertas', hidden: true });
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Ligar alertas', hidden: true })).toHaveLength(2));
+    const botoes = screen.getAllByRole('button', { name: 'Ligar alertas', hidden: true });
     expect(botoes).toHaveLength(2);
     navegador.permissao = 'granted';
     fireEvent(window, new Event('focus'));
@@ -519,23 +720,38 @@ describe('Estado do aparelho', () => {
     expect(api.situacao).not.toHaveBeenCalled();
   });
 
+  it('lê falha de recuperação persistida ao montar e oferece ação manual sem ficar verificando', async () => {
+    navegador.permissao = 'granted';
+    const { intencao } = await autorizarAssinaturaPush();
+    expect(await registrarRecuperacaoPush(1, 'falha', { intencao })).toBe(true);
+
+    abrir();
+
+    expect(await screen.findByText(/A assinatura ainda não foi recuperada/)).toBeInTheDocument();
+    expect(await ligar()).toBeEnabled();
+    expect(screen.queryByText('Verificando este aparelho...')).not.toBeInTheDocument();
+    expect(api.situacao).not.toHaveBeenCalled();
+  });
+
   it('assinatura de outra conta: aparece desligado e, ao ligar, cria uma nova', async () => {
     const antiga = jaAssinado();
     api.situacao.mockImplementation(async (endpoint) => ({
       ativa: endpoint === 'https://push.exemplo/novo' && api.assinar.mock.calls.length > 0,
-      ...(endpoint === 'https://push.exemplo/novo' && api.assinar.mock.calls.length > 0 ? { vinculo: VINCULO_TESTE } : {}),
+      ...(endpoint === 'https://push.exemplo/novo' && api.assinar.mock.calls.length > 0
+        ? { vinculo: VINCULO_TESTE, chavesCorrespondem: true }
+        : {}),
     }));
     abrir();
     await userEvent.click(await ligar());
     await desligar();
     expect(antiga.unsubscribe).toHaveBeenCalledOnce();
     expect(api.assinar).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ endpoint: 'https://push.exemplo/novo' }), expect.any(AbortSignal),
+      expect.objectContaining({ endpoint: 'https://push.exemplo/novo' }), expect.any(AbortSignal), null,
     );
   });
 
   it('não conseguiu conferir: avisa e permite tentar de novo', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     api.situacao.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
     await userEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }));
@@ -544,14 +760,14 @@ describe('Estado do aparelho', () => {
   });
 
   it('permissão revogada nas configurações: a tela acompanha ao voltar', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     abrir();
     await desligar();
     navegador.permissao = 'denied';
     navegador.assinatura = null;
     fireEvent(window, new Event('focus'));
     expect(await screen.findByText('Bloqueados')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Desligar neste aparelho' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Desligar neste aparelho' })).toBeEnabled();
   });
 
   it('navegador sem suporte: explica e mantém as categorias', async () => {
@@ -571,10 +787,10 @@ describe('Estado do aparelho', () => {
   });
 
   it('sem conexão: não consulta nada e volta sozinho quando conectar', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     definir(navigator, 'onLine', false);
     abrir();
-    expect(screen.getByText(/Sem conexão. Conecte-se/)).toBeInTheDocument();
+    expect(screen.getByText(/Sem conexão. Você pode desligar/)).toBeInTheDocument();
     expect(api.situacao).not.toHaveBeenCalled();
     expect(api.preferencias).not.toHaveBeenCalled();
 
@@ -584,20 +800,20 @@ describe('Estado do aparelho', () => {
     expect(await screen.findByLabelText(/Viagens/)).toBeEnabled();
   });
 
-  it('ao cair a conexão, bloqueia as mudanças', async () => {
-    jaAssinado();
+  it('permite desligar localmente sem rede e bloqueia alterações de categorias', async () => {
+    await aparelhoAutorizado();
     abrir();
     const botao = await desligar();
     const categoria = await screen.findByLabelText(/Viagens/);
     fireEvent(window, new Event('offline'));
-    expect(botao).toBeDisabled();
+    expect(botao).toBeEnabled();
     expect(categoria).toBeDisabled();
   });
 });
 
 describe('Troca de conta', () => {
   it('confere de novo e não mostra as categorias da conta anterior', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     const { rerender } = abrir();
     await desligar();
     await screen.findByLabelText(/Viagens/);

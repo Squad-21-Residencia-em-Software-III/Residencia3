@@ -23,9 +23,9 @@ O usuário é sempre o da sessão. Nenhuma rota aceita id de usuário, e um camp
 | Rota | Corpo | Respostas |
 |---|---|---|
 | `GET /vapid-public-key` | — | `200 { publicKey }` · `503` desligado |
-| `POST /subscribe` | `{ endpoint, keys: { p256dh, auth } }` | `201` criada · `204` renovada · `400` · `409 PUSH_ENDPOINT_EM_USO` · `409 PUSH_LIMITE_DISPOSITIVOS` · `503` |
-| `POST /subscribe/status` | `{ endpoint }` | `200 { ativa }` |
-| `DELETE /unsubscribe` | `{ endpoint }` | `204`, também quando repetido |
+| `POST /subscribe` | `{ endpoint, keys: { p256dh, auth }, vinculoEsperado? }` | `201` criada · `204` renovada · `400` · `409 PUSH_ENDPOINT_EM_USO` · `409 PUSH_LIMITE_DISPOSITIVOS` · `409 PUSH_VINCULO_ALTERADO` · `503` |
+| `POST /subscribe/status` | `{ endpoint, keys? }` | `200` com situação, vínculo opaco e comparação de chaves quando solicitada para inscrição própria ativa |
+| `DELETE /unsubscribe` | `{ endpoint, vinculo? }` | `204`, inclusive quando a geração indicada já não existe |
 | `GET /preferencias` | — | `200 { categorias: [{ codigo, titulo, descricao, push }] }` |
 | `PATCH /preferencias/:codigo` | `{ push: boolean }` | `200` com a categoria · `404` fora do perfil |
 
@@ -35,6 +35,7 @@ O usuário é sempre o da sessão. Nenhuma rota aceita id de usuário, e um camp
   - O limite é de 5 aparelhos ativos, aplicado pelo gatilho da SCRUM-236 e seguro com requisições simultâneas. A mensagem que a tela mostra fica em `erro`.
 - **Endpoint (SSRF):** a API faz requisições para o endpoint informado pelo cliente. Por isso só aceita `https` na porta 443, sem usuário e senha na URL e em um host da lista acima. O enviador confere de novo antes de cada envio e não segue redirecionamentos.
 - **`unsubscribe`:** apaga a linha (as chaves não ficam guardadas sem uso) e só a do próprio usuário. Funciona também com o push desligado.
+- **Concorrência:** `vinculoEsperado` condiciona a inscrição à geração ativa observada (`null` exige que não exista uma ativa). O cancelamento com `vinculo` apaga somente a geração correspondente. A [SCRUM-238](scrum-238-contrato-push.md) descreve o ciclo no aparelho.
 - **Limite por usuário:** 30 alterações por minuto em `subscribe`, `status`, `unsubscribe` e `PATCH preferencias`, além do limite geral por IP.
 
 ## Categorias por perfil (`constants/categoriasNotificacao.ts`)

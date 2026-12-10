@@ -12,6 +12,7 @@ import { notificacoesPushApi } from '../services/api/notificacoesPushApi';
 import { PERFIS } from '../types/usuario';
 import { AuthProvider, useAuth } from './AuthContext';
 import { instalarArmazenamentoPushTeste, criarTravasPushTeste, VINCULO_TESTE } from '../sw/fixturesPush';
+import { prepararEstadoPush, registrarIntencaoPush, registrarVinculo } from '../sw/estadoPush';
 
 vi.mock('../services/api/authApi', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn() } }));
 vi.mock('../services/api/notificacoesPushApi', () => ({
@@ -127,7 +128,7 @@ beforeEach(() => {
   api.chavePublica.mockResolvedValue({ publicKey: 'AQID' });
   api.assinar.mockResolvedValue(undefined);
   api.cancelar.mockResolvedValue(undefined);
-  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE });
+  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
   api.preferencias.mockResolvedValue({ categorias: [{ codigo: 'VIAGENS', titulo: 'Viagens', push: true }] });
 });
 
@@ -143,8 +144,17 @@ afterEach(() => {
 async function abrirLigado() {
   permissao = 'granted';
   assinatura = novaAssinatura('https://push.exemplo/atual');
+  await autorizarAssinaturaPush();
   abrir();
   await screen.findByRole('button', { name: 'Desligar neste aparelho' });
+}
+
+async function autorizarAssinaturaPush(usuarioId = 1) {
+  const intencao = (await registrarIntencaoPush(usuarioId, true)).identidade;
+  const estado = await prepararEstadoPush(intencao);
+  if (!(await registrarVinculo(
+    usuarioId, estado?.geracao, VINCULO_TESTE, new AbortController().signal, intencao, true,
+  ))) throw new Error('Fixture de consentimento Push não foi confirmada.');
 }
 
 const fimDaSessao = {
@@ -154,7 +164,7 @@ const fimDaSessao = {
 };
 
 describe.each(Object.entries(fimDaSessao))('%s durante a ativação', (_, encerrar) => {
-  it('com o registro no servidor pendente, desfaz no navegador e no servidor', async () => {
+  it('com o registro pendente, encerra no navegador sem cancelar geração não confirmada', async () => {
     api.assinar.mockReturnValueOnce(new Promise(() => undefined));
     abrir();
     await clicar('Ligar alertas');
@@ -163,9 +173,7 @@ describe.each(Object.entries(fimDaSessao))('%s durante a ativação', (_, encerr
     await encerrar();
     expect(screen.queryByText('Alertas neste aparelho')).not.toBeInTheDocument();
     await waitFor(() => expect(assinatura).toBeNull());
-    expect(api.cancelar).toHaveBeenCalledWith(
-      'https://push.exemplo/novo', expect.objectContaining({ token: 'token-1' }),
-    );
+    expect(api.cancelar).not.toHaveBeenCalled();
   });
 
   it('com o navegador ainda assinando, não registra no servidor', async () => {
@@ -233,7 +241,7 @@ describe('Sair da conta', () => {
     expect(tokenStorage.get()).toBeNull();
     await waitFor(() => expect(assinatura).toBeNull());
     expect(api.cancelar).toHaveBeenCalledExactlyOnceWith(
-      'https://push.exemplo/atual', expect.objectContaining({ token: 'token-1' }),
+      'https://push.exemplo/atual', expect.objectContaining({ token: 'token-1', vinculo: VINCULO_TESTE }),
     );
   });
 
@@ -270,6 +278,7 @@ describe('Navegador que falha ao sair', () => {
     let resistir = true;
     permissao = 'granted';
     assinatura = novaAssinatura('https://push.exemplo/atual');
+    await autorizarAssinaturaPush();
     const encerrar = assinatura.unsubscribe;
     assinatura.unsubscribe = () => (resistir ? falha() : encerrar());
     const tela = abrir();
@@ -340,6 +349,7 @@ describe('Sem sair da conta', () => {
   it('fechar o aplicativo mantém os alertas', async () => {
     permissao = 'granted';
     assinatura = novaAssinatura('https://push.exemplo/atual');
+    await autorizarAssinaturaPush();
     const { unmount } = abrir();
     await screen.findByRole('button', { name: 'Desligar neste aparelho' });
     unmount();

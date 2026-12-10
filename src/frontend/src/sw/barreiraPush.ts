@@ -81,7 +81,7 @@ async function comTrava<T>(acao: () => Promise<T>): Promise<T> {
  * Mensagem sem geração anterior só suspende a apresentação (não encerra uma
  * assinatura possivelmente nova). A aba autora registra o encerramento real.
  */
-export async function suspenderBarreira(pedido: SuspensaoPush, viaMensagem = false): Promise<boolean> {
+export async function suspenderBarreira(pedido: SuspensaoPush, viaMensagem = false, exigirAnterior = false): Promise<boolean> {
   const anterior = pedido.anterior ?? ultima;
   const manual = pedido.encerramento && (!viaMensagem || pedido.anterior !== null);
   const manualPendente = manual || encerramentoPendenteEmMemoria();
@@ -91,6 +91,7 @@ export async function suspenderBarreira(pedido: SuspensaoPush, viaMensagem = fal
     const aplicado = await comTrava(async () => {
       const atual = await lerRegistro();
       if (atual?.geracao === pedido.geracao) return false;
+      if (exigirAnterior && (pedido.anterior === null ? atual !== null : atual?.geracao !== pedido.anterior)) return false;
       if (viaMensagem && pedido.anterior !== null && atual && atual.geracao !== pedido.anterior) return false;
       await gravar({ geracao: pedido.geracao, encerramento: manualPendente || atual?.encerramento === true });
       return true;
