@@ -32,6 +32,8 @@ import { useMediaQuery } from '../hooks/useMediaQuery';
 import { usePermissao } from '../utils/permissoes';
 import type { Permissao } from '../utils/permissoes';
 
+type ModalRapidoHome = 'solicitacao' | 'abastecimento' | 'multa' | 'manutencao';
+
 const ATALHOS = [
   {
     id: 'solicitacoes',
@@ -66,9 +68,6 @@ const ATALHOS = [
     permissao: 'manutencoes.gerenciar',
   },
 ] as const;
-
-type ModalRapido = 'solicitacao' | 'abastecimento' | 'multa' | 'manutencao';
-const MODAIS_RAPIDOS: ModalRapido[] = ['solicitacao', 'abastecimento', 'multa', 'manutencao'];
 
 function formatarDataHoraCurta(iso?: string | null): string | null {
   if (!iso) return null;
@@ -136,17 +135,40 @@ export default function HomePage() {
     podeRegistrarAbastecimento,
     podeCriarMulta,
     podeCriarManutencao,
+    autorizacao?.versao_autorizacao,
+    autorizacao?.classe.versao_permissoes,
+    podeNaFrota('abastecimentos.registrar', 'ADMINISTRATIVA'),
+    podeNaFrota('abastecimentos.registrar', 'SVO'),
+    autorizacao
+      ? temCapacidade('multas.criar', { operacao: 'ADM' })
+      : podeNaFrota('multas.gerenciar', 'ADMINISTRATIVA'),
+    autorizacao
+      ? temCapacidade('multas.criar', { operacao: 'SVO' })
+      : podeNaFrota('multas.gerenciar', 'SVO'),
+    autorizacao
+      ? temCapacidade('manutencoes.criar', { operacao: 'ADM' })
+      : podeNaFrota('manutencoes.gerenciar', 'ADMINISTRATIVA'),
+    autorizacao
+      ? temCapacidade('manutencoes.criar', { operacao: 'SVO' })
+      : podeNaFrota('manutencoes.gerenciar', 'SVO'),
   ]);
   const contextoOperacaoRef = useRef(contextoOperacao);
+  const paginaMontadaRef = useRef(false);
+  const sequenciaModalRapidoRef = useRef(0);
+  const aberturaModalRapidoRef = useRef<
+    Partial<Record<ModalRapidoHome, { id: number; contexto: string }>>
+  >({});
   const idRecarregamentoRef = useRef(0);
   const idFilaRef = useRef(0);
   const filaEmAndamentoRef = useRef(false);
   const sequenciaSessaoAnaliseRef = useRef(0);
   const timerFeedbackRef = useRef<number | null>(null);
   const atalhos = ATALHOS.filter((atalho) => {
+    if (atalho.id === 'solicitacoes') return podeCriarSolicitacao;
+    if (atalho.id === 'abastecimento') return podeRegistrarAbastecimento;
     if (atalho.id === 'multas') return podeCriarMulta;
     if (atalho.id === 'manutencoes') return podeCriarManutencao;
-    return pode(atalho.permissao);
+    return false;
   });
   /** Só navega para telas que o perfil pode abrir. */
   const irPara = (rota: string, permissao: Permissao) =>
@@ -163,38 +185,12 @@ export default function HomePage() {
   const [modalAbastecimentoAberto, setModalAbastecimentoAberto] = useState(false);
   const [modalMultaAberto, setModalMultaAberto] = useState(false);
   const [modalManutencaoAberto, setModalManutencaoAberto] = useState(false);
-  const aberturaModalRapidoRef = useRef<Record<ModalRapido, number>>({
+  const [aberturasModalRapido, setAberturasModalRapido] = useState<Record<ModalRapidoHome, number>>({
     solicitacao: 0,
     abastecimento: 0,
     multa: 0,
     manutencao: 0,
   });
-  const abrirModalRapido = useCallback((modal: ModalRapido) => {
-    aberturaModalRapidoRef.current[modal] += 1;
-    if (modal === 'solicitacao') setModalNovaSolicitacaoAberto(true);
-    else if (modal === 'abastecimento') setModalAbastecimentoAberto(true);
-    else if (modal === 'multa') setModalMultaAberto(true);
-    else setModalManutencaoAberto(true);
-  }, []);
-  const fecharModalRapido = useCallback((modal: ModalRapido, abertura: number) => {
-    if (aberturaModalRapidoRef.current[modal] !== abertura) return;
-    aberturaModalRapidoRef.current[modal] += 1;
-    if (modal === 'solicitacao') setModalNovaSolicitacaoAberto(false);
-    else if (modal === 'abastecimento') setModalAbastecimentoAberto(false);
-    else if (modal === 'multa') setModalMultaAberto(false);
-    else setModalManutencaoAberto(false);
-  }, []);
-  const invalidarModaisRapidos = useCallback(() => {
-    for (const modal of MODAIS_RAPIDOS) aberturaModalRapidoRef.current[modal] += 1;
-    setModalNovaSolicitacaoAberto(false);
-    setModalAbastecimentoAberto(false);
-    setModalMultaAberto(false);
-    setModalManutencaoAberto(false);
-  }, []);
-  const aberturaSolicitacao = aberturaModalRapidoRef.current.solicitacao;
-  const aberturaAbastecimento = aberturaModalRapidoRef.current.abastecimento;
-  const aberturaMulta = aberturaModalRapidoRef.current.multa;
-  const aberturaManutencao = aberturaModalRapidoRef.current.manutencao;
   const [solicitacaoEmAnalise, setSolicitacaoEmAnalise] = useState<SolicitacaoViagem | null>(null);
   const [mensagemFeedback, setMensagemFeedback] = useState<string | null>(null);
 
@@ -209,6 +205,47 @@ export default function HomePage() {
     }, 5000);
   }, []);
 
+  const contextoEstaAtivo = useCallback(
+    (contexto: string) =>
+      paginaMontadaRef.current && contextoOperacaoRef.current === contexto,
+    [],
+  );
+
+  const podeAbrirModalRapido = (tipo: ModalRapidoHome) => {
+    if (tipo === 'solicitacao') return podeCriarSolicitacao;
+    if (tipo === 'abastecimento') return podeRegistrarAbastecimento;
+    if (tipo === 'multa') return podeCriarMulta;
+    return podeCriarManutencao;
+  };
+
+  const abrirModalRapido = (tipo: ModalRapidoHome) => {
+    if (!podeAbrirModalRapido(tipo)) return;
+    const id = ++sequenciaModalRapidoRef.current;
+    aberturaModalRapidoRef.current[tipo] = { id, contexto: contextoOperacao };
+    setAberturasModalRapido((atuais) => ({ ...atuais, [tipo]: id }));
+    if (tipo === 'solicitacao') setModalNovaSolicitacaoAberto(true);
+    else if (tipo === 'abastecimento') setModalAbastecimentoAberto(true);
+    else if (tipo === 'multa') setModalMultaAberto(true);
+    else setModalManutencaoAberto(true);
+  };
+
+  const fecharModalRapido = (tipo: ModalRapidoHome, id: number) => {
+    const abertura = aberturaModalRapidoRef.current[tipo];
+    if (
+      !paginaMontadaRef.current ||
+      !abertura ||
+      abertura.id !== id ||
+      abertura.contexto !== contextoOperacaoRef.current
+    ) {
+      return;
+    }
+    delete aberturaModalRapidoRef.current[tipo];
+    if (tipo === 'solicitacao') setModalNovaSolicitacaoAberto(false);
+    else if (tipo === 'abastecimento') setModalAbastecimentoAberto(false);
+    else if (tipo === 'multa') setModalMultaAberto(false);
+    else setModalManutencaoAberto(false);
+  };
+
   useEffect(() => {
     return () => {
       if (timerFeedbackRef.current !== null) {
@@ -217,9 +254,18 @@ export default function HomePage() {
     };
   }, []);
 
+  useEffect(() => {
+    paginaMontadaRef.current = true;
+    return () => {
+      paginaMontadaRef.current = false;
+      aberturaModalRapidoRef.current = {};
+    };
+  }, []);
+
   useLayoutEffect(() => {
     if (contextoOperacaoRef.current === contextoOperacao) return;
     contextoOperacaoRef.current = contextoOperacao;
+    aberturaModalRapidoRef.current = {};
     idRecarregamentoRef.current += 1;
     idFilaRef.current += 1;
     filaEmAndamentoRef.current = false;
@@ -234,11 +280,14 @@ export default function HomePage() {
     setErroMetricas(null);
     setErroSolicitacoes(null);
     setSolicitacaoEmAnalise(null);
-    invalidarModaisRapidos();
+    setModalNovaSolicitacaoAberto(false);
+    setModalAbastecimentoAberto(false);
+    setModalMultaAberto(false);
+    setModalManutencaoAberto(false);
     setMensagemFeedback(null);
     setCarregando(gerencial);
     setCarregandoFila(gerencial);
-  }, [contextoOperacao, gerencial, invalidarModaisRapidos]);
+  }, [contextoOperacao, gerencial]);
 
   const carregarDados = useCallback(async () => {
     const contexto = contextoOperacao;
@@ -333,7 +382,7 @@ export default function HomePage() {
   const handleSalvarNovaSolicitacao = async (nova: NovaSolicitacaoApiInput) => {
     const contexto = contextoOperacao;
     const criada = await solicitacoesApi.criar(nova);
-    if (contextoOperacaoRef.current !== contexto) return;
+    if (!contextoEstaAtivo(contexto)) return;
     exibirFeedback(`Solicitação #${criada.id} cadastrada com sucesso! Aguardando análise.`);
     void carregarDados();
   };
@@ -710,15 +759,10 @@ export default function HomePage() {
                   {atalhos.map((atalho) => {
                     const Icone = atalho.icone;
                     const handleClick = () => {
-                      if (atalho.id === 'solicitacoes') {
-                        abrirModalRapido('solicitacao');
-                      } else if (atalho.id === 'abastecimento') {
-                        abrirModalRapido('abastecimento');
-                      } else if (atalho.id === 'multas') {
-                        abrirModalRapido('multa');
-                      } else if (atalho.id === 'manutencoes') {
-                        abrirModalRapido('manutencao');
-                      }
+                      if (atalho.id === 'solicitacoes') abrirModalRapido('solicitacao');
+                      else if (atalho.id === 'abastecimento') abrirModalRapido('abastecimento');
+                      else if (atalho.id === 'multas') abrirModalRapido('multa');
+                      else if (atalho.id === 'manutencoes') abrirModalRapido('manutencao');
                     };
                     return (
                       <button
@@ -1062,15 +1106,10 @@ export default function HomePage() {
                 {atalhos.map((atalho) => {
                   const Icone = atalho.icone;
                   const handleClick = () => {
-                    if (atalho.id === 'solicitacoes') {
-                      abrirModalRapido('solicitacao');
-                    } else if (atalho.id === 'abastecimento') {
-                      abrirModalRapido('abastecimento');
-                    } else if (atalho.id === 'multas') {
-                      abrirModalRapido('multa');
-                    } else if (atalho.id === 'manutencoes') {
-                      abrirModalRapido('manutencao');
-                    }
+                    if (atalho.id === 'solicitacoes') abrirModalRapido('solicitacao');
+                    else if (atalho.id === 'abastecimento') abrirModalRapido('abastecimento');
+                    else if (atalho.id === 'multas') abrirModalRapido('multa');
+                    else if (atalho.id === 'manutencoes') abrirModalRapido('manutencao');
                   };
                   return (
                     <button
@@ -1205,15 +1244,10 @@ export default function HomePage() {
               {atalhos.map((atalho) => {
                 const Icone = atalho.icone;
                 const handleClick = () => {
-                  if (atalho.id === 'solicitacoes') {
-                    abrirModalRapido('solicitacao');
-                  } else if (atalho.id === 'abastecimento') {
-                    abrirModalRapido('abastecimento');
-                  } else if (atalho.id === 'multas') {
-                    abrirModalRapido('multa');
-                  } else if (atalho.id === 'manutencoes') {
-                    abrirModalRapido('manutencao');
-                  }
+                  if (atalho.id === 'solicitacoes') abrirModalRapido('solicitacao');
+                  else if (atalho.id === 'abastecimento') abrirModalRapido('abastecimento');
+                  else if (atalho.id === 'multas') abrirModalRapido('multa');
+                  else if (atalho.id === 'manutencoes') abrirModalRapido('manutencao');
                 };
                 return (
                   <button
@@ -1299,7 +1333,7 @@ export default function HomePage() {
       {/* Modal Reutilizado de Nova Solicitação */}
       {modalNovaSolicitacaoAberto && podeCriarSolicitacao && (
         <ModalNovaSolicitacao
-          onClose={() => fecharModalRapido('solicitacao', aberturaSolicitacao)}
+          onClose={() => fecharModalRapido('solicitacao', aberturasModalRapido.solicitacao)}
           onSalvar={handleSalvarNovaSolicitacao}
         />
       )}
@@ -1307,7 +1341,7 @@ export default function HomePage() {
       {/* Modal Reutilizado de Registrar Abastecimento */}
       {modalAbastecimentoAberto && podeRegistrarAbastecimento && (
         <ModalAbastecimento
-          onClose={() => fecharModalRapido('abastecimento', aberturaAbastecimento)}
+          onClose={() => fecharModalRapido('abastecimento', aberturasModalRapido.abastecimento)}
           filtrarVeiculo={filtrarVeiculoAbastecimento}
           onSalvar={async (novo: NovoAbastecimentoInput) => {
             const contexto = contextoOperacao;
@@ -1320,7 +1354,7 @@ export default function HomePage() {
               valor_total: novo.valor_total,
               posto_combustivel: novo.posto_combustivel || 'Posto Credenciado',
             });
-            if (contextoOperacaoRef.current !== contexto) return;
+            if (!contextoEstaAtivo(contexto)) return;
             exibirFeedback(
               `Abastecimento ABS-${String(criado.id).padStart(4, '0')} registrado com sucesso!`,
             );
@@ -1332,12 +1366,12 @@ export default function HomePage() {
       {/* Modal Reutilizado de Registrar Multa */}
       {modalMultaAberto && podeCriarMulta && (
         <ModalMulta
-          onClose={() => fecharModalRapido('multa', aberturaMulta)}
+          onClose={() => fecharModalRapido('multa', aberturasModalRapido.multa)}
           filtrarVeiculo={filtrarVeiculoMulta}
           onSalvar={async (dados: NovaMultaInput) => {
             const contexto = contextoOperacao;
             const salva = await multasApi.criar(dados);
-            if (contextoOperacaoRef.current !== contexto) return salva;
+            if (!contextoEstaAtivo(contexto)) return salva;
             exibirFeedback(`Multa #${salva.id} registrada com sucesso!`);
             void carregarDados();
             return salva;
@@ -1348,10 +1382,10 @@ export default function HomePage() {
       {/* Modal Reutilizado de Nova Manutenção */}
       {modalManutencaoAberto && podeCriarManutencao && (
         <ModalNovaManutencao
-          onClose={() => fecharModalRapido('manutencao', aberturaManutencao)}
+          onClose={() => fecharModalRapido('manutencao', aberturasModalRapido.manutencao)}
           filtrarVeiculo={filtrarVeiculoManutencao}
           onSalvo={(criada) => {
-            if (contextoOperacaoRef.current !== contextoOperacao) return;
+            if (!contextoEstaAtivo(contextoOperacao)) return;
             exibirFeedback(`Manutenção #${criada.id} registrada com sucesso!`);
             void carregarDados();
           }}

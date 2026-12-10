@@ -258,36 +258,16 @@ export default function ViagensPage() {
 }
 
 function ViagensPageInterna() {
+  const { carregando: carregandoSessao, carregandoAutorizacao } = useAuth();
   const { pode, abasDeViagens } = usePermissao();
   const abas = abasDeViagens();
-  const { ativa, mudar } = useAbaOperacao(abas);
-  const [searchParams, setSearchParams] = useSearchParams();
-  const [avisoViagemIndisponivel, setAvisoViagemIndisponivel] = useState(false);
-  const { carregando: carregandoAuth } = useAuth();
-  useEffect(() => {
-    if (carregandoAuth || (!searchParams.has('viagem') && !searchParams.has('solicitacao'))) return;
-    if (!abas.includes('ADMINISTRATIVA')) {
-      setAvisoViagemIndisponivel(true);
-      const proximos = new URLSearchParams(searchParams);
-      proximos.delete('viagem');
-      proximos.delete('solicitacao');
-      setSearchParams(proximos, { replace: true });
-      return;
-    }
-    if (ativa !== 'ADMINISTRATIVA') {
-      mudar('ADMINISTRATIVA');
-    }
-  }, [abas, ativa, carregandoAuth, mudar, searchParams, setSearchParams]);
+  const { ativa, mudar } = useAbaOperacao(abas, { priorizarAdministrativaComAlvo: true });
   const { filtros, atualizarFiltros } = useFiltrosPorOperacao(ativa, FILTROS_INICIAIS);
   const [filaExcecoesAberta, setFilaExcecoesAberta] = useState(false);
   const [exibirPendencias, setExibirPendencias] = useState(false);
   const [totalPendencias, setTotalPendencias] = useState<string | null>(null);
 
-  if (!ativa) {
-    return avisoViagemIndisponivel ? (
-      <div className="p-4"><Alert tone="warning">Viagem indisponível para consulta.</Alert></div>
-    ) : null;
-  }
+  if (!ativa) return null;
 
   // O Gestor SVO só acompanha, no Administrativo, as viagens que ele mesmo pediu (SCRUM-179)
   const somenteProprias =
@@ -300,7 +280,6 @@ function ViagensPageInterna() {
 
   return (
     <div className="grid w-full min-w-0 gap-5">
-      {avisoViagemIndisponivel && <Alert tone="warning">Viagem indisponível para consulta.</Alert>}
       {mostrarBarraTopo && (
         <div className="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
           <SeletorOperacao
@@ -331,6 +310,8 @@ function ViagensPageInterna() {
       <div key={ativa} className="animate-tab-fade">
         <PainelViagens
           operacao={ativa}
+          temAcessoAdministrativo={abas.includes('ADMINISTRATIVA')}
+          autenticacaoPronta={!carregandoSessao && !carregandoAutorizacao}
           somenteProprias={somenteProprias}
           filtros={filtros}
           atualizarFiltros={atualizarFiltros}
@@ -346,6 +327,8 @@ function ViagensPageInterna() {
 
 interface PainelViagensProps {
   operacao: TipoOperacaoViagem;
+  temAcessoAdministrativo: boolean;
+  autenticacaoPronta: boolean;
   /** Só as viagens pedidas pelo próprio usuário, sem ações de gestão. */
   somenteProprias: boolean;
   filtros: FiltrosViagens;
@@ -358,6 +341,8 @@ interface PainelViagensProps {
 
 function PainelViagens({
   operacao,
+  temAcessoAdministrativo,
+  autenticacaoPronta,
   somenteProprias,
   filtros,
   atualizarFiltros,
@@ -460,54 +445,8 @@ function PainelViagens({
   }, [location.state, podeAgendar]);
   const [chaveDetalhes, setChaveDetalhes] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkProcessadoRef = useRef<string | null>(null);
   const cargaViagensRef = useRef(0);
-
-  useEffect(() => {
-    if (operacao !== 'ADMINISTRATIVA') return;
-    const viagemParam = searchParams.get('viagem');
-    const solicitacaoParam = searchParams.get('solicitacao');
-    if (viagemParam === null && solicitacaoParam === null) return;
-    if (carregando || erroCarga) return;
-
-    const parseIdPositivo = (raw: string | null): number | null => {
-      if (raw === null) return null;
-      if (!raw.trim()) return -1;
-      const n = Number(raw);
-      return Number.isInteger(n) && n > 0 ? n : -1;
-    };
-
-    const viagemId = parseIdPositivo(viagemParam);
-    const solicitacaoId = parseIdPositivo(solicitacaoParam);
-    if (viagemId === -1 || solicitacaoId === -1) {
-      exibirFeedback('Viagem indisponível para consulta.', true);
-      const proximos = new URLSearchParams(searchParams);
-      proximos.delete('viagem');
-      proximos.delete('solicitacao');
-      setSearchParams(proximos, { replace: true });
-      return;
-    }
-
-    const encontrada = viagens.find((v) => {
-      if (v.tipo_operacao !== 'ADMINISTRATIVA') return false;
-      if (viagemId !== null && solicitacaoId !== null) {
-        return v.id === viagemId && v.solicitacao_id === solicitacaoId;
-      }
-      if (viagemId !== null) return v.id === viagemId;
-      if (solicitacaoId !== null) return v.solicitacao_id === solicitacaoId;
-      return false;
-    });
-
-    if (encontrada) {
-      setChaveDetalhes(chaveViagem(encontrada));
-    } else {
-      exibirFeedback('Viagem indisponível para consulta.', true);
-    }
-
-    const proximos = new URLSearchParams(searchParams);
-    proximos.delete('viagem');
-    proximos.delete('solicitacao');
-    setSearchParams(proximos, { replace: true });
-  }, [carregando, erroCarga, operacao, searchParams, setSearchParams, viagens]);
   const viagemDetalhes = viagens.find((v) => chaveViagem(v) === chaveDetalhes) ?? null;
   useMarcarReferenciaLida(
     viagemDetalhes ? (viagemDetalhes.tipo_operacao === 'SVO' ? 'ORDEM_SVO' : 'VIAGEM_FROTA') : null,
@@ -535,6 +474,76 @@ function PainelViagens({
       setMensagemErro(null);
     }, 4000);
   };
+
+  useEffect(() => {
+    const temAlvo = searchParams.has('viagem') || searchParams.has('solicitacao');
+    if (!temAlvo) {
+      deepLinkProcessadoRef.current = null;
+      return;
+    }
+
+    const viagemParam = searchParams.get('viagem');
+    const solicitacaoParam = searchParams.get('solicitacao');
+    const chaveAlvo = JSON.stringify([viagemParam, solicitacaoParam]);
+    if (deepLinkProcessadoRef.current === chaveAlvo) return;
+    if (!autenticacaoPronta) return;
+
+    const consumirAlvo = () => {
+      deepLinkProcessadoRef.current = chaveAlvo;
+      const proximos = new URLSearchParams(searchParams);
+      proximos.delete('viagem');
+      proximos.delete('solicitacao');
+      setSearchParams(proximos, { replace: true });
+    };
+
+    if (!temAcessoAdministrativo) {
+      exibirFeedback('Viagem indisponível para consulta.', true);
+      consumirAlvo();
+      return;
+    }
+    // O hook primeiro normaliza a aba; só então consumimos o alvo, evitando duas navegações concorrentes.
+    if (operacao !== 'ADMINISTRATIVA' || searchParams.get('aba') !== 'administrativo') return;
+    if (carregando || erroCarga) return;
+
+    const parseIdPositivo = (raw: string | null): number | null => {
+      if (raw === null) return null;
+      if (!/^\d+$/.test(raw)) return -1;
+      const id = Number(raw);
+      return Number.isSafeInteger(id) && id > 0 ? id : -1;
+    };
+
+    const viagemId = parseIdPositivo(viagemParam);
+    const solicitacaoId = parseIdPositivo(solicitacaoParam);
+    if (viagemId === -1 || solicitacaoId === -1) {
+      exibirFeedback('Viagem indisponível para consulta.', true);
+      consumirAlvo();
+      return;
+    }
+
+    const encontrada = viagens.find((v) => {
+      if (v.tipo_operacao !== 'ADMINISTRATIVA') return false;
+      if (viagemId !== null && solicitacaoId !== null) {
+        return v.id === viagemId && v.solicitacao_id === solicitacaoId;
+      }
+      if (viagemId !== null) return v.id === viagemId;
+      if (solicitacaoId !== null) return v.solicitacao_id === solicitacaoId;
+      return false;
+    });
+
+    if (encontrada) setChaveDetalhes(chaveViagem(encontrada));
+    else exibirFeedback('Viagem indisponível para consulta.', true);
+    consumirAlvo();
+  }, [
+    carregando,
+    autenticacaoPronta,
+    erroCarga,
+    exibirFeedback,
+    operacao,
+    searchParams,
+    setSearchParams,
+    temAcessoAdministrativo,
+    viagens,
+  ]);
 
   const {
     chegadasPendentes,
@@ -590,19 +599,27 @@ function PainelViagens({
       cargaViagensRef.current += 1;
     };
   }, [carregarViagens]);
+
   const conteudoListaVazia = carregando ? (
     textos.carregando
   ) : erroCarga ? (
     <div className="flex flex-col items-center gap-3">
       <span>{erroCarga}</span>
-      <Button type="button" variant="outline" size="sm" onClick={() => {
-        setCarregando(true);
-        void carregarViagens();
-      }}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setCarregando(true);
+          void carregarViagens();
+        }}
+      >
         Tentar novamente
       </Button>
     </div>
-  ) : textos.vazio;
+  ) : (
+    textos.vazio
+  );
 
   const filaOffline = useFilaOfflineOpcional();
   useEffect(() => {
@@ -1390,6 +1407,12 @@ function PainelViagens({
                       <button
                         type="button"
                         onClick={() => setChaveDetalhes(chave)}
+                        onKeyDown={(event) => {
+                          if (event.key === ' ' || event.code === 'Space') {
+                            event.preventDefault();
+                            setChaveDetalhes(chave);
+                          }
+                        }}
                         aria-label={`Ver detalhes da viagem ${v.origem || ''} para ${v.destino || ''}`.trim()}
                         className="flex w-full cursor-pointer flex-col gap-0.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                       >
@@ -1561,6 +1584,12 @@ function PainelViagens({
                   <button
                     type="button"
                     onClick={() => setChaveDetalhes(chave)}
+                    onKeyDown={(event) => {
+                      if (event.key === ' ' || event.code === 'Space') {
+                        event.preventDefault();
+                        setChaveDetalhes(chave);
+                      }
+                    }}
                     aria-label={`Ver detalhes da viagem ${v.origem || ''} para ${v.destino || ''}`.trim()}
                     className="w-full cursor-pointer truncate rounded-sm text-left text-sm leading-snug font-bold text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                     title={`${v.origem ?? '—'} → ${v.destino ?? '—'}`}

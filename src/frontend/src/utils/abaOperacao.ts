@@ -24,24 +24,48 @@ export function linkViagemAdministrativa(solicitacaoId: number, viagemId?: numbe
     : `/viagens?aba=administrativo&solicitacao=${solicitacaoId}`;
 }
 
-export function useAbaOperacao(permitidas: TipoFrota[]) {
+export function useAbaOperacao(
+  permitidas: TipoFrota[],
+  { priorizarAdministrativaComAlvo = false }: { priorizarAdministrativaComAlvo?: boolean } = {},
+) {
   const [searchParams, setSearchParams] = useSearchParams();
   const abaUrl = searchParams.get('aba');
+  const existeAlvoAdministrativo =
+    priorizarAdministrativaComAlvo &&
+    (searchParams.has('viagem') || searchParams.has('solicitacao'));
+  const podeAdministrativo = permitidas.includes('ADMINISTRATIVA');
+  const aguardaTratamentoAlvoSemAcesso = existeAlvoAdministrativo && !podeAdministrativo;
   const pedida = abaUrl ? OPERACAO_DA_ABA[abaUrl] : undefined;
-  const ativa: TipoFrota | undefined =
-    pedida && permitidas.includes(pedida) ? pedida : permitidas[0];
+  const ativa: TipoFrota | undefined = existeAlvoAdministrativo && podeAdministrativo
+    ? 'ADMINISTRATIVA'
+    : pedida && permitidas.includes(pedida) ? pedida : permitidas[0];
 
   useEffect(() => {
-    // O fluxo do deep-link administrativo normaliza a aba junto com o consumo do alvo.
-    // Evita que os dois efeitos concorram e sobrescrevam parâmetros da mesma URL.
-    if (searchParams.has('viagem') || searchParams.has('solicitacao')) return;
+    if (existeAlvoAdministrativo && podeAdministrativo) {
+      if (abaUrl !== ABA_DA_OPERACAO.ADMINISTRATIVA) {
+        const proximos = new URLSearchParams(searchParams);
+        proximos.set('aba', ABA_DA_OPERACAO.ADMINISTRATIVA);
+        setSearchParams(proximos, { replace: true });
+      }
+      return;
+    }
+    // A página consumirá o alvo com feedback neutro; só depois normalizamos uma aba inválida.
+    if (aguardaTratamentoAlvoSemAcesso) return;
     // Só corrige uma aba inválida; sem `?aba=` a URL fica como está
     if (abaUrl !== null && ativa && ABA_DA_OPERACAO[ativa] !== abaUrl) {
       const proximos = new URLSearchParams(searchParams);
       proximos.set('aba', ABA_DA_OPERACAO[ativa]);
       setSearchParams(proximos, { replace: true });
     }
-  }, [abaUrl, ativa, searchParams, setSearchParams]);
+  }, [
+    abaUrl,
+    ativa,
+    aguardaTratamentoAlvoSemAcesso,
+    existeAlvoAdministrativo,
+    podeAdministrativo,
+    searchParams,
+    setSearchParams,
+  ]);
 
   const mudar = (operacao: TipoFrota) => {
     if (permitidas.includes(operacao)) {

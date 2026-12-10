@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import SolicitacoesPage from './SolicitacoesPage';
 import { ApiError } from '../services/api/http';
@@ -39,8 +39,6 @@ vi.mock('../services/api/solicitacoesApi', () => ({
 
 const api = vi.mocked(solicitacoesApi);
 
-afterEach(() => vi.unstubAllGlobals());
-
 function adiavel<T>() {
   let resolver!: (valor: T) => void;
   let rejeitar!: (erro: unknown) => void;
@@ -66,22 +64,14 @@ function abrir() {
   return render(
     <MemoryRouter>
       <SolicitacoesPage />
+      <LocalizacaoAtual />
     </MemoryRouter>,
   );
 }
 
-function LocalAtual() {
+function LocalizacaoAtual() {
   const location = useLocation();
-  return <output data-testid="local-atual">{location.pathname + location.search}</output>;
-}
-
-function abrirComLocal() {
-  return render(
-    <MemoryRouter initialEntries={['/solicitacoes']}>
-      <SolicitacoesPage />
-      <LocalAtual />
-    </MemoryRouter>,
-  );
+  return <output data-testid="localizacao-atual">{location.pathname + location.search}</output>;
 }
 
 describe('SolicitacoesPage por perfil', () => {
@@ -96,6 +86,49 @@ describe('SolicitacoesPage por perfil', () => {
     });
     api.aprovar.mockResolvedValue(pendente);
     api.recusar.mockResolvedValue(pendente);
+  });
+
+  it.each([false, true])('gera o deep link da viagem administrativa no layout %s', async (mobile) => {
+    const matchMediaOriginal = window.matchMedia;
+    if (mobile) {
+      window.matchMedia = vi.fn().mockImplementation((media: string) => ({
+        matches: false,
+        media,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })) as typeof window.matchMedia;
+    }
+    try {
+      sessao.perfil = 'GESTOR_FROTA';
+      api.listar.mockResolvedValue([{
+        ...pendente,
+        status: 'AGENDADA',
+        viagem_id: 55,
+      }]);
+      const user = userEvent.setup();
+      abrir();
+
+      if (mobile) {
+        await user.click(await screen.findByRole('button', { name: /Ver viagem/ }));
+      } else {
+        await screen.findByText('Hospital Regional');
+        await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #9' }));
+        await user.click(screen.getByRole('menuitem', { name: 'Abrir viagem' }));
+      }
+
+      expect(screen.getByTestId('localizacao-atual')).toHaveTextContent(
+        '/viagens?aba=administrativo&viagem=55&solicitacao=9',
+      );
+    } finally {
+      if (mobile) {
+        if (matchMediaOriginal) window.matchMedia = matchMediaOriginal;
+        else Reflect.deleteProperty(window, 'matchMedia');
+      }
+    }
   });
 
   it('Solicitante vê só as próprias solicitações e pode criar, sem analisar', async () => {
@@ -633,39 +666,6 @@ describe('SolicitacoesPage por perfil', () => {
       await userEvent.click(recusadas);
       expect(screen.getByText('Pendente A')).toBeInTheDocument();
       expect(screen.getByLabelText('Filtrar por status')).toHaveValue('TODAS');
-    });
-  });
-
-  describe('links para viagens administrativas', () => {
-    const resultadoMatchMedia = (matches: boolean) => ({
-      matches,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    });
-
-    it('o link mobile navega pela aba administrativa e preserva os dois IDs', async () => {
-      vi.stubGlobal('matchMedia', vi.fn(() => resultadoMatchMedia(false)));
-      sessao.perfil = 'GESTOR_FROTA';
-      api.listar.mockResolvedValue([{ ...pendente, status: 'AGENDADA', viagem_id: 41 }]);
-      abrirComLocal();
-
-      await userEvent.click(await screen.findByRole('button', { name: 'Ver viagem' }));
-      await waitFor(() => expect(screen.getByTestId('local-atual')).toHaveTextContent(
-        '/viagens?aba=administrativo&viagem=41&solicitacao=9',
-      ));
-    });
-
-    it('o menu desktop navega pela aba administrativa e preserva os dois IDs', async () => {
-      vi.stubGlobal('matchMedia', vi.fn(() => resultadoMatchMedia(true)));
-      sessao.perfil = 'GESTOR_FROTA';
-      api.listar.mockResolvedValue([{ ...pendente, status: 'AGENDADA', viagem_id: 42 }]);
-      abrirComLocal();
-
-      await userEvent.click(await screen.findByRole('button', { name: 'Mais ações da solicitação #9' }));
-      await userEvent.click(await screen.findByRole('menuitem', { name: 'Abrir viagem' }));
-      await waitFor(() => expect(screen.getByTestId('local-atual')).toHaveTextContent(
-        '/viagens?aba=administrativo&viagem=42&solicitacao=9',
-      ));
     });
   });
 });

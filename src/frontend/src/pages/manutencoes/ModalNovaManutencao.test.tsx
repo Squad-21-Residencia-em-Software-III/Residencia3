@@ -1,108 +1,131 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+
 import { manutencoesApi } from '../../services/api/manutencoesApi';
 import { veiculosApi } from '../../services/api/veiculosApi';
 import type { Veiculo } from '../../types/veiculo';
 import { ModalNovaManutencao } from './ModalNovaManutencao';
 
-vi.mock('../../services/api/veiculosApi', () => ({ veiculosApi: { listar: vi.fn() } }));
 vi.mock('../../services/api/manutencoesApi', () => ({ manutencoesApi: { criar: vi.fn() } }));
+vi.mock('../../services/api/veiculosApi', () => ({ veiculosApi: { listar: vi.fn() } }));
 
-const veiculoAdm = { id: 1, modelo: 'Spin', placa: 'ABC1D23', tipo_frota: 'ADMINISTRATIVA', status: 'DISPONIVEL' } as Veiculo;
-const veiculoSvo = { id: 2, modelo: 'Van', placa: 'DEF4G56', tipo_frota: 'SVO', status: 'DISPONIVEL' } as Veiculo;
-const listar = vi.mocked(veiculosApi.listar);
-const criar = vi.mocked(manutencoesApi.criar);
-const onClose = vi.fn();
-const onSalvo = vi.fn();
+function promessaControlada<T>() {
+  let resolve!: (valor: T) => void;
+  let reject!: (erro: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
 
-function desenhar(filtrarVeiculo: (veiculo: Veiculo) => boolean = () => true) {
-  return render(
+const veiculos: Veiculo[] = [
+  { id: 1, modelo: 'Ducato', placa: 'ABC1D23', tipo_frota: 'ADMINISTRATIVA', status: 'DISPONIVEL' } as Veiculo,
+  { id: 2, modelo: 'Van SVO', placa: 'XYZ9Z87', tipo_frota: 'SVO', status: 'DISPONIVEL' } as Veiculo,
+];
+
+function abrir(filtrarVeiculo?: (veiculo: Veiculo) => boolean) {
+  const onClose = vi.fn();
+  const onSalvo = vi.fn();
+  const view = render(
     <ModalNovaManutencao onClose={onClose} onSalvo={onSalvo} filtrarVeiculo={filtrarVeiculo} />,
   );
+  return { ...view, onClose, onSalvo };
 }
 
-function preencherFormulario(veiculo = '1', status = 'CONCLUIDA') {
-  fireEvent.change(screen.getByLabelText('Veículo *'), { target: { value: veiculo } });
-  fireEvent.change(screen.getByLabelText('Custo Estimado / Real (R$) *'), { target: { value: '250,50' } });
-  fireEvent.change(screen.getByLabelText('Descrição Detalhada do Serviço *'), { target: { value: 'Troca de óleo' } });
-  fireEvent.change(screen.getByLabelText('Status Inicial *'), { target: { value: status } });
+function preencherFormulario(veiculoId: string) {
+  fireEvent.change(screen.getByLabelText('Veículo *'), { target: { value: veiculoId } });
+  fireEvent.change(screen.getByLabelText(/Custo Estimado/), { target: { value: '450,00' } });
+  fireEvent.change(screen.getByLabelText(/Descrição Detalhada/), { target: { value: 'Troca de óleo' } });
 }
 
-function enviar() {
-  fireEvent.submit(screen.getByRole('button', { name: /Registrar Manutenção|Registrando/ }).closest('form')!);
+function enviarFormulario() {
+  const form = document.querySelector('form');
+  if (!form) throw new Error('Formulário não encontrado');
+  fireEvent.submit(form);
 }
 
 describe('ModalNovaManutencao', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    listar.mockResolvedValue([veiculoAdm, veiculoSvo]);
-    criar.mockResolvedValue({ id: 12 } as Awaited<ReturnType<typeof manutencoesApi.criar>>);
+    vi.mocked(veiculosApi.listar).mockResolvedValue(veiculos);
+    vi.mocked(manutencoesApi.criar).mockResolvedValue({ id: 44 } as any);
   });
 
-  it('não refaz a consulta de veículos em renderizações não relacionadas mesmo com filtro recriado', async () => {
-    const view = desenhar((v) => v.tipo_frota === 'ADMINISTRATIVA');
-    await screen.findByRole('option', { name: /ABC1D23/ });
-    for (let i = 0; i < 3; i += 1) {
-      view.rerender(
-        <ModalNovaManutencao onClose={onClose} onSalvo={onSalvo} filtrarVeiculo={(v) => v.tipo_frota === 'ADMINISTRATIVA'} />,
-      );
-    }
-    expect(listar).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('option', { name: /ABC1D23/ })).toBeInTheDocument();
-    expect(screen.queryByRole('option', { name: /DEF4G56/ })).not.toBeInTheDocument();
+  it('carrega a lista uma vez, aplica filtros atualizados e revalida o veículo selecionado', async () => {
+    const filtroAdministrativo = (veiculo: Veiculo) => veiculo.tipo_frota === 'ADMINISTRATIVA';
+    const filtroSvo = (veiculo: Veiculo) => veiculo.tipo_frota === 'SVO';
+    const view = abrir(filtroAdministrativo);
+
+    expect(await screen.findByRole('option', { name: /ABC1D23/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /XYZ9Z87/ })).not.toBeInTheDocument();
+    preencherFormulario('1');
+
+    view.rerender(
+      <ModalNovaManutencao onClose={view.onClose} onSalvo={view.onSalvo} filtrarVeiculo={filtroSvo} />,
+    );
+    expect(veiculosApi.listar).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('option', { name: /XYZ9Z87/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /ABC1D23/ })).not.toBeInTheDocument();
+
+    enviarFormulario();
+    expect(await screen.findByText('Veículo selecionado não está disponível para esta operação.')).toBeInTheDocument();
+    expect(manutencoesApi.criar).not.toHaveBeenCalled();
   });
 
-  it('recalcula a elegibilidade com o escopo atual e bloqueia submissão do veículo anteriormente selecionado', async () => {
-    const view = desenhar((v) => v.tipo_frota === 'ADMINISTRATIVA');
+  it('não envia enquanto a lista de veículos está carregando', async () => {
+    const carregamento = promessaControlada<Veiculo[]>();
+    vi.mocked(veiculosApi.listar).mockReturnValueOnce(carregamento.promise);
+    abrir();
+    fireEvent.change(screen.getByLabelText(/Custo Estimado/), { target: { value: '450' } });
+    fireEvent.change(screen.getByLabelText(/Descrição Detalhada/), { target: { value: 'Troca de óleo' } });
+
+    enviarFormulario();
+    expect(manutencoesApi.criar).not.toHaveBeenCalled();
+
+    await act(async () => carregamento.resolve(veiculos));
+    expect(await screen.findByRole('option', { name: /ABC1D23/ })).toBeInTheDocument();
+  });
+
+  it('bloqueia envios duplicados e envia a atualização de status do veículo', async () => {
+    const salvamento = promessaControlada<any>();
+    vi.mocked(manutencoesApi.criar).mockReturnValueOnce(salvamento.promise);
+    const { onClose, onSalvo } = abrir();
     await screen.findByRole('option', { name: /ABC1D23/ });
     preencherFormulario('1');
-    view.rerender(
-      <ModalNovaManutencao onClose={onClose} onSalvo={onSalvo} filtrarVeiculo={(v) => v.tipo_frota === 'SVO'} />,
-    );
+    fireEvent.change(screen.getByLabelText('Status Inicial *'), { target: { value: 'EM_ANDAMENTO' } });
 
-    expect(screen.queryByRole('option', { name: /ABC1D23/ })).not.toBeInTheDocument();
-    enviar();
-    expect(await screen.findByText('Veículo selecionado não está disponível para esta operação.')).toBeInTheDocument();
-    expect(criar).not.toHaveBeenCalled();
-  });
+    act(() => {
+      enviarFormulario();
+      enviarFormulario();
+    });
 
-  it('não submete enquanto a consulta inicial dos veículos está pendente', async () => {
-    let resolver!: (lista: Veiculo[]) => void;
-    listar.mockReturnValue(new Promise((resolve) => { resolver = resolve; }));
-    desenhar();
-    preencherFormulario();
-    enviar();
-    expect(criar).not.toHaveBeenCalled();
-    resolver([veiculoAdm]);
-  });
-
-  it('trava duplo envio e mantém a flag de atualização do status do veículo', async () => {
-    let resolver!: (manutencao: Awaited<ReturnType<typeof manutencoesApi.criar>>) => void;
-    criar.mockReturnValue(new Promise((resolve) => { resolver = resolve; }));
-    desenhar();
-    await screen.findByRole('option', { name: /ABC1D23/ });
-    preencherFormulario('1', 'EM_ANDAMENTO');
-    enviar();
-    enviar();
-
-    await waitFor(() => expect(criar).toHaveBeenCalledTimes(1));
-    expect(criar).toHaveBeenCalledWith(expect.objectContaining({
+    expect(manutencoesApi.criar).toHaveBeenCalledTimes(1);
+    expect(manutencoesApi.criar).toHaveBeenCalledWith(expect.objectContaining({
       veiculo_id: 1,
+      custo: 450,
+      descricao: 'Troca de óleo',
       status: 'EM_ANDAMENTO',
       atualizar_status_veiculo: true,
     }));
-    resolver({ id: 13 } as Awaited<ReturnType<typeof manutencoesApi.criar>>);
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('button', { name: 'Registrando...' })).toBeDisabled();
+
+    await act(async () => salvamento.resolve({ id: 44 }));
+    expect(onSalvo).toHaveBeenCalledWith({ id: 44 });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('apresenta erros de criação e mantém o modal aberto para correção', async () => {
-    criar.mockRejectedValue(new Error('Falha ao registrar manutenção'));
-    desenhar();
+  it('mantém os dados após falha e permite reenviar', async () => {
+    vi.mocked(manutencoesApi.criar)
+      .mockRejectedValueOnce(new Error('Falha simulada'))
+      .mockResolvedValueOnce({ id: 45 } as any);
+    abrir();
     await screen.findByRole('option', { name: /ABC1D23/ });
-    preencherFormulario();
-    enviar();
+    preencherFormulario('1');
 
-    expect(await screen.findByText('Falha ao registrar manutenção')).toBeInTheDocument();
-    expect(onClose).not.toHaveBeenCalled();
+    enviarFormulario();
+    expect(await screen.findByText('Falha simulada')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Descrição Detalhada/)).toHaveValue('Troca de óleo');
+    expect(screen.getByLabelText(/Custo Estimado/)).toHaveValue('450,00');
+
+    enviarFormulario();
+    await waitFor(() => expect(manutencoesApi.criar).toHaveBeenCalledTimes(2));
   });
 });

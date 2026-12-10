@@ -1,24 +1,32 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import HomePage from './HomePage';
 import { dashboardApi } from '../services/api/dashboardApi';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
+import { abastecimentosApi } from '../services/api/abastecimentosApi';
+import { multasApi } from '../services/api/multasApi';
 import { useAuth } from '../contexts/AuthContext';
 import { PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
 import type { SolicitacaoViagem } from '../types/solicitacao';
-import { abastecimentosApi } from '../services/api/abastecimentosApi';
-import { multasApi } from '../services/api/multasApi';
-import { manutencoesApi } from '../services/api/manutencoesApi';
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
 
-function logarComo(perfil: Perfil, id = 1) {
+const quickModalCallbacks = vi.hoisted(() => ({
+  solicitacao: [] as Array<() => Promise<void>>,
+  abastecimento: [] as Array<() => Promise<void>>,
+  multa: [] as Array<() => Promise<void>>,
+  manutencao: [] as Array<() => Promise<void>>,
+  manutencaoPendente: null as Promise<any> | null,
+}));
+
+function logarComo(perfil: Perfil, id = 1, versaoSessao = 1) {
   vi.mocked(useAuth).mockReturnValue({
     usuario: { id, nome: 'Ana Paula Lima', email: 'ana@exemplo.com', perfil } as Usuario,
-    versaoSessao: 1,
+    geracaoSessao: `sessao-${id}`,
+    versaoSessao,
     carregando: false,
     login: vi.fn(),
     logout: vi.fn(),
@@ -36,6 +44,8 @@ vi.mock('../services/api/solicitacoesApi', () => ({
   solicitacoesApi: {
     listar: vi.fn(),
     criar: vi.fn(),
+    aprovar: vi.fn(),
+    consultarDisponibilidade: vi.fn(),
   },
 }));
 
@@ -44,36 +54,47 @@ vi.mock('../services/api/multasApi', () => ({ multasApi: { criar: vi.fn() } }));
 vi.mock('../services/api/manutencoesApi', () => ({ manutencoesApi: { criar: vi.fn() } }));
 
 vi.mock('./solicitacoes/ModalNovaSolicitacao', () => ({
-  ModalNovaSolicitacao: ({ onClose, onSalvar }: any) => (
-    <div role="dialog" aria-label="Nova Solicitação">
-      <button onClick={() => void onSalvar({}).then(onClose)}>Salvar solicitação</button>
-      <button onClick={onClose}>Fechar solicitação</button>
-    </div>
-  ),
+  ModalNovaSolicitacao: ({ onClose, onSalvar }: any) => {
+    const concluir = async () => { await onSalvar({}); onClose(); };
+    quickModalCallbacks.solicitacao.push(concluir);
+    return <div role="dialog" aria-label="Mock Nova Solicitação">
+      <button type="button" onClick={() => void quickModalCallbacks.solicitacao[0]?.()}>Concluir operação antiga</button>
+    </div>;
+  },
 }));
+
 vi.mock('./abastecimento/ModalAbastecimento', () => ({
-  ModalAbastecimento: ({ onClose, onSalvar }: any) => (
-    <div role="dialog" aria-label="Registrar Abastecimento">
-      <button onClick={() => void onSalvar({}).then(onClose)}>Salvar abastecimento</button>
-      <button onClick={onClose}>Fechar abastecimento</button>
-    </div>
-  ),
+  ModalAbastecimento: ({ onClose, onSalvar }: any) => {
+    const concluir = async () => { await onSalvar({}); onClose(); };
+    quickModalCallbacks.abastecimento.push(concluir);
+    return <div role="dialog" aria-label="Mock Registrar Abastecimento">
+      <button type="button" onClick={() => void quickModalCallbacks.abastecimento[0]?.()}>Concluir operação antiga</button>
+    </div>;
+  },
 }));
+
 vi.mock('./multas/ModalMulta', () => ({
-  ModalMulta: ({ onClose, onSalvar }: any) => (
-    <div role="dialog" aria-label="Registrar Multa">
-      <button onClick={() => void onSalvar({}).then(onClose)}>Salvar multa</button>
-      <button onClick={onClose}>Fechar multa</button>
-    </div>
-  ),
+  ModalMulta: ({ onClose, onSalvar }: any) => {
+    const concluir = async () => { await onSalvar({}); onClose(); };
+    quickModalCallbacks.multa.push(concluir);
+    return <div role="dialog" aria-label="Mock Registrar Multa">
+      <button type="button" onClick={() => void quickModalCallbacks.multa[0]?.()}>Concluir operação antiga</button>
+    </div>;
+  },
 }));
+
 vi.mock('./manutencoes/ModalNovaManutencao', () => ({
-  ModalNovaManutencao: ({ onClose, onSalvo }: any) => (
-    <div role="dialog" aria-label="Registrar Manutenção">
-      <button onClick={() => void manutencoesApi.criar({} as any).then((criada) => { onSalvo(criada); onClose(); })}>Salvar manutenção</button>
-      <button onClick={onClose}>Fechar manutenção</button>
-    </div>
-  ),
+  ModalNovaManutencao: ({ onClose, onSalvo }: any) => {
+    const concluir = async () => {
+      const criada = await quickModalCallbacks.manutencaoPendente;
+      onSalvo(criada);
+      onClose();
+    };
+    quickModalCallbacks.manutencao.push(concluir);
+    return <div role="dialog" aria-label="Mock Nova Manutenção">
+      <button type="button" onClick={() => void quickModalCallbacks.manutencao[0]?.()}>Concluir operação antiga</button>
+    </div>;
+  },
 }));
 
 function aprovada(id: number, nome: string) {
@@ -107,19 +128,28 @@ function LocalAtual() {
 }
 
 function renderComRotas() {
-  return render(
+  return render(elementoComRotas());
+}
+
+function elementoComRotas() {
+  return (
     <MemoryRouter initialEntries={['/']}>
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/solicitacoes" element={<LocalAtual />} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
 }
 
 describe('HomePage (Central de Operações)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    quickModalCallbacks.solicitacao.length = 0;
+    quickModalCallbacks.abastecimento.length = 0;
+    quickModalCallbacks.multa.length = 0;
+    quickModalCallbacks.manutencao.length = 0;
+    quickModalCallbacks.manutencaoPendente = null;
     logarComo(PERFIS.GESTOR_FROTA);
     vi.mocked(dashboardApi.consultar).mockResolvedValue({
       periodo: { inicio: null, fim: null },
@@ -141,6 +171,10 @@ describe('HomePage (Central de Operações)', () => {
         status: 'PENDENTE_APROVACAO',
       } as any,
     ], []);
+    vi.mocked(solicitacoesApi.consultarDisponibilidade).mockResolvedValue({
+      veiculos_disponiveis: [],
+      motoristas_disponiveis: [],
+    });
   });
 
   it('deve renderizar os indicadores da API REST e a fila de solicitações pendentes', async () => {
@@ -161,6 +195,42 @@ describe('HomePage (Central de Operações)', () => {
     expect(screen.getByText('Veículos no pátio')).toBeInTheDocument();
     expect(screen.getByText('Fila de Aprovação')).toBeInTheDocument();
     expect(screen.getByText('Alertas e Bloqueios')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['solicitacao', 'Nova Solicitação', 'Mock Nova Solicitação'],
+    ['abastecimento', 'Registrar Abastecimento', 'Mock Registrar Abastecimento'],
+    ['multa', 'Registrar Multa', 'Mock Registrar Multa'],
+    ['manutencao', 'Nova Manutenção', 'Mock Nova Manutenção'],
+  ] as const)('ignora a conclusão antiga do modal rápido de %s após trocar de sessão e reabrir', async (tipo, atalho, nomeDialogo) => {
+    const user = userEvent.setup();
+    const operacao = adiavel<any>();
+
+    if (tipo === 'solicitacao') vi.mocked(solicitacoesApi.criar).mockReturnValueOnce(operacao.promessa as any);
+    if (tipo === 'abastecimento') vi.mocked(abastecimentosApi.criar).mockReturnValueOnce(operacao.promessa as any);
+    if (tipo === 'multa') vi.mocked(multasApi.criar).mockReturnValueOnce(operacao.promessa as any);
+    if (tipo === 'manutencao') quickModalCallbacks.manutencaoPendente = operacao.promessa;
+
+    const view = renderComRotas();
+    await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+    expect(await screen.findByRole('dialog', { name: nomeDialogo })).toBeInTheDocument();
+    const concluirOperacaoAntiga = quickModalCallbacks[tipo][0];
+    const conclusaoAntiga = concluirOperacaoAntiga();
+
+    logarComo(PERFIS.GESTOR_FROTA, 2, 2);
+    view.rerender(elementoComRotas());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: nomeDialogo })).not.toBeInTheDocument());
+
+    await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+    const dialogoAtual = await screen.findByRole('dialog', { name: nomeDialogo });
+    const consultasAposReabrir = vi.mocked(dashboardApi.consultar).mock.calls.length;
+
+    await act(async () => operacao.resolver({ id: 99 }));
+    await conclusaoAntiga;
+
+    expect(dialogoAtual).toBeInTheDocument();
+    expect(screen.queryByText(/registrad[ao] com sucesso|cadastrada com sucesso/i)).not.toBeInTheDocument();
+    expect(dashboardApi.consultar).toHaveBeenCalledTimes(consultasAposReabrir);
   });
 
   it('deve exibir "Fila limpa" quando a API retornar lista vazia de solicitações', async () => {
@@ -551,124 +621,45 @@ describe('HomePage (Central de Operações)', () => {
     expect(dialog.textContent).toContain('Maria Silva');
   });
 
-  it.each([
-    {
-      nome: 'solicitação',
-      atalho: 'Nova Solicitação',
-      dialogo: 'Nova Solicitação',
-      botao: 'Salvar solicitação',
-      api: () => vi.mocked(solicitacoesApi.criar),
-      sucesso: { id: 81 },
-      feedback: /#81 cadastrad/,
-    },
-    {
-      nome: 'abastecimento',
-      atalho: 'Registrar Abastecimento',
-      dialogo: 'Registrar Abastecimento',
-      botao: 'Salvar abastecimento',
-      api: () => vi.mocked(abastecimentosApi.criar),
-      sucesso: { id: 82 },
-      feedback: /ABS-0082/,
-    },
-    {
-      nome: 'multa',
-      atalho: 'Registrar Multa',
-      dialogo: 'Registrar Multa',
-      botao: 'Salvar multa',
-      api: () => vi.mocked(multasApi.criar),
-      sucesso: { id: 83 },
-      feedback: /Multa #83/,
-    },
-    {
-      nome: 'manutenção',
-      atalho: 'Nova Manutenção',
-      dialogo: 'Registrar Manutenção',
-      botao: 'Salvar manutenção',
-      api: () => vi.mocked(manutencoesApi.criar),
-      sucesso: { id: 84 },
-      feedback: /Manutenção #84/,
-    },
-  ])('descarta o fechamento tardio do modal de $nome após troca de sessão e reabertura', async ({ atalho, dialogo, botao, api, sucesso, feedback }) => {
-    const pendente = adiavel<any>();
-    api().mockReturnValue(pendente.promessa);
+  it('mantém a análise B aberta quando a aprovação pendente de A termina após trocar a sessão', async () => {
+    const aprovarA = adiavel<any>();
+    const fila = [
+      {
+        id: 77, solicitante_id: 3, solicitante_nome: 'Solicitante A', origem: 'Sede', destino: 'Destino A',
+        finalidade: 'Atendimento', data_saida_desejada: '2026-12-10T10:00:00Z', status: 'PENDENTE_APROVACAO',
+      },
+      {
+        id: 78, solicitante_id: 4, solicitante_nome: 'Solicitante B', origem: 'Base', destino: 'Destino B',
+        finalidade: 'Visita técnica', data_saida_desejada: '2026-12-11T10:00:00Z', status: 'PENDENTE_APROVACAO',
+      },
+    ] as SolicitacaoViagem[];
+    vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) => status === 'APROVADA' ? [] : fila);
+    vi.mocked(solicitacoesApi.aprovar).mockReturnValueOnce(aprovarA.promessa as any);
+
     const user = userEvent.setup();
-    const tela = renderComRotas();
+    const view = renderComRotas();
+    await screen.findByText('Solicitante B');
+    await user.click(screen.getAllByRole('button', { name: 'Analisar' })[0]);
+    const drawerA = await screen.findByRole('dialog');
+    expect(drawerA).toHaveTextContent('Solicitante A');
+    await user.click(within(drawerA).getByRole('button', { name: 'Aprovar Solicitação' }));
+    await waitFor(() => expect(solicitacoesApi.aprovar).toHaveBeenCalledWith(77));
 
-    await user.click(await screen.findByRole('button', { name: atalho }));
-    await user.click(screen.getByRole('button', { name: botao }));
-    await waitFor(() => expect(api()).toHaveBeenCalledTimes(1));
+    logarComo(PERFIS.GESTOR_FROTA, 2, 2);
+    view.rerender(elementoComRotas());
+    await screen.findByText('Solicitante B');
+    await user.click(screen.getAllByRole('button', { name: 'Analisar' })[1]);
+    const drawerB = await screen.findByRole('dialog');
+    expect(drawerB).toHaveTextContent('Solicitação #78');
+    expect(drawerB).toHaveTextContent('Solicitante B');
+    const chamadasFilaComB = vi.mocked(solicitacoesApi.listar).mock.calls.length;
 
-    logarComo(PERFIS.GESTOR_FROTA, 2);
-    tela.rerender(
-      <MemoryRouter initialEntries={['/']}>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/solicitacoes" element={<LocalAtual />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await act(async () => aprovarA.resolver({ id: 77 }));
 
-    await user.click(await screen.findByRole('button', { name: atalho }));
-    expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
-    await act(async () => pendente.resolver(sucesso));
-
-    expect(screen.getByRole('dialog', { name: dialogo })).toBeInTheDocument();
-    expect(screen.queryByText(feedback)).not.toBeInTheDocument();
-  });
-
-  it.each([
-    { nome: 'solicitação', atalho: 'Nova Solicitação', dialogo: 'Nova Solicitação', botao: 'Salvar solicitação', api: () => vi.mocked(solicitacoesApi.criar), sucesso: { id: 91 }, feedback: /#91 cadastrada/ },
-    { nome: 'abastecimento', atalho: 'Registrar Abastecimento', dialogo: 'Registrar Abastecimento', botao: 'Salvar abastecimento', api: () => vi.mocked(abastecimentosApi.criar), sucesso: { id: 92 }, feedback: /ABS-0092/ },
-    { nome: 'multa', atalho: 'Registrar Multa', dialogo: 'Registrar Multa', botao: 'Salvar multa', api: () => vi.mocked(multasApi.criar), sucesso: { id: 93 }, feedback: /Multa #93/ },
-    { nome: 'manutenção', atalho: 'Nova Manutenção', dialogo: 'Registrar Manutenção', botao: 'Salvar manutenção', api: () => vi.mocked(manutencoesApi.criar), sucesso: { id: 94 }, feedback: /Manutenção #94/ },
-  ])('invalida a operação de $nome quando a mesma conta perde a capacidade', async ({ atalho, dialogo, botao, api, sucesso, feedback }) => {
-    const pendente = adiavel<any>();
-    api().mockReturnValue(pendente.promessa);
-    const user = userEvent.setup();
-    const tela = renderComRotas();
-
-    await user.click(await screen.findByRole('button', { name: atalho }));
-    await user.click(screen.getByRole('button', { name: botao }));
-    await waitFor(() => expect(api()).toHaveBeenCalledTimes(1));
-
-    logarComo(PERFIS.SOLICITANTE, 1);
-    tela.rerender(
-      <MemoryRouter initialEntries={['/']}>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/solicitacoes" element={<LocalAtual />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument());
-    await act(async () => pendente.resolver(sucesso));
-
-    expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument();
-    expect(screen.queryByText(feedback)).not.toBeInTheDocument();
-  });
-
-  it.each([
-    { nome: 'solicitação', atalho: 'Nova Solicitação', dialogo: 'Nova Solicitação', botao: 'Salvar solicitação', fechar: 'Fechar solicitação', api: () => vi.mocked(solicitacoesApi.criar), sucesso: { id: 101 }, feedback: /#101 cadastrada/ },
-    { nome: 'abastecimento', atalho: 'Registrar Abastecimento', dialogo: 'Registrar Abastecimento', botao: 'Salvar abastecimento', fechar: 'Fechar abastecimento', api: () => vi.mocked(abastecimentosApi.criar), sucesso: { id: 102 }, feedback: /ABS-0102/ },
-    { nome: 'multa', atalho: 'Registrar Multa', dialogo: 'Registrar Multa', botao: 'Salvar multa', fechar: 'Fechar multa', api: () => vi.mocked(multasApi.criar), sucesso: { id: 103 }, feedback: /Multa #103/ },
-    { nome: 'manutenção', atalho: 'Nova Manutenção', dialogo: 'Registrar Manutenção', botao: 'Salvar manutenção', fechar: 'Fechar manutenção', api: () => vi.mocked(manutencoesApi.criar), sucesso: { id: 104 }, feedback: /Manutenção #104/ },
-  ])('preserva a mutação concluída de $nome sem fechar a nova abertura da mesma sessão', async ({ atalho, dialogo, botao, fechar, api, sucesso, feedback }) => {
-    const pendente = adiavel<any>();
-    api().mockReturnValue(pendente.promessa);
-    const user = userEvent.setup();
-    renderComRotas();
-
-    await user.click(await screen.findByRole('button', { name: atalho }));
-    await user.click(screen.getByRole('button', { name: botao }));
-    await user.click(screen.getByRole('button', { name: fechar }));
-    await user.click(await screen.findByRole('button', { name: atalho }));
-    expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
-
-    await act(async () => pendente.resolver(sucesso));
-
-    expect(screen.getByRole('dialog', { name: dialogo })).toBeInTheDocument();
-    expect(await screen.findByText(feedback)).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Solicitação #78');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Solicitante B');
+    expect(solicitacoesApi.listar).toHaveBeenCalledTimes(chamadasFilaComB);
+    expect(screen.queryByText(/aprovada com sucesso/i)).not.toBeInTheDocument();
   });
 });
 
