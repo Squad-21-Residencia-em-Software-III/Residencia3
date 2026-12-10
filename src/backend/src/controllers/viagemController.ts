@@ -81,7 +81,6 @@ export const viagemController = {
   async iniciar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const { tipo_operacao, km_inicial, evidencia_id, marco_gps } = iniciarViagemSchema.parse(req.body);
-    res.locals.operacaoViagem = tipo_operacao;
     const autor = usuarioAutenticado(req);
     const autorizacao = await autorizacaoDaRequisicao(req);
     if (tipo_operacao === 'SVO' && concessaoDaOperacao(autorizacao.ator, 'viagens.iniciar', 'SVO')?.alcance !== 'VINCULADO') {
@@ -91,13 +90,13 @@ export const viagemController = {
       throw new AppError('Você não tem permissão para iniciar esta viagem', 403);
     }
 
+    res.locals.operacaoViagem = tipo_operacao;
     res.json(await viagemService.iniciarViagem(tipo_operacao, id, km_inicial, { ...autor, tokenOperacional: tokenDaRequisicao(req) }, evidencia_id, marco_gps));
   },
 
   async finalizar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const { tipo_operacao, km_final, evidencia_id, marco_gps } = finalizarViagemSchema.parse(req.body);
-    res.locals.operacaoViagem = tipo_operacao;
     const autor = usuarioAutenticado(req);
     const autorizacao = await autorizacaoDaRequisicao(req);
     if (tipo_operacao === 'SVO' && concessaoDaOperacao(autorizacao.ator, 'viagens.finalizar', 'SVO')?.alcance !== 'VINCULADO') {
@@ -107,6 +106,7 @@ export const viagemController = {
       throw new AppError('Você não tem permissão para finalizar esta viagem', 403);
     }
 
+    res.locals.operacaoViagem = tipo_operacao;
     res.json(await viagemService.finalizarViagem(tipo_operacao, id, km_final, { ...autor, tokenOperacional: tokenDaRequisicao(req) }, evidencia_id, marco_gps));
   },
 
@@ -114,9 +114,9 @@ export const viagemController = {
     const { id } = idParamSchema.parse(req.params);
     // O corpo é opcional: sem ele, a viagem é tratada como administrativa
     const { tipo_operacao, cancelar_solicitacao } = cancelarViagemSchema.parse(req.body ?? {});
-    res.locals.operacaoViagem = tipo_operacao;
     const autor = usuarioAutenticado(req);
 
+    res.locals.operacaoViagem = tipo_operacao;
     res.json(await viagemService.cancelarViagem(tipo_operacao, id, autor, cancelar_solicitacao));
   },
 };
