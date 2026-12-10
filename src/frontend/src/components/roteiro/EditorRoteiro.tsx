@@ -497,6 +497,9 @@ function PreviaRoteiro({ previa, operacao }: { previa: EstadoPreviaRota; operaca
   return (
     <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm text-text motion-safe:animate-tab-fade" data-testid="previa-roteiro" role="status" aria-atomic="true">
       {textoPreviaRota(previa, operacao)}
+      {previa.tipo === 'indisponivel' && <Button type="button" size="sm" variant="outline" className="mt-2" onClick={previa.tentarNovamente}>
+        Tentar novamente
+      </Button>}
     </div>
   );
 }

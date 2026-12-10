@@ -98,6 +98,7 @@ const CORES_TRITANOPIA = {
 const MENSAGENS_RECONSTRUCAO = {
   DESATIVADO: ['Traçado histórico indisponível', 'O roteamento do histórico está desativado até a autorização institucional de um provedor. As posições registradas e lacunas permanecem no mapa.'],
   RETENCAO: ['Reconstrução limitada pela retenção', 'Não reconstruímos posições descartadas. O mapa mantém apenas evidências armazenadas e lacunas.'],
+  CONTINUIDADE_INDETERMINADA: ['Continuidade GPS indeterminada', 'Os parâmetros homologados da captura GPS não estão disponíveis. As amostras não foram conectadas e permanecem visíveis com suas lacunas.'],
   SEM_EVIDENCIAS: ['Sem amostras suficientes', 'As evidências registradas permanecem disponíveis; não há pontos suficientes para traçar um percurso rodoviário.'],
   SEM_CORRESPONDENCIA: ['Sem correspondência rodoviária', 'Não foi possível associar as amostras à malha viária. As posições originais e lacunas permanecem disponíveis.'],
   PARCIAL: ['Reconstrução parcial', 'Cada trecho rodoviário permanece separado. As lacunas e amostras sem correspondência não são conectadas.'],
@@ -286,7 +287,7 @@ export function VisualizadorRotaMapa({
   }, [rotaPlanejada?.geometria, rotaPlanejada?.formatoGeometria]);
 
   const roteiroIncompleto = pontosComCoordenadas.length < pontosNormalizados.length;
-  const temPolylineValida = !roteiroIncompleto && decode.pontos.length >= 2;
+  const temPolylineValida = !roteiroIncompleto && !decode.invalida && decode.pontos.length >= 2;
   const distanciaPlanejada = !roteiroIncompleto && Number.isFinite(rotaPlanejada?.distanciaMetros)
     ? rotaPlanejada?.distanciaMetros
     : null;

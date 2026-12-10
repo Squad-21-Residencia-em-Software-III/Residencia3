@@ -6,7 +6,7 @@ import {
   unidadeMapaSchema, type CoordenadasMapa, type UnidadeMapa,
 } from '../validators/mapasSchemas';
 import { CacheMapas } from './mapasCache';
-import { criarProvedoresMapa, FalhaProvedor, type RegistrarMetricaMapa, type RecursosProvedoresMapa } from './mapasProvedores';
+import { criarProvedoresMapa, FalhaProvedor, geometriaPolyline5Compativel, type RegistrarMetricaMapa, type RecursosProvedoresMapa } from './mapasProvedores';
 
 type Operacao = 'buscar' | 'reverso' | 'rota';
 type Photon = Awaited<ReturnType<RecursosProvedoresMapa['texto']>>;
@@ -262,6 +262,15 @@ export function criarMapasService(config: ConfiguracaoMapa) {
         throw new AppError('Não foi encontrada rota rodoviária para os pontos informados.', 422, 'ROTA_INDISPONIVEL', { metodo: 'INDISPONIVEL' });
       }
       const rota = resposta.routes[0]!;
+      if (!geometriaPolyline5Compativel(rota.geometry, pontos, rota.distance)) {
+        return {
+          aproximada: true,
+          metodo: 'HAVERSINE_APROXIMADO',
+          distanciaMetros: distanciaAproximada(pontos),
+          geometria: null,
+          formatoGeometria: null,
+        };
+      }
       return {
         aproximada: false, metodo: 'OSRM', distanciaMetros: Math.round(rota.distance),
         ...(rota.duration === undefined ? {} : { duracaoSegundos: Math.round(rota.duration) }),

@@ -346,8 +346,10 @@ describe('VisualizadorRotaMapa', () => {
       expect(sourceReconstruida).toHaveAttribute('data-features-count', '2');
       expect(document.querySelector('[data-layer-id="rota-planejada-linha"]')).toHaveAttribute('data-dasharray', '');
       expect(document.querySelector('[data-layer-id="rota-planejada-direcao"]')).toHaveAttribute('data-placement', 'line');
+      expect(document.querySelector('[data-layer-id="rota-planejada-direcao"]')).toHaveAttribute('data-keep-upright', 'false');
       expect(document.querySelector('[data-layer-id="rota-reconstruida-linha"]')).toHaveAttribute('data-dasharray', '3,2');
       expect(document.querySelector('[data-layer-id="rota-reconstruida-direcao"]')).toHaveAttribute('data-placement', 'line');
+      expect(document.querySelector('[data-layer-id="rota-reconstruida-direcao"]')).toHaveAttribute('data-keep-upright', 'false');
 
       // 1 trecho estimado pontilhado
       const layerEst = document.querySelector('[data-layer-id="rota-estimada-linha"]');

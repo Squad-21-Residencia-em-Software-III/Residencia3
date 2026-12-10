@@ -6,9 +6,16 @@ import { carregarAutorizacao, concessaoDaOperacao, operacaoDaFrota } from './aut
 import {
   consultaHistoricoSchema,
   detalheHistoricoSchema,
+  evidenciaGeograficaSchema,
   type AutorHistorico,
   type ConsultaHistorico,
 } from '../validators/historicoGeograficoSchemas';
+
+export const CONTEXTO_ROTEAMENTO_HISTORICO = Symbol('contextoRoteamentoHistorico');
+type EvidenciaInterna = z.input<typeof evidenciaGeograficaSchema>;
+type DetalheComContexto = z.input<typeof detalheHistoricoSchema> & {
+  [CONTEXTO_ROTEAMENTO_HISTORICO]?: EvidenciaInterna | null;
+};
 
 // A consulta resolve vínculo atual do motorista, escopo por registro/unidade,
 // encerramento efetivo e retenção na mesma transação antes de devolver a projeção.
@@ -16,7 +23,7 @@ export type LerDetalheAutorizado = (
   trx: Knex.Transaction,
   autor: AutorHistorico,
   consulta: ConsultaHistorico,
-) => Promise<z.input<typeof detalheHistoricoSchema> | undefined>;
+) => Promise<DetalheComContexto | undefined>;
 
 export async function consultarHistoricoGeografico(
   entrada: unknown,
@@ -43,6 +50,11 @@ export async function consultarHistoricoGeografico(
     if (analisado.data.evidencias.length > consulta.limite) {
       throw new AppError('O resultado excedeu a paginação solicitada.', 500);
     }
-    return { operacao: consulta.operacao, id: consulta.id, ...analisado.data };
+    const resposta = { operacao: consulta.operacao, id: consulta.id, ...analisado.data };
+    Object.defineProperty(resposta, CONTEXTO_ROTEAMENTO_HISTORICO, {
+      value: dados[CONTEXTO_ROTEAMENTO_HISTORICO] ?? null,
+      enumerable: false,
+    });
+    return resposta as typeof resposta & { [CONTEXTO_ROTEAMENTO_HISTORICO]: EvidenciaInterna | null };
   });
 }

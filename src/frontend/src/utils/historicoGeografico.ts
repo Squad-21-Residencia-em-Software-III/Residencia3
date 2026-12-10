@@ -153,8 +153,9 @@ export function camadasDoHistorico(
   }
 
   for (const trecho of reconstrucaoRodoviaria?.trechos ?? []) {
-    const pontos = decodificarPolyline5(trecho.geometria).pontos.filter(coordenadaMapaValida);
-    if (pontos.length < 2) {
+    const decode = decodificarPolyline5(trecho.geometria);
+    const pontos = decode.pontos.filter(coordenadaMapaValida);
+    if (decode.invalida || pontos.length < 2) {
       geometriaRodoviariaInvalida = true;
       continue;
     }
@@ -252,7 +253,27 @@ export function registrosSemPosicao(evidencias: EvidenciaGeografica[]): Registro
     }));
 }
 
-/** Juntar páginas sem repetir evidência pelo id persistido, inclusive repetida dentro da mesma página. */
+function horarioOrdenacaoEvidencia(evidencia: EvidenciaGeografica): number {
+  const valor = evidencia.tipo === 'LACUNA'
+    ? evidencia.lacunaInicioEm ?? evidencia.capturadoEm ?? evidencia.recebidoEm
+    : evidencia.capturadoEm ?? evidencia.ocorridoEm ?? evidencia.recebidoEm;
+  const instante = valor ? Date.parse(valor) : Number.NaN;
+  return Number.isFinite(instante) ? instante : Number.MAX_SAFE_INTEGER;
+}
+
+function compararEvidencias(a: EvidenciaGeografica, b: EvidenciaGeografica): number {
+  const diferencaTempo = horarioOrdenacaoEvidencia(a) - horarioOrdenacaoEvidencia(b);
+  if (diferencaTempo) return diferencaTempo;
+  const prioridadeFonte = (e: EvidenciaGeografica) => e.tipo === 'CHECKPOINT' ? 0 : 1;
+  const diferencaFonte = prioridadeFonte(a) - prioridadeFonte(b);
+  if (diferencaFonte) return diferencaFonte;
+  const idA = /^(?:checkpoint|percurso):(\d+)$/.exec(a.id)?.[1];
+  const idB = /^(?:checkpoint|percurso):(\d+)$/.exec(b.id)?.[1];
+  if (idA && idB && Number(idA) !== Number(idB)) return Number(idA) - Number(idB);
+  return a.id.localeCompare(b.id);
+}
+
+/** Junta páginas sem repetir evidência pelo id persistido e mantém a ordem temporal estável. */
 export function juntarEvidencias(atuais: EvidenciaGeografica[], novas: EvidenciaGeografica[]): EvidenciaGeografica[] {
   const vistas = new Set(atuais.map((e) => e.id));
   const resultado = [...atuais];
@@ -261,7 +282,7 @@ export function juntarEvidencias(atuais: EvidenciaGeografica[], novas: Evidencia
     vistas.add(e.id);
     resultado.push(e);
   }
-  return resultado;
+  return resultado.sort(compararEvidencias);
 }
 
 const chaveSegmento = (s: SegmentoHistorico) =>
@@ -279,7 +300,13 @@ export function juntarSegmentos(atuais: SegmentoHistorico[], novos: SegmentoHist
     vistos.add(chave);
     resultado.push(s);
   }
-  return resultado;
+  return resultado.sort((a, b) => {
+    const inicio = Date.parse(a.inicioEm) - Date.parse(b.inicioEm);
+    if (inicio) return inicio;
+    const fim = Date.parse(a.fimEm) - Date.parse(b.fimEm);
+    if (fim) return fim;
+    return a.classificacao.localeCompare(b.classificacao);
+  });
 }
 
 /** Junta geometrias derivadas de páginas sem reter rotas após desativação ou mudança de retenção. */
@@ -290,22 +317,29 @@ export function juntarReconstrucoesRodoviarias(
   const estados = [anterior.estado, pagina.estado];
   if (estados.includes('DESATIVADO')) return { estado: 'DESATIVADO', trechos: [] };
   if (estados.includes('RETENCAO')) return { estado: 'RETENCAO', trechos: [] };
+  if (pagina.estado === 'CONTINUIDADE_INDETERMINADA' ||
+      (anterior.estado === 'CONTINUIDADE_INDETERMINADA' && pagina.trechos.length === 0)) {
+    return { estado: 'CONTINUIDADE_INDETERMINADA', trechos: [] };
+  }
 
   const porId = new Map<string, TrechoRodoviarioHistorico>();
   for (const trecho of [...anterior.trechos, ...pagina.trechos]) {
     const mesmoId = porId.get(trecho.id);
-    if (!mesmoId) {
+    if (!mesmoId || trecho === pagina.trechos.find((atual) => atual.id === trecho.id)) {
       porId.set(trecho.id, trecho);
-      continue;
     }
-    if (JSON.stringify(mesmoId) === JSON.stringify(trecho)) continue;
-    let sufixo = 2;
-    let id = `${trecho.id}-${sufixo}`;
-    while (porId.has(id)) id = `${trecho.id}-${++sufixo}`;
-    porId.set(id, { ...trecho, id });
   }
 
-  const trechos = [...porId.values()];
+  const trechos = [...porId.values()].sort((a, b) => {
+    const inicio = Date.parse(a.inicioEm) - Date.parse(b.inicioEm);
+    if (inicio) return inicio;
+    const fim = Date.parse(a.fimEm) - Date.parse(b.fimEm);
+    if (fim) return fim;
+    return a.id.localeCompare(b.id);
+  });
+  if (anterior.estado === 'CONTINUIDADE_INDETERMINADA' && trechos.length) {
+    return { estado: 'PARCIAL', trechos: pagina.trechos };
+  }
   if (trechos.length) {
     return { estado: estados.every((estado) => estado === 'DISPONIVEL') ? 'DISPONIVEL' : 'PARCIAL', trechos };
   }

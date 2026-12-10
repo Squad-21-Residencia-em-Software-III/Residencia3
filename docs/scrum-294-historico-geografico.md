@@ -28,6 +28,8 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 
 - **Modo seguro padrão:** `HISTORICO_GPS_ROTEAMENTO_AUTORIZADO=false`. Evidências originais e lacunas aparecem normalmente; o sistema não inventa uma linha reta nem envia coordenadas históricas ao OSRM público.
 - **Autorização específica:** o proxy de mapas de planejamento não concede autorização para transferir histórico GPS. Só habilite após autorização institucional para esse tratamento e configure uma instância OSRM institucional/self-hosted HTTPS em `HISTORICO_GPS_ROTEAMENTO_URL`. A URL pública do FOSSGIS/OSRM é rejeitada. A consulta não envia nomes ou identificadores da viagem, não grava cache e não registra coordenadas em logs.
+- **Continuidade:** o limite entre amostras vem de `parametrosCapturaPeriodica()`, a mesma fonte oficial usada pela captura periódica. Se a captura estiver desligada, os parâmetros forem inválidos ou não estiverem homologados, a resposta é `CONTINUIDADE_INDETERMINADA` e não há chamada ao roteador.
+- **Geometria compatível:** Route/Match só são aceitos quando a polyline passa perto das coordenadas solicitadas na mesma ordem e seu comprimento é compatível com a distância informada. Resposta fora da região, inválida ou incompatível não vira linha no mapa; a tela também descarta polyline que não decodifica.
 - **Percurso reconstruído:** grupos contínuos com amostras periódicas densas usam OSRM Match, em ordem cronológica e com os timestamps e raios reais das amostras. Correspondências sem associação, descontínuas ou abaixo da confiança mínima de 0,70 são descartadas ou marcadas como parciais.
 - **Trecho estimado:** grupos esparsos usam OSRM Route na ordem das evidências elegíveis. Intervalos excedidos e lacunas registradas podem receber um trecho separado apenas quando `estadoRetencao.permiteEstimativaDeLacuna` permite. Route não prova qual caminho foi percorrido.
 - **Sem fallback local:** `LIGACAO_VISUAL` e segmentos `ESTIMADO` legados não são desenhados. Geometrias históricas só são linhas quando retornadas pelo adaptador rodoviário autorizado; indisponibilidade deixa pontos, sequência e avisos visíveis, sem linha substituta.
@@ -38,6 +40,7 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 ## Paginação e retenção
 
 - **Juntar páginas:** evidências pelo `id` persistido (inclusive repetidas na mesma página) e segmentos pelo conteúdo completo (classificação, intervalo, coordenadas e motivo).
+- **Limite da página:** para reconstruir o primeiro trecho sem perder a evidência imediatamente anterior, o servidor busca uma única evidência anterior usando o mesmo registro, operação física, cursor, escopo, autorização e filtros de retenção. Ela é contexto interno não serializado, com tipo, identidade, origem, horário, coordenadas, precisão ou intervalo/motivo da lacuna; o cliente recebe apenas os segmentos calculados.
 - **Página fora de `DISPONIVEL`:** substitui tudo; nada da página anterior fica guardado.
 - **Retenção mudou entre páginas** (`checkpoints`, `pontosIntermediarios`, `permiteEstimativaDeLacuna` ou `descartadoEm`): o acumulado é descartado, a consulta recomeça do início e a tela avisa. Só aparece o que o servidor devolve no estado atual.
 - **Avisos de retenção:** um para pontos intermediários removidos e outro para marcos removidos.
@@ -88,6 +91,8 @@ Resultado no front, com a resposta real:
 - Exportação: administrador recebe o CSV (11 linhas); motorista recebe 403 e ainda consulta o histórico; solicitante recebe 403 na consulta.
 
 **Não executado:** retenção real mudando entre páginas (depende do job de retenção) e SVO com várias ordens; os dois estão cobertos nos testes de unidade. Também não executados: aparelho físico, leitor de tela real e mapa sem WebGL fora do jsdom.
+
+**Limite desta alteração:** testes usam respostas OSRM sintéticas para validar contrato, ordem, região e compatibilidade espacial. Não foi feita homologação de ruas, mão única, rotatórias, carga ou política operacional contra um OSRM institucional; a configuração continua desligada por padrão.
 
 ## Limites
 

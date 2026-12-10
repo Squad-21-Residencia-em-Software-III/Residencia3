@@ -199,13 +199,6 @@ function configuracaoRoteamentoHistoricoGps(origem: Origem, limiteMs: number) {
     ativo: habilitado === 'true',
     baseUrl,
     timeoutMs: Math.min(3500, limiteMs),
-    intervaloMaximoMs: inteiroNaFaixa(
-      'CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS',
-      origem.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS,
-      120,
-      1,
-      86400,
-    ) * 1000,
   };
 }
 

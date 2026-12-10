@@ -227,7 +227,7 @@ export const execucaoEtapaHistoricoSchema = z.object({
 export type ExecucaoEtapaHistorico = z.infer<typeof execucaoEtapaHistoricoSchema>;
 
 const reconstrucaoRodoviariaSchema = z.object({
-  estado: z.enum(['DESATIVADO', 'RETENCAO', 'SEM_EVIDENCIAS', 'SEM_CORRESPONDENCIA', 'PARCIAL', 'DISPONIVEL'])
+  estado: z.enum(['DESATIVADO', 'RETENCAO', 'CONTINUIDADE_INDETERMINADA', 'SEM_EVIDENCIAS', 'SEM_CORRESPONDENCIA', 'PARCIAL', 'DISPONIVEL'])
     .default('DESATIVADO'),
   trechos: z.array(z.object({
     id: z.string().min(1).max(96),

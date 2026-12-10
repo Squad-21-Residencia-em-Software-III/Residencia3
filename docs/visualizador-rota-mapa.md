@@ -37,7 +37,7 @@ Componente puro, reutilizável e acessível de visualização de rotas planejada
   - **Modo seguro:** o histórico não é roteado por padrão. `LIGACAO_VISUAL` e segmentos geométricos legados não viram linhas. Sem provedor autorizado ou correspondência válida, evidências e lacunas continuam acessíveis, sem coordenadas deslocadas.
   - **Lacunas registradas e inferidas:** ficam separadas na linha do tempo, com a origem indicada. Nenhuma lacuna é apresentada como deslocamento confirmado.
   - **Círculo de incerteza:** desenhado acima de 150 m e controlado junto com seu checkpoint ou ponto periódico.
-- **Casos de borda:** `0 pontos` oculta o mapa preservando a lista textual; `1 ponto` centraliza no pin único sem `fitBounds`; geometria `polyline5` inválida é descartada sem quebrar; sem WebGL, toda a informação permanece acessível no resumo textual abaixo. Datas e horas são exibidas na linha do tempo e nos popups; quando autorizados pelo histórico, vínculos de parada/ordem são apresentados sem buscar dados de outras ordens.
+- **Casos de borda:** `0 pontos` oculta o mapa preservando a lista textual; `1 ponto` centraliza no pin único sem `fitBounds`; geometria `polyline5` inválida (inclusive falha do decodificador) é descartada sem quebrar; sem WebGL, toda a informação permanece acessível no resumo textual abaixo. Datas e horas são exibidas na linha do tempo e nos popups; quando autorizados pelo histórico, vínculos de parada/ordem são apresentados sem buscar dados de outras ordens.
 
 ---
 

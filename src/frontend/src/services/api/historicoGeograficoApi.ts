@@ -2,6 +2,7 @@ import type { CoordenadaMapa } from '../../types/mapa';
 import type { TipoOperacaoViagem } from '../../types/viagem';
 import { ApiError, downloadBlob, request } from './http';
 import { salvarBlobNoNavegador } from './relatoriosApi';
+import { decodificarPolyline5 } from '../../utils/geometriaRota';
 
 // Histórico geográfico de uma viagem ou coleta (SCRUM-294), no contrato da SCRUM-293 (#243,
 // `detalheHistoricoSchema`, já com as transformações do servidor):
@@ -69,7 +70,7 @@ export type SegmentoHistorico =
   | { classificacao: 'LACUNA'; motivo: string; inicioEm: string; fimEm: string }
   | { classificacao: 'ESTIMADO'; inicioEm: string; fimEm: string; origem: CoordenadaMapa; destino: CoordenadaMapa };
 
-export type EstadoReconstrucaoHistorica = 'DESATIVADO' | 'RETENCAO' | 'SEM_EVIDENCIAS' | 'SEM_CORRESPONDENCIA' | 'PARCIAL' | 'DISPONIVEL';
+export type EstadoReconstrucaoHistorica = 'DESATIVADO' | 'RETENCAO' | 'CONTINUIDADE_INDETERMINADA' | 'SEM_EVIDENCIAS' | 'SEM_CORRESPONDENCIA' | 'PARCIAL' | 'DISPONIVEL';
 export interface TrechoRodoviarioHistorico {
   id: string;
   classificacao: 'RECONSTRUIDO' | 'ESTIMADO';
@@ -205,7 +206,7 @@ const ORIGENS = ['GPS', 'DISPENSA', 'REGISTRO_ADMINISTRATIVO', 'EMERGENCIA'] as 
 const MOTIVOS = ['GPS_INDISPONIVEL', 'PWA_SUSPENSO', 'SEM_PERMISSAO_GPS', 'SINAL_PERDIDO'] as const;
 const ESTADOS_EVIDENCIAS = ['DISPONIVEL', 'SEM_DADOS', 'INDISPONIVEL', 'DESCARTADO'] as const;
 const ESTADOS_RETENCAO = ['DISPONIVEL', 'NAO_REGISTRADO', 'DESCARTADO_RETENCAO'] as const;
-const ESTADOS_RECONSTRUCAO = ['DESATIVADO', 'RETENCAO', 'SEM_EVIDENCIAS', 'SEM_CORRESPONDENCIA', 'PARCIAL', 'DISPONIVEL'] as const;
+const ESTADOS_RECONSTRUCAO = ['DESATIVADO', 'RETENCAO', 'CONTINUIDADE_INDETERMINADA', 'SEM_EVIDENCIAS', 'SEM_CORRESPONDENCIA', 'PARCIAL', 'DISPONIVEL'] as const;
 
 function revisao(v: unknown): RevisaoRoteiro {
   const r = obj(v);
@@ -303,6 +304,8 @@ function reconstruirRodoviaria(v: unknown): ReconstrucaoRodoviariaHistorica {
           (t.confianca !== null && (typeof t.confianca !== 'number' || !Number.isFinite(t.confianca) || t.confianca < 0 || t.confianca > 1))) {
         throw inesperada();
       }
+      const geometria = decodificarPolyline5(t.geometria);
+      if (geometria.invalida || geometria.pontos.length < 2) throw inesperada();
       return {
         id: t.id,
         classificacao: umDe(t.classificacao, ['RECONSTRUIDO', 'ESTIMADO'] as const),

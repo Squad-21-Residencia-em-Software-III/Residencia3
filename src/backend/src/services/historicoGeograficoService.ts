@@ -27,7 +27,7 @@ import {
 import type { TipoOperacao } from '../validators/viagemSchemas';
 import { classificarSegmentosPercurso } from './capturaPeriodicaGpsService';
 import { criarRoteadorHistoricoGps } from './historicoGpsRoteamento';
-import { consultarHistoricoGeografico } from './consultaHistoricoGeografico';
+import { consultarHistoricoGeografico, CONTEXTO_ROTEAMENTO_HISTORICO } from './consultaHistoricoGeografico';
 import { consultarEstadoHistoricoGps } from './estadoHistoricoGps';
 import {
   exportarEvidenciasGeograficas,
@@ -61,12 +61,6 @@ interface LinhaEvidenciaSql {
   cursor_ts: string;
   fonte_ordem: 0 | 1;
   origem_id: string | number;
-}
-
-interface PontoAnteriorPagina {
-  capturadoEm: string;
-  coordenadas: { latitude: number; longitude: number };
-  precisaoMetros: number;
 }
 
 interface ContextoOperacaoResolvido {
@@ -1206,7 +1200,7 @@ async function avaliarRetencaoEBuscarEvidencias(
     descartadoEm: string | null;
   };
   linhas: LinhaEvidenciaSql[];
-  pontoAnterior: PontoAnteriorPagina | null;
+  contextoAnterior: EvidenciaInput | null;
 }> {
   if (ctx.operacaoFisicaId === null) {
     return {
@@ -1218,7 +1212,7 @@ async function avaliarRetencaoEBuscarEvidencias(
         descartadoEm: null,
       },
       linhas: [],
-      pontoAnterior: null,
+      contextoAnterior: null,
     };
   }
 
@@ -1262,7 +1256,7 @@ async function avaliarRetencaoEBuscarEvidencias(
       estadoEvidencias: checkpointsDescartados || pontosDescartados ? 'DESCARTADO' : 'SEM_DADOS',
       estadoRetencao,
       linhas: [],
-      pontoAnterior: null,
+      contextoAnterior: null,
     };
   }
 
@@ -1353,57 +1347,81 @@ async function avaliarRetencaoEBuscarEvidencias(
     ],
   );
 
-  // Recupera sob a mesma transação/autorização/retenção a última amostra de percurso <= cursor
-  // para classificar exatamente uma vez o segmento de fronteira entre páginas consecutivas.
-  let pontoAnterior: PontoAnteriorPagina | null = null;
-  if (buscarContextoAnterior && cursor && rows.length > 0 && incluirPontos) {
+  // Recupera a última evidência anterior com identidade, origem, horário, precisão e lacunas.
+  // A consulta usa o mesmo escopo e os mesmos filtros de retenção da página corrente.
+  let contextoAnterior: EvidenciaInput | null = null;
+  if (buscarContextoAnterior && cursor && rows.length > 0 && (incluirPontos || incluirTodosCheckpoints || incluirLacunas)) {
     const { rows: [anterior] } = await trx.raw<{
-      rows: Array<{
-        tipo: 'PONTO' | 'LACUNA';
-        capturado_em: Date | string | null;
-        latitude: number | null;
-        longitude: number | null;
-        precisao_metros: number | null;
-      }>;
+      rows: LinhaEvidenciaSql[];
     }>(
       `
-      WITH amostras AS (
+      WITH evidencias_unificadas AS (
         SELECT
-          'PONTO'::text AS tipo,
-          COALESCE(c.capturado_em, c.ocorrido_em, c.recebido_em) AS capturado_em,
-          c.latitude,
-          c.longitude,
-          c.precisao_metros,
+          ('checkpoint:' || c.id::text) AS identidade,
+          'CHECKPOINT'::text AS tipo,
+          c.etapa::text AS marco,
+          c.origem::text AS origem,
+          COALESCE(c.versao_roteiro, c.versao_roteiro_svo) AS versao_roteiro,
+          c.parada_id,
+          c.ordem_svo_id,
+          c.baixa_precisao,
+          c.ocorrido_em,
+          c.capturado_em,
+          c.recebido_em,
+          NULL::timestamptz AS lacuna_inicio_em,
+          NULL::timestamptz AS lacuna_fim_em,
+          NULL::text AS lacuna_motivo,
+          CASE WHEN c.origem = 'GPS' THEN c.latitude ELSE NULL::double precision END AS latitude,
+          CASE WHEN c.origem = 'GPS' THEN c.longitude ELSE NULL::double precision END AS longitude,
+          CASE WHEN c.origem = 'GPS' THEN c.precisao_metros ELSE NULL::double precision END AS precisao_metros,
+          COALESCE(c.capturado_em, c.ocorrido_em, c.recebido_em) AS ordem_ts,
           0::integer AS fonte_ordem,
           c.id::bigint AS origem_id
         FROM public.checkpoints_gps c
         WHERE c.operacao = ?
           AND c.?? = ?
           AND (?::boolean OR c.preservacao_legal = true)
-          AND c.origem = 'GPS'
-          AND c.latitude IS NOT NULL
-          AND c.longitude IS NOT NULL
 
         UNION ALL
 
         SELECT
-          p.tipo::text,
-          COALESCE(p.lacuna_inicio_em, p.capturado_em),
-          CASE WHEN p.tipo = 'PONTO' THEN p.latitude ELSE NULL::double precision END,
-          CASE WHEN p.tipo = 'PONTO' THEN p.longitude ELSE NULL::double precision END,
-          CASE WHEN p.tipo = 'PONTO' THEN p.precisao_metros ELSE NULL::double precision END,
-          1::integer,
+          ('percurso:' || p.id::text) AS identidade,
+          CASE WHEN p.tipo = 'PONTO' THEN 'PONTO_PERIODICO' ELSE 'LACUNA' END AS tipo,
+          NULL::text AS marco,
+          NULL::text AS origem,
+          NULL::integer AS versao_roteiro,
+          NULL::integer AS parada_id,
+          NULL::integer AS ordem_svo_id,
+          false AS baixa_precisao,
+          NULL::timestamptz AS ocorrido_em,
+          p.capturado_em,
+          p.recebido_em,
+          p.lacuna_inicio_em,
+          p.lacuna_fim_em,
+          p.lacuna_motivo::text AS lacuna_motivo,
+          CASE WHEN p.tipo = 'PONTO' THEN p.latitude ELSE NULL::double precision END AS latitude,
+          CASE WHEN p.tipo = 'PONTO' THEN p.longitude ELSE NULL::double precision END AS longitude,
+          CASE WHEN p.tipo = 'PONTO' THEN p.precisao_metros ELSE NULL::double precision END AS precisao_metros,
+          COALESCE(p.lacuna_inicio_em, p.capturado_em) AS ordem_ts,
+          1::integer AS fonte_ordem,
           p.id::bigint
+            AS origem_id
         FROM public.pontos_percurso_gps p
         WHERE p.operacao = ?
           AND p.?? = ?
           AND ((p.tipo = 'PONTO' AND ?::boolean) OR (p.tipo = 'LACUNA' AND ?::boolean))
       )
-      SELECT tipo, capturado_em, latitude, longitude, precisao_metros
-      FROM amostras
-      WHERE (capturado_em, fonte_ordem, origem_id)
+      SELECT
+        identidade, tipo, marco, origem, versao_roteiro, parada_id, ordem_svo_id,
+        baixa_precisao, ocorrido_em, capturado_em, recebido_em,
+        lacuna_inicio_em, lacuna_fim_em, lacuna_motivo,
+        latitude, longitude, precisao_metros,
+        to_char(ordem_ts AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts,
+        fonte_ordem, origem_id
+      FROM evidencias_unificadas
+      WHERE (ordem_ts, fonte_ordem, origem_id)
           <= (?::timestamptz, ?::integer, ?::bigint)
-      ORDER BY capturado_em DESC, fonte_ordem DESC, origem_id DESC
+      ORDER BY ordem_ts DESC, fonte_ordem DESC, origem_id DESC
       LIMIT 1
       `,
       [
@@ -1422,42 +1440,46 @@ async function avaliarRetencaoEBuscarEvidencias(
       ],
     );
 
-    if (anterior?.tipo === 'PONTO') {
-      const capturadoEm = paraIso(anterior.capturado_em);
-      const coordenadas = paraCoordenadas(anterior.latitude, anterior.longitude);
-      if (capturadoEm && coordenadas) {
-        pontoAnterior = {
-          capturadoEm,
-          coordenadas,
-          precisaoMetros:
-            anterior.precisao_metros === null || anterior.precisao_metros === undefined
-              ? 0
-              : Number(anterior.precisao_metros),
-        };
-      }
-    }
+    if (anterior) contextoAnterior = mapearLinhaEvidencia(anterior);
   }
 
   return {
     estadoEvidencias: 'DISPONIVEL',
     estadoRetencao,
     linhas: rows,
-    pontoAnterior,
+    contextoAnterior,
   };
 }
 
 export function classificarSegmentosDaPagina(
   evidencias: EvidenciaInput[],
-  pontoAnterior: PontoAnteriorPagina | null = null,
+  contextoAnterior: EvidenciaInput | null = null,
 ) {
   const amostras: AmostraPercursoGps[] = [];
-  if (pontoAnterior) {
+  const horarioAnterior = contextoAnterior?.capturadoEm ?? contextoAnterior?.ocorridoEm ?? contextoAnterior?.recebidoEm;
+  if (contextoAnterior?.tipo === 'CHECKPOINT' && contextoAnterior.origem === 'GPS' && contextoAnterior.coordenadas && horarioAnterior) {
     amostras.push({
       tipo: 'PONTO',
       sequencia: 0,
-      coordenadas: pontoAnterior.coordenadas,
-      precisaoMetros: pontoAnterior.precisaoMetros,
-      capturadoEm: pontoAnterior.capturadoEm,
+      coordenadas: contextoAnterior.coordenadas,
+      precisaoMetros: contextoAnterior.precisaoMetros ?? 0,
+      capturadoEm: horarioAnterior,
+    });
+  } else if (contextoAnterior?.tipo === 'PONTO_PERIODICO' && contextoAnterior.coordenadas && horarioAnterior) {
+    amostras.push({
+      tipo: 'PONTO',
+      sequencia: 0,
+      coordenadas: contextoAnterior.coordenadas,
+      precisaoMetros: contextoAnterior.precisaoMetros ?? 0,
+      capturadoEm: horarioAnterior,
+    });
+  } else if (contextoAnterior?.tipo === 'LACUNA' && contextoAnterior.lacunaInicioEm && contextoAnterior.lacunaFimEm && contextoAnterior.lacunaMotivo) {
+    amostras.push({
+      tipo: 'LACUNA',
+      sequencia: 0,
+      motivo: contextoAnterior.lacunaMotivo,
+      inicioEm: contextoAnterior.lacunaInicioEm,
+      fimEm: contextoAnterior.lacunaFimEm,
     });
   }
   let sequencia = 0;
@@ -1514,7 +1536,9 @@ export async function lerDetalheHistoricoAutorizadoSql(
   trx: Knex.Transaction,
   autor: AutorHistorico,
   consulta: ConsultaHistorico,
-): Promise<z.input<typeof detalheHistoricoSchema> | undefined> {
+): Promise<(z.input<typeof detalheHistoricoSchema> & {
+  [CONTEXTO_ROTEAMENTO_HISTORICO]: EvidenciaInput | null;
+}) | undefined> {
   const cursorDecodificado = consulta.cursor
     ? decodificarCursorHistorico(consulta.cursor, consulta.operacao, consulta.id)
     : undefined;
@@ -1525,7 +1549,7 @@ export async function lerDetalheHistoricoAutorizadoSql(
   }, 'historico_gps.consultar');
   if (!ctx) return undefined;
 
-  const { estadoEvidencias, estadoRetencao, linhas, pontoAnterior } =
+  const { estadoEvidencias, estadoRetencao, linhas, contextoAnterior } =
     await avaliarRetencaoEBuscarEvidencias(
       trx,
       ctx,
@@ -1549,6 +1573,7 @@ export async function lerDetalheHistoricoAutorizadoSql(
       evidencias: [],
       segmentos: [],
       proximoCursor: null,
+      [CONTEXTO_ROTEAMENTO_HISTORICO]: null,
     };
   }
 
@@ -1575,9 +1600,10 @@ export async function lerDetalheHistoricoAutorizadoSql(
     evidencias,
     segmentos: classificarSegmentosDaPagina(
       evidencias,
-      pontoAnterior,
+      contextoAnterior,
     ),
     proximoCursor,
+    [CONTEXTO_ROTEAMENTO_HISTORICO]: contextoAnterior,
   };
 }
 
@@ -1604,9 +1630,14 @@ export const historicoGeograficoService = {
   async consultar(entrada: unknown, autor: AutorHistorico, signal?: AbortSignal) {
     const resultado = await consultarHistoricoGeografico(entrada, autor, lerDetalheHistoricoAutorizadoSql);
     if (resultado.estadoEvidencias !== 'DISPONIVEL') return resultado;
-    const reconstrucaoRodoviaria = await roteadorHistoricoGps.reconstruir(resultado.evidencias, {
+    const contextoAnterior = resultado[CONTEXTO_ROTEAMENTO_HISTORICO];
+    const continuidadeSegundos = continuidadeConfigurada();
+    const evidenciasRoteadas = contextoAnterior
+      ? [contextoAnterior, ...resultado.evidencias]
+      : resultado.evidencias;
+    const reconstrucaoRodoviaria = await roteadorHistoricoGps.reconstruir(evidenciasRoteadas, {
       permiteEstimativaDeLacuna: resultado.estadoRetencao?.permiteEstimativaDeLacuna === true,
-      intervaloMaximoMs: env.historicoGpsRoteamento.intervaloMaximoMs,
+      intervaloMaximoMs: continuidadeSegundos === undefined ? undefined : continuidadeSegundos * 1000,
       signal,
     });
     return { ...resultado, reconstrucaoRodoviaria };

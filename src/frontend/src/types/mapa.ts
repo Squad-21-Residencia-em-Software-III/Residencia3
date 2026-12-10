@@ -115,7 +115,7 @@ export interface HistoricoGeograficoMapa {
   checkpoints?: CheckpointGpsMapa[];
   trechos?: TrechoHistoricoMapa[];
   lacunas?: LacunaGpsMapa[];
-  estadoReconstrucao?: 'DESATIVADO' | 'RETENCAO' | 'SEM_EVIDENCIAS' | 'SEM_CORRESPONDENCIA' | 'PARCIAL' | 'DISPONIVEL';
+  estadoReconstrucao?: 'DESATIVADO' | 'RETENCAO' | 'CONTINUIDADE_INDETERMINADA' | 'SEM_EVIDENCIAS' | 'SEM_CORRESPONDENCIA' | 'PARCIAL' | 'DISPONIVEL';
 }
 
 export interface OdometroRotaMapa {

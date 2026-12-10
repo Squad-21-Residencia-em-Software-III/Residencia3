@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import type { EvidenciaGeografica } from '../validators/historicoGeograficoSchemas';
-import { polyline5Valida } from './mapasProvedores';
+import type { evidenciaGeograficaSchema, EvidenciaGeografica } from '../validators/historicoGeograficoSchemas';
+import { geometriaPolyline5Compativel, polyline5Valida } from './mapasProvedores';
 
 const MAXIMO_PONTOS_CHAMADA = 50;
 const MAXIMO_CHAMADAS_CONSULTA = 8;
 const MAXIMO_PRECISAO_METROS = 150;
 const CONFIANCA_MINIMA = 0.7;
 const LIMITE_RESPOSTA_BYTES = 384 * 1024;
+type EvidenciaGeograficaEntrada = z.input<typeof evidenciaGeograficaSchema>;
 
 export type TrechoRodoviarioHistorico = {
   id: string;
@@ -24,6 +25,7 @@ export type TrechoRodoviarioHistorico = {
 export type EstadoReconstrucaoHistorica =
   | 'DESATIVADO'
   | 'RETENCAO'
+  | 'CONTINUIDADE_INDETERMINADA'
   | 'SEM_EVIDENCIAS'
   | 'SEM_CORRESPONDENCIA'
   | 'PARCIAL'
@@ -84,7 +86,7 @@ function dividirEmPartes(pontos: Ponto[]): Ponto[][] {
 }
 
 function sequenciasContinuas(
-  evidencias: EvidenciaGeografica[],
+  evidencias: EvidenciaGeograficaEntrada[],
   intervaloMaximoMs: number,
   permiteEstimativaDeLacuna: boolean,
 ): { grupos: Ponto[][]; lacunasEstimaveis: [Ponto, Ponto][] } {
@@ -135,8 +137,8 @@ function sequenciasContinuas(
       coordenadas: evidencia.coordenadas,
       horario,
       instante,
-      precisaoMetros: evidencia.precisaoMetros,
-      baixaPrecisao: evidencia.baixaPrecisao,
+      precisaoMetros: evidencia.precisaoMetros ?? null,
+      baixaPrecisao: Boolean(evidencia.baixaPrecisao),
       tipo: evidencia.tipo,
     };
     const intervalo = ultimo ? atual.instante - ultimo.instante : null;
@@ -211,10 +213,14 @@ export function criarRoteadorHistoricoGps(config: ConfiguracaoRoteamentoHistoric
       headers: { Accept: 'application/json', 'User-Agent': 'FSPH-em-Movimento/1.0' },
     });
     if (!resposta.ok || !resposta.headers.get('content-type')?.toLowerCase().includes('application/json')) {
+      await resposta.body?.cancel().catch(() => {});
       throw new Error('resposta indisponível do roteador histórico');
     }
     const declarado = Number(resposta.headers.get('content-length'));
-    if (Number.isFinite(declarado) && declarado > LIMITE_RESPOSTA_BYTES) throw new Error('resposta grande do roteador histórico');
+    if (Number.isFinite(declarado) && declarado > LIMITE_RESPOSTA_BYTES) {
+      await resposta.body?.cancel().catch(() => {});
+      throw new Error('resposta grande do roteador histórico');
+    }
     const leitor = resposta.body?.getReader();
     if (!leitor) throw new Error('resposta sem corpo do roteador histórico');
     let tamanho = 0;
@@ -231,17 +237,25 @@ export function criarRoteadorHistoricoGps(config: ConfiguracaoRoteamentoHistoric
       }
       sinal.throwIfAborted();
       return JSON.parse(texto + decoder.decode()) as unknown;
+    } catch (erro) {
+      await leitor.cancel().catch(() => {});
+      throw erro;
     } finally {
       leitor.releaseLock();
     }
   }
 
   async function reconstruir(
-    evidencias: EvidenciaGeografica[],
-    opcoes: { permiteEstimativaDeLacuna: boolean; intervaloMaximoMs: number; signal?: AbortSignal },
+    evidencias: EvidenciaGeograficaEntrada[],
+    opcoes: { permiteEstimativaDeLacuna: boolean; intervaloMaximoMs?: number; signal?: AbortSignal },
   ): Promise<ResultadoRoteamentoHistorico> {
     if (!config.ativo || !config.baseUrl) return { estado: 'DESATIVADO', trechos: [] };
     if (!opcoes.permiteEstimativaDeLacuna) return { estado: 'RETENCAO', trechos: [] };
+    if (opcoes.intervaloMaximoMs === undefined || !Number.isFinite(opcoes.intervaloMaximoMs) || opcoes.intervaloMaximoMs <= 0) {
+      const temEvidenciaGps = evidencias.some((evidencia) =>
+        evidencia.tipo === 'PONTO_PERIODICO' || (evidencia.tipo === 'CHECKPOINT' && evidencia.origem === 'GPS'));
+      return { estado: temEvidenciaGps ? 'CONTINUIDADE_INDETERMINADA' : 'SEM_EVIDENCIAS', trechos: [] };
+    }
     const { grupos, lacunasEstimaveis } = sequenciasContinuas(
       evidencias, opcoes.intervaloMaximoMs, opcoes.permiteEstimativaDeLacuna,
     );
@@ -268,6 +282,15 @@ export function criarRoteadorHistoricoGps(config: ConfiguracaoRoteamentoHistoric
           return;
         }
         const rota = dados.data.routes[0]!;
+        if (!geometriaPolyline5Compativel(
+          rota.geometry,
+          pontos.map((ponto) => ponto.coordenadas),
+          rota.distance,
+          pontos.map((ponto) => ponto.precisaoMetros),
+        )) {
+          falhas = true;
+          return;
+        }
         incluir({
           classificacao: 'ESTIMADO', origemEstimativa, metodo: 'OSRM_ROUTE',
           inicioEm: pontos[0]!.horario, fimEm: pontos[pontos.length - 1]!.horario,
@@ -312,12 +335,22 @@ export function criarRoteadorHistoricoGps(config: ConfiguracaoRoteamentoHistoric
               parcial = true;
               continue;
             }
+            const pontosAssociados = parte.slice(amostras[0]!, amostras.at(-1)! + 1);
+            if (!geometriaPolyline5Compativel(
+              correspondencia.geometry,
+              pontosAssociados.map((ponto) => ponto.coordenadas),
+              correspondencia.distance,
+              pontosAssociados.map((ponto) => ponto.precisaoMetros),
+            )) {
+              parcial = true;
+              continue;
+            }
             incluir({
               classificacao: 'RECONSTRUIDO', origemEstimativa: 'AMOSTRAS_DENSAS', metodo: 'OSRM_MATCH',
               inicioEm: parte[amostras[0]!]!.horario, fimEm: parte[amostras.at(-1)!]!.horario,
               distanciaMetros: Math.round(correspondencia.distance), confianca: correspondencia.confidence,
               geometria: correspondencia.geometry,
-            }, parte.slice(amostras[0]!, amostras.at(-1)! + 1));
+            }, pontosAssociados);
           }
           if (atribuicoes.size === 0) falhas = true;
         } catch (erro) {

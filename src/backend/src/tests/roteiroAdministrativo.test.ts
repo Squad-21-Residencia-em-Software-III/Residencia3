@@ -21,6 +21,29 @@ const dados = {
 };
 const contexto = { sinal: new AbortController().signal, prazoMs: 2500 };
 
+function codificarPolyline5(pontos: Array<{ latitude: number; longitude: number }>): string {
+  let latitudeAnterior = 0;
+  let longitudeAnterior = 0;
+  let resultado = '';
+  const codificar = (delta: number) => {
+    let valor = delta < 0 ? -delta * 2 - 1 : delta * 2;
+    while (valor >= 0x20) {
+      resultado += String.fromCharCode((0x20 | (valor & 0x1f)) + 63);
+      valor = Math.floor(valor / 32);
+    }
+    resultado += String.fromCharCode(valor + 63);
+  };
+  for (const ponto of pontos) {
+    const latitude = Math.round(ponto.latitude * 1e5);
+    const longitude = Math.round(ponto.longitude * 1e5);
+    codificar(latitude - latitudeAnterior);
+    codificar(longitude - longitudeAnterior);
+    latitudeAnterior = latitude;
+    longitudeAnterior = longitude;
+  }
+  return resultado;
+}
+
 describe('cálculo administrativo de roteiro (SCRUM-281)', () => {
   it('aceita 0 a 8 paradas, rejeita 9, rejeita IDs duplicados e exige período válido', () => {
     const validar = (total: number) =>
@@ -38,9 +61,15 @@ describe('cálculo administrativo de roteiro (SCRUM-281)', () => {
   });
 
   it('usa sequência manual, normaliza coordenadas para 6 casas e retorna duração do OSRM', async () => {
+    const geometry = codificarPolyline5([
+      { latitude: -10.000000, longitude: -37.000000 },
+      { latitude: -11.123456, longitude: -37.000000 },
+      { latitude: -12.000000, longitude: -37.000000 },
+      { latitude: -10.000000, longitude: -37.000000 },
+    ]);
     const http = vi.fn<typeof fetch>(async () => Response.json({
       code: 'Ok',
-      routes: [{ distance: 8001, duration: 720.1, geometry: '_p~iF~ps|U_ulLnnqC_mqNvxq`@' }],
+      routes: [{ distance: 444000, duration: 720.1, geometry }],
     }));
     const mapas = criarMapasService({ entradas: 10, orcamentoMs: 2500, http, registrar: () => {} });
     const comAltaPrecisao = roteiroAdministrativoSchema.parse({
@@ -50,7 +79,7 @@ describe('cálculo administrativo de roteiro (SCRUM-281)', () => {
     });
     const resultado = await calcularRoteiroAdministrativo(comAltaPrecisao, mapas.rota, contexto);
     expect(String(http.mock.calls[0]?.[0])).toContain('-37,-10;-37,-11.123456;-37,-12;-37,-10');
-    expect(resultado).toMatchObject({ metodo: 'OSRM', distanciaMetros: 8001, duracaoSegundos: 720 });
+    expect(resultado).toMatchObject({ metodo: 'OSRM', distanciaMetros: 444000, duracaoSegundos: 720, geometria: geometry });
     // Segunda chamada com mesma representação canônica reutiliza o cache sem nova chamada HTTP.
     await calcularRoteiroAdministrativo(comAltaPrecisao, mapas.rota, contexto);
     expect(http).toHaveBeenCalledTimes(1);

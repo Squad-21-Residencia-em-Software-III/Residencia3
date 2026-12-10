@@ -17,7 +17,35 @@ const photon = {
   }],
 };
 const cep = { cep: '01001-000', logradouro: 'Praça da Sé', bairro: 'Sé', localidade: 'São Paulo', uf: 'SP', estado: 'São Paulo' };
-const geometry = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
+function codificarPolyline5(pontos: Array<{ latitude: number; longitude: number }>): string {
+  let latitudeAnterior = 0;
+  let longitudeAnterior = 0;
+  let resultado = '';
+  const codificar = (delta: number) => {
+    let valor = delta < 0 ? -delta * 2 - 1 : delta * 2;
+    while (valor >= 0x20) {
+      resultado += String.fromCharCode((0x20 | (valor & 0x1f)) + 63);
+      valor = Math.floor(valor / 32);
+    }
+    resultado += String.fromCharCode(valor + 63);
+  };
+  for (const ponto of pontos) {
+    const latitude = Math.round(ponto.latitude * 1e5);
+    const longitude = Math.round(ponto.longitude * 1e5);
+    codificar(latitude - latitudeAnterior);
+    codificar(longitude - longitudeAnterior);
+    latitudeAnterior = latitude;
+    longitudeAnterior = longitude;
+  }
+  return resultado;
+}
+const geometry = codificarPolyline5([
+  { latitude: 37, longitude: -122 },
+  { latitude: 37.005, longitude: -122 },
+  { latitude: 37.005, longitude: -121.992 },
+  { latitude: 37, longitude: -121.992 },
+  { latitude: 37, longitude: -122 },
+]);
 const osrm = { code: 'Ok', routes: [{ distance: 2510.2, geometry }] };
 const configurar = (orcamentoMs = 10500, relogio = Date.now) => {
   const http = vi.fn<typeof fetch>();
@@ -175,10 +203,12 @@ describe('Proxy cartográfico com upstream simulado', () => {
   it('retorna rota viária polyline5 e preserva a sequência manual com retorno explícito', async () => {
     const { http, service } = configurar();
     http.mockResolvedValueOnce(json(osrm));
-    const resultado = await service.rota(rota(['1,2', '3,4', '5,6', '7,8'], { retornarOrigem: 'true' }), agora());
+    const resultado = await service.rota(rota([
+      '37,-122', '37.005,-122', '37.005,-121.992', '37,-121.992',
+    ], { retornarOrigem: 'true' }), agora());
     expect(resultado).toEqual({ metodo: 'OSRM', aproximada: false, distanciaMetros: 2510, formatoGeometria: 'polyline5', geometria: geometry });
     const url = http.mock.calls[0]?.[0] as URL;
-    expect(url.pathname).toBe('/routed-car/route/v1/driving/2,1;4,3;6,5;8,7;2,1');
+    expect(url.pathname).toBe('/routed-car/route/v1/driving/-122,37;-122,37.005;-121.992,37.005;-121.992,37;-122,37');
     expect(url.searchParams.get('geometries')).toBe('polyline');
   });
 
@@ -220,7 +250,8 @@ describe('Proxy cartográfico com upstream simulado', () => {
 
   it('limita novas chamadas OSRM por processo e entrega estimativa quando necessário', async () => {
     const { http, service } = configurar();
-    http.mockResolvedValueOnce(json(osrm));
+    const geometryZeroUm = codificarPolyline5([{ latitude: 0, longitude: 0 }, { latitude: 0, longitude: 1 }]);
+    http.mockResolvedValueOnce(json({ code: 'Ok', routes: [{ distance: 111195, geometry: geometryZeroUm }] }));
     expect((await service.rota(rota(['0,0', '0,1']), agora())).metodo).toBe('OSRM');
     expect((await service.rota(rota(['0,0', '0,2']), agora())).metodo).toBe('HAVERSINE_APROXIMADO');
     expect(http).toHaveBeenCalledTimes(1);
@@ -254,6 +285,23 @@ describe('Proxy cartográfico com upstream simulado', () => {
     const { http, service } = configurar();
     http.mockResolvedValueOnce(json({ code: 'Ok', routes: [{ distance: 15, geometry: '}}}}' }] }));
     expect(await service.rota(rota(['1,2', '2,3']), agora())).toMatchObject({ aproximada: true, geometria: null });
+  });
+
+  it('descarta uma polyline formalmente válida que esteja em outra região', async () => {
+    const { http, service } = configurar();
+    http.mockResolvedValueOnce(json(osrm));
+    const resultado = await service.rota(rota(['0,0', '0,1']), agora());
+    expect(resultado).toMatchObject({ metodo: 'HAVERSINE_APROXIMADO', aproximada: true, geometria: null });
+  });
+
+  it('descarta uma polyline com coordenadas fora do domínio geográfico', async () => {
+    const { http, service } = configurar();
+    const geometriaInvalida = codificarPolyline5([
+      { latitude: 91, longitude: 2 }, { latitude: 91.01, longitude: 2 },
+    ]);
+    http.mockResolvedValueOnce(json({ code: 'Ok', routes: [{ distance: 1200, geometry: geometriaInvalida }] }));
+    const resultado = await service.rota(rota(['1,2', '2,3']), agora());
+    expect(resultado).toMatchObject({ aproximada: true, geometria: null, formatoGeometria: null });
   });
 
   it('contabiliza hit/miss, normaliza a chave, expira em 24h e não grava falha transitória', async () => {

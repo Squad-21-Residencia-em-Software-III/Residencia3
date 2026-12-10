@@ -3,6 +3,7 @@ import type { EvidenciaGeografica, ExecucaoEtapa, HistoricoGeografico, PontoPlan
 import {
   camadasDoHistorico,
   juntarEvidencias,
+  juntarReconstrucoesRodoviarias,
   juntarSegmentos,
   linhasDeExecucao,
   planejamentoExibido,
@@ -238,6 +239,13 @@ describe('juntar páginas', () => {
     expect(retencaoMudou(base, com({ permiteEstimativaDeLacuna: false }))).toBe(true);
     expect(retencaoMudou(base, com({ descartadoEm: '2026-12-01T00:00:00Z' }))).toBe(true);
     expect(retencaoMudou(base, historico({ estadoEvidencias: 'DESCARTADO' }))).toBe(true);
+  });
+
+  it('mantém continuidade indeterminada ao juntar página sem trecho rodoviário', () => {
+    expect(juntarReconstrucoesRodoviarias(
+      { estado: 'CONTINUIDADE_INDETERMINADA', trechos: [] },
+      { estado: 'SEM_EVIDENCIAS', trechos: [] },
+    )).toEqual({ estado: 'CONTINUIDADE_INDETERMINADA', trechos: [] });
   });
 });
 

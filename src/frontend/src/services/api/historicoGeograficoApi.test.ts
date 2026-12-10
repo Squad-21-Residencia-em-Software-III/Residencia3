@@ -67,7 +67,7 @@ describe('historicoGeograficoApi (contrato da SCRUM-293)', () => {
     const trecho = {
       id: 'reconstrucao-1', classificacao: 'RECONSTRUIDO', origemEstimativa: 'AMOSTRAS_DENSAS',
       metodo: 'OSRM_MATCH', inicioEm: '2026-11-28T08:00:00.000Z', fimEm: '2026-11-28T08:10:00.000Z',
-      distanciaMetros: 2345, confianca: 0.92, geometria: '}_p~iF~ps|U_ulLnnqC_mqNvxq`',
+      distanciaMetros: 2345, confianca: 0.92, geometria: '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
     };
     const h = normalizarHistorico({
       ...RESPOSTA,
@@ -77,6 +77,10 @@ describe('historicoGeograficoApi (contrato da SCRUM-293)', () => {
     expect(() => normalizarHistorico({
       ...RESPOSTA,
       reconstrucaoRodoviaria: { estado: 'DISPONIVEL', trechos: [{ ...trecho, confianca: 1.1 }] },
+    })).toThrow('Resposta inesperada');
+    expect(() => normalizarHistorico({
+      ...RESPOSTA,
+      reconstrucaoRodoviaria: { estado: 'DISPONIVEL', trechos: [{ ...trecho, geometria: '?????' }] },
     })).toThrow('Resposta inesperada');
   });
 

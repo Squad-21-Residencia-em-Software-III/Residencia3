@@ -171,7 +171,13 @@ describe('Representações históricas SCRUM-291', () => {
   });
 
   it('classifica a fronteira entre páginas com posições repetidas', () => {
-    const anterior = { capturadoEm: ponto.capturadoEm, coordenadas: ponto.coordenadas, precisaoMetros: 10 };
+    const anterior = evidenciaGeograficaSchema.parse({
+      id: 'pagina-anterior', tipo: 'PONTO_PERIODICO', marco: null, origem: null,
+      versaoRoteiro: null, paradaId: null, ordemSvoId: null, baixaPrecisao: false, ocorridoEm: null,
+      capturadoEm: ponto.capturadoEm, recebidoEm: ponto.capturadoEm,
+      lacunaInicioEm: null, lacunaFimEm: null, lacunaMotivo: null,
+      coordenadas: ponto.coordenadas, precisaoMetros: 10,
+    });
     const atual = evidenciaGeograficaSchema.parse({
       id: 'pagina-seguinte', tipo: 'PONTO_PERIODICO', marco: null, origem: null,
       versaoRoteiro: null, paradaId: null, ordemSvoId: null, baixaPrecisao: false, ocorridoEm: null,
