@@ -65,7 +65,10 @@ export function SortableHeader({ label, direction, onSort, className }: Sortable
         <Icone
           size={12}
           aria-hidden="true"
-          className={cn(!direction && 'opacity-40 group-hover:opacity-80')}
+          className={cn(
+            'transition-opacity',
+            !direction && 'opacity-0 group-hover:opacity-70 group-focus-visible:opacity-70',
+          )}
         />
       </button>
     </th>

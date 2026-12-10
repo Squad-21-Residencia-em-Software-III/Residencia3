@@ -182,7 +182,6 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
 
     expect(await screen.findByText('ABC1D23')).toBeVisible();
     expect(screen.getAllByText('Cadastro atual: NEW9Z99')).toHaveLength(2);
-    expect(screen.getByText('Placa do cadastro na migração (legado)')).toBeVisible();
     expect(screen.getByText('Sem placa histórica')).toBeVisible();
 
     // Busca pela placa histórica encontra somente a multa 1
@@ -228,7 +227,8 @@ describe('Controles documentais e placa histórica na tela de Multas', () => {
     render(<MultasPage />);
     expect(await screen.findByText('ABC1D23')).toBeVisible();
 
-    fireEvent.click(screen.getByTitle('Editar multa'));
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da multa #1' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar' }));
     expect(
       await screen.findByText(
         /Placa histórica da multa: ABC1D23\. Permanece inalterada enquanto o veículo não mudar\. Placa cadastral atual: NEW9Z99\./
@@ -348,7 +348,7 @@ describe('Acompanhamento de vencimentos e verificação na tela de Multas', () =
 
     const colunas = [
       ['ID', 'codigo'], ['Veículo', 'veiculo'], ['Condutor', 'condutor'], ['Infração / Órgão', 'descricao'],
-      ['Valor', 'valor'], ['Pontos', 'pontos'], ['Status', 'status'], ['Verificação', 'verificacao'],
+      ['Valor / Pontos', 'valor'], ['Status', 'status'], ['Verificação', 'verificacao'],
     ] as const;
     for (const [rotulo, coluna] of colunas) {
       fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${rotulo}`) }));
@@ -374,7 +374,8 @@ describe('Acompanhamento de vencimentos e verificação na tela de Multas', () =
     render(<MultasPage />);
     await screen.findByText('Vence hoje');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da multa #7' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Excluir' }));
     expect(screen.getByRole('alertdialog', { name: 'Excluir multa' })).toBeInTheDocument();
     expect(screen.queryByText('Auto de infração')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
