@@ -62,7 +62,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   const usuarioAtual = useRef(usuarioId);
   const versaoSessaoAtual = useRef(versaoSessao);
   const geracaoAcao = useRef(0);
-  const acaoManual = useRef(false);
+  const acaoManual = useRef<number | null>(null);
   const controleAtual = useRef<AbortController | null>(null);
   const revalidarDepois = useRef(false);
   const verificarAtual = useRef<() => Promise<void>>(async () => undefined);
@@ -220,7 +220,10 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   }, [online, permissao, usuarioId, versaoSessao]);
   useEffect(() => {
     montado.current = true;
-    return () => { montado.current = false; };
+    return () => {
+      montado.current = false;
+      if (acaoManual.current === null) controleAtual.current?.abort();
+    };
   }, []);
   useEffect(() => {
     verificarAtual.current = verificar;
@@ -250,6 +253,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   useEffect(() => {
     ultimaVerificacao.current += 1;
     geracaoAcao.current += 1;
+    acaoManual.current = null;
     emAndamento.current = null;
     setSituacao('verificando');
     setOcupado(false);
@@ -300,7 +304,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   const executar = async (acao: (
     conferirSessao: () => void, sinal: AbortSignal, mesmaSessao: () => boolean,
   ) => Promise<SituacaoPush>) => {
-    if (acaoManual.current) return;
+    if (acaoManual.current !== null) return;
     if (emAndamento.current !== null) {
       const verificacaoDaSessaoAtual = emAndamento.current.usuarioId === usuarioId &&
         emAndamento.current.versaoSessao === versaoSessao;
@@ -326,7 +330,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
       if (controleAtual.current === controle) controleAtual.current = null;
     };
     const idAcao = ++geracaoAcao.current;
-    acaoManual.current = true;
+    acaoManual.current = idAcao;
     const mesmaSessao = () => !sinal.aborted && usuarioAtual.current === dono && versaoSessaoAtual.current === versaoDona &&
       geracaoAcao.current === idAcao;
     const conferirSessao = () => {
@@ -358,7 +362,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
       if (mesmaSessao() && montado.current) setErroAcao(mensagemDeErro(e));
     } finally {
       liberarControle();
-      acaoManual.current = false;
+      if (acaoManual.current === idAcao) acaoManual.current = null;
       if (geracaoAcao.current === idAcao) {
         if (emAndamento.current === contextoAcao) emAndamento.current = null;
         if (montado.current) setOcupado(false);

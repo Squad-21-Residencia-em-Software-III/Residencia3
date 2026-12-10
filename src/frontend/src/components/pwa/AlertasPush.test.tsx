@@ -204,7 +204,8 @@ describe('Expiração da recuperação', () => {
       await registrarVinculo(estado?.geracao, VINCULO_TESTE, new AbortController().signal);
       await salvarConsentimentoPush(1, true, estado?.geracao);
       await registrarRecuperacaoPush(1, 'recuperando');
-      await act(async () => { abrir(); });
+      abrir();
+      await act(async () => undefined);
       await act(async () => { await vi.advanceTimersByTimeAsync(29_999); });
       expect(screen.getByText('Verificando este aparelho...')).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
