@@ -279,14 +279,52 @@ export function formatarHorarioCheckpoint(valor: string): string {
   });
 }
 
+export function formatarDataHoraCheckpoint(valor: string): string {
+  const limpo = valor.trim();
+  if (!limpo) return '—';
+  const data = new Date(limpo);
+  if (Number.isNaN(data.getTime())) return formatarHorarioCheckpoint(limpo);
+  return data.toLocaleString('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    timeZone: 'America/Maceio',
+  });
+}
+
 export type EventoLinhaDoTempoGps =
   { tipo: 'checkpoint'; checkpoint: CheckpointGpsMapa } | { tipo: 'lacuna'; lacuna: LacunaGpsMapa };
 
-function minutosDoDiaParaOrdenacao(valor: string): number | null {
-  const horario = formatarHorarioCheckpoint(valor);
-  const match = /^(\d{2}):(\d{2})$/.exec(horario);
-  if (!match) return null;
-  return Number(match[1]) * 60 + Number(match[2]);
+interface ChaveCronologicaGps {
+  dia: number | null;
+  minuto: number | null;
+}
+
+function chaveCronologicaGps(valor: string): ChaveCronologicaGps {
+  const data = new Date(valor);
+  if (valor.trim() && Number.isFinite(data.getTime())) {
+    const partes = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Maceio',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(data);
+    const parte = (tipo: Intl.DateTimeFormatPartTypes) => Number(partes.find((item) => item.type === tipo)?.value);
+    const ano = parte('year');
+    const mes = parte('month');
+    const dia = parte('day');
+    const hora = parte('hour');
+    const minuto = parte('minute');
+    if ([ano, mes, dia, hora, minuto].every(Number.isFinite)) {
+      return { dia: ano * 10000 + mes * 100 + dia, minuto: hora * 60 + minuto };
+    }
+  }
+  const match = /^(\d{2}):(\d{2})(?::\d{2})?$/.exec(valor.trim());
+  return match
+    ? { dia: null, minuto: Number(match[1]) * 60 + Number(match[2]) }
+    : { dia: null, minuto: null };
 }
 
 /**
@@ -299,30 +337,33 @@ export function ordenarLinhaDoTempoGps(
 ): EventoLinhaDoTempoGps[] {
   const itens: {
     evento: EventoLinhaDoTempoGps;
-    chaveTempo: number | null;
+    chaveTempo: ChaveCronologicaGps;
     prioridade: number;
     indice: number;
   }[] = [
     ...checkpoints.map((checkpoint, indice) => ({
       evento: { tipo: 'checkpoint' as const, checkpoint },
-      chaveTempo: minutosDoDiaParaOrdenacao(checkpoint.horario),
+      chaveTempo: chaveCronologicaGps(checkpoint.horario),
       prioridade: 0,
       indice,
     })),
     ...lacunas.map((lacuna, indice) => ({
       evento: { tipo: 'lacuna' as const, lacuna },
-      chaveTempo: minutosDoDiaParaOrdenacao(lacuna.inicioEm),
+      chaveTempo: chaveCronologicaGps(lacuna.inicioEm),
       prioridade: 1,
       indice,
     })),
   ];
 
   itens.sort((a, b) => {
-    if (a.chaveTempo !== null && b.chaveTempo !== null && a.chaveTempo !== b.chaveTempo) {
-      return a.chaveTempo - b.chaveTempo;
+    if (a.chaveTempo.dia !== null && b.chaveTempo.dia !== null && a.chaveTempo.dia !== b.chaveTempo.dia) {
+      return a.chaveTempo.dia - b.chaveTempo.dia;
     }
-    if (a.chaveTempo !== null && b.chaveTempo === null) return -1;
-    if (a.chaveTempo === null && b.chaveTempo !== null) return 1;
+    if (a.chaveTempo.minuto !== null && b.chaveTempo.minuto !== null && a.chaveTempo.minuto !== b.chaveTempo.minuto) {
+      return a.chaveTempo.minuto - b.chaveTempo.minuto;
+    }
+    if (a.chaveTempo.minuto !== null && b.chaveTempo.minuto === null) return -1;
+    if (a.chaveTempo.minuto === null && b.chaveTempo.minuto !== null) return 1;
     if (a.prioridade !== b.prioridade) return a.prioridade - b.prioridade;
     return a.indice - b.indice;
   });

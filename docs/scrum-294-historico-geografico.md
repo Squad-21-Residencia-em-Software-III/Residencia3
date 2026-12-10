@@ -14,8 +14,9 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 - **Mapa** (`VisualizadorRotaMapa`, SCRUM-292):
   - rota da versão usada na execução, salva, sem nova consulta ao provedor;
   - checkpoints com o marco (saída, parada, chegada, entrega, finalização), horário e círculo de precisão acima de 150 m;
-  - linhas só dos segmentos que o servidor classificou (ver abaixo);
-  - lacunas, que nunca são ligadas.
+  - marcadores próprios para cada checkpoint e ponto periódico, mesmo quando coincidem com pins planejados ou participam de uma linha; a linha do tempo permite selecionar cada ponto e centralizar o mapa;
+  - linhas observadas classificadas pelo servidor e reconstrução geométrica local somente quando `estadoRetencao.permiteEstimativaDeLacuna` permite;
+  - lacunas registradas e inferidas exibidas separadamente; nunca são apresentadas como deslocamentos confirmados.
 - **Versão desconhecida:** sem `versaoUtilizada` (ou com uma versão que não está na lista), o mapa mostra o último planejamento como "planejamento disponível", sem o estado das paradas e sem o selo "Usada na execução".
 - **Execução das etapas:** cada parada (ADM) ou coleta e entrega (SVO), com estado, horário e versão em que foi executada. A versão e o endereço só aparecem com vínculo comprovado pelo servidor (`CHECKPOINT` ou `SNAPSHOT`); sem isso, "versão da execução não identificada". Assim, uma parada feita na v1 e revisada na v2 mostra o endereço da v1. Uma parada pendente que saiu do roteiro numa revisão (está numa versão e não está na última) aparece como "Parada removida do roteiro", com a versão em que saiu, sem número: o número é a posição no roteiro executado. Pendente que continuou no roteiro segue numerada, como "pendente · sem execução".
 - **Versões do roteiro:** original e alterações, com método e distância, marcando a usada na execução (Q57).
@@ -25,11 +26,12 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 
 ## Linhas do mapa (contrato da 293)
 
-- **Só o servidor liga pontos.** `LIGACAO_VISUAL` vira linha; ligações seguidas (o fim de uma é o começo da outra) formam uma linha só. A legenda diz "Ligação entre pontos registrados (não comprova o trajeto)", porque o servidor marca `provaDePresenca: false`.
-- **`ESTIMADO`** aparece tracejado como estimado, nunca como percorrido.
-- **Nada é ligado pelo cliente:** nem checkpoints entre si, nem pontos dos dois lados de uma lacuna, nem a última posição de uma página com a primeira da seguinte. Sem segmento, não há linha.
-- **Ponto isolado:** ponto periódico que nenhum segmento usa vira marcador, com horário e precisão.
-- **Lacuna:** início, fim e motivo vêm do servidor (evidência `LACUNA` ou segmento `LACUNA`, inclusive `INTERVALO_EXCEDIDO` e `CONTINUIDADE_INDETERMINADA`), sem repetir. Sem início ou fim, o horário fica em branco: nada é deduzido dos pontos vizinhos.
+- **Ligação observada:** só `LIGACAO_VISUAL` classificada pelo servidor vira linha verde tracejada; ligações contíguas são agrupadas. A legenda diz "Ligação entre pontos registrados (não comprova o trajeto)", pois `provaDePresenca` é falso.
+- **`ESTIMADO` recebido do servidor:** continua rotulado como estimativa e nunca como percurso observado.
+- **Reconstrução geométrica local:** quando o servidor permite, o cliente conecta posições GPS ainda disponíveis em segmentos retos locais. Não consulta OSRM nem outro provedor, não tenta recuperar coordenadas descartadas, não altera o banco e não representa o traçado rodoviário. A legenda e o aviso identificam a linha como aproximada e não probatória.
+- **Lacunas:** evidência `LACUNA`, `LACUNA` classificada pelo servidor, `INTERVALO_EXCEDIDO` e `CONTINUIDADE_INDETERMINADA` permanecem na linha do tempo com origem registrada/inferida. A reconstrução visual não apaga esses períodos. Sem início ou fim, o horário permanece ausente; nada é calculado a partir dos vizinhos.
+- **Amostras:** todos os pontos periódicos permanecem como marcadores com horário e precisão, mesmo quando usados em linhas observadas ou estimadas. Checkpoints GPS também são marcadores próprios. A separação visual de pontos próximos é apenas um deslocamento em pixels; as coordenadas originais continuam no popup.
+- **Controles de camada:** o mapa permite ocultar/mostrar de forma independente pins do roteiro, linha planejada, ligações observadas, estimativas, checkpoints e pontos periódicos. A linha do tempo continua completa.
 
 ## Paginação e retenção
 

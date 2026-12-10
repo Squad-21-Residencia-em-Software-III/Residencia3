@@ -62,6 +62,12 @@ export function classificarSegmentosPercurso(
     }
 
     // Após descarte parcial, as amostras remanescentes não demonstram continuidade.
+    if (ultimoPonto &&
+        item.coordenadas.latitude === ultimoPonto.coordenadas.latitude &&
+        item.coordenadas.longitude === ultimoPonto.coordenadas.longitude) {
+      ultimoPonto = item;
+      continue;
+    }
     if (ultimoPonto && opcoes?.permiteEstimativaDeLacuna !== false) {
       const deltaMs = Date.parse(item.capturadoEm) - Date.parse(ultimoPonto.capturadoEm);
       if (limiteMs !== null && deltaMs <= limiteMs) {

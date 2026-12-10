@@ -107,6 +107,15 @@ const HISTORICO_FIXTURE: HistoricoGeograficoMapa = {
       precisaoMetros: 12,
       tipo: 'CHEGADA',
     },
+    {
+      id: 'pt-1',
+      rotulo: 'Ponto periódico',
+      horario: '2026-11-28T08:46:00-03:00',
+      coordenadas: { latitude: -10.919, longitude: -37.054 },
+      precisaoMetros: 24,
+      categoria: 'PONTO_PERIODICO',
+      tipo: 'PONTO_PERIODICO',
+    },
   ],
   trechos: [
     {
@@ -183,6 +192,15 @@ describe('VisualizadorRotaMapa', () => {
     expect(screen.getByText(/Método: Rota calculada/i)).toBeInTheDocument();
     expect(screen.getByLabelText('Legenda do mapa')).toHaveTextContent('Rota planejada (OSRM)');
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rota planejada' }));
+    expect(document.querySelector('[data-source-id="rota-planejada"]')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('img', { name: /Sintétic/i })).toHaveLength(4);
+    fireEvent.click(screen.getByRole('button', { name: 'Rota planejada' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pontos do roteiro' }));
+    expect(document.querySelector('[data-source-id="rota-planejada"]')).toBeInTheDocument();
+    expect(screen.queryAllByRole('img', { name: /Sintétic/i })).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Pontos do roteiro' }));
 
     // Clicar no pin FSPH abre o balão de identificação, move foco e Escape fecha sem propagar para um modal pai
     const listenerModalPai = vi.fn();
@@ -325,8 +343,8 @@ describe('VisualizadorRotaMapa', () => {
     });
 
     // Aviso claro de interrupção de sinal GPS + item na linha do tempo
-    expect(screen.getByText(/Interrupção de sinal GPS registrada/i)).toBeInTheDocument();
-    expect(screen.getByText(/Sinal GPS interrompido \(08:22–08:41\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lacunas no histórico GPS/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lacuna registrada \(08:22–08:41\)/i)).toBeInTheDocument();
 
     // Checkpoints com precisão e horário acessíveis
     expect(screen.getByText(/Precisão: ±220m/i)).toBeInTheDocument();
@@ -340,11 +358,52 @@ describe('VisualizadorRotaMapa', () => {
     // Zero chamadas OSRM/rede na renderização histórica
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // Checkpoint coincidente com o destino é unificado no card do próprio pin FSPH
-    fireEvent.click(screen.getByRole('button', { name: /Ver detalhes de LACEN/i }));
-    const dialogoDestino = screen.getByRole('dialog', { name: /Detalhes do ponto LACEN/i });
-    expect(dialogoDestino).toHaveTextContent('Av. Beira Mar, Aracaju - SE');
-    expect(dialogoDestino).toHaveTextContent(/GPS: Chegada/i);
+    // Selecionar a linha cronológica centraliza a coordenada e abre o popup correspondente.
+    const itemTimelineChegada = screen.getByRole('button', { name: /Chegada ·/ });
+    fireEvent.click(itemTimelineChegada);
+    expect(screen.getByRole('dialog', { name: /Detalhes do registro GPS Chegada/i })).toBeInTheDocument();
+    fireEvent.click(itemTimelineChegada);
+
+    // O checkpoint coincidente com o destino conserva marcador e popup próprios.
+    fireEvent.click(screen.getByRole('button', { name: /Checkpoint Chegada/i }));
+    const dialogoCheckpoint = screen.getByRole('dialog', { name: /Detalhes do registro GPS Chegada/i });
+    expect(dialogoCheckpoint).toHaveTextContent(/28\/11\/2026/);
+    expect(screen.getByRole('button', { name: /Ver detalhes de LACEN/i })).toBeInTheDocument();
+
+    // Os controles desligam uma camada de linha sem afetar o restante do histórico.
+    fireEvent.click(screen.getByRole('button', { name: 'Ligações observadas' }));
+    expect(document.querySelector('[data-source-id="rota-observada"]')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Ligações observadas' }));
+    expect(document.querySelector('[data-source-id="rota-observada"]')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pontos periódicos' }));
+    expect(screen.queryByRole('button', { name: /Ponto periódico Ponto periódico/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pontos periódicos' }));
+    expect(screen.getByRole('button', { name: /Ponto periódico Ponto periódico/ })).toBeInTheDocument();
+
+  });
+
+  it('mostra reconstrução geométrica local só com permissão e mantém a lacuna separada', async () => {
+    const a = { latitude: -10.9472, longitude: -37.0731 };
+    const b = { latitude: -10.9167, longitude: -37.0512 };
+    const historico: HistoricoGeograficoMapa = {
+      permiteEstimativaDeLacuna: true,
+      rotaEstimada: [[a, b]],
+      lacunas: [{ id: 'gap-inferida', inicioEm: '2026-11-28T08:10:00-03:00', fimEm: '2026-11-28T08:30:00-03:00', origem: 'INFERIDA' }],
+    };
+    const { rerender } = render(<VisualizadorRotaMapa pontos={[]} historico={historico} />);
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    expect(document.querySelector('[data-source-id="rota-estimada-local"]')).toHaveAttribute('data-features-count', '1');
+    expect(screen.getByText(/não seguem ruas e não comprovam passagem/i)).toBeInTheDocument();
+    expect(screen.getByText(/Intervalo inferido/i)).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Rotas estimadas' }));
+    expect(document.querySelector('[data-source-id="rota-estimada-local"]')).not.toBeInTheDocument();
+
+    rerender(<VisualizadorRotaMapa pontos={[]} historico={{ ...historico, permiteEstimativaDeLacuna: false }} />);
+    expect(document.querySelector('[data-source-id="rota-estimada-local"]')).not.toBeInTheDocument();
   });
 
   it('apresenta fallback textual completo quando WebGL não está disponível', () => {
@@ -363,7 +422,7 @@ describe('VisualizadorRotaMapa', () => {
     expect(screen.getByText(/Mapa indisponível no momento/i)).toBeInTheDocument();
     // Pontos, horários, precisão e legenda continuam acessíveis fora do canvas
     expect(screen.getByText('HEMOSE — Origem Sintética')).toBeInTheDocument();
-    expect(screen.getByText(/Sinal GPS interrompido/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lacuna registrada/i)).toBeInTheDocument();
     expect(screen.getByLabelText('Legenda do mapa')).toBeInTheDocument();
   });
 
@@ -411,7 +470,7 @@ describe('VisualizadorRotaMapa', () => {
     ).toHaveTextContent('Rua Final, 99');
   });
 
-  it('em viagem ida e volta associa checkpoint de CHEGADA ao RETORNO e não à ORIGEM', async () => {
+  it('em viagem ida e volta mantém checkpoint e pin de retorno como marcadores independentes', async () => {
     const coordBase = { latitude: -10.9472, longitude: -37.0731 };
     render(
       <VisualizadorRotaMapa
@@ -455,10 +514,16 @@ describe('VisualizadorRotaMapa', () => {
       ).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Ver detalhes de Sede Retorno/i }));
+    const pinRetorno = screen.getByRole('button', { name: /Ver detalhes de Sede Retorno/i });
+    fireEvent.click(pinRetorno);
     const dialogoRetorno = screen.getByRole('dialog', { name: /Detalhes do ponto Sede Retorno/i });
-    expect(dialogoRetorno).toHaveTextContent(/Retorno concluído/i);
-    expect(dialogoRetorno).not.toHaveTextContent(/Início da viagem/i);
+    expect(dialogoRetorno).not.toHaveTextContent(/Retorno concluído/i);
+    fireEvent.click(pinRetorno);
+
+    fireEvent.click(screen.getByRole('button', { name: /Checkpoint Retorno concluído/i }));
+    const dialogoCheckpoint = screen.getByRole('dialog', { name: /Detalhes do registro GPS Retorno concluído/i });
+    expect(dialogoCheckpoint).toHaveTextContent(/Retorno concluído/i);
+    expect(dialogoCheckpoint).not.toHaveTextContent(/Início da viagem/i);
   });
 });
 
@@ -483,7 +548,7 @@ it('preserva lacunas e separa pontos inválidos sem criar linhas com pontos isol
       { id: 'estimado', tipo: 'ESTIMADO', pontos: [a!, invalido, d!] },
     ],
   }} />);
-  expect(screen.getByText('Interrupção de sinal GPS registrada')).toBeInTheDocument();
+  expect(screen.getByText('Lacunas no histórico GPS')).toBeInTheDocument();
   await waitFor(() => expect(document.querySelector('[data-source-id="rota-observada"]'))
     .toHaveAttribute('data-features-count', '2'));
   expect(document.querySelector('[data-source-id="rota-estimada"]')).toBeNull();

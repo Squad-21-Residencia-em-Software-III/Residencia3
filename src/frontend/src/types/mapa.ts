@@ -73,14 +73,19 @@ export interface RotaPlanejadaMapa {
   aproximada?: boolean;
 }
 
-export type TipoCheckpointGps = 'SAIDA' | 'PARADA' | 'CHEGADA' | 'INTERMEDIARIO';
+export type TipoCheckpointGps = 'SAIDA' | 'PARADA' | 'CHEGADA' | 'ENTREGA' | 'FINAL' | 'INTERMEDIARIO' | 'PONTO_PERIODICO';
 
 export interface CheckpointGpsMapa {
   id: string;
   rotulo: string;
+  simbolo?: string;
   horario: string;
   coordenadas: CoordenadaMapa;
   precisaoMetros?: number | null;
+  baixaPrecisao?: boolean;
+  categoria?: 'CHECKPOINT' | 'PONTO_PERIODICO';
+  paradaId?: number | null;
+  ordemSvoId?: number | null;
   tipo?: TipoCheckpointGps;
 }
 
@@ -97,12 +102,16 @@ export interface LacunaGpsMapa {
   inicioEm: string;
   fimEm: string;
   motivo?: string | null;
+  origem?: 'REGISTRADA' | 'INFERIDA';
 }
 
 export interface HistoricoGeograficoMapa {
   checkpoints?: CheckpointGpsMapa[];
   trechos?: TrechoHistoricoMapa[];
   lacunas?: LacunaGpsMapa[];
+  /** Linhas geométricas locais, derivadas apenas de evidências GPS válidas. */
+  rotaEstimada?: CoordenadaMapa[][] | null;
+  permiteEstimativaDeLacuna?: boolean;
 }
 
 export interface OdometroRotaMapa {

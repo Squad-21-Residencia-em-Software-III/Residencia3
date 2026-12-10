@@ -1,5 +1,6 @@
 import type { Knex } from 'knex';
 import type { z } from 'zod';
+import { parametrosCapturaPeriodica } from '../config/capturaPeriodicaGps';
 import { AppError } from '../errors/AppError';
 import {
   carregarAutorizacaoTravada,
@@ -118,10 +119,12 @@ function metodoSeguro(valor: unknown): 'OSRM' | 'HAVERSINE_APROXIMADO' | 'INDISP
 }
 
 function continuidadeConfigurada(): number | undefined {
-  const bruto = process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
-  if (!bruto || !/^[1-9]\d*$/.test(bruto)) return undefined;
-  const valor = Number(bruto);
-  return Number.isSafeInteger(valor) && valor <= 86400 ? valor : undefined;
+  try {
+    return parametrosCapturaPeriodica().continuidadeSegundos;
+  } catch {
+    // Sem configuração válida/aprovada, a continuidade fica indeterminada e não há ligação observada.
+    return undefined;
+  }
 }
 
 async function revalidarUsuarioAtivo(trx: Knex.Transaction, autor: AutorHistorico): Promise<AutorizacaoAtual> {
@@ -1366,17 +1369,50 @@ async function avaliarRetencaoEBuscarEvidencias(
       }>;
     }>(
       `
-      SELECT p.tipo, p.capturado_em, p.latitude, p.longitude, p.precisao_metros
-      FROM public.pontos_percurso_gps p
-      WHERE p.operacao = ?
-        AND p.?? = ?
-        AND ((p.tipo = 'PONTO' AND ?::boolean) OR (p.tipo = 'LACUNA' AND ?::boolean))
-        AND (COALESCE(p.lacuna_inicio_em, p.capturado_em), 1::integer, p.id::bigint)
-            <= (?::timestamptz, ?::integer, ?::bigint)
-      ORDER BY COALESCE(p.lacuna_inicio_em, p.capturado_em) DESC, p.id DESC
+      WITH amostras AS (
+        SELECT
+          'PONTO'::text AS tipo,
+          COALESCE(c.capturado_em, c.ocorrido_em, c.recebido_em) AS capturado_em,
+          c.latitude,
+          c.longitude,
+          c.precisao_metros,
+          0::integer AS fonte_ordem,
+          c.id::bigint AS origem_id
+        FROM public.checkpoints_gps c
+        WHERE c.operacao = ?
+          AND c.?? = ?
+          AND (?::boolean OR c.preservacao_legal = true)
+          AND c.origem = 'GPS'
+          AND c.latitude IS NOT NULL
+          AND c.longitude IS NOT NULL
+
+        UNION ALL
+
+        SELECT
+          p.tipo::text,
+          COALESCE(p.lacuna_inicio_em, p.capturado_em),
+          CASE WHEN p.tipo = 'PONTO' THEN p.latitude ELSE NULL::double precision END,
+          CASE WHEN p.tipo = 'PONTO' THEN p.longitude ELSE NULL::double precision END,
+          CASE WHEN p.tipo = 'PONTO' THEN p.precisao_metros ELSE NULL::double precision END,
+          1::integer,
+          p.id::bigint
+        FROM public.pontos_percurso_gps p
+        WHERE p.operacao = ?
+          AND p.?? = ?
+          AND ((p.tipo = 'PONTO' AND ?::boolean) OR (p.tipo = 'LACUNA' AND ?::boolean))
+      )
+      SELECT tipo, capturado_em, latitude, longitude, precisao_metros
+      FROM amostras
+      WHERE (capturado_em, fonte_ordem, origem_id)
+          <= (?::timestamptz, ?::integer, ?::bigint)
+      ORDER BY capturado_em DESC, fonte_ordem DESC, origem_id DESC
       LIMIT 1
       `,
       [
+        ctx.operacao,
+        colunaEscopo,
+        ctx.operacaoFisicaId,
+        incluirTodosCheckpoints,
         ctx.operacao,
         colunaEscopo,
         ctx.operacaoFisicaId,
@@ -1412,7 +1448,7 @@ async function avaliarRetencaoEBuscarEvidencias(
   };
 }
 
-function classificarSegmentosDaPagina(
+export function classificarSegmentosDaPagina(
   evidencias: EvidenciaInput[],
   permiteEstimativaDeLacuna: boolean,
   pontoAnterior: PontoAnteriorPagina | null = null,
@@ -1429,14 +1465,29 @@ function classificarSegmentosDaPagina(
   }
   let sequencia = 0;
   for (const item of evidencias) {
-    if (item.tipo === 'PONTO_PERIODICO' && item.coordenadas && item.capturadoEm) {
+    const capturadoEm = item.capturadoEm ?? item.ocorridoEm ?? item.recebidoEm;
+    if (
+      item.tipo === 'CHECKPOINT' &&
+      item.origem === 'GPS' &&
+      item.coordenadas &&
+      capturadoEm
+    ) {
       sequencia += 1;
       amostras.push({
         tipo: 'PONTO',
         sequencia,
         coordenadas: item.coordenadas,
         precisaoMetros: item.precisaoMetros ?? 0,
-        capturadoEm: item.capturadoEm,
+        capturadoEm,
+      });
+    } else if (item.tipo === 'PONTO_PERIODICO' && item.coordenadas && capturadoEm) {
+      sequencia += 1;
+      amostras.push({
+        tipo: 'PONTO',
+        sequencia,
+        coordenadas: item.coordenadas,
+        precisaoMetros: item.precisaoMetros ?? 0,
+        capturadoEm,
       });
     } else if (
       item.tipo === 'LACUNA' &&

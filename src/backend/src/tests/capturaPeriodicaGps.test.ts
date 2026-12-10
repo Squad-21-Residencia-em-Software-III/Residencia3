@@ -4,14 +4,22 @@ import { CAPTURA_PERIODICA_GPS_PADRAO, parametrosCapturaPeriodica } from '../con
 import { env } from '../config/env';
 import { carregarRecursosOperacionais } from '../config/recursosOperacionais';
 import { classificarSegmentosPercurso } from '../services/capturaPeriodicaGpsService';
+import { classificarSegmentosDaPagina } from '../services/historicoGeograficoService';
 import { batchCapturaPeriodicaGpsSchema } from '../validators/capturaPeriodicaGpsSchemas';
+import { evidenciaGeograficaSchema } from '../validators/historicoGeograficoSchemas';
 
 const ponto = {
   tipo: 'PONTO' as const, sequencia: 1, coordenadas: { latitude: 0, longitude: 0 },
   precisaoMetros: 151, capturadoEm: '2026-11-29T10:00:00.000Z',
 };
-const seguinte = { ...ponto, sequencia: 2, capturadoEm: '2026-11-29T10:01:00.000Z' };
-const distante = { ...ponto, sequencia: 3, capturadoEm: '2026-11-29T10:10:00.000Z' };
+const seguinte = {
+  ...ponto, sequencia: 2, coordenadas: { latitude: 0, longitude: 0.001 },
+  capturadoEm: '2026-11-29T10:01:00.000Z',
+};
+const distante = {
+  ...ponto, sequencia: 3, coordenadas: { latitude: 0, longitude: 0.01 },
+  capturadoEm: '2026-11-29T10:10:00.000Z',
+};
 const lacuna = {
   tipo: 'LACUNA' as const, sequencia: 2, motivo: 'PWA_SUSPENSO' as const,
   inicioEm: '2026-11-29T10:00:20.000Z', fimEm: '2026-11-29T10:00:59.000Z',
@@ -67,6 +75,70 @@ describe('Representações históricas SCRUM-291', () => {
 
     expect(classificarSegmentosPercurso([ponto, seguinte])[0])
       .toMatchObject({ classificacao: 'LACUNA', motivo: 'CONTINUIDADE_INDETERMINADA' });
+  });
+
+  it('não desenha um segmento artificial entre coordenadas repetidas', () => {
+    const repetido = {
+      ...seguinte,
+      coordenadas: ponto.coordenadas,
+      capturadoEm: '2026-11-29T10:00:30.000Z',
+    };
+    const posterior = {
+      ...distante,
+      coordenadas: { latitude: 0.01, longitude: 0.01 },
+      capturadoEm: '2026-11-29T10:01:00.000Z',
+    };
+    const segmentos = classificarSegmentosPercurso([ponto, repetido, posterior], {
+      intervaloMaximoSegundos: 120,
+    });
+
+    expect(segmentos).toHaveLength(1);
+    expect(segmentos[0]).toMatchObject({
+      classificacao: 'LIGACAO_VISUAL',
+      inicioEm: repetido.capturadoEm,
+      fimEm: posterior.capturadoEm,
+      origem: ponto.coordenadas,
+      destino: posterior.coordenadas,
+    });
+  });
+
+  it('considera checkpoints GPS para classificar ligações ao início e ao fim da captura periódica', () => {
+    const recursosOriginais = env.recursosOperacionais;
+    env.recursosOperacionais = carregarRecursosOperacionais({ CAPTURA_PERIODICA_GPS_ATIVA: 'true' });
+    const checkpoint = (id: string, marco: 'SAIDA' | 'FINAL', capturadoEm: string, longitude: number) =>
+      evidenciaGeograficaSchema.parse({
+        id,
+        tipo: 'CHECKPOINT',
+        marco,
+        origem: 'GPS',
+        capturadoEm,
+        recebidoEm: capturadoEm,
+        coordenadas: { latitude: 0, longitude },
+        precisaoMetros: 8,
+      });
+    const periodic = evidenciaGeograficaSchema.parse({
+      id: 'periodico',
+      tipo: 'PONTO_PERIODICO',
+      marco: null,
+      origem: null,
+      capturadoEm: '2026-11-29T10:01:00.000Z',
+      recebidoEm: '2026-11-29T10:01:00.000Z',
+      coordenadas: { latitude: 0, longitude: 0.001 },
+      precisaoMetros: 8,
+    });
+
+    const doCheckpoint = classificarSegmentosDaPagina([
+      checkpoint('saida', 'SAIDA', '2026-11-29T10:00:00.000Z', 0),
+      periodic,
+    ], true);
+    const aoCheckpoint = classificarSegmentosDaPagina([
+      periodic,
+      checkpoint('final', 'FINAL', '2026-11-29T10:02:00.000Z', 0.002),
+    ], true);
+
+    expect(doCheckpoint).toEqual([expect.objectContaining({ classificacao: 'LIGACAO_VISUAL', origem: { latitude: 0, longitude: 0 } })]);
+    expect(aoCheckpoint).toEqual([expect.objectContaining({ classificacao: 'LIGACAO_VISUAL', destino: { latitude: 0, longitude: 0.002 } })]);
+    env.recursosOperacionais = recursosOriginais;
   });
 });
 

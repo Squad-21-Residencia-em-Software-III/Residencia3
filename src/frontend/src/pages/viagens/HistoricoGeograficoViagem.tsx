@@ -418,7 +418,7 @@ function ConteudoHistorico({
         titulo={exibido && !exibido.executada ? 'Planejamento disponível e registrado' : 'Planejado e registrado'}
         pontos={planejados.length > 0 ? planejados : pontosDaViagem(viagem)}
         rotaPlanejada={rotaDoHistorico(historico)}
-        historico={disponivel ? camadasDoHistorico(evidencias, segmentos) : null}
+        historico={disponivel ? camadasDoHistorico(evidencias, segmentos, historico.estadoRetencao?.permiteEstimativaDeLacuna ?? false) : null}
         // No SVO, a quilometragem é do deslocamento físico, compartilhado por várias ordens: não vai em cada coleta
         odometro={viagem.tipo_operacao === 'ADMINISTRATIVA' ? { kmInicial: viagem.km_inicial, kmFinal: viagem.km_final ?? null } : null}
         exibicaoMapa="aberto"
