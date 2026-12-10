@@ -15,6 +15,7 @@ vi.mock('../services/api/notificacoesPushApi', () => ({
 }));
 const estadoPushMock = vi.hoisted(() => ({
   lerVinculoParaEncerramento: vi.fn(), lerConsentimentoPush: vi.fn(), lerRecuperacaoPush: vi.fn(), prepararEstadoPush: vi.fn(), registrarRecuperacaoPush: vi.fn(),
+  lerIntencaoPush: vi.fn(), intencaoPushVigente: vi.fn(),
   registrarVinculo: vi.fn(), salvarConsentimentoPush: vi.fn(), suspenderApresentacao: vi.fn(),
 }));
 // Estes testes verificam a orquestração da assinatura; o IndexedDB/CacheStorage
@@ -44,7 +45,9 @@ beforeEach(() => {
   invalidarOperacoesPush();
   vi.mocked(confirmarEncerramento).mockResolvedValue(true);
   estadoPushMock.lerVinculoParaEncerramento.mockResolvedValue('V'.repeat(43));
-  estadoPushMock.lerConsentimentoPush.mockResolvedValue(null);
+  estadoPushMock.lerConsentimentoPush.mockResolvedValue({ usuarioId: 1, ativo: true });
+  estadoPushMock.lerIntencaoPush.mockResolvedValue({ revisao: 1, usuarioId: 1, ativo: true });
+  estadoPushMock.intencaoPushVigente.mockResolvedValue(true);
   estadoPushMock.lerRecuperacaoPush.mockResolvedValue(null);
   estadoPushMock.registrarRecuperacaoPush.mockResolvedValue(true);
   estadoPushMock.prepararEstadoPush.mockResolvedValue({ geracao: 'geracao-teste', vinculo: null, encerramento: false, recentes: [] });
@@ -131,7 +134,7 @@ describe('Chaves sob o mesmo endpoint', () => {
       api.situacao.mockResolvedValueOnce({ ativa: true, vinculo: 'B'.repeat(43), chavesCorrespondem: true });
       renderHook(() => useVinculoPush(1));
       await waitFor(() => expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith(
-        'geracao-teste', 'B'.repeat(43), expect.any(AbortSignal),
+        1, 'geracao-teste', 'B'.repeat(43), expect.any(AbortSignal), expect.objectContaining({ usuarioId: 1, ativo: true }),
       ));
       expect(api.assinar).toHaveBeenCalledExactlyOnceWith({ endpoint, keys }, expect.any(AbortSignal), 'A'.repeat(43));
       expect(unsubscribe).not.toHaveBeenCalled();
@@ -174,7 +177,9 @@ describe('Recuperação da assinatura perdida', () => {
     expect(api.assinar).toHaveBeenCalledExactlyOnceWith(
       { endpoint: assinaturaNova.endpoint, keys: { p256dh: 'p256dh', auth: 'auth' } }, expect.any(AbortSignal), null,
     );
-    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith('geracao-teste', 'V'.repeat(43), expect.any(AbortSignal));
+    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith(
+      1, 'geracao-teste', 'V'.repeat(43), expect.any(AbortSignal), expect.objectContaining({ usuarioId: 1, ativo: true }),
+    );
     expect(estadoPushMock.salvarConsentimentoPush).not.toHaveBeenCalled();
   });
 
@@ -333,9 +338,11 @@ describe('Conferência que falhou', () => {
     await passar();
     expect(api.situacao).toHaveBeenCalledTimes(2);
     expect(api.situacao.mock.calls[1][0]).toBe('https://push.exemplo/renovada');
-    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith('geracao-teste', 'B'.repeat(43), expect.any(AbortSignal));
+    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith(
+      1, 'geracao-teste', 'B'.repeat(43), expect.any(AbortSignal), expect.objectContaining({ usuarioId: 1, ativo: true }),
+    );
     expect(estadoPushMock.registrarVinculo).not.toHaveBeenCalledWith(
-      'geracao-teste', 'A'.repeat(43), expect.any(AbortSignal),
+      1, 'geracao-teste', 'A'.repeat(43), expect.any(AbortSignal), expect.anything(),
     );
   });
 
@@ -355,9 +362,11 @@ describe('Conferência que falhou', () => {
     expect(sinalAntigo.aborted).toBe(true);
     await act(async () => { concluirAntiga({ ativa: true, vinculo: 'D'.repeat(43) }); });
     await passar();
-    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith('geracao-teste', 'C'.repeat(43), expect.any(AbortSignal));
+    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith(
+      1, 'geracao-teste', 'C'.repeat(43), expect.any(AbortSignal), expect.objectContaining({ usuarioId: 1, ativo: true }),
+    );
     expect(estadoPushMock.registrarVinculo).not.toHaveBeenCalledWith(
-      'geracao-teste', 'D'.repeat(43), expect.any(AbortSignal),
+      1, 'geracao-teste', 'D'.repeat(43), expect.any(AbortSignal), expect.anything(),
     );
   });
 

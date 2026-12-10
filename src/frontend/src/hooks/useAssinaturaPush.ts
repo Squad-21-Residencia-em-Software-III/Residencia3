@@ -1,7 +1,8 @@
 import {
-  lerEstadoPush, lerConsentimentoPush, lerRecuperacaoPush, prepararEstadoPush, registrarRecuperacaoPush,
-  registrarVinculo, salvarConsentimentoPush, suspenderApresentacao,
+  intencaoPushVigente, lerEstadoPush, lerConsentimentoPush, lerIntencaoPush, lerRecuperacaoPush,
+  prepararEstadoPush, registrarIntencaoPush, registrarRecuperacaoPush, registrarVinculo, suspenderApresentacao,
 } from '../sw/estadoPush';
+import type { IdentidadeIntencaoPush } from '../sw/estadoPush';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { mensagemDeErro, tokenStorage } from '../services/api/http';
 import { notificacoesPushApi } from '../services/api/notificacoesPushApi';
@@ -107,17 +108,29 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
       }
     };
 
+    let intencaoVerificacao: IdentidadeIntencaoPush | undefined;
     try {
       if (usuarioId !== undefined) {
-        const [consentimento, recuperacao] = await Promise.all([lerConsentimentoPush(), lerRecuperacaoPush(usuarioId)]);
+        const [consentimento, recuperacao, intencao] = await Promise.all([
+          lerConsentimentoPush(), lerRecuperacaoPush(usuarioId), lerIntencaoPush(),
+        ]);
+        intencaoVerificacao = intencao;
         if (!mesmaSessao() || !montado.current) { finalizarVerificacao(); return; }
-        const autorizado = consentimento?.usuarioId === usuarioId && consentimento.ativo;
+        const autorizado = consentimento?.usuarioId === usuarioId && consentimento.ativo &&
+          intencao.ativo && intencao.usuarioId === usuarioId;
+        const tentativaManualVigente = intencao.ativo && intencao.usuarioId === usuarioId &&
+          recuperacao?.status === 'recuperando';
         setConsentiu(autorizado);
         const recusou = consentimento?.ativo === false &&
           (consentimento.usuarioId === null || consentimento.usuarioId === usuarioId);
         if (recusou && recuperacao?.status !== 'recuperando') {
           concluir('inativa');
           // O encerramento global continua na fila mesmo se esta tela for fechada.
+          finalizarVerificacao();
+          return;
+        }
+        if (!autorizado && !tentativaManualVigente) {
+          concluir('inativa');
           finalizarVerificacao();
           return;
         }
@@ -158,16 +171,17 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
     try {
       await emSequencia(async () => {
         if (!mesmaSessao()) return;
+        if (!intencaoVerificacao || !(await intencaoPushVigente(intencaoVerificacao))) return concluir('inativa');
         await cumprirEncerramentoAnterior();
-        if (!mesmaSessao()) return;
+        if (!mesmaSessao() || !(await intencaoPushVigente(intencaoVerificacao))) return concluir('inativa');
         if (usuarioId === undefined) return concluir('inativa');
         const consentimento = await lerConsentimentoPush();
-        if (!mesmaSessao()) return;
+        if (!mesmaSessao() || !(await intencaoPushVigente(intencaoVerificacao))) return concluir('inativa');
         const desativado = consentimento?.ativo === false &&
           (consentimento.usuarioId === null || consentimento.usuarioId === usuarioId);
         if (desativado) return concluir('inativa');
         if (consentimento?.ativo && consentimento.usuarioId !== usuarioId) {
-          await suspenderApresentacao(false);
+          await suspenderApresentacao(false, intencaoVerificacao);
           if (mesmaSessao()) return concluir('inativa');
           return;
         }
@@ -187,7 +201,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
           }
           return concluir('inativa');
         }
-        const estado = await prepararEstadoPush();
+        const estado = await prepararEstadoPush(intencaoVerificacao);
         if (!mesmaSessao()) return;
         const dados = dadosDaAssinatura(assinatura);
         const { ativa, vinculo, chavesCorrespondem } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
@@ -197,15 +211,13 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         if (!mesmaAssinatura(atual, dados) || chavesCorrespondem === false) {
           return concluir('inativa', ERRO_RECUPERACAO);
         }
-        if (ativa && !(await registrarVinculo(estado?.geracao, vinculo, sinal))) {
+        if (ativa && !(await registrarVinculo(usuarioId, estado?.geracao, vinculo, sinal, intencaoVerificacao))) {
           throw new Error('Não foi possível confirmar o vínculo local dos alertas.');
-        }
-        if (ativa && !(await salvarConsentimentoPush(usuarioId, true, estado?.geracao, sinal)) && navigator.locks && globalThis.indexedDB) {
-          throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
         }
         const final = await lerEstadoPush();
         if (ativa && final?.geracao === estado?.geracao && final?.vinculo === vinculo &&
-            final?.consentimento?.usuarioId === usuarioId && final.consentimento?.ativo && Notification.permission === 'granted') {
+            final?.consentimento?.usuarioId === usuarioId && final.consentimento?.ativo &&
+            final.intencao?.revisao === intencaoVerificacao.revisao && Notification.permission === 'granted') {
           setConsentiu(true);
           concluir('ativa');
         } else {
@@ -303,6 +315,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
 
   const executar = async (acao: (
     conferirSessao: () => void, sinal: AbortSignal, mesmaSessao: () => boolean,
+    registrarIntencao: (intencao: IdentidadeIntencaoPush) => void,
   ) => Promise<SituacaoPush>) => {
     if (acaoManual.current !== null) return;
     if (emAndamento.current !== null) {
@@ -337,15 +350,17 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
       if (!mesmaSessao()) throw new Error('A sessão mudou durante a operação.');
     };
     const contextoAcao = { usuarioId: dono, versaoSessao: versaoDona };
+    let intencaoAcao: IdentidadeIntencaoPush | undefined;
+    const capturarIntencao = (intencao: IdentidadeIntencaoPush) => { intencaoAcao = intencao; };
     emAndamento.current = contextoAcao;
     ultimaVerificacao.current += 1;
     setOcupado(true);
     setErroAcao(null);
     try {
-      const nova = await acao(conferirSessao, sinal, mesmaSessao);
+      const nova = await acao(conferirSessao, sinal, mesmaSessao, capturarIntencao);
       if (mesmaSessao()) {
         if (nova === 'ativa' && dono !== undefined) {
-          if (!(await registrarRecuperacaoPush(dono, 'ativa', { sinal, reconciliado: true }))) {
+          if (!(await registrarRecuperacaoPush(dono, 'ativa', { sinal, intencao: intencaoAcao, reconciliado: true }))) {
             if (montado.current) revalidarDepois.current = true;
             return;
           }
@@ -377,9 +392,18 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   };
 
   const ligar = () =>
-    executar(async (conferirSessao, sinal, mesmaSessao) => {
-      // Fora da fila: o pedido do navegador pode ficar aberto por muito tempo
-      const resposta = await solicitarPermissao();
+    executar(async (conferirSessao, sinal, mesmaSessao, capturarIntencao) => {
+      if (usuarioId === undefined) throw new Error('Entre na sua conta para ligar os alertas.');
+      // Registra a intenção primeiro, mas inicia o prompt no mesmo turno do
+      // clique para preservar a ativação transitória exigida pelo navegador.
+      const intencaoPendente = registrarIntencaoPush(usuarioId, true);
+      let permissaoPendente: Promise<EstadoPermissao>;
+      try { permissaoPendente = solicitarPermissao(); }
+      catch (erro) { await intencaoPendente; throw erro; }
+      const [registrada, resposta] = await Promise.all([intencaoPendente, permissaoPendente]);
+      const intencao = registrada.identidade;
+      capturarIntencao(intencao);
+      if (!(await intencaoPushVigente(intencao))) return 'inativa';
       if (resposta === 'denied') return 'bloqueada';
       if (resposta === 'unsupported') return 'indisponivel';
       if (resposta !== 'granted') {
@@ -391,15 +415,21 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         avisarAbasPush('estado-recuperacao');
       };
       if (usuarioId !== undefined) {
-        await registrarRecuperacaoPush(usuarioId, 'recuperando', { sinal, manual: true });
+        await registrarRecuperacaoPush(usuarioId, 'recuperando', { sinal, intencao, tentativaExplicita: true });
         avisarRecuperacao();
       }
 
       return emSequencia<SituacaoPush>(async () => {
         conferirSessao();
-        if (usuarioId === undefined) throw new Error('Entre na sua conta para ligar os alertas.');
+        if (!(await intencaoPushVigente(intencao))) return 'inativa';
         await cumprirEncerramentoAnterior();
-        const estado = await prepararEstadoPush();
+        if (!(await intencaoPushVigente(intencao))) return 'inativa';
+        const token = tokenStorage.get();
+        const cancelarVinculoConfirmado = async (endpoint: string, vinculo: string | undefined) => {
+          if (!token || !vinculo) return;
+          await comLimite(null, (signal) => notificacoesPushApi.cancelar(endpoint, { token, signal, vinculo })).catch(() => undefined);
+        };
+        const estado = await prepararEstadoPush(intencao);
         if (!estado) throw new Error('Armazenamento seguro de alertas indisponível. Tente novamente.');
         // Outra aba pode ter acabado de ligar: não troca a assinatura que já vale
         const existente = await assinaturaDoAparelho();
@@ -408,51 +438,64 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         if (existente && consentimento?.ativo !== false) {
           const dados = dadosDaAssinatura(existente);
           let status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
+          let renovouVinculo = false;
           if (status.ativa && status.chavesCorrespondem === false) {
             conferirSessao();
-            await suspenderApresentacao(false);
+            if (!(await intencaoPushVigente(intencao))) return 'inativa';
+            await suspenderApresentacao(false, intencao);
             const esperado = status.vinculo;
             if (!esperado) throw new Error('O servidor não confirmou o vínculo anterior.');
             if (!mesmaAssinatura(await assinaturaDoAparelho(), dados)) throw new Error(ERRO_RECUPERACAO);
             conferirSessao();
+            if (!(await intencaoPushVigente(intencao))) return 'inativa';
             await comLimite(sinal, (s) => notificacoesPushApi.assinar(dados, s, esperado));
+            renovouVinculo = true;
             status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
+            if (!(await intencaoPushVigente(intencao))) {
+              if (renovouVinculo && status.ativa) await cancelarVinculoConfirmado(dados.endpoint, status.vinculo);
+              return 'inativa';
+            }
           }
           const atual = await assinaturaDoAparelho();
           conferirSessao();
           if (status.ativa) {
             if (!mesmaAssinatura(atual, dados) || status.chavesCorrespondem === false) throw new Error(ERRO_RECUPERACAO);
-            const estado = await prepararEstadoPush();
+            if (!(await intencaoPushVigente(intencao))) return 'inativa';
+            const estado = await prepararEstadoPush(intencao);
             const { vinculo } = status;
-            if (!(await registrarVinculo(estado?.geracao, vinculo, sinal))) throw new Error('Vínculo local não confirmado.');
-            if (!(await salvarConsentimentoPush(usuarioId, true, estado?.geracao, sinal, true))) {
-              throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
+            const registrado = await registrarVinculo(usuarioId, estado?.geracao, vinculo, sinal, intencao, true);
+            if (!registrado && !(await intencaoPushVigente(intencao))) {
+              if (renovouVinculo) await cancelarVinculoConfirmado(dados.endpoint, vinculo);
+              return 'inativa';
+            }
+            if (!registrado) {
+              throw new Error('Vínculo local não confirmado.');
             }
             return 'ativa';
           }
         }
+        if (!(await intencaoPushVigente(intencao))) return 'inativa';
         const { publicKey } = await comLimite(sinal, (s) => notificacoesPushApi.chavePublica(s));
         conferirSessao();
-        const token = tokenStorage.get();
         const assinatura = await criarAssinatura(publicKey);
         let vinculoConfirmado: string | undefined;
         try {
           const dados = dadosDaAssinatura(assinatura);
           conferirSessao();
+          if (!(await intencaoPushVigente(intencao))) throw new Error('A intenção de ativação foi substituída.');
           await comLimite(sinal, (s) => notificacoesPushApi.assinar(dados, s, null));
           conferirSessao();
           const { ativa, vinculo, chavesCorrespondem } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
           if (!ativa || chavesCorrespondem === false || !mesmaAssinatura(await assinaturaDoAparelho(), dados)) throw new Error(ERRO_RECUPERACAO);
           conferirSessao();
           vinculoConfirmado = vinculo;
-          if (!(await registrarVinculo(estado.geracao, vinculo, sinal))) throw new Error('Vínculo local não confirmado.');
-          if (!(await salvarConsentimentoPush(usuarioId, true, estado.geracao, sinal, true))) {
-            throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
+          if (!(await registrarVinculo(usuarioId, estado.geracao, vinculo, sinal, intencao, true))) {
+            throw new Error('Vínculo local não confirmado.');
           }
           conferirSessao();
         } catch (e) {
           // Sem prova da geração remota, um DELETE pelo endpoint poderia atingir uma renovação.
-          await suspenderApresentacao(false);
+          await suspenderApresentacao(false, intencao);
           await encerrarAssinatura(assinatura).catch(() => false);
           if (token && vinculoConfirmado) {
             await comLimite(null, (signal) => notificacoesPushApi.cancelar(assinatura.endpoint, {
@@ -464,7 +507,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         return 'ativa';
       }).catch(async (erro) => {
         if (mesmaSessao() && usuarioId !== undefined) {
-          await registrarRecuperacaoPush(usuarioId, 'falha', { sinal, manual: true });
+          await registrarRecuperacaoPush(usuarioId, 'falha', { sinal, intencao, tentativaExplicita: true });
           avisarRecuperacao();
         }
         throw erro;
@@ -472,32 +515,34 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
     });
 
   const desligar = () =>
-    executar(async (conferirSessao, sinal) => {
+    executar(async (conferirSessao, sinal, _mesmaSessao, capturarIntencao) => {
       conferirSessao();
       if (usuarioId === undefined) throw new Error('Entre na sua conta para desligar os alertas.');
       const token = tokenStorage.get();
-      const [anterior, assinatura] = await Promise.all([lerEstadoPush(), assinaturaDoAparelho()]);
-      conferirSessao();
-      const consentimentoSalvo = await salvarConsentimentoPush(usuarioId, false, undefined, sinal);
-      if (!consentimentoSalvo) throw new Error('Não foi possível salvar a desativação neste aparelho.');
+      const registrada = await registrarIntencaoPush(usuarioId, false);
+      const intencao = registrada.identidade;
+      capturarIntencao(intencao);
+      if (sinal.aborted) return 'inativa';
+      const suspensao = suspenderApresentacao(false, intencao);
       if (montado.current) {
         setConsentiu(false);
         setSituacao('inativa');
         setPrazo(null);
       }
       avisarAbasPush('estado-recuperacao');
+      const assinatura = await assinaturaDoAparelho();
+      conferirSessao();
       return emSequencia<SituacaoPush>(async () => {
-        const consentimento = await lerConsentimentoPush();
-        if (consentimento?.usuarioId !== usuarioId || consentimento.ativo) return 'inativa';
-        await suspenderApresentacao(false);
+        await suspensao;
+        if (!(await intencaoPushVigente(intencao))) return 'inativa';
         if (!assinatura) {
           if (!online && montado.current) setErroAcao('Alertas suspensos neste aparelho. O encerramento no servidor não foi confirmado.');
           return 'inativa';
         }
         const encerrada = await encerrarAssinatura(assinatura).catch(() => false);
-        if (online && token && anterior?.vinculo) {
+        if (online && token && registrada.vinculoAnterior) {
           const cancelada = await comLimite(null, (signal) => notificacoesPushApi.cancelar(assinatura.endpoint, {
-            token, signal, vinculo: anterior.vinculo!,
+            token, signal, vinculo: registrada.vinculoAnterior!,
           })).then(() => true, () => false);
           if (cancelada && encerrada) return 'inativa';
         }

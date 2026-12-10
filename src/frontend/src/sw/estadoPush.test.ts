@@ -2,13 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const vinculo = 'A'.repeat(43);
+const intencaoInicial = { revisao: 0, usuarioId: 7, ativo: true };
 interface Registro {
   geracao: string;
   vinculo: string | null;
   encerramento: boolean;
   recentes: number[];
+  intencao?: { revisao: number; usuarioId: number | null; ativo: boolean };
   consentimento?: { usuarioId: number | null; ativo: boolean } | null;
-  recuperacao?: { usuarioId: number; status: string; atualizadoEm: number; reconciliadoEm?: number; tentarNovamenteEm?: number } | null;
+  recuperacao?: { usuarioId: number; revisaoIntencao?: number; status: string; atualizadoEm: number; reconciliadoEm?: number; tentarNovamenteEm?: number } | null;
 }
 interface Marcador { geracao: string; encerramento: boolean }
 const clone = <T,>(d: T): T => JSON.parse(JSON.stringify(d));
@@ -24,7 +26,10 @@ function prepararArmazenagens() {
   // Cada caso tem seu próprio armazenamento. Uma operação atrasada do caso
   // anterior não pode ler nem escrever os registros/flags deste caso.
   const dados = {
-    registro: { geracao: A, vinculo, encerramento: false, recentes: [] } as Registro,
+    registro: {
+      geracao: A, vinculo, encerramento: false, recentes: [], intencao: intencaoInicial,
+      consentimento: { usuarioId: 7, ativo: true },
+    } as Registro,
     marcador: { geracao: A, encerramento: false } as Marcador | null,
     falharIdb: false, falharPutSincrono: false, falharCache: false, falharLeituraCache: false,
   };
@@ -110,7 +115,7 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect(dados.marcador?.geracao).not.toBe(A);
     expect((await worker.lerEstadoPush())?.vinculo).toBeNull();
     expect((await worker.lerEstadoPush())?.encerramento).toBe(true);
-    expect(await worker.registrarVinculo(A, vinculo, new AbortController().signal)).toBe(false);
+    expect(await worker.registrarVinculo(7, A, vinculo, new AbortController().signal, intencaoInicial)).toBe(false);
   });
   it('falha do CacheStorage não impede invalidação no IndexedDB', async () => {
     const { dados } = ambiente;
@@ -122,7 +127,7 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect((await aba.lerEstadoPush())?.encerramento).toBe(true);
     expect((await worker.lerEstadoPush())?.vinculo).toBeNull();
     expect((await worker.lerEstadoPush())?.encerramento).toBe(true);
-    expect(await worker.registrarVinculo(A, vinculo, new AbortController().signal)).toBe(false);
+    expect(await worker.registrarVinculo(7, A, vinculo, new AbortController().signal, intencaoInicial)).toBe(false);
   });
   it('cache ausente ou ilegível não é autorização de apresentação', async () => {
     const { dados } = ambiente;
@@ -131,29 +136,32 @@ describe('estado Push exige duas gerações coerentes', () => {
     dados.falharLeituraCache = false;
     dados.marcador = null;
     expect((await aba.lerEstadoPush())?.vinculo).toBeNull();
-    const novo = await aba.prepararEstadoPush();
+    const intencao = await aba.lerIntencaoPush();
+    const novo = await aba.prepararEstadoPush(intencao);
     expect(novo?.geracao).not.toBe(A);
-    expect(await aba.registrarVinculo(A, vinculo, new AbortController().signal)).toBe(false);
-    expect(await aba.registrarVinculo(novo?.geracao, 'B'.repeat(43), new AbortController().signal)).toBe(true);
+    expect(await aba.registrarVinculo(7, A, vinculo, new AbortController().signal, intencao)).toBe(false);
+    expect(await aba.registrarVinculo(7, novo?.geracao, 'B'.repeat(43), new AbortController().signal, intencao)).toBe(true);
   });
   it('revalida geração após encerramento confirmado e rejeita resposta atrasada', async () => {
     await aba.lerEstadoPush();
     await aba.suspenderApresentacao(true);
     expect(await aba.prepararEstadoPush()).toBeNull();
     expect(await aba.confirmarEncerramento()).toBe(true);
-    const novo = await aba.prepararEstadoPush();
-    expect(novo?.geracao).not.toBe(A);
-    expect(await aba.registrarVinculo(A, vinculo, new AbortController().signal)).toBe(false);
-    expect(await aba.registrarVinculo(novo?.geracao, 'B'.repeat(43), new AbortController().signal)).toBe(true);
+    expect(await aba.registrarVinculo(7, A, vinculo, new AbortController().signal, intencaoInicial)).toBe(false);
+    const novaIntencao = (await aba.registrarIntencaoPush(7, true)).identidade;
+    const estadoNovo = await aba.prepararEstadoPush(novaIntencao);
+    expect(estadoNovo?.geracao).not.toBe(A);
+    expect(await aba.registrarVinculo(7, estadoNovo?.geracao, 'B'.repeat(43), new AbortController().signal, novaIntencao, true)).toBe(true);
     expect((await aba.lerEstadoPush())?.vinculo).toBe('B'.repeat(43));
   });
   it('preserva o consentimento ao rotacionar a geração e registra a recusa explícita', async () => {
-    const atual = await aba.prepararEstadoPush();
-    expect(await aba.salvarConsentimentoPush(7, true, atual?.geracao)).toBe(true);
-    await aba.suspenderApresentacao(false);
+    const intencao = await aba.lerIntencaoPush();
+    const atual = await aba.prepararEstadoPush(intencao);
+    expect(await aba.registrarVinculo(7, atual?.geracao, vinculo, new AbortController().signal, intencao)).toBe(true);
+    await aba.suspenderApresentacao(false, intencao);
     expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: 7, ativo: true });
 
-    const nova = await aba.prepararEstadoPush();
+    const nova = await aba.prepararEstadoPush(intencao);
     expect(nova?.geracao).not.toBe(atual?.geracao);
     expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: 7, ativo: true });
     expect(await aba.salvarConsentimentoPush(7, false)).toBe(true);
@@ -166,32 +174,61 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: null, ativo: false });
   });
   it('mantém o último estado de recuperação consultável entre abas e filtra por conta', async () => {
-    expect(await aba.registrarRecuperacaoPush(7, 'recuperando')).toBe(true);
+    const intencao = await aba.lerIntencaoPush();
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { intencao })).toBe(true);
     expect(await worker.lerRecuperacaoPush(7)).toMatchObject({ usuarioId: 7, status: 'recuperando' });
     expect(await worker.lerRecuperacaoPush(8)).toBeNull();
-    expect(await worker.registrarRecuperacaoPush(7, 'aguardando-retry', { tentarNovamenteEm: Date.now() + 5_000 })).toBe(true);
+    expect(await worker.registrarRecuperacaoPush(7, 'aguardando-retry', { intencao, tentarNovamenteEm: Date.now() + 5_000 })).toBe(true);
     expect(await aba.lerRecuperacaoPush(7)).toMatchObject({ usuarioId: 7, status: 'aguardando-retry' });
   });
   it('preserva o progresso consultável ao invalidar vínculo durante uma ativação', async () => {
-    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { manual: true })).toBe(true);
-    await aba.suspenderApresentacao(false);
+    const intencao = await aba.lerIntencaoPush();
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { intencao })).toBe(true);
+    await aba.suspenderApresentacao(false, intencao);
     expect(await worker.lerRecuperacaoPush(7)).toMatchObject({ usuarioId: 7, status: 'recuperando' });
   });
   it('não registra sucesso sem vínculo e consentimento válidos, nem reativa após opt-out', async () => {
-    expect(await aba.registrarRecuperacaoPush(7, 'ativa', { reconciliado: true })).toBe(false);
-    const estado = await aba.prepararEstadoPush();
-    expect(await aba.registrarVinculo(estado?.geracao, vinculo, new AbortController().signal)).toBe(true);
-    expect(await aba.salvarConsentimentoPush(7, true, estado?.geracao)).toBe(true);
-    expect(await aba.registrarRecuperacaoPush(7, 'ativa', { reconciliado: true })).toBe(true);
-    await aba.salvarConsentimentoPush(7, false);
-    expect(await aba.registrarRecuperacaoPush(7, 'recuperando')).toBe(false);
-    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { manual: true })).toBe(true);
+    let intencao = await aba.lerIntencaoPush();
+    await aba.suspenderApresentacao(false, intencao);
+    expect(await aba.registrarRecuperacaoPush(7, 'ativa', { intencao, reconciliado: true })).toBe(false);
+    const estado = await aba.prepararEstadoPush(intencao);
+    expect(await aba.registrarVinculo(7, estado?.geracao, vinculo, new AbortController().signal, intencao)).toBe(true);
+    expect(await aba.registrarRecuperacaoPush(7, 'ativa', { intencao, reconciliado: true })).toBe(true);
+    await aba.registrarIntencaoPush(7, false);
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { intencao })).toBe(false);
+    intencao = (await aba.registrarIntencaoPush(7, true)).identidade;
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { intencao, tentativaExplicita: true })).toBe(true);
   });
   it('ignora o resultado de recuperação de uma sessão já invalidada', async () => {
     const sinal = new AbortController();
     sinal.abort();
-    expect(await aba.registrarRecuperacaoPush(7, 'falha', { sinal: sinal.signal })).toBe(false);
+    expect(await aba.registrarRecuperacaoPush(7, 'falha', { sinal: sinal.signal, intencao: intencaoInicial })).toBe(false);
     expect(await aba.lerRecuperacaoPush(7)).toBeNull();
+  });
+  it('intenção posterior invalida gravações antigas e uma nova ativação pode vencer o opt-out', async () => {
+    const antiga = (await aba.registrarIntencaoPush(7, true)).identidade;
+    const recusa = (await worker.registrarIntencaoPush(7, false)).identidade;
+    expect(recusa.revisao).toBeGreaterThan(antiga.revisao);
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { intencao: antiga, tentativaExplicita: true })).toBe(false);
+    expect(await worker.registrarVinculo(7, A, vinculo, new AbortController().signal, antiga, true)).toBe(false);
+    expect((await worker.lerEstadoPush())?.vinculo).toBeNull();
+    expect(await worker.lerConsentimentoPush()).toEqual({ usuarioId: 7, ativo: false });
+
+    const nova = (await worker.registrarIntencaoPush(7, true)).identidade;
+    const preparado = await worker.prepararEstadoPush(nova);
+    expect(await worker.registrarVinculo(7, preparado?.geracao, 'B'.repeat(43), new AbortController().signal, nova, true)).toBe(true);
+    expect((await aba.lerEstadoPush())?.vinculo).toBe('B'.repeat(43));
+    expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: 7, ativo: true });
+    await aba.suspenderApresentacao(false, recusa);
+    expect((await worker.lerEstadoPush())?.vinculo).toBe('B'.repeat(43));
+  });
+  it('não transforma registro legado sem consentimento em autorização', async () => {
+    const legado = ambiente.dados.registro as Partial<Registro>;
+    delete legado.consentimento;
+    delete legado.intencao;
+    expect((await aba.lerEstadoPush())?.vinculo).toBeNull();
+    expect(await worker.lerConsentimentoPush()).toBeNull();
+    expect(await worker.lerIntencaoPush()).toMatchObject({ usuarioId: null, ativo: false });
   });
   it('put síncrono que lança não impede a suspensão persistida no cache', async () => {
     const { dados } = ambiente;
@@ -201,7 +238,7 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect(dados.registro.vinculo).toBe(vinculo);
     expect(dados.marcador?.encerramento).toBe(true);
     expect((await worker.lerEstadoPush())?.vinculo).toBeNull();
-    expect(await worker.registrarVinculo(A, vinculo, new AbortController().signal)).toBe(false);
+    expect(await worker.registrarVinculo(7, A, vinculo, new AbortController().signal, intencaoInicial)).toBe(false);
   });
   it('falha das duas gravações mantém o bloqueio no contexto que recebeu a suspensão', async () => {
     const { dados } = ambiente;
@@ -213,7 +250,7 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect(dados.marcador?.geracao).toBe(A);
     expect((await aba.lerEstadoPush())?.vinculo).toBeNull();
     expect((await aba.lerEstadoPush())?.encerramento).toBe(true);
-    expect(await aba.registrarVinculo(A, vinculo, new AbortController().signal)).toBe(false);
+    expect(await aba.registrarVinculo(7, A, vinculo, new AbortController().signal, intencaoInicial)).toBe(false);
   });
 });
 

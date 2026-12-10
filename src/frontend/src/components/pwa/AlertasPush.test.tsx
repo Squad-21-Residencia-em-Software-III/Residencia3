@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RECURSOS_BACKEND } from '../../config/recursosBackend';
+import { useAssinaturaPush } from '../../hooks/useAssinaturaPush';
 import { useVinculoPush } from '../../hooks/useVinculoPush';
 import { ApiError, tokenStorage } from '../../services/api/http';
 import { notificacoesPushApi } from '../../services/api/notificacoesPushApi';
@@ -10,10 +11,12 @@ import { marcarEncerramento } from '../../utils/encerramentoPush';
 import { invalidarOperacoesPush } from '../../utils/operacoesPush';
 import {
   lerConsentimentoPush,
+  lerEstadoPush,
+  lerIntencaoPush,
   prepararEstadoPush,
+  registrarIntencaoPush,
   registrarRecuperacaoPush,
   registrarVinculo,
-  salvarConsentimentoPush,
 } from '../../sw/estadoPush';
 import { MemoryRouter } from 'react-router-dom';
 import { TemaProvider } from '../../contexts/TemaContext';
@@ -108,6 +111,16 @@ function jaAssinado() {
   return (navegador.assinatura = novaAssinatura('https://push.exemplo/atual'));
 }
 
+async function autorizarAssinaturaPush(usuarioId = 1) {
+  const intencao = (await registrarIntencaoPush(usuarioId, true)).identidade;
+  const estado = await prepararEstadoPush(intencao);
+  const confirmado = await registrarVinculo(
+    usuarioId, estado?.geracao, VINCULO_TESTE, new AbortController().signal, intencao, true,
+  );
+  if (!confirmado) throw new Error('Fixture de consentimento Push não foi confirmada.');
+  return { intencao, estado };
+}
+
 const tela = () => (
   <MemoryRouter>
     <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
@@ -149,10 +162,8 @@ afterEach(() => {
 describe('Opt-out durante recuperação', () => {
   it('interrompe retry sem assinatura local e ignora anúncio antigo de sucesso', async () => {
     navegador.permissao = 'granted';
-    const estado = await prepararEstadoPush();
-    await registrarVinculo(estado?.geracao, VINCULO_TESTE, new AbortController().signal);
-    await salvarConsentimentoPush(1, true, estado?.geracao);
-    await registrarRecuperacaoPush(1, 'aguardando-retry');
+    const { intencao } = await autorizarAssinaturaPush();
+    await registrarRecuperacaoPush(1, 'aguardando-retry', { intencao });
     abrir();
     await userEvent.click(await desligar());
     await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
@@ -164,9 +175,7 @@ describe('Opt-out durante recuperação', () => {
 
   it('impede que um status atrasado restaure o consentimento após desligar', async () => {
     jaAssinado();
-    const estado = await prepararEstadoPush();
-    await registrarVinculo(estado?.geracao, VINCULO_TESTE, new AbortController().signal);
-    await salvarConsentimentoPush(1, true, estado?.geracao);
+    await autorizarAssinaturaPush();
     let confirmar!: () => void;
     api.situacao.mockReturnValueOnce(new Promise((resolve) => {
       confirmar = () => resolve({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
@@ -180,12 +189,103 @@ describe('Opt-out durante recuperação', () => {
     expect(screen.queryByText('Ligados')).not.toBeInTheDocument();
   });
 
+  it('reproduz a corrida entre ativação antiga e opt-out em outra aba', async () => {
+    jaAssinado();
+    await autorizarAssinaturaPush();
+
+    const opcoes = {
+      usuarioId: 1, online: true, permissao: 'granted' as const, solicitarPermissao: async () => 'granted' as const,
+    };
+    const abaA = renderHook(() => useAssinaturaPush(opcoes));
+    const abaB = renderHook(() => useAssinaturaPush(opcoes));
+    await waitFor(() => expect(api.situacao).toHaveBeenCalledTimes(2));
+
+    let liberarStatus!: () => void;
+    api.situacao.mockClear();
+    api.situacao.mockReturnValueOnce(new Promise((resolve) => {
+      liberarStatus = () => resolve({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
+    }));
+
+    let ativacao!: Promise<void>;
+    act(() => { ativacao = abaA.result.current.ligar(); });
+    await waitFor(() => expect(api.situacao).toHaveBeenCalledOnce());
+
+    let desativacao!: Promise<void>;
+    act(() => { desativacao = abaB.result.current.desligar(); });
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+
+    await act(async () => liberarStatus());
+    await act(async () => { await Promise.all([ativacao, desativacao]); });
+
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
+    expect((await lerEstadoPush())?.vinculo).toBeNull();
+    await waitFor(() => expect(abaA.result.current.situacao).not.toBe('ativa'));
+  });
+
+  it('opt-out aceito durante o pedido de permissão invalida a ativação antes de qualquer chamada à API', async () => {
+    let liberarPermissao!: (estado: 'granted') => void;
+    const solicitarPermissao = vi.fn(() => new Promise<'granted'>((resolve) => { liberarPermissao = resolve; }));
+    const opcoes = { usuarioId: 1, online: true, permissao: 'prompt' as const, solicitarPermissao };
+    const abaA = renderHook(() => useAssinaturaPush(opcoes));
+    const abaB = renderHook(() => useAssinaturaPush({ ...opcoes, solicitarPermissao: async () => 'granted' as const }));
+
+    let ativacao!: Promise<void>;
+    act(() => { ativacao = abaA.result.current.ligar(); });
+    expect(solicitarPermissao).toHaveBeenCalledOnce();
+    await waitFor(async () => expect(await lerIntencaoPush()).toMatchObject({ usuarioId: 1, ativo: true }));
+
+    let desativacao!: Promise<void>;
+    act(() => { desativacao = abaB.result.current.desligar(); });
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+    await act(async () => liberarPermissao('granted'));
+    await act(async () => { await Promise.all([ativacao, desativacao]); });
+
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
+    expect(api.situacao).not.toHaveBeenCalled();
+    expect(api.assinar).not.toHaveBeenCalled();
+    expect(navegador.assinar).not.toHaveBeenCalled();
+  });
+
+  it('encerra uma recuperação automática que conclui subscribe depois do opt-out', async () => {
+    navegador.permissao = 'granted';
+    await autorizarAssinaturaPush();
+    let liberarSubscribe!: () => void;
+    api.assinar.mockReturnValueOnce(new Promise<void>((resolve) => { liberarSubscribe = resolve; }));
+
+    renderHook(() => useVinculoPush(1));
+    await waitFor(() => expect(api.assinar).toHaveBeenCalledOnce());
+    abrir();
+    await userEvent.click(await desligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+
+    await act(async () => liberarSubscribe());
+    await waitFor(() => expect(navegador.assinatura).toBeNull());
+    await waitFor(() => expect(api.cancelar).toHaveBeenCalledWith(
+      'https://push.exemplo/novo', expect.objectContaining({ token: 'token-1', vinculo: VINCULO_TESTE }),
+    ));
+    expect((await lerEstadoPush())?.vinculo).toBeNull();
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
+  });
+
+  it('permite uma nova ativação explícita depois do opt-out', async () => {
+    jaAssinado();
+    await autorizarAssinaturaPush();
+    abrir();
+
+    await userEvent.click(await desligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false }));
+    await waitFor(() => expect(navegador.assinatura).toBeNull());
+
+    await userEvent.click(await ligar());
+    await waitFor(async () => expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: true }));
+    expect((await lerEstadoPush())?.vinculo).toBe(VINCULO_TESTE);
+    expect(screen.getByText('Ligados')).toBeInTheDocument();
+  });
+
   it('um sucesso persistido não ativa a interface quando a assinatura sumiu', async () => {
     navegador.permissao = 'granted';
-    const estado = await prepararEstadoPush();
-    await registrarVinculo(estado?.geracao, VINCULO_TESTE, new AbortController().signal);
-    await salvarConsentimentoPush(1, true, estado?.geracao);
-    await registrarRecuperacaoPush(1, 'ativa');
+    const { intencao } = await autorizarAssinaturaPush();
+    await registrarRecuperacaoPush(1, 'ativa', { intencao });
     abrir();
     await act(async () => {
       window.dispatchEvent(new CustomEvent('fsph-push-change', { detail: 'estado-recuperacao' }));
@@ -200,10 +300,8 @@ describe('Expiração da recuperação', () => {
     navegador.permissao = 'granted';
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     try {
-      const estado = await prepararEstadoPush();
-      await registrarVinculo(estado?.geracao, VINCULO_TESTE, new AbortController().signal);
-      await salvarConsentimentoPush(1, true, estado?.geracao);
-      await registrarRecuperacaoPush(1, 'recuperando');
+      const { intencao } = await autorizarAssinaturaPush();
+      await registrarRecuperacaoPush(1, 'recuperando', { intencao });
       abrir();
       await act(async () => undefined);
       await act(async () => { await vi.advanceTimersByTimeAsync(29_999); });
@@ -591,11 +689,8 @@ describe('Estado do aparelho', () => {
 
   it('lê falha de recuperação persistida ao montar e oferece ação manual sem ficar verificando', async () => {
     navegador.permissao = 'granted';
-    const estado = await prepararEstadoPush();
-    expect(estado).not.toBeNull();
-    expect(await registrarVinculo(estado!.geracao, VINCULO_TESTE, new AbortController().signal)).toBe(true);
-    expect(await salvarConsentimentoPush(1, true, estado!.geracao)).toBe(true);
-    expect(await registrarRecuperacaoPush(1, 'falha')).toBe(true);
+    const { intencao } = await autorizarAssinaturaPush();
+    expect(await registrarRecuperacaoPush(1, 'falha', { intencao })).toBe(true);
 
     abrir();
 

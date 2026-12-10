@@ -24,7 +24,7 @@ import type { AutorizacaoEfetiva } from '../types/classesAcesso';
 import type { Perfil, Usuario } from '../types/usuario';
 import { assinaturaAutorizacaoEfetiva } from '../utils/permissoes';
 import { CHAVE_CLIQUE_PUSH } from '../sw/logicaPushSw';
-import { suspenderApresentacao } from '../sw/estadoPush';
+import { lerIntencaoPush, suspenderApresentacao } from '../sw/estadoPush';
 import {
   invalidarGravacoesFilaAnteriores,
   limparFilaOffline,
@@ -562,7 +562,8 @@ export function AuthProvider({
       tipo: 'SESSAO_SUBSTITUIDA',
       geracao: novaGeracao,
     } satisfies MensagemCanalAuth);
-    await comLimite(null, () => suspenderApresentacao(false)).catch(() => undefined);
+    const intencaoPush = await lerIntencaoPush().catch(() => undefined);
+    await comLimite(null, () => suspenderApresentacao(false, intencaoPush)).catch(() => undefined);
     garantirAtual();
     setFalhaVerificacaoSessao(null);
     tokenStorage.set(resultado.token, resultado.usuario, resultado.versaoAutorizacao);
