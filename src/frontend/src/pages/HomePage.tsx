@@ -278,11 +278,17 @@ export default function HomePage() {
     carregarDados();
   }, [carregarDados]);
 
+  const abrirAnalise = useCallback((s: SolicitacaoViagem) => {
+    sequenciaSessaoAnaliseRef.current += 1;
+    abrirAnalise(s);
+  }, []);
+
   const handleSalvarNovaSolicitacao = async (nova: NovaSolicitacaoApiInput) => {
+    const contexto = contextoOperacao;
     const criada = await solicitacoesApi.criar(nova);
-    setMensagemFeedback(`Solicitação #${criada.id} cadastrada com sucesso! Aguardando análise.`);
-    carregarDados();
-    setTimeout(() => setMensagemFeedback(null), 5000);
+    if (contextoOperacaoRef.current !== contexto) return;
+    exibirFeedback(`Solicitação #${criada.id} cadastrada com sucesso! Aguardando análise.`);
+    void carregarDados();
   };
 
   const totalSolicitacoesPendentes =
@@ -473,7 +479,7 @@ export default function HomePage() {
                             return (
                               <tr
                                 key={s.id}
-                                onClick={() => setSolicitacaoEmAnalise(s)}
+                                onClick={() => abrirAnalise(s)}
                                 title="Clique para ver os detalhes da solicitação"
                                 className="cursor-pointer transition-colors hover:bg-surface-hover/70"
                               >
@@ -526,7 +532,7 @@ export default function HomePage() {
                                     className="w-24 justify-center"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setSolicitacaoEmAnalise(s);
+                                      abrirAnalise(s);
                                     }}
                                   >
                                     Analisar
@@ -562,7 +568,7 @@ export default function HomePage() {
                               return (
                                 <tr
                                   key={s.id}
-                                  onClick={() => setSolicitacaoEmAnalise(s)}
+                                  onClick={() => abrirAnalise(s)}
                                   title="Clique para ver os detalhes da solicitação"
                                   className="cursor-pointer transition-colors hover:bg-surface-hover/70"
                                 >
@@ -1077,7 +1083,7 @@ export default function HomePage() {
                       return (
                         <div
                           key={s.id}
-                          onClick={() => setSolicitacaoEmAnalise(s)}
+                          onClick={() => abrirAnalise(s)}
                           className="cursor-pointer px-4 py-3 active:bg-surface-hover/80"
                         >
                           <div className="flex items-center justify-between gap-2 text-xs">
@@ -1093,7 +1099,7 @@ export default function HomePage() {
                               size="sm"
                               variant="primary"
                               className="h-9 w-full justify-center"
-                              onClick={() => setSolicitacaoEmAnalise(s)}
+                              onClick={() => abrirAnalise(s)}
                             >
                               Analisar
                             </Button>
@@ -1108,7 +1114,7 @@ export default function HomePage() {
                         return (
                           <div
                             key={`aprov-${s.id}`}
-                            onClick={() => setSolicitacaoEmAnalise(s)}
+                            onClick={() => abrirAnalise(s)}
                             className="cursor-pointer px-4 py-3 active:bg-surface-hover/80"
                           >
                             <div className="flex items-center justify-between gap-2 text-xs">
@@ -1300,6 +1306,7 @@ export default function HomePage() {
           onClose={() => setModalManutencaoAberto(false)}
           filtrarVeiculo={(v) => podeCriarManutencaoNaFrota(v.tipo_frota)}
           onSalvo={(criada) => {
+            if (contextoOperacaoRef.current !== contextoOperacao) return;
             exibirFeedback(`Manutenção #${criada.id} registrada com sucesso!`);
             void carregarDados();
           }}

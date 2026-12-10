@@ -443,7 +443,7 @@ function PainelViagens({
     const viagemParam = searchParams.get('viagem');
     const solicitacaoParam = searchParams.get('solicitacao');
     if (!viagemParam && !solicitacaoParam) return;
-    if (carregando) return;
+    if (carregando || erroCarga) return;
 
     const parseIdPositivo = (raw: string | null): number | null => {
       if (!raw) return null;

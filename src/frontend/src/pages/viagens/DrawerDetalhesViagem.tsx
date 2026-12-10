@@ -551,7 +551,7 @@ export function DrawerDetalhesViagem({
           </div>
         )}
 
-        {exibirHistorico && (
+        {viagemProp && exibirHistorico && (
           <>
             <div className="h-px w-full bg-neutral-bg" />
             {/* A chave zera o histórico ao trocar a autorização ou a viagem */}

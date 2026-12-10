@@ -46,7 +46,7 @@ export function MenuAcoesViagem({ itens, ariaLabel = 'Mais ações' }: MenuAcoes
       top: abrirAcima ? Math.max(8, rect.top - 6) : Math.min(window.innerHeight - 16, rect.bottom + 6),
       right: Math.max(8, window.innerWidth - rect.right),
       acima: abrirAcima,
-      maxHeight: Math.max(120, espacoDisponivel),
+      maxHeight: Math.max(48, Math.min(espacoDisponivel, window.innerHeight - 16)),
     });
   };
 
@@ -93,7 +93,16 @@ export function MenuAcoesViagem({ itens, ariaLabel = 'Mais ações' }: MenuAcoes
         setAberto(false);
       }
     };
-    const aoRolar = () => setAberto(false);
+    const aoRolar = (evento: Event) => {
+      if (
+        menuRef.current &&
+        evento.target instanceof Node &&
+        menuRef.current.contains(evento.target)
+      ) {
+        return;
+      }
+      setAberto(false);
+    };
 
     document.addEventListener('keydown', aoTeclar);
     document.addEventListener('pointerdown', aoClicarFora);
