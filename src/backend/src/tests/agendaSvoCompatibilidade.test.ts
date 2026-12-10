@@ -3,10 +3,11 @@ import type { NextFunction, Request, Response } from 'express';
 import { errorHandler } from '../middlewares/errorHandler';
 
 describe('classificação de incompatibilidades do schema', () => {
-  const respostaPara = (erro: unknown, path = '/api/solicitacoes-viagem', operacaoViagem?: 'ADM' | 'SVO') => {
+  const respostaPara = (erro: unknown, path = '/api/solicitacoes-viagem', operacaoViagem?: 'ADM' | 'SVO', method?: string) => {
     const json = vi.fn();
     const res = { headersSent: false, locals: { requestId: 'teste', operacaoViagem }, status: vi.fn().mockReturnValue({ json }) } as unknown as Response;
-    errorHandler(erro, { path } as Request, res, vi.fn() as NextFunction);
+    const requestMethod = method ?? (/^\/api\/viagens\/\d+\/(?:iniciar|finalizar|cancelar)$/.test(path) ? 'PATCH' : 'GET');
+    errorHandler(erro, { path, method: requestMethod } as Request, res, vi.fn() as NextFunction);
     return { status: res.status, json };
   };
 
@@ -160,6 +161,28 @@ describe('classificação de incompatibilidades do schema', () => {
       message: 'relation "alertas_atraso_svo" does not exist',
     }, '/api/viagens/12/finalizar', 'SVO');
     expect(contextoSvo.status).toHaveBeenCalledWith(503);
+  });
+
+  it('classifica a alocação SVO em POST /api/viagens somente com contexto autorizado', () => {
+    const erro = {
+      code: '42703', table: 'ordens_svo', column: 'liberada_em', routine: 'errorMissingColumn',
+      message: 'column liberada_em of relation ordens_svo does not exist',
+    };
+    expect(respostaPara(erro, '/api/viagens', 'SVO', 'POST').status).toHaveBeenCalledWith(503);
+    expect(respostaPara(erro, '/api/viagens', 'ADM', 'POST').status).toHaveBeenCalledWith(500);
+    expect(respostaPara(erro, '/api/viagens', undefined, 'POST').status).toHaveBeenCalledWith(500);
+    expect(respostaPara(erro, '/api/viagens', 'SVO', 'GET').status).toHaveBeenCalledWith(500);
+  });
+
+  it('classifica a decisão de cancelamento externo somente após autorização SVO', () => {
+    const erro = {
+      code: '42P01', table: 'alertas_atraso_svo', routine: 'parserOpenTable',
+      message: 'relation "alertas_atraso_svo" does not exist',
+    };
+    const path = '/api/solicitacoes-svo/12/pedido-cancelamento/decidir';
+    expect(respostaPara(erro, path, 'SVO', 'PATCH').status).toHaveBeenCalledWith(503);
+    expect(respostaPara(erro, path, undefined, 'PATCH').status).toHaveBeenCalledWith(500);
+    expect(respostaPara(erro, path, 'SVO', 'GET').status).toHaveBeenCalledWith(500);
   });
 
   it.each([
