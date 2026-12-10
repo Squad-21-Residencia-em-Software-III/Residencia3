@@ -23,6 +23,7 @@ import type {
 } from '../../types/solicitacao';
 import { LABELS_STATUS_SOLICITACAO } from '../../types/solicitacao';
 import { cn } from '../../utils/cn';
+import { linkViagemAdministrativa } from '../../utils/abaOperacao';
 import { editorParadasDisponivel } from '../../components/roteiro/EditorRoteiro';
 import { SecaoRoteiroAdministrativo } from './SecaoRoteiroAdministrativo';
 
@@ -609,11 +610,7 @@ export function ModalAnaliseSolicitacao({
         {/* 3b. Vínculo operacional quando já agendada */}
         {(solicitacao.status === 'AGENDADA' || solicitacao.viagem_id) && (
           <Link
-            to={
-              solicitacao.viagem_id
-                ? `/viagens?aba=administrativo&viagem=${solicitacao.viagem_id}&solicitacao=${solicitacao.id}`
-                : `/viagens?aba=administrativo&solicitacao=${solicitacao.id}`
-            }
+            to={linkViagemAdministrativa(solicitacao.id, solicitacao.viagem_id)}
             onClick={() => fecharPainel(idSessao, contextoSessao)}
             className="group flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary-soft/45 px-3.5 py-3 transition-colors hover:border-primary/45 hover:bg-primary-soft/75 focus-visible:outline-2 focus-visible:outline-primary"
           >

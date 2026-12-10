@@ -784,4 +784,22 @@ describe('ViagensPage: ordenação da tabela', () => {
     expect(destinosNaOrdem()).toEqual(['Bravo', 'Alfa']);
     expect(screen.getByLabelText('Filtrar por status')).toHaveValue('EM_CURSO');
   });
+
+  it('abre detalhes de viagem concluída por teclado (Enter) e restaura foco ao fechar com Escape', async () => {
+    const user = userEvent.setup();
+    api.listar.mockResolvedValue([
+      { ...viagem(10, 'ADMINISTRATIVA', 'Destino Concluido'), status: 'CONCLUIDA' },
+    ]);
+    abrir('/viagens?aba=administrativo');
+    const btnDetalhes = await screen.findByRole('button', {
+      name: /Ver detalhes da viagem .*Destino Concluido/i,
+    });
+    btnDetalhes.focus();
+    await user.keyboard('{Enter}');
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(btnDetalhes).toHaveFocus();
+  });
 });

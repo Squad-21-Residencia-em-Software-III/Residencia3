@@ -34,7 +34,7 @@ import { MenuAcoesViagem } from './viagens/MenuAcoesViagem';
 import { ModalNovaSolicitacao } from './solicitacoes/ModalNovaSolicitacao';
 import { useMarcarReferenciaLida } from '../contexts/NotificacoesContext';
 import TriagemSvoPage from './TriagemSvoPage';
-import { useAbaOperacao } from '../utils/abaOperacao';
+import { linkViagemAdministrativa, useAbaOperacao } from '../utils/abaOperacao';
 import type { TipoFrota } from '../types/veiculo';
 
 type FiltroStatusAba =
@@ -832,11 +832,7 @@ function SolicitacoesAdministrativas() {
                                   label: 'Abrir viagem',
                                   icon: <Truck size={14} />,
                                   onClick: () =>
-                                    navigate(
-                                      s.viagem_id
-                                        ? `/viagens?aba=administrativo&viagem=${s.viagem_id}&solicitacao=${s.id}`
-                                        : `/viagens?aba=administrativo&solicitacao=${s.id}`,
-                                    ),
+                                    navigate(linkViagemAdministrativa(s.id, s.viagem_id)),
                                 },
                               ]
                             : []),
@@ -908,11 +904,7 @@ function SolicitacoesAdministrativas() {
                                   label: 'Abrir viagem',
                                   icon: <Truck size={14} />,
                                   onClick: () =>
-                                    navigate(
-                                      s.viagem_id
-                                        ? `/viagens?aba=administrativo&viagem=${s.viagem_id}&solicitacao=${s.id}`
-                                        : `/viagens?aba=administrativo&solicitacao=${s.id}`,
-                                    ),
+                                    navigate(linkViagemAdministrativa(s.id, s.viagem_id)),
                                 },
                               ]
                             : []),
@@ -976,11 +968,7 @@ function SolicitacoesAdministrativas() {
                         <button
                           type="button"
                           onClick={() =>
-                            navigate(
-                              s.viagem_id
-                                ? `/viagens?viagem=${s.viagem_id}&solicitacao=${s.id}`
-                                : `/viagens?solicitacao=${s.id}`,
-                            )
+                            navigate(linkViagemAdministrativa(s.id, s.viagem_id))
                           }
                           className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"
                         >

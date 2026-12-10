@@ -261,6 +261,16 @@ function ViagensPageInterna() {
   const { pode, abasDeViagens } = usePermissao();
   const abas = abasDeViagens();
   const { ativa, mudar } = useAbaOperacao(abas);
+  const [searchParams] = useSearchParams();
+  useEffect(() => {
+    if (
+      (searchParams.get('viagem') || searchParams.get('solicitacao')) &&
+      ativa !== 'ADMINISTRATIVA' &&
+      abas.includes('ADMINISTRATIVA')
+    ) {
+      mudar('ADMINISTRATIVA');
+    }
+  }, [abas, ativa, mudar, searchParams]);
   const { filtros, atualizarFiltros } = useFiltrosPorOperacao(ativa, FILTROS_INICIAIS);
   const [filaExcecoesAberta, setFilaExcecoesAberta] = useState(false);
   const [exibirPendencias, setExibirPendencias] = useState(false);

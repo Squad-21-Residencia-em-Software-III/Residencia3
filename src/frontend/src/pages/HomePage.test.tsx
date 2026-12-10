@@ -469,5 +469,46 @@ describe('HomePage (Central de Operações)', () => {
       expect(screen.getAllByText('—')).toHaveLength(3);
     });
   });
+
+  it('abre a análise pela fila sem recursão e exibe a solicitação correta no drawer', async () => {
+    (solicitacoesApi as unknown as Record<string, unknown>).consultarDisponibilidade = vi
+      .fn()
+      .mockResolvedValue({ veiculos_disponiveis: [], motoristas_disponiveis: [] });
+    vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+      periodo: { inicio: '2026-12-01', fim: '2026-12-31' },
+      solicitacoes_pendentes: 1,
+      solicitacoes_aguardando_agendamento: 0,
+      viagens_em_andamento: 0,
+      veiculos_disponiveis: { total: 2, administrativa: 2, svo: 0 },
+      alertas: {
+        total: 0,
+        veiculos_em_manutencao: 0,
+        motoristas_cnh_vencida: 0,
+        motoristas_cnh_impedida: 0,
+      },
+    });
+    vi.mocked(solicitacoesApi.listar).mockResolvedValueOnce([
+      {
+        id: 77,
+        solicitante_id: 1,
+        solicitante_nome: 'Maria Silva',
+        origem: 'HEMOSE',
+        destino: 'LACEN',
+        data_saida_desejada: '2026-12-10T10:00:00Z',
+        finalidade: 'Transporte',
+        status: 'PENDENTE_APROVACAO',
+        material_sensivel: false,
+        criado_em: '2026-12-10T08:00:00Z',
+      },
+    ]);
+    renderComRotas();
+
+    const btnAnalisar = await screen.findByRole('button', { name: 'Analisar' });
+    await userEvent.click(btnAnalisar);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.textContent).toContain('Maria Silva');
+  });
 });
 

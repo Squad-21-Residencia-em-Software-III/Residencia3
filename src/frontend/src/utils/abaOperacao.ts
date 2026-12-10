@@ -18,6 +18,12 @@ const OPERACAO_DA_ABA: Record<string, TipoFrota> = {
  * Aba ausente ou não permitida ao perfil cai na primeira permitida e a URL é corrigida, sem
  * liberar nada além do que o perfil já pode ver.
  */
+export function linkViagemAdministrativa(solicitacaoId: number, viagemId?: number | null): string {
+  return viagemId
+    ? `/viagens?aba=administrativo&viagem=${viagemId}&solicitacao=${solicitacaoId}`
+    : `/viagens?aba=administrativo&solicitacao=${solicitacaoId}`;
+}
+
 export function useAbaOperacao(permitidas: TipoFrota[]) {
   const [searchParams, setSearchParams] = useSearchParams();
   const abaUrl = searchParams.get('aba');

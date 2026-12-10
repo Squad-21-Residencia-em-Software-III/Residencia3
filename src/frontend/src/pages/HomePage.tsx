@@ -1209,7 +1209,7 @@ export default function HomePage() {
               ) ?? null
             : null
         }
-        idSessao={sequenciaSessaoAnaliseRef.current}
+        idSessao={solicitacaoEmAnalise ? sequenciaSessaoAnaliseRef.current : null}
         contextoSessao={contextoOperacao}
         onClose={(idSessao) => {
           if (idSessao === sequenciaSessaoAnaliseRef.current) {
@@ -1261,7 +1261,7 @@ export default function HomePage() {
       />
 
       {/* Modal Reutilizado de Nova Solicitação */}
-      {modalNovaSolicitacaoAberto && (
+      {modalNovaSolicitacaoAberto && pode('solicitacoes.criar') && (
         <ModalNovaSolicitacao
           onClose={() => setModalNovaSolicitacaoAberto(false)}
           onSalvar={handleSalvarNovaSolicitacao}

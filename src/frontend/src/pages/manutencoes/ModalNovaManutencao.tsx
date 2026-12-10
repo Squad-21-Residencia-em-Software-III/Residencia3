@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, FormRow, Input, Modal, ModalFooter, ModalForm, Select, Textarea } from '../../components/ui';
 import { veiculosApi } from '../../services/api/veiculosApi';
@@ -35,12 +35,12 @@ export function ModalNovaManutencao({ onClose, filtrarVeiculo, onSalvo }: ModalN
 
   useEffect(() => {
     let ativo = true;
+    setCarregandoVeiculos(true);
     veiculosApi
       .listar()
       .then((lista) => {
         if (!ativo) return;
-        const filtrados = filtrarVeiculo ? lista.filter(filtrarVeiculo) : lista;
-        setVeiculos(filtrados);
+        setVeiculos(lista);
       })
       .catch((e) => {
         if (ativo) setErro(mensagemDeErro(e));
@@ -51,18 +51,23 @@ export function ModalNovaManutencao({ onClose, filtrarVeiculo, onSalvo }: ModalN
     return () => {
       ativo = false;
     };
-  }, [filtrarVeiculo]);
+  }, []);
+
+  const veiculosFiltrados = useMemo(
+    () => (filtrarVeiculo ? veiculos.filter(filtrarVeiculo) : veiculos),
+    [filtrarVeiculo, veiculos],
+  );
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (salvandoRef.current) return;
+    if (salvandoRef.current || carregandoVeiculos) return;
     setErro(null);
     const custoNum = Number(custo.trim().replace(',', '.'));
     if (!veiculoId) {
       setErro('Selecione um veículo.');
       return;
     }
-    if (!veiculos.some((v) => String(v.id) === veiculoId)) {
+    if (!veiculosFiltrados.some((v) => String(v.id) === veiculoId)) {
       setErro('Veículo selecionado não está disponível para esta operação.');
       return;
     }
@@ -119,7 +124,7 @@ export function ModalNovaManutencao({ onClose, filtrarVeiculo, onSalvo }: ModalN
             <option value="">
               {carregandoVeiculos ? 'Carregando veículos...' : 'Selecione um veículo'}
             </option>
-            {veiculos.map((v) => (
+            {veiculosFiltrados.map((v) => (
               <option key={v.id} value={v.id}>
                 {v.placa} ({v.modelo})
               </option>
