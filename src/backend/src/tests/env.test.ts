@@ -169,6 +169,30 @@ describe('Configuração segura do roteamento histórico GPS', () => {
     }
     expect(carregar({ ...base, REQUEST_TIMEOUT_MS: '2000' }).historicoGpsRoteamento.timeoutMs).toBe(1500);
   });
+
+  it('permite OSRM local por loopback só em desenvolvimento e mantém produção em HTTPS', () => {
+    for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+      expect(carregar({
+        ...base,
+        NODE_ENV: 'development',
+        HISTORICO_GPS_ROTEAMENTO_URL: `http://${host}:5000`,
+      }).historicoGpsRoteamento).toMatchObject({ ativo: true, baseUrl: `http://${host}:5000` });
+    }
+
+    for (const url of [
+      'http://osrm.institucional.example',
+      'http://192.168.1.20:5000',
+      'http://localhost.evil:5000',
+    ]) {
+      expect(() => carregar({ ...base, NODE_ENV: 'development', HISTORICO_GPS_ROTEAMENTO_URL: url }))
+        .toThrow('HISTORICO_GPS_ROTEAMENTO_URL');
+    }
+    expect(() => carregar({
+      ...PRODUCAO_VALIDA,
+      HISTORICO_GPS_ROTEAMENTO_AUTORIZADO: 'true',
+      HISTORICO_GPS_ROTEAMENTO_URL: 'http://127.0.0.1:5000',
+    })).toThrow('HISTORICO_GPS_ROTEAMENTO_URL');
+  });
 });
 
 describe('Limites de requisição e tempo (env)', () => {

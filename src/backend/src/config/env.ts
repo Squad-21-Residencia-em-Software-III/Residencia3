@@ -173,7 +173,7 @@ function limitesAtivos(valor: string | undefined, nodeEnv: string, producao: boo
   return valor === 'on';
 }
 
-function configuracaoRoteamentoHistoricoGps(origem: Origem, limiteMs: number) {
+function configuracaoRoteamentoHistoricoGps(origem: Origem, limiteMs: number, producao: boolean) {
   const habilitado = (origem.HISTORICO_GPS_ROTEAMENTO_AUTORIZADO ?? '').trim() || 'false';
   if (habilitado !== 'true' && habilitado !== 'false') {
     throw new Error('HISTORICO_GPS_ROTEAMENTO_AUTORIZADO deve ser true ou false');
@@ -186,9 +186,11 @@ function configuracaoRoteamentoHistoricoGps(origem: Origem, limiteMs: number) {
     const provedoresPublicos = new Set([
       'routing.openstreetmap.de', 'router.project-osrm.org', 'router.openstreetmap.org', 'router.osrm.fr',
     ]);
-    if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+    const loopbackHttpPermitido = !producao && url?.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
+    if (!url || (url.protocol !== 'https:' && !loopbackHttpPermitido) || url.username || url.password || url.search || url.hash ||
         provedoresPublicos.has(url.hostname.toLowerCase())) {
-      throw new Error('HISTORICO_GPS_ROTEAMENTO_URL deve ser uma instância OSRM institucional/self-hosted em HTTPS');
+      throw new Error('HISTORICO_GPS_ROTEAMENTO_URL deve ser uma instância institucional HTTPS ou loopback HTTP apenas em desenvolvimento');
     }
     baseUrl = url.toString().replace(/\/$/, '');
   }
@@ -517,7 +519,7 @@ export function carregarEnv(origem: Origem = process.env) {
         'MAPAS_ORCAMENTO_MS', origem.MAPAS_ORCAMENTO_MS, Math.min(10500, maximoMapasMs), 200, maximoMapasMs,
       ),
     },
-    historicoGpsRoteamento: configuracaoRoteamentoHistoricoGps(origem, maximoMapasMs),
+    historicoGpsRoteamento: configuracaoRoteamentoHistoricoGps(origem, maximoMapasMs, producao),
     ...configuracaoEvidenciasOdometro(origem, nodeEnv),
     ...configuracaoWebPush(origem),
     recursosOperacionais,

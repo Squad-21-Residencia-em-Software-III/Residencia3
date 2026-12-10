@@ -5,6 +5,7 @@ import {
   roteiroAdministrativoSchema,
   validarRevisaoRoteiroAdministrativo,
 } from '../services/roteiroAdministrativo';
+import { montarPlanejamentoAdministrativo } from '../services/roteiroAdministrativoService';
 import { criarMapasService } from '../services/mapasService';
 
 const local = (latitude: number, longitude = -37) => ({
@@ -80,6 +81,12 @@ describe('cálculo administrativo de roteiro (SCRUM-281)', () => {
     const resultado = await calcularRoteiroAdministrativo(comAltaPrecisao, mapas.rota, contexto);
     expect(String(http.mock.calls[0]?.[0])).toContain('-37,-10;-37,-11.123456;-37,-12;-37,-10');
     expect(resultado).toMatchObject({ metodo: 'OSRM', distanciaMetros: 444000, duracaoSegundos: 720, geometria: geometry });
+    expect(montarPlanejamentoAdministrativo(comAltaPrecisao, 'Rota sintética', 7, resultado, null))
+      .toMatchObject({
+        metodo_calculo_distancia: 'OSRM',
+        distancia_estimada_metros: 444000,
+        geometria_roteiro: geometry,
+      });
     // Segunda chamada com mesma representação canônica reutiliza o cache sem nova chamada HTTP.
     await calcularRoteiroAdministrativo(comAltaPrecisao, mapas.rota, contexto);
     expect(http).toHaveBeenCalledTimes(1);

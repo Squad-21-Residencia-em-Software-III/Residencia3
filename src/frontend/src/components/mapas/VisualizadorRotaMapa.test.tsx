@@ -5,6 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VisualizadorRotaMapa } from './VisualizadorRotaMapa';
 import type { HistoricoGeograficoMapa, PontoRotaMapa, RotaPlanejadaMapa } from '../../types/mapa';
 import * as suporteWebgl from '../../utils/suporteWebgl';
+import {
+  geometriasRotaAracajuSintetica,
+  historicoAracajuSintetico,
+  pontosRotaAracajuSintetica,
+  rotaPlanejadaAracajuSintetica,
+} from '../../fixtures/rotaAracajuSintetica';
 
 function codificarValorPolyline5(valor: number): string {
   let v = valor < 0 ? ~(valor << 1) : valor << 1;
@@ -185,6 +191,47 @@ afterEach(() => {
 });
 
 describe('VisualizadorRotaMapa', () => {
+  it('renderiza no MapLibre três traçados rodoviários sintéticos distintos e controles independentes', async () => {
+    const geometrias = Object.values(geometriasRotaAracajuSintetica);
+    expect(new Set(geometrias.map((pontos) => JSON.stringify(pontos))).size).toBe(3);
+
+    render(
+      <VisualizadorRotaMapa
+        titulo="Rotas sintéticas de Aracaju"
+        pontos={pontosRotaAracajuSintetica}
+        rotaPlanejada={rotaPlanejadaAracajuSintetica}
+        historico={historicoAracajuSintetico}
+      />,
+    );
+
+    expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+    await waitFor(() => {
+      for (const id of ['rota-planejada', 'rota-reconstruida', 'rota-estimada']) {
+        expect(document.querySelector(`[data-source-id="${id}"]`)).toHaveAttribute('data-features-count', '1');
+      }
+      for (const id of ['rota-planejada-direcao', 'rota-reconstruida-direcao', 'rota-estimada-direcao']) {
+        expect(document.querySelector(`[data-layer-id="${id}"]`)).toHaveAttribute('data-placement', 'line');
+      }
+    });
+
+    expect(document.querySelectorAll('[data-testid="mock-maplibre-marker"]')).toHaveLength(8);
+    expect(screen.getByText(/Lacunas no histórico GPS/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lacuna registrada \(.*08:10.*08:16\)/i)).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText(/Camadas do mapa/));
+    for (const [botao, source] of [
+      ['Rota planejada', 'rota-planejada'],
+      ['Percurso reconstruído', 'rota-reconstruida'],
+      ['Trechos estimados', 'rota-estimada'],
+    ]) {
+      fireEvent.click(screen.getByRole('button', { name: botao }));
+      expect(document.querySelector(`[data-source-id="${source}"]`)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: botao }));
+      expect(document.querySelector(`[data-source-id="${source}"]`)).toBeInTheDocument();
+    }
+  });
+
   it('renderiza polyline5, pins FSPH numerados, legenda e não chama OSRM/fetch', async () => {
     render(
       <VisualizadorRotaMapa
