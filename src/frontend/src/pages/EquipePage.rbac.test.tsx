@@ -123,7 +123,7 @@ describe('EquipePage — ordem D53, fallback e bloqueio sem consulta proibida', 
     );
 
     const tabs = screen.getAllByRole('tab').map((el) => el.textContent?.trim());
-    expect(tabs).toEqual(['Usuários', 'Classes de usuário', 'Motoristas', 'Equipe SVO']);
+    expect(tabs).toEqual(['Usuários', 'Motoristas', 'Classes de usuário', 'Equipe SVO']);
     expect(screen.getByText('Conteudo Usuarios')).toBeInTheDocument();
   });
 

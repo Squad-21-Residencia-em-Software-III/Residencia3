@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect, useRef } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
+import { Eye, Filter, Pencil, Trash2 } from 'lucide-react';
 import {
   Alert,
   Badge,
@@ -39,7 +40,10 @@ import { ApiError, CODIGO_CANCELADO, mensagemDeErro, tokenStorage } from '../ser
 import type { Veiculo } from '../types/veiculo';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { cn } from '../utils/cn';
 import { DrawerDetalhesManutencao } from './manutencoes/DrawerDetalhesManutencao';
+import { MenuAcoesViagem } from './viagens/MenuAcoesViagem';
 import { MENSAGEM_VEICULO_NAO_PERMITIDO, useVeiculoPermitido } from '../utils/veiculoPermitido';
 import type {
   Manutencao,
@@ -95,6 +99,7 @@ export default function ManutencoesPage() {
 }
 
 function ManutencoesPageInterna() {
+  const ehDesktop = useMediaQuery('(min-width: 48rem)', true);
   const [manutencoes, setManutencoes] = useState<Manutencao[]>([]);
   const [paginacao, setPaginacao] = useState<PaginacaoHistorico>(PAGINACAO_INICIAL);
   const [resumo, setResumo] = useState<ResumoManutencoes>(RESUMO_VAZIO);
@@ -486,147 +491,315 @@ function ManutencoesPageInterna() {
   };
 
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-4 md:gap-6">
       {feedback && (
         <Alert tone="info" className="mb-2">
           {feedback}
         </Alert>
       )}
 
-      {/* 4 Cards de Métricas Operacionais */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <MetricCard
-          label="Total Investido"
-          value={metricas.totalGasto}
-          tone="neutral"
-          subtitle={`${metricas.totalQtd} ordens registradas`}
-          className="px-5 py-4"
-        />
-        <MetricCard
-          label="Em Oficina"
-          value={metricas.emAndamento}
-          tone={metricas.emAndamento > 0 ? 'warning' : 'success'}
-          subtitle="Veículos retidos no momento"
-          className="px-5 py-4"
-        />
-        <MetricCard
-          label="Preventivas"
-          value={metricas.preventivas}
-          tone="info"
-          subtitle="Revisões periódicas"
-          className="px-5 py-4"
-        />
-        <MetricCard
-          label="Corretivas"
-          value={metricas.corretivas}
-          tone={metricas.corretivas > 0 ? 'danger' : 'neutral'}
-          subtitle="Reparos mecânicos"
-          className="px-5 py-4"
-        />
-      </div>
+      {/* 4 Cards de Métricas Operacionais (Desktop: 4 MetricCards | Mobile: 1 caixa 2x2 unificada) */}
+      {ehDesktop ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          <MetricCard
+            label="Total Investido"
+            value={metricas.totalGasto}
+            tone="neutral"
+            subtitle={`${metricas.totalQtd} ordens registradas`}
+            className="px-5 py-4"
+          />
+          <MetricCard
+            label="Em Oficina"
+            value={metricas.emAndamento}
+            tone={metricas.emAndamento > 0 ? 'warning' : 'success'}
+            subtitle="Veículos retidos no momento"
+            className="px-5 py-4"
+          />
+          <MetricCard
+            label="Preventivas"
+            value={metricas.preventivas}
+            tone="info"
+            subtitle="Revisões periódicas"
+            className="px-5 py-4"
+          />
+          <MetricCard
+            label="Corretivas"
+            value={metricas.corretivas}
+            tone={metricas.corretivas > 0 ? 'danger' : 'neutral'}
+            subtitle="Reparos mecânicos"
+            className="px-5 py-4"
+          />
+        </div>
+      ) : (
+        <Card className="overflow-hidden p-0">
+          <div className="grid grid-cols-2 divide-x divide-divider">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Total investido
+              </div>
+              <div className="mt-0.5 truncate font-display text-base font-extrabold text-text">
+                {metricas.totalGasto}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Em oficina
+              </div>
+              <div
+                className={cn(
+                  'mt-0.5 truncate font-display text-base font-extrabold',
+                  metricas.emAndamento > 0 ? 'text-warning' : 'text-success',
+                )}
+              >
+                {metricas.emAndamento}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 divide-x divide-divider border-t border-divider">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Preventivas
+              </div>
+              <div className="mt-0.5 truncate font-display text-base font-extrabold text-info">
+                {metricas.preventivas}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Corretivas
+              </div>
+              <div
+                className={cn(
+                  'mt-0.5 truncate font-display text-base font-extrabold',
+                  metricas.corretivas > 0 ? 'text-danger' : 'text-text',
+                )}
+              >
+                {metricas.corretivas}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Tabela de Manutenções */}
-      <Card>
+      <Card className="overflow-hidden">
         <TableToolbar
-          title="Histórico de manutenções"
+          title={ehDesktop ? 'Histórico de manutenções' : 'Manutenções'}
           subtitle={
             carregando
               ? 'Carregando registros...'
               : `${paginacao.total.toLocaleString('pt-BR')} manutenç${paginacao.total === 1 ? 'ão registrada' : 'ões registradas'}`
           }
           actions={<BotaoExportarRelatorio tipo="manutencoes" />}
-          newLabel={podeRegistrar ? 'Nova Manutenção' : undefined}
+          newLabel={podeRegistrar ? (ehDesktop ? 'Nova Manutenção' : 'Nova') : undefined}
           onNew={podeRegistrar ? () => setModalAberto(true) : undefined}
-          onFilter={() => setFiltrosAbertos((f) => !f)}
+          onFilter={ehDesktop ? () => setFiltrosAbertos((f) => !f) : undefined}
           isFilterActive={temFiltroAtivo || filtrosAbertos}
         />
 
-        <TableFilterCollapse isOpen={filtrosAbertos}>
-          <SearchInput
-            value={busca}
-            onChange={(val) => setBusca(val)}
-            placeholder="Buscar por placa, modelo ou oficina..."
-          />
+        {ehDesktop ? (
+          <TableFilterCollapse isOpen={filtrosAbertos}>
+            <SearchInput
+              value={busca}
+              onChange={(val) => setBusca(val)}
+              placeholder="Buscar por placa, modelo ou oficina..."
+            />
 
-          <FilterSelect
-            aria-label="Filtrar por Veículo"
-            value={filtroVeiculo}
-            onChange={(val) => {
-              setFiltroVeiculo(val);
-              setPaginaAtual(1);
-            }}
-            options={opcoesFiltroVeiculo}
-          />
-
-          <FilterSelect
-            aria-label="Filtrar por Tipo"
-            value={filtroTipo}
-            onChange={(val) => {
-              setFiltroTipo(val);
-              setPaginaAtual(1);
-            }}
-            options={[
-              { value: 'TODOS', label: 'Todos os Tipos' },
-              { value: 'PREVENTIVA', label: 'Preventiva' },
-              { value: 'CORRETIVA', label: 'Corretiva' },
-            ]}
-          />
-
-          <FilterSelect
-            aria-label="Filtrar por Status"
-            value={filtroStatus}
-            onChange={(val) => {
-              setFiltroStatus(val);
-              setPaginaAtual(1);
-            }}
-            options={[
-              { value: 'TODOS', label: 'Todos os Status' },
-              { value: 'EM_ANDAMENTO', label: 'Em Oficina' },
-              { value: 'AGENDADA', label: 'Agendada' },
-              { value: 'CONCLUIDA', label: 'Concluída' },
-            ]}
-          />
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Input
-              aria-label="Data inicial"
-              type="date"
-              value={dataInicio}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                setDataInicio(e.target.value);
+            <FilterSelect
+              aria-label="Filtrar por Veículo"
+              value={filtroVeiculo}
+              onChange={(val) => {
+                setFiltroVeiculo(val);
                 setPaginaAtual(1);
               }}
+              options={opcoesFiltroVeiculo}
             />
-            <Input
-              aria-label="Data final"
-              type="date"
-              value={dataFim}
-              onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                setDataFim(e.target.value);
+
+            <FilterSelect
+              aria-label="Filtrar por Tipo"
+              value={filtroTipo}
+              onChange={(val) => {
+                setFiltroTipo(val);
                 setPaginaAtual(1);
               }}
+              options={[
+                { value: 'TODOS', label: 'Todos os Tipos' },
+                { value: 'PREVENTIVA', label: 'Preventiva' },
+                { value: 'CORRETIVA', label: 'Corretiva' },
+              ]}
             />
+
+            <FilterSelect
+              aria-label="Filtrar por Status"
+              value={filtroStatus}
+              onChange={(val) => {
+                setFiltroStatus(val);
+                setPaginaAtual(1);
+              }}
+              options={[
+                { value: 'TODOS', label: 'Todos os Status' },
+                { value: 'EM_ANDAMENTO', label: 'Em Oficina' },
+                { value: 'AGENDADA', label: 'Agendada' },
+                { value: 'CONCLUIDA', label: 'Concluída' },
+              ]}
+            />
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label="Data inicial"
+                type="date"
+                value={dataInicio}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  setDataInicio(e.target.value);
+                  setPaginaAtual(1);
+                }}
+              />
+              <Input
+                aria-label="Data final"
+                type="date"
+                value={dataFim}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                  setDataFim(e.target.value);
+                  setPaginaAtual(1);
+                }}
+              />
+            </div>
+
+            {temFiltroAtivo && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  setBusca('');
+                  setBuscaAplicada('');
+                  setFiltroVeiculo('TODOS');
+                  setFiltroTipo('TODOS');
+                  setFiltroStatus('TODOS');
+                  setDataInicio('');
+                  setDataFim('');
+                  setPaginaAtual(1);
+                }}
+              >
+                Limpar
+              </Button>
+            )}
+          </TableFilterCollapse>
+        ) : (
+          <div className="border-b border-divider px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <SearchInput
+                  value={busca}
+                  onChange={(val) => setBusca(val)}
+                  placeholder="Buscar por placa, modelo ou oficina..."
+                />
+              </div>
+              <button
+                type="button"
+                aria-label="Filtrar manutenções"
+                aria-expanded={filtrosAbertos}
+                onClick={() => setFiltrosAbertos((f) => !f)}
+                className={cn(
+                  'relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors',
+                  filtrosAbertos || temFiltroAtivo
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-border bg-surface text-text-muted hover:bg-surface-hover hover:text-text',
+                )}
+              >
+                <Filter size={16} aria-hidden="true" />
+                {temFiltroAtivo && (
+                  <span
+                    className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </div>
+
+            {filtrosAbertos && (
+              <div className="mt-2.5 flex flex-col gap-2.5">
+                <FilterSelect
+                  aria-label="Filtrar por Veículo"
+                  value={filtroVeiculo}
+                  onChange={(val) => {
+                    setFiltroVeiculo(val);
+                    setPaginaAtual(1);
+                  }}
+                  options={opcoesFiltroVeiculo}
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <FilterSelect
+                    aria-label="Filtrar por Tipo"
+                    value={filtroTipo}
+                    onChange={(val) => {
+                      setFiltroTipo(val);
+                      setPaginaAtual(1);
+                    }}
+                    options={[
+                      { value: 'TODOS', label: 'Todos os Tipos' },
+                      { value: 'PREVENTIVA', label: 'Preventiva' },
+                      { value: 'CORRETIVA', label: 'Corretiva' },
+                    ]}
+                  />
+                  <FilterSelect
+                    aria-label="Filtrar por Status"
+                    value={filtroStatus}
+                    onChange={(val) => {
+                      setFiltroStatus(val);
+                      setPaginaAtual(1);
+                    }}
+                    options={[
+                      { value: 'TODOS', label: 'Todos os Status' },
+                      { value: 'EM_ANDAMENTO', label: 'Em Oficina' },
+                      { value: 'AGENDADA', label: 'Agendada' },
+                      { value: 'CONCLUIDA', label: 'Concluída' },
+                    ]}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    aria-label="Data inicial"
+                    type="date"
+                    value={dataInicio}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      setDataInicio(e.target.value);
+                      setPaginaAtual(1);
+                    }}
+                  />
+                  <Input
+                    aria-label="Data final"
+                    type="date"
+                    value={dataFim}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                      setDataFim(e.target.value);
+                      setPaginaAtual(1);
+                    }}
+                  />
+                </div>
+                {temFiltroAtivo && (
+                  <div className="flex justify-end">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setBusca('');
+                        setBuscaAplicada('');
+                        setFiltroVeiculo('TODOS');
+                        setFiltroTipo('TODOS');
+                        setFiltroStatus('TODOS');
+                        setDataInicio('');
+                        setDataFim('');
+                        setPaginaAtual(1);
+                      }}
+                    >
+                      Limpar filtros
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
-
-          {temFiltroAtivo && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setBusca('');
-                setBuscaAplicada('');
-                setFiltroVeiculo('TODOS');
-                setFiltroTipo('TODOS');
-                setFiltroStatus('TODOS');
-                setDataInicio('');
-                setDataFim('');
-                setPaginaAtual(1);
-              }}
-            >
-              Limpar
-            </Button>
-          )}
-        </TableFilterCollapse>
+        )}
 
         {periodoInvalido && (
           <div className="px-4 pt-3">
@@ -636,174 +809,302 @@ function ManutencoesPageInterna() {
           </div>
         )}
 
-        <Table>
-          <thead>
-            <tr>
-              <SortableHeader label="ID" direction={direcaoDe('codigo')} onSort={() => alternarOrdenacao('codigo')} />
-              <SortableHeader label="Veículo" direction={direcaoDe('veiculo')} onSort={() => alternarOrdenacao('veiculo')} />
-              <SortableHeader label="Tipo" direction={direcaoDe('tipo')} onSort={() => alternarOrdenacao('tipo')} />
-              <SortableHeader label="Data" direction={direcaoDe('data')} onSort={() => alternarOrdenacao('data')} />
-              <SortableHeader
-                label="Descrição & Oficina"
-                direction={direcaoDe('descricao')}
-                onSort={() => alternarOrdenacao('descricao')}
-              />
-              <SortableHeader label="Custo" direction={direcaoDe('custo')} onSort={() => alternarOrdenacao('custo')} />
-              <SortableHeader label="Status" direction={direcaoDe('status')} onSort={() => alternarOrdenacao('status')} />
-              <th>Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            {carregando ? (
+        {ehDesktop ? (
+          <Table>
+            <thead>
               <tr>
-                <td colSpan={8} className="p-9 text-center text-text-muted">
-                  Carregando manutenções da API...
-                </td>
+                <SortableHeader label="ID" direction={direcaoDe('codigo')} onSort={() => alternarOrdenacao('codigo')} />
+                <SortableHeader label="Veículo" direction={direcaoDe('veiculo')} onSort={() => alternarOrdenacao('veiculo')} />
+                <SortableHeader label="Tipo" direction={direcaoDe('tipo')} onSort={() => alternarOrdenacao('tipo')} />
+                <SortableHeader label="Data" direction={direcaoDe('data')} onSort={() => alternarOrdenacao('data')} />
+                <SortableHeader
+                  label="Descrição & Oficina"
+                  direction={direcaoDe('descricao')}
+                  onSort={() => alternarOrdenacao('descricao')}
+                />
+                <SortableHeader label="Custo" direction={direcaoDe('custo')} onSort={() => alternarOrdenacao('custo')} />
+                <SortableHeader label="Status" direction={direcaoDe('status')} onSort={() => alternarOrdenacao('status')} />
+                <th>Ações</th>
               </tr>
-            ) : erroCarga ? (
-              <tr>
-                <td colSpan={8} className="p-9 text-center text-danger">
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
-                    <Button variant="outline" size="sm" onClick={recarregarLista}>
-                      Tentar novamente
-                    </Button>
-                  </div>
-                </td>
-              </tr>
-            ) : manutencoes.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="p-8">
-                  <EmptyState
-                    title="Nenhuma ordem de serviço encontrada"
-                    description="Não há registros que correspondam aos filtros selecionados."
-                  />
-                </td>
-              </tr>
-            ) : (
-              manutencoes.map((m) => (
-                <tr
-                  key={m.id}
-                  onClick={(event) => {
+            </thead>
+            <tbody>
+              {carregando ? (
+                <tr>
+                  <td colSpan={8} className="p-9 text-center text-text-muted">
+                    Carregando manutenções da API...
+                  </td>
+                </tr>
+              ) : erroCarga ? (
+                <tr>
+                  <td colSpan={8} className="p-9 text-center text-danger">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                      <Button variant="outline" size="sm" onClick={recarregarLista}>
+                        Tentar novamente
+                      </Button>
+                    </div>
+                  </td>
+                </tr>
+              ) : manutencoes.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="p-8">
+                    <EmptyState
+                      title="Nenhuma ordem de serviço encontrada"
+                      description="Não há registros que correspondam aos filtros selecionados."
+                    />
+                  </td>
+                </tr>
+              ) : (
+                manutencoes.map((m) => (
+                  <tr
+                    key={m.id}
+                    onClick={(event) => {
                       if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
                       setDetalhesId(m.id);
                     }}
-                  data-selecionada={detalhesId === m.id || undefined}
-                  className="cursor-pointer data-selecionada:!bg-primary-soft"
-                  title="Clique para ver os detalhes da manutenção"
-                >
-                  <td>
-                    <button
-                      type="button"
-                      aria-label={`Ver detalhes da manutenção ${m.id}`}
-                      aria-haspopup="dialog"
-                      aria-expanded={detalhesId === m.id}
-                      className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setDetalhesId(m.id);
-                      }}
-                    >
-                      <IdBadge id={`#${m.id}`} />
-                    </button>
-                  </td>
-                  <td>
-                    <div className="flex flex-col gap-1">
-                      <PlacaMercosul placa={m.veiculo_placa || 'IAI-0000'} size="sm" />
-                      <span className="text-[0.6875rem] text-text-muted">{m.veiculo_modelo}</span>
-                    </div>
-                  </td>
-                  <td>
-                    <Badge tone={TIPO_MAP[m.tipo_manutencao].tone}>
-                      {TIPO_MAP[m.tipo_manutencao].label}
-                    </Badge>
-                  </td>
-                  <td>
-                    <span className="text-xs whitespace-nowrap text-text-muted">
-                      {new Date(m.data_manutencao).toLocaleDateString('pt-BR')}
-                    </span>
-                  </td>
-                  <td className="max-w-xs">
-                    <div className="truncate font-medium text-text" title={m.descricao}>
-                      {m.descricao}
-                    </div>
-                    {m.fornecedor_nome && (
-                      <div className="text-[0.6875rem] text-text-muted truncate">
-                        Oficina: {m.fornecedor_nome}
+                    data-selecionada={detalhesId === m.id || undefined}
+                    className="cursor-pointer data-selecionada:!bg-primary-soft"
+                    title="Clique para ver os detalhes da manutenção"
+                  >
+                    <td>
+                      <button
+                        type="button"
+                        aria-label={`Ver detalhes da manutenção ${m.id}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={detalhesId === m.id}
+                        className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDetalhesId(m.id);
+                        }}
+                      >
+                        <IdBadge id={`#${m.id}`} />
+                      </button>
+                    </td>
+                    <td>
+                      <div className="flex flex-col gap-1">
+                        <PlacaMercosul placa={m.veiculo_placa || 'IAI-0000'} size="sm" />
+                        <span className="text-[0.6875rem] text-text-muted">{m.veiculo_modelo}</span>
                       </div>
-                    )}
-                  </td>
-                  <td>
-                    <span className="font-semibold whitespace-nowrap text-text">
+                    </td>
+                    <td>
+                      <Badge tone={TIPO_MAP[m.tipo_manutencao].tone}>
+                        {TIPO_MAP[m.tipo_manutencao].label}
+                      </Badge>
+                    </td>
+                    <td>
+                      <span className="text-xs whitespace-nowrap text-text-muted">
+                        {new Date(m.data_manutencao).toLocaleDateString('pt-BR')}
+                      </span>
+                    </td>
+                    <td className="max-w-xs">
+                      <div className="truncate font-medium text-text" title={m.descricao}>
+                        {m.descricao}
+                      </div>
+                      {m.fornecedor_nome && (
+                        <div className="truncate text-[0.6875rem] text-text-muted">
+                          Oficina: {m.fornecedor_nome}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <span className="font-semibold whitespace-nowrap text-text">
+                        {Number(m.custo || 0).toLocaleString('pt-BR', {
+                          style: 'currency',
+                          currency: 'BRL',
+                        })}
+                      </span>
+                    </td>
+                    <td>
+                      <Badge tone={STATUS_MAP[m.status].tone}>
+                        {STATUS_MAP[m.status].label}
+                      </Badge>
+                    </td>
+                    <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
+                        {m.status === 'AGENDADA' && podeGerenciar(m) && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => handleIniciar(m.id)}
+                            title="Iniciar manutenção na oficina"
+                          >
+                            Iniciar
+                          </Button>
+                        )}
+                        {m.status === 'EM_ANDAMENTO' && podeGerenciar(m) && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => handleConcluir(m.id)}
+                            title="Concluir serviço e liberar veículo"
+                          >
+                            Concluir
+                          </Button>
+                        )}
+                        <MenuAcoesViagem
+                          ariaLabel={`Ações da manutenção #${m.id}`}
+                          itens={[
+                            {
+                              id: 'detalhes',
+                              label: 'Ver detalhes',
+                              icon: <Eye size={14} />,
+                              onClick: () => setDetalhesId(m.id),
+                            },
+                            ...(podeGerenciar(m)
+                              ? [
+                                  {
+                                    id: 'editar',
+                                    label: 'Editar',
+                                    icon: <Pencil size={14} />,
+                                    onClick: () => handleAbrirEdicao(m),
+                                  },
+                                  {
+                                    id: 'excluir',
+                                    label: 'Excluir',
+                                    icon: <Trash2 size={14} />,
+                                    tone: 'danger' as const,
+                                    onClick: () => setManutencaoExcluir(m),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </Table>
+        ) : (
+          <div className="divide-y divide-divider">
+            {carregando ? (
+              <div className="px-4 py-8 text-center text-sm text-text-muted">
+                Carregando manutenções da API...
+              </div>
+            ) : erroCarga ? (
+              <div className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center text-sm text-danger">
+                <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                <Button variant="outline" size="sm" onClick={recarregarLista}>
+                  Tentar novamente
+                </Button>
+              </div>
+            ) : manutencoes.length === 0 ? (
+              <div className="p-6">
+                <EmptyState
+                  title="Nenhuma ordem de serviço encontrada"
+                  description="Não há registros que correspondam aos filtros selecionados."
+                />
+              </div>
+            ) : (
+              manutencoes.map((m) => (
+                <div
+                  key={m.id}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                    setDetalhesId(m.id);
+                  }}
+                  className="cursor-pointer px-4 py-3.5 transition-colors active:bg-surface-hover"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <IdBadge id={`#${m.id}`} />
+                      <Badge tone={STATUS_MAP[m.status].tone}>{STATUS_MAP[m.status].label}</Badge>
+                      <Badge tone={TIPO_MAP[m.tipo_manutencao].tone}>
+                        {TIPO_MAP[m.tipo_manutencao].label}
+                      </Badge>
+                    </div>
+                    <MenuAcoesViagem
+                      ariaLabel={`Ações da manutenção #${m.id}`}
+                      itens={[
+                        {
+                          id: 'detalhes',
+                          label: 'Ver detalhes',
+                          icon: <Eye size={14} />,
+                          onClick: () => setDetalhesId(m.id),
+                        },
+                        ...(podeGerenciar(m)
+                          ? [
+                              {
+                                id: 'editar',
+                                label: 'Editar',
+                                icon: <Pencil size={14} />,
+                                onClick: () => handleAbrirEdicao(m),
+                              },
+                              {
+                                id: 'excluir',
+                                label: 'Excluir',
+                                icon: <Trash2 size={14} />,
+                                tone: 'danger' as const,
+                                onClick: () => setManutencaoExcluir(m),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </div>
+
+                  <div className="mt-2 flex items-baseline justify-between gap-3">
+                    <div className="min-w-0 truncate text-sm font-semibold text-text">
+                      {m.veiculo_modelo ?? 'N/D'}
+                      {m.veiculo_placa && (
+                        <span className="ml-1.5 font-mono text-xs font-normal text-text-muted">
+                          {m.veiculo_placa}
+                        </span>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-display text-sm font-bold text-text">
                       {Number(m.custo || 0).toLocaleString('pt-BR', {
                         style: 'currency',
                         currency: 'BRL',
                       })}
                     </span>
-                  </td>
-                  <td>
-                    <Badge tone={STATUS_MAP[m.status].tone}>
-                      {STATUS_MAP[m.status].label}
-                    </Badge>
-                  </td>
-                  <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
-                      {m.status === 'AGENDADA' && podeGerenciar(m) && (
+                  </div>
+
+                  <div className="mt-1 truncate text-xs text-text-muted">
+                    {m.descricao}
+                  </div>
+                  <div className="mt-0.5 truncate text-[0.6875rem] text-text-subtle">
+                    {new Date(m.data_manutencao).toLocaleDateString('pt-BR')}
+                    {m.fornecedor_nome ? ` · ${m.fornecedor_nome}` : ''}
+                  </div>
+
+                  {podeGerenciar(m) && (m.status === 'AGENDADA' || m.status === 'EM_ANDAMENTO') && (
+                    <div className="mt-3" onClick={(e) => e.stopPropagation()}>
+                      {m.status === 'AGENDADA' ? (
                         <Button
                           variant="primary"
-                          size="sm"
+                          className="h-10 w-full justify-center"
                           onClick={() => handleIniciar(m.id)}
-                          title="Iniciar manutenção na oficina"
                         >
-                          Iniciar
+                          Iniciar manutenção
                         </Button>
-                      )}
-                      {m.status === 'EM_ANDAMENTO' && podeGerenciar(m) && (
+                      ) : (
                         <Button
                           variant="primary"
-                          size="sm"
+                          className="h-10 w-full justify-center"
                           onClick={() => handleConcluir(m.id)}
-                          title="Concluir serviço e liberar veículo"
                         >
-                          Concluir
+                          Concluir serviço
                         </Button>
-                      )}
-                      {podeGerenciar(m) ? (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleAbrirEdicao(m)}
-                            title="Editar registro de manutenção"
-                          >
-                            Editar
-                          </Button>
-                          <Button
-                            variant="danger-outline"
-                            size="sm"
-                            onClick={() => setManutencaoExcluir(m)}
-                            title="Excluir manutenção"
-                          >
-                            Excluir
-                          </Button>
-                        </>
-                      ) : (
-                        <span className="text-xs text-text-subtle">—</span>
                       )}
                     </div>
-                  </td>
-                </tr>
+                  )}
+                </div>
               ))
             )}
-          </tbody>
-        </Table>
+          </div>
+        )}
 
-        <Pagination
-          currentPage={paginaAtual}
-          totalItems={paginacao.total}
-          pageSize={ITENS_POR_PAGINA}
-          onPageChange={setPaginaAtual}
-        />
+        {(ehDesktop || paginacao.total > ITENS_POR_PAGINA) && (
+          <Pagination
+            currentPage={paginaAtual}
+            totalItems={paginacao.total}
+            pageSize={ITENS_POR_PAGINA}
+            onPageChange={setPaginaAtual}
+          />
+        )}
       </Card>
 
       {/* Painel lateral com os detalhes; ações só para quem gerencia a frota do veículo */}

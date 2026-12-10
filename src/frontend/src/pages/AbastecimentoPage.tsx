@@ -1,5 +1,6 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import type { ChangeEvent } from 'react';
+import { Filter } from 'lucide-react';
 import {
   Alert,
   Badge,
@@ -37,6 +38,7 @@ import { DrawerDetalhesAbastecimento } from './abastecimento/DrawerDetalhesAbast
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { PERFIS } from '../types/usuario';
 
 const ITENS_POR_PAGINA = 20;
@@ -80,6 +82,7 @@ export default function AbastecimentoPage() {
 }
 
 function AbastecimentoPageConteudo() {
+  const ehDesktop = useMediaQuery('(min-width: 48rem)', true);
   const { pode, podeNaFrota, autorizacao, temCapacidade } = usePermissao();
   const podeRegistrar = pode('abastecimentos.registrar');
   const { usuario } = useAuth();
@@ -455,107 +458,228 @@ function AbastecimentoPageConteudo() {
   };
 
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-4 md:gap-6">
       {/* Feedback de sucesso e erro */}
       {(mensagemSucesso || mensagemErro) && (
         <Alert tone={mensagemErro ? 'danger' : 'success'}>{mensagemErro || mensagemSucesso}</Alert>
       )}
       {avisoVeiculos && <Alert tone="warning">{avisoVeiculos}</Alert>}
 
-      {/* 4 Cards de Métricas Operacionais (consolidados no servidor sobre todo o conjunto filtrado) */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
-        <MetricCard
-          label="Gasto Acumulado"
-          value={kpis.gastoTotal}
-          tone="neutral"
-          subtitle={kpis.registrosTotal}
-          className="px-5 py-4"
-        />
-        <MetricCard
-          label="Volume Total"
-          value={kpis.volumeTotal}
-          tone="neutral"
-          subtitle="Diesel / Gasolina"
-          className="px-5 py-4"
-        />
-        <MetricCard
-          label="Média da Frota"
-          value={kpis.mediaFrota}
-          tone={resumo.media_consumo_kml !== null ? 'success' : 'neutral'}
-          subtitle={kpis.subtituloMedia}
-          className="px-5 py-4"
-        />
-        <MetricCard
-          label="Registros Cadastrados"
-          value={resumo.total_registros}
-          tone="info"
-          subtitle={temFiltroAtivo ? 'No recorte filtrado' : 'Histórico oficial'}
-          className="px-5 py-4"
-        />
-      </div>
+      {/* 4 Cards de Métricas Operacionais (Desktop: 4 MetricCards | Mobile: 1 caixa 2x2 unificada) */}
+      {ehDesktop ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+          <MetricCard
+            label="Gasto Acumulado"
+            value={kpis.gastoTotal}
+            tone="neutral"
+            subtitle={kpis.registrosTotal}
+            className="px-5 py-4"
+          />
+          <MetricCard
+            label="Volume Total"
+            value={kpis.volumeTotal}
+            tone="neutral"
+            subtitle="Diesel / Gasolina"
+            className="px-5 py-4"
+          />
+          <MetricCard
+            label="Média da Frota"
+            value={kpis.mediaFrota}
+            tone={resumo.media_consumo_kml !== null ? 'success' : 'neutral'}
+            subtitle={kpis.subtituloMedia}
+            className="px-5 py-4"
+          />
+          <MetricCard
+            label="Registros Cadastrados"
+            value={resumo.total_registros}
+            tone="info"
+            subtitle={temFiltroAtivo ? 'No recorte filtrado' : 'Histórico oficial'}
+            className="px-5 py-4"
+          />
+        </div>
+      ) : (
+        <Card className="overflow-hidden p-0">
+          <div className="grid grid-cols-2 divide-x divide-divider">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Gasto acumulado
+              </div>
+              <div className="mt-0.5 truncate font-display text-base font-extrabold text-text">
+                {kpis.gastoTotal}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Volume total
+              </div>
+              <div className="mt-0.5 truncate font-display text-base font-extrabold text-text">
+                {kpis.volumeTotal}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 divide-x divide-divider border-t border-divider">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Média da frota
+              </div>
+              <div
+                className={cn(
+                  'mt-0.5 truncate font-display text-base font-extrabold',
+                  resumo.media_consumo_kml !== null ? 'text-success' : 'text-text',
+                )}
+              >
+                {kpis.mediaFrota}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Registros
+              </div>
+              <div className="mt-0.5 truncate font-display text-base font-extrabold text-info">
+                {resumo.total_registros}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Grid Principal: Tabela (2 colunas) e Painéis Laterais (1 coluna) */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-4 md:gap-6 lg:grid-cols-3">
         {/* Coluna 1 e 2: Tabela Principal */}
-        <Card className="lg:col-span-2">
+        <Card className="overflow-hidden lg:col-span-2">
           <TableToolbar
-            title="Registros de Abastecimentos"
+            title={ehDesktop ? 'Registros de Abastecimentos' : 'Abastecimentos'}
             subtitle={
               carregando
                 ? 'Carregando dados...'
                 : `${paginacao.total.toLocaleString('pt-BR')} abastecimento${paginacao.total === 1 ? '' : 's'}`
             }
             actions={<BotaoExportarRelatorio tipo="abastecimentos" />}
-            newLabel={podeRegistrar ? 'Novo Abastecimento' : undefined}
+            newLabel={podeRegistrar ? (ehDesktop ? 'Novo Abastecimento' : 'Novo') : undefined}
             onNew={podeRegistrar ? () => setModalAberto(true) : undefined}
-            onFilter={() => setFiltrosAbertos((f) => !f)}
+            onFilter={ehDesktop ? () => setFiltrosAbertos((f) => !f) : undefined}
             isFilterActive={temFiltroAtivo || filtrosAbertos}
           />
 
-          <TableFilterCollapse isOpen={filtrosAbertos}>
-            <SearchInput
-              value={busca}
-              onChange={(val) => setBusca(val)}
-              placeholder="Buscar por placa, motorista ou posto..."
-            />
+          {ehDesktop ? (
+            <TableFilterCollapse isOpen={filtrosAbertos}>
+              <SearchInput
+                value={busca}
+                onChange={(val) => setBusca(val)}
+                placeholder="Buscar por placa, motorista ou posto..."
+              />
 
-            <FilterSelect
-              aria-label="Filtrar por Veículo"
-              value={filtroVeiculo}
-              onChange={(val) => {
-                setFiltroVeiculo(val);
-                setPaginaAtual(1);
-              }}
-              options={opcoesFiltroVeiculo}
-            />
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                aria-label="Data inicial"
-                type="date"
-                value={dataInicio}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                  setDataInicio(e.target.value);
+              <FilterSelect
+                aria-label="Filtrar por Veículo"
+                value={filtroVeiculo}
+                onChange={(val) => {
+                  setFiltroVeiculo(val);
                   setPaginaAtual(1);
                 }}
+                options={opcoesFiltroVeiculo}
               />
-              <Input
-                aria-label="Data final"
-                type="date"
-                value={dataFim}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => {
-                  setDataFim(e.target.value);
-                  setPaginaAtual(1);
-                }}
-              />
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  aria-label="Data inicial"
+                  type="date"
+                  value={dataInicio}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                    setDataInicio(e.target.value);
+                    setPaginaAtual(1);
+                  }}
+                />
+                <Input
+                  aria-label="Data final"
+                  type="date"
+                  value={dataFim}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                    setDataFim(e.target.value);
+                    setPaginaAtual(1);
+                  }}
+                />
+              </div>
+
+              {temFiltroAtivo && (
+                <Button variant="ghost" size="sm" onClick={limparFiltros}>
+                  Limpar
+                </Button>
+              )}
+            </TableFilterCollapse>
+          ) : (
+            <div className="border-b border-divider px-4 py-2.5">
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <SearchInput
+                    value={busca}
+                    onChange={(val) => setBusca(val)}
+                    placeholder="Buscar por placa, motorista ou posto..."
+                  />
+                </div>
+                <button
+                  type="button"
+                  aria-label="Filtrar abastecimentos"
+                  aria-expanded={filtrosAbertos}
+                  onClick={() => setFiltrosAbertos((f) => !f)}
+                  className={cn(
+                    'relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors',
+                    filtrosAbertos || temFiltroAtivo
+                      ? 'border-primary bg-primary-soft text-primary'
+                      : 'border-border bg-surface text-text-muted hover:bg-surface-hover hover:text-text',
+                  )}
+                >
+                  <Filter size={16} aria-hidden="true" />
+                  {temFiltroAtivo && (
+                    <span
+                      className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-primary"
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </div>
+
+              {filtrosAbertos && (
+                <div className="mt-2.5 flex flex-col gap-2.5">
+                  <FilterSelect
+                    aria-label="Filtrar por Veículo"
+                    value={filtroVeiculo}
+                    onChange={(val) => {
+                      setFiltroVeiculo(val);
+                      setPaginaAtual(1);
+                    }}
+                    options={opcoesFiltroVeiculo}
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Input
+                      aria-label="Data inicial"
+                      type="date"
+                      value={dataInicio}
+                      onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                        setDataInicio(e.target.value);
+                        setPaginaAtual(1);
+                      }}
+                    />
+                    <Input
+                      aria-label="Data final"
+                      type="date"
+                      value={dataFim}
+                      onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                        setDataFim(e.target.value);
+                        setPaginaAtual(1);
+                      }}
+                    />
+                  </div>
+                  {temFiltroAtivo && (
+                    <div className="flex justify-end">
+                      <Button variant="ghost" size="sm" onClick={limparFiltros}>
+                        Limpar filtros
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-
-            {temFiltroAtivo && (
-              <Button variant="ghost" size="sm" onClick={limparFiltros}>
-                Limpar
-              </Button>
-            )}
-          </TableFilterCollapse>
+          )}
 
           {periodoInvalido && (
             <div className="px-4 pt-3">
@@ -565,119 +689,190 @@ function AbastecimentoPageConteudo() {
             </div>
           )}
 
-          <Table>
-            <thead>
-              <tr>
-                <SortableHeader label="Código" direction={direcaoDe('codigo')} onSort={() => alternarOrdenacao('codigo')} />
-                <SortableHeader label="Data" direction={direcaoDe('data')} onSort={() => alternarOrdenacao('data')} />
-                <SortableHeader label="Veículo" direction={direcaoDe('veiculo')} onSort={() => alternarOrdenacao('veiculo')} />
-                <SortableHeader label="Condutor" direction={direcaoDe('condutor')} onSort={() => alternarOrdenacao('condutor')} />
-                <SortableHeader label="Volume (L)" direction={direcaoDe('litros')} onSort={() => alternarOrdenacao('litros')} />
-                <SortableHeader label="Valor Total" direction={direcaoDe('valor_total')} onSort={() => alternarOrdenacao('valor_total')} />
-                <SortableHeader label="Posto" direction={direcaoDe('posto')} onSort={() => alternarOrdenacao('posto')} />
-              </tr>
-            </thead>
-            <tbody>
-              {carregando || (semVeiculoParaConsultar && !veiculosCarregados) ? (
+          {ehDesktop ? (
+            <Table>
+              <thead>
                 <tr>
-                  <td colSpan={7} className="p-9 text-center text-text-muted">
-                    Carregando registros da API...
-                  </td>
+                  <SortableHeader label="ID" direction={direcaoDe('codigo')} onSort={() => alternarOrdenacao('codigo')} />
+                  <SortableHeader label="Data" direction={direcaoDe('data')} onSort={() => alternarOrdenacao('data')} />
+                  <th>Veículo</th>
+                  <SortableHeader label="Condutor" direction={direcaoDe('condutor')} onSort={() => alternarOrdenacao('condutor')} />
+                  <SortableHeader label="Volume (L)" direction={direcaoDe('litros')} onSort={() => alternarOrdenacao('litros')} />
+                  <SortableHeader label="Valor Total" direction={direcaoDe('valor_total')} onSort={() => alternarOrdenacao('valor_total')} />
+                  <SortableHeader label="Posto" direction={direcaoDe('posto')} onSort={() => alternarOrdenacao('posto')} />
                 </tr>
-              ) : erroCarga ? (
-                <tr>
-                  <td colSpan={7} className="p-9 text-center text-danger">
-                    <div className="flex flex-col items-center justify-center gap-2">
-                      <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setRecarga((n) => n + 1)}
-                      >
-                        Tentar novamente
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ) : semVeiculoParaConsultar ? (
-                <tr>
-                  <td colSpan={7} className="p-9 text-center text-text-muted">
-                    Nenhum veículo vinculado a você. O histórico de abastecimentos aparece aqui
-                    quando houver um veículo atribuído.
-                  </td>
-                </tr>
-              ) : abastecimentos.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="p-9 text-center text-text-muted">
-                    Nenhum abastecimento encontrado.
-                  </td>
-                </tr>
-              ) : (
-                abastecimentos.map((a) => (
-                  <tr
-                    key={a.id}
-                    onClick={() => setDetalhesId(a.id)}
-                    data-selecionada={detalhesId === a.id || undefined}
-                    className="cursor-pointer data-selecionada:!bg-primary-soft"
-                    title="Clique para ver os detalhes do abastecimento"
-                  >
-                    <td>
-                      <button
-                        type="button"
-                        aria-label={`Ver detalhes do abastecimento ABS-${String(a.id).padStart(4, '0')}`}
-                        aria-haspopup="dialog"
-                        aria-expanded={detalhesId === a.id}
-                        className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setDetalhesId(a.id);
-                        }}
-                      >
-                        <IdBadge id={`ABS-${String(a.id).padStart(4, '0')}`} />
-                      </button>
+              </thead>
+              <tbody>
+                {carregando || (semVeiculoParaConsultar && !veiculosCarregados) ? (
+                  <tr>
+                    <td colSpan={7} className="p-9 text-center text-text-muted">
+                      Carregando registros da API...
                     </td>
-                    <td>
-                      <span className="text-[0.8125rem] whitespace-nowrap text-text-muted">
-                        {formatarDataCivil(a.data_abastecimento)}
-                      </span>
-                    </td>
-                    <td>
-                      <div>
-                        <div className="font-semibold whitespace-nowrap text-text">{a.veiculo_placa ?? 'N/D'}</div>
-                        <div className="text-[0.6875rem] text-text-muted">{a.veiculo_modelo ?? ''}</div>
+                  </tr>
+                ) : erroCarga ? (
+                  <tr>
+                    <td colSpan={7} className="p-9 text-center text-danger">
+                      <div className="flex flex-col items-center justify-center gap-2">
+                        <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setRecarga((n) => n + 1)}
+                        >
+                          Tentar novamente
+                        </Button>
                       </div>
                     </td>
-                    <td>
-                      <span className="text-[0.8125rem] text-text-strong">{a.motorista_nome ?? 'N/D'}</span>
+                  </tr>
+                ) : semVeiculoParaConsultar ? (
+                  <tr>
+                    <td colSpan={7} className="p-9 text-center text-text-muted">
+                      Nenhum veículo vinculado a você. O histórico de abastecimentos aparece aqui
+                      quando houver um veículo atribuído.
                     </td>
-                    <td>
-                      <span className="font-medium whitespace-nowrap text-text">
-                        {Number(a.litros).toLocaleString('pt-BR', { minimumFractionDigits: 1 })} L
-                      </span>
+                  </tr>
+                ) : abastecimentos.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="p-9 text-center text-text-muted">
+                      Nenhum abastecimento encontrado.
                     </td>
-                    <td>
-                      <span className="font-semibold whitespace-nowrap text-text">
+                  </tr>
+                ) : (
+                  abastecimentos.map((a) => (
+                    <tr
+                      key={a.id}
+                      onClick={() => setDetalhesId(a.id)}
+                      data-selecionada={detalhesId === a.id || undefined}
+                      className="cursor-pointer data-selecionada:!bg-primary-soft"
+                      title="Clique para ver os detalhes do abastecimento"
+                    >
+                      <td>
+                        <button
+                          type="button"
+                          aria-label={`Ver detalhes do abastecimento #${a.id}`}
+                          aria-haspopup="dialog"
+                          aria-expanded={detalhesId === a.id}
+                          className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setDetalhesId(a.id);
+                          }}
+                        >
+                          <IdBadge id={`#${a.id}`} />
+                        </button>
+                      </td>
+                      <td>
+                        <span className="text-[0.8125rem] whitespace-nowrap text-text-muted">
+                          {formatarDataCivil(a.data_abastecimento)}
+                        </span>
+                      </td>
+                      <td>
+                        <div>
+                          <div className="text-[0.8125rem] font-semibold text-text">{a.veiculo_modelo ?? 'N/D'}</div>
+                          <div className="font-mono text-[0.6875rem] whitespace-nowrap text-text-muted">
+                            {a.veiculo_placa ?? 'N/D'}
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="text-[0.8125rem] text-text-strong">{a.motorista_nome ?? 'N/D'}</span>
+                      </td>
+                      <td>
+                        <span className="font-medium whitespace-nowrap text-text">
+                          {Number(a.litros).toLocaleString('pt-BR', { minimumFractionDigits: 1 })} L
+                        </span>
+                      </td>
+                      <td>
+                        <span className="font-semibold whitespace-nowrap text-text">
+                          {Number(a.valor_total).toLocaleString('pt-BR', {
+                            style: 'currency',
+                            currency: 'BRL',
+                          })}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="text-xs text-text-muted">{a.posto_combustivel ?? '—'}</span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </Table>
+          ) : (
+            <div className="divide-y divide-divider">
+              {carregando || (semVeiculoParaConsultar && !veiculosCarregados) ? (
+                <div className="px-4 py-8 text-center text-sm text-text-muted">
+                  Carregando registros da API...
+                </div>
+              ) : erroCarga ? (
+                <div className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center text-sm text-danger">
+                  <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                  <Button variant="outline" size="sm" onClick={() => setRecarga((n) => n + 1)}>
+                    Tentar novamente
+                  </Button>
+                </div>
+              ) : semVeiculoParaConsultar ? (
+                <div className="px-4 py-8 text-center text-sm text-text-muted">
+                  Nenhum veículo vinculado a você. O histórico de abastecimentos aparece aqui
+                  quando houver um veículo atribuído.
+                </div>
+              ) : abastecimentos.length === 0 ? (
+                <div className="px-4 py-8 text-center text-sm text-text-muted">
+                  Nenhum abastecimento encontrado.
+                </div>
+              ) : (
+                abastecimentos.map((a) => (
+                  <div
+                    key={a.id}
+                    onClick={() => setDetalhesId(a.id)}
+                    className="cursor-pointer px-4 py-3.5 transition-colors active:bg-surface-hover"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <IdBadge id={`#${a.id}`} />
+                        <span className="text-xs text-text-muted">
+                          {formatarDataCivil(a.data_abastecimento)}
+                        </span>
+                      </div>
+                      <span className="font-display text-sm font-bold text-primary">
                         {Number(a.valor_total).toLocaleString('pt-BR', {
                           style: 'currency',
                           currency: 'BRL',
                         })}
                       </span>
-                    </td>
-                    <td>
-                      <span className="text-xs text-text-muted">{a.posto_combustivel ?? '—'}</span>
-                    </td>
-                  </tr>
+                    </div>
+
+                    <div className="mt-2 flex items-baseline justify-between gap-3">
+                      <div className="min-w-0 truncate text-sm font-semibold text-text">
+                        {a.veiculo_modelo ?? 'N/D'}
+                        {a.veiculo_placa && (
+                          <span className="ml-1.5 font-mono text-xs font-normal text-text-muted">
+                            {a.veiculo_placa}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 text-xs font-semibold text-text-strong">
+                        {Number(a.litros).toLocaleString('pt-BR', { minimumFractionDigits: 1 })} L
+                      </span>
+                    </div>
+
+                    <div className="mt-1 truncate text-xs text-text-muted">
+                      {a.posto_combustivel ?? 'Posto não informado'} · {a.motorista_nome ?? 'N/D'}
+                    </div>
+                  </div>
                 ))
               )}
-            </tbody>
-          </Table>
+            </div>
+          )}
 
-          <Pagination
-            currentPage={paginaAtual}
-            totalItems={paginacao.total}
-            pageSize={ITENS_POR_PAGINA}
-            onPageChange={setPaginaAtual}
-          />
+          {(ehDesktop || paginacao.total > ITENS_POR_PAGINA) && (
+            <Pagination
+              currentPage={paginaAtual}
+              totalItems={paginacao.total}
+              pageSize={ITENS_POR_PAGINA}
+              onPageChange={setPaginaAtual}
+            />
+          )}
         </Card>
 
         {/* Coluna 3: Painéis Analíticos Auxiliares (consolidados no servidor sobre todo o conjunto filtrado) */}

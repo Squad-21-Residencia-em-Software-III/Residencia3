@@ -8,7 +8,10 @@ import { solicitacoesSvoApi } from '../services/api/solicitacoesSvoApi';
 import { LISTA_PERFIS, PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+  useAuthOpcional: () => vi.mocked(useAuth)(),
+}));
 vi.mock('../services/api/solicitacoesSvoApi', () => ({
   solicitacoesSvoApi: { listar: vi.fn(), buscarPorId: vi.fn(), confirmar: vi.fn() },
 }));

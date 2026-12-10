@@ -72,11 +72,11 @@ describe('ModalAnaliseSolicitacao - disponibilidade de veículos', () => {
 
     renderizarModal()
 
-    expect(await screen.findByText('Veículos disponíveis no período')).toBeInTheDocument()
+    expect(await screen.findByText('Disponibilidade Operacional')).toBeInTheDocument()
     expect(screen.getByText('Fiat Doblò')).toBeInTheDocument()
     expect(screen.getByText('Renault Master')).toBeInTheDocument()
-    expect(screen.getByText('7 lugares')).toBeInTheDocument()
-    expect(screen.getByText('15 lugares')).toBeInTheDocument()
+    expect(screen.getByText('(7 lug.)')).toBeInTheDocument()
+    expect(screen.getByText('(15 lug.)')).toBeInTheDocument()
     expect(consultarDisponibilidade).toHaveBeenCalledWith(7)
   })
 

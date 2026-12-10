@@ -1,10 +1,11 @@
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import UsuariosPage from './UsuariosPage';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth, useAuthOpcional } from '../contexts/AuthContext';
 import { usuariosApi } from '../services/api/usuariosApi';
+import { motoristasApi } from '../services/api/motoristasApi';
 
 vi.mock('../services/api/usuariosApi', () => ({
   usuariosApi: {
@@ -17,6 +18,8 @@ vi.mock('../services/api/usuariosApi', () => ({
   },
 }));
 
+vi.mock('../services/api/motoristasApi', () => ({ motoristasApi: { criar: vi.fn(), listar: vi.fn() } }));
+
 vi.mock('../services/api/unidadesApi', () => ({
   unidadesApi: {
     listarGestores: vi.fn().mockResolvedValue([]),
@@ -28,6 +31,57 @@ vi.mock('../contexts/AuthContext', () => ({
   useAuth: vi.fn(),
   useAuthOpcional: vi.fn(() => null),
 }));
+
+function autorizacao(codigos: Array<{ codigo: string; operacao?: 'ADM' | 'SVO' | 'GLOBAL' }>, versao = 1) {
+  return {
+    modo: 'CLASSE',
+    versao_autorizacao: versao,
+    classe: { id: 1, nome: 'Acesso de teste', codigo_legado: 'ADMINISTRADOR', versao_permissoes: 1, protegida: true },
+    operacoes: ['GLOBAL', 'ADM', 'SVO'],
+    associado_svo: true,
+    capacidades: codigos.map(({ codigo, operacao = 'GLOBAL' }) => ({
+      codigo,
+      modulo: codigo.split('.')[0],
+      operacao,
+      alcance: 'GLOBAL',
+      reservada: false,
+    })),
+    condicionadas: [],
+  };
+}
+
+function autenticar(autorizacaoAtual: ReturnType<typeof autorizacao>) {
+  const valor = {
+    usuario: { id: 1, nome: 'Admin', perfil: 'ADMINISTRADOR', ativo: true },
+    autorizacao: autorizacaoAtual,
+    versaoSessao: 1,
+    geracaoSessao: 'g_1',
+    carregando: false,
+    temPerfil: () => true,
+  };
+  vi.mocked(useAuth).mockReturnValue(valor as unknown as ReturnType<typeof useAuth>);
+  vi.mocked(useAuthOpcional).mockReturnValue(valor as unknown as ReturnType<typeof useAuthOpcional>);
+}
+
+function preencherDadosNovoMotorista() {
+  fireEvent.change(screen.getByLabelText(/Nome Completo/), { target: { value: 'Novo Motorista' } });
+  fireEvent.change(screen.getByLabelText(/E-mail Institucional/), { target: { value: 'novo.motorista@exemplo.com' } });
+  fireEvent.change(screen.getByLabelText(/Perfil de Acesso/), { target: { value: 'MOTORISTA_FROTA' } });
+  fireEvent.change(screen.getByLabelText(/^Senha Inicial/), { target: { value: 'Teste@2026x' } });
+  fireEvent.change(screen.getByLabelText(/Confirmar Senha Inicial/), { target: { value: 'Teste@2026x' } });
+  const numeroCnh = screen.queryByLabelText(/Número da CNH/);
+  if (numeroCnh && !numeroCnh.hasAttribute('disabled')) {
+    fireEvent.change(numeroCnh, { target: { value: '01234567890' } });
+    fireEvent.change(screen.getByLabelText(/Validade da CNH/), { target: { value: '2099-12-31' } });
+    fireEvent.click(screen.getByRole('button', { name: /^B$/ }));
+  }
+}
+
+function promessaControlada<T>() {
+  let resolve!: (valor: T) => void;
+  const promise = new Promise<T>((res) => { resolve = res; });
+  return { promise, resolve };
+}
 
 describe('UsuariosPage', () => {
   beforeEach(() => {
@@ -90,6 +144,72 @@ describe('UsuariosPage', () => {
     });
 
     expect(usuariosApi.listar).toHaveBeenCalled();
+  });
+
+  it('cria o usuário sem CNH quando falta capacidade específica para motoristas', async () => {
+    autenticar(autorizacao([{ codigo: 'usuarios.criar' }]));
+    vi.mocked(usuariosApi.criar).mockResolvedValueOnce({
+      id: 30, nome: 'Novo Motorista', email: 'novo.motorista@exemplo.com', tipo_usuario: 'MOTORISTA', perfil: 'MOTORISTA_FROTA', ativo: true,
+    });
+    render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+    await screen.findByText('Carlos Silva');
+    fireEvent.click(screen.getByRole('button', { name: /Novo Usuário/ }));
+    preencherDadosNovoMotorista();
+
+    expect(screen.getByLabelText(/Número da CNH/)).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar Usuário' }));
+
+    await waitFor(() => expect(usuariosApi.criar).toHaveBeenCalledWith(expect.objectContaining({ perfil: 'MOTORISTA_FROTA' })));
+    expect(motoristasApi.criar).not.toHaveBeenCalled();
+    expect(await screen.findByText(/cadastre a CNH em Motoristas/i)).toBeInTheDocument();
+  });
+
+  it('revalida a capacidade após criar o usuário e não chama motoristas após revogação', async () => {
+    const criacao = promessaControlada<any>();
+    vi.mocked(usuariosApi.criar).mockReturnValueOnce(criacao.promise as any);
+    autenticar(autorizacao([
+      { codigo: 'usuarios.criar' },
+      { codigo: 'motoristas.criar', operacao: 'ADM' },
+    ], 1));
+    const view = render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+    await screen.findByText('Carlos Silva');
+    fireEvent.click(screen.getByRole('button', { name: /Novo Usuário/ }));
+    preencherDadosNovoMotorista();
+    expect(screen.getByLabelText(/Número da CNH/)).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar Usuário' }));
+    await waitFor(() => expect(usuariosApi.criar).toHaveBeenCalled());
+
+    autenticar(autorizacao([{ codigo: 'usuarios.criar' }], 2));
+    view.rerender(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+    await act(async () => criacao.resolve({
+      id: 31, nome: 'Novo Motorista', email: 'novo.motorista@exemplo.com', tipo_usuario: 'MOTORISTA', perfil: 'MOTORISTA_FROTA', ativo: true,
+    }));
+
+    expect(motoristasApi.criar).not.toHaveBeenCalled();
+  });
+
+  it('explica que o usuário foi criado quando o salvamento da CNH falha', async () => {
+    autenticar(autorizacao([
+      { codigo: 'usuarios.criar' },
+      { codigo: 'motoristas.criar', operacao: 'ADM' },
+    ]));
+    vi.mocked(usuariosApi.criar).mockResolvedValueOnce({
+      id: 32, nome: 'Novo Motorista', email: 'novo.motorista@exemplo.com', tipo_usuario: 'MOTORISTA', perfil: 'MOTORISTA_FROTA', ativo: true,
+    });
+    vi.mocked(motoristasApi.criar).mockRejectedValueOnce(new Error('CNH inválida no serviço'));
+    render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
+    await screen.findByText('Carlos Silva');
+    fireEvent.click(screen.getByRole('button', { name: /Novo Usuário/ }));
+    preencherDadosNovoMotorista();
+    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar Usuário' }));
+
+    expect(await screen.findByText(/Usuário "Novo Motorista" criado, mas não foi possível salvar a CNH/)).toBeInTheDocument();
+    expect(motoristasApi.criar).toHaveBeenCalledWith(expect.objectContaining({
+      usuario_id: 32,
+      numero_cnh: '01234567890',
+      categoria_cnh: 'B',
+      validade_cnh: '2099-12-31',
+    }));
   });
 
   it('deve navegar de página ao clicar no controle de paginação', async () => {
@@ -188,7 +308,7 @@ describe('UsuariosPage', () => {
     fireEvent.change(screen.getByLabelText(/Confirmar Senha Inicial/), { target: { value: longa } });
     fireEvent.click(screen.getByRole('button', { name: 'Cadastrar Usuário' }));
 
-    expect(await screen.findByText('A senha deve ter no máximo 72 caracteres.')).toBeInTheDocument();
+    expect((await screen.findAllByText('A senha deve ter no máximo 72 caracteres.')).length).toBeGreaterThan(0);
     expect(usuariosApi.criar).not.toHaveBeenCalled();
   });
 
@@ -222,12 +342,14 @@ describe('UsuariosPage', () => {
       expect(screen.getByText('Maria Souza')).toBeInTheDocument();
     });
 
-    // Botão Remover na linha da Maria Souza (próprio admin fica desabilitado)
-    const botoesRemover = screen.getAllByRole('button', { name: 'Remover' });
-    expect(botoesRemover[0]).toBeDisabled();
-    expect(botoesRemover[1]).not.toBeDisabled();
+    // Menu de ações da Maria Souza (próprio admin fica desabilitado no menu)
+    await user.click(screen.getByRole('button', { name: 'Ações do usuário Carlos Silva' }));
+    expect(screen.getByRole('menuitem', { name: 'Remover' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Ações do usuário Maria Souza' }));
+    const itemRemover = screen.getByRole('menuitem', { name: 'Remover' });
+    expect(itemRemover).not.toBeDisabled();
 
-    await user.click(botoesRemover[1]!);
+    await user.click(itemRemover);
     const modal = await screen.findByRole('dialog');
     expect(await within(modal).findByText(/3 registro\(s\) de auditoria/)).toBeInTheDocument();
 
@@ -264,8 +386,8 @@ describe('UsuariosPage', () => {
     const user = userEvent.setup();
     render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
 
-    const botoes = await screen.findAllByRole('button', { name: 'Remover' });
-    await user.click(botoes[1]!);
+    await user.click(await screen.findByRole('button', { name: 'Ações do usuário Maria Souza' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Remover' }));
     const modal = await screen.findByRole('dialog');
     await user.click(await within(modal).findByRole('button', { name: 'Use a desativação reversível' }));
 
@@ -364,8 +486,8 @@ describe('UsuariosPage', () => {
     await screen.findByText('Maria Souza');
 
     // Dispara alteração de status na sessão g_1 (em voo)
-    const botoesDesativar = screen.getAllByRole('button', { name: 'Desativar' });
-    fireEvent.click(botoesDesativar[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do usuário Maria Souza' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Desativar' }));
 
     // Troca para nova sessão/conta (g_2) antes da resposta da sessão anterior
     vi.mocked(useAuth).mockReturnValue({

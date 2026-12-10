@@ -73,7 +73,7 @@ describe('Componentes PWA', () => {
     render(
       <MemoryRouter initialEntries={['/acompanhar']}>
         <AuthProvider pathname="/acompanhar">
-          <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
+          <TemaProvider><ModalPreferenciasPwa isOpen abaInicial="dispositivo" onClose={vi.fn()} /></TemaProvider>
         </AuthProvider>
       </MemoryRouter>,
     );
@@ -124,7 +124,7 @@ describe('Componentes PWA', () => {
     render(
       <MemoryRouter initialEntries={['/acompanhar']}>
         <AuthProvider pathname="/acompanhar">
-          <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
+          <TemaProvider><ModalPreferenciasPwa isOpen abaInicial="dispositivo" onClose={vi.fn()} /></TemaProvider>
         </AuthProvider>
       </MemoryRouter>,
     );

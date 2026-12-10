@@ -56,14 +56,19 @@ describe('MotoristasPage: conferência da CNH (SCRUM-310)', () => {
 
   it('Gestor de Frota confere só motorista FROTA; Gestor SVO só SVO', async () => {
     await renderizar('GESTOR_FROTA');
-    expect(screen.getByRole('button', { name: 'Conferências da CNH de Ana Frota' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Conferências da CNH de Beto SVO' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do motorista Ana Frota' }));
+    expect(screen.getByRole('menuitem', { name: 'Conferências' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do motorista Ana Frota' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do motorista Beto SVO' }));
+    expect(screen.queryByRole('menuitem', { name: 'Conferências' })).toBeNull();
   });
 
   it('Gestor SVO confere só motorista SVO', async () => {
     await renderizar('GESTOR_SVO');
-    expect(screen.queryByRole('button', { name: 'Conferências da CNH de Ana Frota' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Conferências da CNH de Beto SVO' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do motorista Ana Frota' }));
+    expect(screen.queryByRole('menuitem', { name: 'Conferências' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do motorista Beto SVO' }));
+    expect(screen.getByRole('menuitem', { name: 'Conferências' })).toBeTruthy();
   });
 
   it('linha fora da operação não mostra resumo nem ação, mesmo que algum chegue', async () => {
@@ -90,7 +95,8 @@ describe('MotoristasPage: conferência da CNH (SCRUM-310)', () => {
 
   it('abre o histórico do motorista escolhido', async () => {
     await renderizar('ADMINISTRADOR');
-    fireEvent.click(screen.getByRole('button', { name: 'Conferências da CNH de Beto SVO' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do motorista Beto SVO' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Conferências' }));
     expect(await screen.findByRole('dialog', { name: 'Conferências da CNH' })).toBeTruthy();
     expect(motoristasApi.listarConferencias).toHaveBeenCalledWith(2, expect.any(AbortSignal));
   });

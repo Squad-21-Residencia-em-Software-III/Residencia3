@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router-dom';
-import { CalendarClock, CameraOff, ChevronRight, Flag, MapPin, Play } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { CalendarClock, ChevronRight, Filter, Flag, MapPin, Play, ShieldAlert, X } from 'lucide-react';
 import {
   Alert,
   Badge,
@@ -43,8 +43,10 @@ import {
   type Viagem,
 } from '../types/viagem';
 import { useAbaOperacao, useFiltrosPorOperacao } from '../utils/abaOperacao';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 import { cn } from '../utils/cn';
 import { DrawerDetalhesViagem } from './viagens/DrawerDetalhesViagem';
+import { MenuAcoesViagem, type ItemMenuAcao } from './viagens/MenuAcoesViagem';
 import { useMarcarReferenciaLida } from '../contexts/NotificacoesContext';
 import { ModalFinalizarViagem } from './viagens/ModalFinalizarViagem';
 import { ModalAgendarColetaSvo } from './viagens/ModalAgendarColetaSvo';
@@ -256,10 +258,14 @@ export default function ViagensPage() {
 }
 
 function ViagensPageInterna() {
+  const { carregando: carregandoSessao, carregandoAutorizacao } = useAuth();
   const { pode, abasDeViagens } = usePermissao();
   const abas = abasDeViagens();
-  const { ativa, mudar } = useAbaOperacao(abas);
+  const { ativa, mudar } = useAbaOperacao(abas, { priorizarAdministrativaComAlvo: true });
   const { filtros, atualizarFiltros } = useFiltrosPorOperacao(ativa, FILTROS_INICIAIS);
+  const [filaExcecoesAberta, setFilaExcecoesAberta] = useState(false);
+  const [exibirPendencias, setExibirPendencias] = useState(false);
+  const [totalPendencias, setTotalPendencias] = useState<string | null>(null);
 
   if (!ativa) return null;
 
@@ -269,15 +275,50 @@ function ViagensPageInterna() {
     !pode('viagens.operacaoAdministrativa') &&
     pode('viagens.acompanharProprias');
 
+  const temPendencias = !somenteProprias && exibirPendencias && totalPendencias !== null && totalPendencias !== '0';
+  const mostrarBarraTopo = abas.length > 1 || temPendencias;
+
   return (
     <div className="grid w-full min-w-0 gap-5">
-      <SeletorOperacao operacoes={abas} ativa={ativa} onChange={mudar} />
+      {mostrarBarraTopo && (
+        <div className="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
+          <SeletorOperacao
+            operacoes={abas}
+            ativa={ativa}
+            onChange={(nova) => {
+              setFilaExcecoesAberta(false);
+              mudar(nova);
+            }}
+          />
+          {temPendencias && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setFilaExcecoesAberta(true)}
+              className="mb-2 w-full justify-between !border-warning/35 !bg-warning-bg !text-warning hover:!border-warning/60 hover:!bg-warning-bg/85 sm:mb-0 sm:ml-auto sm:w-auto sm:justify-center"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldAlert size={14} aria-hidden="true" />
+                Pendências operacionais ({totalPendencias})
+              </span>
+              <ChevronRight size={14} className="sm:hidden" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      )}
       <div key={ativa} className="animate-tab-fade">
         <PainelViagens
           operacao={ativa}
+          temAcessoAdministrativo={abas.includes('ADMINISTRATIVA')}
+          autenticacaoPronta={!carregandoSessao && !carregandoAutorizacao}
           somenteProprias={somenteProprias}
           filtros={filtros}
           atualizarFiltros={atualizarFiltros}
+          filaExcecoesAberta={filaExcecoesAberta}
+          onFecharExcecoes={() => setFilaExcecoesAberta(false)}
+          onDisponibilidadeExcecoes={setExibirPendencias}
+          onTotalPendencias={setTotalPendencias}
         />
       </div>
     </div>
@@ -286,19 +327,32 @@ function ViagensPageInterna() {
 
 interface PainelViagensProps {
   operacao: TipoOperacaoViagem;
+  temAcessoAdministrativo: boolean;
+  autenticacaoPronta: boolean;
   /** Só as viagens pedidas pelo próprio usuário, sem ações de gestão. */
   somenteProprias: boolean;
   filtros: FiltrosViagens;
   atualizarFiltros: (parcial: Partial<FiltrosViagens>) => void;
+  filaExcecoesAberta: boolean;
+  onFecharExcecoes: () => void;
+  onDisponibilidadeExcecoes: (disponivel: boolean) => void;
+  onTotalPendencias: (total: string | null) => void;
 }
 
 function PainelViagens({
   operacao,
+  temAcessoAdministrativo,
+  autenticacaoPronta,
   somenteProprias,
   filtros,
   atualizarFiltros,
+  filaExcecoesAberta,
+  onFecharExcecoes,
+  onDisponibilidadeExcecoes,
+  onTotalPendencias,
 }: PainelViagensProps) {
   const location = useLocation();
+  const telaLarga = useMediaQuery('(min-width: 48rem)', true);
   const { pode, podeNaFrota } = usePermissao();
   const isSvo = operacao === 'SVO';
   // Fotos do odômetro (SCRUM-203): cada gestor só na própria operação; o Administrador nas duas
@@ -309,7 +363,28 @@ function PainelViagens({
     ReturnType<typeof evidenciasOdometroApi.configuracao>
   > | null>(null);
   const podeVerFotos = podeConsultarOdometro && configuracaoOdometro?.fotos_disponiveis;
-  const podeDecidirExcecoes = podeConsultarOdometro && configuracaoOdometro?.excecoes_disponiveis;
+  const podeDecidirExcecoes = Boolean(podeConsultarOdometro && configuracaoOdometro?.excecoes_disponiveis);
+  useEffect(() => {
+    onDisponibilidadeExcecoes(podeDecidirExcecoes);
+  }, [podeDecidirExcecoes, onDisponibilidadeExcecoes]);
+
+  useEffect(() => {
+    if (!podeDecidirExcecoes || filaExcecoesAberta) return;
+    let ativo = true;
+    evidenciasOdometroApi
+      .listarExcecoes(operacao, 1)
+      .then((res) => {
+        if (ativo && Array.isArray(res?.dados)) {
+          onTotalPendencias(res.tem_mais ? `${res.dados.length}+` : String(res.dados.length));
+        }
+      })
+      .catch(() => {
+        if (ativo) onTotalPendencias(null);
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [podeDecidirExcecoes, operacao, filaExcecoesAberta, onTotalPendencias]);
 
   useEffect(() => {
     if (!podeConsultarOdometro) return;
@@ -348,7 +423,6 @@ function PainelViagens({
   } = filtros;
 
   const [modalNovaAberto, setModalNovaAberto] = useState(false);
-  const [filaExcecoesAberta, setFilaExcecoesAberta] = useState(false);
   const [dadosNovaViagem, setDadosNovaViagem] = useState<DadosNovaViagem | null>(null);
 
   // Ordens SVO aguardando agendamento (só para quem aloca coletas)
@@ -370,6 +444,9 @@ function PainelViagens({
     }
   }, [location.state, podeAgendar]);
   const [chaveDetalhes, setChaveDetalhes] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkProcessadoRef = useRef<string | null>(null);
+  const cargaViagensRef = useRef(0);
   const viagemDetalhes = viagens.find((v) => chaveViagem(v) === chaveDetalhes) ?? null;
   useMarcarReferenciaLida(
     viagemDetalhes ? (viagemDetalhes.tipo_operacao === 'SVO' ? 'ORDEM_SVO' : 'VIAGEM_FROTA') : null,
@@ -398,6 +475,76 @@ function PainelViagens({
     }, 4000);
   };
 
+  useEffect(() => {
+    const temAlvo = searchParams.has('viagem') || searchParams.has('solicitacao');
+    if (!temAlvo) {
+      deepLinkProcessadoRef.current = null;
+      return;
+    }
+
+    const viagemParam = searchParams.get('viagem');
+    const solicitacaoParam = searchParams.get('solicitacao');
+    const chaveAlvo = JSON.stringify([viagemParam, solicitacaoParam]);
+    if (deepLinkProcessadoRef.current === chaveAlvo) return;
+    if (!autenticacaoPronta) return;
+
+    const consumirAlvo = () => {
+      deepLinkProcessadoRef.current = chaveAlvo;
+      const proximos = new URLSearchParams(searchParams);
+      proximos.delete('viagem');
+      proximos.delete('solicitacao');
+      setSearchParams(proximos, { replace: true });
+    };
+
+    if (!temAcessoAdministrativo) {
+      exibirFeedback('Viagem indisponível para consulta.', true);
+      consumirAlvo();
+      return;
+    }
+    // O hook primeiro normaliza a aba; só então consumimos o alvo, evitando duas navegações concorrentes.
+    if (operacao !== 'ADMINISTRATIVA' || searchParams.get('aba') !== 'administrativo') return;
+    if (carregando || erroCarga) return;
+
+    const parseIdPositivo = (raw: string | null): number | null => {
+      if (raw === null) return null;
+      if (!/^\d+$/.test(raw)) return -1;
+      const id = Number(raw);
+      return Number.isSafeInteger(id) && id > 0 ? id : -1;
+    };
+
+    const viagemId = parseIdPositivo(viagemParam);
+    const solicitacaoId = parseIdPositivo(solicitacaoParam);
+    if (viagemId === -1 || solicitacaoId === -1) {
+      exibirFeedback('Viagem indisponível para consulta.', true);
+      consumirAlvo();
+      return;
+    }
+
+    const encontrada = viagens.find((v) => {
+      if (v.tipo_operacao !== 'ADMINISTRATIVA') return false;
+      if (viagemId !== null && solicitacaoId !== null) {
+        return v.id === viagemId && v.solicitacao_id === solicitacaoId;
+      }
+      if (viagemId !== null) return v.id === viagemId;
+      if (solicitacaoId !== null) return v.solicitacao_id === solicitacaoId;
+      return false;
+    });
+
+    if (encontrada) setChaveDetalhes(chaveViagem(encontrada));
+    else exibirFeedback('Viagem indisponível para consulta.', true);
+    consumirAlvo();
+  }, [
+    carregando,
+    autenticacaoPronta,
+    erroCarga,
+    exibirFeedback,
+    operacao,
+    searchParams,
+    setSearchParams,
+    temAcessoAdministrativo,
+    viagens,
+  ]);
+
   const {
     chegadasPendentes,
     registrarChegada: registrarChegadaDireta,
@@ -417,12 +564,17 @@ function PainelViagens({
   };
 
   const carregarViagens = useCallback(async () => {
+    const idCarga = ++cargaViagensRef.current;
+    const cargaAtual = () => cargaViagensRef.current === idCarga;
     if (podeAlocarSvo) {
       try {
-        setAlertasSvo(await viagensApi.listarAlertasSvo());
-        setErroAlertas(null);
+        const alertas = await viagensApi.listarAlertasSvo();
+        if (cargaAtual()) {
+          setAlertasSvo(alertas);
+          setErroAlertas(null);
+        }
       } catch (error) {
-        setErroAlertas(mensagemDeErro(error));
+        if (cargaAtual()) setErroAlertas(mensagemDeErro(error));
       }
     }
     try {
@@ -430,18 +582,44 @@ function PainelViagens({
         ? await viagensApi.listarMinhasAdministrativas()
         : await viagensApi.listar();
       // A API lista as duas operações a quem gerencia as duas; cada aba mostra só a sua
-      setViagens(lista.filter((v) => v.tipo_operacao === operacao));
-      setErroCarga(null);
+      if (cargaAtual()) {
+        setViagens(lista.filter((v) => v.tipo_operacao === operacao));
+        setErroCarga(null);
+      }
     } catch (error) {
-      setErroCarga(mensagemDeErro(error));
+      if (cargaAtual()) setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (cargaAtual()) setCarregando(false);
     }
   }, [operacao, somenteProprias, podeAlocarSvo]);
 
   useEffect(() => {
-    carregarViagens();
+    void carregarViagens();
+    return () => {
+      cargaViagensRef.current += 1;
+    };
   }, [carregarViagens]);
+
+  const conteudoListaVazia = carregando ? (
+    textos.carregando
+  ) : erroCarga ? (
+    <div className="flex flex-col items-center gap-3">
+      <span>{erroCarga}</span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => {
+          setCarregando(true);
+          void carregarViagens();
+        }}
+      >
+        Tentar novamente
+      </Button>
+    </div>
+  ) : (
+    textos.vazio
+  );
 
   const filaOffline = useFilaOfflineOpcional();
   useEffect(() => {
@@ -723,6 +901,153 @@ function PainelViagens({
     exibirFeedback('Coleta agendada com sucesso!');
   };
 
+  const renderAcoesLinha = (v: Viagem) => {
+    const podeReprogAdm = v.status === 'AGENDADA' && podeReprogramarAdministrativa(v, podeAgendar);
+    const podeReagSvo = v.status === 'AGENDADA' && podeAlocarSvo;
+    const podeChegadaSvo =
+      podeRegistrarChegada && v.tipo_operacao === 'SVO' && v.status === 'EM_ANDAMENTO';
+    const chegadaPendente = chegadasPendentes.has(v.id);
+
+    const abrirReagendarSvo = () => {
+      setViagemReprogramar(v);
+      setOrdemAgendar({
+        ordem_id: v.id,
+        solicitacao_id: v.solicitacao_id,
+        local_ocorrencia: v.destino ?? '',
+        material_sensivel: false,
+        confirmado_em: null,
+      });
+    };
+
+    let acaoPrimaria: ReactNode = null;
+    const itensMenu: ItemMenuAcao[] = [];
+
+    if (v.status === 'AGENDADA') {
+      if (podeExecutar) {
+        acaoPrimaria = (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setViagemIniciar(v);
+            }}
+            title="Registrar saída da viagem"
+          >
+            <Play size={13} className="mr-1" /> Iniciar
+          </Button>
+        );
+        if (podeReprogAdm) {
+          itensMenu.push({
+            id: 'reprogramar',
+            label: 'Reprogramar',
+            icon: <CalendarClock size={14} aria-hidden="true" />,
+            onClick: () => setAdministrativaReprogramar(v),
+          });
+        }
+        if (podeReagSvo) {
+          itensMenu.push({
+            id: 'reagendar-svo',
+            label: 'Reagendar coleta',
+            icon: <CalendarClock size={14} aria-hidden="true" />,
+            onClick: abrirReagendarSvo,
+          });
+        }
+      } else if (podeReprogAdm) {
+        acaoPrimaria = (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setAdministrativaReprogramar(v);
+            }}
+          >
+            Reprogramar
+          </Button>
+        );
+      } else if (podeReagSvo) {
+        acaoPrimaria = (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              abrirReagendarSvo();
+            }}
+          >
+            Reagendar coleta
+          </Button>
+        );
+      }
+
+      if (podeCancelar) {
+        itensMenu.push({
+          id: 'cancelar',
+          label: 'Cancelar viagem',
+          icon: <X size={14} aria-hidden="true" />,
+          tone: 'danger',
+          onClick: () => setViagemCancelar(v),
+        });
+      }
+    } else if (viagemEmCurso(v.status)) {
+      if (podeChegadaSvo) {
+        acaoPrimaria = (
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={chegadaPendente}
+            aria-busy={chegadaPendente}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleRegistrarChegada(v);
+            }}
+          >
+            <MapPin size={13} className="mr-1" aria-hidden="true" />
+            {chegadaPendente ? 'Registrando chegada…' : 'Cheguei ao local'}
+          </Button>
+        );
+        if (podeExecutar) {
+          itensMenu.push({
+            id: 'finalizar',
+            label: 'Finalizar',
+            icon: <Flag size={14} aria-hidden="true" />,
+            disabled: isSvo && chegadaPendente,
+            onClick: () => setViagemFinalizar(v),
+          });
+        }
+      } else if (podeExecutar) {
+        acaoPrimaria = (
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setViagemFinalizar(v);
+            }}
+            disabled={isSvo && chegadaPendente}
+            title="Registrar retorno da viagem"
+          >
+            <Flag size={13} className="mr-1" /> Finalizar
+          </Button>
+        );
+      }
+    }
+
+    if (!acaoPrimaria && itensMenu.length === 0) {
+      return <span className="text-xs text-text-subtle">—</span>;
+    }
+
+    return (
+      <div className="inline-flex items-center justify-start gap-1.5">
+        {acaoPrimaria}
+        {itensMenu.length > 0 && (
+          <MenuAcoesViagem itens={itensMenu} ariaLabel={`Ações da viagem #${v.id}`} />
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="grid w-full min-w-0 gap-5">
       {erroAlertas && (
@@ -746,7 +1071,7 @@ function PainelViagens({
           tone="neutral"
           isActive={filtroStatus === 'TODOS'}
           onClick={() => filtrarPorStatus('TODOS')}
-          className="px-5 py-4"
+          className="px-3.5 py-2.5 sm:px-5 sm:py-4"
         />
         <MetricCard
           label="Em Andamento"
@@ -754,7 +1079,7 @@ function PainelViagens({
           tone="primary"
           isActive={filtroStatus === statusEmAndamento}
           onClick={() => filtrarPorStatus(statusEmAndamento)}
-          className="px-5 py-4"
+          className="px-3.5 py-2.5 sm:px-5 sm:py-4"
         />
         <MetricCard
           label="Agendadas"
@@ -762,7 +1087,7 @@ function PainelViagens({
           tone="purple"
           isActive={filtroStatus === 'AGENDADA'}
           onClick={() => filtrarPorStatus('AGENDADA')}
-          className="px-5 py-4"
+          className="px-3.5 py-2.5 sm:px-5 sm:py-4"
         />
         <MetricCard
           label="Concluídas"
@@ -770,7 +1095,7 @@ function PainelViagens({
           tone="success"
           isActive={filtroStatus === 'CONCLUIDA'}
           onClick={() => filtrarPorStatus('CONCLUIDA')}
-          className="px-5 py-4"
+          className="px-3.5 py-2.5 sm:px-5 sm:py-4"
         />
       </div>
 
@@ -849,26 +1174,11 @@ function PainelViagens({
           title={textos.titulo}
           subtitle={`${filtradas.length} de ${viagens.length} ${textos.registro}`}
           wrapActions
-          actions={
-            !somenteProprias ? (
-              <>
-                {podeDecidirExcecoes && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setFilaExcecoesAberta(true)}
-                  >
-                    <CameraOff size={13} aria-hidden="true" /> Pedidos sem foto
-                  </Button>
-                )}
-                <BotaoExportarRelatorio tipo="viagens" />
-              </>
-            ) : undefined
-          }
-          newLabel={podeAgendar ? 'Agendar Viagem' : undefined}
+          actions={telaLarga && !somenteProprias ? <BotaoExportarRelatorio tipo="viagens" /> : undefined}
+          mobileTitleActions={!somenteProprias ? <BotaoExportarRelatorio tipo="viagens" apenasIcone /> : undefined}
+          newLabel={podeAgendar ? (telaLarga ? 'Agendar Viagem' : 'Agendar') : undefined}
           onNew={podeAgendar ? () => setModalNovaAberto(true) : undefined}
-          onFilter={() => atualizarFiltros({ abertos: !filtrosAbertos })}
+          onFilter={telaLarga ? () => atualizarFiltros({ abertos: !filtrosAbertos }) : undefined}
           isFilterActive={
             filtroStatus !== 'TODOS' ||
             filtroMotorista !== 'TODOS' ||
@@ -878,49 +1188,101 @@ function PainelViagens({
           }
         />
 
+        {!telaLarga && (() => {
+          const qtdFiltros =
+            (filtroStatus !== 'TODOS' ? 1 : 0) +
+            (!somenteProprias && filtroMotorista !== 'TODOS' ? 1 : 0) +
+            (!somenteProprias && filtroVeiculo !== 'TODOS' ? 1 : 0);
+          return (
+            <div className="flex items-center gap-2 border-b border-divider bg-surface-alt/50 px-3.5 py-2.5">
+              <SearchInput
+                value={busca}
+                onChange={(valor) => atualizarFiltros({ busca: valor })}
+                placeholder={
+                  somenteProprias ? 'Buscar trajeto...' : 'Buscar motorista, placa ou destino...'
+                }
+                containerClassName="min-w-0 flex-1"
+              />
+              <Button
+                type="button"
+                variant={filtrosAbertos || qtdFiltros > 0 ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => atualizarFiltros({ abertos: !filtrosAbertos })}
+                aria-label={qtdFiltros > 0 ? `Filtros (${qtdFiltros} ativos)` : 'Filtros'}
+                aria-expanded={filtrosAbertos}
+                title="Filtros"
+                className="relative h-9 shrink-0 px-2.5"
+              >
+                <Filter size={15} aria-hidden="true" />
+                {qtdFiltros > 0 && (
+                  <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-white/25 px-1 text-[0.625rem] font-bold">
+                    {qtdFiltros}
+                  </span>
+                )}
+              </Button>
+            </div>
+          );
+        })()}
+
         <TableFilterCollapse isOpen={filtrosAbertos}>
-          {/* Busca por campo de texto na esquerda */}
-          <SearchInput
-            value={busca}
-            onChange={(busca) => atualizarFiltros({ busca })}
-            placeholder={
-              somenteProprias ? 'Buscar por trajeto...' : 'Buscar por trajeto, condutor ou placa...'
-            }
-          />
-
-          {/* Filtros em dropdown na sequência */}
-          <FilterSelect
-            aria-label="Filtrar por status"
-            value={filtroStatus}
-            onChange={(val) => atualizarFiltros({ status: val as FiltroStatusViagem })}
-            options={[
-              { value: 'TODOS', label: 'Todos os status' },
-              { value: 'AGENDADA', label: 'Agendadas' },
-              ...(isSvo ? [{ value: 'EM_CURSO', label: 'Em Andamento (a caminho ou no local)' }] : []),
-              { value: 'EM_ANDAMENTO', label: isSvo ? 'A caminho' : 'Em Andamento' },
-              ...(isSvo ? [{ value: 'NO_LOCAL', label: 'No local' }] : []),
-              { value: 'CONCLUIDA', label: 'Concluídas' },
-              { value: 'CANCELADA', label: 'Canceladas' },
-            ]}
-          />
-
-          {!somenteProprias && (
-            <FilterSelect
-              aria-label="Filtrar por motorista"
-              value={filtroMotorista}
-              onChange={(motorista) => atualizarFiltros({ motorista })}
-              options={[{ value: 'TODOS', label: 'Todos os motoristas' }, ...opcoesMotoristas]}
+          {/* Busca por campo de texto na esquerda (no mobile já fica fixa acima) */}
+          {telaLarga && (
+            <SearchInput
+              value={busca}
+              onChange={(busca) => atualizarFiltros({ busca })}
+              placeholder={
+                somenteProprias ? 'Buscar por trajeto...' : 'Buscar por trajeto, condutor ou placa...'
+              }
             />
           )}
 
-          {!somenteProprias && (
+          {/* Filtros em dropdown na sequência (3 colunas compactas em 1 linha no mobile) */}
+          <div className={cn('grid w-full gap-2 sm:contents', somenteProprias ? 'grid-cols-1' : 'grid-cols-3')}>
             <FilterSelect
-              aria-label="Filtrar por veículo"
-              value={filtroVeiculo}
-              onChange={(veiculo) => atualizarFiltros({ veiculo })}
-              options={[{ value: 'TODOS', label: 'Todos os veículos' }, ...opcoesVeiculos]}
+              aria-label="Filtrar por status"
+              value={filtroStatus}
+              onChange={(val) => atualizarFiltros({ status: val as FiltroStatusViagem })}
+              containerClassName="min-w-0 sm:min-w-[150px]"
+              className="pl-2 pr-6 text-xs sm:pl-3 sm:pr-8 sm:text-[0.8125rem]"
+              options={[
+                { value: 'TODOS', label: telaLarga ? 'Todos os status' : 'Status' },
+                { value: 'AGENDADA', label: 'Agendadas' },
+                ...(isSvo ? [{ value: 'EM_CURSO', label: 'Em Andamento (a caminho ou no local)' }] : []),
+                { value: 'EM_ANDAMENTO', label: isSvo ? 'A caminho' : 'Em Andamento' },
+                ...(isSvo ? [{ value: 'NO_LOCAL', label: 'No local' }] : []),
+                { value: 'CONCLUIDA', label: 'Concluídas' },
+                { value: 'CANCELADA', label: 'Canceladas' },
+              ]}
             />
-          )}
+
+            {!somenteProprias && (
+              <FilterSelect
+                aria-label="Filtrar por motorista"
+                value={filtroMotorista}
+                onChange={(motorista) => atualizarFiltros({ motorista })}
+                containerClassName="min-w-0 sm:min-w-[150px]"
+                className="pl-2 pr-6 text-xs sm:pl-3 sm:pr-8 sm:text-[0.8125rem]"
+                options={[
+                  { value: 'TODOS', label: telaLarga ? 'Todos os motoristas' : 'Motorista' },
+                  ...opcoesMotoristas,
+                ]}
+              />
+            )}
+
+            {!somenteProprias && (
+              <FilterSelect
+                aria-label="Filtrar por veículo"
+                value={filtroVeiculo}
+                onChange={(veiculo) => atualizarFiltros({ veiculo })}
+                containerClassName="min-w-0 sm:min-w-[150px]"
+                className="pl-2 pr-6 text-xs sm:pl-3 sm:pr-8 sm:text-[0.8125rem]"
+                options={[
+                  { value: 'TODOS', label: telaLarga ? 'Todos os veículos' : 'Veículo' },
+                  ...opcoesVeiculos,
+                ]}
+              />
+            )}
+          </div>
 
           {(filtroStatus !== 'TODOS' ||
             filtroMotorista !== 'TODOS' ||
@@ -936,10 +1298,10 @@ function PainelViagens({
           )}
         </TableFilterCollapse>
 
+        {telaLarga ? (
         <Table>
           <colgroup>
-            <col className="w-[65px]" />
-            <col className="w-[85px]" />
+            <col className="hidden w-[85px] md:table-column" />
             <col className="w-auto" />
             <col className="w-[140px]" />
             {!somenteProprias && (
@@ -950,19 +1312,13 @@ function PainelViagens({
               </>
             )}
             <col className="w-[120px]" />
-            <col className="w-[200px]" />
+            <col className="w-auto" />
           </colgroup>
           <thead>
             <tr>
               <SortableHeader
-                className="pr-1.5"
-                label="ID"
-                direction={direcaoDe('id')}
-                onSort={() => alternarOrdenacao('id')}
-              />
-              <SortableHeader
-                className="px-1.5 pr-3"
-                label="Operação"
+                className="hidden pr-3 md:table-cell"
+                label="Operação / ID"
                 direction={direcaoDe('operacao')}
                 onSort={() => alternarOrdenacao('operacao')}
               />
@@ -1000,15 +1356,15 @@ function PainelViagens({
                 direction={direcaoDe('status')}
                 onSort={() => alternarOrdenacao('status')}
               />
-              {/* SCRUM-315: coluna fixa à direita; com a tabela larga, as ações não somem na rolagem */}
-              <th className="sticky right-0 z-[1] bg-surface shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)] text-right">Ações</th>
+              {/* Coluna fixa à direita no desktop; no mobile rola junto para não cobrir a tabela */}
+              <th className="text-left md:sticky md:right-0 md:z-[1] md:bg-surface md:shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)]">Ações</th>
             </tr>
           </thead>
           <tbody>
             {filtradas.length === 0 ? (
               <tr>
-                <td colSpan={somenteProprias ? 6 : 9} className="p-9 text-center text-text-muted">
-                  {carregando ? textos.carregando : (erroCarga ?? textos.vazio)}
+                <td colSpan={somenteProprias ? 5 : 8} className="p-9 text-center text-text-muted">
+                  {conteudoListaVazia}
                 </td>
               </tr>
             ) : (
@@ -1022,6 +1378,7 @@ function PainelViagens({
                 return (
                   <tr
                     key={chave}
+                    data-viagem-id={v.id}
                     onClick={(event) => {
                       if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
                       setChaveDetalhes(chave);
@@ -1029,23 +1386,36 @@ function PainelViagens({
                     className="group cursor-pointer transition-colors duration-150 hover:!bg-surface-hover"
                     title="Clique para ver os detalhes da viagem"
                   >
-                    <td className="pr-1.5">
-                      <IdBadge id={`#${v.id}`} />
-                    </td>
-                    <td className="px-1.5 pr-3">
-                      <span
-                        className={cn(
-                          'rounded px-1.5 py-0.5 text-[0.625rem] font-bold whitespace-nowrap uppercase',
-                          v.tipo_operacao === 'ADMINISTRATIVA'
-                            ? 'bg-info-bg text-info'
-                            : 'bg-purple-bg text-purple',
-                        )}
-                      >
-                        {v.tipo_operacao === 'ADMINISTRATIVA' ? 'Frota' : 'SVO'}
-                      </span>
+                    <td className="hidden pr-3 md:table-cell">
+                      <div className="flex flex-col items-start gap-0.5">
+                        <span
+                          className={cn(
+                            'rounded px-1.5 py-0.5 text-[0.625rem] font-bold whitespace-nowrap uppercase',
+                            v.tipo_operacao === 'ADMINISTRATIVA'
+                              ? 'bg-info-bg text-info'
+                              : 'bg-purple-bg text-purple',
+                          )}
+                        >
+                          {v.tipo_operacao === 'ADMINISTRATIVA' ? 'Frota' : 'SVO'}
+                        </span>
+                        <span className="font-mono text-[0.6875rem] font-medium text-text-muted">
+                          #{v.id}
+                        </span>
+                      </div>
                     </td>
                     <td>
-                      <div className="flex flex-col gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setChaveDetalhes(chave)}
+                        onKeyDown={(event) => {
+                          if (event.key === ' ' || event.code === 'Space') {
+                            event.preventDefault();
+                            setChaveDetalhes(chave);
+                          }
+                        }}
+                        aria-label={`Ver detalhes da viagem ${v.origem || ''} para ${v.destino || ''}`.trim()}
+                        className="flex w-full cursor-pointer flex-col gap-0.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
                         <div className="flex items-center gap-1.5">
                           <MapPin size={13} className="shrink-0 text-primary" />
                           <span
@@ -1069,7 +1439,7 @@ function PainelViagens({
                             )}
                           </span>
                         </div>
-                      </div>
+                      </button>
                     </td>
                     <td>
                       <div className="flex flex-col gap-0.5 text-xs whitespace-nowrap">
@@ -1167,116 +1537,8 @@ function PainelViagens({
                         </span>
                       )}
                     </td>
-                    <td className="sticky right-0 z-[1] bg-surface shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)] text-right whitespace-nowrap group-hover:bg-surface-hover">
-                      {/* SCRUM-315: ações empilhadas. Lado a lado, "Cancelar" ficava fora da área visível da
-                          tabela em telas de notebook (1366 px), atrás de uma rolagem horizontal sem indicação. */}
-                      <div className="inline-flex flex-col items-stretch gap-1.5">
-                        {v.status === 'AGENDADA' && (
-                          <>
-                            {podeReprogramarAdministrativa(v, podeAgendar) && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setAdministrativaReprogramar(v);
-                                }}
-                              >
-                                Reprogramar
-                              </Button>
-                            )}
-                            {podeAlocarSvo && (
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setViagemReprogramar(v);
-                                  setOrdemAgendar({
-                                    ordem_id: v.id,
-                                    solicitacao_id: v.solicitacao_id,
-                                    local_ocorrencia: v.destino ?? '',
-                                    material_sensivel: false,
-                                    confirmado_em: null,
-                                  });
-                                }}
-                              >
-                                Reagendar coleta
-                              </Button>
-                            )}
-                            {podeExecutar && (
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setViagemIniciar(v);
-                                }}
-                                title="Registrar saída da viagem"
-                              >
-                                <Play size={13} className="mr-1" /> Iniciar
-                              </Button>
-                            )}
-                            {podeCancelar && (
-                              <Button
-                                variant="danger-outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setViagemCancelar(v);
-                                }}
-                                title="Cancelar viagem e liberar veículo e motorista"
-                              >
-                                Cancelar
-                              </Button>
-                            )}
-                          </>
-                        )}
-                        {podeRegistrarChegada &&
-                          v.tipo_operacao === 'SVO' &&
-                          v.status === 'EM_ANDAMENTO' && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              disabled={chegadasPendentes.has(v.id)}
-                              aria-busy={chegadasPendentes.has(v.id)}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleRegistrarChegada(v);
-                              }}
-                            >
-                              {chegadasPendentes.has(v.id)
-                                ? 'Registrando chegada…'
-                                : 'Cheguei ao local'}
-                            </Button>
-                          )}
-                        {viagemEmCurso(v.status) && podeExecutar && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setViagemFinalizar(v);
-                            }}
-                            disabled={isSvo && chegadasPendentes.has(v.id)}
-                            title="Registrar retorno da viagem"
-                          >
-                            <Flag size={13} className="mr-1" /> Finalizar
-                          </Button>
-                        )}
-                        <button
-                          type="button"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-text-muted transition-all duration-200 group-hover:translate-x-0.5 group-hover:bg-primary/10 group-hover:text-primary focus-visible:ring-2 focus-visible:ring-primary"
-                          title="Ver detalhes da viagem"
-                          aria-label="Ver detalhes da viagem"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setChaveDetalhes(chave);
-                          }}
-                        >
-                          <ChevronRight size={15} aria-hidden="true" />
-                        </button>
-                      </div>
+                    <td className="text-left whitespace-nowrap md:sticky md:right-0 md:z-[1] md:bg-surface md:shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.18)] md:group-hover:bg-surface-hover">
+                      {renderAcoesLinha(v)}
                     </td>
                   </tr>
                 );
@@ -1284,6 +1546,81 @@ function PainelViagens({
             )}
           </tbody>
         </Table>
+        ) : filtradas.length === 0 ? (
+          <div className="p-8 text-center text-sm text-text-muted">
+            {conteudoListaVazia}
+          </div>
+        ) : (
+          <ul className="divide-y divide-border">
+            {viagensPaginadas.map((v) => {
+              const kmRodados =
+                v.km_final !== null && v.km_final !== undefined && v.km_inicial !== null
+                  ? v.km_final - v.km_inicial
+                  : null;
+              const chave = chaveViagem(v);
+              const horarioPrincipal =
+                v.data_hora_efetiva_saida ?? v.inicio_previsto
+                  ? formatarDataHora(v.data_hora_efetiva_saida ?? v.inicio_previsto)
+                  : null;
+              const subtitulo = [
+                horarioPrincipal,
+                !somenteProprias ? v.veiculo_placa : null,
+                !somenteProprias ? v.motorista_nome : null,
+              ]
+                .filter(Boolean)
+                .join(' • ');
+
+              return (
+                <li
+                  key={chave}
+                  data-viagem-id={v.id}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                    setChaveDetalhes(chave);
+                  }}
+                  className="flex cursor-pointer flex-col gap-1.5 px-3.5 py-3 transition-colors active:bg-surface-hover"
+                >
+                  {/* Linha 1: Trajeto ocupando 100% da largura */}
+                  <button
+                    type="button"
+                    onClick={() => setChaveDetalhes(chave)}
+                    onKeyDown={(event) => {
+                      if (event.key === ' ' || event.code === 'Space') {
+                        event.preventDefault();
+                        setChaveDetalhes(chave);
+                      }
+                    }}
+                    aria-label={`Ver detalhes da viagem ${v.origem || ''} para ${v.destino || ''}`.trim()}
+                    className="w-full cursor-pointer truncate rounded-sm text-left text-sm leading-snug font-bold text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                    title={`${v.origem ?? '—'} → ${v.destino ?? '—'}`}
+                  >
+                    {v.origem || '—'} → {v.destino || '—'}
+                  </button>
+
+                  {/* Linha 2: Data/Hora • Placa • Motorista (placa nunca cortada) */}
+                  {subtitulo && (
+                    <p className="w-full truncate text-xs text-text-muted">{subtitulo}</p>
+                  )}
+
+                  {/* Linha 3: Status (+ km) à esquerda + Ação primária e ⋮ à direita */}
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <Badge tone={obterBadgeToneStatus(v.status)}>{rotuloStatusViagem(v)}</Badge>
+                      {kmRodados !== null && (
+                        <span className="text-[0.6875rem] font-semibold text-success">
+                          {kmRodados} km
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 items-center">
+                      {renderAcoesLinha(v)}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
         <Pagination
           currentPage={paginaSegura}
@@ -1391,8 +1728,12 @@ function PainelViagens({
         }
       />
 
-      {filaExcecoesAberta && podeDecidirExcecoes && (
-        <ModalExcecoesOdometro tipo={operacao} onClose={() => setFilaExcecoesAberta(false)} />
+      {podeDecidirExcecoes && (
+        <ModalExcecoesOdometro
+          isOpen={filaExcecoesAberta}
+          tipo={operacao}
+          onClose={onFecharExcecoes}
+        />
       )}
       {viagemFotos && (
         <ModalEvidenciasOdometro referencia={viagemFotos} onClose={() => setViagemFotos(null)} />

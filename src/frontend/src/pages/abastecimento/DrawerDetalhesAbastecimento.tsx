@@ -1,7 +1,6 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { Fuel, Gauge, MapPin, Pencil, Trash2, User } from 'lucide-react';
-import { Alert, Button, ConfirmDialog, Drawer, IdBadge, Textarea } from '../../components/ui';
+import { Car, Fuel, Gauge, MapPin, Pencil, Trash2, User } from 'lucide-react';
+import { Alert, Button, ConfirmDialog, Drawer, IdBadge, PlacaMercosul, Textarea } from '../../components/ui';
 import { mensagemDeErro } from '../../services/api/http';
 import type { Abastecimento } from '../../types/abastecimento';
 
@@ -95,36 +94,31 @@ export function DrawerDetalhesAbastecimento({
     }
   };
 
-  const rodape = (
-    <div className="flex flex-wrap justify-end gap-2">
-      <Button variant="ghost" onClick={onClose}>
-        Fechar
-      </Button>
-      {(podeEditar || podeExcluir) && !modoExclusao && (
-        <>
-          {podeExcluir && (
-            <Button variant="danger-outline" onClick={() => setModoExclusao(true)}>
-              <Trash2 size={15} className="mr-1.5" aria-hidden="true" />
-              Excluir
-            </Button>
-          )}
-          {podeEditar && (
-            <Button variant="primary" onClick={() => onEditar(registro)}>
-              <Pencil size={15} className="mr-1.5" aria-hidden="true" />
-              Editar
-            </Button>
-          )}
-        </>
-      )}
-    </div>
-  );
-
-  const linha = (rotulo: string, valor: ReactNode) => (
-    <div className="flex items-start justify-between gap-4 py-2">
-      <dt className="text-xs text-text-muted">{rotulo}</dt>
-      <dd className="text-right text-[0.8125rem] font-semibold text-text">{valor}</dd>
-    </div>
-  );
+  const rodape =
+    (podeEditar || podeExcluir) && !modoExclusao ? (
+      <div className="flex items-center gap-2.5">
+        {podeExcluir && (
+          <Button
+            variant="danger-outline"
+            className="h-11 flex-1 justify-center"
+            onClick={() => setModoExclusao(true)}
+          >
+            <Trash2 size={15} className="mr-1.5" aria-hidden="true" />
+            Excluir
+          </Button>
+        )}
+        {podeEditar && (
+          <Button
+            variant="primary"
+            className="h-11 flex-1 justify-center"
+            onClick={() => onEditar(registro)}
+          >
+            <Pencil size={15} className="mr-1.5" aria-hidden="true" />
+            Editar
+          </Button>
+        )}
+      </div>
+    ) : undefined;
 
   return (
     <>
@@ -132,11 +126,11 @@ export function DrawerDetalhesAbastecimento({
         telaInteira
         isOpen={abastecimento !== null}
         onClose={onClose}
-        width="max-w-[460px]"
+        width="max-w-[500px]"
         title={
           <div className="flex items-center gap-2.5">
             <span>Abastecimento</span>
-            <IdBadge id={codigoAbastecimento(registro.id)} />
+            <IdBadge id={`#${registro.id}`} />
           </div>
         }
         subtitle={`${registro.veiculo_tipo_frota === 'SVO' ? 'Frota SVO' : 'Frota Administrativa'} · ${formatarData(registro.data_abastecimento)}`}
@@ -145,52 +139,88 @@ export function DrawerDetalhesAbastecimento({
         <div className="grid gap-4">
           {erro && <Alert tone="danger">{erro}</Alert>}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="rounded-lg border border-border bg-surface-alt px-4 py-3">
-              <div className="flex items-center gap-1.5 text-[0.6875rem] font-semibold text-text-muted uppercase">
-                <Fuel size={13} aria-hidden="true" /> Volume
+          {/* Bloco 1: VALORES DO ABASTECIMENTO */}
+          <section className="space-y-2">
+            <h3 className="text-[0.6875rem] font-semibold tracking-wider text-text-muted uppercase">
+              Valores do Abastecimento
+            </h3>
+            <div className="grid grid-cols-3 gap-3 rounded-xl border border-border bg-surface-alt p-4">
+              <div>
+                <div className="text-[0.6875rem] font-medium text-text-muted">Valor Total</div>
+                <div className="mt-1 font-display text-lg font-bold text-primary">
+                  {moeda(valorTotal)}
+                </div>
               </div>
-              <div className="mt-1 font-display text-xl font-bold text-text">
-                {litros.toLocaleString('pt-BR', { minimumFractionDigits: 1 })} L
+              <div>
+                <div className="flex items-center gap-1 text-[0.6875rem] font-medium text-text-muted">
+                  <Fuel size={11} aria-hidden="true" /> Volume
+                </div>
+                <div className="mt-1 font-display text-lg font-bold text-text">
+                  {litros.toLocaleString('pt-BR', { minimumFractionDigits: 1 })} L
+                </div>
+              </div>
+              <div>
+                <div className="text-[0.6875rem] font-medium text-text-muted">Preço / L</div>
+                <div className="mt-1 font-display text-lg font-bold text-text">
+                  {moeda(precoLitro)}
+                </div>
               </div>
             </div>
-            <div className="rounded-lg border border-border bg-surface-alt px-4 py-3">
-              <div className="text-[0.6875rem] font-semibold text-text-muted uppercase">Valor total</div>
-              <div className="mt-1 font-display text-xl font-bold text-text">{moeda(valorTotal)}</div>
-              <div className="text-xs text-text-muted">{moeda(precoLitro)} por litro</div>
-            </div>
-          </div>
+          </section>
 
-          <dl className="divide-y divide-divider rounded-lg border border-border px-4">
-            {linha(
-              'Veículo',
-              <>
-                {registro.veiculo_placa ?? 'N/D'}
-                {registro.veiculo_modelo && (
-                  <span className="block text-xs font-normal text-text-muted">{registro.veiculo_modelo}</span>
-                )}
-              </>,
-            )}
-            {linha(
-              'Condutor',
-              <span className="inline-flex items-center gap-1.5">
-                <User size={13} aria-hidden="true" /> {registro.motorista_nome ?? 'N/D'}
-              </span>,
-            )}
-            {linha('Data', formatarData(registro.data_abastecimento))}
-            {linha(
-              'Hodômetro',
-              <span className="inline-flex items-center gap-1.5">
-                <Gauge size={13} aria-hidden="true" /> {Number(registro.quilometragem).toLocaleString('pt-BR')} km
-              </span>,
-            )}
-            {linha(
-              'Posto',
-              <span className="inline-flex items-center gap-1.5">
-                <MapPin size={13} aria-hidden="true" /> {registro.posto_combustivel ?? '—'}
-              </span>,
-            )}
-          </dl>
+          {/* Bloco 2: VEÍCULO E CONDUTOR */}
+          <section className="space-y-2">
+            <h3 className="text-[0.6875rem] font-semibold tracking-wider text-text-muted uppercase">
+              Veículo e Condutor
+            </h3>
+            <div className="divide-y divide-divider rounded-xl border border-border bg-surface">
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2 text-sm font-semibold text-text">
+                  <Car size={15} className="shrink-0 text-text-muted" aria-hidden="true" />
+                  <span className="truncate">{registro.veiculo_modelo ?? 'N/D'}</span>
+                </div>
+                {registro.veiculo_placa && <PlacaMercosul placa={registro.veiculo_placa} size="sm" />}
+              </div>
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2 text-sm font-medium text-text">
+                  <User size={15} className="shrink-0 text-text-muted" aria-hidden="true" />
+                  <span className="truncate">{registro.motorista_nome ?? 'N/D'}</span>
+                </div>
+                <div className="inline-flex shrink-0 items-center gap-1.5 text-xs font-semibold text-text-muted">
+                  <Gauge size={13} aria-hidden="true" />
+                  <span>{Number(registro.quilometragem).toLocaleString('pt-BR')} km</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Bloco 3: ESTABELECIMENTO E REGISTRO */}
+          <section className="space-y-2">
+            <h3 className="text-[0.6875rem] font-semibold tracking-wider text-text-muted uppercase">
+              Estabelecimento e Registro
+            </h3>
+            <dl className="divide-y divide-divider rounded-xl border border-border bg-surface px-4">
+              <div className="flex items-center justify-between gap-4 py-3">
+                <dt className="text-xs text-text-muted">Posto</dt>
+                <dd className="inline-flex min-w-0 items-center gap-1.5 text-right text-[0.8125rem] font-semibold text-text">
+                  <MapPin size={13} className="shrink-0 text-text-muted" aria-hidden="true" />
+                  <span className="truncate">{registro.posto_combustivel ?? '—'}</span>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <dt className="text-xs text-text-muted">Data do registro</dt>
+                <dd className="text-right text-[0.8125rem] font-semibold text-text">
+                  {formatarData(registro.data_abastecimento)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <dt className="text-xs text-text-muted">Categoria</dt>
+                <dd className="text-right text-[0.8125rem] font-semibold text-text">
+                  {registro.veiculo_tipo_frota === 'SVO' ? 'Frota SVO' : 'Frota Administrativa'}
+                </dd>
+              </div>
+            </dl>
+          </section>
 
           {!podeEditar && !podeExcluir && (
             <p className="text-xs text-text-muted">
