@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-  BADGE_NOTIFICACAO_PADRAO, ICONE_NOTIFICACAO_PADRAO, clienteEmPrimeiroPlano,
-  extrairPayloadPush, interpretarDisponibilidadePush, lerReferenciaPush,
+  BADGE_NOTIFICACAO_PADRAO, ICONE_NOTIFICACAO_PADRAO, atrasoRetryAfter, clienteEmPrimeiroPlano,
+  consultarDisponibilidadeComRetentativa, extrairPayloadPush, interpretarDisponibilidadePush, lerReferenciaPush,
+  processarPushComDisponibilidade,
   tratarCliqueNotificacao, tratarEventoPush, tratarMensagemSw,
 } from './logicaPushSw';
 
@@ -117,6 +118,117 @@ describe('apresentação e clique no Service Worker', () => {
     }
     expect(tratarMensagemSw({ type: 'SKIP_WAITING' }, skipWaiting)).toBe(true);
     expect(skipWaiting).toHaveBeenCalledOnce();
+  });
+});
+
+describe('orquestração de disponibilidade do evento Push', () => {
+  it('apresenta quando a API confirma a disponibilidade na primeira tentativa', async () => {
+    const consultar = vi.fn(async () => ({ status: 'ativo' as const }));
+    const apresentar = vi.fn(async () => undefined);
+    const limpar = vi.fn(async () => undefined);
+    await expect(processarPushComDisponibilidade(consultar, apresentar, limpar)).resolves.toBe('ativo');
+    expect(consultar).toHaveBeenCalledOnce();
+    expect(apresentar).toHaveBeenCalledOnce();
+    expect(limpar).not.toHaveBeenCalled();
+  });
+
+  it('aguarda uma resposta lenta que chega dentro do limite total', async () => {
+    vi.useFakeTimers();
+    const consultar = vi.fn(() => new Promise<{ status: 'ativo' }>((resolve) => {
+      setTimeout(() => resolve({ status: 'ativo' }), 900);
+    }));
+    const feito = consultarDisponibilidadeComRetentativa(consultar, { limiteTotalMs: 1_000, timeoutTentativaMs: 950 });
+    await vi.advanceTimersByTimeAsync(900);
+    await expect(feito).resolves.toBe('ativo');
+    expect(consultar).toHaveBeenCalledOnce();
+  });
+
+  it('repete após timeout e aceita sucesso na segunda tentativa', async () => {
+    vi.useFakeTimers();
+    const consultar = vi.fn()
+      .mockImplementationOnce(() => new Promise<never>(() => undefined))
+      .mockResolvedValueOnce({ status: 'ativo' as const });
+    const feito = consultarDisponibilidadeComRetentativa(consultar, {
+      limiteTotalMs: 500, timeoutTentativaMs: 100, esperaPadraoMs: 10,
+    });
+    await vi.advanceTimersByTimeAsync(110);
+    await expect(feito).resolves.toBe('ativo');
+    expect(consultar).toHaveBeenCalledTimes(2);
+    expect(consultar.mock.calls[0][0]).toBe(100);
+    expect(consultar.mock.calls[1][0]).toBeLessThanOrEqual(100);
+  });
+
+  it('tenta novamente após falha de rede ou HTTP 503, mas limita a duas consultas', async () => {
+    const consultar = vi.fn()
+      .mockRejectedValueOnce(new TypeError('network error'))
+      .mockResolvedValueOnce({ status: 'ativo' as const });
+    const esperar = vi.fn(async () => undefined);
+    await expect(consultarDisponibilidadeComRetentativa(consultar, { aguardar: esperar })).resolves.toBe('ativo');
+    expect(consultar).toHaveBeenCalledTimes(2);
+    expect(esperar).toHaveBeenCalledOnce();
+
+    const servico = vi.fn()
+      .mockResolvedValueOnce({ status: 'desconhecido' as const })
+      .mockResolvedValueOnce({ status: 'ativo' as const });
+    await expect(consultarDisponibilidadeComRetentativa(servico, { aguardar: esperar })).resolves.toBe('ativo');
+    expect(servico).toHaveBeenCalledTimes(2);
+  });
+
+  it('respeita Retry-After de 429 sem insistir além do limite', async () => {
+    const consultar = vi.fn()
+      .mockResolvedValueOnce({ status: 'desconhecido' as const, tentarNovamenteEmMs: 700 })
+      .mockResolvedValueOnce({ status: 'desconhecido' as const, tentarNovamenteEmMs: 700 });
+    const esperar = vi.fn(async () => undefined);
+    await expect(consultarDisponibilidadeComRetentativa(consultar, { aguardar: esperar })).resolves.toBe('desconhecido');
+    expect(consultar).toHaveBeenCalledTimes(2);
+    expect(esperar).toHaveBeenCalledOnce();
+    expect(esperar).toHaveBeenCalledWith(700);
+    expect(atrasoRetryAfter('3')).toBe(3_000);
+    expect(atrasoRetryAfter('Wed, 21 Oct 2015 07:28:00 GMT', Date.parse('Wed, 21 Oct 2015 07:27:59 GMT'))).toBe(1_000);
+  });
+
+  it('encerra na desativação explícita e não apresenta quando a disponibilidade continua desconhecida', async () => {
+    const inativa = vi.fn(async () => ({ status: 'desativado' as const }));
+    const apresentar = vi.fn(async () => undefined);
+    const limpar = vi.fn(async () => undefined);
+    await expect(processarPushComDisponibilidade(inativa, apresentar, limpar)).resolves.toBe('desativado');
+    expect(inativa).toHaveBeenCalledOnce();
+    expect(limpar).toHaveBeenCalledOnce();
+    expect(apresentar).not.toHaveBeenCalled();
+
+    const falha = vi.fn(async () => ({ status: 'desconhecido' as const }));
+    await expect(processarPushComDisponibilidade(falha, apresentar, limpar, { aguardar: async () => undefined })).resolves.toBe('desconhecido');
+    expect(falha).toHaveBeenCalledTimes(2);
+    expect(limpar).toHaveBeenCalledOnce();
+    expect(apresentar).not.toHaveBeenCalled();
+  });
+
+  it('revalida a autorização depois da espera e descarta logout ou troca de vínculo', async () => {
+    let autoriza = true;
+    const apresentar = vi.fn(async () => { if (autoriza) await Promise.resolve(); });
+    let concluir!: (resultado: { status: 'ativo' }) => void;
+    const consulta = new Promise<{ status: 'ativo' }>((resolve) => { concluir = resolve; });
+    const feito = processarPushComDisponibilidade(() => consulta, async () => {
+      if (autoriza) await apresentar();
+    }, async () => undefined);
+    autoriza = false;
+    concluir({ status: 'ativo' });
+    await feito;
+    expect(apresentar).not.toHaveBeenCalled();
+  });
+
+  it('não duplica a mesma notificação quando eventos Push se repetem', async () => {
+    const recentes = new Set<number>();
+    const apresentar = vi.fn(async () => undefined);
+    const quandoAtivo = async () => {
+      if (recentes.has(42)) return;
+      await apresentar();
+      recentes.add(42);
+    };
+    const consultar = async () => ({ status: 'ativo' as const });
+    await processarPushComDisponibilidade(consultar, quandoAtivo, async () => undefined);
+    await processarPushComDisponibilidade(consultar, quandoAtivo, async () => undefined);
+    expect(apresentar).toHaveBeenCalledOnce();
   });
 });
 

@@ -11,8 +11,28 @@ interface EstadoPush {
   encerramento: boolean;
   recentes: number[];
   consentimento?: { usuarioId: number | null; ativo: boolean } | null;
+  recuperacao?: EstadoRecuperacaoPush | null;
   badge?: number;
   badgeConsultadoEm?: number;
+}
+
+export type StatusRecuperacaoPush =
+  | 'verificando'
+  | 'recuperando'
+  | 'aguardando-retry'
+  | 'falha'
+  | 'requer-interacao'
+  | 'bloqueada'
+  | 'incompativel'
+  | 'ativa'
+  | 'inativa';
+
+export interface EstadoRecuperacaoPush {
+  usuarioId: number;
+  status: StatusRecuperacaoPush;
+  atualizadoEm: number;
+  reconciliadoEm?: number;
+  tentarNovamenteEm?: number;
 }
 
 const INICIAL: EstadoPush = { geracao: 'inicial', vinculo: null, encerramento: false, recentes: [], consentimento: null };
@@ -87,7 +107,50 @@ export async function lerEstadoPush(): Promise<EstadoPush | null> {
  * a inscrição neste contexto do navegador; a titularidade ainda é sempre validada na API.
  */
 export async function lerConsentimentoPush() {
-  return (await estado().catch(() => null))?.consentimento ?? null;
+  return (await estado()).consentimento ?? null;
+}
+
+/** Último estado de recuperação desta conta; pode ser consultado por telas montadas depois do evento. */
+export async function lerRecuperacaoPush(usuarioId: number | undefined): Promise<EstadoRecuperacaoPush | null> {
+  if (!Number.isSafeInteger(usuarioId) || !usuarioId || usuarioId <= 0) return null;
+  const salvo = (await estado()).recuperacao ?? null;
+  return salvo?.usuarioId === usuarioId ? salvo : null;
+}
+
+/** Persiste apenas estado e horários; nunca token, endpoint ou conteúdo da notificação. */
+export async function registrarRecuperacaoPush(
+  usuarioId: number,
+  status: StatusRecuperacaoPush,
+  opcoes: { sinal?: AbortSignal; reconciliado?: boolean; tentarNovamenteEm?: number; manual?: boolean } = {},
+): Promise<boolean> {
+  const { sinal } = opcoes;
+  if (!Number.isSafeInteger(usuarioId) || usuarioId <= 0 || sinal?.aborted) return false;
+  try {
+    const atualizadoEm = Date.now();
+    const salvo = await estado((atual) => {
+      if (sinal?.aborted || atual.encerramento) return atual;
+      const consentimento = atual.consentimento;
+      if (!opcoes.manual && consentimento?.ativo === false &&
+          (consentimento.usuarioId === null || consentimento.usuarioId === usuarioId)) {
+        return atual;
+      }
+      if (status === 'ativa' &&
+          (consentimento?.usuarioId !== usuarioId || !consentimento.ativo || !atual.vinculo)) return atual;
+      return {
+        ...atual,
+        recuperacao: {
+          usuarioId,
+          status,
+          atualizadoEm,
+          ...(opcoes.reconciliado ? { reconciliadoEm: atualizadoEm } : {}),
+          ...(opcoes.tentarNovamenteEm ? { tentarNovamenteEm: opcoes.tentarNovamenteEm } : {}),
+        },
+      };
+    });
+    return !sinal?.aborted && salvo.recuperacao?.usuarioId === usuarioId && salvo.recuperacao.status === status;
+  } catch {
+    return false;
+  }
 }
 
 export async function salvarConsentimentoPush(
@@ -155,6 +218,7 @@ export async function suspenderApresentacao(encerramento: boolean) {
     geracao: pedido.geracao,
     encerramento: encerramento || atual.encerramento,
     consentimento: encerramento ? { usuarioId: null, ativo: false } : atual.consentimento ?? null,
+    recuperacao: encerramento ? null : atual.recuperacao ?? null,
   }));
   const marcador = suspenderBarreira(pedido);
   const limpar = async () => {

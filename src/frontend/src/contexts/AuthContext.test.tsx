@@ -153,7 +153,7 @@ describe('AuthContext: cold start via silent refresh e logout', () => {
     expect(screen.getByText('Deslogado')).toBeInTheDocument();
     expect(tokenStorage.get()).toBeNull();
     expect(authApi.logout).toHaveBeenCalledTimes(1);
-    expect(useVinculoPush).toHaveBeenCalledWith(mockUsuario.id);
+    expect(useVinculoPush).toHaveBeenCalledWith(mockUsuario.id, expect.any(Number));
     expect(encerrarPushAoSair).toHaveBeenCalledExactlyOnceWith('token-ativo');
     expect(postMessageSpy).toHaveBeenCalledWith({
       tipo: 'LOGOUT',

@@ -28,10 +28,11 @@ interface FaixaAlertasPushSinoProps {
  */
 export function FaixaAlertasPushSino({ online }: FaixaAlertasPushSinoProps) {
   const [dispensada, setDispensada] = useState(false);
-  const { usuario } = useAuth();
+  const { usuario, versaoSessao } = useAuth();
   const { notificacoes: permissao, solicitarNotificacoes } = usePermissoesDispositivo();
   const push = useAssinaturaPush({
     usuarioId: usuario?.id,
+    versaoSessao,
     online,
     permissao,
     solicitarPermissao: solicitarNotificacoes,

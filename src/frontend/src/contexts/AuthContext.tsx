@@ -422,7 +422,7 @@ export function AuthProvider({
     };
   }, [carregando, deveVerificarSessaoConhecida]);
 
-  useVinculoPush(usuario?.id);
+  useVinculoPush(usuario?.id, versaoSessao);
 
   /**
    * Limpeza estritamente local desta aba: invalida operações em andamento na aba, limpa o

@@ -14,8 +14,8 @@ vi.mock('../services/api/notificacoesPushApi', () => ({
   notificacoesPushApi: { chavePublica: vi.fn(), assinar: vi.fn(), situacao: vi.fn(), cancelar: vi.fn() },
 }));
 const estadoPushMock = vi.hoisted(() => ({
-  lerConsentimentoPush: vi.fn(), prepararEstadoPush: vi.fn(), registrarVinculo: vi.fn(),
-  salvarConsentimentoPush: vi.fn(), suspenderApresentacao: vi.fn(),
+  lerConsentimentoPush: vi.fn(), lerRecuperacaoPush: vi.fn(), prepararEstadoPush: vi.fn(), registrarRecuperacaoPush: vi.fn(),
+  registrarVinculo: vi.fn(), salvarConsentimentoPush: vi.fn(), suspenderApresentacao: vi.fn(),
 }));
 // Estes testes verificam a orquestração da assinatura; o IndexedDB/CacheStorage
 // são verificados separadamente em estadoPush.test.ts e barreiraPush.test.ts.
@@ -40,6 +40,8 @@ beforeEach(() => {
   invalidarOperacoesPush();
   vi.mocked(confirmarEncerramento).mockResolvedValue(true);
   estadoPushMock.lerConsentimentoPush.mockResolvedValue(null);
+  estadoPushMock.lerRecuperacaoPush.mockResolvedValue(null);
+  estadoPushMock.registrarRecuperacaoPush.mockResolvedValue(true);
   estadoPushMock.prepararEstadoPush.mockResolvedValue({ geracao: 'geracao-teste', vinculo: null, encerramento: false, recentes: [] });
   estadoPushMock.registrarVinculo.mockResolvedValue(true);
   estadoPushMock.salvarConsentimentoPush.mockResolvedValue(true);
@@ -59,7 +61,7 @@ afterEach(() => {
   vi.useRealTimers();
   Object.assign(RECURSOS_BACKEND, recursosOriginais);
   for (const nome of ['Notification', 'PushManager']) delete (window as unknown as Record<string, unknown>)[nome];
-  for (const nome of ['serviceWorker', 'locks']) delete (navigator as unknown as Record<string, unknown>)[nome];
+  for (const nome of ['serviceWorker', 'locks', 'permissions']) delete (navigator as unknown as Record<string, unknown>)[nome];
 });
 
 describe('Assinatura deixada por outra conta', () => {
@@ -86,12 +88,18 @@ describe('Assinatura deixada por outra conta', () => {
 
   it('não encerra a assinatura que o usuário acabou de criar', async () => {
     const novo = vi.fn();
-    api.situacao.mockImplementation(async () => {
-      getSubscription.mockResolvedValue({ endpoint: 'https://push.exemplo/novo', unsubscribe: novo });
-      return { ativa: false };
+    api.situacao.mockImplementation(async (_endpoint, _signal) => {
+      if (api.situacao.mock.calls.length === 1) {
+        getSubscription.mockResolvedValue({ endpoint: 'https://push.exemplo/novo', unsubscribe: novo });
+        return { ativa: false };
+      }
+      return { ativa: true };
     });
     renderHook(() => useVinculoPush(2));
-    await waitFor(() => expect(getSubscription).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.situacao).toHaveBeenCalledTimes(2));
+    expect(api.situacao.mock.calls.map(([endpoint]) => endpoint)).toEqual([
+      'https://push.exemplo/a', 'https://push.exemplo/novo',
+    ]);
     expect(unsubscribe).not.toHaveBeenCalled();
     expect(novo).not.toHaveBeenCalled();
   });
@@ -115,7 +123,10 @@ describe('Recuperação da assinatura perdida', () => {
       toJSON: () => ({ endpoint: 'https://push.exemplo/recuperada', keys: { p256dh: 'p256dh', auth: 'auth' } }),
       unsubscribe: vi.fn().mockResolvedValue(true),
     };
-    const assinarNoNavegador = vi.fn().mockResolvedValue(assinaturaNova);
+    const assinarNoNavegador = vi.fn().mockImplementation(async () => {
+      getSubscription.mockResolvedValue(assinaturaNova);
+      return assinaturaNova;
+    });
     const registro = { pushManager: { getSubscription, subscribe: assinarNoNavegador } };
     definir(navigator, 'locks', { request: async (_nome: string, opcaoOuAcao: unknown, acao?: () => Promise<unknown>) => {
       return (typeof opcaoOuAcao === 'function' ? opcaoOuAcao : acao as () => Promise<unknown>)();
@@ -162,7 +173,7 @@ describe('Recuperação da assinatura perdida', () => {
 
     const { unmount } = renderHook(() => useVinculoPush(1));
     await waitFor(() => expect(recebeu).toHaveBeenCalledWith(
-      expect.objectContaining({ detail: 'recuperacao-falhou' }),
+      expect.objectContaining({ detail: 'estado-recuperacao' }),
     ));
 
     unmount();
@@ -220,14 +231,104 @@ describe('Conferência que falhou', () => {
     expect(api.situacao.mock.calls.length).toBe(antes + 1);
   });
 
-  it('depois de resolvida, não consulta mais', async () => {
+  it('limita eventos comuns e revalida depois do intervalo mínimo', async () => {
     api.situacao.mockResolvedValue({ ativa: true });
     renderHook(() => useVinculoPush(1));
     await passar();
     window.dispatchEvent(new Event('online'));
     reaparecer('visible');
-    await passar(3_600_000);
+    window.dispatchEvent(new Event('focus'));
+    await passar();
     expect(api.situacao).toHaveBeenCalledOnce();
+
+    await passar(59_999);
+    window.dispatchEvent(new Event('focus'));
+    await passar();
+    expect(api.situacao).toHaveBeenCalledOnce();
+
+    await passar(1);
+    window.dispatchEvent(new Event('focus'));
+    await passar();
+    expect(api.situacao).toHaveBeenCalledTimes(2);
+  });
+
+  it('revalida imediatamente quando o navegador anuncia pushsubscriptionchange, com assinatura presente', async () => {
+    api.situacao.mockResolvedValue({ ativa: true });
+    const serviceWorker = new EventTarget() as EventTarget & { getRegistration: () => Promise<unknown> };
+    serviceWorker.getRegistration = async () => ({ pushManager: { getSubscription } });
+    definir(navigator, 'serviceWorker', serviceWorker);
+    renderHook(() => useVinculoPush(1));
+    await passar();
+    expect(api.situacao).toHaveBeenCalledOnce();
+
+    serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'PUSH_SUBSCRIPTION_CHANGED' } }));
+    await passar();
+    expect(api.situacao).toHaveBeenCalledTimes(2);
+  });
+
+  it('revalida quando a permissão de notificações muda nas configurações do navegador', async () => {
+    api.situacao.mockResolvedValue({ ativa: true });
+    const permissao = new EventTarget() as PermissionStatus;
+    definir(navigator, 'permissions', { query: vi.fn().mockResolvedValue(permissao) });
+    renderHook(() => useVinculoPush(1));
+    await passar();
+    await act(async () => { await Promise.resolve(); });
+    expect(api.situacao).toHaveBeenCalledOnce();
+
+    permissao.dispatchEvent(new Event('change'));
+    await passar();
+    expect(api.situacao).toHaveBeenCalledTimes(2);
+  });
+
+  it('coalesce eventos simultâneos e executa uma nova conferência para alteração durante a consulta', async () => {
+    let concluir!: (valor: { ativa: boolean; vinculo?: string }) => void;
+    const pendente = new Promise<{ ativa: boolean; vinculo?: string }>((resolve) => { concluir = resolve; });
+    api.situacao.mockReturnValueOnce(pendente).mockResolvedValue({ ativa: true, vinculo: 'B'.repeat(43) });
+    const serviceWorker = new EventTarget() as EventTarget & { getRegistration: () => Promise<unknown> };
+    serviceWorker.getRegistration = async () => ({ pushManager: { getSubscription } });
+    definir(navigator, 'serviceWorker', serviceWorker);
+    renderHook(() => useVinculoPush(1));
+    await passar();
+    expect(api.situacao).toHaveBeenCalledOnce();
+
+    act(() => {
+      serviceWorker.dispatchEvent(new Event('controllerchange'));
+      serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'PUSH_SUBSCRIPTION_CHANGED' } }));
+      window.dispatchEvent(new Event('online'));
+    });
+    getSubscription.mockResolvedValue({ endpoint: 'https://push.exemplo/renovada', unsubscribe: vi.fn() });
+    expect(api.situacao).toHaveBeenCalledOnce();
+    await act(async () => { concluir({ ativa: true, vinculo: 'A'.repeat(43) }); });
+    await passar();
+    await passar();
+    expect(api.situacao).toHaveBeenCalledTimes(2);
+    expect(api.situacao.mock.calls[1][0]).toBe('https://push.exemplo/renovada');
+    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith('geracao-teste', 'B'.repeat(43), expect.any(AbortSignal));
+    expect(estadoPushMock.registrarVinculo).not.toHaveBeenCalledWith(
+      'geracao-teste', 'A'.repeat(43), expect.any(AbortSignal),
+    );
+  });
+
+  it('reinicia com a versão de sessão atual do mesmo usuário e descarta a resposta anterior', async () => {
+    let concluirAntiga!: (valor: { ativa: boolean; vinculo?: string }) => void;
+    const antiga = new Promise<{ ativa: boolean; vinculo?: string }>((resolve) => { concluirAntiga = resolve; });
+    api.situacao.mockReturnValueOnce(antiga).mockResolvedValueOnce({ ativa: true, vinculo: 'C'.repeat(43) });
+    const { rerender } = renderHook(({ versao }) => useVinculoPush(1, versao), { initialProps: { versao: 1 } });
+    await passar();
+    expect(api.situacao).toHaveBeenCalledOnce();
+    const sinalAntigo = api.situacao.mock.calls[0][1] as AbortSignal;
+
+    rerender({ versao: 2 });
+    await passar();
+    await passar();
+    expect(api.situacao).toHaveBeenCalledTimes(2);
+    expect(sinalAntigo.aborted).toBe(true);
+    await act(async () => { concluirAntiga({ ativa: true, vinculo: 'D'.repeat(43) }); });
+    await passar();
+    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith('geracao-teste', 'C'.repeat(43), expect.any(AbortSignal));
+    expect(estadoPushMock.registrarVinculo).not.toHaveBeenCalledWith(
+      'geracao-teste', 'D'.repeat(43), expect.any(AbortSignal),
+    );
   });
 
   it('com a tela escondida, espera ela reaparecer', async () => {

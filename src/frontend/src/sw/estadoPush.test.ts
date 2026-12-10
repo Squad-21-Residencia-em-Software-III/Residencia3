@@ -8,6 +8,7 @@ interface Registro {
   encerramento: boolean;
   recentes: number[];
   consentimento?: { usuarioId: number | null; ativo: boolean } | null;
+  recuperacao?: { usuarioId: number; status: string; atualizadoEm: number; reconciliadoEm?: number; tentarNovamenteEm?: number } | null;
 }
 interface Marcador { geracao: string; encerramento: boolean }
 const clone = <T,>(d: T): T => JSON.parse(JSON.stringify(d));
@@ -163,6 +164,34 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: null, ativo: false });
     expect(await aba.confirmarEncerramento()).toBe(true);
     expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: null, ativo: false });
+  });
+  it('mantém o último estado de recuperação consultável entre abas e filtra por conta', async () => {
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando')).toBe(true);
+    expect(await worker.lerRecuperacaoPush(7)).toMatchObject({ usuarioId: 7, status: 'recuperando' });
+    expect(await worker.lerRecuperacaoPush(8)).toBeNull();
+    expect(await worker.registrarRecuperacaoPush(7, 'aguardando-retry', { tentarNovamenteEm: Date.now() + 5_000 })).toBe(true);
+    expect(await aba.lerRecuperacaoPush(7)).toMatchObject({ usuarioId: 7, status: 'aguardando-retry' });
+  });
+  it('preserva o progresso consultável ao invalidar vínculo durante uma ativação', async () => {
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { manual: true })).toBe(true);
+    await aba.suspenderApresentacao(false);
+    expect(await worker.lerRecuperacaoPush(7)).toMatchObject({ usuarioId: 7, status: 'recuperando' });
+  });
+  it('não registra sucesso sem vínculo e consentimento válidos, nem reativa após opt-out', async () => {
+    expect(await aba.registrarRecuperacaoPush(7, 'ativa', { reconciliado: true })).toBe(false);
+    const estado = await aba.prepararEstadoPush();
+    expect(await aba.registrarVinculo(estado?.geracao, vinculo, new AbortController().signal)).toBe(true);
+    expect(await aba.salvarConsentimentoPush(7, true, estado?.geracao)).toBe(true);
+    expect(await aba.registrarRecuperacaoPush(7, 'ativa', { reconciliado: true })).toBe(true);
+    await aba.salvarConsentimentoPush(7, false);
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando')).toBe(false);
+    expect(await aba.registrarRecuperacaoPush(7, 'recuperando', { manual: true })).toBe(true);
+  });
+  it('ignora o resultado de recuperação de uma sessão já invalidada', async () => {
+    const sinal = new AbortController();
+    sinal.abort();
+    expect(await aba.registrarRecuperacaoPush(7, 'falha', { sinal: sinal.signal })).toBe(false);
+    expect(await aba.lerRecuperacaoPush(7)).toBeNull();
   });
   it('put síncrono que lança não impede a suspensão persistida no cache', async () => {
     const { dados } = ambiente;

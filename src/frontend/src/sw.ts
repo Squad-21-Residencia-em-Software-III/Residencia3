@@ -16,8 +16,10 @@ import {
 } from './sw/cacheMapasSw';
 import {
   extrairPayloadPush,
+  atrasoRetryAfter,
   interpretarDisponibilidadePush,
   lerReferenciaPush,
+  processarPushComDisponibilidade,
   tratarCliqueNotificacao,
   tratarEventoPush,
   tratarMensagemSw,
@@ -150,17 +152,20 @@ self.addEventListener('activate', (event) => {
   if (!PUSH_NO_BUILD) event.waitUntil(comTravaDeApresentacao(limparApresentacao));
 });
 
-async function pushDisponivel(): Promise<'ativo' | 'desativado' | 'desconhecido'> {
-  if (!PUSH_NO_BUILD) return interpretarDisponibilidadePush(false);
+async function pushDisponivel(timeoutMs: number): Promise<{ status: 'ativo' | 'desativado' | 'desconhecido'; tentarNovamenteEmMs?: number }> {
+  if (!PUSH_NO_BUILD) return { status: interpretarDisponibilidadePush(false) };
   try {
     const api = import.meta.env.VITE_API_URL ?? '/api';
     const resposta = await fetch(new URL(api + '/notificacoes/push-disponivel', self.location.origin), {
-      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12_000),
+      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!resposta.ok) return interpretarDisponibilidadePush(true, { ok: false });
-    return interpretarDisponibilidadePush(true, { ok: true, corpo: await resposta.json() });
+    if (resposta.status === 429) {
+      return { status: 'desconhecido', tentarNovamenteEmMs: atrasoRetryAfter(resposta.headers.get('Retry-After')) };
+    }
+    if (!resposta.ok) return { status: interpretarDisponibilidadePush(true, { ok: false }) };
+    return { status: interpretarDisponibilidadePush(true, { ok: true, corpo: await resposta.json() }) };
   } catch {
-    return interpretarDisponibilidadePush(true);
+    return { status: interpretarDisponibilidadePush(true) };
   }
 }
 
@@ -168,15 +173,9 @@ self.addEventListener('push', (event) => {
   const payload = extrairPayloadPush(event.data?.text());
   event.waitUntil((async () => {
     if (!payload.vinculo) return;
-    const disponivel = await pushDisponivel();
-    if (disponivel === 'desconhecido') return;
-    await comTravaDeApresentacao(async () => {
+    await processarPushComDisponibilidade(pushDisponivel, async () => comTravaDeApresentacao(async () => {
       const atual = await lerEstadoPush();
       if (!atual || atual.encerramento || atual.vinculo !== payload.vinculo) return;
-      if (disponivel === 'desativado') {
-        await limparApresentacao();
-        return;
-      }
       const id = payload.notificacao_id;
       if (id !== null && atual.recentes.includes(id)) return;
       const nav = self.navigator as WorkerNavigator & { setAppBadge?: () => Promise<void> };
@@ -213,6 +212,8 @@ self.addEventListener('push', (event) => {
           : undefined,
       });
       if (id !== null) await registrarRecebimento(atual.geracao, id);
+    }).then(() => undefined), async () => {
+      await comTravaDeApresentacao(limparApresentacao);
     });
   })());
 });
@@ -233,3 +234,4 @@ self.addEventListener('notificationclick', (event) => {
     });
   })());
 });
+

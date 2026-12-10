@@ -8,7 +8,13 @@ import { ApiError } from '../../services/api/http';
 import { notificacoesPushApi } from '../../services/api/notificacoesPushApi';
 import { marcarEncerramento } from '../../utils/encerramentoPush';
 import { invalidarOperacoesPush } from '../../utils/operacoesPush';
-import { lerConsentimentoPush } from '../../sw/estadoPush';
+import {
+  lerConsentimentoPush,
+  prepararEstadoPush,
+  registrarRecuperacaoPush,
+  registrarVinculo,
+  salvarConsentimentoPush,
+} from '../../sw/estadoPush';
 import { MemoryRouter } from 'react-router-dom';
 import { TemaProvider } from '../../contexts/TemaContext';
 import { ModalPreferenciasPwa } from './ModalPreferenciasPwa';
@@ -396,7 +402,7 @@ describe('Operações ao mesmo tempo', () => {
     unmount();
 
     const { aba: reaberta } = abrirAba();
-    expect(await reaberta.findByText('Verificando este aparelho...')).toBeInTheDocument();
+    expect(reaberta.getByText('Verificando este aparelho...')).toBeInTheDocument();
     await act(async () => registrar());
     expect(await reaberta.findByText('Ligados')).toBeInTheDocument();
     expect(navegador.assinar).toHaveBeenCalledOnce();
@@ -508,6 +514,22 @@ describe('Estado do aparelho', () => {
     navegador.permissao = 'granted';
     abrir();
     expect(await screen.findByText('Desligados')).toBeInTheDocument();
+    expect(api.situacao).not.toHaveBeenCalled();
+  });
+
+  it('lê falha de recuperação persistida ao montar e oferece ação manual sem ficar verificando', async () => {
+    navegador.permissao = 'granted';
+    const estado = await prepararEstadoPush();
+    expect(estado).not.toBeNull();
+    expect(await registrarVinculo(estado!.geracao, VINCULO_TESTE, new AbortController().signal)).toBe(true);
+    expect(await salvarConsentimentoPush(1, true, estado!.geracao)).toBe(true);
+    expect(await registrarRecuperacaoPush(1, 'falha')).toBe(true);
+
+    abrir();
+
+    expect(await screen.findByText(/A assinatura ainda não foi recuperada/)).toBeInTheDocument();
+    expect(await ligar()).toBeEnabled();
+    expect(screen.queryByText('Verificando este aparelho...')).not.toBeInTheDocument();
     expect(api.situacao).not.toHaveBeenCalled();
   });
 
