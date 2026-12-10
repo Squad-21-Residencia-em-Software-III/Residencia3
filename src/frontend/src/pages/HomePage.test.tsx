@@ -15,6 +15,11 @@ import type { AutorizacaoCapacidade, AutorizacaoEfetiva } from '../types/classes
 import type { SolicitacaoViagem } from '../types/solicitacao';
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
+vi.mock('../services/api/viagensApi', () => ({
+  viagensApi: {
+    listarOrdensPendentesSvo: vi.fn().mockResolvedValue([]),
+  },
+}));
 
 const quickModalCallbacks = vi.hoisted(() => ({
   solicitacao: [] as Array<() => Promise<void>>,

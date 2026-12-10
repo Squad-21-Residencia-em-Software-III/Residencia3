@@ -16,6 +16,7 @@ import {
 import { Button, Card, Badge, MetricCard, PageHeader, Alert } from '../components/ui';
 import { dashboardApi, type DashboardData } from '../services/api/dashboardApi';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
+import { viagensApi } from '../services/api/viagensApi';
 import { abastecimentosApi } from '../services/api/abastecimentosApi';
 import { multasApi } from '../services/api/multasApi';
 import type { NovaSolicitacaoApiInput, SolicitacaoViagem } from '../types/solicitacao';
@@ -177,6 +178,9 @@ export default function HomePage() {
   const [solicitacoesPendentes, setSolicitacoesPendentes] = useState<SolicitacaoViagem[]>([]);
   // SCRUM-318: aprovadas que ainda não viraram viagem; sem isso o gestor esquecia de agendar
   const [aguardandoAgendamento, setAguardandoAgendamento] = useState<SolicitacaoViagem[]>([]);
+  const [ordensSvoPendentes, setOrdensSvoPendentes] = useState<
+    Awaited<ReturnType<typeof viagensApi.listarOrdensPendentesSvo>>
+  >([]);
   const [carregando, setCarregando] = useState(true);
   const [carregandoFila, setCarregandoFila] = useState(true);
   const [erroMetricas, setErroMetricas] = useState<string | null>(null);
@@ -277,6 +281,7 @@ export default function HomePage() {
     setMetricasApi(null);
     setSolicitacoesPendentes([]);
     setAguardandoAgendamento([]);
+    setOrdensSvoPendentes([]);
     setErroMetricas(null);
     setErroSolicitacoes(null);
     setSolicitacaoEmAnalise(null);
@@ -309,10 +314,12 @@ export default function HomePage() {
     setErroMetricas(null);
     setErroSolicitacoes(null);
 
-    const [metricasRes, solicitacoesRes, aprovadasRes] = await Promise.allSettled([
+    const ehSvoSomente = !podeAnalisar && pode('viagens.alocarSvo');
+    const [metricasRes, solicitacoesRes, aprovadasRes, ordensSvoRes] = await Promise.allSettled([
       dashboardApi.consultar(),
       podeAnalisar ? solicitacoesApi.listar('PENDENTE_APROVACAO') : Promise.resolve([]),
       podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
+      ehSvoSomente ? viagensApi.listarOrdensPendentesSvo() : Promise.resolve([]),
     ]);
 
     if (!aindaAtual()) return;
@@ -324,9 +331,14 @@ export default function HomePage() {
       setErroMetricas('Não foi possível carregar os indicadores operacionais da frota.');
     }
 
-    if (solicitacoesRes.status === 'fulfilled' && aprovadasRes.status === 'fulfilled') {
+    if (
+      solicitacoesRes.status === 'fulfilled' &&
+      aprovadasRes.status === 'fulfilled' &&
+      ordensSvoRes.status === 'fulfilled'
+    ) {
       setSolicitacoesPendentes(solicitacoesRes.value);
       setAguardandoAgendamento(aprovadasRes.value);
+      setOrdensSvoPendentes(ordensSvoRes.value);
     } else {
       setSolicitacoesPendentes([]);
       setAguardandoAgendamento([]);
@@ -513,6 +525,81 @@ export default function HomePage() {
                 onClick={irPara('/veiculos', 'veiculos.detalhes')}
               />
             </div>
+
+            {/* Fila de Ordens SVO: para Gestor SVO sem aprovação administrativa */}
+            {operacaoSvoSomente && (
+              <Card className="flex flex-col p-5">
+                <div className="mb-4 flex items-center justify-between gap-2">
+                  <h2 className="m-0 font-display text-sm font-semibold text-text sm:text-base">
+                    Fila de Ordens SVO
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/viagens?aba=svo')}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs font-semibold text-primary transition-colors hover:underline"
+                  >
+                    Ver todas <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+
+                {carregando || carregandoFila ? (
+                  <div className="flex items-center justify-center px-4 py-8 text-center text-text-muted">
+                    <span className="text-sm">Carregando ordens SVO...</span>
+                  </div>
+                ) : erroSolicitacoes ? (
+                  <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-text-muted">
+                    <AlertTriangle size={32} className="mx-auto mb-2 block text-danger" />
+                    <p className="m-0 text-sm font-semibold text-text-strong">Falha na comunicação</p>
+                    <span className="mb-3 text-xs">{erroSolicitacoes}</span>
+                    <Button size="sm" variant="outline" onClick={() => void recarregarFila()}>
+                      Tentar novamente
+                    </Button>
+                  </div>
+                ) : ordensSvoPendentes.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-text-muted">
+                    <CheckCircle2 size={32} className="mx-auto mb-2 block text-success opacity-70" />
+                    <p className="m-0 text-sm font-semibold text-text-strong">Fila limpa</p>
+                    <span className="text-xs">Nenhuma ordem SVO aguardando alocação.</span>
+                  </div>
+                ) : (
+                  <div className="-mx-5 divide-y divide-divider border-t border-divider">
+                    {ordensSvoPendentes.slice(0, 4).map((o) => {
+                      const idOrdem = o.ordem_id ?? o.solicitacao_id;
+                      const confirmado = formatarDataHoraCurta(o.confirmado_em);
+                      return (
+                        <div
+                          key={`${o.solicitacao_id}-${o.ordem_id ?? 'p'}`}
+                          onClick={() => navigate('/viagens?aba=svo')}
+                          className="flex cursor-pointer items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-surface-hover"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-text-muted">#{idOrdem}</span>
+                              <span className="truncate text-sm font-semibold text-text">
+                                {o.destino}
+                              </span>
+                            </div>
+                            {confirmado && (
+                              <div className="mt-0.5 text-xs text-text-muted">Confirmada: {confirmado}</div>
+                            )}
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate('/viagens?aba=svo');
+                            }}
+                          >
+                            Alocar
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            )}
 
             {/* Fila de Aprovação: só para quem aprova e recusa */}
             {podeAnalisar && (
