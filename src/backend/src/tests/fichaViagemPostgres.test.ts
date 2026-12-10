@@ -188,6 +188,7 @@ describe.skipIf(!habilitado)('SCRUM-398: ficha individual SVO e complemento em P
         equipe_id: equipe1Id,
         usuario_id: integranteRevogado.id,
         designado_por: gestorSvoAssociado.id,
+        designado_em: new Date('2026-12-10T11:00:00Z'),
         revogado_em: new Date('2026-12-10T11:30:00Z'),
         revogado_por: gestorSvoAssociado.id,
       },
