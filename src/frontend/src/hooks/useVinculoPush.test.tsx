@@ -7,13 +7,22 @@ import { notificacoesPushApi } from '../services/api/notificacoesPushApi';
 import { marcarEncerramento } from '../utils/encerramentoPush';
 import { confirmarEncerramento } from '../sw/estadoPush';
 import { invalidarOperacoesPush } from '../utils/operacoesPush';
+import { suportaPush } from '../utils/pushNavegador';
 import { encerrarPushAoSair, useVinculoPush } from './useVinculoPush';
 
-vi.mock('../services/api/notificacoesPushApi', () => ({ notificacoesPushApi: { situacao: vi.fn(), cancelar: vi.fn() } }));
+vi.mock('../services/api/notificacoesPushApi', () => ({
+  notificacoesPushApi: { chavePublica: vi.fn(), assinar: vi.fn(), situacao: vi.fn(), cancelar: vi.fn() },
+}));
+const estadoPushMock = vi.hoisted(() => ({
+  lerConsentimentoPush: vi.fn(), prepararEstadoPush: vi.fn(), registrarVinculo: vi.fn(),
+  salvarConsentimentoPush: vi.fn(), suspenderApresentacao: vi.fn(),
+}));
 // Estes testes verificam a orquestração da assinatura; o IndexedDB/CacheStorage
 // são verificados separadamente em estadoPush.test.ts e barreiraPush.test.ts.
 vi.mock('../sw/estadoPush', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../sw/estadoPush')>(), confirmarEncerramento: vi.fn(),
+  ...await importOriginal<typeof import('../sw/estadoPush')>(),
+  confirmarEncerramento: vi.fn(),
+  ...estadoPushMock,
 }));
 
 const api = vi.mocked(notificacoesPushApi);
@@ -30,7 +39,14 @@ beforeEach(() => {
   localStorage.clear();
   invalidarOperacoesPush();
   vi.mocked(confirmarEncerramento).mockResolvedValue(true);
+  estadoPushMock.lerConsentimentoPush.mockResolvedValue(null);
+  estadoPushMock.prepararEstadoPush.mockResolvedValue({ geracao: 'geracao-teste', vinculo: null, encerramento: false, recentes: [] });
+  estadoPushMock.registrarVinculo.mockResolvedValue(true);
+  estadoPushMock.salvarConsentimentoPush.mockResolvedValue(true);
+  estadoPushMock.suspenderApresentacao.mockResolvedValue(undefined);
   RECURSOS_BACKEND.webPush = true;
+  api.chavePublica.mockResolvedValue({ publicKey: 'AQID' });
+  api.assinar.mockResolvedValue(undefined);
   api.cancelar.mockResolvedValue(undefined);
   unsubscribe.mockResolvedValue(true);
   getSubscription.mockResolvedValue({ endpoint: 'https://push.exemplo/a', unsubscribe });
@@ -43,7 +59,7 @@ afterEach(() => {
   vi.useRealTimers();
   Object.assign(RECURSOS_BACKEND, recursosOriginais);
   for (const nome of ['Notification', 'PushManager']) delete (window as unknown as Record<string, unknown>)[nome];
-  delete (navigator as unknown as Record<string, unknown>).serviceWorker;
+  for (const nome of ['serviceWorker', 'locks']) delete (navigator as unknown as Record<string, unknown>)[nome];
 });
 
 describe('Assinatura deixada por outra conta', () => {
@@ -89,6 +105,68 @@ describe('Assinatura deixada por outra conta', () => {
     encerrarPushAoSair('token-a');
     await Promise.resolve();
     expect(getSubscription).not.toHaveBeenCalled();
+  });
+});
+
+describe('Recuperação da assinatura perdida', () => {
+  it('recria a assinatura só para a conta que havia autorizado este aparelho', async () => {
+    const assinaturaNova = {
+      endpoint: 'https://push.exemplo/recuperada',
+      toJSON: () => ({ endpoint: 'https://push.exemplo/recuperada', keys: { p256dh: 'p256dh', auth: 'auth' } }),
+      unsubscribe: vi.fn().mockResolvedValue(true),
+    };
+    const assinarNoNavegador = vi.fn().mockResolvedValue(assinaturaNova);
+    const registro = { pushManager: { getSubscription, subscribe: assinarNoNavegador } };
+    definir(navigator, 'locks', { request: async (_nome: string, opcaoOuAcao: unknown, acao?: () => Promise<unknown>) => {
+      return (typeof opcaoOuAcao === 'function' ? opcaoOuAcao : acao as () => Promise<unknown>)();
+    } });
+    getSubscription.mockResolvedValue(null);
+    definir(navigator, 'serviceWorker', { getRegistration: async () => registro, ready: Promise.resolve(registro) });
+    expect(suportaPush()).toBe(true);
+    estadoPushMock.lerConsentimentoPush.mockResolvedValue({ usuarioId: 1, ativo: true });
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43) });
+
+    renderHook(() => useVinculoPush(1));
+    await waitFor(() => expect(api.assinar).toHaveBeenCalledOnce());
+
+    expect(assinarNoNavegador).toHaveBeenCalledOnce();
+    expect(api.assinar).toHaveBeenCalledExactlyOnceWith(
+      { endpoint: assinaturaNova.endpoint, keys: { p256dh: 'p256dh', auth: 'auth' } }, expect.any(AbortSignal),
+    );
+    expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith('geracao-teste', 'V'.repeat(43), expect.any(AbortSignal));
+    expect(estadoPushMock.salvarConsentimentoPush).toHaveBeenCalledWith(1, true, 'geracao-teste', expect.any(AbortSignal));
+  });
+
+  it.each([
+    [{ usuarioId: null, ativo: false }, 1],
+    [{ usuarioId: 1, ativo: true }, 2],
+  ])('não reutiliza consentimento de outro escopo (%j)', async (consentimento, usuarioId) => {
+    getSubscription.mockResolvedValue(null);
+    estadoPushMock.lerConsentimentoPush.mockResolvedValue(consentimento);
+    renderHook(() => useVinculoPush(usuarioId));
+    await waitFor(() => expect(estadoPushMock.lerConsentimentoPush).toHaveBeenCalled());
+    expect(api.chavePublica).not.toHaveBeenCalled();
+    expect(api.assinar).not.toHaveBeenCalled();
+  });
+
+  it('informa a aba quando uma tentativa de recuperação falha antes de criar a assinatura', async () => {
+    definir(navigator, 'locks', { request: async (_nome: string, opcaoOuAcao: unknown, acao?: () => Promise<unknown>) => {
+      return (typeof opcaoOuAcao === 'function' ? opcaoOuAcao : acao as () => Promise<unknown>)();
+    } });
+    getSubscription.mockResolvedValue(null);
+    estadoPushMock.lerConsentimentoPush.mockResolvedValue({ usuarioId: 1, ativo: true });
+    api.chavePublica.mockRejectedValue(new ApiError('Servidor indisponível.', 503));
+    expect(suportaPush()).toBe(true);
+    const recebeu = vi.fn();
+    window.addEventListener('fsph-push-change', recebeu);
+
+    const { unmount } = renderHook(() => useVinculoPush(1));
+    await waitFor(() => expect(recebeu).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: 'recuperacao-falhou' }),
+    ));
+
+    unmount();
+    window.removeEventListener('fsph-push-change', recebeu);
   });
 });
 
@@ -235,3 +313,4 @@ describe('Sair da conta', () => {
     expect(() => encerrarPushAoSair('token-a')).not.toThrow();
   });
 });
+

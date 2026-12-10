@@ -85,3 +85,16 @@ O transporte acrescenta `vinculo`, um identificador opaco de 43 caracteres calcu
 A migration `20261126143000_scrum_239_geracao_push.js` adiciona a geração do vínculo. Reassinatura idempotente preserva o vínculo. Reativação, mudança das chaves e recriação após cancelamento produzem um vínculo novo. Um resultado atrasado do transporte só altera a assinatura se a geração ainda for a mesma. Para implantar, aplicar a migration aditiva antes de atualizar o backend e confirmar o vínculo no PWA atualizado. Para reverter o aplicativo, reimplantar a versão anterior com a coluna aditiva ainda presente.
 
 Validação de 26/11/2026 em PostgreSQL 17 descartável. A instalação limpa aplicou as 31 migrations. O upgrade de 30 para 31 preservou os 12 registros de assinatura sintéticos, com hash `2e1a77f3ec9d9e097137b78b398d3b95` antes e depois para os campos originais. A nova geração iniciou em `1` nas 12 assinaturas.
+
+## Persistência e recuperação no aparelho
+
+O IndexedDB local guarda uma marca mínima de consentimento: id da conta que autorizou e se os alertas estão ativos. Não guarda token, endpoint nem chaves. Essa marca só permite tentar recuperar a assinatura; ela nunca prova titularidade. Para apresentar alertas, o front continua exigindo `subscribe/status` autenticado e o vínculo opaco confirmado pelo servidor.
+
+- Ao tocar em **Ligar alertas**, a marca ativa só é gravada depois que `subscribe` e a consulta autenticada de situação confirmam a assinatura da conta atual.
+- Ao desligar, a recusa desta conta é gravada antes de cancelar a assinatura. No logout, uma recusa global do aparelho é persistida para impedir que a conta seguinte herde o opt-in. É necessário ligar de novo manualmente após sair.
+- Se o navegador perder a assinatura, a aplicação tenta criar outra somente se a mesma conta tiver consentimento ativo e a permissão do navegador continuar concedida. Consulta a chave pública, cria ou reutiliza a assinatura local, registra-a com a sessão atual, consulta a situação novamente e só então grava o vínculo local. Uma assinatura existente que não pertença à conta é encerrada, nunca transferida.
+- A reconciliação roda ao entrar, ao recuperar foco/visibilidade ou conexão, após troca do controlador/service worker, mudança da permissão e sinal `pushsubscriptionchange`; usa espera crescente quando uma chamada falha. O evento do service worker apenas acelera a conferência. Foco, conexão e abertura continuam sendo os caminhos de recuperação se o navegador não emitir esse evento.
+- O service worker diferencia API ativa, API explicitamente desativada e estado desconhecido. Resposta válida `{ "ativo": false }` ou build com Push desligado limpa alertas existentes. Timeout, falha de rede/servidor ou resposta inválida não apaga o que já está visível e não autoriza mostrar o novo evento.
+
+Esta correção é apenas no front: não altera rotas, migrations, chaves VAPID nem dados da API. A validação automatizada cobre armazenamento, recuperação, titularidade, consentimento e falhas de disponibilidade. Homologação física em Android, computador e iPhone/iPad instalado ainda precisa ser executada em dispositivos reais; emulador e mock não substituem essa etapa.
+

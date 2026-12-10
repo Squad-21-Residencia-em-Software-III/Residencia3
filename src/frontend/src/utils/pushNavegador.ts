@@ -40,13 +40,11 @@ export function chaveEmBytes(chave: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(texto, (caractere) => caractere.charCodeAt(0));
 }
 
-/**
- * Sempre cria uma assinatura nova: a que já existir pode ser de outra conta usada neste aparelho
- * ou de uma chave VAPID antiga, e não deve ser transferida.
- */
-export async function criarAssinatura(chavePublica: string): Promise<PushSubscription> {
+/** Por padrão encerra a assinatura anterior; a recuperação só reutiliza após consentimento local da conta. */
+export async function criarAssinatura(chavePublica: string, reutilizarSeExistir = false): Promise<PushSubscription> {
   const { pushManager } = await registroPronto();
   const anterior = await pushManager.getSubscription();
+  if (anterior && reutilizarSeExistir) return anterior;
   if (anterior && !(await encerrarAssinatura(anterior.endpoint))) {
     throw new Error('Não foi possível encerrar a assinatura anterior deste aparelho. Tente de novo.');
   }
@@ -71,3 +69,4 @@ export function dadosDaAssinatura(assinatura: PushSubscription): AssinaturaPush 
   }
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
+

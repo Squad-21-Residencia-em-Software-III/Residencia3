@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   BADGE_NOTIFICACAO_PADRAO, ICONE_NOTIFICACAO_PADRAO, clienteEmPrimeiroPlano,
-  extrairPayloadPush, lerReferenciaPush, tratarCliqueNotificacao, tratarEventoPush, tratarMensagemSw,
+  extrairPayloadPush, interpretarDisponibilidadePush, lerReferenciaPush,
+  tratarCliqueNotificacao, tratarEventoPush, tratarMensagemSw,
 } from './logicaPushSw';
 
 const origem = 'https://frota.fsph.local';
@@ -12,6 +13,15 @@ const cliente = (url: string, focused = false, visibilityState = 'visible') => (
 });
 
 describe('validação de Push', () => {
+  it('distingue API explicitamente desligada de falha ou resposta inválida', () => {
+    expect(interpretarDisponibilidadePush(false)).toBe('desativado');
+    expect(interpretarDisponibilidadePush(true, { ok: true, corpo: { ativo: true } })).toBe('ativo');
+    expect(interpretarDisponibilidadePush(true, { ok: true, corpo: { ativo: false } })).toBe('desativado');
+    expect(interpretarDisponibilidadePush(true, { ok: false, corpo: { ativo: false } })).toBe('desconhecido');
+    expect(interpretarDisponibilidadePush(true, { ok: true, corpo: {} })).toBe('desconhecido');
+    expect(interpretarDisponibilidadePush(true)).toBe('desconhecido');
+  });
+
   it('aceita um contrato válido e descarta o destino fornecido pelo Push', () => {
     expect(extrairPayloadPush(JSON.stringify(dados))).toEqual({
       ...referencia, titulo: dados.titulo, corpo: dados.corpo, tag: dados.tag,
@@ -109,3 +119,4 @@ describe('apresentação e clique no Service Worker', () => {
     expect(skipWaiting).toHaveBeenCalledOnce();
   });
 });
+

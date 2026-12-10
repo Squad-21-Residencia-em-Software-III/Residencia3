@@ -6,6 +6,21 @@ export const TIPO_MSG_NAVEGAR_NOTIFICACAO = 'NAVEGAR_NOTIFICACAO';
 export const ICONE_NOTIFICACAO_PADRAO = '/assets/pwa-192x192.png';
 export const BADGE_NOTIFICACAO_PADRAO = '/assets/pwa-badge-72x72.png';
 
+export type DisponibilidadePush = 'ativo' | 'desativado' | 'desconhecido';
+
+/** Só uma resposta válida e explícita pode autorizar ou desativar a apresentação no Service Worker. */
+export function interpretarDisponibilidadePush(
+  permitidoNoBuild: boolean,
+  resposta?: { ok: boolean; corpo?: unknown },
+): DisponibilidadePush {
+  if (!permitidoNoBuild) return 'desativado';
+  if (!resposta?.ok || !resposta.corpo || typeof resposta.corpo !== 'object' || Array.isArray(resposta.corpo)) {
+    return 'desconhecido';
+  }
+  const ativo = (resposta.corpo as { ativo?: unknown }).ativo;
+  return ativo === true ? 'ativo' : ativo === false ? 'desativado' : 'desconhecido';
+}
+
 const TITULO_PADRAO = 'Frota FSPH';
 const CORPO_PADRAO = 'Você recebeu uma nova notificação.';
 
@@ -158,3 +173,4 @@ export function tratarMensagemSw(data: unknown, skipWaiting: () => void): boolea
   skipWaiting();
   return true;
 }
+

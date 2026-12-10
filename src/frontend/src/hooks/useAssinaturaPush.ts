@@ -1,4 +1,6 @@
-import { prepararEstadoPush, registrarVinculo, suspenderApresentacao } from '../sw/estadoPush';
+import {
+  lerConsentimentoPush, prepararEstadoPush, registrarVinculo, salvarConsentimentoPush, suspenderApresentacao,
+} from '../sw/estadoPush';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { notificacoesPushApi } from '../services/api/notificacoesPushApi';
@@ -14,6 +16,7 @@ import {
 import type { EstadoPermissao } from './usePermissoesDispositivo';
 
 const CANAL_PUSH = 'fsph_push';
+const ERRO_RECUPERACAO = 'A assinatura deste aparelho foi perdida. Toque em “Ligar alertas” para autorizar uma nova assinatura.';
 
 export type SituacaoPush = 'verificando' | 'indisponivel' | 'bloqueada' | 'inativa' | 'ativa' | 'falha';
 
@@ -51,6 +54,7 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
   const ultimaVerificacao = useRef(0);
   const usuarioAtual = useRef(usuarioId);
   const canal = useRef<BroadcastChannel | null>(null);
+  const recuperacaoFalhou = useRef(false);
 
   const verificar = useCallback(async () => {
     if (emAndamento.current) return;
@@ -69,19 +73,33 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
       await emSequencia(async () => {
         if (verificacao !== ultimaVerificacao.current) return;
         await cumprirEncerramentoAnterior();
+        if (usuarioId === undefined) return concluir('inativa');
+        const consentimento = await lerConsentimentoPush();
+        const desativado = consentimento?.ativo === false &&
+          (consentimento.usuarioId === null || consentimento.usuarioId === usuarioId);
+        if (desativado) return concluir('inativa');
         const assinatura = await assinaturaDoAparelho();
-        if (!assinatura) return concluir('inativa');
+        if (!assinatura) {
+          if (consentimento?.usuarioId === usuarioId && consentimento.ativo) {
+            return concluir(recuperacaoFalhou.current ? 'inativa' : 'verificando', recuperacaoFalhou.current ? ERRO_RECUPERACAO : null);
+          }
+          return concluir('inativa');
+        }
         const estado = await prepararEstadoPush();
         const { ativa, vinculo } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(assinatura.endpoint, s));
         if (ativa && verificacao === ultimaVerificacao.current && !(await registrarVinculo(estado?.geracao, vinculo, sinal))) {
           throw new Error('Não foi possível confirmar o vínculo local dos alertas.');
+        }
+        if (ativa && verificacao === ultimaVerificacao.current &&
+            !(await salvarConsentimentoPush(usuarioId, true, estado?.geracao, sinal)) && navigator.locks && globalThis.indexedDB) {
+          throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
         }
         concluir(ativa ? 'ativa' : 'inativa');
       });
     } catch (e) {
       concluir('falha', mensagemDeErro(e));
     }
-  }, [permissao]);
+  }, [permissao, usuarioId]);
   const verificarAtual = useRef(verificar);
   useEffect(() => {
     verificarAtual.current = verificar;
@@ -108,11 +126,23 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
     if (typeof BroadcastChannel === 'undefined') return;
     const aberto = new BroadcastChannel(CANAL_PUSH);
     canal.current = aberto;
-    aberto.onmessage = () => void verificarAtual.current();
+    aberto.onmessage = (evento) => {
+      recuperacaoFalhou.current = evento?.data === 'recuperacao-falhou';
+      void verificarAtual.current();
+    };
     return () => {
       canal.current = null;
       aberto.close();
     };
+  }, []);
+
+  useEffect(() => {
+    const aoMudarPush = (evento: Event) => {
+      recuperacaoFalhou.current = (evento as CustomEvent<unknown>).detail === 'recuperacao-falhou';
+      void verificarAtual.current();
+    };
+    window.addEventListener('fsph-push-change', aoMudarPush);
+    return () => window.removeEventListener('fsph-push-change', aoMudarPush);
   }, []);
 
   const executar = async (acao: (conferirSessao: () => void, sinal: AbortSignal) => Promise<SituacaoPush>) => {
@@ -126,6 +156,7 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
     emAndamento.current = true;
     ultimaVerificacao.current += 1;
     setOcupado(true);
+    recuperacaoFalhou.current = false;
     setErroAcao(null);
     try {
       const nova = await acao(conferirSessao, sinal);
@@ -156,6 +187,7 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
 
       return emSequencia<SituacaoPush>(async () => {
         conferirSessao();
+        if (usuarioId === undefined) throw new Error('Entre na sua conta para ligar os alertas.');
         await cumprirEncerramentoAnterior();
         const estado = await prepararEstadoPush();
         if (!estado) throw new Error('Armazenamento seguro de alertas indisponível. Tente novamente.');
@@ -165,6 +197,9 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
           const { ativa, vinculo } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(existente.endpoint, s));
           if (ativa) {
             if (!(await registrarVinculo(estado.geracao, vinculo, sinal))) throw new Error('Vínculo local não confirmado.');
+            if (!(await salvarConsentimentoPush(usuarioId, true, estado.geracao, sinal))) {
+              throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
+            }
             return 'ativa';
           }
         }
@@ -179,9 +214,13 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
           conferirSessao();
           const { vinculo } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(assinatura.endpoint, s));
           if (!(await registrarVinculo(estado.geracao, vinculo, sinal))) throw new Error('Vínculo local não confirmado.');
+          if (!(await salvarConsentimentoPush(usuarioId, true, estado.geracao, sinal))) {
+            throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
+          }
           conferirSessao();
         } catch (e) {
           // Sem o registro no servidor, ou com outra sessão, o aparelho não pode ficar assinado
+          await suspenderApresentacao(false);
           await desfazerAtivacao(assinatura.endpoint, token, e);
           throw e;
         }
@@ -190,12 +229,18 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
     });
 
   const desligar = () =>
-    executar((conferirSessao, sinal) =>
+    executar(async (conferirSessao, sinal) =>
       emSequencia<SituacaoPush>(async () => {
         conferirSessao();
+        if (usuarioId === undefined) throw new Error('Entre na sua conta para desligar os alertas.');
+        const consentimentoSalvo = await salvarConsentimentoPush(usuarioId, false);
+        if (!consentimentoSalvo) await suspenderApresentacao(true);
         await suspenderApresentacao(false);
         const assinatura = await assinaturaDoAparelho();
-        if (!assinatura) return 'inativa';
+        if (!assinatura) {
+          if (!consentimentoSalvo) await cumprirEncerramento();
+          return 'inativa';
+        }
         const { endpoint } = assinatura;
         const [noServidor, noAparelho] = await Promise.allSettled([
           comLimite(sinal, (signal) => notificacoesPushApi.cancelar(endpoint, { signal })),
@@ -204,9 +249,11 @@ export function useAssinaturaPush({ usuarioId, online, permissao, solicitarPermi
         // Um dos dois já basta para os alertas pararem de chegar
         const encerradaNoAparelho = noAparelho.status === 'fulfilled' && noAparelho.value;
         if (noServidor.status === 'rejected' && !encerradaNoAparelho) throw noServidor.reason;
+        if (!consentimentoSalvo) await cumprirEncerramento();
         return 'inativa';
       }),
     );
 
   return { situacao, ocupado, erro: erroAcao ?? erroConferencia, verificar, ligar, desligar };
 }
+

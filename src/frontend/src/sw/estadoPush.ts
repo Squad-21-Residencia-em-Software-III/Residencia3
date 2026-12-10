@@ -10,11 +10,12 @@ interface EstadoPush {
   vinculo: string | null;
   encerramento: boolean;
   recentes: number[];
+  consentimento?: { usuarioId: number | null; ativo: boolean } | null;
   badge?: number;
   badgeConsultadoEm?: number;
 }
 
-const INICIAL: EstadoPush = { geracao: 'inicial', vinculo: null, encerramento: false, recentes: [] };
+const INICIAL: EstadoPush = { geracao: 'inicial', vinculo: null, encerramento: false, recentes: [], consentimento: null };
 const BANCO = 'fsph-push';
 const CHAVE = 'dispositivo';
 let conexao: Promise<IDBDatabase> | undefined;
@@ -51,9 +52,10 @@ async function estado(alterar?: (atual: EstadoPush) => EstadoPush): Promise<Esta
     req.onerror = () => reject(req.error ?? new Error('Falha na leitura de alertas.'));
     req.onsuccess = () => {
       try {
-        const atual: EstadoPush = req.result ?? INICIAL;
+        const salvo = req.result as Partial<EstadoPush> | undefined;
+        const atual: EstadoPush = salvo ? { ...INICIAL, ...salvo, consentimento: salvo.consentimento ?? null } : INICIAL;
         valor = alterar ? alterar(atual) : atual;
-        if (valor !== atual) store.put(valor, CHAVE);
+        if (alterar && valor !== atual) store.put(valor, CHAVE);
       } catch (erro) {
         // Uma exceção síncrona no callback (ex.: put/clone/estado da
         // transação) não pode deixar a promessa aguardando indefinidamente.
@@ -80,6 +82,31 @@ export async function lerEstadoPush(): Promise<EstadoPush | null> {
   return atual;
 }
 
+/**
+ * O consentimento não é uma credencial. Ele registra apenas que esta conta autorizou
+ * a inscrição neste contexto do navegador; a titularidade ainda é sempre validada na API.
+ */
+export async function lerConsentimentoPush() {
+  return (await estado().catch(() => null))?.consentimento ?? null;
+}
+
+export async function salvarConsentimentoPush(
+  usuarioId: number,
+  ativo: boolean,
+  geracao?: string,
+  sinal?: AbortSignal,
+): Promise<boolean> {
+  if (!Number.isSafeInteger(usuarioId) || usuarioId <= 0 || sinal?.aborted) return false;
+  return (await comTravaDeApresentacao(async () => {
+    const atual = await estado();
+    if (sinal?.aborted || atual.encerramento) return false;
+    if (ativo && (!geracao || atual.geracao !== geracao || !atual.vinculo)) return false;
+    await estado((a) => sinal?.aborted ? a : { ...a, consentimento: { usuarioId, ativo } });
+    const final = await estado();
+    return !sinal?.aborted && final.consentimento?.usuarioId === usuarioId && final.consentimento.ativo === ativo;
+  })) === true;
+}
+
 /** Antes da prova autenticada, prepara a geração das duas armazenagens. */
 export async function prepararEstadoPush(): Promise<EstadoPush | null> {
   const preparado = await comTravaDeApresentacao(async () => {
@@ -94,7 +121,9 @@ export async function prepararEstadoPush(): Promise<EstadoPush | null> {
     }
     if (!barreira || barreira.encerramento || encerramentoPendenteEmMemoria()) return null;
     if (atual.geracao !== barreira.geracao) {
-      await estado((a) => a.encerramento ? a : { ...INICIAL, geracao: barreira.geracao });
+      await estado((a) => a.encerramento ? a : {
+        ...INICIAL, geracao: barreira.geracao, consentimento: a.consentimento ?? atual.consentimento ?? null,
+      });
     }
     const novo = await lerEstadoPush();
     return novo?.geracao === barreira.geracao && !novo.encerramento ? novo : null;
@@ -122,7 +151,10 @@ export async function suspenderApresentacao(encerramento: boolean) {
     try { navigator.serviceWorker.controller?.postMessage(pedido); } catch { /* Persistências independentes abaixo. */ }
   }
   const invalidar = estado((atual) => ({
-    ...INICIAL, geracao: pedido.geracao, encerramento: encerramento || atual.encerramento,
+    ...INICIAL,
+    geracao: pedido.geracao,
+    encerramento: encerramento || atual.encerramento,
+    consentimento: encerramento ? { usuarioId: null, ativo: false } : atual.consentimento ?? null,
   }));
   const marcador = suspenderBarreira(pedido);
   const limpar = async () => {
@@ -139,6 +171,7 @@ export async function suspenderApresentacao(encerramento: boolean) {
 export async function confirmarEncerramento(): Promise<boolean> {
   // Chamado dentro do lock da assinatura, depois de remover a assinatura antiga.
   return (await comTravaDeApresentacao(async () => {
+    const consentimento = (await estado().catch(() => null))?.consentimento ?? { usuarioId: null, ativo: false };
     let barreira = await lerBarreira() ?? await iniciarBarreira();
     if (!barreira) {
       // A remoção da assinatura já ocorreu. Repetir a marca antes de liberar.
@@ -147,7 +180,7 @@ export async function confirmarEncerramento(): Promise<boolean> {
     }
     if (!barreira) return false;
     const geracao = crypto.randomUUID();
-    await estado(() => ({ ...INICIAL, geracao }));
+    await estado(() => ({ ...INICIAL, geracao, consentimento: consentimento.ativo ? { ...consentimento, ativo: false } : consentimento }));
     if (!(await concluirBarreira(barreira.geracao, geracao))) return false;
     const atual = await lerEstadoPush();
     return atual?.geracao === geracao && !atual.encerramento && atual.vinculo === null;
@@ -179,3 +212,4 @@ export async function atualizarBadgeDoVinculo(
       : a);
   });
 }
+

@@ -8,6 +8,7 @@ import { ApiError } from '../../services/api/http';
 import { notificacoesPushApi } from '../../services/api/notificacoesPushApi';
 import { marcarEncerramento } from '../../utils/encerramentoPush';
 import { invalidarOperacoesPush } from '../../utils/operacoesPush';
+import { lerConsentimentoPush } from '../../sw/estadoPush';
 import { MemoryRouter } from 'react-router-dom';
 import { TemaProvider } from '../../contexts/TemaContext';
 import { ModalPreferenciasPwa } from './ModalPreferenciasPwa';
@@ -171,6 +172,7 @@ describe('Ligar e desligar neste aparelho', () => {
       { endpoint: 'https://push.exemplo/novo', keys: { p256dh: 'chave-p256dh', auth: 'chave-auth' } },
       expect.any(AbortSignal),
     );
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: true });
     expect(screen.getByText('Ligados')).toBeInTheDocument();
   });
 
@@ -249,6 +251,7 @@ describe('Ligar e desligar neste aparelho', () => {
       'https://push.exemplo/atual', { signal: expect.any(AbortSignal) },
     );
     expect(assinatura.unsubscribe).toHaveBeenCalledOnce();
+    expect(await lerConsentimentoPush()).toEqual({ usuarioId: 1, ativo: false });
   });
 
   it('desliga no aparelho mesmo se o servidor falhar', async () => {

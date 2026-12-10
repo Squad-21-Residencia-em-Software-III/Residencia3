@@ -16,6 +16,7 @@ import {
 } from './sw/cacheMapasSw';
 import {
   extrairPayloadPush,
+  interpretarDisponibilidadePush,
   lerReferenciaPush,
   tratarCliqueNotificacao,
   tratarEventoPush,
@@ -122,6 +123,19 @@ self.addEventListener('message', (event) => {
   tratarMensagemSw(event.data, () => event.waitUntil(self.skipWaiting()));
 });
 
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    const abas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const aba of abas) {
+      try {
+        if (new URL(aba.url).origin === self.location.origin) {
+          aba.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' });
+        }
+      } catch { /* A reconciliação ao abrir/retomar a aplicação continua disponível. */ }
+    }
+  })().catch(() => undefined));
+});
+
 const flagPushNoBuild = import.meta.env.VITE_WEB_PUSH_ATIVO;
 const PUSH_NO_BUILD =
   flagPushNoBuild === undefined || flagPushNoBuild === '' ? true : flagPushNoBuild === 'true';
@@ -136,16 +150,17 @@ self.addEventListener('activate', (event) => {
   if (!PUSH_NO_BUILD) event.waitUntil(comTravaDeApresentacao(limparApresentacao));
 });
 
-async function pushDisponivel() {
-  if (!PUSH_NO_BUILD) return false;
+async function pushDisponivel(): Promise<'ativo' | 'desativado' | 'desconhecido'> {
+  if (!PUSH_NO_BUILD) return interpretarDisponibilidadePush(false);
   try {
     const api = import.meta.env.VITE_API_URL ?? '/api';
     const resposta = await fetch(new URL(api + '/notificacoes/push-disponivel', self.location.origin), {
-      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(5000),
+      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(12_000),
     });
-    return resposta.ok && (await resposta.json())?.ativo === true;
+    if (!resposta.ok) return interpretarDisponibilidadePush(true, { ok: false });
+    return interpretarDisponibilidadePush(true, { ok: true, corpo: await resposta.json() });
   } catch {
-    return false;
+    return interpretarDisponibilidadePush(true);
   }
 }
 
@@ -154,10 +169,11 @@ self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
     if (!payload.vinculo) return;
     const disponivel = await pushDisponivel();
+    if (disponivel === 'desconhecido') return;
     await comTravaDeApresentacao(async () => {
       const atual = await lerEstadoPush();
       if (!atual || atual.encerramento || atual.vinculo !== payload.vinculo) return;
-      if (!disponivel) {
+      if (disponivel === 'desativado') {
         await limparApresentacao();
         return;
       }

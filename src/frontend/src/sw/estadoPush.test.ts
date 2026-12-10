@@ -2,7 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const vinculo = 'A'.repeat(43);
-interface Registro { geracao: string; vinculo: string | null; encerramento: boolean; recentes: number[] }
+interface Registro {
+  geracao: string;
+  vinculo: string | null;
+  encerramento: boolean;
+  recentes: number[];
+  consentimento?: { usuarioId: number | null; ativo: boolean } | null;
+}
 interface Marcador { geracao: string; encerramento: boolean }
 const clone = <T,>(d: T): T => JSON.parse(JSON.stringify(d));
 
@@ -140,6 +146,24 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect(await aba.registrarVinculo(novo?.geracao, 'B'.repeat(43), new AbortController().signal)).toBe(true);
     expect((await aba.lerEstadoPush())?.vinculo).toBe('B'.repeat(43));
   });
+  it('preserva o consentimento ao rotacionar a geração e registra a recusa explícita', async () => {
+    const atual = await aba.prepararEstadoPush();
+    expect(await aba.salvarConsentimentoPush(7, true, atual?.geracao)).toBe(true);
+    await aba.suspenderApresentacao(false);
+    expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: 7, ativo: true });
+
+    const nova = await aba.prepararEstadoPush();
+    expect(nova?.geracao).not.toBe(atual?.geracao);
+    expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: 7, ativo: true });
+    expect(await aba.salvarConsentimentoPush(7, false)).toBe(true);
+    expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: 7, ativo: false });
+  });
+  it('logout grava opt-out global e não o converte em consentimento de outra conta', async () => {
+    await aba.suspenderApresentacao(true);
+    expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: null, ativo: false });
+    expect(await aba.confirmarEncerramento()).toBe(true);
+    expect(await aba.lerConsentimentoPush()).toEqual({ usuarioId: null, ativo: false });
+  });
   it('put síncrono que lança não impede a suspensão persistida no cache', async () => {
     const { dados } = ambiente;
     expect((await aba.lerEstadoPush())?.vinculo).toBe(vinculo);
@@ -163,3 +187,4 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect(await aba.registrarVinculo(A, vinculo, new AbortController().signal)).toBe(false);
   });
 });
+
