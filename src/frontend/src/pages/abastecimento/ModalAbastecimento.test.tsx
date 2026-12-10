@@ -8,7 +8,7 @@ import { motoristasApi } from '../../services/api/motoristasApi';
 const mockUseAuth = vi.fn();
 
 function preencherAbastecimento() {
-  fireEvent.change(screen.getByLabelText(/Hodômetro/), { target: { value: '45200' } });
+  fireEvent.change(screen.getByLabelText(/Odômetro/), { target: { value: '45200' } });
   fireEvent.change(screen.getByLabelText(/Litros/), { target: { value: '45,5' } });
   fireEvent.change(screen.getByLabelText(/Valor por Litro/), { target: { value: '6,19' } });
   fireEvent.change(screen.getByLabelText(/Posto de Combustível/), { target: { value: 'Posto Central' } });
@@ -142,7 +142,7 @@ describe('ModalAbastecimento', () => {
 
     await act(async () => rejeitarPrimeiroEnvio?.(new Error('Falha ao salvar')));
     expect(await screen.findByText('Falha ao salvar')).toBeInTheDocument();
-    expect(screen.getByLabelText(/Hodômetro/)).toHaveValue(45200);
+    expect(screen.getByLabelText(/Odômetro/)).toHaveValue(45200);
     expect(screen.getByLabelText(/Litros/)).toHaveValue('45,5');
     expect(screen.getByLabelText(/Valor por Litro/)).toHaveValue('6,19');
     expect(screen.getByLabelText(/Posto de Combustível/)).toHaveValue('Posto Central');
@@ -174,7 +174,7 @@ describe('ModalAbastecimento', () => {
     fireEvent.click(screen.getByRole('button', { name: /Salvar Abastecimento/i }));
 
     expect(await screen.findByText('Falha ao salvar')).toBeInTheDocument();
-    expect(screen.getByLabelText(/Hodômetro/)).toHaveValue(45200);
+    expect(screen.getByLabelText(/Odômetro/)).toHaveValue(45200);
     expect(screen.getByLabelText(/Posto de Combustível/)).toHaveValue('Posto Central');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
