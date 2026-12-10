@@ -341,6 +341,40 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
     });
   });
 
+  it('abre um deep link legado identificado somente pela solicitação', async () => {
+    api.listar.mockResolvedValue([
+      { ...viagem(8, 'ADMINISTRATIVA', 'Unidade legado'), solicitacao_id: 8 },
+    ]);
+    abrir('/viagens?solicitacao=8&origem=legado');
+
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText('Unidade legado')).toBeInTheDocument();
+    await waitFor(() => {
+      const [, search = ''] = screen.getByTestId('localizacao-atual').textContent?.split('?') ?? [];
+      const params = new URLSearchParams(search);
+      expect(params.get('aba')).toBe('administrativo');
+      expect(params.get('origem')).toBe('legado');
+      expect(params.has('viagem')).toBe(false);
+      expect(params.has('solicitacao')).toBe(false);
+    });
+  });
+
+  it('mostra resposta neutra e consome um identificador de viagem inexistente', async () => {
+    api.listar.mockResolvedValue([viagem(7, 'ADMINISTRATIVA', 'Outra viagem')]);
+    abrir('/viagens?aba=administrativo&viagem=99&origem=legado');
+
+    expect(await screen.findByText('Viagem indisponível para consulta.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => {
+      const [, search = ''] = screen.getByTestId('localizacao-atual').textContent?.split('?') ?? [];
+      const params = new URLSearchParams(search);
+      expect(params.get('aba')).toBe('administrativo');
+      expect(params.get('origem')).toBe('legado');
+      expect(params.has('viagem')).toBe(false);
+      expect(params.has('solicitacao')).toBe(false);
+    });
+  });
+
   it('não expõe uma viagem SVO com o mesmo identificador pelo link administrativo', async () => {
     sessao.perfil = 'GESTOR_SVO';
     api.listar.mockResolvedValue([viagem(7, 'SVO', 'Rua das Flores, 10')]);
@@ -368,6 +402,39 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
       '/viagens?aba=administrativo&viagem=7&solicitacao=7&origem=home',
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('preserva o alvo após falha transitória e abre o drawer correto após tentar novamente', async () => {
+    api.listar
+      .mockRejectedValueOnce(new Error('Falha temporária'))
+      .mockResolvedValueOnce([
+        { ...viagem(7, 'ADMINISTRATIVA', 'Hospital após retry'), solicitacao_id: 7 },
+        { ...viagem(7, 'SVO', 'Rua SVO que não deve abrir'), solicitacao_id: 7 },
+      ]);
+    const user = userEvent.setup();
+    abrir('/viagens?aba=administrativo&viagem=7&solicitacao=7&origem=solicitacoes&filtro=preservado');
+
+    expect(await screen.findByText('Falha temporária')).toBeInTheDocument();
+    expect(screen.getByTestId('localizacao-atual')).toHaveTextContent(
+      '/viagens?aba=administrativo&viagem=7&solicitacao=7&origem=solicitacoes&filtro=preservado',
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    const drawer = await screen.findByRole('dialog');
+    expect(within(drawer).getByText('Hospital após retry')).toBeInTheDocument();
+    expect(within(drawer).queryByText('Rua SVO que não deve abrir')).not.toBeInTheDocument();
+    expect(api.listar).toHaveBeenCalledTimes(2);
+
+    await waitFor(() => {
+      const [, search = ''] = screen.getByTestId('localizacao-atual').textContent?.split('?') ?? [];
+      const params = new URLSearchParams(search);
+      expect(params.get('aba')).toBe('administrativo');
+      expect(params.get('origem')).toBe('solicitacoes');
+      expect(params.get('filtro')).toBe('preservado');
+      expect(params.has('viagem')).toBe(false);
+      expect(params.has('solicitacao')).toBe(false);
+    });
   });
 });
 

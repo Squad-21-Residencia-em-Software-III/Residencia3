@@ -7,9 +7,11 @@ import { dashboardApi } from '../services/api/dashboardApi';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
 import { abastecimentosApi } from '../services/api/abastecimentosApi';
 import { multasApi } from '../services/api/multasApi';
+import { manutencoesApi } from '../services/api/manutencoesApi';
 import { useAuth } from '../contexts/AuthContext';
 import { PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
+import type { AutorizacaoCapacidade, AutorizacaoEfetiva } from '../types/classesAcesso';
 import type { SolicitacaoViagem } from '../types/solicitacao';
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
@@ -19,14 +21,61 @@ const quickModalCallbacks = vi.hoisted(() => ({
   abastecimento: [] as Array<() => Promise<void>>,
   multa: [] as Array<() => Promise<void>>,
   manutencao: [] as Array<() => Promise<void>>,
-  manutencaoPendente: null as Promise<any> | null,
+  fechamento: {
+    solicitacao: [] as Array<() => void>,
+    abastecimento: [] as Array<() => void>,
+    multa: [] as Array<() => void>,
+    manutencao: [] as Array<() => void>,
+  },
 }));
 
-function logarComo(perfil: Perfil, id = 1, versaoSessao = 1) {
+function autorizacaoHome(capacidadeRevogada?: string, versao = 1): AutorizacaoEfetiva {
+  const concessoes = [
+    ['dashboard.indicadores', 'GLOBAL'],
+    ['solicitacoes_adm.aprovar', 'ADM'],
+    ['solicitacoes_adm.criar', 'ADM'],
+    ['viagens.agendar', 'ADM'],
+    ['abastecimentos.criar', 'GLOBAL'],
+    ['multas.criar', 'GLOBAL'],
+    ['manutencoes.criar', 'GLOBAL'],
+  ] as const;
+  const capacidades: AutorizacaoCapacidade[] = concessoes
+    .filter(([codigo]) => codigo !== capacidadeRevogada)
+    .map(([codigo, operacao]) => ({
+      codigo,
+      modulo: codigo.split('.')[0],
+      operacao,
+      alcance: 'GLOBAL',
+      reservada: false,
+    }));
+  return {
+    modo: 'RBAC_DINAMICO',
+    versao_autorizacao: versao,
+    classe: {
+      id: 91,
+      nome: 'Classe temporária',
+      codigo_legado: null,
+      versao_permissoes: 1,
+      protegida: false,
+    },
+    operacoes: ['GLOBAL', 'ADM', 'SVO'],
+    associado_svo: true,
+    capacidades,
+    condicionadas: [],
+  };
+}
+
+function logarComo(
+  perfil: Perfil,
+  id = 1,
+  versaoSessao = 1,
+  autorizacao?: AutorizacaoEfetiva,
+) {
   vi.mocked(useAuth).mockReturnValue({
     usuario: { id, nome: 'Ana Paula Lima', email: 'ana@exemplo.com', perfil } as Usuario,
     geracaoSessao: `sessao-${id}`,
     versaoSessao,
+    ...(autorizacao === undefined ? {} : { autorizacao }),
     carregando: false,
     login: vi.fn(),
     logout: vi.fn(),
@@ -57,6 +106,7 @@ vi.mock('./solicitacoes/ModalNovaSolicitacao', () => ({
   ModalNovaSolicitacao: ({ onClose, onSalvar }: any) => {
     const concluir = async () => { await onSalvar({}); onClose(); };
     quickModalCallbacks.solicitacao.push(concluir);
+    quickModalCallbacks.fechamento.solicitacao.push(onClose);
     return <div role="dialog" aria-label="Mock Nova Solicitação">
       <button type="button" onClick={() => void quickModalCallbacks.solicitacao[0]?.()}>Concluir operação antiga</button>
     </div>;
@@ -67,6 +117,7 @@ vi.mock('./abastecimento/ModalAbastecimento', () => ({
   ModalAbastecimento: ({ onClose, onSalvar }: any) => {
     const concluir = async () => { await onSalvar({}); onClose(); };
     quickModalCallbacks.abastecimento.push(concluir);
+    quickModalCallbacks.fechamento.abastecimento.push(onClose);
     return <div role="dialog" aria-label="Mock Registrar Abastecimento">
       <button type="button" onClick={() => void quickModalCallbacks.abastecimento[0]?.()}>Concluir operação antiga</button>
     </div>;
@@ -77,6 +128,7 @@ vi.mock('./multas/ModalMulta', () => ({
   ModalMulta: ({ onClose, onSalvar }: any) => {
     const concluir = async () => { await onSalvar({}); onClose(); };
     quickModalCallbacks.multa.push(concluir);
+    quickModalCallbacks.fechamento.multa.push(onClose);
     return <div role="dialog" aria-label="Mock Registrar Multa">
       <button type="button" onClick={() => void quickModalCallbacks.multa[0]?.()}>Concluir operação antiga</button>
     </div>;
@@ -86,11 +138,12 @@ vi.mock('./multas/ModalMulta', () => ({
 vi.mock('./manutencoes/ModalNovaManutencao', () => ({
   ModalNovaManutencao: ({ onClose, onSalvo }: any) => {
     const concluir = async () => {
-      const criada = await quickModalCallbacks.manutencaoPendente;
+      const criada = await manutencoesApi.criar({} as any);
       onSalvo(criada);
       onClose();
     };
     quickModalCallbacks.manutencao.push(concluir);
+    quickModalCallbacks.fechamento.manutencao.push(onClose);
     return <div role="dialog" aria-label="Mock Nova Manutenção">
       <button type="button" onClick={() => void quickModalCallbacks.manutencao[0]?.()}>Concluir operação antiga</button>
     </div>;
@@ -122,6 +175,48 @@ function adiavel<T>() {
   return { promessa, resolver };
 }
 
+const casosModalRapido = [
+  {
+    nome: 'solicitação', tipo: 'solicitacao', atalho: 'Nova Solicitação', dialogo: 'Mock Nova Solicitação',
+    capacidade: 'solicitacoes_adm.criar', idSucesso: 101,
+  },
+  {
+    nome: 'abastecimento', tipo: 'abastecimento', atalho: 'Registrar Abastecimento', dialogo: 'Mock Registrar Abastecimento',
+    capacidade: 'abastecimentos.criar', idSucesso: 102,
+  },
+  {
+    nome: 'multa', tipo: 'multa', atalho: 'Registrar Multa', dialogo: 'Mock Registrar Multa',
+    capacidade: 'multas.criar', idSucesso: 103,
+  },
+  {
+    nome: 'manutenção', tipo: 'manutencao', atalho: 'Nova Manutenção', dialogo: 'Mock Nova Manutenção',
+    capacidade: 'manutencoes.criar', idSucesso: 104,
+  },
+] as const;
+
+type TipoModalRapido = (typeof casosModalRapido)[number]['tipo'];
+
+function adiarMutacaoModal(tipo: TipoModalRapido, promessa: Promise<any>) {
+  if (tipo === 'solicitacao') vi.mocked(solicitacoesApi.criar).mockReturnValueOnce(promessa as any);
+  else if (tipo === 'abastecimento') vi.mocked(abastecimentosApi.criar).mockReturnValueOnce(promessa as any);
+  else if (tipo === 'multa') vi.mocked(multasApi.criar).mockReturnValueOnce(promessa as any);
+  else vi.mocked(manutencoesApi.criar).mockReturnValueOnce(promessa as any);
+}
+
+function verificarMutacaoModalIniciada(tipo: TipoModalRapido) {
+  if (tipo === 'solicitacao') expect(solicitacoesApi.criar).toHaveBeenCalledTimes(1);
+  else if (tipo === 'abastecimento') expect(abastecimentosApi.criar).toHaveBeenCalledTimes(1);
+  else if (tipo === 'multa') expect(multasApi.criar).toHaveBeenCalledTimes(1);
+  else expect(manutencoesApi.criar).toHaveBeenCalledTimes(1);
+}
+
+function feedbackDaMutacao(tipo: TipoModalRapido, id: number) {
+  if (tipo === 'solicitacao') return `Solicitação #${id} cadastrada com sucesso! Aguardando análise.`;
+  if (tipo === 'abastecimento') return `Abastecimento ABS-${String(id).padStart(4, '0')} registrado com sucesso!`;
+  if (tipo === 'multa') return `Multa #${id} registrada com sucesso!`;
+  return `Manutenção #${id} registrada com sucesso!`;
+}
+
 function LocalAtual() {
   const local = useLocation();
   return <div data-testid="local">{local.pathname + local.search}</div>;
@@ -149,7 +244,7 @@ describe('HomePage (Central de Operações)', () => {
     quickModalCallbacks.abastecimento.length = 0;
     quickModalCallbacks.multa.length = 0;
     quickModalCallbacks.manutencao.length = 0;
-    quickModalCallbacks.manutencaoPendente = null;
+    Object.values(quickModalCallbacks.fechamento).forEach((fechar) => { fechar.length = 0; });
     logarComo(PERFIS.GESTOR_FROTA);
     vi.mocked(dashboardApi.consultar).mockResolvedValue({
       periodo: { inicio: null, fim: null },
@@ -209,7 +304,7 @@ describe('HomePage (Central de Operações)', () => {
     if (tipo === 'solicitacao') vi.mocked(solicitacoesApi.criar).mockReturnValueOnce(operacao.promessa as any);
     if (tipo === 'abastecimento') vi.mocked(abastecimentosApi.criar).mockReturnValueOnce(operacao.promessa as any);
     if (tipo === 'multa') vi.mocked(multasApi.criar).mockReturnValueOnce(operacao.promessa as any);
-    if (tipo === 'manutencao') quickModalCallbacks.manutencaoPendente = operacao.promessa;
+    if (tipo === 'manutencao') vi.mocked(manutencoesApi.criar).mockReturnValueOnce(operacao.promessa as any);
 
     const view = renderComRotas();
     await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
@@ -232,6 +327,63 @@ describe('HomePage (Central de Operações)', () => {
     expect(screen.queryByText(/registrad[ao] com sucesso|cadastrada com sucesso/i)).not.toBeInTheDocument();
     expect(dashboardApi.consultar).toHaveBeenCalledTimes(consultasAposReabrir);
   });
+
+  it.each(casosModalRapido)(
+    'descarta a conclusão de $nome após revogação da capacidade na mesma conta',
+    async ({ tipo, atalho, dialogo, capacidade }) => {
+      const pendente = adiavel<any>();
+      adiarMutacaoModal(tipo, pendente.promessa);
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, autorizacaoHome());
+      const view = renderComRotas();
+      const user = userEvent.setup();
+
+      await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+      expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
+      const conclusaoAntiga = quickModalCallbacks[tipo].at(-1)!();
+      verificarMutacaoModalIniciada(tipo);
+
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, autorizacaoHome(capacidade, 2));
+      view.rerender(elementoComRotas());
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument());
+      const consultasAposRevogacao = vi.mocked(dashboardApi.consultar).mock.calls.length;
+
+      await act(async () => pendente.resolver({ id: 91 }));
+      await conclusaoAntiga;
+
+      expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument();
+      expect(screen.queryByText(feedbackDaMutacao(tipo, 91))).not.toBeInTheDocument();
+      expect(dashboardApi.consultar).toHaveBeenCalledTimes(consultasAposRevogacao);
+    },
+  );
+
+  it.each(casosModalRapido)(
+    'preserva a mutação concluída de $nome sem fechar a nova abertura na mesma sessão',
+    async ({ tipo, atalho, dialogo, idSucesso }) => {
+      const id = idSucesso;
+      const pendente = adiavel<any>();
+      adiarMutacaoModal(tipo, pendente.promessa);
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, autorizacaoHome());
+      renderComRotas();
+      const user = userEvent.setup();
+
+      await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+      expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
+      const aberturaAntiga = quickModalCallbacks[tipo].length - 1;
+      const conclusaoAntiga = quickModalCallbacks[tipo][aberturaAntiga]();
+      verificarMutacaoModalIniciada(tipo);
+
+      act(() => quickModalCallbacks.fechamento[tipo][aberturaAntiga]());
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument());
+      await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+      expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
+
+      await act(async () => pendente.resolver({ id }));
+      await conclusaoAntiga;
+
+      expect(screen.getByRole('dialog', { name: dialogo })).toBeInTheDocument();
+      expect(await screen.findByText(feedbackDaMutacao(tipo, id))).toBeInTheDocument();
+    },
+  );
 
   it('deve exibir "Fila limpa" quando a API retornar lista vazia de solicitações', async () => {
     vi.mocked(solicitacoesApi.listar).mockResolvedValueOnce([]);
