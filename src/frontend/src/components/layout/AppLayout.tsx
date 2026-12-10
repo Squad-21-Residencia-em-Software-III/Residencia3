@@ -4,7 +4,6 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { cva } from 'class-variance-authority';
 import { UserRound } from 'lucide-react';
 import {
-  Avatar,
   ChevronLeftIcon,
   CloseIcon,
   LogoutIcon,

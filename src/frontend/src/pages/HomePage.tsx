@@ -240,13 +240,8 @@ export default function HomePage() {
   const totalAguardandoAgendamento =
     metricasApi?.solicitacoes_aguardando_agendamento ?? (erroSolicitacoes || carregandoFila ? null : aguardandoAgendamento.length);
   const textoAguardando = (n: number) =>
-<<<<<<< HEAD
-    n === 1 ? '1 aprovada aguardando agendamento' : `${n} aprovadas aguardando agendamento`;
-  const filaVazia = !carregandoFila && !erroSolicitacoes && solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
-=======
     n === 1 ? '1 aguardando agendamento' : `${n} aguardando agendamento`;
-  const filaVazia = solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
->>>>>>> bc9a6cc0 (feat(frontend): reorganizar home desktop e mobile, atalhos em modal e transicao de pagina)
+  const filaVazia = !carregandoFila && !erroSolicitacoes && solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
   // SCRUM-400: sem os indicadores (carregando ou erro) o cartão mostra "—", nunca um zero falso
   const semIndicador = carregando ? '…' : '—';
   const exibir = (n: number | null | undefined) => (metricasApi && n != null ? n : semIndicador);
@@ -308,42 +303,6 @@ export default function HomePage() {
         </div>
       )}
 
-<<<<<<< HEAD
-      {/* 2. Indicadores Operacionais Executivos (KPIs integrados à API REST) */}
-      {gerencial && (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {operacaoSvoSomente ? (
-            <MetricCard
-              label="Ordens SVO aguardando alocação"
-              value={exibir(totalOrdensSvoAguardando)}
-              tone="warning"
-              icon={<Clock size={20} className="text-warning" />}
-              subtitle={metricasApi ? 'Alocar veículo e equipe' : carregando ? 'Carregando…' : 'Indicador indisponível'}
-              onClick={irPara('/viagens', 'viagens.acessar')}
-            />
-          ) : (
-          <MetricCard
-            label="Solicitações pendentes"
-            value={exibir(metricasApi ? totalSolicitacoesPendentes : null)}
-            tone="warning"
-            icon={<Clock size={20} className="text-warning" />}
-            subtitle={
-              !metricasApi
-                ? carregando ? 'Carregando…' : 'Indicador indisponível'
-                : podeAgendar && totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
-                  ? textoAguardando(totalAguardandoAgendamento)
-                  : 'Ação de triagem requerida'
-            }
-            onClick={irPara(
-              podeAgendar && totalSolicitacoesPendentes === 0 &&
-                totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
-                ? '/solicitacoes?status=aprovadas'
-                : '/solicitacoes?status=pendentes',
-              'solicitacoes.acessar',
-            )}
-          />
-          )}
-=======
       {/* 2. Grid 70/30 no desktop | Layout mobile compacto */}
       {gerencial ? (
         ehDesktop ? (
@@ -370,19 +329,19 @@ export default function HomePage() {
                   subtitle={
                     !metricasApi
                       ? carregando ? 'Carregando…' : 'Indicador indisponível'
-                      : podeAgendar && totalAguardandoAgendamento > 0
+                      : podeAgendar && totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
                         ? textoAguardando(totalAguardandoAgendamento)
                         : 'Ação de triagem requerida'
                   }
                   onClick={irPara(
-                    podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
+                    podeAgendar && totalSolicitacoesPendentes === 0 &&
+                      totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
                       ? '/solicitacoes?status=aprovadas'
                       : '/solicitacoes?status=pendentes',
                     'solicitacoes.acessar',
                   )}
                 />
               )}
->>>>>>> bc9a6cc0 (feat(frontend): reorganizar home desktop e mobile, atalhos em modal e transicao de pagina)
 
               <MetricCard
                 label="Viagens em andamento"
@@ -406,22 +365,6 @@ export default function HomePage() {
             {/* Fila de Aprovação: só para quem aprova e recusa */}
             {podeAnalisar && (
             <Card className="flex flex-col p-5">
-<<<<<<< HEAD
-              <div className="mb-4 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Clock size={18} className="text-warning" />
-                  <h2 className="m-0 font-display text-sm font-semibold text-text sm:text-base">
-                    Fila de Aprovação
-                  </h2>
-                </div>
-                <Badge tone={carregando || carregandoFila || erroSolicitacoes ? 'neutral' : solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
-                  {carregando || carregandoFila
-                    ? '…'
-                    : erroSolicitacoes
-                      ? 'Indisponível'
-                      : `${solicitacoesPendentes.length} pendente${solicitacoesPendentes.length !== 1 ? 's' : ''}`}
-                </Badge>
-=======
               <div className="mb-4 flex items-center justify-between gap-2">
                 <h2 className="m-0 font-display text-sm font-semibold text-text sm:text-base">
                   Fila de Aprovação
@@ -433,7 +376,6 @@ export default function HomePage() {
                 >
                   Ver todas <ArrowRight size={13} aria-hidden="true" />
                 </button>
->>>>>>> bc9a6cc0 (feat(frontend): reorganizar home desktop e mobile, atalhos em modal e transicao de pagina)
               </div>
 
               {carregando || carregandoFila ? (
@@ -895,7 +837,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={irPara(
-                    podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
+                    podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
                       ? '/solicitacoes?status=aprovadas'
                       : '/solicitacoes?status=pendentes',
                     'solicitacoes.acessar',
