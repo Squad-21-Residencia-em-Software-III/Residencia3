@@ -110,6 +110,11 @@ export async function lerConsentimentoPush() {
   return (await estado()).consentimento ?? null;
 }
 
+/** Capturado antes de iniciar a suspensão do logout. Só permite cancelar a geração anterior. */
+export async function lerVinculoParaEncerramento(): Promise<string | null> {
+  return (await estado()).vinculo;
+}
+
 /** Último estado de recuperação desta conta; pode ser consultado por telas montadas depois do evento. */
 export async function lerRecuperacaoPush(usuarioId: number | undefined): Promise<EstadoRecuperacaoPush | null> {
   if (!Number.isSafeInteger(usuarioId) || !usuarioId || usuarioId <= 0) return null;
@@ -158,13 +163,20 @@ export async function salvarConsentimentoPush(
   ativo: boolean,
   geracao?: string,
   sinal?: AbortSignal,
+  manual = false,
 ): Promise<boolean> {
   if (!Number.isSafeInteger(usuarioId) || usuarioId <= 0 || sinal?.aborted) return false;
   return (await comTravaDeApresentacao(async () => {
     const atual = await estado();
     if (sinal?.aborted || atual.encerramento) return false;
     if (ativo && (!geracao || atual.geracao !== geracao || !atual.vinculo)) return false;
-    await estado((a) => sinal?.aborted ? a : { ...a, consentimento: { usuarioId, ativo } });
+    await estado((a) => {
+      if (sinal?.aborted || a.encerramento || (ativo && a.geracao !== geracao)) return a;
+      if (ativo && !manual && a.consentimento?.ativo === false) return a;
+      return ativo
+        ? { ...a, consentimento: { usuarioId, ativo } }
+        : { ...a, geracao: crypto.randomUUID(), vinculo: null, recuperacao: null, consentimento: { usuarioId, ativo } };
+    });
     const final = await estado();
     return !sinal?.aborted && final.consentimento?.usuarioId === usuarioId && final.consentimento.ativo === ativo;
   })) === true;
@@ -184,8 +196,15 @@ export async function prepararEstadoPush(): Promise<EstadoPush | null> {
     }
     if (!barreira || barreira.encerramento || encerramentoPendenteEmMemoria()) return null;
     if (atual.geracao !== barreira.geracao) {
+      if (atual.geracao !== 'inicial' && atual.consentimento?.ativo === false) {
+        await suspenderBarreira(novoPedidoSuspensao(false));
+        barreira = await lerBarreira();
+        if (!barreira || barreira.encerramento) return null;
+      }
+      const geracao = barreira.geracao;
       await estado((a) => a.encerramento ? a : {
-        ...INICIAL, geracao: barreira.geracao, consentimento: a.consentimento ?? atual.consentimento ?? null,
+        ...INICIAL, geracao, consentimento: a.consentimento ?? atual.consentimento ?? null,
+        recuperacao: a.recuperacao,
       });
     }
     const novo = await lerEstadoPush();
@@ -221,13 +240,15 @@ export async function suspenderApresentacao(encerramento: boolean) {
     recuperacao: encerramento ? null : atual.recuperacao ?? null,
   }));
   const marcador = suspenderBarreira(pedido);
-  const limpar = async () => {
+  const limpar = () => comTravaDeApresentacao(async () => {
+    const atual = await lerEstadoPush();
+    if (atual?.vinculo && !atual.encerramento && atual.geracao !== pedido.geracao) return;
     await sincronizarAppBadge(0);
     if ('serviceWorker' in navigator) {
       const registro = await navigator.serviceWorker.getRegistration();
       (await registro?.getNotifications())?.forEach((aviso) => aviso.close());
     }
-  };
+  });
   // Nenhuma falha de uma persistência impede a outra ou a limpeza visual.
   await Promise.allSettled([invalidar, marcador, limpar()]);
 }
@@ -276,4 +297,3 @@ export async function atualizarBadgeDoVinculo(
       : a);
   });
 }
-

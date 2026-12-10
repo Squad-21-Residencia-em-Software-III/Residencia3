@@ -43,8 +43,11 @@ export const pushAssinaturaModel = {
   },
 
   /** Apaga (as chaves não ficam guardadas sem uso). Só a do próprio usuário; repetir não tem efeito. */
-  async cancelar(usuario_id: number, endpoint: string, conexao: Knex = db): Promise<void> {
-    await conexao('push_subscriptions').where({ usuario_id, endpoint }).del();
+  async cancelar(
+    usuario_id: number, endpoint: string, conexao: Knex = db,
+    geracao?: Pick<NovaAssinatura, 'p256dh' | 'auth'> & { id: number; geracao_vinculo: number },
+  ): Promise<void> {
+    await conexao('push_subscriptions').where({ usuario_id, endpoint, ...geracao }).del();
   },
 
   async preferencias(usuario_id: number, conexao: Knex = db): Promise<Map<string, boolean>> {

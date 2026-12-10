@@ -143,7 +143,7 @@ const fimDaSessao = {
 };
 
 describe.each(Object.entries(fimDaSessao))('%s durante a ativação', (_, encerrar) => {
-  it('com o registro no servidor pendente, desfaz no navegador e no servidor', async () => {
+  it('com o registro pendente, encerra no navegador sem cancelar geração não confirmada', async () => {
     api.assinar.mockReturnValueOnce(new Promise(() => undefined));
     abrir();
     await clicar('Ligar alertas');
@@ -152,9 +152,7 @@ describe.each(Object.entries(fimDaSessao))('%s durante a ativação', (_, encerr
     await encerrar();
     expect(screen.queryByText('Alertas neste aparelho')).not.toBeInTheDocument();
     await waitFor(() => expect(assinatura).toBeNull());
-    expect(api.cancelar).toHaveBeenCalledWith(
-      'https://push.exemplo/novo', expect.objectContaining({ token: 'token-1' }),
-    );
+    expect(api.cancelar).not.toHaveBeenCalled();
   });
 
   it('com o navegador ainda assinando, não registra no servidor', async () => {
@@ -222,7 +220,7 @@ describe('Sair da conta', () => {
     expect(tokenStorage.get()).toBeNull();
     await waitFor(() => expect(assinatura).toBeNull());
     expect(api.cancelar).toHaveBeenCalledExactlyOnceWith(
-      'https://push.exemplo/atual', expect.objectContaining({ token: 'token-1' }),
+      'https://push.exemplo/atual', expect.objectContaining({ token: 'token-1', vinculo: VINCULO_TESTE }),
     );
   });
 

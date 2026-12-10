@@ -14,7 +14,7 @@ vi.mock('../services/api/notificacoesPushApi', () => ({
   notificacoesPushApi: { chavePublica: vi.fn(), assinar: vi.fn(), situacao: vi.fn(), cancelar: vi.fn() },
 }));
 const estadoPushMock = vi.hoisted(() => ({
-  lerConsentimentoPush: vi.fn(), lerRecuperacaoPush: vi.fn(), prepararEstadoPush: vi.fn(), registrarRecuperacaoPush: vi.fn(),
+  lerVinculoParaEncerramento: vi.fn(), lerConsentimentoPush: vi.fn(), lerRecuperacaoPush: vi.fn(), prepararEstadoPush: vi.fn(), registrarRecuperacaoPush: vi.fn(),
   registrarVinculo: vi.fn(), salvarConsentimentoPush: vi.fn(), suspenderApresentacao: vi.fn(),
 }));
 // Estes testes verificam a orquestração da assinatura; o IndexedDB/CacheStorage
@@ -30,6 +30,10 @@ const recursosOriginais = { ...RECURSOS_BACKEND };
 const unsubscribe = vi.fn();
 const getSubscription = vi.fn();
 
+function inscricao(endpoint: string, p256dh = 'p256dh', auth = 'auth') {
+  return { endpoint, unsubscribe, toJSON: () => ({ endpoint, keys: { p256dh, auth } }) };
+}
+
 function definir(alvo: object, nome: string, valor: unknown) {
   Object.defineProperty(alvo, nome, { configurable: true, value: valor });
 }
@@ -39,6 +43,7 @@ beforeEach(() => {
   localStorage.clear();
   invalidarOperacoesPush();
   vi.mocked(confirmarEncerramento).mockResolvedValue(true);
+  estadoPushMock.lerVinculoParaEncerramento.mockResolvedValue('V'.repeat(43));
   estadoPushMock.lerConsentimentoPush.mockResolvedValue(null);
   estadoPushMock.lerRecuperacaoPush.mockResolvedValue(null);
   estadoPushMock.registrarRecuperacaoPush.mockResolvedValue(true);
@@ -51,7 +56,7 @@ beforeEach(() => {
   api.assinar.mockResolvedValue(undefined);
   api.cancelar.mockResolvedValue(undefined);
   unsubscribe.mockResolvedValue(true);
-  getSubscription.mockResolvedValue({ endpoint: 'https://push.exemplo/a', unsubscribe });
+  getSubscription.mockResolvedValue(inscricao('https://push.exemplo/a'));
   definir(window, 'Notification', { permission: 'granted' });
   definir(window, 'PushManager', class {});
   definir(navigator, 'serviceWorker', { getRegistration: async () => ({ pushManager: { getSubscription } }) });
@@ -69,7 +74,7 @@ describe('Assinatura deixada por outra conta', () => {
     api.situacao.mockResolvedValue({ ativa: false });
     renderHook(() => useVinculoPush(2));
     await waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
-    expect(api.situacao).toHaveBeenCalledExactlyOnceWith('https://push.exemplo/a', expect.any(AbortSignal));
+    expect(api.situacao).toHaveBeenCalledExactlyOnceWith('https://push.exemplo/a', expect.any(AbortSignal), { p256dh: 'p256dh', auth: 'auth' });
   });
 
   it('continua quando é da própria conta', async () => {
@@ -90,7 +95,7 @@ describe('Assinatura deixada por outra conta', () => {
     const novo = vi.fn();
     api.situacao.mockImplementation(async (_endpoint, _signal) => {
       if (api.situacao.mock.calls.length === 1) {
-        getSubscription.mockResolvedValue({ endpoint: 'https://push.exemplo/novo', unsubscribe: novo });
+        getSubscription.mockResolvedValue({ ...inscricao('https://push.exemplo/novo'), unsubscribe: novo });
         return { ativa: false };
       }
       return { ativa: true };
@@ -113,6 +118,31 @@ describe('Assinatura deixada por outra conta', () => {
     encerrarPushAoSair('token-a');
     await Promise.resolve();
     expect(getSubscription).not.toHaveBeenCalled();
+  });
+});
+
+describe('Chaves sob o mesmo endpoint', () => {
+  it.each([{ p256dh: 'nova', auth: 'auth' }, { p256dh: 'p256dh', auth: 'nova' }])(
+    'renova apenas as chaves divergentes: %j', async (keys) => {
+      const endpoint = 'https://push.exemplo/a';
+      getSubscription.mockResolvedValue(inscricao(endpoint, keys.p256dh, keys.auth));
+      estadoPushMock.lerConsentimentoPush.mockResolvedValue({ usuarioId: 1, ativo: true });
+      api.situacao.mockResolvedValueOnce({ ativa: true, vinculo: 'A'.repeat(43), chavesCorrespondem: false });
+      api.situacao.mockResolvedValueOnce({ ativa: true, vinculo: 'B'.repeat(43), chavesCorrespondem: true });
+      renderHook(() => useVinculoPush(1));
+      await waitFor(() => expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith(
+        'geracao-teste', 'B'.repeat(43), expect.any(AbortSignal),
+      ));
+      expect(api.assinar).toHaveBeenCalledExactlyOnceWith({ endpoint, keys }, expect.any(AbortSignal), 'A'.repeat(43));
+      expect(unsubscribe).not.toHaveBeenCalled();
+    },
+  );
+
+  it('não renova uma assinatura com chaves já confirmadas', async () => {
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'A'.repeat(43), chavesCorrespondem: true });
+    renderHook(() => useVinculoPush(1));
+    await waitFor(() => expect(estadoPushMock.registrarVinculo).toHaveBeenCalled());
+    expect(api.assinar).not.toHaveBeenCalled();
   });
 });
 
@@ -142,10 +172,10 @@ describe('Recuperação da assinatura perdida', () => {
 
     expect(assinarNoNavegador).toHaveBeenCalledOnce();
     expect(api.assinar).toHaveBeenCalledExactlyOnceWith(
-      { endpoint: assinaturaNova.endpoint, keys: { p256dh: 'p256dh', auth: 'auth' } }, expect.any(AbortSignal),
+      { endpoint: assinaturaNova.endpoint, keys: { p256dh: 'p256dh', auth: 'auth' } }, expect.any(AbortSignal), null,
     );
     expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith('geracao-teste', 'V'.repeat(43), expect.any(AbortSignal));
-    expect(estadoPushMock.salvarConsentimentoPush).toHaveBeenCalledWith(1, true, 'geracao-teste', expect.any(AbortSignal));
+    expect(estadoPushMock.salvarConsentimentoPush).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -296,7 +326,7 @@ describe('Conferência que falhou', () => {
       serviceWorker.dispatchEvent(new MessageEvent('message', { data: { type: 'PUSH_SUBSCRIPTION_CHANGED' } }));
       window.dispatchEvent(new Event('online'));
     });
-    getSubscription.mockResolvedValue({ endpoint: 'https://push.exemplo/renovada', unsubscribe: vi.fn() });
+    getSubscription.mockResolvedValue({ ...inscricao('https://push.exemplo/renovada'), unsubscribe: vi.fn() });
     expect(api.situacao).toHaveBeenCalledOnce();
     await act(async () => { concluir({ ativa: true, vinculo: 'A'.repeat(43) }); });
     await passar();
@@ -399,7 +429,7 @@ describe('Sair da conta', () => {
     encerrarPushAoSair('token-a');
     await waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
     expect(api.cancelar).toHaveBeenCalledExactlyOnceWith(
-      'https://push.exemplo/a', { token: 'token-a', signal: expect.any(AbortSignal) },
+      'https://push.exemplo/a', { token: 'token-a', signal: expect.any(AbortSignal), vinculo: 'V'.repeat(43) },
     );
   });
 
@@ -414,4 +444,3 @@ describe('Sair da conta', () => {
     expect(() => encerrarPushAoSair('token-a')).not.toThrow();
   });
 });
-

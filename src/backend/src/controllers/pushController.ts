@@ -9,7 +9,8 @@ import { pushService } from '../services/pushService';
 import {
   codigoCategoriaSchema,
   criarSchemasPush,
-  endpointPushSchema,
+  cancelarPushSchema,
+  situacaoPushSchema,
   preferenciaPushSchema,
 } from '../validators/pushSchemas';
 
@@ -49,13 +50,13 @@ export const pushController = {
   },
 
   async situacao(req: Request, res: Response) {
-    const { endpoint } = endpointPushSchema.parse(req.body ?? {});
-    res.json(await comPushProprio(req, 'consultar_push', (autor, trx) => pushService.situacao(autor, endpoint, trx)));
+    const { endpoint, keys } = situacaoPushSchema.parse(req.body ?? {});
+    res.json(await comPushProprio(req, 'consultar_push', (autor, trx) => pushService.situacao(autor, endpoint, trx, keys)));
   },
 
   async cancelar(req: Request, res: Response) {
-    const { endpoint } = endpointPushSchema.parse(req.body ?? {});
-    await comPushProprio(req, 'cancelar_push', (autor, trx) => pushService.cancelar(autor, endpoint, trx));
+    const { endpoint, vinculo } = cancelarPushSchema.parse(req.body ?? {});
+    await comPushProprio(req, 'cancelar_push', (autor, trx) => pushService.cancelar(autor, endpoint, trx, vinculo));
     res.status(204).end();
   },
 

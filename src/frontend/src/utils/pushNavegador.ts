@@ -45,7 +45,7 @@ export async function criarAssinatura(chavePublica: string, reutilizarSeExistir 
   const { pushManager } = await registroPronto();
   const anterior = await pushManager.getSubscription();
   if (anterior && reutilizarSeExistir) return anterior;
-  if (anterior && !(await encerrarAssinatura(anterior.endpoint))) {
+  if (anterior && !(await encerrarAssinatura(anterior))) {
     throw new Error('Não foi possível encerrar a assinatura anterior deste aparelho. Tente de novo.');
   }
   return pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveEmBytes(chavePublica) });
@@ -55,11 +55,20 @@ export async function criarAssinatura(chavePublica: string, reutilizarSeExistir 
  * Encerra no navegador só a assinatura informada: em alguns navegadores, um objeto antigo encerraria a nova.
  * Responde se ela deixou de valer, porque `unsubscribe()` pode responder `false` sem dar erro.
  */
-export async function encerrarAssinatura(endpoint: string): Promise<boolean> {
+export async function encerrarAssinatura(esperada: PushSubscription | string): Promise<boolean> {
   const atual = await assinaturaDoAparelho();
-  if (atual?.endpoint !== endpoint) return true;
+  const corresponde = (assinatura: PushSubscription | null) =>
+    typeof esperada === 'string' ? assinatura?.endpoint === esperada : mesmaAssinatura(assinatura, esperada);
+  if (!atual || !corresponde(atual)) return true;
   if (await atual.unsubscribe()) return true;
-  return (await assinaturaDoAparelho())?.endpoint !== endpoint;
+  return !corresponde(await assinaturaDoAparelho());
+}
+
+export function mesmaAssinatura(atual: PushSubscription | null, esperada: PushSubscription | AssinaturaPush): boolean {
+  if (!atual || atual.endpoint !== esperada.endpoint) return false;
+  const chaves = atual.toJSON?.().keys;
+  const anteriores = 'keys' in esperada ? esperada.keys : esperada.toJSON?.().keys;
+  return chaves?.p256dh === anteriores?.p256dh && chaves?.auth === anteriores?.auth;
 }
 
 export function dadosDaAssinatura(assinatura: PushSubscription): AssinaturaPush {
@@ -69,4 +78,3 @@ export function dadosDaAssinatura(assinatura: PushSubscription): AssinaturaPush 
   }
   return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
-

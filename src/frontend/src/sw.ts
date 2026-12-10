@@ -116,9 +116,11 @@ self.addEventListener('message', (event) => {
     // A própria aba pode fechar antes da gravação. O SW mantém sua própria
     // barreira em memória e tenta persistir o mesmo pedido, sem depender dela.
     event.waitUntil((async () => {
-      const aplicada = await suspenderBarreira(suspensao, true);
-      const atual = await lerEstadoPush();
-      if (aplicada || !atual?.vinculo || atual.encerramento) await limparApresentacao();
+      await suspenderBarreira(suspensao, true);
+      await comTravaDeApresentacao(async () => {
+        const atual = await lerEstadoPush();
+        if (!atual?.vinculo || atual.encerramento) await limparApresentacao();
+      });
     })().catch(() => undefined));
     return;
   }
@@ -234,4 +236,3 @@ self.addEventListener('notificationclick', (event) => {
     });
   })());
 });
-

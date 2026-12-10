@@ -12,7 +12,7 @@ Todas as rotas ficam em `/api/notificacoes`, exigem sessão e usam o usuário **
 |---|---|---|
 | `GET /vapid-public-key` | — | `200 { "publicKey": "BEl6…" }` (base64url), como na seção 6.2 do plano |
 | `POST /subscribe` | `{ "endpoint": "https://…", "keys": { "p256dh": "…", "auth": "…" } }` | `201` ou `204` |
-| `POST /subscribe/status` | `{ "endpoint": "https://…" }` | `200 { "ativa": true }` |
+| `POST /subscribe/status` | `{ "endpoint": "https://…", "keys"?: { "p256dh": "…", "auth": "…" } }` | `ativa`, vínculo opaco e `chavesCorrespondem` quando consulta as chaves de uma inscrição própria ativa |
 | `DELETE /unsubscribe` | `{ "endpoint": "https://…" }` | `204` |
 | `GET /preferencias` | — | `200 { "categorias": [ … ] }` |
 | `PATCH /preferencias/:codigo` | `{ "push": true }` | `200` com a categoria salva |
@@ -47,13 +47,13 @@ Nos erros, o front mostra o `erro` da resposta, no formato que a API já usa.
 | Sem conexão | Bloqueia as mudanças e confere sozinho quando a conexão voltar |
 | `subscribe` falhou | Desfaz a assinatura no navegador e mostra o motivo |
 | Já existe assinatura no navegador ao ligar | Se já vale para a conta, mantém. Senão, encerra a antiga e cria outra, sem reaproveitar o `endpoint` |
-| Desligar | Chama `unsubscribe` e encerra no navegador; basta um dos dois funcionar. `unsubscribe()` do navegador com resposta `false` só conta se a assinatura não existir mais |
+| Desligar | Persiste a recusa e bloqueia a apresentação antes da limpeza. Tenta encerrar a assinatura correspondente no navegador e, online com vínculo confirmado, cancelar no servidor. A interface informa quando não há confirmação de cancelamento remoto |
 | **Sair da conta** | Tenta o `unsubscribe` com o token da sessão que está acabando e encerra no navegador. Não espera a resposta para sair |
 | Navegador falha ao encerrar na saída | Fica uma marca no aparelho (sem dado da conta). Tenta de novo, mesmo sem login, ao abrir, ao reconectar, ao reaparecer e com espera de 5 s a 5 min. Nada é ligado nem mostrado como ligado antes disso |
 | Fechar o aplicativo, bloquear a tela ou deixar em segundo plano | Mantém a assinatura |
 | Sessão expirada | Mantém a assinatura |
-| Entrar de novo na mesma conta | Um toque em **Ligar alertas** religa, sem novo pedido de permissão. As categorias continuam como estavam |
-| Sessão acaba durante a ativação (inclusive por outra aba) | Desfaz no navegador e tenta o `unsubscribe`, mesmo com a tela já fechada |
+| Entrar de novo na mesma conta | Com consentimento vigente, a reconciliação verifica a assinatura. Após logout explícito, toque em **Ligar alertas** para autorizar de novo. As categorias continuam como estavam |
+| Sessão acaba durante a ativação (inclusive por outra aba) | Remove a inscrição local correspondente. Só tenta cancelar a geração confirmada, mesmo com a tela já fechada |
 | Duas abas ao mesmo tempo | Uma operação por vez no aparelho (Web Locks). Cada uma só encerra o `endpoint` que ela mesma leu |
 | Navegador sem Web Locks (antigo) | Não oferece ligar, porque duas abas não teriam proteção. A limpeza continua funcionando |
 | Servidor sem resposta | Desiste em 10 segundos, para não prender as outras abas |
@@ -101,5 +101,10 @@ O IndexedDB local guarda uma marca mínima de consentimento: id da conta que aut
 
 Quando o Service Worker não confirma a disponibilidade após as duas consultas e o limite de 25 segundos, preserva os alertas anteriores e não apresenta o evento novo; aquele evento pode ser perdido. A entrega também depende de rede, navegador, sistema operacional, permissões e configurações de economia de energia, por isso não é garantida.
 
-Esta correção é apenas no front: não altera rotas, migrations, chaves VAPID nem dados da API. A validação automatizada cobre armazenamento, recuperação, titularidade, consentimento e falhas de disponibilidade. Homologação física em Android, computador e iPhone/iPad instalado ainda precisa ser executada em dispositivos reais; emulador e mock não substituem essa etapa.
+O `subscribe/status` compara as chaves atuais quando o cliente as envia e devolve apenas o resultado da comparação, além do vínculo opaco. Ao renovar, o cliente envia `vinculoEsperado`: o vínculo anterior ou `null` para se inscrever quando não existe vínculo ativo. O backend rejeita a escrita se a geração tiver mudado. No `unsubscribe` com `vinculo`, a exclusão usa a conta, o endpoint, a identidade da linha, a geração e as chaves já verificadas, em uma única operação de banco. Os campos adicionados são opcionais para os clientes anteriores. A API deve receber esta atualização antes de servir este frontend.
 
+A compensação usa o token capturado na operação e aguarda a tentativa de cancelamento dentro da fila, com o limite de rede existente. Se a resposta se perder antes de confirmar o vínculo, não há autorização para apagar por endpoint: a aplicação suspende a apresentação e, na ativação manual, remove somente a inscrição local ainda correspondente. O registro remoto pode ficar até uma reconciliação ou uma falha definitiva do serviço de entrega. O logout libera a sessão imediatamente e deixa o encerramento a cargo da fila do dispositivo.
+
+As telas consultam a recuperação por conta, mas só exibem ativação após conferir permissão, assinatura corrente e prova autenticada. Um temporizador único usa o horário da última atualização de progresso e é descartado ao trocar de sessão ou fechar a tela. Fechar o sino, o modal ou a aba Dispositivo e Permissões do #345 não encerra a recuperação global. Com consentimento ainda ativo, é possível desligar o aparelho durante recuperação ou espera, mesmo sem rede. A recusa impede novas tentativas automáticas e preserva as categorias.
+
+As alterações não exigem migrations ou rotação VAPID. A validação automatizada cobre armazenamento, recuperação, titularidade, consentimento e falhas de disponibilidade. Homologação física em Android, computador e iPhone/iPad instalado ainda precisa ser executada em dispositivos reais; emulador e mock não substituem essa etapa.

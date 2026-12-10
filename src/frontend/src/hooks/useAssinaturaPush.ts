@@ -1,9 +1,9 @@
 import {
-  lerConsentimentoPush, lerRecuperacaoPush, prepararEstadoPush, registrarRecuperacaoPush,
+  lerEstadoPush, lerConsentimentoPush, lerRecuperacaoPush, prepararEstadoPush, registrarRecuperacaoPush,
   registrarVinculo, salvarConsentimentoPush, suspenderApresentacao,
 } from '../sw/estadoPush';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ApiError, mensagemDeErro, tokenStorage } from '../services/api/http';
+import { mensagemDeErro, tokenStorage } from '../services/api/http';
 import { notificacoesPushApi } from '../services/api/notificacoesPushApi';
 import { cumprirEncerramento } from '../utils/encerramentoPush';
 import { comLimite, emSequencia, sinalDaSessao } from '../utils/operacoesPush';
@@ -12,6 +12,7 @@ import {
   criarAssinatura,
   dadosDaAssinatura,
   encerrarAssinatura,
+  mesmaAssinatura,
   suportaPush,
 } from '../utils/pushNavegador';
 import type { EstadoPermissao } from './usePermissoesDispositivo';
@@ -38,21 +39,6 @@ interface OpcoesAssinaturaPush {
   solicitarPermissao: () => Promise<EstadoPermissao>;
 }
 
-/** Desfaz a ativação que não terminou. O servidor pode ter registrado mesmo sem a resposta ter chegado. */
-async function desfazerAtivacao(
-  endpoint: string, token: string | null, erro: unknown,
-) {
-  const recusada = erro instanceof ApiError && erro.status >= 400 && erro.status < 500;
-  if (token && !recusada) {
-    // Compensa o próprio endpoint com o token capturado no começo da ação.
-    // Não consulta nem altera o token da sessão que estiver ativa agora.
-    void comLimite(null, (signal) => notificacoesPushApi.cancelar(endpoint, { token, signal })).catch(() => undefined);
-  }
-  // A limpeza local é segura mesmo após a sessão mudar: só remove o endpoint
-  // criado por esta ação e encerrarAssinatura confere o endpoint atual.
-  await encerrarAssinatura(endpoint).catch(() => false);
-}
-
 /** O que ficou marcado ao sair de uma conta vem antes de conferir ou ligar. */
 async function cumprirEncerramentoAnterior() {
   if (!(await cumprirEncerramento())) {
@@ -63,6 +49,11 @@ async function cumprirEncerramentoAnterior() {
 /** Alertas neste aparelho: confere, liga e desliga a assinatura do usuário logado. */
 export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permissao, solicitarPermissao }: OpcoesAssinaturaPush) {
   const [situacao, setSituacao] = useState<SituacaoPush>('verificando');
+  const [consentiu, setConsentiu] = useState(false);
+  const [prazo, setPrazo] = useState<number | null>(null);
+  const montado = useRef(false);
+  const permissaoAtual = useRef(permissao);
+  permissaoAtual.current = permissao;
   const [ocupado, setOcupado] = useState(false);
   const [erroConferencia, setErroConferencia] = useState<string | null>(null);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
@@ -71,11 +62,10 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   const usuarioAtual = useRef(usuarioId);
   const versaoSessaoAtual = useRef(versaoSessao);
   const geracaoAcao = useRef(0);
+  const acaoManual = useRef(false);
   const controleAtual = useRef<AbortController | null>(null);
   const revalidarDepois = useRef(false);
-  const canal = useRef<BroadcastChannel | null>(null);
   const verificarAtual = useRef<() => Promise<void>>(async () => undefined);
-  const sincronizarAtual = useRef<() => Promise<void>>(async () => undefined);
   usuarioAtual.current = usuarioId;
   versaoSessaoAtual.current = versaoSessao;
 
@@ -103,30 +93,64 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
     const mesmaSessao = () => verificacao === ultimaVerificacao.current && !sinal.aborted &&
       usuarioAtual.current === usuarioId && versaoSessaoAtual.current === versaoSessao;
     const concluir = (nova: SituacaoPush, mensagem: string | null = null) => {
-      if (!mesmaSessao()) return;
+      if (!mesmaSessao() || !montado.current) return;
+      if (nova !== 'verificando') setPrazo(null);
       setSituacao(nova);
       setErroConferencia(mensagem);
     };
     const finalizarVerificacao = () => {
       if (emAndamento.current === contextoVerificacao) emAndamento.current = null;
       liberarControle();
-      if (revalidarDepois.current) {
+      if (montado.current && revalidarDepois.current) {
         revalidarDepois.current = false;
         queueMicrotask(() => void verificarAtual.current());
       }
     };
 
+    try {
+      if (usuarioId !== undefined) {
+        const [consentimento, recuperacao] = await Promise.all([lerConsentimentoPush(), lerRecuperacaoPush(usuarioId)]);
+        if (!mesmaSessao() || !montado.current) { finalizarVerificacao(); return; }
+        const autorizado = consentimento?.usuarioId === usuarioId && consentimento.ativo;
+        setConsentiu(autorizado);
+        const recusou = consentimento?.ativo === false &&
+          (consentimento.usuarioId === null || consentimento.usuarioId === usuarioId);
+        if (recusou && recuperacao?.status !== 'recuperando') {
+          concluir('inativa');
+          // O encerramento global continua na fila mesmo se esta tela for fechada.
+          finalizarVerificacao();
+          return;
+        }
+        if (suportaPush() && permissao === 'granted' &&
+            (autorizado || recuperacao?.status === 'recuperando') &&
+            (recuperacao?.status === 'verificando' || recuperacao?.status === 'recuperando')) {
+          const limite = recuperacao.atualizadoEm + 30_000;
+          if (Date.now() < limite) {
+            setPrazo(limite);
+            concluir('verificando');
+          } else {
+            concluir('inativa', ERRO_RECUPERACAO);
+          }
+          finalizarVerificacao();
+          return;
+        }
+      }
+    } catch (erro) {
+      concluir('falha', mensagemDeErro(erro));
+      finalizarVerificacao();
+      return;
+    }
     if (!suportaPush()) {
       concluir('indisponivel');
       finalizarVerificacao();
       return;
     }
-    if (permissao === 'denied') {
+    if (permissaoAtual.current === 'denied' || Notification.permission === 'denied') {
       concluir('bloqueada');
       finalizarVerificacao();
       return;
     }
-    if (permissao !== 'granted') {
+    if (permissaoAtual.current !== 'granted' && Notification.permission !== 'granted') {
       concluir('inativa');
       finalizarVerificacao();
       return;
@@ -147,19 +171,13 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
           if (mesmaSessao()) return concluir('inativa');
           return;
         }
-        const recuperacao = usuarioId === undefined ? null : await lerRecuperacaoPush(usuarioId);
-        if (!mesmaSessao()) return;
-        if ((recuperacao?.status === 'verificando' || recuperacao?.status === 'recuperando') &&
-            Date.now() - recuperacao.atualizadoEm < 30_000) return concluir('verificando');
+        if (!online) return concluir('inativa');
         const assinatura = await assinaturaDoAparelho();
         if (!mesmaSessao()) return;
         if (!assinatura) {
           if (consentimento?.usuarioId === usuarioId && consentimento.ativo) {
             const recuperacao = await lerRecuperacaoPush(usuarioId);
             if (!mesmaSessao()) return;
-            if (recuperacao?.status === 'recuperando' && Date.now() - recuperacao.atualizadoEm < 30_000) {
-              return concluir('verificando');
-            }
             if (recuperacao?.status === 'verificando' || recuperacao?.status === 'recuperando') {
               return concluir('inativa', 'A tentativa automática foi interrompida. Toque em “Ligar alertas” para tentar novamente.');
             }
@@ -171,68 +189,62 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         }
         const estado = await prepararEstadoPush();
         if (!mesmaSessao()) return;
-        const { ativa, vinculo } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(assinatura.endpoint, s));
+        const dados = dadosDaAssinatura(assinatura);
+        const { ativa, vinculo, chavesCorrespondem } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
+        const atual = await assinaturaDoAparelho();
         if (!mesmaSessao()) return;
+        if (Notification.permission !== 'granted') return concluir('bloqueada');
+        if (!mesmaAssinatura(atual, dados) || chavesCorrespondem === false) {
+          return concluir('inativa', ERRO_RECUPERACAO);
+        }
         if (ativa && !(await registrarVinculo(estado?.geracao, vinculo, sinal))) {
           throw new Error('Não foi possível confirmar o vínculo local dos alertas.');
         }
         if (ativa && !(await salvarConsentimentoPush(usuarioId, true, estado?.geracao, sinal)) && navigator.locks && globalThis.indexedDB) {
           throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
         }
-        if (ativa) await registrarRecuperacaoPush(usuarioId, 'ativa', { sinal, reconciliado: true });
-        concluir(ativa ? 'ativa' : 'inativa');
+        const final = await lerEstadoPush();
+        if (ativa && final?.geracao === estado?.geracao && final?.vinculo === vinculo &&
+            final?.consentimento?.usuarioId === usuarioId && final.consentimento?.ativo && Notification.permission === 'granted') {
+          setConsentiu(true);
+          concluir('ativa');
+        } else {
+          concluir('inativa');
+        }
       });
     } catch (e) {
       concluir('falha', mensagemDeErro(e));
     } finally {
       finalizarVerificacao();
     }
-  }, [permissao, usuarioId, versaoSessao]);
-  const sincronizarRecuperacao = useCallback(async () => {
-    if (usuarioId === undefined) return;
-    if (emAndamento.current !== null) {
-      revalidarDepois.current = true;
-      return;
-    }
-    const sinal = sinalDaSessao();
-    const dono = { usuarioId, versaoSessao };
-    const estado = await lerRecuperacaoPush(usuarioId).catch(() => null);
-    if (sinal.aborted || usuarioAtual.current !== dono.usuarioId || versaoSessaoAtual.current !== dono.versaoSessao ||
-        emAndamento.current !== null) return;
-    if (!estado) return;
-    if (estado.status === 'ativa') {
-      setSituacao('ativa');
-      setErroConferencia(null);
-    } else if (estado.status === 'bloqueada') {
-      setSituacao('bloqueada');
-      setErroConferencia(null);
-    } else if (estado.status === 'incompativel') {
-      setSituacao('indisponivel');
-      setErroConferencia(null);
-    } else if (estado.status === 'verificando' || estado.status === 'recuperando') {
-      if (Date.now() - estado.atualizadoEm < 30_000) {
-        setSituacao('verificando');
-        setErroConferencia(null);
-      } else {
-        setSituacao('inativa');
-        setErroConferencia('A tentativa automática foi interrompida. Toque em “Ligar alertas” para tentar novamente.');
-      }
-    } else if (estado.status === 'requer-interacao' || estado.status === 'aguardando-retry' || estado.status === 'falha') {
-      setSituacao('inativa');
-      setErroConferencia(estado.status === 'requer-interacao'
-        ? ERRO_RECUPERACAO
-        : 'A assinatura ainda não foi recuperada. Você pode aguardar a nova tentativa ou tocar em “Ligar alertas”.');
-    } else {
-      setSituacao('inativa');
-      setErroConferencia(null);
-    }
-  }, [usuarioId, versaoSessao]);
+  }, [online, permissao, usuarioId, versaoSessao]);
+  useEffect(() => {
+    montado.current = true;
+    return () => { montado.current = false; };
+  }, []);
   useEffect(() => {
     verificarAtual.current = verificar;
   }, [verificar]);
+
   useEffect(() => {
-    sincronizarAtual.current = sincronizarRecuperacao;
-  }, [sincronizarRecuperacao]);
+    if (prazo === null) return;
+    const reavaliar = () => {
+      if (Date.now() >= prazo) {
+        setPrazo(null);
+        setSituacao('inativa');
+        setErroConferencia(ERRO_RECUPERACAO);
+        void verificarAtual.current();
+      }
+    };
+    const timer = setTimeout(reavaliar, Math.max(0, prazo - Date.now()));
+    document.addEventListener('visibilitychange', reavaliar);
+    window.addEventListener('focus', reavaliar);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', reavaliar);
+      window.removeEventListener('focus', reavaliar);
+    };
+  }, [prazo, usuarioId, versaoSessao, permissao]);
 
   // Outra conta no mesmo aparelho: o que está na tela era da conta anterior
   useEffect(() => {
@@ -241,6 +253,8 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
     emAndamento.current = null;
     setSituacao('verificando');
     setOcupado(false);
+    setConsentiu(false);
+    setPrazo(null);
     setErroConferencia(null);
     setErroAcao(null);
     return () => {
@@ -254,23 +268,21 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   }, [usuarioId, versaoSessao]);
 
   useEffect(() => {
-    if (online) void verificar();
+    void verificar();
   }, [usuarioId, online, verificar]);
 
   // Ligou ou desligou em outra aba: esta acompanha
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
     const aberto = new BroadcastChannel(CANAL_PUSH);
-    canal.current = aberto;
     aberto.onmessage = (evento) => {
       if (evento?.data === 'estado-recuperacao') {
-        void sincronizarAtual.current();
+        void verificarAtual.current();
       } else if (evento?.data === 'mudou' || evento?.data === undefined) {
         void verificarAtual.current();
       }
     };
     return () => {
-      canal.current = null;
       aberto.close();
     };
   }, []);
@@ -278,7 +290,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   useEffect(() => {
     const aoMudarPush = (evento: Event) => {
       const detalhe = (evento as CustomEvent<unknown>).detail;
-      if (detalhe === 'estado-recuperacao') void sincronizarAtual.current();
+      if (detalhe === 'estado-recuperacao') void verificarAtual.current();
       else if (detalhe === 'mudou') void verificarAtual.current();
     };
     window.addEventListener('fsph-push-change', aoMudarPush);
@@ -288,7 +300,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
   const executar = async (acao: (
     conferirSessao: () => void, sinal: AbortSignal, mesmaSessao: () => boolean,
   ) => Promise<SituacaoPush>) => {
-    if (ocupado) return;
+    if (acaoManual.current) return;
     if (emAndamento.current !== null) {
       const verificacaoDaSessaoAtual = emAndamento.current.usuarioId === usuarioId &&
         emAndamento.current.versaoSessao === versaoSessao;
@@ -314,6 +326,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
       if (controleAtual.current === controle) controleAtual.current = null;
     };
     const idAcao = ++geracaoAcao.current;
+    acaoManual.current = true;
     const mesmaSessao = () => !sinal.aborted && usuarioAtual.current === dono && versaoSessaoAtual.current === versaoDona &&
       geracaoAcao.current === idAcao;
     const conferirSessao = () => {
@@ -328,19 +341,31 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
       const nova = await acao(conferirSessao, sinal, mesmaSessao);
       if (mesmaSessao()) {
         if (nova === 'ativa' && dono !== undefined) {
-          await registrarRecuperacaoPush(dono, 'ativa', { sinal, reconciliado: true });
+          if (!(await registrarRecuperacaoPush(dono, 'ativa', { sinal, reconciliado: true }))) {
+            if (montado.current) revalidarDepois.current = true;
+            return;
+          }
         }
         if (!mesmaSessao()) return;
-        setSituacao(nova);
+        if (montado.current) {
+          setConsentiu(nova === 'ativa');
+          setPrazo(null);
+          setSituacao(nova);
+        }
         avisarAbasPush('mudou');
       }
     } catch (e) {
-      if (mesmaSessao()) setErroAcao(mensagemDeErro(e));
+      if (mesmaSessao() && montado.current) setErroAcao(mensagemDeErro(e));
     } finally {
       liberarControle();
+      acaoManual.current = false;
       if (geracaoAcao.current === idAcao) {
         if (emAndamento.current === contextoAcao) emAndamento.current = null;
-        setOcupado(false);
+        if (montado.current) setOcupado(false);
+        if (montado.current && revalidarDepois.current) {
+          revalidarDepois.current = false;
+          void verificarAtual.current();
+        }
       }
       // A conta mudou durante a ação: confere de novo, já como a conta atual
       if (usuarioAtual.current !== dono) void verificarAtual.current();
@@ -374,11 +399,29 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         if (!estado) throw new Error('Armazenamento seguro de alertas indisponível. Tente novamente.');
         // Outra aba pode ter acabado de ligar: não troca a assinatura que já vale
         const existente = await assinaturaDoAparelho();
-        if (existente) {
-          const { ativa, vinculo } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(existente.endpoint, s));
-          if (ativa) {
-            if (!(await registrarVinculo(estado.geracao, vinculo, sinal))) throw new Error('Vínculo local não confirmado.');
-            if (!(await salvarConsentimentoPush(usuarioId, true, estado.geracao, sinal))) {
+        const consentimento = await lerConsentimentoPush();
+        conferirSessao();
+        if (existente && consentimento?.ativo !== false) {
+          const dados = dadosDaAssinatura(existente);
+          let status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
+          if (status.ativa && status.chavesCorrespondem === false) {
+            conferirSessao();
+            await suspenderApresentacao(false);
+            const esperado = status.vinculo;
+            if (!esperado) throw new Error('O servidor não confirmou o vínculo anterior.');
+            if (!mesmaAssinatura(await assinaturaDoAparelho(), dados)) throw new Error(ERRO_RECUPERACAO);
+            conferirSessao();
+            await comLimite(sinal, (s) => notificacoesPushApi.assinar(dados, s, esperado));
+            status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
+          }
+          const atual = await assinaturaDoAparelho();
+          conferirSessao();
+          if (status.ativa) {
+            if (!mesmaAssinatura(atual, dados) || status.chavesCorrespondem === false) throw new Error(ERRO_RECUPERACAO);
+            const estado = await prepararEstadoPush();
+            const { vinculo } = status;
+            if (!(await registrarVinculo(estado?.geracao, vinculo, sinal))) throw new Error('Vínculo local não confirmado.');
+            if (!(await salvarConsentimentoPush(usuarioId, true, estado?.geracao, sinal, true))) {
               throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
             }
             return 'ativa';
@@ -388,21 +431,30 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         conferirSessao();
         const token = tokenStorage.get();
         const assinatura = await criarAssinatura(publicKey);
+        let vinculoConfirmado: string | undefined;
         try {
           const dados = dadosDaAssinatura(assinatura);
           conferirSessao();
-          await comLimite(sinal, (s) => notificacoesPushApi.assinar(dados, s));
+          await comLimite(sinal, (s) => notificacoesPushApi.assinar(dados, s, null));
           conferirSessao();
-          const { vinculo } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(assinatura.endpoint, s));
+          const { ativa, vinculo, chavesCorrespondem } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
+          if (!ativa || chavesCorrespondem === false || !mesmaAssinatura(await assinaturaDoAparelho(), dados)) throw new Error(ERRO_RECUPERACAO);
+          conferirSessao();
+          vinculoConfirmado = vinculo;
           if (!(await registrarVinculo(estado.geracao, vinculo, sinal))) throw new Error('Vínculo local não confirmado.');
-          if (!(await salvarConsentimentoPush(usuarioId, true, estado.geracao, sinal))) {
+          if (!(await salvarConsentimentoPush(usuarioId, true, estado.geracao, sinal, true))) {
             throw new Error('Não foi possível salvar a autorização dos alertas neste aparelho.');
           }
           conferirSessao();
         } catch (e) {
-          // Sem o registro no servidor, ou com outra sessão, o aparelho não pode ficar assinado
-          await desfazerAtivacao(assinatura.endpoint, token, e);
-          void suspenderApresentacao(false).catch(() => undefined);
+          // Sem prova da geração remota, um DELETE pelo endpoint poderia atingir uma renovação.
+          await suspenderApresentacao(false);
+          await encerrarAssinatura(assinatura).catch(() => false);
+          if (token && vinculoConfirmado) {
+            await comLimite(null, (signal) => notificacoesPushApi.cancelar(assinatura.endpoint, {
+              token, signal, vinculo: vinculoConfirmado,
+            })).catch(() => undefined);
+          }
           throw e;
         }
         return 'ativa';
@@ -416,31 +468,39 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
     });
 
   const desligar = () =>
-    executar(async (conferirSessao, sinal) =>
-      emSequencia<SituacaoPush>(async () => {
-        conferirSessao();
-        if (usuarioId === undefined) throw new Error('Entre na sua conta para desligar os alertas.');
-        const consentimentoSalvo = await salvarConsentimentoPush(usuarioId, false);
-        if (!consentimentoSalvo) await suspenderApresentacao(true);
+    executar(async (conferirSessao, sinal) => {
+      conferirSessao();
+      if (usuarioId === undefined) throw new Error('Entre na sua conta para desligar os alertas.');
+      const token = tokenStorage.get();
+      const [anterior, assinatura] = await Promise.all([lerEstadoPush(), assinaturaDoAparelho()]);
+      conferirSessao();
+      const consentimentoSalvo = await salvarConsentimentoPush(usuarioId, false, undefined, sinal);
+      if (!consentimentoSalvo) throw new Error('Não foi possível salvar a desativação neste aparelho.');
+      if (montado.current) {
+        setConsentiu(false);
+        setSituacao('inativa');
+        setPrazo(null);
+      }
+      avisarAbasPush('estado-recuperacao');
+      return emSequencia<SituacaoPush>(async () => {
+        const consentimento = await lerConsentimentoPush();
+        if (consentimento?.usuarioId !== usuarioId || consentimento.ativo) return 'inativa';
         await suspenderApresentacao(false);
-        const assinatura = await assinaturaDoAparelho();
         if (!assinatura) {
-          if (!consentimentoSalvo) await cumprirEncerramento();
+          if (!online && montado.current) setErroAcao('Alertas suspensos neste aparelho. O encerramento no servidor não foi confirmado.');
           return 'inativa';
         }
-        const { endpoint } = assinatura;
-        const [noServidor, noAparelho] = await Promise.allSettled([
-          comLimite(sinal, (signal) => notificacoesPushApi.cancelar(endpoint, { signal })),
-          encerrarAssinatura(endpoint),
-        ]);
-        // Um dos dois já basta para os alertas pararem de chegar
-        const encerradaNoAparelho = noAparelho.status === 'fulfilled' && noAparelho.value;
-        if (noServidor.status === 'rejected' && !encerradaNoAparelho) throw noServidor.reason;
-        if (!consentimentoSalvo) await cumprirEncerramento();
+        const encerrada = await encerrarAssinatura(assinatura).catch(() => false);
+        if (online && token && anterior?.vinculo) {
+          const cancelada = await comLimite(null, (signal) => notificacoesPushApi.cancelar(assinatura.endpoint, {
+            token, signal, vinculo: anterior.vinculo!,
+          })).then(() => true, () => false);
+          if (cancelada && encerrada) return 'inativa';
+        }
+        if (montado.current) setErroAcao('Alertas suspensos neste aparelho. O encerramento no servidor não foi confirmado.');
         return 'inativa';
-      }),
-    );
+      });
+    });
 
-  return { situacao, ocupado, erro: erroAcao ?? erroConferencia, verificar, ligar, desligar };
+  return { situacao, consentiu, ocupado, erro: erroAcao ?? erroConferencia, verificar, ligar, desligar };
 }
-
