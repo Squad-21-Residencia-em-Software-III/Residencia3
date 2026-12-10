@@ -360,18 +360,26 @@ export default function HomePage() {
     setErroSolicitacoes(null);
 
     try {
-      const [pendentesRes, aprovadasRes] = await Promise.allSettled([
+      const ehSvoSomente = !podeAnalisar && pode('viagens.alocarSvo');
+      const [pendentesRes, aprovadasRes, ordensSvoRes] = await Promise.allSettled([
         podeAnalisar ? solicitacoesApi.listar('PENDENTE_APROVACAO') : Promise.resolve([]),
         podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
+        ehSvoSomente ? viagensApi.listarOrdensPendentesSvo() : Promise.resolve([]),
       ]);
       if (!aindaAtual()) return;
 
-      if (pendentesRes.status === 'fulfilled' && aprovadasRes.status === 'fulfilled') {
+      if (
+        pendentesRes.status === 'fulfilled' &&
+        aprovadasRes.status === 'fulfilled' &&
+        ordensSvoRes.status === 'fulfilled'
+      ) {
         setSolicitacoesPendentes(pendentesRes.value);
         setAguardandoAgendamento(aprovadasRes.value);
+        setOrdensSvoPendentes(ordensSvoRes.value);
       } else {
         setSolicitacoesPendentes([]);
         setAguardandoAgendamento([]);
+        setOrdensSvoPendentes([]);
         setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
       }
     } finally {
@@ -1215,6 +1223,74 @@ export default function HomePage() {
                   );
                 })}
               </div>
+            )}
+
+            {/* Fila de Ordens SVO em cartões mobile */}
+            {operacaoSvoSomente && (
+              <Card className="p-4">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="m-0 font-display text-sm font-semibold text-text">
+                    Fila de Ordens SVO
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/viagens?aba=svo')}
+                    className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary"
+                  >
+                    Ver todas <ArrowRight size={13} aria-hidden="true" />
+                  </button>
+                </div>
+
+                {carregando || carregandoFila ? (
+                  <p className="m-0 py-4 text-center text-xs text-text-muted">Carregando ordens SVO...</p>
+                ) : erroSolicitacoes ? (
+                  <div className="flex flex-col items-center gap-2 py-4 text-center text-xs text-text-muted">
+                    <span>{erroSolicitacoes}</span>
+                    <Button size="sm" variant="outline" onClick={() => void recarregarFila()}>
+                      Tentar novamente
+                    </Button>
+                  </div>
+                ) : ordensSvoPendentes.length === 0 ? (
+                  <div className="flex items-center gap-2.5 py-2">
+                    <CheckCircle2 size={18} className="shrink-0 text-success" />
+                    <span className="text-xs font-medium text-text-muted">
+                      Fila limpa — nenhuma ordem SVO aguardando alocação.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="-mx-4 divide-y divide-divider border-t border-divider">
+                    {ordensSvoPendentes.slice(0, 4).map((o) => {
+                      const idOrdem = o.ordem_id ?? o.solicitacao_id;
+                      const confirmado = formatarDataHoraCurta(o.confirmado_em);
+                      return (
+                        <div
+                          key={`${o.solicitacao_id}-${o.ordem_id ?? 'p'}`}
+                          onClick={() => navigate('/viagens?aba=svo')}
+                          className="px-4 py-3 active:bg-surface-hover"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-text-muted">#{idOrdem}</span>
+                            {confirmado && <span className="text-xs text-text-muted">{confirmado}</span>}
+                          </div>
+                          <div className="mt-1 truncate text-sm font-semibold text-text">
+                            {o.destino}
+                          </div>
+                          <div className="mt-2.5" onClick={(e) => e.stopPropagation()}>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 w-full justify-center"
+                              onClick={() => navigate('/viagens?aba=svo')}
+                            >
+                              Alocar
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
             )}
 
             {/* Fila de Aprovação em cartões mobile */}
