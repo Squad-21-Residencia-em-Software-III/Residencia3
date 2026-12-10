@@ -1,20 +1,26 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HomePage from './HomePage';
 import { dashboardApi } from '../services/api/dashboardApi';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
 import { abastecimentosApi } from '../services/api/abastecimentosApi';
 import { multasApi } from '../services/api/multasApi';
 import { manutencoesApi } from '../services/api/manutencoesApi';
+import { viagensApi } from '../services/api/viagensApi';
 import { useAuth } from '../contexts/AuthContext';
 import { PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
-import type { AutorizacaoCapacidade, AutorizacaoEfetiva } from '../types/classesAcesso';
+import type { AutorizacaoCapacidade, AutorizacaoEfetiva, OperacaoRBAC } from '../types/classesAcesso';
 import type { SolicitacaoViagem } from '../types/solicitacao';
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
+vi.mock('../services/api/viagensApi', () => ({
+  viagensApi: {
+    listarOrdensPendentesSvo: vi.fn().mockResolvedValue([]),
+  },
+}));
 
 const quickModalCallbacks = vi.hoisted(() => ({
   solicitacao: [] as Array<() => Promise<void>>,
@@ -62,6 +68,31 @@ function autorizacaoHome(capacidadeRevogada?: string, versao = 1): AutorizacaoEf
     associado_svo: true,
     capacidades,
     condicionadas: [],
+  };
+}
+
+function autorizacaoComCapacidades(...concessoes: Array<[string, OperacaoRBAC]>): AutorizacaoEfetiva {
+  const base = autorizacaoHome();
+  return {
+    ...base,
+    capacidades: concessoes.map(([codigo, operacao]) => ({
+      codigo,
+      modulo: codigo.split('.')[0],
+      operacao,
+      alcance: 'GLOBAL',
+      reservada: false,
+    })),
+  };
+}
+
+function ordemSvo(ordemId: number, solicitacaoId: number, destino: string | null = 'Unidade SVO') {
+  return {
+    ordem_id: ordemId,
+    solicitacao_id: solicitacaoId,
+    destino,
+    local_ocorrencia: destino,
+    material_sensivel: false,
+    confirmado_em: '2026-12-10T09:00:00.000Z',
   };
 }
 
@@ -219,7 +250,10 @@ function feedbackDaMutacao(tipo: TipoModalRapido, id: number) {
 
 function LocalAtual() {
   const local = useLocation();
-  return <div data-testid="local">{local.pathname + local.search}</div>;
+  return <>
+    <div data-testid="local">{local.pathname + local.search}</div>
+    <output data-testid="estado-navegacao">{JSON.stringify(local.state ?? null)}</output>
+  </>;
 }
 
 function renderComRotas() {
@@ -232,6 +266,7 @@ function elementoComRotas() {
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/solicitacoes" element={<LocalAtual />} />
+        <Route path="/viagens" element={<LocalAtual />} />
       </Routes>
     </MemoryRouter>
   );
@@ -239,6 +274,7 @@ function elementoComRotas() {
 
 describe('HomePage (Central de Operações)', () => {
   beforeEach(() => {
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
     quickModalCallbacks.solicitacao.length = 0;
     quickModalCallbacks.abastecimento.length = 0;
@@ -246,6 +282,8 @@ describe('HomePage (Central de Operações)', () => {
     quickModalCallbacks.manutencao.length = 0;
     Object.values(quickModalCallbacks.fechamento).forEach((fechar) => { fechar.length = 0; });
     logarComo(PERFIS.GESTOR_FROTA);
+    vi.mocked(viagensApi.listarOrdensPendentesSvo).mockReset();
+    vi.mocked(viagensApi.listarOrdensPendentesSvo).mockResolvedValue([]);
     vi.mocked(dashboardApi.consultar).mockResolvedValue({
       periodo: { inicio: null, fim: null },
       solicitacoes_pendentes: 3,
@@ -271,6 +309,8 @@ describe('HomePage (Central de Operações)', () => {
       motoristas_disponiveis: [],
     });
   });
+
+  afterEach(() => vi.unstubAllGlobals());
 
   it('deve renderizar os indicadores da API REST e a fila de solicitações pendentes', async () => {
     render(
@@ -729,6 +769,168 @@ describe('HomePage (Central de Operações)', () => {
       expect(screen.queryByText('4')).not.toBeInTheDocument();
       expect(screen.queryByText('Frota administrativa')).not.toBeInTheDocument();
       expect(screen.getAllByText('—')).toHaveLength(3);
+    });
+  });
+
+  describe('Fila SVO da Home (PR #349)', () => {
+    const gestorSvo = autorizacaoComCapacidades(
+      ['dashboard.indicadores', 'GLOBAL'],
+      ['coletas_svo.consultar_pendentes', 'SVO'],
+      ['viagens.agendar', 'SVO'],
+      ['viagens.consultar', 'SVO'],
+    );
+
+    it.each([
+      ['desktop', true],
+      ['mobile', false],
+    ] as const)('$0 mostra a ordem e Alocar mantém o ID da solicitação', async (_layout, desktop) => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(min-width: 48rem)' ? desktop : true,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, gestorSvo);
+      // Cinco registros confirmam o limite e a ordem exata do alvo selecionado.
+      vi.mocked(viagensApi.listarOrdensPendentesSvo).mockResolvedValueOnce(
+        Array.from({ length: 5 }, (_, i) => ordemSvo(900 + i, 31 + i, `Unidade SVO ${i}`)) as any,
+      );
+      const user = userEvent.setup();
+      renderComRotas();
+
+      expect(await screen.findByText('Ordem #900')).toBeInTheDocument();
+      expect(screen.getByText('Unidade SVO 0')).toBeInTheDocument();
+      expect(screen.getAllByText(desktop ? /Confirmada:/ : /10\/12/)).toHaveLength(4);
+      expect(screen.getAllByText(/Ordem #/)).toHaveLength(4);
+      expect(screen.queryByText('Ordem #904')).not.toBeInTheDocument();
+      expect(viagensApi.listarOrdensPendentesSvo).toHaveBeenCalledTimes(1);
+
+      await user.click(screen.getAllByRole('button', { name: 'Alocar' })[1]);
+      expect(screen.getByTestId('local')).toHaveTextContent('/viagens?aba=svo');
+      expect(screen.getByTestId('estado-navegacao')).toHaveTextContent('"agendarSolicitacaoSvoId":32');
+    });
+
+    it('Ver todas mantém o destino genérico da aba SVO', async () => {
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, gestorSvo);
+      vi.mocked(viagensApi.listarOrdensPendentesSvo).mockResolvedValue([ordemSvo(77, 31)] as any);
+      renderComRotas();
+      await userEvent.click(await screen.findByRole('button', { name: 'Ver todas' }));
+      expect(screen.getByTestId('local')).toHaveTextContent('/viagens?aba=svo');
+      expect(screen.getByTestId('estado-navegacao')).toHaveTextContent('null');
+    });
+
+    it('apresenta o estado vazio após uma consulta SVO bem-sucedida', async () => {
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, gestorSvo);
+      renderComRotas();
+      expect(await screen.findByText('Nenhuma ordem SVO aguardando alocação.')).toBeInTheDocument();
+      expect(screen.getByText('Fila limpa')).toBeInTheDocument();
+    });
+
+    it('distingue erro de fila vazia e recupera pelo retry', async () => {
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, gestorSvo);
+      vi.mocked(viagensApi.listarOrdensPendentesSvo)
+        .mockRejectedValueOnce(new Error('detalhe privado'))
+        .mockResolvedValueOnce([ordemSvo(77, 31)] as any);
+      renderComRotas();
+      expect(await screen.findByText('Não foi possível carregar as ordens SVO.')).toBeInTheDocument();
+      expect(screen.queryByText('detalhe privado')).not.toBeInTheDocument();
+      expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+      expect(await screen.findByText('Ordem #77')).toBeInTheDocument();
+      expect(viagensApi.listarOrdensPendentesSvo).toHaveBeenCalledTimes(2);
+    });
+
+    it('classe somente leitura vê ordens, sem ações de alocação ou destino não autorizado', async () => {
+      const leitura = autorizacaoComCapacidades(
+        ['dashboard.indicadores', 'GLOBAL'],
+        ['coletas_svo.consultar_pendentes', 'SVO'],
+      );
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, leitura);
+      vi.mocked(viagensApi.listarOrdensPendentesSvo).mockResolvedValue([ordemSvo(77, 31)] as any);
+      renderComRotas();
+      expect(await screen.findByText('Ordem #77')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Alocar' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Ver todas' })).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['sem consulta', autorizacaoComCapacidades(['dashboard.indicadores', 'GLOBAL'])],
+      ['só com agendamento', autorizacaoComCapacidades(
+        ['dashboard.indicadores', 'GLOBAL'],
+        ['viagens.agendar', 'SVO'],
+        ['viagens.consultar', 'SVO'],
+      )],
+      ['sem painel gerencial', autorizacaoComCapacidades(
+        ['coletas_svo.consultar_pendentes', 'SVO'],
+        ['viagens.agendar', 'SVO'],
+        ['viagens.consultar', 'SVO'],
+      )],
+    ])('$0 não consulta ordens sem as capacidades necessárias', async (_caso, auth) => {
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, auth);
+      renderComRotas();
+      await waitFor(() => expect(dashboardApi.consultar).toHaveBeenCalledTimes(auth.capacidades.some((c) => c.codigo === 'dashboard.indicadores') ? 1 : 0));
+      expect(viagensApi.listarOrdensPendentesSvo).not.toHaveBeenCalled();
+      expect(screen.queryByText('Fila de Ordens SVO')).not.toBeInTheDocument();
+    });
+
+    it('mantém as filas ADM e SVO quando as competências estão combinadas', async () => {
+      const combinada = autorizacaoComCapacidades(
+        ['dashboard.indicadores', 'GLOBAL'],
+        ['solicitacoes_adm.aprovar', 'ADM'],
+        ['viagens.agendar', 'ADM'],
+        ['coletas_svo.consultar_pendentes', 'SVO'],
+        ['viagens.agendar', 'SVO'],
+        ['viagens.consultar', 'SVO'],
+      );
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, combinada);
+      mockFila([{ id: 52, solicitante_nome: 'Solicitante ADM', destino: 'Unidade ADM' }], []);
+      vi.mocked(viagensApi.listarOrdensPendentesSvo).mockResolvedValue([ordemSvo(77, 31)] as any);
+      renderComRotas();
+      expect(await screen.findByText('Solicitante ADM')).toBeInTheDocument();
+      expect(await screen.findByText('Ordem #77')).toBeInTheDocument();
+      expect(solicitacoesApi.listar).toHaveBeenCalledWith('PENDENTE_APROVACAO');
+      expect(viagensApi.listarOrdensPendentesSvo).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['svo', 'administrativa'] as const)('falha %s sem apagar a outra fila', async (filaComFalha) => {
+      const combinada = autorizacaoComCapacidades(
+        ['dashboard.indicadores', 'GLOBAL'],
+        ['solicitacoes_adm.aprovar', 'ADM'],
+        ['viagens.agendar', 'ADM'],
+        ['coletas_svo.consultar_pendentes', 'SVO'],
+        ['viagens.agendar', 'SVO'],
+        ['viagens.consultar', 'SVO'],
+      );
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, combinada);
+      mockFila([{ id: 52, solicitante_nome: 'Solicitante ADM', destino: 'Unidade ADM' }], []);
+      if (filaComFalha === 'svo') {
+        vi.mocked(viagensApi.listarOrdensPendentesSvo).mockRejectedValueOnce(new Error('falhou'));
+      } else {
+        vi.mocked(solicitacoesApi.listar).mockRejectedValueOnce(new Error('falhou'));
+        vi.mocked(solicitacoesApi.listar).mockResolvedValueOnce([]);
+      }
+      vi.mocked(viagensApi.listarOrdensPendentesSvo).mockResolvedValueOnce([ordemSvo(77, 31)] as any);
+      renderComRotas();
+      if (filaComFalha === 'svo') {
+        expect(await screen.findByText('Não foi possível carregar as ordens SVO.')).toBeInTheDocument();
+        expect(await screen.findByText('Solicitante ADM')).toBeInTheDocument();
+      } else {
+        expect(await screen.findByText('Ordem #77')).toBeInTheDocument();
+        expect(await screen.findByText('Não foi possível carregar a fila de solicitações pendentes.')).toBeInTheDocument();
+      }
+    });
+
+    it('descarta uma resposta SVO iniciada antes da revogação da consulta', async () => {
+      const pendente = adiavel<any[]>();
+      vi.mocked(viagensApi.listarOrdensPendentesSvo).mockReturnValueOnce(pendente.promessa);
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, gestorSvo);
+      const view = renderComRotas();
+      expect(viagensApi.listarOrdensPendentesSvo).toHaveBeenCalledTimes(1);
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, autorizacaoComCapacidades(['dashboard.indicadores', 'GLOBAL']));
+      view.rerender(elementoComRotas());
+      await act(async () => pendente.resolver([ordemSvo(77, 31, 'Dado obsoleto')]));
+      expect(screen.queryByText('Fila de Ordens SVO')).not.toBeInTheDocument();
+      expect(screen.queryByText('Dado obsoleto')).not.toBeInTheDocument();
+      expect(viagensApi.listarOrdensPendentesSvo).toHaveBeenCalledTimes(1);
     });
   });
 

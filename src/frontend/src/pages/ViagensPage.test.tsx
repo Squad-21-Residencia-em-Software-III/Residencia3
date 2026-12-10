@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RECURSOS_BACKEND } from '../config/recursosBackend';
@@ -12,6 +12,7 @@ import { viagensApi } from '../services/api/viagensApi';
 import { evidenciasOdometroApi } from '../services/api/evidenciasOdometroApi';
 import type { SolicitacaoViagem } from '../types/solicitacao';
 import type { Viagem } from '../types/viagem';
+import type { AutorizacaoCapacidade, AutorizacaoEfetiva, OperacaoRBAC } from '../types/classesAcesso';
 import ViagensPage from './ViagensPage';
 
 beforeEach(() => {
@@ -44,13 +45,41 @@ vi.mock('../services/api/solicitacoesApi', () => ({
   solicitacoesApi: { listarAprovadas: vi.fn().mockResolvedValue([]), consultarDisponibilidade: vi.fn().mockResolvedValue({ veiculos_disponiveis: [], motoristas_disponiveis: [], motoristas_impedidos: [] }) },
 }));
 
-const sessao = vi.hoisted(() => ({ perfil: 'ADMINISTRADOR' }));
+const sessao = vi.hoisted(() => ({ perfil: 'ADMINISTRADOR', autorizacao: undefined as any, geracao: 1 }));
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({
     usuario: { id: 1, nome: 'Usuário', perfil: sessao.perfil },
+    geracaoSessao: `sessao-${sessao.geracao}`,
+    versaoSessao: 1,
+    autorizacao: sessao.autorizacao,
     temPerfil: (...perfis: string[]) => perfis.includes(sessao.perfil),
   }),
 }));
+
+function autorizacaoViagens(...concessoes: Array<[string, OperacaoRBAC]>): AutorizacaoEfetiva {
+  const capacidades: AutorizacaoCapacidade[] = concessoes.map(([codigo, operacao]) => ({
+    codigo,
+    modulo: codigo.split('.')[0],
+    operacao,
+    alcance: 'GLOBAL',
+    reservada: false,
+  }));
+  return {
+    modo: 'RBAC_DINAMICO',
+    versao_autorizacao: 1,
+    classe: {
+      id: 92,
+      nome: 'Classe de teste',
+      codigo_legado: null,
+      versao_permissoes: 1,
+      protegida: false,
+    },
+    operacoes: ['GLOBAL', 'SVO', 'ADM'],
+    associado_svo: true,
+    capacidades,
+    condicionadas: [],
+  };
+}
 
 const viagem = (id: number, tipo: Viagem['tipo_operacao'], destino: string): Viagem => ({
   id,
@@ -87,10 +116,20 @@ function LocalizacaoAtual() {
   return <output data-testid="localizacao-atual">{location.pathname + location.search}</output>;
 }
 
+function ControlesAtalho() {
+  const navigate = useNavigate();
+  return <div>
+    <button type="button" onClick={() => navigate('/viagens?aba=svo', { state: { agendarSolicitacaoSvoId: 31 } })}>Alvo 31</button>
+    <button type="button" onClick={() => navigate('/viagens?aba=svo', { state: { agendarSolicitacaoSvoId: 32 } })}>Alvo 32</button>
+  </div>;
+}
+
 describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessao.perfil = 'ADMINISTRADOR';
+    sessao.autorizacao = undefined;
+    sessao.geracao = 1;
     api.listarAlertasSvo.mockResolvedValue([]);
     // Viagem administrativa e ordem SVO com o mesmo id: cada uma só na sua aba
     api.listar.mockResolvedValue([
@@ -290,6 +329,162 @@ describe('ViagensPage: abas Administrativo/SVO (SCRUM-171)', () => {
     expect(within(modal).getByText('Agendar coleta SVO')).toBeInTheDocument();
     expect(within(modal).getByText('Solicitação SVO #31')).toBeInTheDocument();
     await waitFor(() => expect(veiculosApi.listar).toHaveBeenCalled());
+  });
+
+  it('seleciona por solicitacao_id quando ordem_id é diferente e há várias ordens', async () => {
+    api.listarOrdensPendentesSvo.mockResolvedValue([
+      { ordem_id: 900, solicitacao_id: 31, local_ocorrencia: 'Local 31', material_sensivel: false, confirmado_em: null },
+      { ordem_id: 31, solicitacao_id: 32, local_ocorrencia: 'Local 32', material_sensivel: false, confirmado_em: null },
+    ]);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/viagens', search: '?aba=svo', state: { agendarSolicitacaoSvoId: 32 } }]}>
+        <ViagensPage />
+      </MemoryRouter>,
+    );
+
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('Solicitação SVO #32')).toBeInTheDocument();
+    expect(within(modal).getByText('Ordem #31')).toBeInTheDocument();
+    expect(within(modal).queryByText('Ordem #32')).not.toBeInTheDocument();
+  });
+
+  it('mantém o alvo após falha inicial e abre a ordem depois do retry', async () => {
+    api.listarOrdensPendentesSvo
+      .mockRejectedValueOnce(new Error('temporária'))
+      .mockResolvedValueOnce([
+        { ordem_id: 701, solicitacao_id: 31, local_ocorrencia: 'Local recuperado', material_sensivel: false, confirmado_em: null },
+      ]);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/viagens', search: '?aba=svo', state: { agendarSolicitacaoSvoId: 31 } }]}>
+        <ViagensPage />
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('button', { name: 'Tentar novamente' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('Solicitação SVO #31')).toBeInTheDocument();
+    expect(api.listarOrdensPendentesSvo).toHaveBeenCalledTimes(2);
+  });
+
+  it('dá feedback neutro quando a consulta válida não encontra o alvo', async () => {
+    api.listarOrdensPendentesSvo.mockResolvedValue([
+      { ordem_id: 800, solicitacao_id: 80, local_ocorrencia: 'Outra solicitação', material_sensivel: true, confirmado_em: null },
+    ]);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/viagens', search: '?aba=svo', state: { agendarSolicitacaoSvoId: 99 } }]}>
+        <ViagensPage />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Ordem SVO indisponível para alocação.')).toBeInTheDocument();
+    expect(screen.getByText('Ordem SVO indisponível para alocação.')).not.toHaveTextContent('Outra solicitação');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('não consulta nem abre o atalho sem capacidade efetiva de consultar ordens', async () => {
+    sessao.perfil = 'PERSONALIZADO';
+    sessao.autorizacao = autorizacaoViagens(
+      ['viagens.consultar', 'SVO'],
+      ['viagens.agendar', 'SVO'],
+    );
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/viagens', search: '?aba=svo', state: { agendarSolicitacaoSvoId: 31 } }]}>
+        <ViagensPage />
+      </MemoryRouter>,
+    );
+    await screen.findByText('Coletas SVO');
+    expect(api.listarOrdensPendentesSvo).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Alocar/ })).not.toBeInTheDocument();
+  });
+
+  it('classe somente leitura consulta ordens, mas não recebe ações de alocação', async () => {
+    sessao.perfil = 'PERSONALIZADO';
+    sessao.autorizacao = autorizacaoViagens(
+      ['viagens.consultar', 'SVO'],
+      ['coletas_svo.consultar_pendentes', 'SVO'],
+    );
+    abrir('/viagens?aba=svo');
+    expect(api.listarOrdensPendentesSvo).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('Av. Beira Mar, 500')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Alocar/ })).not.toBeInTheDocument();
+  });
+
+  it('nova navegação seleciona outra solicitação e fechar o modal não reabre o alvo', async () => {
+    api.listarOrdensPendentesSvo.mockResolvedValue([
+      { ordem_id: 901, solicitacao_id: 31, local_ocorrencia: 'Local 31', material_sensivel: false, confirmado_em: null },
+      { ordem_id: 902, solicitacao_id: 32, local_ocorrencia: 'Local 32', material_sensivel: false, confirmado_em: null },
+    ]);
+    render(
+      <MemoryRouter initialEntries={['/viagens?aba=svo']}>
+        <ViagensPage />
+        <ControlesAtalho />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Alvo 31' }));
+    let modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('Solicitação SVO #31')).toBeInTheDocument();
+    await userEvent.click(within(modal).getByRole('button', { name: 'Fechar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Alvo 32' }));
+    modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('Solicitação SVO #32')).toBeInTheDocument();
+  });
+
+  it('descarta consulta anterior quando a navegação muda de alvo', async () => {
+    let chamada = 0;
+    const antiga = (() => {
+      let resolver!: (ordens: any[]) => void;
+      const promessa = new Promise<any[]>((resolve) => { resolver = resolve; });
+      return { promessa, resolver };
+    })();
+    api.listarOrdensPendentesSvo.mockImplementation(() => {
+      chamada += 1;
+      return chamada === 1
+        ? antiga.promessa
+        : Promise.resolve([
+            { ordem_id: 902, solicitacao_id: 32, local_ocorrencia: 'Local atual', material_sensivel: false, confirmado_em: null },
+          ]);
+    });
+    render(
+      <MemoryRouter initialEntries={['/viagens?aba=svo']}>
+        <ViagensPage />
+        <ControlesAtalho />
+      </MemoryRouter>,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Alvo 31' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Alvo 32' }));
+    const modal = await screen.findByRole('dialog');
+    expect(within(modal).getByText('Solicitação SVO #32')).toBeInTheDocument();
+    await act(async () => antiga.resolver([
+      { ordem_id: 901, solicitacao_id: 31, local_ocorrencia: 'Local obsoleto', material_sensivel: false, confirmado_em: null },
+    ]));
+    expect(screen.getByRole('dialog')).toHaveTextContent('Solicitação SVO #32');
+    expect(screen.queryByText('Local obsoleto')).not.toBeInTheDocument();
+  });
+
+  it('descarta consulta pendente após troca de sessão', async () => {
+    let resolver!: (ordens: any[]) => void;
+    const promessa = new Promise<any[]>((resolve) => { resolver = resolve; });
+    api.listarOrdensPendentesSvo.mockReturnValueOnce(promessa);
+    const view = render(
+      <MemoryRouter initialEntries={[{ pathname: '/viagens', search: '?aba=svo', state: { agendarSolicitacaoSvoId: 31 } }]}>
+        <ViagensPage />
+      </MemoryRouter>,
+    );
+    sessao.geracao += 1;
+    sessao.autorizacao = autorizacaoViagens(['viagens.consultar', 'SVO']);
+    view.rerender(
+      <MemoryRouter initialEntries={[{ pathname: '/viagens', search: '?aba=svo', state: { agendarSolicitacaoSvoId: 31 } }]}>
+        <ViagensPage />
+      </MemoryRouter>,
+    );
+    await act(async () => resolver([
+      { ordem_id: 901, solicitacao_id: 31, local_ocorrencia: 'Sessão antiga', material_sensivel: false, confirmado_em: null },
+    ]));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sessão antiga')).not.toBeInTheDocument();
   });
 
   it('abre o link administrativo sem aba e preserva os demais parâmetros da URL', async () => {

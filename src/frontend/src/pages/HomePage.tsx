@@ -16,6 +16,7 @@ import {
 import { Button, Card, Badge, MetricCard, PageHeader, Alert } from '../components/ui';
 import { dashboardApi, type DashboardData } from '../services/api/dashboardApi';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
+import { viagensApi } from '../services/api/viagensApi';
 import { abastecimentosApi } from '../services/api/abastecimentosApi';
 import { multasApi } from '../services/api/multasApi';
 import type { NovaSolicitacaoApiInput, SolicitacaoViagem } from '../types/solicitacao';
@@ -89,15 +90,29 @@ function formatarHoraApenas(iso?: string | null): string | null {
   return `${hora}:${min}`;
 }
 
+function consultarOrdensSvoQuandoDisponivel() {
+  return typeof viagensApi.listarOrdensPendentesSvo === 'function'
+    ? viagensApi.listarOrdensPendentesSvo()
+    : Promise.resolve([]);
+}
+
 export default function HomePage() {
   const navigate = useNavigate();
   const ehDesktop = useMediaQuery('(min-width: 48rem)', true);
-  const { usuario, geracaoSessao, versaoSessao } = useAuth();
-  const { pode, podeNaFrota, temCapacidade, autorizacao } = usePermissao();
+  const { usuario, geracaoSessao, versaoSessao, autorizacao: autorizacaoEfetiva } = useAuth();
+  const { pode, podeNaFrota, temCapacidade } = usePermissao();
+  const autorizacao = autorizacaoEfetiva ?? null;
   // Indicadores e filas são do Dashboard gerencial (Admin, Gestor de Frota e Gestor SVO)
   const gerencial = pode('inicio.painelGerencial');
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
+  const podeConsultarOrdensSvo = autorizacaoEfetiva !== undefined
+    ? temCapacidade('coletas_svo.consultar_pendentes')
+    : pode('viagens.alocarSvo');
+  const podeAgendarSvo = autorizacaoEfetiva !== undefined
+    ? temCapacidade('viagens.agendar', { operacao: 'SVO' })
+    : pode('viagens.alocarSvo');
+  const podeAcessarOperacaoSvo = pode('viagens.operacaoSvo');
   const podeCriarSolicitacao = pode('solicitacoes.criar');
   const podeRegistrarAbastecimento = pode('abastecimentos.registrar');
   const podeCriarMulta = autorizacao ? temCapacidade('multas.criar') : pode('multas.gerenciar');
@@ -131,12 +146,15 @@ export default function HomePage() {
     gerencial,
     podeAnalisar,
     podeAgendar,
+    podeConsultarOrdensSvo,
+    podeAgendarSvo,
+    podeAcessarOperacaoSvo,
     podeCriarSolicitacao,
     podeRegistrarAbastecimento,
     podeCriarMulta,
     podeCriarManutencao,
-    autorizacao?.versao_autorizacao,
-    autorizacao?.classe.versao_permissoes,
+    autorizacaoEfetiva?.versao_autorizacao,
+    autorizacaoEfetiva?.classe.versao_permissoes,
     podeNaFrota('abastecimentos.registrar', 'ADMINISTRATIVA'),
     podeNaFrota('abastecimentos.registrar', 'SVO'),
     autorizacao
@@ -177,10 +195,14 @@ export default function HomePage() {
   const [solicitacoesPendentes, setSolicitacoesPendentes] = useState<SolicitacaoViagem[]>([]);
   // SCRUM-318: aprovadas que ainda não viraram viagem; sem isso o gestor esquecia de agendar
   const [aguardandoAgendamento, setAguardandoAgendamento] = useState<SolicitacaoViagem[]>([]);
+  const [ordensSvoPendentes, setOrdensSvoPendentes] = useState<
+    Awaited<ReturnType<typeof viagensApi.listarOrdensPendentesSvo>>
+  >([]);
   const [carregando, setCarregando] = useState(true);
   const [carregandoFila, setCarregandoFila] = useState(true);
   const [erroMetricas, setErroMetricas] = useState<string | null>(null);
   const [erroSolicitacoes, setErroSolicitacoes] = useState<string | null>(null);
+  const [erroOrdensSvo, setErroOrdensSvo] = useState<string | null>(null);
   const [modalNovaSolicitacaoAberto, setModalNovaSolicitacaoAberto] = useState(false);
   const [modalAbastecimentoAberto, setModalAbastecimentoAberto] = useState(false);
   const [modalMultaAberto, setModalMultaAberto] = useState(false);
@@ -277,8 +299,10 @@ export default function HomePage() {
     setMetricasApi(null);
     setSolicitacoesPendentes([]);
     setAguardandoAgendamento([]);
+    setOrdensSvoPendentes([]);
     setErroMetricas(null);
     setErroSolicitacoes(null);
+    setErroOrdensSvo(null);
     setSolicitacaoEmAnalise(null);
     setModalNovaSolicitacaoAberto(false);
     setModalAbastecimentoAberto(false);
@@ -308,11 +332,13 @@ export default function HomePage() {
     setCarregandoFila(true);
     setErroMetricas(null);
     setErroSolicitacoes(null);
+    setErroOrdensSvo(null);
 
-    const [metricasRes, solicitacoesRes, aprovadasRes] = await Promise.allSettled([
+    const [metricasRes, solicitacoesRes, aprovadasRes, ordensSvoRes] = await Promise.allSettled([
       dashboardApi.consultar(),
       podeAnalisar ? solicitacoesApi.listar('PENDENTE_APROVACAO') : Promise.resolve([]),
       podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
+      podeConsultarOrdensSvo ? consultarOrdensSvoQuandoDisponivel() : Promise.resolve([]),
     ]);
 
     if (!aindaAtual()) return;
@@ -332,11 +358,22 @@ export default function HomePage() {
       setAguardandoAgendamento([]);
       setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
     }
+    if (podeConsultarOrdensSvo && ordensSvoRes.status === 'rejected') {
+      setOrdensSvoPendentes([]);
+      setErroOrdensSvo('Não foi possível carregar as ordens SVO.');
+    } else {
+      if (podeConsultarOrdensSvo && ordensSvoRes.status === 'fulfilled') {
+        setOrdensSvoPendentes(ordensSvoRes.value);
+      } else {
+        setOrdensSvoPendentes([]);
+      }
+      setErroOrdensSvo(null);
+    }
 
     setCarregando(false);
     setCarregandoFila(false);
     filaEmAndamentoRef.current = false;
-  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar]);
+  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar, podeConsultarOrdensSvo]);
 
   const recarregarFila = useCallback(async () => {
     const contexto = contextoOperacao;
@@ -346,11 +383,13 @@ export default function HomePage() {
     const aindaAtual = () => contextoOperacaoRef.current === contexto && idFilaRef.current === idFila;
     setCarregandoFila(true);
     setErroSolicitacoes(null);
+    setErroOrdensSvo(null);
 
     try {
-      const [pendentesRes, aprovadasRes] = await Promise.allSettled([
+      const [pendentesRes, aprovadasRes, ordensSvoRes] = await Promise.allSettled([
         podeAnalisar ? solicitacoesApi.listar('PENDENTE_APROVACAO') : Promise.resolve([]),
         podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
+        podeConsultarOrdensSvo ? consultarOrdensSvoQuandoDisponivel() : Promise.resolve([]),
       ]);
       if (!aindaAtual()) return;
 
@@ -362,13 +401,24 @@ export default function HomePage() {
         setAguardandoAgendamento([]);
         setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
       }
+      if (podeConsultarOrdensSvo && ordensSvoRes.status === 'rejected') {
+        setOrdensSvoPendentes([]);
+        setErroOrdensSvo('Não foi possível carregar as ordens SVO.');
+      } else {
+        if (podeConsultarOrdensSvo && ordensSvoRes.status === 'fulfilled') {
+          setOrdensSvoPendentes(ordensSvoRes.value);
+        } else {
+          setOrdensSvoPendentes([]);
+        }
+        setErroOrdensSvo(null);
+      }
     } finally {
       if (aindaAtual()) {
         setCarregandoFila(false);
         filaEmAndamentoRef.current = false;
       }
     }
-  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar]);
+  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar, podeConsultarOrdensSvo]);
 
   useEffect(() => {
     carregarDados();
@@ -397,7 +447,9 @@ export default function HomePage() {
   // SCRUM-400: sem os indicadores (carregando ou erro) o cartão mostra "—", nunca um zero falso
   const semIndicador = carregando ? '…' : '—';
   const exibir = (n: number | null | undefined) => (metricasApi && n != null ? n : semIndicador);
-  const operacaoSvoSomente = !podeAnalisar && pode('viagens.alocarSvo');
+  const exibirFilaSvo = gerencial && podeConsultarOrdensSvo;
+  const podeAlocarDaHome =
+    exibirFilaSvo && podeAcessarOperacaoSvo && podeAgendarSvo;
   const totalOrdensSvoAguardando = metricasApi?.ordens_svo_aguardando_alocacao ?? null;
   const totalViagensAtivas = metricasApi?.viagens_em_andamento ?? 0;
   const viagensPorFrota = metricasApi?.viagens_em_andamento_por_frota;
@@ -463,7 +515,7 @@ export default function HomePage() {
           <div className="flex min-w-0 flex-col gap-5">
             {/* 3 KPIs de fluxo em linha */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              {operacaoSvoSomente ? (
+              {exibirFilaSvo ? (
                 <MetricCard
                   label="Ordens SVO aguardando alocação"
                   value={exibir(totalOrdensSvoAguardando)}
@@ -513,6 +565,82 @@ export default function HomePage() {
                 onClick={irPara('/veiculos', 'veiculos.detalhes')}
               />
             </div>
+
+            {/* Fila SVO: consulta independente das filas administrativas */}
+            {exibirFilaSvo && (
+              <Card className="flex flex-col p-5">
+                <div className="mb-4 flex items-center justify-between gap-2">
+                  <h2 className="m-0 font-display text-sm font-semibold text-text sm:text-base">
+                    Fila de Ordens SVO
+                  </h2>
+                  {podeAcessarOperacaoSvo && <button
+                    type="button"
+                    onClick={() => navigate('/viagens?aba=svo')}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-xs font-semibold text-primary transition-colors hover:underline"
+                  >
+                    Ver todas <ArrowRight size={13} aria-hidden="true" />
+                  </button>}
+                </div>
+
+                {carregando || carregandoFila ? (
+                  <div className="flex items-center justify-center px-4 py-8 text-center text-text-muted">
+                    <span className="text-sm">Carregando ordens SVO...</span>
+                  </div>
+                ) : erroOrdensSvo ? (
+                  <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-text-muted">
+                    <AlertTriangle size={32} className="mx-auto mb-2 block text-danger" />
+                    <p className="m-0 text-sm font-semibold text-text-strong">Falha na comunicação</p>
+                    <span className="mb-3 text-xs">{erroOrdensSvo}</span>
+                    <Button size="sm" variant="outline" onClick={() => void recarregarFila()}>
+                      Tentar novamente
+                    </Button>
+                  </div>
+                ) : ordensSvoPendentes.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-4 py-8 text-center text-text-muted">
+                    <CheckCircle2 size={32} className="mx-auto mb-2 block text-success opacity-70" />
+                    <p className="m-0 text-sm font-semibold text-text-strong">Fila limpa</p>
+                    <span className="text-xs">Nenhuma ordem SVO aguardando alocação.</span>
+                  </div>
+                ) : (
+                  <div className="-mx-5 divide-y divide-divider border-t border-divider">
+                    {ordensSvoPendentes.slice(0, 4).map((o) => {
+                      const confirmado = formatarDataHoraCurta(o.confirmado_em);
+                      return (
+                        <div
+                          key={`${o.solicitacao_id}-${o.ordem_id ?? 'p'}`}
+                          className="flex items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-surface-hover"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-text-muted">
+                                {o.ordem_id != null ? `Ordem #${o.ordem_id}` : `Solicitação #${o.solicitacao_id}`}
+                              </span>
+                              <span className="truncate text-sm font-semibold text-text">
+                                {o.destino || 'Destino não informado'}
+                              </span>
+                            </div>
+                            {confirmado && (
+                              <div className="mt-0.5 text-xs text-text-muted">Confirmada: {confirmado}</div>
+                            )}
+                          </div>
+                          {podeAlocarDaHome && <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              navigate('/viagens?aba=svo', {
+                                state: { agendarSolicitacaoSvoId: o.solicitacao_id },
+                              });
+                            }}
+                          >
+                            Alocar
+                          </Button>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+            )}
 
             {/* Fila de Aprovação: só para quem aprova e recusa */}
             {podeAnalisar && (
@@ -970,7 +1098,7 @@ export default function HomePage() {
           <div className="flex flex-col gap-4">
             {/* Bloco 1: 4 KPIs unificados em 1 única caixa horizontal */}
             <Card className="grid grid-cols-4 divide-x divide-divider overflow-hidden p-0">
-              {operacaoSvoSomente ? (
+              {exibirFilaSvo ? (
                 <button
                   type="button"
                   onClick={irPara('/viagens', 'viagens.acessar')}
@@ -1128,6 +1256,76 @@ export default function HomePage() {
                   );
                 })}
               </div>
+            )}
+
+            {/* Fila de Ordens SVO em cartões mobile */}
+            {exibirFilaSvo && (
+              <Card className="p-4">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="m-0 font-display text-sm font-semibold text-text">
+                    Fila de Ordens SVO
+                  </h2>
+                  {podeAcessarOperacaoSvo && <button
+                    type="button"
+                    onClick={() => navigate('/viagens?aba=svo')}
+                    className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-primary"
+                  >
+                    Ver todas <ArrowRight size={13} aria-hidden="true" />
+                  </button>}
+                </div>
+
+                {carregando || carregandoFila ? (
+                  <p className="m-0 py-4 text-center text-xs text-text-muted">Carregando ordens SVO...</p>
+                ) : erroOrdensSvo ? (
+                  <div className="flex flex-col items-center gap-2 py-4 text-center text-xs text-text-muted">
+                    <span>{erroOrdensSvo}</span>
+                    <Button size="sm" variant="outline" onClick={() => void recarregarFila()}>
+                      Tentar novamente
+                    </Button>
+                  </div>
+                ) : ordensSvoPendentes.length === 0 ? (
+                  <div className="flex items-center gap-2.5 py-2">
+                    <CheckCircle2 size={18} className="shrink-0 text-success" />
+                    <span className="text-xs font-medium text-text-muted">
+                      Fila limpa — nenhuma ordem SVO aguardando alocação.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="-mx-4 divide-y divide-divider border-t border-divider">
+                    {ordensSvoPendentes.slice(0, 4).map((o) => {
+                      const confirmado = formatarDataHoraCurta(o.confirmado_em);
+                      return (
+                        <div
+                          key={`${o.solicitacao_id}-${o.ordem_id ?? 'p'}`}
+                          className="px-4 py-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold text-text-muted">
+                              {o.ordem_id != null ? `Ordem #${o.ordem_id}` : `Solicitação #${o.solicitacao_id}`}
+                            </span>
+                            {confirmado && <span className="text-xs text-text-muted">{confirmado}</span>}
+                          </div>
+                          <div className="mt-1 truncate text-sm font-semibold text-text">
+                            {o.destino || 'Destino não informado'}
+                          </div>
+                          {podeAlocarDaHome && <div className="mt-2.5">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 w-full justify-center"
+                              onClick={() => navigate('/viagens?aba=svo', {
+                                state: { agendarSolicitacaoSvoId: o.solicitacao_id },
+                              })}
+                            >
+                              Alocar
+                            </Button>
+                          </div>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
             )}
 
             {/* Fila de Aprovação em cartões mobile */}
