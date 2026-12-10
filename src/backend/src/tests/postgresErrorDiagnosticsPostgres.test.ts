@@ -51,7 +51,7 @@ async function capturarErro(operacao: () => Promise<unknown>): Promise<unknown> 
   throw new Error('A consulta deveria ter falhado');
 }
 
-function respostaDaRota(error: unknown, path: string, operacaoViagem?: 'ADM' | 'SVO') {
+function respostaDaRota(error: unknown, path: string, operacaoViagem?: 'ADM' | 'SVO', method?: string) {
   let statusCode = 200;
   let body: unknown;
   const res = {
@@ -60,7 +60,8 @@ function respostaDaRota(error: unknown, path: string, operacaoViagem?: 'ADM' | '
     status(code: number) { statusCode = code; return this; },
     json(value: unknown) { body = value; return this; },
   } as unknown as Response;
-  errorHandler(error, { path } as Request, res, (() => undefined) as NextFunction);
+  const requestMethod = method ?? (/^\/api\/viagens\/\d+\/(?:iniciar|finalizar|cancelar)$/.test(path) ? 'PATCH' : 'GET');
+  errorHandler(error, { path, method: requestMethod } as Request, res, (() => undefined) as NextFunction);
   return { statusCode, body };
 }
 
@@ -159,6 +160,8 @@ describe.skipIf(!habilitado)('diagnósticos reais de erros PostgreSQL/Knex', () 
     const coluna = await capturarErro(() => db.raw('SELECT o.liberada_em FROM ordens_svo AS o'));
     expect(propriedadesPostgres(coluna)).toMatchObject({ code: '42703', routine: 'errorMissingColumn' });
     expect(respostaDaRota(coluna, '/api/viagens/12/finalizar', 'SVO').statusCode).toBe(503);
+    expect(respostaDaRota(coluna, '/api/viagens', 'SVO', 'POST').statusCode).toBe(503);
+    expect(respostaDaRota(coluna, '/api/viagens', 'ADM', 'POST').statusCode).toBe(500);
 
     const integranteAusente = await capturarErro(() => db.raw('SELECT * FROM ordens_svo_integrantes'));
     expect(propriedadesPostgres(integranteAusente)).toMatchObject({ code: '42P01', routine: 'parserOpenTable' });
@@ -168,6 +171,8 @@ describe.skipIf(!habilitado)('diagnósticos reais de erros PostgreSQL/Knex', () 
       const erro = await capturarErro(() => db.raw(`SELECT * FROM "${tabela}"`));
       expect(propriedadesPostgres(erro)).toMatchObject({ code: '42P01', routine: 'parserOpenTable' });
       expect(respostaDaRota(erro, '/api/viagens/12/finalizar', 'SVO').statusCode).toBe(503);
+      expect(respostaDaRota(erro, '/api/solicitacoes-svo/12/pedido-cancelamento/decidir', 'SVO', 'PATCH').statusCode).toBe(503);
+      expect(respostaDaRota(erro, '/api/solicitacoes-svo/12/pedido-cancelamento/decidir', undefined, 'PATCH').statusCode).toBe(500);
     }
   });
 
