@@ -132,9 +132,8 @@ export default function LoginPage() {
     >
       {/* Preferências de aparência e acessibilidade antes do login (SCRUM-305) */}
       <BotaoAcessibilidade
-        className="absolute top-4 right-4 z-20"
+        className="fixed top-6 left-6 z-20 !rounded-2xl !border-white/10 !bg-[#0b1228]/20 shadow-login-card backdrop-blur-[20px] hover:!bg-[#0b1228]/40"
         superficie="escura"
-        mostrarTema
       />
 
       {/* Brilho interativo que acompanha o cursor */}
@@ -275,13 +274,13 @@ export default function LoginPage() {
                 className="mt-7 border-t border-white/10 pt-6 text-center"
               >
                 <p className="mb-3 font-sans text-xs font-semibold tracking-wide text-[#cbd5e1] uppercase">
-                  Atendimento público — SVO
+                  Atendimento ao público — SVO
                 </p>
-                <div className="flex flex-col gap-2.5">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {recursoAtivo('portalSvo') && (
                     <Link
                       to="/solicitar-svo"
-                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/20 bg-white/10 px-4 py-2.5 font-sans text-sm font-semibold text-white transition-colors duration-150 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/15 bg-transparent px-3 py-2 text-center font-sans text-xs font-medium text-[#e2e8f0] transition-colors duration-150 hover:border-white/30 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                     >
                       Solicitar coleta SVO
                     </Link>
@@ -289,9 +288,9 @@ export default function LoginPage() {
                   {recursoAtivo('acompanhamentoExterno') && (
                     <Link
                       to="/acompanhar"
-                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/15 bg-transparent px-4 py-2.5 font-sans text-sm font-medium text-[#e2e8f0] transition-colors duration-150 hover:border-white/30 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                      className="flex min-h-11 w-full items-center justify-center rounded-[12px] border border-white/15 bg-transparent px-3 py-2 text-center font-sans text-xs font-medium text-[#e2e8f0] transition-colors duration-150 hover:border-white/30 hover:bg-white/5 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                     >
-                      Acompanhar solicitação SVO
+                      Acompanhar coleta SVO
                     </Link>
                   )}
                 </div>

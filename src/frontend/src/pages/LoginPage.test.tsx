@@ -49,7 +49,7 @@ describe('LoginPage — atalhos públicos SVO', () => {
     renderizar();
 
     const solicitar = screen.getByRole('link', { name: 'Solicitar coleta SVO' });
-    const acompanhar = screen.getByRole('link', { name: 'Acompanhar solicitação SVO' });
+    const acompanhar = screen.getByRole('link', { name: 'Acompanhar coleta SVO' });
     expect(solicitar).toHaveAttribute('href', '/solicitar-svo');
     expect(acompanhar).toHaveAttribute('href', '/acompanhar');
   });
@@ -74,18 +74,12 @@ describe('LoginPage — atalhos públicos SVO', () => {
     expect(document.querySelector('[data-login-card]')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Acessibilidade' }));
-    fireEvent.click(screen.getByRole('radio', { name: /Claro/ }));
-    expect(carregarTema(42)).toBe('claro');
-    expect(carregarTema(null)).toBe('claro');
-
-    fireEvent.click(screen.getByRole('radio', { name: /Automático/ }));
-    expect(carregarTema(null)).toBe('sistema');
-
-    fireEvent.click(screen.getByRole('radio', { name: /Claro/ }));
+    expect(screen.queryByRole('radio', { name: /Claro/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Alto contraste' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
 
-    expect(document.documentElement.dataset.theme).toBeUndefined();
-    // Mesmo com tema claro ativo, a tela de login permanece na identidade escura única
+    expect(carregarTema(42)).toBe('claro');
+    // Mesmo com tema claro salvo, a tela de login permanece na identidade escura única
     expect(screen.getByRole('main')).toHaveClass('login-escuro', 'bg-[#0b1228]');
     expect(screen.getAllByRole('img', { name: /FSPH/ }).length).toBeGreaterThan(0);
   });
