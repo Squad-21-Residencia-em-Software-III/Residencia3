@@ -20,6 +20,7 @@ import type { EstadoPermissao } from './usePermissoesDispositivo';
 
 const CANAL_PUSH = 'fsph_push';
 const ERRO_RECUPERACAO = 'A assinatura deste aparelho foi perdida. Toque em “Ligar alertas” para autorizar uma nova assinatura.';
+const ERRO_API_PUSH_DESATUALIZADA = 'O servidor não confirmou as chaves atuais da assinatura. Atualize o backend antes de ativar o frontend.';
 
 function avisarAbasPush(mensagem: 'mudou' | 'estado-recuperacao') {
   window.dispatchEvent(new CustomEvent('fsph-push-change', { detail: mensagem }));
@@ -211,7 +212,20 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
         if (!mesmaSessao()) return;
         if (Notification.permission !== 'granted') return concluir('bloqueada');
         if (!mesmaAssinatura(atual, dados) || chavesCorrespondem === false) {
+          await suspenderApresentacao(false, intencaoVerificacao);
+          if (!mesmaSessao() || !(await intencaoPushVigente(intencaoVerificacao))) {
+            finalizarVerificacao();
+            return;
+          }
           return concluir('inativa', ERRO_RECUPERACAO);
+        }
+        if (ativa && chavesCorrespondem !== true) {
+          await suspenderApresentacao(false, intencaoVerificacao);
+          if (!mesmaSessao() || !(await intencaoPushVigente(intencaoVerificacao))) {
+            finalizarVerificacao();
+            return;
+          }
+          return concluir('inativa', ERRO_API_PUSH_DESATUALIZADA);
         }
         if (ativa && !(await registrarVinculo(usuarioId, estado?.geracao, vinculo, sinal, intencaoVerificacao))) {
           throw new Error('Não foi possível confirmar o vínculo local dos alertas.');
@@ -441,6 +455,10 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
           const dados = dadosDaAssinatura(existente);
           let status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
           let renovouVinculo = false;
+          if (status.ativa && status.chavesCorrespondem !== true && status.chavesCorrespondem !== false) {
+            await suspenderApresentacao(false, intencao);
+            throw new Error(ERRO_API_PUSH_DESATUALIZADA);
+          }
           if (status.ativa && status.chavesCorrespondem === false) {
             conferirSessao();
             if (!(await intencaoPushVigente(intencao))) return 'inativa';
@@ -454,7 +472,9 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
             renovouVinculo = true;
             status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
             if (!(await intencaoPushVigente(intencao))) {
-              if (renovouVinculo && status.ativa) await cancelarVinculoConfirmado(dados.endpoint, status.vinculo);
+              if (renovouVinculo && status.ativa && typeof status.chavesCorrespondem === 'boolean') {
+                await cancelarVinculoConfirmado(dados.endpoint, status.vinculo);
+              }
               return 'inativa';
             }
           }
@@ -462,6 +482,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
           conferirSessao();
           if (status.ativa) {
             if (!mesmaAssinatura(atual, dados) || status.chavesCorrespondem === false) throw new Error(ERRO_RECUPERACAO);
+            if (status.chavesCorrespondem !== true) throw new Error(ERRO_API_PUSH_DESATUALIZADA);
             if (!(await intencaoPushVigente(intencao))) return 'inativa';
             const estado = await prepararEstadoPush(intencao);
             const { vinculo } = status;
@@ -489,6 +510,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
           conferirSessao();
           const { ativa, vinculo, chavesCorrespondem } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
           if (!ativa || chavesCorrespondem === false || !mesmaAssinatura(await assinaturaDoAparelho(), dados)) throw new Error(ERRO_RECUPERACAO);
+          if (chavesCorrespondem !== true) throw new Error(ERRO_API_PUSH_DESATUALIZADA);
           conferirSessao();
           vinculoConfirmado = vinculo;
           if (!(await registrarVinculo(usuarioId, estado.geracao, vinculo, sinal, intencao, true))) {

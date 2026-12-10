@@ -128,7 +128,7 @@ beforeEach(() => {
   api.chavePublica.mockResolvedValue({ publicKey: 'AQID' });
   api.assinar.mockResolvedValue(undefined);
   api.cancelar.mockResolvedValue(undefined);
-  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE });
+  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
   api.preferencias.mockResolvedValue({ categorias: [{ codigo: 'VIAGENS', titulo: 'Viagens', push: true }] });
 });
 

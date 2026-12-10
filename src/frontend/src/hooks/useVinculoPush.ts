@@ -17,6 +17,7 @@ import type { StatusRecuperacaoPush } from '../sw/estadoPush';
 const ESPERA_INICIAL_MS = 5_000;
 const ESPERA_MAXIMA_MS = 5 * 60_000;
 const INTERVALO_MINIMO_REVALIDACAO_MS = 60_000;
+const ERRO_API_PUSH_DESATUALIZADA = 'O servidor não confirmou as chaves atuais da assinatura. Atualize o backend antes de ativar o frontend.';
 
 function falhaTemporaria(erro: unknown): boolean {
   if (erro instanceof ApiError) return erro.codigo === 'PUSH_VINCULO_ALTERADO' || erro.status === 0 || erro.status === 429 || erro.status >= 500;
@@ -111,8 +112,9 @@ export function useVinculoPush(usuarioId: number | undefined, versaoSessao = 0) 
         await comLimite(sinal, (s) => notificacoesPushApi.assinar(dados, s, null));
         if (!valeAinda()) throw new Error('A sessão mudou durante a recuperação dos alertas.');
         const { ativa, vinculo, chavesCorrespondem } = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
-        if (ativa) vinculoConfirmado = vinculo;
+        if (ativa && typeof chavesCorrespondem === 'boolean') vinculoConfirmado = vinculo;
         if (!valeAinda() || !ativa || !vinculo || chavesCorrespondem === false) throw new Error('O servidor não confirmou a assinatura recuperada.');
+        if (chavesCorrespondem !== true) throw new Error(ERRO_API_PUSH_DESATUALIZADA);
         const depoisDaConsulta = await assinaturaDoAparelho();
         if (!valeAinda()) throw new Error('A sessão mudou durante a recuperação dos alertas.');
         if (!mesmaAssinatura(depoisDaConsulta, dados)) {
@@ -177,6 +179,10 @@ export function useVinculoPush(usuarioId: number | undefined, versaoSessao = 0) 
       const dados = dadosDaAssinatura(assinatura);
       let status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(assinatura.endpoint, s, dados.keys));
       if (!valeAinda()) return 'inativa';
+      if (status.ativa && status.chavesCorrespondem !== true && status.chavesCorrespondem !== false) {
+        await suspenderApresentacao(false, intencao);
+        throw new Error(ERRO_API_PUSH_DESATUALIZADA);
+      }
       const confirmarAssinaturaAtual = async () => {
         const atual = await assinaturaDoAparelho();
         if (!valeAinda()) return false;
@@ -205,13 +211,17 @@ export function useVinculoPush(usuarioId: number | undefined, versaoSessao = 0) 
         renovouVinculo = true;
         status = await comLimite(sinal, (s) => notificacoesPushApi.situacao(dados.endpoint, s, dados.keys));
         if (!(await intencaoPushVigente(intencao))) {
-          if (renovouVinculo && status.ativa) await cancelarVinculoConfirmado(dados.endpoint, token, status.vinculo);
+          if (renovouVinculo && status.ativa && typeof status.chavesCorrespondem === 'boolean') {
+            await cancelarVinculoConfirmado(dados.endpoint, token, status.vinculo);
+          }
           return 'inativa';
         }
         if (!status.ativa || status.chavesCorrespondem === false) throw new Error('O servidor não confirmou as chaves atuais.');
+        if (status.chavesCorrespondem !== true) throw new Error(ERRO_API_PUSH_DESATUALIZADA);
         if (!(await confirmarAssinaturaAtual())) return 'verificando';
       }
       if (status.ativa) {
+        if (status.chavesCorrespondem !== true) throw new Error(ERRO_API_PUSH_DESATUALIZADA);
         // A consulta autenticada pode reconhecer assinatura anterior, mas
         // consentimento ausente não vira opt-in durante reconciliação passiva.
         if (!consentimentoVigente) return 'inativa';

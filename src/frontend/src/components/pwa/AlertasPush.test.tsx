@@ -150,7 +150,7 @@ beforeEach(() => {
   api.chavePublica.mockResolvedValue({ publicKey: 'AQID_-8' });
   api.assinar.mockResolvedValue(undefined);
   api.cancelar.mockResolvedValue(undefined);
-  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE });
+  api.situacao.mockResolvedValue({ ativa: true, vinculo: VINCULO_TESTE, chavesCorrespondem: true });
   api.preferencias.mockResolvedValue({
     categorias: [
       { codigo: 'VIAGENS', titulo: 'Viagens', descricao: 'Agendamento e mudanças.', push: true },
@@ -398,6 +398,17 @@ describe('Ligar e desligar neste aparelho', () => {
     expect(screen.queryByRole('button', { name: 'Ligar alertas' })).not.toBeInTheDocument();
   });
 
+  it('não apresenta a assinatura quando o servidor antigo não confirma as chaves', async () => {
+    await aparelhoAutorizado();
+    api.situacao.mockResolvedValueOnce({ ativa: true, vinculo: VINCULO_TESTE });
+    abrir();
+    expect(await screen.findByText(/Atualize o backend antes de ativar o frontend/)).toBeInTheDocument();
+    expect(screen.getByText('Desligados')).toBeInTheDocument();
+    expect((await lerEstadoPush())?.vinculo).toBeNull();
+    expect(api.assinar).not.toHaveBeenCalled();
+    expect(api.cancelar).not.toHaveBeenCalled();
+  });
+
   it('pedido fechado sem resposta: avisa e deixa tentar de novo', async () => {
     navegador.resposta = 'default';
     abrir();
@@ -563,7 +574,10 @@ describe('Operações ao mesmo tempo', () => {
     api.assinar.mockReturnValueOnce(new Promise<void>((resolve) => {
       registrar = () => { registrada = true; resolve(); };
     }));
-    api.situacao.mockImplementation(async () => ({ ativa: registrada, ...(registrada ? { vinculo: VINCULO_TESTE } : {}) }));
+    api.situacao.mockImplementation(async () => ({
+      ativa: registrada,
+      ...(registrada ? { vinculo: VINCULO_TESTE, chavesCorrespondem: true } : {}),
+    }));
     const { aba } = abrirAba();
     fireEvent.click(await aba.findByRole('button', { name: 'Ligar alertas', hidden: true }));
     await waitFor(() => expect(api.assinar).toHaveBeenCalledOnce());
@@ -723,7 +737,9 @@ describe('Estado do aparelho', () => {
     const antiga = jaAssinado();
     api.situacao.mockImplementation(async (endpoint) => ({
       ativa: endpoint === 'https://push.exemplo/novo' && api.assinar.mock.calls.length > 0,
-      ...(endpoint === 'https://push.exemplo/novo' && api.assinar.mock.calls.length > 0 ? { vinculo: VINCULO_TESTE } : {}),
+      ...(endpoint === 'https://push.exemplo/novo' && api.assinar.mock.calls.length > 0
+        ? { vinculo: VINCULO_TESTE, chavesCorrespondem: true }
+        : {}),
     }));
     abrir();
     await userEvent.click(await ligar());

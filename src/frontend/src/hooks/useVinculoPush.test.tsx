@@ -81,7 +81,7 @@ describe('Assinatura deixada por outra conta', () => {
   });
 
   it('continua quando é da própria conta', async () => {
-    api.situacao.mockResolvedValue({ ativa: true });
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43), chavesCorrespondem: true });
     renderHook(() => useVinculoPush(1));
     await waitFor(() => expect(api.situacao).toHaveBeenCalledOnce());
     expect(unsubscribe).not.toHaveBeenCalled();
@@ -101,7 +101,7 @@ describe('Assinatura deixada por outra conta', () => {
         getSubscription.mockResolvedValue({ ...inscricao('https://push.exemplo/novo'), unsubscribe: novo });
         return { ativa: false };
       }
-      return { ativa: true };
+      return { ativa: true, vinculo: 'V'.repeat(43), chavesCorrespondem: true };
     });
     renderHook(() => useVinculoPush(2));
     await waitFor(() => expect(api.situacao).toHaveBeenCalledTimes(2));
@@ -147,6 +147,18 @@ describe('Chaves sob o mesmo endpoint', () => {
     await waitFor(() => expect(estadoPushMock.registrarVinculo).toHaveBeenCalled());
     expect(api.assinar).not.toHaveBeenCalled();
   });
+
+  it('não usa vínculo ativo sem confirmação das chaves nem cancela no servidor antigo', async () => {
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'A'.repeat(43) });
+    renderHook(() => useVinculoPush(1));
+    await waitFor(() => expect(estadoPushMock.registrarRecuperacaoPush).toHaveBeenCalledWith(
+      1, 'falha', expect.objectContaining({ intencao: expect.objectContaining({ usuarioId: 1, ativo: true }) }),
+    ));
+    expect(estadoPushMock.registrarVinculo).not.toHaveBeenCalled();
+    expect(api.assinar).not.toHaveBeenCalled();
+    expect(api.cancelar).not.toHaveBeenCalled();
+    expect(unsubscribe).not.toHaveBeenCalled();
+  });
 });
 
 describe('Recuperação da assinatura perdida', () => {
@@ -168,7 +180,7 @@ describe('Recuperação da assinatura perdida', () => {
     definir(navigator, 'serviceWorker', { getRegistration: async () => registro, ready: Promise.resolve(registro) });
     expect(suportaPush()).toBe(true);
     estadoPushMock.lerConsentimentoPush.mockResolvedValue({ usuarioId: 1, ativo: true });
-    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43) });
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43), chavesCorrespondem: true });
 
     renderHook(() => useVinculoPush(1));
     await waitFor(() => expect(api.assinar).toHaveBeenCalledOnce());
@@ -267,7 +279,7 @@ describe('Conferência que falhou', () => {
   });
 
   it('limita eventos comuns e revalida depois do intervalo mínimo', async () => {
-    api.situacao.mockResolvedValue({ ativa: true });
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43), chavesCorrespondem: true });
     renderHook(() => useVinculoPush(1));
     await passar();
     window.dispatchEvent(new Event('online'));
@@ -288,7 +300,7 @@ describe('Conferência que falhou', () => {
   });
 
   it('revalida imediatamente quando o navegador anuncia pushsubscriptionchange, com assinatura presente', async () => {
-    api.situacao.mockResolvedValue({ ativa: true });
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43), chavesCorrespondem: true });
     const serviceWorker = new EventTarget() as EventTarget & { getRegistration: () => Promise<unknown> };
     serviceWorker.getRegistration = async () => ({ pushManager: { getSubscription } });
     definir(navigator, 'serviceWorker', serviceWorker);
@@ -302,7 +314,7 @@ describe('Conferência que falhou', () => {
   });
 
   it('revalida quando a permissão de notificações muda nas configurações do navegador', async () => {
-    api.situacao.mockResolvedValue({ ativa: true });
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43), chavesCorrespondem: true });
     const permissao = new EventTarget() as PermissionStatus;
     definir(navigator, 'permissions', { query: vi.fn().mockResolvedValue(permissao) });
     renderHook(() => useVinculoPush(1));
@@ -316,9 +328,9 @@ describe('Conferência que falhou', () => {
   });
 
   it('coalesce eventos simultâneos e executa uma nova conferência para alteração durante a consulta', async () => {
-    let concluir!: (valor: { ativa: boolean; vinculo?: string }) => void;
-    const pendente = new Promise<{ ativa: boolean; vinculo?: string }>((resolve) => { concluir = resolve; });
-    api.situacao.mockReturnValueOnce(pendente).mockResolvedValue({ ativa: true, vinculo: 'B'.repeat(43) });
+    let concluir!: (valor: { ativa: boolean; vinculo?: string; chavesCorrespondem?: boolean }) => void;
+    const pendente = new Promise<{ ativa: boolean; vinculo?: string; chavesCorrespondem?: boolean }>((resolve) => { concluir = resolve; });
+    api.situacao.mockReturnValueOnce(pendente).mockResolvedValue({ ativa: true, vinculo: 'B'.repeat(43), chavesCorrespondem: true });
     const serviceWorker = new EventTarget() as EventTarget & { getRegistration: () => Promise<unknown> };
     serviceWorker.getRegistration = async () => ({ pushManager: { getSubscription } });
     definir(navigator, 'serviceWorker', serviceWorker);
@@ -333,7 +345,7 @@ describe('Conferência que falhou', () => {
     });
     getSubscription.mockResolvedValue({ ...inscricao('https://push.exemplo/renovada'), unsubscribe: vi.fn() });
     expect(api.situacao).toHaveBeenCalledOnce();
-    await act(async () => { concluir({ ativa: true, vinculo: 'A'.repeat(43) }); });
+    await act(async () => { concluir({ ativa: true, vinculo: 'A'.repeat(43), chavesCorrespondem: true }); });
     await passar();
     await passar();
     expect(api.situacao).toHaveBeenCalledTimes(2);
@@ -347,9 +359,9 @@ describe('Conferência que falhou', () => {
   });
 
   it('reinicia com a versão de sessão atual do mesmo usuário e descarta a resposta anterior', async () => {
-    let concluirAntiga!: (valor: { ativa: boolean; vinculo?: string }) => void;
-    const antiga = new Promise<{ ativa: boolean; vinculo?: string }>((resolve) => { concluirAntiga = resolve; });
-    api.situacao.mockReturnValueOnce(antiga).mockResolvedValueOnce({ ativa: true, vinculo: 'C'.repeat(43) });
+    let concluirAntiga!: (valor: { ativa: boolean; vinculo?: string; chavesCorrespondem?: boolean }) => void;
+    const antiga = new Promise<{ ativa: boolean; vinculo?: string; chavesCorrespondem?: boolean }>((resolve) => { concluirAntiga = resolve; });
+    api.situacao.mockReturnValueOnce(antiga).mockResolvedValueOnce({ ativa: true, vinculo: 'C'.repeat(43), chavesCorrespondem: true });
     const { rerender } = renderHook(({ versao }) => useVinculoPush(1, versao), { initialProps: { versao: 1 } });
     await passar();
     expect(api.situacao).toHaveBeenCalledOnce();
@@ -360,7 +372,7 @@ describe('Conferência que falhou', () => {
     await passar();
     expect(api.situacao).toHaveBeenCalledTimes(2);
     expect(sinalAntigo.aborted).toBe(true);
-    await act(async () => { concluirAntiga({ ativa: true, vinculo: 'D'.repeat(43) }); });
+    await act(async () => { concluirAntiga({ ativa: true, vinculo: 'D'.repeat(43), chavesCorrespondem: true }); });
     await passar();
     expect(estadoPushMock.registrarVinculo).toHaveBeenCalledWith(
       1, 'geracao-teste', 'C'.repeat(43), expect.any(AbortSignal), expect.objectContaining({ usuarioId: 1, ativo: true }),
@@ -396,7 +408,7 @@ describe('Conferência que falhou', () => {
     const { rerender, unmount } = renderHook(({ id }) => useVinculoPush(id), { initialProps: { id: 2 } });
     await passar();
     api.situacao.mockClear();
-    api.situacao.mockResolvedValue({ ativa: true });
+    api.situacao.mockResolvedValue({ ativa: true, vinculo: 'V'.repeat(43), chavesCorrespondem: true });
     rerender({ id: 3 });
     await passar(3_600_000);
     expect(api.situacao).toHaveBeenCalledOnce();
