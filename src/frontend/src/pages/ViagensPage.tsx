@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { CalendarClock, ChevronRight, Filter, Flag, MapPin, Play, ShieldAlert, X } from 'lucide-react';
 import {
@@ -261,22 +261,33 @@ function ViagensPageInterna() {
   const { pode, abasDeViagens } = usePermissao();
   const abas = abasDeViagens();
   const { ativa, mudar } = useAbaOperacao(abas);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [avisoViagemIndisponivel, setAvisoViagemIndisponivel] = useState(false);
+  const { carregando: carregandoAuth } = useAuth();
   useEffect(() => {
-    if (
-      (searchParams.get('viagem') || searchParams.get('solicitacao')) &&
-      ativa !== 'ADMINISTRATIVA' &&
-      abas.includes('ADMINISTRATIVA')
-    ) {
+    if (carregandoAuth || (!searchParams.has('viagem') && !searchParams.has('solicitacao'))) return;
+    if (!abas.includes('ADMINISTRATIVA')) {
+      setAvisoViagemIndisponivel(true);
+      const proximos = new URLSearchParams(searchParams);
+      proximos.delete('viagem');
+      proximos.delete('solicitacao');
+      setSearchParams(proximos, { replace: true });
+      return;
+    }
+    if (ativa !== 'ADMINISTRATIVA') {
       mudar('ADMINISTRATIVA');
     }
-  }, [abas, ativa, mudar, searchParams]);
+  }, [abas, ativa, carregandoAuth, mudar, searchParams, setSearchParams]);
   const { filtros, atualizarFiltros } = useFiltrosPorOperacao(ativa, FILTROS_INICIAIS);
   const [filaExcecoesAberta, setFilaExcecoesAberta] = useState(false);
   const [exibirPendencias, setExibirPendencias] = useState(false);
   const [totalPendencias, setTotalPendencias] = useState<string | null>(null);
 
-  if (!ativa) return null;
+  if (!ativa) {
+    return avisoViagemIndisponivel ? (
+      <div className="p-4"><Alert tone="warning">Viagem indisponível para consulta.</Alert></div>
+    ) : null;
+  }
 
   // O Gestor SVO só acompanha, no Administrativo, as viagens que ele mesmo pediu (SCRUM-179)
   const somenteProprias =
@@ -289,6 +300,7 @@ function ViagensPageInterna() {
 
   return (
     <div className="grid w-full min-w-0 gap-5">
+      {avisoViagemIndisponivel && <Alert tone="warning">Viagem indisponível para consulta.</Alert>}
       {mostrarBarraTopo && (
         <div className="flex flex-col items-center gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
           <SeletorOperacao
@@ -448,16 +460,18 @@ function PainelViagens({
   }, [location.state, podeAgendar]);
   const [chaveDetalhes, setChaveDetalhes] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  const cargaViagensRef = useRef(0);
 
   useEffect(() => {
     if (operacao !== 'ADMINISTRATIVA') return;
     const viagemParam = searchParams.get('viagem');
     const solicitacaoParam = searchParams.get('solicitacao');
-    if (!viagemParam && !solicitacaoParam) return;
+    if (viagemParam === null && solicitacaoParam === null) return;
     if (carregando || erroCarga) return;
 
     const parseIdPositivo = (raw: string | null): number | null => {
-      if (!raw) return null;
+      if (raw === null) return null;
+      if (!raw.trim()) return -1;
       const n = Number(raw);
       return Number.isInteger(n) && n > 0 ? n : -1;
     };
@@ -465,6 +479,7 @@ function PainelViagens({
     const viagemId = parseIdPositivo(viagemParam);
     const solicitacaoId = parseIdPositivo(solicitacaoParam);
     if (viagemId === -1 || solicitacaoId === -1) {
+      exibirFeedback('Viagem indisponível para consulta.', true);
       const proximos = new URLSearchParams(searchParams);
       proximos.delete('viagem');
       proximos.delete('solicitacao');
@@ -484,6 +499,8 @@ function PainelViagens({
 
     if (encontrada) {
       setChaveDetalhes(chaveViagem(encontrada));
+    } else {
+      exibirFeedback('Viagem indisponível para consulta.', true);
     }
 
     const proximos = new URLSearchParams(searchParams);
@@ -538,12 +555,17 @@ function PainelViagens({
   };
 
   const carregarViagens = useCallback(async () => {
+    const idCarga = ++cargaViagensRef.current;
+    const cargaAtual = () => cargaViagensRef.current === idCarga;
     if (podeAlocarSvo) {
       try {
-        setAlertasSvo(await viagensApi.listarAlertasSvo());
-        setErroAlertas(null);
+        const alertas = await viagensApi.listarAlertasSvo();
+        if (cargaAtual()) {
+          setAlertasSvo(alertas);
+          setErroAlertas(null);
+        }
       } catch (error) {
-        setErroAlertas(mensagemDeErro(error));
+        if (cargaAtual()) setErroAlertas(mensagemDeErro(error));
       }
     }
     try {
@@ -551,18 +573,36 @@ function PainelViagens({
         ? await viagensApi.listarMinhasAdministrativas()
         : await viagensApi.listar();
       // A API lista as duas operações a quem gerencia as duas; cada aba mostra só a sua
-      setViagens(lista.filter((v) => v.tipo_operacao === operacao));
-      setErroCarga(null);
+      if (cargaAtual()) {
+        setViagens(lista.filter((v) => v.tipo_operacao === operacao));
+        setErroCarga(null);
+      }
     } catch (error) {
-      setErroCarga(mensagemDeErro(error));
+      if (cargaAtual()) setErroCarga(mensagemDeErro(error));
     } finally {
-      setCarregando(false);
+      if (cargaAtual()) setCarregando(false);
     }
   }, [operacao, somenteProprias, podeAlocarSvo]);
 
   useEffect(() => {
-    carregarViagens();
+    void carregarViagens();
+    return () => {
+      cargaViagensRef.current += 1;
+    };
   }, [carregarViagens]);
+  const conteudoListaVazia = carregando ? (
+    textos.carregando
+  ) : erroCarga ? (
+    <div className="flex flex-col items-center gap-3">
+      <span>{erroCarga}</span>
+      <Button type="button" variant="outline" size="sm" onClick={() => {
+        setCarregando(true);
+        void carregarViagens();
+      }}>
+        Tentar novamente
+      </Button>
+    </div>
+  ) : textos.vazio;
 
   const filaOffline = useFilaOfflineOpcional();
   useEffect(() => {
@@ -1307,7 +1347,7 @@ function PainelViagens({
             {filtradas.length === 0 ? (
               <tr>
                 <td colSpan={somenteProprias ? 5 : 8} className="p-9 text-center text-text-muted">
-                  {carregando ? textos.carregando : (erroCarga ?? textos.vazio)}
+                  {conteudoListaVazia}
                 </td>
               </tr>
             ) : (
@@ -1485,7 +1525,7 @@ function PainelViagens({
         </Table>
         ) : filtradas.length === 0 ? (
           <div className="p-8 text-center text-sm text-text-muted">
-            {carregando ? textos.carregando : (erroCarga ?? textos.vazio)}
+            {conteudoListaVazia}
           </div>
         ) : (
           <ul className="divide-y divide-border">

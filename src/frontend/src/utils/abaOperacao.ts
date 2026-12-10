@@ -32,13 +32,16 @@ export function useAbaOperacao(permitidas: TipoFrota[]) {
     pedida && permitidas.includes(pedida) ? pedida : permitidas[0];
 
   useEffect(() => {
+    // O fluxo do deep-link administrativo normaliza a aba junto com o consumo do alvo.
+    // Evita que os dois efeitos concorram e sobrescrevam parâmetros da mesma URL.
+    if (searchParams.has('viagem') || searchParams.has('solicitacao')) return;
     // Só corrige uma aba inválida; sem `?aba=` a URL fica como está
     if (abaUrl !== null && ativa && ABA_DA_OPERACAO[ativa] !== abaUrl) {
       const proximos = new URLSearchParams(searchParams);
       proximos.set('aba', ABA_DA_OPERACAO[ativa]);
       setSearchParams(proximos, { replace: true });
     }
-  }, [abaUrl, ativa, setSearchParams]);
+  }, [abaUrl, ativa, searchParams, setSearchParams]);
 
   const mudar = (operacao: TipoFrota) => {
     if (permitidas.includes(operacao)) {
