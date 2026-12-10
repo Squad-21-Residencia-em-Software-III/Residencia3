@@ -122,10 +122,14 @@ function identificarRelacaoAusente(message: string | undefined): string | undefi
 
 type IncompatibilidadeSchema = 'SOLICITACOES' | 'MATERIAL_SENSIVEL' | 'SVO';
 
-function classificarIncompatibilidadeSchema(err: unknown, req: Request): IncompatibilidadeSchema | undefined {
+function classificarIncompatibilidadeSchema(err: unknown, req: Request, res: Response): IncompatibilidadeSchema | undefined {
   const caminho = req.path;
   const rotaSolicitacoes = /^\/api\/solicitacoes-viagem(?:\/|$)/.test(caminho);
-  const rotaSvo = /^\/api\/viagens\/ordens-svo(?:\/|$)/.test(caminho);
+  // Rotas comprovadamente SVO, incluindo consultas e roteiros que não usam o prefixo /ordens-svo.
+  // Rotas genéricas de viagem ficam fora porque podem executar operações ADM ou SVO.
+  const rotaSvoExclusiva = /^\/api\/viagens\/(?:ordens-svo(?:\/|$)|coletas-svo\/minhas(?:\/|$)|deslocamentos-svo(?:\/|$)|svo\/\d+\/(?:historico-geografico(?:\/|$)|ficha(?:\/|$)))/.test(caminho);
+  const rotaCompartilhada = /^\/api\/viagens\/\d+\/(?:iniciar|finalizar|cancelar)$/.test(caminho);
+  const contextoSvoDaRota = rotaSvoExclusiva || (rotaCompartilhada && res.locals?.operacaoViagem === 'SVO');
 
   for (const diagnostico of diagnosticosPostgres(err)) {
     if (diagnostico.code === COLUNA_AUSENTE_POSTGRES) {
@@ -147,10 +151,8 @@ function classificarIncompatibilidadeSchema(err: unknown, req: Request): Incompa
       }
       const tabelaSvoConflitante = Boolean(diagnostico.table && diagnostico.table !== 'ordens_svo') ||
         Boolean(detalhe?.relacao && detalhe.relacao !== 'ordens_svo');
-      const tabelaSvoConfirmada = !tabelaSvoConflitante &&
-        (diagnostico.table === 'ordens_svo' || detalhe?.relacao === 'ordens_svo');
-      const contextoSvo = rotaSvo && rotinaDeColunaAusente && !tabelaSvoConflitante && (!qualificador || qualificador === 'o');
-      if (coluna === 'liberada_em' && (tabelaSvoConfirmada || contextoSvo)) {
+      const contextoSvo = contextoSvoDaRota && rotinaDeColunaAusente && !tabelaSvoConflitante && (!qualificador || qualificador === 'o');
+      if (coluna === 'liberada_em' && contextoSvo) {
         return 'SVO';
       }
     }
@@ -159,8 +161,7 @@ function classificarIncompatibilidadeSchema(err: unknown, req: Request): Incompa
       const relacaoNoDiagnostico = identificarRelacaoAusente(diagnostico.message);
       if (diagnostico.table && relacaoNoDiagnostico && diagnostico.table !== relacaoNoDiagnostico) continue;
       const tabela = diagnostico.table || relacaoNoDiagnostico;
-      if (['alertas_atraso_svo', 'ordens_svo_integrantes'].includes(tabela ?? '') &&
-        (rotaSvo || diagnostico.table === tabela)) {
+      if (['alertas_atraso_svo', 'ordens_svo_integrantes'].includes(tabela ?? '') && contextoSvoDaRota) {
         return 'SVO';
       }
     }
@@ -214,7 +215,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
-  const incompatibilidadeSchema = classificarIncompatibilidadeSchema(err, req);
+  const incompatibilidadeSchema = classificarIncompatibilidadeSchema(err, req, res);
   if (incompatibilidadeSchema === 'MATERIAL_SENSIVEL') {
     logFalha(res, 'SCHEMA_SOLICITACOES');
     res.status(503).json({ erro: 'O registro de material sensível ainda não está disponível: o banco precisa ser atualizado.' });

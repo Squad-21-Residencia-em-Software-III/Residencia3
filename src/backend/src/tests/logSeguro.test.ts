@@ -73,7 +73,7 @@ describe('rastreabilidade e dados sensíveis', () => {
     [Object.assign(new Error('SQL segredo'), { code: '23505' }), 409, '/teste/:id'],
     [Object.assign(new Error('SQL segredo'), { code: '57014' }), 503, '/teste/:id'],
     [Object.assign(new Error('column "material_sensivel" of relation "solicitacoes_viagem" does not exist'), { code: '42703', table: 'solicitacoes_viagem', column: 'material_sensivel' }), 503, '/api/solicitacoes-viagem'],
-    [Object.assign(new Error('column "liberada_em" of relation "ordens_svo" does not exist'), { code: '42703', table: 'ordens_svo', column: 'liberada_em' }), 503, '/api/viagens/ordens-svo/pendentes'],
+    [Object.assign(new Error('column "liberada_em" of relation "ordens_svo" does not exist'), { code: '42703', table: 'ordens_svo', column: 'liberada_em', routine: 'errorMissingColumn' }), 503, '/api/viagens/ordens-svo/pendentes'],
     [Object.assign(new Error('relation "alertas_atraso_svo" does not exist'), { code: '42P01', table: 'alertas_atraso_svo' }), 503, '/api/viagens/ordens-svo/alertas'],
     [z.string().safeParse(1).error, 400, '/teste/:id'],
   ] as const)('mantém status de erros conhecidos sem expor detalhes internos', async (erro, status, path) => {

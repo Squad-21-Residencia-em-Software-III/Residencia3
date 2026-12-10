@@ -3,9 +3,9 @@ import type { NextFunction, Request, Response } from 'express';
 import { errorHandler } from '../middlewares/errorHandler';
 
 describe('classificação de incompatibilidades do schema', () => {
-  const respostaPara = (erro: unknown, path = '/api/solicitacoes-viagem') => {
+  const respostaPara = (erro: unknown, path = '/api/solicitacoes-viagem', operacaoViagem?: 'ADM' | 'SVO') => {
     const json = vi.fn();
-    const res = { headersSent: false, locals: { requestId: 'teste' }, status: vi.fn().mockReturnValue({ json }) } as unknown as Response;
+    const res = { headersSent: false, locals: { requestId: 'teste', operacaoViagem }, status: vi.fn().mockReturnValue({ json }) } as unknown as Response;
     errorHandler(erro, { path } as Request, res, vi.fn() as NextFunction);
     return { status: res.status, json };
   };
@@ -112,7 +112,7 @@ describe('classificação de incompatibilidades do schema', () => {
     expect(json.mock.calls.flat().join(' ')).not.toMatch(/permission|finalidade|select/i);
   });
   it.each([
-    [{ code: '42703', table: 'ordens_svo', column: 'liberada_em', message: 'select o.liberada_em from ordens_svo' }, '/api/viagens/ordens-svo/pendentes'],
+    [{ code: '42703', table: 'ordens_svo', column: 'liberada_em', routine: 'errorMissingColumn', message: 'select o.liberada_em from ordens_svo' }, '/api/viagens/ordens-svo/pendentes'],
     [{ code: '42P01', message: 'relation "alertas_atraso_svo" does not exist', routine: 'parserOpenTable' }, '/api/viagens/ordens-svo/alertas'],
     [{ code: '42P01', table: 'ordens_svo_integrantes', message: 'Knex query failed' }, '/api/viagens/ordens-svo/12/designacoes'],
   ] as const)('explica a dependência SVO identificada sem expor SQL', (erro, path) => {
@@ -132,6 +132,34 @@ describe('classificação de incompatibilidades do schema', () => {
       message: 'column o.liberada_em does not exist',
     }, '/api/viagens/ordens-svo/pendentes');
     expect(status).toHaveBeenCalledWith(503);
+  });
+
+  it('classifica schemas SVO em rotas SVO elegíveis fora do prefixo ordens-svo', () => {
+    const casos = [
+      [{ code: '42703', routine: 'errorMissingColumn', message: 'column o.liberada_em does not exist' }, '/api/viagens/12/finalizar', 'SVO'],
+      [{ code: '42P01', routine: 'parserOpenTable', message: 'relation "ordens_svo_integrantes" does not exist' }, '/api/viagens/coletas-svo/minhas'],
+      [{ code: '42P01', routine: 'parserOpenTable', message: 'relation "alertas_atraso_svo" does not exist' }, '/api/viagens/12/finalizar', 'SVO'],
+    ] as const;
+
+    for (const [erro, path, operacao] of casos) {
+      const { status, json } = respostaPara(erro, path, operacao);
+      expect(status).toHaveBeenCalledWith(503);
+      expect(json.mock.calls.flat().join(' ')).not.toMatch(/select|relation|liberada_em/i);
+    }
+  });
+
+  it('preserva 500 para erro de schema SVO em rota compartilhada ADM/SVO', () => {
+    const { status, json } = respostaPara({
+      code: '42P01', table: 'alertas_atraso_svo', routine: 'parserOpenTable',
+      message: 'relation "alertas_atraso_svo" does not exist',
+    }, '/api/viagens/12/finalizar');
+    expect(status).toHaveBeenCalledWith(500);
+    expect(json).toHaveBeenCalledWith({ erro: 'Erro interno do servidor' });
+    const contextoSvo = respostaPara({
+      code: '42P01', table: 'alertas_atraso_svo', routine: 'parserOpenTable',
+      message: 'relation "alertas_atraso_svo" does not exist',
+    }, '/api/viagens/12/finalizar', 'SVO');
+    expect(contextoSvo.status).toHaveBeenCalledWith(503);
   });
 
   it.each([

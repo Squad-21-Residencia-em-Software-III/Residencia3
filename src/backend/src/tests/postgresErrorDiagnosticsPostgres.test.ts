@@ -51,12 +51,12 @@ async function capturarErro(operacao: () => Promise<unknown>): Promise<unknown> 
   throw new Error('A consulta deveria ter falhado');
 }
 
-function respostaDaRota(error: unknown, path: string) {
+function respostaDaRota(error: unknown, path: string, operacaoViagem?: 'ADM' | 'SVO') {
   let statusCode = 200;
   let body: unknown;
   const res = {
     headersSent: false,
-    locals: { requestId: randomUUID() },
+    locals: { requestId: randomUUID(), operacaoViagem },
     status(code: number) { statusCode = code; return this; },
     json(value: unknown) { body = value; return this; },
   } as unknown as Response;
@@ -158,12 +158,16 @@ describe.skipIf(!habilitado)('diagnósticos reais de erros PostgreSQL/Knex', () 
   it('distingue tabela SVO ausente de coluna SVO ausente', async () => {
     const coluna = await capturarErro(() => db.raw('SELECT o.liberada_em FROM ordens_svo AS o'));
     expect(propriedadesPostgres(coluna)).toMatchObject({ code: '42703', routine: 'errorMissingColumn' });
-    expect(respostaDaRota(coluna, '/api/viagens/ordens-svo/pendentes').statusCode).toBe(503);
+    expect(respostaDaRota(coluna, '/api/viagens/12/finalizar', 'SVO').statusCode).toBe(503);
 
-    for (const tabela of ['alertas_atraso_svo', 'ordens_svo_integrantes']) {
+    const integranteAusente = await capturarErro(() => db.raw('SELECT * FROM ordens_svo_integrantes'));
+    expect(propriedadesPostgres(integranteAusente)).toMatchObject({ code: '42P01', routine: 'parserOpenTable' });
+    expect(respostaDaRota(integranteAusente, '/api/viagens/coletas-svo/minhas').statusCode).toBe(503);
+
+    for (const tabela of ['alertas_atraso_svo']) {
       const erro = await capturarErro(() => db.raw(`SELECT * FROM "${tabela}"`));
       expect(propriedadesPostgres(erro)).toMatchObject({ code: '42P01', routine: 'parserOpenTable' });
-      expect(respostaDaRota(erro, '/api/viagens/ordens-svo/alertas').statusCode).toBe(503);
+      expect(respostaDaRota(erro, '/api/viagens/12/finalizar', 'SVO').statusCode).toBe(503);
     }
   });
 

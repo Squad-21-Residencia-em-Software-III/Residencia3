@@ -81,6 +81,7 @@ export const viagemController = {
   async iniciar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const { tipo_operacao, km_inicial, evidencia_id, marco_gps } = iniciarViagemSchema.parse(req.body);
+    res.locals.operacaoViagem = tipo_operacao;
     const autor = usuarioAutenticado(req);
     const autorizacao = await autorizacaoDaRequisicao(req);
     if (tipo_operacao === 'SVO' && concessaoDaOperacao(autorizacao.ator, 'viagens.iniciar', 'SVO')?.alcance !== 'VINCULADO') {
@@ -96,6 +97,7 @@ export const viagemController = {
   async finalizar(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const { tipo_operacao, km_final, evidencia_id, marco_gps } = finalizarViagemSchema.parse(req.body);
+    res.locals.operacaoViagem = tipo_operacao;
     const autor = usuarioAutenticado(req);
     const autorizacao = await autorizacaoDaRequisicao(req);
     if (tipo_operacao === 'SVO' && concessaoDaOperacao(autorizacao.ator, 'viagens.finalizar', 'SVO')?.alcance !== 'VINCULADO') {
@@ -112,6 +114,7 @@ export const viagemController = {
     const { id } = idParamSchema.parse(req.params);
     // O corpo é opcional: sem ele, a viagem é tratada como administrativa
     const { tipo_operacao, cancelar_solicitacao } = cancelarViagemSchema.parse(req.body ?? {});
+    res.locals.operacaoViagem = tipo_operacao;
     const autor = usuarioAutenticado(req);
 
     res.json(await viagemService.cancelarViagem(tipo_operacao, id, autor, cancelar_solicitacao));

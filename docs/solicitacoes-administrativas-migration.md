@@ -2,6 +2,8 @@
 
 A API usa `solicitacoes_viagem.criado_em` para listar e devolver a data de criação. A migration existente `20261209073000_adiciona_criado_em_solicitacoes_viagem.js` cria a coluna como `TIMESTAMPTZ`, define `CURRENT_TIMESTAMP` para novas solicitações e conserva `NULL` nos registros legados sem data confiável. Não crie outra migration para a mesma alteração nem estime datas históricas.
 
+Em 10/12/2026, Gabriel Arruda informou que executou `npm run migrate`. Essa confirmação operacional foi fornecida pelo responsável pelo banco; não foi verificada independentemente no Neon nesta rodada porque não havia conexão Neon autorizada configurada. Nenhuma migration foi reaplicada. A confirmação não substitui a checagem somente de leitura do histórico, schema, constraints, índice e grants descrita abaixo.
+
 ## Pré-requisitos para qualquer execução compartilhada
 
 `npm run migrate` executa `knex migrate:latest`: aplica **todas** as migrations pendentes do checkout, em ordem, e não somente a migration de `criado_em`. Use-o apenas depois de identificar e aprovar cada migration pendente para aquele ambiente.
