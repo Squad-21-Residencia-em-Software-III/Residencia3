@@ -25,14 +25,15 @@ describe('AppLayout - cabeçalho', () => {
     renderizar();
     expect(screen.getByRole('button', { name: 'Notificações' })).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /preferências e permissões do aplicativo/i }),
+      screen.getByRole('button', { name: /menu do usuário e preferências/i }),
     ).toBeInTheDocument();
   });
 
   it('a engrenagem abre o modal de preferências sem abrir o dropdown do sino', async () => {
     const user = userEvent.setup();
     renderizar();
-    await user.click(screen.getByRole('button', { name: /preferências e permissões/i }));
+    await user.click(screen.getByRole('button', { name: /menu do usuário e preferências/i }));
+    await user.click(screen.getByRole('menuitem', { name: /preferências do aplicativo/i }));
 
     expect(screen.getByText('Preferências do Aplicativo')).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Automático' })).toBeInTheDocument();

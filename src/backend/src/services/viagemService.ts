@@ -901,8 +901,9 @@ export const viagemService = {
     });
   },
 
-  async criar(dados: CriarViagemInput, autor: Autor): Promise<ViagemDetalhada> {
+  async criar(dados: CriarViagemInput, autor: Autor, aoAutorizar?: (tipo: TipoOperacao) => void): Promise<ViagemDetalhada> {
     await autorizarNaFrota(db, autor.id, 'viagens.agendar', dados.tipo_operacao, 'Você não tem permissão para gerenciar este tipo de viagem');
+    aoAutorizar?.(dados.tipo_operacao);
     let estimativaRoteiro: EstimativaRoteiroSvo | undefined;
     let estimativaRoteiroAdm: ResultadoCalculoRoteiroAdministrativo | undefined;
     if (dados.tipo_operacao === 'SVO' && dados.roteiro_svo) {
@@ -1266,7 +1267,14 @@ export const viagemService = {
   },
 
   // cancelarSolicitacao: também cancela a solicitação; sem ele, a solicitação pode ser atendida de novo
-  async cancelarViagem(tipo: TipoOperacao, viagemId: number, autor: Autor, cancelarSolicitacao = false, trxExistente?: Knex.Transaction) {
+  async cancelarViagem(
+    tipo: TipoOperacao,
+    viagemId: number,
+    autor: Autor,
+    cancelarSolicitacao = false,
+    trxExistente?: Knex.Transaction,
+    aoAutorizar?: (tipo: TipoOperacao) => void,
+  ) {
     const operacao = OPERACOES[tipo];
 
     const executar = async (trx: Knex.Transaction) => {
@@ -1286,6 +1294,7 @@ export const viagemService = {
       } else {
         await autorizarNaFrota(trx, autor.id, 'viagens.cancelar', tipo, 'Você não tem permissão para gerenciar este tipo de viagem');
       }
+      aoAutorizar?.(tipo);
       const viagem = await buscarParaAtualizar(trx, tipo, viagemId);
       // Ordem SVO confirmada e ainda sem recursos (BL27) também pode ser cancelada,
       // senão a solicitação ficaria presa em CONFIRMADA

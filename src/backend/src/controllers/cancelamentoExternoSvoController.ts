@@ -17,6 +17,11 @@ export const cancelamentoExternoSvoController = {
   async decidir(req: Request, res: Response): Promise<void> {
     const { id } = idParamSchema.parse(req.params);
     const dados = decisaoCancelamentoExternoSvoSchema.parse(req.body ?? {});
-    res.status(200).json(await cancelamentoExternoSvoService.decidir(id, dados, usuarioAutenticado(req)));
+    res.status(200).json(await cancelamentoExternoSvoService.decidir(
+      id,
+      dados,
+      usuarioAutenticado(req),
+      () => { res.locals.operacaoViagem = 'SVO'; },
+    ));
   },
 };

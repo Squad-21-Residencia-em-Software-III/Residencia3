@@ -19,6 +19,7 @@ import { Alert, Button, Input, Modal, ModalFooter } from '../ui';
 
 interface BotaoExportarRelatorioProps {
   tipo: TipoRelatorio;
+  apenasIcone?: boolean;
 }
 
 type EstadoDownload = 'ocioso' | 'exportando' | 'sucesso' | 'erro';
@@ -74,7 +75,7 @@ function obterUltimos30Dias(): string {
   return formatarIsoLocal(data);
 }
 
-export function BotaoExportarRelatorio({ tipo }: BotaoExportarRelatorioProps) {
+export function BotaoExportarRelatorio({ tipo, apenasIcone = false }: BotaoExportarRelatorioProps) {
   const { pode, podeNaFrota } = usePermissao();
   const [aberto, setAberto] = useState(false);
   const [formato, setFormato] = useState<FormatoExportacao>('xlsx');
@@ -166,9 +167,12 @@ export function BotaoExportarRelatorio({ tipo }: BotaoExportarRelatorioProps) {
         variant="outline"
         size="sm"
         onClick={abrirModal}
+        aria-label={apenasIcone ? `Baixar relatório de ${TITULOS_RELATORIO[tipo]}` : undefined}
         title={`Baixar relatório de ${TITULOS_RELATORIO[tipo]}`}
+        className={apenasIcone ? 'px-2.5' : undefined}
       >
-        <Download size={13} /> Baixar relatório
+        <Download size={apenasIcone ? 14 : 13} aria-hidden="true" />
+        {!apenasIcone && ' Baixar relatório'}
       </Button>
 
       {aberto && (

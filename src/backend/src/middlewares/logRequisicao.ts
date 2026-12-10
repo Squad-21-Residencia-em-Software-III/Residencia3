@@ -23,7 +23,13 @@ export function logRequisicao(req: Request, res: Response, next: NextFunction): 
 }
 
 // Only controlled event codes are accepted; exceptions and request data are not logged.
-export function logFalha(res: Response, codigo: 'BANCO_TIMEOUT' | 'ERRO_INTERNO' | 'STATUS_BANCO'): void {
+export function logFalha(res: Response, codigo:
+  | 'BANCO_TIMEOUT'
+  | 'ERRO_INTERNO'
+  | 'STATUS_BANCO'
+  | 'SCHEMA_SOLICITACOES'
+  | 'SCHEMA_SVO'
+  | 'BANCO_PERMISSAO_NEGADA'): void {
   console.error(JSON.stringify({ timestamp: new Date().toISOString(), level: 'ERROR',
-    requestId: res.locals.requestId, codigo }));
+    requestId: res.locals?.requestId, codigo }));
 }

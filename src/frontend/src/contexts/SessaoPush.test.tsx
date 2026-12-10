@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -73,18 +73,29 @@ function Sistema() {
   return (
     <>
       <p>{usuario.nome}</p>
-      <ModalPreferenciasPwa isOpen onClose={() => undefined} />
+      <ModalPreferenciasPwa isOpen abaInicial="dispositivo" onClose={() => undefined} />
     </>
   );
 }
 
-const abrir = () => render(
-  <MemoryRouter><AuthProvider><TemaProvider><Sistema /></TemaProvider></AuthProvider></MemoryRouter>,
-);
+const abrir = () => {
+  const resultado = render(
+    <MemoryRouter><AuthProvider><TemaProvider><Sistema /></TemaProvider></AuthProvider></MemoryRouter>,
+  );
+  const abaDispositivo = screen.queryByRole('tab', { name: 'Dispositivo & Permissões' });
+  if (abaDispositivo) fireEvent.click(abaDispositivo);
+  return resultado;
+};
 const clicar = async (nome: string) => {
   // A preferência é modal. Simula o comando de sessão externo enquanto ela está aberta.
   if (nome === 'Sair') await act(async () => { solicitarLogout(); });
-  else await userEvent.click(await screen.findByRole('button', { name: nome }));
+  else {
+    const abaDispositivo = screen.queryByRole('tab', { name: 'Dispositivo & Permissões' });
+    if (abaDispositivo && abaDispositivo.getAttribute('aria-selected') !== 'true') {
+      await userEvent.click(abaDispositivo);
+    }
+    await userEvent.click(await screen.findByRole('button', { name: nome }));
+  }
 };
 
 beforeEach(() => {

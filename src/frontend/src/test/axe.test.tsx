@@ -17,6 +17,7 @@ import type { Viagem } from '../types/viagem';
 
 vi.mock('../contexts/AuthContext', () => ({
   useAuth: () => ({ usuario: null, carregando: false, login: vi.fn() }),
+  useAuthOpcional: () => null,
 }));
 
 async function violacoes(elemento: ReactElement) {

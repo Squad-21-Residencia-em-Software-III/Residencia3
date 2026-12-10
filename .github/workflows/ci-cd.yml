@@ -115,6 +115,11 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      - name: Reproduzir diagnósticos PostgreSQL/Knex em schema isolado
+        env:
+          PG_ERROR_DIAGNOSTICS_TESTS: '1'
+        run: npx vitest run src/tests/postgresErrorDiagnosticsPostgres.test.ts --no-file-parallelism
+
       - name: Auditar dependencias
         run: |
           node --test ../../scripts/audit-ci.test.cjs

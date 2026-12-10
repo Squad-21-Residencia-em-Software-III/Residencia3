@@ -7,7 +7,10 @@ import { useAuth } from '../contexts/AuthContext';
 import { PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+  useAuthOpcional: () => vi.mocked(useAuth)(),
+}));
 
 function logarComo(perfil: Perfil) {
   vi.mocked(useAuth).mockReturnValue({

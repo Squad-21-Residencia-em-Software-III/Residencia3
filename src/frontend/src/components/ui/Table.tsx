@@ -8,6 +8,7 @@ import {
   Filter,
 } from 'lucide-react';
 import { cn } from '../../utils/cn';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { Button } from './Button';
 import { PlusIcon } from './icons';
 
@@ -64,7 +65,10 @@ export function SortableHeader({ label, direction, onSort, className }: Sortable
         <Icone
           size={12}
           aria-hidden="true"
-          className={cn(!direction && 'opacity-40 group-hover:opacity-80')}
+          className={cn(
+            'transition-opacity',
+            !direction && 'opacity-0 group-hover:opacity-70 group-focus-visible:opacity-70',
+          )}
         />
       </button>
     </th>
@@ -79,6 +83,8 @@ type TableToolbarProps = {
   onFilter?: () => void;
   isFilterActive?: boolean;
   actions?: ReactNode;
+  /** Ações compactas exibidas ao lado do botão principal na linha do título no mobile. */
+  mobileTitleActions?: ReactNode;
   wrapActions?: boolean;
 };
 
@@ -90,45 +96,63 @@ export function TableToolbar({
   onFilter,
   isFilterActive,
   actions,
+  mobileTitleActions,
   wrapActions,
 }: TableToolbarProps) {
+  const telaLarga = useMediaQuery('(min-width: 48rem)', true);
+  const temSecundarias = Boolean(actions || onFilter);
+
   return (
-    <div className="flex flex-col items-stretch justify-between gap-3 border-b border-divider px-3.5 py-3 md:flex-row md:flex-wrap md:items-center md:px-6 md:py-4">
-      <div>
-        <h2 className="text-[0.9375rem] font-bold text-text md:text-base">{title}</h2>
-        {subtitle && <p className="mt-0.5 text-xs text-text-muted">{subtitle}</p>}
-      </div>
-      <div
-        className={cn(
-          'flex w-full items-center justify-stretch gap-3 md:w-auto [&>button]:justify-center',
-          wrapActions
-            ? 'flex-wrap max-md:[&>button]:grow'
-            : '[&>button]:w-full md:[&>button]:w-auto',
-        )}
-      >
-        {actions}
-        {onFilter && (
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onFilter}
-            title="Alternar filtros"
-          >
-            <Filter size={13} className="mr-1.5" aria-hidden="true" /> Filtrar
-            {isFilterActive && (
-              <>
-                <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
-                <span className="sr-only"> (filtros ativos)</span>
-              </>
+    <div className="flex flex-col items-stretch justify-between gap-2.5 border-b border-divider px-3.5 py-3 md:flex-row md:flex-wrap md:items-center md:gap-3 md:px-6 md:py-4">
+      <div className="flex items-center justify-between gap-2 md:block">
+        <div className="min-w-0">
+          <h2 className="truncate text-[0.9375rem] font-bold text-text md:text-base">{title}</h2>
+          {subtitle && <p className="mt-0.5 text-xs text-text-muted">{subtitle}</p>}
+        </div>
+        {!telaLarga && (mobileTitleActions || onNew) && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {mobileTitleActions}
+            {onNew && (
+              <Button size="sm" onClick={onNew}>
+                <PlusIcon /> {newLabel ?? 'Novo'}
+              </Button>
             )}
-          </Button>
-        )}
-        {onNew && (
-          <Button size="sm" onClick={onNew}>
-            <PlusIcon /> {newLabel ?? 'Novo'}
-          </Button>
+          </div>
         )}
       </div>
+      {(temSecundarias || (onNew && telaLarga)) && (
+        <div
+          className={cn(
+            'flex w-full items-center gap-2 md:w-auto md:gap-3 [&>button]:justify-center',
+            wrapActions
+              ? 'flex-wrap'
+              : 'flex-wrap md:flex-nowrap',
+          )}
+        >
+          {actions}
+          {onFilter && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onFilter}
+              title="Alternar filtros"
+            >
+              <Filter size={13} className="mr-1.5" aria-hidden="true" /> Filtrar
+              {isFilterActive && (
+                <>
+                  <span className="ml-1.5 h-1.5 w-1.5 rounded-full bg-primary" aria-hidden="true" />
+                  <span className="sr-only"> (filtros ativos)</span>
+                </>
+              )}
+            </Button>
+          )}
+          {onNew && telaLarga && (
+            <Button size="sm" onClick={onNew}>
+              <PlusIcon /> {newLabel ?? 'Novo'}
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

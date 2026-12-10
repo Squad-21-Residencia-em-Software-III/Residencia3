@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -64,8 +64,14 @@ function abrir() {
   return render(
     <MemoryRouter>
       <SolicitacoesPage />
+      <LocalizacaoAtual />
     </MemoryRouter>,
   );
+}
+
+function LocalizacaoAtual() {
+  const location = useLocation();
+  return <output data-testid="localizacao-atual">{location.pathname + location.search}</output>;
 }
 
 describe('SolicitacoesPage por perfil', () => {
@@ -82,6 +88,49 @@ describe('SolicitacoesPage por perfil', () => {
     api.recusar.mockResolvedValue(pendente);
   });
 
+  it.each([false, true])('gera o deep link da viagem administrativa no layout %s', async (mobile) => {
+    const matchMediaOriginal = window.matchMedia;
+    if (mobile) {
+      window.matchMedia = vi.fn().mockImplementation((media: string) => ({
+        matches: false,
+        media,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })) as typeof window.matchMedia;
+    }
+    try {
+      sessao.perfil = 'GESTOR_FROTA';
+      api.listar.mockResolvedValue([{
+        ...pendente,
+        status: 'AGENDADA',
+        viagem_id: 55,
+      }]);
+      const user = userEvent.setup();
+      abrir();
+
+      if (mobile) {
+        await user.click(await screen.findByRole('button', { name: /Ver viagem/ }));
+      } else {
+        await screen.findByText('Hospital Regional');
+        await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #9' }));
+        await user.click(screen.getByRole('menuitem', { name: 'Abrir viagem' }));
+      }
+
+      expect(screen.getByTestId('localizacao-atual')).toHaveTextContent(
+        '/viagens?aba=administrativo&viagem=55&solicitacao=9',
+      );
+    } finally {
+      if (mobile) {
+        if (matchMediaOriginal) window.matchMedia = matchMediaOriginal;
+        else Reflect.deleteProperty(window, 'matchMedia');
+      }
+    }
+  });
+
   it('Solicitante vê só as próprias solicitações e pode criar, sem analisar', async () => {
     sessao.perfil = 'SOLICITANTE';
     // GET /minhas não traz o nome do solicitante: a tela usa o do usuário logado
@@ -96,6 +145,47 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.getAllByText('Carla Solicitante').length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Nova Solicitação/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Analisar' })).not.toBeInTheDocument();
+  });
+
+  it('mostra indisponibilidade e indicadores neutros quando a listagem falha, e permite tentar novamente', async () => {
+    sessao.perfil = 'ADMINISTRADOR';
+    api.listar.mockRejectedValueOnce(new Error('Falha temporária')).mockResolvedValueOnce([pendente]);
+    const user = userEvent.setup();
+
+    abrir();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha temporária');
+    expect(screen.getAllByText('—')).toHaveLength(6);
+    expect(screen.queryByText('Nenhuma solicitação encontrada para os filtros selecionados.')).not.toBeInTheDocument();
+    expect(screen.getByText('Não foi possível carregar as solicitações.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByText('Hospital Regional')).toBeInTheDocument();
+    expect(api.listar).toHaveBeenCalledTimes(2);
+  });
+
+  it('reapresenta o carregamento na nova tentativa, evita cliques repetidos e mantém o filtro selecionado', async () => {
+    sessao.perfil = 'ADMINISTRADOR';
+    const tentativa = adiavel<SolicitacaoViagem[]>();
+    api.listar
+      .mockRejectedValueOnce(new Error('Falha temporária'))
+      .mockReturnValueOnce(tentativa.promessa);
+    const user = userEvent.setup();
+
+    abrir();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha temporária');
+    const filtroPendentes = screen.getByRole('button', { name: /Pendentes de Decisão/ });
+    await user.click(filtroPendentes);
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+
+    expect(screen.getByText('Carregando solicitações...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+    expect(api.listar).toHaveBeenCalledTimes(2);
+
+    await act(async () => tentativa.resolver([{ ...pendente, id: 10 }]));
+    expect(await screen.findByText('Hospital Regional')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pendentes de Decisão/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(api.listar).toHaveBeenCalledTimes(2);
   });
 
   it('descarta o painel de triagem ao trocar de operação', async () => {
@@ -124,7 +214,8 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.getByRole('button', { name: /Nova Solicitação/ })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Analisar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Agendar/ })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /Detalhes/ })).toHaveLength(2);
+    await userEvent.click(screen.getAllByText('Hospital Regional')[0]);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it.each(['SOLICITANTE', 'GESTOR_FROTA'])('mostra o vencimento sem ação de agendar para %s', async (perfil) => {
@@ -137,8 +228,8 @@ describe('SolicitacoesPage por perfil', () => {
 
     expect(await screen.findByText('Expirada')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Agendar/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /Detalhes/ }));
-    expect(screen.getByText(/O prazo de agendamento terminou 30 minutos/)).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Hospital Regional'));
+    expect(await screen.findByText(/O prazo de agendamento terminou 30 minutos/)).toBeInTheDocument();
   });
 
   it('Gestor de Frota analisa as pendentes e também cria solicitação (SCRUM-321)', async () => {
@@ -212,7 +303,7 @@ describe('SolicitacoesPage por perfil', () => {
       screen
         .getAllByRole('row')
         .slice(1)
-        .map((linha) => within(linha).getAllByRole('cell')[2].textContent?.replace(/Origem:.*/, ''));
+        .map((linha) => within(linha).getAllByRole('cell')[3].querySelector('span')?.textContent);
 
     beforeEach(() => {
       sessao.perfil = 'GESTOR_FROTA';
@@ -229,20 +320,14 @@ describe('SolicitacoesPage por perfil', () => {
     it('alterna crescente e decrescente ao clicar no cabeçalho', async () => {
       abrir();
       await screen.findByText('Alfa');
-      const trajeto = screen.getByRole('button', { name: /Trajeto Solicitado/ });
+      const periodo = screen.getByRole('button', { name: /Período Pretendido/ });
 
-      await userEvent.click(trajeto);
-      expect(destinosNaOrdem()).toEqual(['Alfa', 'Bravo', 'Charlie']);
-      expect(screen.getByRole('columnheader', { name: /Trajeto/ })).toHaveAttribute('aria-sort', 'ascending');
-
-      await userEvent.click(trajeto);
-      expect(destinosNaOrdem()).toEqual(['Charlie', 'Bravo', 'Alfa']);
-
-      await userEvent.click(screen.getByRole('button', { name: /Período Pretendido/ }));
+      await userEvent.click(periodo);
       expect(destinosNaOrdem()).toEqual(['Charlie', 'Alfa', 'Bravo']);
+      expect(screen.getByRole('columnheader', { name: /Período Pretendido/ })).toHaveAttribute('aria-sort', 'ascending');
 
-      await userEvent.click(screen.getByRole('button', { name: /Finalidade/ }));
-      expect(destinosNaOrdem()).toEqual(['Alfa', 'Charlie', 'Bravo']);
+      await userEvent.click(periodo);
+      expect(destinosNaOrdem()).toEqual(['Bravo', 'Alfa', 'Charlie']);
 
       await userEvent.click(screen.getByRole('button', { name: /^ID/ }));
       expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
@@ -251,7 +336,7 @@ describe('SolicitacoesPage por perfil', () => {
     it('não torna a coluna Ação ordenável', async () => {
       abrir();
       await screen.findByText('Alfa');
-      expect(screen.getByRole('columnheader', { name: 'Ação' })).not.toHaveAttribute('aria-sort');
+      expect(screen.getByRole('columnheader', { name: 'Ações' })).not.toHaveAttribute('aria-sort');
       expect(screen.queryByRole('button', { name: /Ação/ })).not.toBeInTheDocument();
     });
   });
@@ -475,16 +560,16 @@ describe('SolicitacoesPage por perfil', () => {
       const user = userEvent.setup();
       abrir();
 
-      // Solicitação aprovada não oferece botão Excluir
-      await user.click(await screen.findByText('Unidade Aprovada'));
-      let painel = await screen.findByRole('dialog');
-      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
-      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+      // Solicitação aprovada não oferece opção de exclusão no menu ⋮
+      await screen.findByText('Unidade Aprovada');
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #71' }));
+      expect(screen.queryByRole('menuitem', { name: 'Excluir solicitação' })).not.toBeInTheDocument();
+      await user.keyboard('{Escape}');
 
-      // Solicitação própria pendente permite excluir com validação de motivo + diálogo de confirmação
-      await user.click(screen.getByText('Hospital Regional'));
-      painel = await screen.findByRole('dialog');
-      await user.click(within(painel).getByRole('button', { name: /^Excluir$/ }));
+      // Solicitação própria pendente permite excluir pelo menu ⋮ com validação de motivo + diálogo de confirmação
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #70' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Excluir solicitação' }));
+      const painel = await screen.findByRole('dialog');
       await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'abc');
       await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
       expect(within(painel).getByText(/pelo menos 5 caracteres/)).toBeInTheDocument();
@@ -533,15 +618,15 @@ describe('SolicitacoesPage por perfil', () => {
       abrir();
 
       // Solicitação com vínculo histórico (viagem_id=null, possui_vinculo_operacional=true) não oferece Excluir
-      await user.click(await screen.findByText('Destino Com Histórico'));
-      let painel = await screen.findByRole('dialog');
-      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
-      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+      await screen.findByText('Destino Com Histórico');
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #72' }));
+      expect(screen.queryByRole('menuitem', { name: 'Excluir solicitação' })).not.toBeInTheDocument();
+      await user.keyboard('{Escape}');
 
-      // Conflito 409 recarrega a lista, limpa o modo de exclusão/confirmação e remove o botão Excluir
-      await user.click(screen.getByText('Destino Conflito 409'));
-      painel = await screen.findByRole('dialog');
-      await user.click(within(painel).getByRole('button', { name: /^Excluir$/ }));
+      // Conflito 409 recarrega a lista, limpa o modo de exclusão/confirmação e remove o menu de exclusão
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #73' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Excluir solicitação' }));
+      let painel = await screen.findByRole('dialog');
       await user.type(within(painel).getByLabelText(/Motivo da exclusão/), 'Motivo válido para exclusão');
       await user.click(within(painel).getByRole('button', { name: 'Confirmar exclusão' }));
       const dialogo = await screen.findByRole('alertdialog');
@@ -552,7 +637,9 @@ describe('SolicitacoesPage por perfil', () => {
       painel = screen.getByRole('dialog');
       expect(await within(painel).findByText('Já existe viagem vinculada a esta solicitação.')).toBeInTheDocument();
       expect(within(painel).queryByLabelText(/Motivo da exclusão/)).not.toBeInTheDocument();
-      expect(within(painel).queryByRole('button', { name: /^Excluir$/ })).not.toBeInTheDocument();
+      await user.click(within(painel).getByRole('button', { name: 'Fechar painel' }));
+      await user.click(screen.getByRole('button', { name: 'Mais ações da solicitação #73' }));
+      expect(screen.queryByRole('menuitem', { name: 'Excluir solicitação' })).not.toBeInTheDocument();
     });
   });
 

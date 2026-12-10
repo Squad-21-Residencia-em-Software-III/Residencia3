@@ -1,20 +1,81 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import HomePage from './HomePage';
 import { dashboardApi } from '../services/api/dashboardApi';
 import { solicitacoesApi } from '../services/api/solicitacoesApi';
+import { abastecimentosApi } from '../services/api/abastecimentosApi';
+import { multasApi } from '../services/api/multasApi';
+import { manutencoesApi } from '../services/api/manutencoesApi';
 import { useAuth } from '../contexts/AuthContext';
 import { PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
+import type { AutorizacaoCapacidade, AutorizacaoEfetiva } from '../types/classesAcesso';
+import type { SolicitacaoViagem } from '../types/solicitacao';
 
 vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
 
-function logarComo(perfil: Perfil) {
+const quickModalCallbacks = vi.hoisted(() => ({
+  solicitacao: [] as Array<() => Promise<void>>,
+  abastecimento: [] as Array<() => Promise<void>>,
+  multa: [] as Array<() => Promise<void>>,
+  manutencao: [] as Array<() => Promise<void>>,
+  fechamento: {
+    solicitacao: [] as Array<() => void>,
+    abastecimento: [] as Array<() => void>,
+    multa: [] as Array<() => void>,
+    manutencao: [] as Array<() => void>,
+  },
+}));
+
+function autorizacaoHome(capacidadeRevogada?: string, versao = 1): AutorizacaoEfetiva {
+  const concessoes = [
+    ['dashboard.indicadores', 'GLOBAL'],
+    ['solicitacoes_adm.aprovar', 'ADM'],
+    ['solicitacoes_adm.criar', 'ADM'],
+    ['viagens.agendar', 'ADM'],
+    ['abastecimentos.criar', 'GLOBAL'],
+    ['multas.criar', 'GLOBAL'],
+    ['manutencoes.criar', 'GLOBAL'],
+  ] as const;
+  const capacidades: AutorizacaoCapacidade[] = concessoes
+    .filter(([codigo]) => codigo !== capacidadeRevogada)
+    .map(([codigo, operacao]) => ({
+      codigo,
+      modulo: codigo.split('.')[0],
+      operacao,
+      alcance: 'GLOBAL',
+      reservada: false,
+    }));
+  return {
+    modo: 'RBAC_DINAMICO',
+    versao_autorizacao: versao,
+    classe: {
+      id: 91,
+      nome: 'Classe temporária',
+      codigo_legado: null,
+      versao_permissoes: 1,
+      protegida: false,
+    },
+    operacoes: ['GLOBAL', 'ADM', 'SVO'],
+    associado_svo: true,
+    capacidades,
+    condicionadas: [],
+  };
+}
+
+function logarComo(
+  perfil: Perfil,
+  id = 1,
+  versaoSessao = 1,
+  autorizacao?: AutorizacaoEfetiva,
+) {
   vi.mocked(useAuth).mockReturnValue({
-    usuario: { id: 1, nome: 'Ana Paula Lima', email: 'ana@exemplo.com', perfil } as Usuario,
-    versaoSessao: 1,
+    usuario: { id, nome: 'Ana Paula Lima', email: 'ana@exemplo.com', perfil } as Usuario,
+    geracaoSessao: `sessao-${id}`,
+    versaoSessao,
+    ...(autorizacao === undefined ? {} : { autorizacao }),
     carregando: false,
     login: vi.fn(),
     logout: vi.fn(),
@@ -32,6 +93,60 @@ vi.mock('../services/api/solicitacoesApi', () => ({
   solicitacoesApi: {
     listar: vi.fn(),
     criar: vi.fn(),
+    aprovar: vi.fn(),
+    consultarDisponibilidade: vi.fn(),
+  },
+}));
+
+vi.mock('../services/api/abastecimentosApi', () => ({ abastecimentosApi: { criar: vi.fn() } }));
+vi.mock('../services/api/multasApi', () => ({ multasApi: { criar: vi.fn() } }));
+vi.mock('../services/api/manutencoesApi', () => ({ manutencoesApi: { criar: vi.fn() } }));
+
+vi.mock('./solicitacoes/ModalNovaSolicitacao', () => ({
+  ModalNovaSolicitacao: ({ onClose, onSalvar }: any) => {
+    const concluir = async () => { await onSalvar({}); onClose(); };
+    quickModalCallbacks.solicitacao.push(concluir);
+    quickModalCallbacks.fechamento.solicitacao.push(onClose);
+    return <div role="dialog" aria-label="Mock Nova Solicitação">
+      <button type="button" onClick={() => void quickModalCallbacks.solicitacao[0]?.()}>Concluir operação antiga</button>
+    </div>;
+  },
+}));
+
+vi.mock('./abastecimento/ModalAbastecimento', () => ({
+  ModalAbastecimento: ({ onClose, onSalvar }: any) => {
+    const concluir = async () => { await onSalvar({}); onClose(); };
+    quickModalCallbacks.abastecimento.push(concluir);
+    quickModalCallbacks.fechamento.abastecimento.push(onClose);
+    return <div role="dialog" aria-label="Mock Registrar Abastecimento">
+      <button type="button" onClick={() => void quickModalCallbacks.abastecimento[0]?.()}>Concluir operação antiga</button>
+    </div>;
+  },
+}));
+
+vi.mock('./multas/ModalMulta', () => ({
+  ModalMulta: ({ onClose, onSalvar }: any) => {
+    const concluir = async () => { await onSalvar({}); onClose(); };
+    quickModalCallbacks.multa.push(concluir);
+    quickModalCallbacks.fechamento.multa.push(onClose);
+    return <div role="dialog" aria-label="Mock Registrar Multa">
+      <button type="button" onClick={() => void quickModalCallbacks.multa[0]?.()}>Concluir operação antiga</button>
+    </div>;
+  },
+}));
+
+vi.mock('./manutencoes/ModalNovaManutencao', () => ({
+  ModalNovaManutencao: ({ onClose, onSalvo }: any) => {
+    const concluir = async () => {
+      const criada = await manutencoesApi.criar({} as any);
+      onSalvo(criada);
+      onClose();
+    };
+    quickModalCallbacks.manutencao.push(concluir);
+    quickModalCallbacks.fechamento.manutencao.push(onClose);
+    return <div role="dialog" aria-label="Mock Nova Manutenção">
+      <button type="button" onClick={() => void quickModalCallbacks.manutencao[0]?.()}>Concluir operação antiga</button>
+    </div>;
   },
 }));
 
@@ -54,25 +169,82 @@ function mockFila(pendentes: any[], aprovadas: any[]) {
   );
 }
 
+function adiavel<T>() {
+  let resolver!: (valor: T) => void;
+  const promessa = new Promise<T>((resolve) => { resolver = resolve; });
+  return { promessa, resolver };
+}
+
+const casosModalRapido = [
+  {
+    nome: 'solicitação', tipo: 'solicitacao', atalho: 'Nova Solicitação', dialogo: 'Mock Nova Solicitação',
+    capacidade: 'solicitacoes_adm.criar', idSucesso: 101,
+  },
+  {
+    nome: 'abastecimento', tipo: 'abastecimento', atalho: 'Registrar Abastecimento', dialogo: 'Mock Registrar Abastecimento',
+    capacidade: 'abastecimentos.criar', idSucesso: 102,
+  },
+  {
+    nome: 'multa', tipo: 'multa', atalho: 'Registrar Multa', dialogo: 'Mock Registrar Multa',
+    capacidade: 'multas.criar', idSucesso: 103,
+  },
+  {
+    nome: 'manutenção', tipo: 'manutencao', atalho: 'Nova Manutenção', dialogo: 'Mock Nova Manutenção',
+    capacidade: 'manutencoes.criar', idSucesso: 104,
+  },
+] as const;
+
+type TipoModalRapido = (typeof casosModalRapido)[number]['tipo'];
+
+function adiarMutacaoModal(tipo: TipoModalRapido, promessa: Promise<any>) {
+  if (tipo === 'solicitacao') vi.mocked(solicitacoesApi.criar).mockReturnValueOnce(promessa as any);
+  else if (tipo === 'abastecimento') vi.mocked(abastecimentosApi.criar).mockReturnValueOnce(promessa as any);
+  else if (tipo === 'multa') vi.mocked(multasApi.criar).mockReturnValueOnce(promessa as any);
+  else vi.mocked(manutencoesApi.criar).mockReturnValueOnce(promessa as any);
+}
+
+function verificarMutacaoModalIniciada(tipo: TipoModalRapido) {
+  if (tipo === 'solicitacao') expect(solicitacoesApi.criar).toHaveBeenCalledTimes(1);
+  else if (tipo === 'abastecimento') expect(abastecimentosApi.criar).toHaveBeenCalledTimes(1);
+  else if (tipo === 'multa') expect(multasApi.criar).toHaveBeenCalledTimes(1);
+  else expect(manutencoesApi.criar).toHaveBeenCalledTimes(1);
+}
+
+function feedbackDaMutacao(tipo: TipoModalRapido, id: number) {
+  if (tipo === 'solicitacao') return `Solicitação #${id} cadastrada com sucesso! Aguardando análise.`;
+  if (tipo === 'abastecimento') return `Abastecimento ABS-${String(id).padStart(4, '0')} registrado com sucesso!`;
+  if (tipo === 'multa') return `Multa #${id} registrada com sucesso!`;
+  return `Manutenção #${id} registrada com sucesso!`;
+}
+
 function LocalAtual() {
   const local = useLocation();
   return <div data-testid="local">{local.pathname + local.search}</div>;
 }
 
 function renderComRotas() {
-  return render(
+  return render(elementoComRotas());
+}
+
+function elementoComRotas() {
+  return (
     <MemoryRouter initialEntries={['/']}>
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/solicitacoes" element={<LocalAtual />} />
       </Routes>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
 }
 
 describe('HomePage (Central de Operações)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    quickModalCallbacks.solicitacao.length = 0;
+    quickModalCallbacks.abastecimento.length = 0;
+    quickModalCallbacks.multa.length = 0;
+    quickModalCallbacks.manutencao.length = 0;
+    Object.values(quickModalCallbacks.fechamento).forEach((fechar) => { fechar.length = 0; });
     logarComo(PERFIS.GESTOR_FROTA);
     vi.mocked(dashboardApi.consultar).mockResolvedValue({
       periodo: { inicio: null, fim: null },
@@ -94,6 +266,10 @@ describe('HomePage (Central de Operações)', () => {
         status: 'PENDENTE_APROVACAO',
       } as any,
     ], []);
+    vi.mocked(solicitacoesApi.consultarDisponibilidade).mockResolvedValue({
+      veiculos_disponiveis: [],
+      motoristas_disponiveis: [],
+    });
   });
 
   it('deve renderizar os indicadores da API REST e a fila de solicitações pendentes', async () => {
@@ -105,17 +281,109 @@ describe('HomePage (Central de Operações)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Carlos Enfermeiro')).toBeInTheDocument();
-      expect(screen.getByText('Base Central → Hospital Regional')).toBeInTheDocument();
+      expect(screen.getByText('Hospital Regional')).toBeInTheDocument();
+      expect(screen.getByText('Base Central')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('Central de Operações da Frota')).toBeInTheDocument();
     expect(screen.getByText('Solicitações pendentes')).toBeInTheDocument();
     expect(screen.getByText('Viagens em andamento')).toBeInTheDocument();
     expect(screen.getByText('Veículos no pátio')).toBeInTheDocument();
-    expect(screen.getByText('Alertas da operação')).toBeInTheDocument();
     expect(screen.getByText('Fila de Aprovação')).toBeInTheDocument();
-    expect(screen.getByText('Bloqueios & Regularidade')).toBeInTheDocument();
+    expect(screen.getByText('Alertas e Bloqueios')).toBeInTheDocument();
   });
+
+  it.each([
+    ['solicitacao', 'Nova Solicitação', 'Mock Nova Solicitação'],
+    ['abastecimento', 'Registrar Abastecimento', 'Mock Registrar Abastecimento'],
+    ['multa', 'Registrar Multa', 'Mock Registrar Multa'],
+    ['manutencao', 'Nova Manutenção', 'Mock Nova Manutenção'],
+  ] as const)('ignora a conclusão antiga do modal rápido de %s após trocar de sessão e reabrir', async (tipo, atalho, nomeDialogo) => {
+    const user = userEvent.setup();
+    const operacao = adiavel<any>();
+
+    if (tipo === 'solicitacao') vi.mocked(solicitacoesApi.criar).mockReturnValueOnce(operacao.promessa as any);
+    if (tipo === 'abastecimento') vi.mocked(abastecimentosApi.criar).mockReturnValueOnce(operacao.promessa as any);
+    if (tipo === 'multa') vi.mocked(multasApi.criar).mockReturnValueOnce(operacao.promessa as any);
+    if (tipo === 'manutencao') vi.mocked(manutencoesApi.criar).mockReturnValueOnce(operacao.promessa as any);
+
+    const view = renderComRotas();
+    await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+    expect(await screen.findByRole('dialog', { name: nomeDialogo })).toBeInTheDocument();
+    const concluirOperacaoAntiga = quickModalCallbacks[tipo][0];
+    const conclusaoAntiga = concluirOperacaoAntiga();
+
+    logarComo(PERFIS.GESTOR_FROTA, 2, 2);
+    view.rerender(elementoComRotas());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: nomeDialogo })).not.toBeInTheDocument());
+
+    await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+    const dialogoAtual = await screen.findByRole('dialog', { name: nomeDialogo });
+    const consultasAposReabrir = vi.mocked(dashboardApi.consultar).mock.calls.length;
+
+    await act(async () => operacao.resolver({ id: 99 }));
+    await conclusaoAntiga;
+
+    expect(dialogoAtual).toBeInTheDocument();
+    expect(screen.queryByText(/registrad[ao] com sucesso|cadastrada com sucesso/i)).not.toBeInTheDocument();
+    expect(dashboardApi.consultar).toHaveBeenCalledTimes(consultasAposReabrir);
+  });
+
+  it.each(casosModalRapido)(
+    'descarta a conclusão de $nome após revogação da capacidade na mesma conta',
+    async ({ tipo, atalho, dialogo, capacidade }) => {
+      const pendente = adiavel<any>();
+      adiarMutacaoModal(tipo, pendente.promessa);
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, autorizacaoHome());
+      const view = renderComRotas();
+      const user = userEvent.setup();
+
+      await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+      expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
+      const conclusaoAntiga = quickModalCallbacks[tipo].at(-1)!();
+      verificarMutacaoModalIniciada(tipo);
+
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, autorizacaoHome(capacidade, 2));
+      view.rerender(elementoComRotas());
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument());
+      const consultasAposRevogacao = vi.mocked(dashboardApi.consultar).mock.calls.length;
+
+      await act(async () => pendente.resolver({ id: 91 }));
+      await conclusaoAntiga;
+
+      expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument();
+      expect(screen.queryByText(feedbackDaMutacao(tipo, 91))).not.toBeInTheDocument();
+      expect(dashboardApi.consultar).toHaveBeenCalledTimes(consultasAposRevogacao);
+    },
+  );
+
+  it.each(casosModalRapido)(
+    'preserva a mutação concluída de $nome sem fechar a nova abertura na mesma sessão',
+    async ({ tipo, atalho, dialogo, idSucesso }) => {
+      const id = idSucesso;
+      const pendente = adiavel<any>();
+      adiarMutacaoModal(tipo, pendente.promessa);
+      logarComo(PERFIS.PERSONALIZADO, 1, 1, autorizacaoHome());
+      renderComRotas();
+      const user = userEvent.setup();
+
+      await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+      expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
+      const aberturaAntiga = quickModalCallbacks[tipo].length - 1;
+      const conclusaoAntiga = quickModalCallbacks[tipo][aberturaAntiga]();
+      verificarMutacaoModalIniciada(tipo);
+
+      act(() => quickModalCallbacks.fechamento[tipo][aberturaAntiga]());
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: dialogo })).not.toBeInTheDocument());
+      await user.click((await screen.findAllByRole('button', { name: atalho }))[0]);
+      expect(await screen.findByRole('dialog', { name: dialogo })).toBeInTheDocument();
+
+      await act(async () => pendente.resolver({ id }));
+      await conclusaoAntiga;
+
+      expect(screen.getByRole('dialog', { name: dialogo })).toBeInTheDocument();
+      expect(await screen.findByText(feedbackDaMutacao(tipo, id))).toBeInTheDocument();
+    },
+  );
 
   it('deve exibir "Fila limpa" quando a API retornar lista vazia de solicitações', async () => {
     vi.mocked(solicitacoesApi.listar).mockResolvedValueOnce([]);
@@ -147,6 +415,56 @@ describe('HomePage (Central de Operações)', () => {
       expect(screen.getByRole('button', { name: /Tentar novamente/i })).toBeInTheDocument();
     });
 
+    expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
+  });
+
+  it('recupera apenas a fila, preserva os indicadores e bloqueia uma segunda tentativa durante o carregamento', async () => {
+    const retry = adiavel<SolicitacaoViagem[]>();
+    let chamadasPendentes = 0;
+    vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) => {
+      if (status === 'PENDENTE_APROVACAO') {
+        chamadasPendentes += 1;
+        return chamadasPendentes === 1 ? Promise.reject(new Error('Network error')) : retry.promessa;
+      }
+      return [];
+    });
+    const user = userEvent.setup();
+    renderComRotas();
+
+    expect(await screen.findByText('Não foi possível carregar a fila de solicitações pendentes.')).toBeInTheDocument();
+    const consultasDashboard = vi.mocked(dashboardApi.consultar).mock.calls.length;
+    await user.click(screen.getByRole('button', { name: /Tentar novamente/i }));
+
+    expect(screen.getByText('Carregando solicitações...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Tentar novamente/i })).not.toBeInTheDocument();
+    expect(vi.mocked(dashboardApi.consultar)).toHaveBeenCalledTimes(consultasDashboard);
+    expect(chamadasPendentes).toBe(2);
+
+    await act(async () => retry.resolver([{
+      id: 77,
+      solicitante_id: 2,
+      solicitante_nome: 'Solicitante sintético',
+      origem: 'Sede',
+      destino: 'Unidade de teste',
+      finalidade: 'Homologação',
+      data_saida_desejada: '2026-12-10T09:00:00Z',
+      status: 'PENDENTE_APROVACAO',
+    } as SolicitacaoViagem]));
+
+    expect(await screen.findByText('Solicitante sintético')).toBeInTheDocument();
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(vi.mocked(dashboardApi.consultar)).toHaveBeenCalledTimes(consultasDashboard);
+  });
+
+  it('não transforma falha simultânea do dashboard e da fila em indicadores zerados', async () => {
+    vi.mocked(dashboardApi.consultar).mockRejectedValueOnce(new Error('offline'));
+    vi.mocked(solicitacoesApi.listar).mockRejectedValue(new Error('offline'));
+
+    renderComRotas();
+
+    expect(await screen.findByText('Não foi possível carregar a fila de solicitações pendentes.')).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.queryByText('0 pendentes')).not.toBeInTheDocument();
     expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
   });
 
@@ -184,7 +502,7 @@ describe('HomePage (Central de Operações)', () => {
     // Só os atalhos do perfil
     expect(screen.getByText('Nova Solicitação')).toBeInTheDocument();
     expect(screen.queryByText('Registrar Abastecimento')).not.toBeInTheDocument();
-    expect(screen.queryByText('Gestão de Veículos')).not.toBeInTheDocument();
+    expect(screen.queryByText('Registrar Multa')).not.toBeInTheDocument();
   });
 
   it('Gestor SVO vê os indicadores, mas não a fila de aprovação da frota administrativa', async () => {
@@ -195,7 +513,7 @@ describe('HomePage (Central de Operações)', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Central de Operações da Frota')).toBeInTheDocument();
+    expect(await screen.findByText('Viagens em andamento')).toBeInTheDocument();
     await waitFor(() => expect(dashboardApi.consultar).toHaveBeenCalled());
     expect(screen.queryByText('Fila de Aprovação')).not.toBeInTheDocument();
     expect(solicitacoesApi.listar).not.toHaveBeenCalled();
@@ -210,7 +528,7 @@ describe('HomePage (Central de Operações)', () => {
     );
 
     expect(await screen.findByText('Registrar Abastecimento')).toBeInTheDocument();
-    expect(screen.getByText('Gestão de Veículos')).toBeInTheDocument();
+    expect(screen.queryByText('Registrar Multa')).not.toBeInTheDocument();
     expect(screen.queryByText('Nova Solicitação')).not.toBeInTheDocument();
     expect(screen.queryByText('Ver Agenda')).not.toBeInTheDocument();
     expect(dashboardApi.consultar).not.toHaveBeenCalled();
@@ -222,7 +540,7 @@ describe('HomePage (Central de Operações)', () => {
       const user = userEvent.setup();
       renderComRotas();
 
-      expect(await screen.findByText('Aguardando agendamento')).toBeInTheDocument();
+      expect(await screen.findByText(/Aguardando agendamento \(1\)/)).toBeInTheDocument();
       expect(screen.queryByText('Fila limpa')).not.toBeInTheDocument();
       expect(screen.getByText('Nenhuma solicitação aguardando aprovação.')).toBeInTheDocument();
       expect(screen.getByText('Joana Lima')).toBeInTheDocument();
@@ -243,7 +561,7 @@ describe('HomePage (Central de Operações)', () => {
       });
       mockFila([], [aprovada(7, 'Joana Lima')]);
       const { unmount } = renderComRotas();
-      expect(await screen.findByText('1 aprovada aguardando agendamento')).toBeInTheDocument();
+      expect(await screen.findByText('1 aguardando agendamento')).toBeInTheDocument();
       unmount();
 
       vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
@@ -255,7 +573,7 @@ describe('HomePage (Central de Operações)', () => {
         alertas: { total: 0, veiculos_em_manutencao: 0, motoristas_cnh_vencida: 0 },
       });
       renderComRotas();
-      expect(await screen.findByText('3 aprovadas aguardando agendamento')).toBeInTheDocument();
+      expect(await screen.findByText('3 aguardando agendamento')).toBeInTheDocument();
     });
 
     it('sem pendentes, o cartão leva às aprovadas', async () => {
@@ -271,7 +589,7 @@ describe('HomePage (Central de Operações)', () => {
       const user = userEvent.setup();
       renderComRotas();
 
-      await user.click(await screen.findByText('2 aprovadas aguardando agendamento'));
+      await user.click(await screen.findByText('2 aguardando agendamento'));
       expect(screen.getByTestId('local')).toHaveTextContent('/solicitacoes?status=aprovadas');
     });
 
@@ -372,10 +690,10 @@ describe('HomePage (Central de Operações)', () => {
       renderComRotas();
 
       expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
-      expect(screen.getAllByText('—')).toHaveLength(4);
+      expect(screen.getAllByText('—')).toHaveLength(3);
       expect(screen.queryByText('0')).not.toBeInTheDocument();
-      expect(screen.getAllByText('Indicador indisponível')).toHaveLength(4);
-      expect(screen.getAllByText('Indicador indisponível no momento.')).toHaveLength(2);
+      expect(screen.getAllByText('Indicador indisponível')).toHaveLength(3);
+      expect(screen.getAllByText('Indicador indisponível no momento.')).toHaveLength(1);
       expect(screen.queryByText('Nenhum condutor impedido pela validade cadastrada.')).not.toBeInTheDocument();
       expect(screen.queryByText('Toda a frota operacional ativa no pátio.')).not.toBeInTheDocument();
     });
@@ -410,8 +728,90 @@ describe('HomePage (Central de Operações)', () => {
       expect(await screen.findByText('Não foi possível carregar os indicadores operacionais da frota.')).toBeInTheDocument();
       expect(screen.queryByText('4')).not.toBeInTheDocument();
       expect(screen.queryByText('Frota administrativa')).not.toBeInTheDocument();
-      expect(screen.getAllByText('—')).toHaveLength(4);
+      expect(screen.getAllByText('—')).toHaveLength(3);
     });
+  });
+
+  it('abre a análise pela fila sem recursão e exibe a solicitação correta no drawer', async () => {
+    (solicitacoesApi as unknown as Record<string, unknown>).consultarDisponibilidade = vi
+      .fn()
+      .mockResolvedValue({ veiculos_disponiveis: [], motoristas_disponiveis: [] });
+    vi.mocked(dashboardApi.consultar).mockResolvedValueOnce({
+      periodo: { inicio: '2026-12-01', fim: '2026-12-31' },
+      solicitacoes_pendentes: 1,
+      solicitacoes_aguardando_agendamento: 0,
+      viagens_em_andamento: 0,
+      veiculos_disponiveis: { total: 2, administrativa: 2, svo: 0 },
+      alertas: {
+        total: 0,
+        veiculos_em_manutencao: 0,
+        motoristas_cnh_vencida: 0,
+        motoristas_cnh_impedida: 0,
+      },
+    });
+    vi.mocked(solicitacoesApi.listar).mockResolvedValueOnce([
+      {
+        id: 77,
+        solicitante_id: 1,
+        solicitante_nome: 'Maria Silva',
+        origem: 'HEMOSE',
+        destino: 'LACEN',
+        data_saida_desejada: '2026-12-10T10:00:00Z',
+        finalidade: 'Transporte',
+        status: 'PENDENTE_APROVACAO',
+        material_sensivel: false,
+        criado_em: '2026-12-10T08:00:00Z',
+      },
+    ]);
+    renderComRotas();
+
+    const btnAnalisar = await screen.findByRole('button', { name: 'Analisar' });
+    await userEvent.click(btnAnalisar);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.textContent).toContain('Maria Silva');
+  });
+
+  it('mantém a análise B aberta quando a aprovação pendente de A termina após trocar a sessão', async () => {
+    const aprovarA = adiavel<any>();
+    const fila = [
+      {
+        id: 77, solicitante_id: 3, solicitante_nome: 'Solicitante A', origem: 'Sede', destino: 'Destino A',
+        finalidade: 'Atendimento', data_saida_desejada: '2026-12-10T10:00:00Z', status: 'PENDENTE_APROVACAO',
+      },
+      {
+        id: 78, solicitante_id: 4, solicitante_nome: 'Solicitante B', origem: 'Base', destino: 'Destino B',
+        finalidade: 'Visita técnica', data_saida_desejada: '2026-12-11T10:00:00Z', status: 'PENDENTE_APROVACAO',
+      },
+    ] as SolicitacaoViagem[];
+    vi.mocked(solicitacoesApi.listar).mockImplementation(async (status?: string) => status === 'APROVADA' ? [] : fila);
+    vi.mocked(solicitacoesApi.aprovar).mockReturnValueOnce(aprovarA.promessa as any);
+
+    const user = userEvent.setup();
+    const view = renderComRotas();
+    await screen.findByText('Solicitante B');
+    await user.click(screen.getAllByRole('button', { name: 'Analisar' })[0]);
+    const drawerA = await screen.findByRole('dialog');
+    expect(drawerA).toHaveTextContent('Solicitante A');
+    await user.click(within(drawerA).getByRole('button', { name: 'Aprovar Solicitação' }));
+    await waitFor(() => expect(solicitacoesApi.aprovar).toHaveBeenCalledWith(77));
+
+    logarComo(PERFIS.GESTOR_FROTA, 2, 2);
+    view.rerender(elementoComRotas());
+    await screen.findByText('Solicitante B');
+    await user.click(screen.getAllByRole('button', { name: 'Analisar' })[1]);
+    const drawerB = await screen.findByRole('dialog');
+    expect(drawerB).toHaveTextContent('Solicitação #78');
+    expect(drawerB).toHaveTextContent('Solicitante B');
+    const chamadasFilaComB = vi.mocked(solicitacoesApi.listar).mock.calls.length;
+
+    await act(async () => aprovarA.resolver({ id: 77 }));
+
+    expect(screen.getByRole('dialog')).toHaveTextContent('Solicitação #78');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Solicitante B');
+    expect(solicitacoesApi.listar).toHaveBeenCalledTimes(chamadasFilaComB);
+    expect(screen.queryByText(/aprovada com sucesso/i)).not.toBeInTheDocument();
   });
 });
 

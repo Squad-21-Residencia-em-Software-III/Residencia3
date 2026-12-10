@@ -27,12 +27,12 @@ export default function EquipePage() {
   const podeMotoristas = pode('motoristas.acessar');
   const podeEquipesSvo = pode('equipeSvo.acessar') || pode('equipeSvo.gerenciar');
 
-  // D53: ordem exata obrigatória: Usuários → Classes de usuário → Motoristas → Equipe SVO
+  // Ordem: Usuários → Motoristas → Classes de usuário → Equipe SVO
   const abasAutorizadas = useMemo<DefinicaoAba[]>(() => {
     const todas: DefinicaoAba[] = [
       { id: 'usuarios', label: 'Usuários', autorizada: podeUsuarios, icone: Shield },
-      { id: 'classes', label: 'Classes de usuário', autorizada: podeClasses, icone: KeyRound },
       { id: 'motoristas', label: 'Motoristas', autorizada: podeMotoristas, icone: UserCheck },
+      { id: 'classes', label: 'Classes de usuário', autorizada: podeClasses, icone: KeyRound },
       { id: 'equipes-svo', label: 'Equipe SVO', autorizada: podeEquipesSvo, icone: Users },
     ];
     return todas.filter((aba) => aba.autorizada);

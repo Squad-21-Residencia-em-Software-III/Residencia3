@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Eye, Lock, Pencil, ShieldCheck, Users } from 'lucide-react';
+import { Archive, Copy, Eye, Lock, Pencil, Power, ShieldCheck, Users } from 'lucide-react';
 import {
   Alert,
   Badge,
@@ -28,6 +28,7 @@ import { ModalClasseAcesso, type ModoModalClasse } from './ModalClasseAcesso';
 import { ModalDelegacaoClasse } from './ModalDelegacaoClasse';
 import { ModalDuplicarClasse } from './ModalDuplicarClasse';
 import { ModalRealocacaoClasse } from './ModalRealocacaoClasse';
+import { MenuAcoesViagem, type ItemMenuAcao } from '../viagens/MenuAcoesViagem';
 
 type FiltroEstado = 'TODOS' | EstadoClasseAcesso;
 
@@ -269,7 +270,7 @@ function GestaoClassesAcesso() {
               <th>Tipo</th>
               <th>Estado</th>
               <th>Contas vinculadas</th>
-              <th className="text-right">Ações</th>
+              <th>Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -342,88 +343,85 @@ function GestaoClassesAcesso() {
                     )}
                   </td>
                   <td className="text-right">
-                    <div className="inline-flex flex-wrap justify-end gap-1.5">
-                      {c.acoes.consultar && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() =>
-                            setModalClasse({
-                              modo: c.acoes.editar ? 'editar' : 'visualizar',
-                              classeId: c.id,
-                            })
-                          }
-                        >
-                          {c.acoes.editar ? <Pencil size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
-                          {c.acoes.editar ? 'Editar' : 'Ver'}
-                        </Button>
-                      )}
-
-                      {c.acoes.renomear && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setModalClasse({ modo: 'renomear', classeId: c.id })}
-                        >
-                          <Pencil size={13} aria-hidden="true" />
-                          Renomear
-                        </Button>
-                      )}
-
-                      {c.acoes.duplicar && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setClasseDuplicando(c)}
-                        >
-                          <Copy size={13} aria-hidden="true" />
-                          Duplicar
-                        </Button>
-                      )}
-
-                      {c.acoes.administrar_delegacao && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setClasseDelegando(c.id)}
-                        >
-                          <ShieldCheck size={13} aria-hidden="true" />
-                          Delegação
-                        </Button>
-                      )}
-
-                      {!c.protegida && c.concessoes_visiveis && pode('classes.arquivar') && (
-                        <>
-                          {c.estado === 'ATIVO' && (
+                    {(() => {
+                      const itensMenu: ItemMenuAcao[] = [];
+                      if (c.acoes.renomear) {
+                        itensMenu.push({
+                          id: 'renomear',
+                          label: 'Renomear',
+                          icon: <Pencil size={14} />,
+                          onClick: () => setModalClasse({ modo: 'renomear', classeId: c.id }),
+                        });
+                      }
+                      if (c.acoes.duplicar) {
+                        itensMenu.push({
+                          id: 'duplicar',
+                          label: 'Duplicar',
+                          icon: <Copy size={14} />,
+                          onClick: () => setClasseDuplicando(c),
+                        });
+                      }
+                      if (c.acoes.administrar_delegacao) {
+                        itensMenu.push({
+                          id: 'delegacao',
+                          label: 'Delegação',
+                          icon: <ShieldCheck size={14} />,
+                          onClick: () => setClasseDelegando(c.id),
+                        });
+                      }
+                      if (!c.protegida && c.concessoes_visiveis && pode('classes.arquivar')) {
+                        if (c.estado === 'ATIVO') {
+                          itensMenu.push({
+                            id: 'desativar',
+                            label: 'Desativar',
+                            icon: <Power size={14} />,
+                            onClick: () => solicitarAlteracaoEstado(c, 'DESATIVADO'),
+                          });
+                        }
+                        if (c.estado === 'DESATIVADO') {
+                          itensMenu.push({
+                            id: 'reativar',
+                            label: 'Reativar',
+                            icon: <Power size={14} />,
+                            onClick: () => solicitarAlteracaoEstado(c, 'ATIVO'),
+                          });
+                        }
+                        if (c.estado !== 'ARQUIVADO') {
+                          itensMenu.push({
+                            id: 'arquivar',
+                            label: 'Arquivar',
+                            icon: <Archive size={14} />,
+                            tone: 'danger',
+                            onClick: () => solicitarAlteracaoEstado(c, 'ARQUIVADO'),
+                          });
+                        }
+                      }
+                      return (
+                        <div className="inline-flex items-center justify-start gap-1.5">
+                          {c.acoes.consultar && (
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={() => solicitarAlteracaoEstado(c, 'DESATIVADO')}
+                              onClick={() =>
+                                setModalClasse({
+                                  modo: c.acoes.editar ? 'editar' : 'visualizar',
+                                  classeId: c.id,
+                                })
+                              }
                             >
-                              Desativar
+                              {c.acoes.editar ? <Pencil size={13} aria-hidden="true" /> : <Eye size={13} aria-hidden="true" />}
+                              {c.acoes.editar ? 'Editar' : 'Ver'}
                             </Button>
                           )}
-                          {c.estado === 'DESATIVADO' && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() => solicitarAlteracaoEstado(c, 'ATIVO')}
-                            >
-                              Reativar
-                            </Button>
+                          {itensMenu.length > 0 && (
+                            <MenuAcoesViagem
+                              ariaLabel={`Ações da classe ${c.nome}`}
+                              itens={itensMenu}
+                            />
                           )}
-                          {c.estado !== 'ARQUIVADO' && (
-                            <Button
-                              variant="danger-outline"
-                              size="sm"
-                              onClick={() => solicitarAlteracaoEstado(c, 'ARQUIVADO')}
-                            >
-                              Arquivar
-                            </Button>
-                          )}
-                        </>
-                      )}
-                    </div>
+                        </div>
+                      );
+                    })()}
                   </td>
                 </tr>
               ))

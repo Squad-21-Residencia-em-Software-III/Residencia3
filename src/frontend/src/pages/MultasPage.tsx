@@ -1,4 +1,5 @@
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { Eye, Filter, Pencil, Trash2 } from 'lucide-react';
 import {
   Alert,
   Badge,
@@ -43,6 +44,9 @@ import { documentosApi, type PaginaVencimentos } from '../services/api/documento
 import { ApiError, mensagemDeErro, tokenStorage } from '../services/api/http';
 import { ModalMulta } from './multas/ModalMulta';
 import { DrawerDetalhesMulta } from './multas/DrawerDetalhesMulta';
+import { MenuAcoesViagem } from './viagens/MenuAcoesViagem';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { cn } from '../utils/cn';
 import { BotaoExportarRelatorio } from '../components/relatorios/BotaoExportarRelatorio';
 import {
   formatarDataCivilMulta as dataCivil,
@@ -50,7 +54,6 @@ import {
 } from '../utils/dataMulta';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
-import { TOM_SITUACAO_VENCIMENTO, TOM_SITUACAO_VERIFICACAO } from '../utils/conferenciaMulta';
 
 
 function brl(valor: number): string {
@@ -71,11 +74,22 @@ const ROTULO_COLUNA: Record<ColunaOrdenacaoMultas, string> = {
   veiculo: 'Veículo',
   condutor: 'Condutor',
   descricao: 'Infração / Órgão',
-  valor: 'Valor',
+  valor: 'Valor / Pontos',
   pontos: 'Pontos',
   status: 'Status',
   verificacao: 'Verificação',
 };
+
+const COLUNAS_TABELA: ColunaOrdenacaoMultas[] = [
+  'codigo',
+  'infracao',
+  'veiculo',
+  'condutor',
+  'descricao',
+  'valor',
+  'status',
+  'verificacao',
+];
 
 /** Coluna e direção de uma ordenação por coluna (`vencimento_asc` não corresponde a uma coluna). */
 function colunaDaOrdenacao(ordenar: OrdenacaoMultas): { coluna: ColunaOrdenacaoMultas; direcao: SortDirection } | null {
@@ -103,6 +117,7 @@ function carregarDependencias() {
 }
 
 function MultasPageInterna() {
+  const ehDesktop = useMediaQuery('(min-width: 48rem)', true);
   const [multas, setMultas] = useState<Multa[]>([]);
   const { pode, podeNaFrota } = usePermissao();
   const podeRegistrar = pode('multas.gerenciar');
@@ -431,36 +446,92 @@ function MultasPageInterna() {
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <MetricCard
-          label="Multas registradas"
-          value={resumo ? kpis.total : '—'}
-          tone="neutral"
-          subtitle={resumo ? `${kpis.qtdPendentes} pendentes de regularização` : 'Resumo indisponível'}
-        />
-        <MetricCard
-          label="Total a pagar"
-          value={resumo ? kpis.valorPendentes : '—'}
-          tone={kpis.qtdPendentes > 0 ? 'danger' : 'success'}
-          subtitle="Valor acumulado pendente"
-        />
-        <MetricCard
-          label="Vencidas ou vencendo hoje"
-          value={resumo ? kpis.vencidas : '—'}
-          tone={kpis.vencidas > 0 ? 'danger' : 'neutral'}
-          subtitle={resumo ? `Dia de referência ${dataCivil(resumo.data_referencia)}` : 'Pendentes com prazo esgotado'}
-        />
-        <MetricCard
-          label="Sem condutor identificado"
-          value={resumo ? kpis.semMotorista : '—'}
-          tone={kpis.semMotorista > 0 ? 'warning' : 'neutral'}
-          subtitle="Risco de penalidade à instituição"
-        />
-      </div>
+      {ehDesktop ? (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <MetricCard
+            label="Multas registradas"
+            value={resumo ? kpis.total : '—'}
+            tone="neutral"
+            subtitle={resumo ? `${kpis.qtdPendentes} pendentes de regularização` : 'Resumo indisponível'}
+          />
+          <MetricCard
+            label="Total a pagar"
+            value={resumo ? kpis.valorPendentes : '—'}
+            tone={kpis.qtdPendentes > 0 ? 'danger' : 'success'}
+            subtitle="Valor acumulado pendente"
+          />
+          <MetricCard
+            label="Vencidas ou vencendo hoje"
+            value={resumo ? kpis.vencidas : '—'}
+            tone={kpis.vencidas > 0 ? 'danger' : 'neutral'}
+            subtitle={resumo ? `Dia de referência ${dataCivil(resumo.data_referencia)}` : 'Pendentes com prazo esgotado'}
+          />
+          <MetricCard
+            label="Sem condutor identificado"
+            value={resumo ? kpis.semMotorista : '—'}
+            tone={kpis.semMotorista > 0 ? 'warning' : 'neutral'}
+            subtitle="Risco de penalidade à instituição"
+          />
+        </div>
+      ) : (
+        <Card className="overflow-hidden p-0">
+          <div className="grid grid-cols-2 divide-x divide-divider">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Multas
+              </div>
+              <div className="mt-0.5 truncate font-display text-base font-extrabold text-text">
+                {resumo ? kpis.total : '—'}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Total a pagar
+              </div>
+              <div
+                className={cn(
+                  'mt-0.5 truncate font-display text-base font-extrabold',
+                  kpis.qtdPendentes > 0 ? 'text-danger' : 'text-success',
+                )}
+              >
+                {resumo ? kpis.valorPendentes : '—'}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 divide-x divide-divider border-t border-divider">
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Vencidas
+              </div>
+              <div
+                className={cn(
+                  'mt-0.5 truncate font-display text-base font-extrabold',
+                  kpis.vencidas > 0 ? 'text-danger' : 'text-text',
+                )}
+              >
+                {resumo ? kpis.vencidas : '—'}
+              </div>
+            </div>
+            <div className="px-3.5 py-2.5">
+              <div className="text-[0.625rem] font-semibold tracking-wide text-text-muted uppercase">
+                Sem condutor
+              </div>
+              <div
+                className={cn(
+                  'mt-0.5 truncate font-display text-base font-extrabold',
+                  kpis.semMotorista > 0 ? 'text-warning' : 'text-text',
+                )}
+              >
+                {resumo ? kpis.semMotorista : '—'}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
 
-      <Card>
+      <Card className="overflow-hidden">
         <TableToolbar
-          title="Multas & Autuações"
+          title={ehDesktop ? 'Multas & Autuações' : 'Infrações'}
           subtitle={
             carregando
               ? 'Carregando autuações...'
@@ -469,293 +540,539 @@ function MultasPageInterna() {
                 : resumo ? `${filtradas.length} ${filtradas.length === 1 ? 'registro' : 'registros'}` : `${filtradas.length} nesta página (total indisponível)`
           }
           actions={<BotaoExportarRelatorio tipo="multas" />}
-          newLabel={podeRegistrar ? 'Registrar multa' : undefined}
+          newLabel={podeRegistrar ? (ehDesktop ? 'Registrar multa' : 'Registrar') : undefined}
           onNew={podeRegistrar ? abrirNova : undefined}
-          onFilter={() => setFiltrosAbertosMobile((f) => !f)}
+          onFilter={ehDesktop ? () => setFiltrosAbertosMobile((f) => !f) : undefined}
           isFilterActive={temFiltro || filtrosAbertosMobile}
         />
 
-        <TableFilterCollapse isOpen={filtrosAbertosMobile}>
-          <SearchInput
-            value={busca}
-            onChange={setBusca}
-            placeholder="Buscar por placa, condutor, código..."
-          />
-
-          <FilterSelect
-            aria-label="Filtrar por status"
-            value={filtroStatus}
-            onChange={(val) => setFiltroStatus(val as '' | StatusPagamentoMulta)}
-            options={[
-              { value: '', label: 'Todos os status' },
-              { value: 'PENDENTE', label: 'Pendente' },
-              { value: 'PAGO', label: 'Paga' },
-              { value: 'CANCELADO', label: 'Cancelada' },
-            ]}
-          />
-
-          <FilterSelect
-            aria-label="Filtrar por vencimento"
-            value={filtroVencimento}
-            onChange={(val) => setFiltroVencimento(val as '' | SituacaoVencimento)}
-            options={[
-              { value: '', label: 'Todos os vencimentos' },
-              ...(Object.keys(LABELS_SITUACAO_VENCIMENTO) as SituacaoVencimento[]).map((s) => ({
-                value: s,
-                label: comContagem(LABELS_SITUACAO_VENCIMENTO[s], resumo?.por_situacao_vencimento[s]),
-              })),
-            ]}
-          />
-
-          <FilterSelect
-            aria-label="Filtrar por verificação"
-            value={filtroVerificacao}
-            onChange={(val) => setFiltroVerificacao(val as '' | SituacaoVerificacao)}
-            options={[
-              { value: '', label: 'Todas as verificações' },
-              ...(Object.keys(LABELS_SITUACAO_VERIFICACAO) as SituacaoVerificacao[]).map((s) => ({
-                value: s,
-                label: comContagem(LABELS_SITUACAO_VERIFICACAO[s], resumo?.por_situacao_verificacao[s]),
-              })),
-            ]}
-          />
-
-          <FilterSelect
-            aria-label="Filtrar por origem da informação"
-            value={filtroOrigem}
-            onChange={(val) => setFiltroOrigem(val as '' | OrigemVerificacao)}
-            options={[
-              { value: '', label: 'Todas as origens' },
-              ...(Object.keys(LABELS_ORIGEM_VERIFICACAO) as OrigemVerificacao[]).map((o) => ({
-                value: o,
-                label: comContagem(LABELS_ORIGEM_VERIFICACAO[o], resumo?.por_origem_verificacao[o]),
-              })),
-            ]}
-          />
-
-          <FilterSelect
-            aria-label="Ordenar multas"
-            value={ordenar}
-            onChange={(val) => setOrdenar(val as OrdenacaoMultas)}
-            options={opcoesOrdenacao}
-          />
-
-          <div className="flex items-center gap-2 text-xs text-text-muted">
-            <span>Infração de:</span>
-            <input
-              type="date"
-              aria-label="Infração a partir de"
-              value={de}
-              onChange={(e) => setDe(e.target.value)}
-              className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+        {ehDesktop ? (
+          <TableFilterCollapse isOpen={filtrosAbertosMobile}>
+            <SearchInput
+              value={busca}
+              onChange={setBusca}
+              placeholder="Buscar por placa, condutor, código..."
             />
-            <span>Até:</span>
-            <input
-              type="date"
-              aria-label="Infração até"
-              value={ate}
-              onChange={(e) => setAte(e.target.value)}
-              className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+
+            <FilterSelect
+              aria-label="Filtrar por status"
+              value={filtroStatus}
+              onChange={(val) => setFiltroStatus(val as '' | StatusPagamentoMulta)}
+              options={[
+                { value: '', label: 'Todos os status' },
+                { value: 'PENDENTE', label: 'Pendente' },
+                { value: 'PAGO', label: 'Paga' },
+                { value: 'CANCELADO', label: 'Cancelada' },
+              ]}
             />
-          </div>
 
-          {temFiltro && (
-            <Button variant="ghost" size="sm" onClick={limparFiltros}>
-              Limpar
-            </Button>
-          )}
-        </TableFilterCollapse>
+            <FilterSelect
+              aria-label="Filtrar por vencimento"
+              value={filtroVencimento}
+              onChange={(val) => setFiltroVencimento(val as '' | SituacaoVencimento)}
+              options={[
+                { value: '', label: 'Todos os vencimentos' },
+                ...(Object.keys(LABELS_SITUACAO_VENCIMENTO) as SituacaoVencimento[]).map((s) => ({
+                  value: s,
+                  label: comContagem(LABELS_SITUACAO_VENCIMENTO[s], resumo?.por_situacao_vencimento[s]),
+                })),
+              ]}
+            />
 
-        <Table>
-          <thead>
-            <tr>
-              {(Object.keys(ROTULO_COLUNA) as ColunaOrdenacaoMultas[]).map((coluna) => (
-                <SortableHeader
-                  key={coluna}
-                  label={ROTULO_COLUNA[coluna]}
-                  direction={direcaoDe(coluna)}
-                  onSort={() => alternarOrdenacao(coluna)}
+            <FilterSelect
+              aria-label="Filtrar por verificação"
+              value={filtroVerificacao}
+              onChange={(val) => setFiltroVerificacao(val as '' | SituacaoVerificacao)}
+              options={[
+                { value: '', label: 'Todas as verificações' },
+                ...(Object.keys(LABELS_SITUACAO_VERIFICACAO) as SituacaoVerificacao[]).map((s) => ({
+                  value: s,
+                  label: comContagem(LABELS_SITUACAO_VERIFICACAO[s], resumo?.por_situacao_verificacao[s]),
+                })),
+              ]}
+            />
+
+            <FilterSelect
+              aria-label="Filtrar por origem da informação"
+              value={filtroOrigem}
+              onChange={(val) => setFiltroOrigem(val as '' | OrigemVerificacao)}
+              options={[
+                { value: '', label: 'Todas as origens' },
+                ...(Object.keys(LABELS_ORIGEM_VERIFICACAO) as OrigemVerificacao[]).map((o) => ({
+                  value: o,
+                  label: comContagem(LABELS_ORIGEM_VERIFICACAO[o], resumo?.por_origem_verificacao[o]),
+                })),
+              ]}
+            />
+
+            <FilterSelect
+              aria-label="Ordenar multas"
+              value={ordenar}
+              onChange={(val) => setOrdenar(val as OrdenacaoMultas)}
+              options={opcoesOrdenacao}
+            />
+
+            <div className="flex items-center gap-2 text-xs text-text-muted">
+              <span>Infração de:</span>
+              <input
+                type="date"
+                aria-label="Infração a partir de"
+                value={de}
+                onChange={(e) => setDe(e.target.value)}
+                className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <span>Até:</span>
+              <input
+                type="date"
+                aria-label="Infração até"
+                value={ate}
+                onChange={(e) => setAte(e.target.value)}
+                className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+
+            {temFiltro && (
+              <Button variant="ghost" size="sm" onClick={limparFiltros}>
+                Limpar
+              </Button>
+            )}
+          </TableFilterCollapse>
+        ) : (
+          <div className="border-b border-divider px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <SearchInput
+                  value={busca}
+                  onChange={setBusca}
+                  placeholder="Buscar por placa, condutor, código..."
                 />
-              ))}
-              <th>Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            {carregando ? (
-              <tr>
-                <td colSpan={10} className="p-9 text-center text-text-muted">
-                  Carregando autuações da API...
-                </td>
-              </tr>
-            ) : erroCarga ? (
-              <tr>
-                <td colSpan={10} className="p-9 text-center text-danger">
-                  <div className="flex flex-col items-center justify-center gap-2">
-                    <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
-                    <Button variant="outline" size="sm" onClick={carregarDados}>
-                      Tentar novamente
+              </div>
+              <button
+                type="button"
+                aria-label="Filtrar multas"
+                aria-expanded={filtrosAbertosMobile}
+                onClick={() => setFiltrosAbertosMobile((f) => !f)}
+                className={cn(
+                  'relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors',
+                  filtrosAbertosMobile || temFiltro
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-border bg-surface text-text-muted hover:bg-surface-hover hover:text-text',
+                )}
+              >
+                <Filter size={16} aria-hidden="true" />
+                {temFiltro && (
+                  <span
+                    className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </div>
+
+            {filtrosAbertosMobile && (
+              <div className="mt-2.5 flex flex-col gap-2.5">
+                <div className="grid grid-cols-2 gap-2">
+                  <FilterSelect
+                    aria-label="Filtrar por status"
+                    value={filtroStatus}
+                    onChange={(val) => setFiltroStatus(val as '' | StatusPagamentoMulta)}
+                    options={[
+                      { value: '', label: 'Todos os status' },
+                      { value: 'PENDENTE', label: 'Pendente' },
+                      { value: 'PAGO', label: 'Paga' },
+                      { value: 'CANCELADO', label: 'Cancelada' },
+                    ]}
+                  />
+                  <FilterSelect
+                    aria-label="Filtrar por vencimento"
+                    value={filtroVencimento}
+                    onChange={(val) => setFiltroVencimento(val as '' | SituacaoVencimento)}
+                    options={[
+                      { value: '', label: 'Todos os vencimentos' },
+                      ...(Object.keys(LABELS_SITUACAO_VENCIMENTO) as SituacaoVencimento[]).map((s) => ({
+                        value: s,
+                        label: comContagem(LABELS_SITUACAO_VENCIMENTO[s], resumo?.por_situacao_vencimento[s]),
+                      })),
+                    ]}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <FilterSelect
+                    aria-label="Filtrar por verificação"
+                    value={filtroVerificacao}
+                    onChange={(val) => setFiltroVerificacao(val as '' | SituacaoVerificacao)}
+                    options={[
+                      { value: '', label: 'Todas as verificações' },
+                      ...(Object.keys(LABELS_SITUACAO_VERIFICACAO) as SituacaoVerificacao[]).map((s) => ({
+                        value: s,
+                        label: comContagem(LABELS_SITUACAO_VERIFICACAO[s], resumo?.por_situacao_verificacao[s]),
+                      })),
+                    ]}
+                  />
+                  <FilterSelect
+                    aria-label="Ordenar multas"
+                    value={ordenar}
+                    onChange={(val) => setOrdenar(val as OrdenacaoMultas)}
+                    options={opcoesOrdenacao}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="date"
+                    aria-label="Infração a partir de"
+                    value={de}
+                    onChange={(e) => setDe(e.target.value)}
+                    className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                  <input
+                    type="date"
+                    aria-label="Infração até"
+                    value={ate}
+                    onChange={(e) => setAte(e.target.value)}
+                    className="h-[38px] rounded-md border border-border-strong bg-surface px-2.5 text-xs text-text-strong focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  />
+                </div>
+                {temFiltro && (
+                  <div className="flex justify-end">
+                    <Button variant="ghost" size="sm" onClick={limparFiltros}>
+                      Limpar filtros
                     </Button>
                   </div>
-                </td>
-              </tr>
-            ) : filtradas.length === 0 ? (
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {ehDesktop ? (
+          <Table>
+            <thead>
               <tr>
-                <td colSpan={10} className="p-8 text-center text-text-subtle">
-                  {temFiltro ? 'Nenhuma multa corresponde aos filtros aplicados.' : 'Nenhuma multa registrada.'}
-                </td>
+                {COLUNAS_TABELA.map((coluna) => (
+                  <SortableHeader
+                    key={coluna}
+                    label={ROTULO_COLUNA[coluna]}
+                    direction={direcaoDe(coluna)}
+                    onSort={() => alternarOrdenacao(coluna)}
+                  />
+                ))}
+                <th>Ações</th>
               </tr>
-            ) : (
-              filtradas.map((m) => (
-                <tr
-                  key={m.id}
-                  onClick={(event) => {
-                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
-                      setDetalhesId(m.id);
-                    }}
-                  data-selecionada={detalhesId === m.id || undefined}
-                  className="cursor-pointer data-selecionada:!bg-primary-soft"
-                  title="Clique para ver os detalhes da multa"
-                >
-                  <td>
-                    <button
-                      type="button"
-                      aria-label={`Ver detalhes da multa MLT-${String(m.id).padStart(4, '0')}`}
-                      aria-haspopup="dialog"
-                      aria-expanded={detalhesId === m.id}
-                      className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setDetalhesId(m.id);
-                      }}
-                    >
-                      <IdBadge id={`MLT-${String(m.id).padStart(4, '0')}`} />
-                    </button>
+            </thead>
+            <tbody>
+              {carregando ? (
+                <tr>
+                  <td colSpan={9} className="p-9 text-center text-text-muted">
+                    Carregando autuações da API...
                   </td>
-                  <td>
-                    <div className="text-[0.8125rem] whitespace-nowrap text-text-strong">{formatarDataHora(m.data_infracao)}</div>
-                    {m.data_vencimento && (
-                      <div className="text-[0.6875rem] whitespace-nowrap text-text-subtle">
-                        Venc.: {dataCivil(m.data_vencimento)}
-                      </div>
-                    )}
-                    {m.situacao_vencimento && m.situacao_vencimento !== 'ENCERRADA' && m.situacao_vencimento !== 'NO_PRAZO' && (
-                      <div className="mt-1">
-                        <Badge tone={TOM_SITUACAO_VENCIMENTO[m.situacao_vencimento]}>
-                          {LABELS_SITUACAO_VENCIMENTO[m.situacao_vencimento]}
-                        </Badge>
-                      </div>
-                    )}
-                  </td>
-                  <td>
-                    <div>
-                      <span className="font-semibold whitespace-nowrap text-text">
-                        {m.placa_veiculo ?? 'Sem placa histórica'}
-                      </span>
-                      {m.placa_veiculo && m.placa_veiculo_origem === 'BACKFILL_LEGADO' && (
-                        <div className="text-[0.6875rem] text-warning">
-                          Placa do cadastro na migração (legado)
-                        </div>
-                      )}
-                      {m.veiculo_placa && m.veiculo_placa !== m.placa_veiculo && (
-                        <div className="text-[0.6875rem] text-text-muted">
-                          Cadastro atual: {m.veiculo_placa}
-                        </div>
-                      )}
-                      {m.veiculo_modelo && (
-                        <div className="text-[0.6875rem] text-text-muted">{m.veiculo_modelo}</div>
-                      )}
-                    </div>
-                  </td>
-                  <td>
-                    {m.somente_leitura ? (
-                      <Badge tone="neutral">Vínculo restrito</Badge>
-                    ) : m.motorista_nome ? (
-                      <span className="text-[0.8125rem] text-text-strong">{m.motorista_nome}</span>
-                    ) : (
-                      <Badge tone="danger">
-                        Não identificado
-                      </Badge>
-                    )}
-                  </td>
-                  <td>
-                    <div className="text-[0.8125rem] text-text">
-                      {m.id_infracao ?? (m.descricao ? m.descricao.slice(0, 30) : '—')}
-                    </div>
-                    {m.orgao_autuador && (
-                      <div className="text-[0.6875rem] text-text-subtle">{m.orgao_autuador}</div>
-                    )}
-                  </td>
-                  <td>
-                    <span className="font-semibold whitespace-nowrap text-text">{brl(Number(m.valor))}</span>
-                  </td>
-                  <td>
-                    <Badge tone={m.pontos >= 7 ? 'danger' : m.pontos >= 4 ? 'warning' : 'neutral'}>
-                      {m.pontos} pts
-                    </Badge>
-                  </td>
-                  <td>
-                    <Badge
-                      tone={
-                        m.status_pagamento === 'PAGO'
-                          ? 'success'
-                          : m.status_pagamento === 'CANCELADO'
-                            ? 'neutral'
-                            : 'warning'
-                      }
-                    >
-                      {LABELS_STATUS_MULTA[m.status_pagamento]}
-                    </Badge>
-                  </td>
-                  <td>
-                    {m.verificacao ? (
-                      <div>
-                        <Badge tone={TOM_SITUACAO_VERIFICACAO[m.verificacao.situacao]}>
-                          {LABELS_SITUACAO_VERIFICACAO[m.verificacao.situacao]}
-                        </Badge>
-                        {m.verificacao.ultima_conferencia && (
-                          <div className="mt-1 text-[0.6875rem] text-text-muted">
-                            {LABELS_RESULTADO_CONFERENCIA[m.verificacao.ultima_conferencia.resultado]} em{' '}
-                            {formatarDataHora(m.verificacao.ultima_conferencia.consultado_em)}
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <span className="text-xs text-text-subtle">—</span>
-                    )}
-                  </td>
-                  <td className="whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                    <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
-                      {podeGerenciar(m) ? (
-                        <>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            title="Editar multa"
-                            onClick={() => abrirEdicao(m)}
-                          >
-                            Editar
-                          </Button>
-                          <Button
-                            variant="danger-outline"
-                            size="sm"
-                            title="Excluir multa"
-                            onClick={() => setMultaExcluir(m)}
-                          >
-                            Excluir
-                          </Button>
-                        </>
-                      ) : (
-                        <span className="text-xs text-text-subtle">—</span>
-                      )}
+                </tr>
+              ) : erroCarga ? (
+                <tr>
+                  <td colSpan={9} className="p-9 text-center text-danger">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                      <Button variant="outline" size="sm" onClick={carregarDados}>
+                        Tentar novamente
+                      </Button>
                     </div>
                   </td>
                 </tr>
+              ) : filtradas.length === 0 ? (
+                <tr>
+                  <td colSpan={9} className="p-8 text-center text-text-subtle">
+                    {temFiltro ? 'Nenhuma multa corresponde aos filtros aplicados.' : 'Nenhuma multa registrada.'}
+                  </td>
+                </tr>
+              ) : (
+                filtradas.map((m) => (
+                  <tr
+                    key={m.id}
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                      setDetalhesId(m.id);
+                    }}
+                    data-selecionada={detalhesId === m.id || undefined}
+                    className="cursor-pointer data-selecionada:!bg-primary-soft"
+                    title="Clique para ver os detalhes da multa"
+                  >
+                    <td className="py-4">
+                      <button
+                        type="button"
+                        aria-label={`Ver detalhes da multa #${m.id}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={detalhesId === m.id}
+                        className="rounded-sm font-mono text-xs font-medium whitespace-nowrap text-text-subtle transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDetalhesId(m.id);
+                        }}
+                      >
+                        #{m.id}
+                      </button>
+                    </td>
+                    <td className="py-4">
+                      <div className="text-[0.8125rem] font-medium whitespace-nowrap text-text-strong">
+                        {formatarDataHora(m.data_infracao)}
+                      </div>
+                      {m.data_vencimento && (
+                        <div
+                          className={cn(
+                            'mt-0.5 text-xs whitespace-nowrap',
+                            m.situacao_vencimento === 'VENCIDA' || m.situacao_vencimento === 'VENCE_HOJE'
+                              ? 'font-medium text-danger'
+                              : m.situacao_vencimento === 'PROXIMA'
+                                ? 'font-medium text-warning'
+                                : 'font-normal text-text-subtle',
+                          )}
+                        >
+                          {m.situacao_vencimento &&
+                          m.situacao_vencimento !== 'ENCERRADA' &&
+                          m.situacao_vencimento !== 'NO_PRAZO'
+                            ? `${LABELS_SITUACAO_VENCIMENTO[m.situacao_vencimento]} · ${dataCivil(m.data_vencimento)}`
+                            : `Venc.: ${dataCivil(m.data_vencimento)}`}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-4">
+                      <div>
+                        <span className="text-[0.8125rem] font-semibold whitespace-nowrap text-text">
+                          {m.placa_veiculo ?? 'Sem placa histórica'}
+                        </span>
+                        {m.veiculo_placa && m.veiculo_placa !== m.placa_veiculo && (
+                          <div className="mt-0.5 text-xs font-normal text-text-subtle">
+                            Cadastro atual: {m.veiculo_placa}
+                          </div>
+                        )}
+                        {m.veiculo_modelo && (
+                          <div className="mt-0.5 text-xs font-normal text-text-subtle">{m.veiculo_modelo}</div>
+                        )}
+                      </div>
+                    </td>
+                    <td className="py-4">
+                      {m.somente_leitura ? (
+                        <Badge tone="neutral">Vínculo restrito</Badge>
+                      ) : m.motorista_nome ? (
+                        <span className="text-[0.8125rem] font-medium text-text-strong">{m.motorista_nome}</span>
+                      ) : (
+                        <span className="text-[0.8125rem] font-normal text-text-subtle">
+                          Não identificado
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-4">
+                      <div className="text-[0.8125rem] font-medium text-text-strong">
+                        {m.id_infracao ?? (m.descricao ? m.descricao.slice(0, 30) : '—')}
+                      </div>
+                      {m.orgao_autuador && (
+                        <div className="mt-0.5 text-xs font-normal text-text-subtle">{m.orgao_autuador}</div>
+                      )}
+                    </td>
+                    <td className="py-4">
+                      <div className="text-[0.8125rem] font-semibold whitespace-nowrap text-text">
+                        {brl(Number(m.valor))}
+                      </div>
+                      <div className="mt-0.5 text-xs font-normal whitespace-nowrap text-text-subtle">
+                        {m.pontos} pts
+                      </div>
+                    </td>
+                    <td className="py-4">
+                      <Badge
+                        tone={
+                          m.status_pagamento === 'PAGO'
+                            ? 'success'
+                            : m.status_pagamento === 'CANCELADO'
+                              ? 'neutral'
+                              : 'warning'
+                        }
+                      >
+                        {LABELS_STATUS_MULTA[m.status_pagamento]}
+                      </Badge>
+                    </td>
+                    <td className="py-4">
+                      {m.verificacao ? (
+                        <div>
+                          <div
+                            className={cn(
+                              'text-[0.8125rem] font-medium whitespace-nowrap',
+                              m.verificacao.situacao === 'CONFERIDA_MANUALMENTE' ||
+                                m.verificacao.situacao === 'CONFIRMADA_INTEGRACAO'
+                                ? 'text-success'
+                                : m.verificacao.situacao === 'CONFERIDA_COM_DIVERGENCIA' ||
+                                    m.verificacao.situacao === 'IDENTIFICACAO_ALTERADA'
+                                  ? 'text-danger'
+                                  : m.verificacao.situacao === 'INCONCLUSIVA'
+                                    ? 'text-warning'
+                                    : 'text-text-strong',
+                            )}
+                          >
+                            {m.verificacao.situacao === 'NAO_VERIFICADA'
+                              ? 'Não verificado'
+                              : LABELS_SITUACAO_VERIFICACAO[m.verificacao.situacao]}
+                          </div>
+                          <div className="mt-0.5 text-xs font-normal whitespace-nowrap text-text-subtle">
+                            {m.verificacao.ultima_conferencia
+                              ? `${LABELS_RESULTADO_CONFERENCIA[m.verificacao.ultima_conferencia.resultado]} em ${formatarDataHora(m.verificacao.ultima_conferencia.consultado_em)}`
+                              : LABELS_ORIGEM_VERIFICACAO[m.verificacao.origem]}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-text-subtle">—</span>
+                      )}
+                    </td>
+                    <td className="py-4 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-center justify-start gap-1.5 whitespace-nowrap">
+                        <MenuAcoesViagem
+                          ariaLabel={`Ações da multa #${m.id}`}
+                          itens={[
+                            {
+                              id: 'detalhes',
+                              label: 'Ver detalhes',
+                              icon: <Eye size={14} />,
+                              onClick: () => setDetalhesId(m.id),
+                            },
+                            ...(podeGerenciar(m)
+                              ? [
+                                  {
+                                    id: 'editar',
+                                    label: 'Editar',
+                                    icon: <Pencil size={14} />,
+                                    onClick: () => abrirEdicao(m),
+                                  },
+                                  {
+                                    id: 'excluir',
+                                    label: 'Excluir',
+                                    icon: <Trash2 size={14} />,
+                                    tone: 'danger' as const,
+                                    onClick: () => setMultaExcluir(m),
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </Table>
+        ) : (
+          <div className="divide-y divide-divider">
+            {carregando ? (
+              <div className="px-4 py-8 text-center text-sm text-text-muted">
+                Carregando autuações da API...
+              </div>
+            ) : erroCarga ? (
+              <div className="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center text-sm text-danger">
+                <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                <Button variant="outline" size="sm" onClick={carregarDados}>
+                  Tentar novamente
+                </Button>
+              </div>
+            ) : filtradas.length === 0 ? (
+              <div className="px-4 py-8 text-center text-sm text-text-subtle">
+                {temFiltro ? 'Nenhuma multa corresponde aos filtros aplicados.' : 'Nenhuma multa registrada.'}
+              </div>
+            ) : (
+              filtradas.map((m) => (
+                <div
+                  key={m.id}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                    setDetalhesId(m.id);
+                  }}
+                  className="cursor-pointer px-4 py-3.5 transition-colors active:bg-surface-hover"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <IdBadge id={`#${m.id}`} />
+                      <Badge
+                        tone={
+                          m.status_pagamento === 'PAGO'
+                            ? 'success'
+                            : m.status_pagamento === 'CANCELADO'
+                              ? 'neutral'
+                              : 'warning'
+                        }
+                      >
+                        {LABELS_STATUS_MULTA[m.status_pagamento]}
+                      </Badge>
+                      <Badge tone={m.pontos >= 7 ? 'danger' : m.pontos >= 4 ? 'warning' : 'neutral'}>
+                        {m.pontos} pts
+                      </Badge>
+                    </div>
+                    <MenuAcoesViagem
+                      ariaLabel={`Ações da multa #${m.id}`}
+                      itens={[
+                        {
+                          id: 'detalhes',
+                          label: 'Ver detalhes',
+                          icon: <Eye size={14} />,
+                          onClick: () => setDetalhesId(m.id),
+                        },
+                        ...(podeGerenciar(m)
+                          ? [
+                              {
+                                id: 'editar',
+                                label: 'Editar',
+                                icon: <Pencil size={14} />,
+                                onClick: () => abrirEdicao(m),
+                              },
+                              {
+                                id: 'excluir',
+                                label: 'Excluir',
+                                icon: <Trash2 size={14} />,
+                                tone: 'danger' as const,
+                                onClick: () => setMultaExcluir(m),
+                              },
+                            ]
+                          : []),
+                      ]}
+                    />
+                  </div>
+
+                  <div className="mt-2 flex items-baseline justify-between gap-3">
+                    <div className="min-w-0 truncate text-sm font-semibold text-text">
+                      {m.veiculo_modelo ?? m.placa_veiculo ?? 'Sem placa histórica'}
+                      {m.veiculo_modelo && m.placa_veiculo && (
+                        <span className="ml-1.5 font-mono text-xs font-normal text-text-muted">
+                          {m.placa_veiculo}
+                        </span>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-display text-sm font-bold text-primary">
+                      {brl(Number(m.valor))}
+                    </span>
+                  </div>
+
+                  <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-text-muted">
+                    <span>
+                      {m.somente_leitura
+                        ? 'Vínculo restrito'
+                        : m.motorista_nome ?? 'Condutor não identificado'}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatarDataHora(m.data_infracao)}</span>
+                    {m.data_vencimento && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>Venc. {dataCivil(m.data_vencimento)}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
               ))
             )}
-          </tbody>
-        </Table>
+          </div>
+        )}
 
-        {resumo ? <Pagination currentPage={pagina} pageSize={200} totalItems={resumo.total_filtrado} onPageChange={setPagina} /> : <p role="status">Contagem indisponível; tente recarregar.</p>}
+        {resumo ? (
+          (ehDesktop || resumo.total_filtrado > 200) && (
+            <Pagination currentPage={pagina} pageSize={200} totalItems={resumo.total_filtrado} onPageChange={setPagina} />
+          )
+        ) : (
+          <p role="status">Contagem indisponível; tente recarregar.</p>
+        )}
       </Card>
 
       {/* Painel lateral com os detalhes; Editar e Excluir para quem gerencia a multa */}

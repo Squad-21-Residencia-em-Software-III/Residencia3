@@ -627,10 +627,12 @@ describe('viagemService.criar (administrativa)', () => {
   };
 
   it('deve impedir o gestor SVO de criar viagem administrativa', async () => {
+    const aoAutorizar = vi.fn();
     await expect(
-      viagemService.criar(dados, gestorSvo)
+      viagemService.criar(dados, gestorSvo, aoAutorizar)
     ).rejects.toMatchObject({ statusCode: 403 });
 
+    expect(aoAutorizar).not.toHaveBeenCalled();
     expect(mockDb.transaction).not.toHaveBeenCalled();
   });
 
@@ -730,12 +732,15 @@ describe('viagemService.criar (administrativa)', () => {
   });
 
   it('deve agendar, reservar os recursos e auditar no módulo de viagens', async () => {
+    const aoAutorizar = vi.fn();
     await expect(
-      viagemService.criar(dados, gestorFrota)
+      viagemService.criar(dados, gestorFrota, aoAutorizar)
     ).resolves.toEqual({
       id: 99,
       tipo_operacao: 'ADMINISTRATIVA',
     });
+    expect(aoAutorizar).toHaveBeenCalledOnce();
+    expect(aoAutorizar).toHaveBeenCalledWith('ADMINISTRATIVA');
 
     expect(ref.estado.inserts).toContainEqual({
       tabela: 'viagens_frota',
@@ -847,7 +852,9 @@ describe('viagemService.criar (SVO)', () => {
   });
 
   it('deve impedir o gestor de frota de alocar ordem SVO', async () => {
-    await expect(viagemService.criar(dados, gestorFrota)).rejects.toMatchObject({ statusCode: 403 });
+    const aoAutorizar = vi.fn();
+    await expect(viagemService.criar(dados, gestorFrota, aoAutorizar)).rejects.toMatchObject({ statusCode: 403 });
+    expect(aoAutorizar).not.toHaveBeenCalled();
   });
 
   it('deve rejeitar solicitação SVO concluída', async () => {
@@ -882,9 +889,12 @@ describe('viagemService.criar (SVO)', () => {
 
   it.each([1, 2, 4])('deve aceitar %i óbito(s) no limite do veículo com um integrante designado', async (capacidade) => {
     ref.estado.veiculo = { ...ref.estado.veiculo, capacidade_maxima: capacidade };
+    const aoAutorizar = vi.fn();
 
-    await expect(viagemService.criar({ ...dados, capacidade_utilizada: capacidade }, gestorSvo))
+    await expect(viagemService.criar({ ...dados, capacidade_utilizada: capacidade }, gestorSvo, aoAutorizar))
       .resolves.toEqual({ id: 99, tipo_operacao: 'SVO' });
+    expect(aoAutorizar).toHaveBeenCalledOnce();
+    expect(aoAutorizar).toHaveBeenCalledWith('SVO');
     expect(ref.estado.updates).toContainEqual({
       tabela: 'ordens_svo',
       valores: expect.objectContaining({ capacidade_utilizada: capacidade, status: 'ALOCADA' }),
@@ -1554,6 +1564,13 @@ describe('viagemService.finalizarViagem', () => {
 });
 
 describe('viagemService.cancelarViagem', () => {
+  it('não define contexto quando o gestor não está autorizado a cancelar a operação', async () => {
+    const aoAutorizar = vi.fn();
+    await expect(viagemService.cancelarViagem('ADMINISTRATIVA', 5, gestorSvo, false, undefined, aoAutorizar))
+      .rejects.toMatchObject({ statusCode: 403 });
+    expect(aoAutorizar).not.toHaveBeenCalled();
+  });
+
   it('deve rejeitar viagem em andamento', async () => {
     ref.estado.viagem = {
       id: 5,
@@ -1592,11 +1609,17 @@ describe('viagemService.cancelarViagem', () => {
       motorista_id: 20,
     };
 
+    const aoAutorizar = vi.fn();
     await viagemService.cancelarViagem(
       'ADMINISTRATIVA',
       5,
-      gestorFrota
+      gestorFrota,
+      false,
+      undefined,
+      aoAutorizar,
     );
+    expect(aoAutorizar).toHaveBeenCalledOnce();
+    expect(aoAutorizar).toHaveBeenCalledWith('ADMINISTRATIVA');
 
     expect(ref.estado.updates).toContainEqual({
       tabela: 'viagens_frota',
@@ -1729,7 +1752,10 @@ describe('viagemService.cancelarViagem', () => {
       motorista_id: null,
     };
 
-    await viagemService.cancelarViagem('SVO', 6, gestorSvo);
+    const aoAutorizar = vi.fn();
+    await viagemService.cancelarViagem('SVO', 6, gestorSvo, false, undefined, aoAutorizar);
+    expect(aoAutorizar).toHaveBeenCalledOnce();
+    expect(aoAutorizar).toHaveBeenCalledWith('SVO');
 
     expect(ref.estado.updates).toContainEqual({
       tabela: 'ordens_svo',
