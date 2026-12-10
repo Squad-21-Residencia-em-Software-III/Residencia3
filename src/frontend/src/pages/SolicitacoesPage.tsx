@@ -597,10 +597,10 @@ function SolicitacoesAdministrativas() {
             <div className="grid grid-cols-4 border-b border-divider px-1">
               {(
                 [
-                  { id: 'TODAS', label: 'Todas', count: totais.total },
-                  { id: 'PENDENTES', label: 'Pendentes', count: totais.pendentes },
-                  { id: 'APROVADAS', label: 'Aprovadas', count: totais.aprovadas },
-                  { id: 'AGENDADAS', label: 'Agendadas', count: totais.agendadas },
+                  { id: 'TODAS', label: 'Todas', count: valorContagem(totais.total) },
+                  { id: 'PENDENTES', label: 'Pendentes', count: valorContagem(totais.pendentes) },
+                  { id: 'APROVADAS', label: 'Aprovadas', count: valorContagem(totais.aprovadas) },
+                  { id: 'AGENDADAS', label: 'Agendadas', count: valorContagem(totais.agendadas) },
                 ] as const
               ).map((aba) => {
                 const ativa = filtroAba === aba.id;
@@ -636,13 +636,13 @@ function SolicitacoesAdministrativas() {
                       value={filtroAba}
                       onChange={(val) => setFiltroAba(val as FiltroStatusAba)}
                       options={[
-                        { value: 'TODAS', label: `Todos os status (${totais.total})` },
-                        { value: 'PENDENTES', label: `Pendentes (${totais.pendentes})` },
-                        { value: 'APROVADAS', label: `Aprovadas (${totais.aprovadas})` },
-                        { value: 'AGENDADAS', label: `Agendadas (${totais.agendadas})` },
-                        { value: 'CONCLUIDAS', label: `Concluídas (${totais.concluidas})` },
-                        { value: 'EXPIRADAS', label: `Expiradas (${totais.expiradas})` },
-                        { value: 'RECUSADAS', label: `Recusadas (${totais.recusadas})` },
+                        { value: 'TODAS', label: `Todos os status (${valorContagem(totais.total)})` },
+                        { value: 'PENDENTES', label: `Pendentes (${valorContagem(totais.pendentes)})` },
+                        { value: 'APROVADAS', label: `Aprovadas (${valorContagem(totais.aprovadas)})` },
+                        { value: 'AGENDADAS', label: `Agendadas (${valorContagem(totais.agendadas)})` },
+                        { value: 'CONCLUIDAS', label: `Concluídas (${valorContagem(totais.concluidas)})` },
+                        { value: 'EXPIRADAS', label: `Expiradas (${valorContagem(totais.expiradas)})` },
+                        { value: 'RECUSADAS', label: `Recusadas (${valorContagem(totais.recusadas)})` },
                       ]}
                     />
                   </div>

@@ -58,7 +58,7 @@ export function SeletorTema({ compacto = false }: { compacto?: boolean }) {
                 : 'translate-x-0',
           )}
         />
-        {OPCOES_TEMA.map(({ valor, rotulo, detalhe, Icone }) => {
+        {OPCOES_TEMA.map(({ valor, rotulo, detalhe, Icone }, indice) => {
           const selecionado = modo === valor;
           return (
             <button
@@ -66,8 +66,27 @@ export function SeletorTema({ compacto = false }: { compacto?: boolean }) {
               type="button"
               role="radio"
               aria-checked={selecionado}
+              tabIndex={selecionado ? 0 : -1}
               title={detalhe}
               onClick={() => alterarModo(valor)}
+              onKeyDown={(e) => {
+                let proximo = -1;
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                  proximo = (indice + 1) % OPCOES_TEMA.length;
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                  proximo = (indice - 1 + OPCOES_TEMA.length) % OPCOES_TEMA.length;
+                } else if (e.key === 'Home') {
+                  proximo = 0;
+                } else if (e.key === 'End') {
+                  proximo = OPCOES_TEMA.length - 1;
+                }
+                if (proximo >= 0) {
+                  e.preventDefault();
+                  alterarModo(OPCOES_TEMA[proximo].valor);
+                  const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
+                  radios?.[proximo]?.focus();
+                }
+              }}
               className={cn(
                 'relative z-10 flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold whitespace-nowrap transition-colors duration-200',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',

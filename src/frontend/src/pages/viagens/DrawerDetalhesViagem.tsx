@@ -318,11 +318,11 @@ export function DrawerDetalhesViagem({
       {erroFicha && <Alert tone="danger">Ficha não baixada: {erroFicha}</Alert>}
       <div className="flex flex-col gap-4.5">
         {/* 1. Roteiro + Saída Prevista (no topo, conectado ao cabeçalho) */}
-        {viagem.tipo_operacao === 'SVO' && acessoRoteiroSvo && (
+        {viagemProp && viagem.tipo_operacao === 'SVO' && acessoRoteiroSvo && (
           <PainelRoteiroSvo key={viagem.id} ordem={viagem} acesso={acessoRoteiroSvo} />
         )}
         {/* SCRUM-282: roteiro versionado unificado com partida/destino */}
-        {exibirRoteiroAdministrativo && (
+        {viagemProp && exibirRoteiroAdministrativo && (
           <SecaoRoteiroAdministrativo
             key={`${usuario?.id}-${viagem.solicitacao_id}`}
             solicitacaoId={viagem.solicitacao_id}
@@ -343,7 +343,8 @@ export function DrawerDetalhesViagem({
             }}
           />
         )}
-        {!somentePropria &&
+        {viagemProp &&
+          !somentePropria &&
           ((viagem.tipo_operacao === 'ADMINISTRATIVA' && gestorDaFrota) ||
             (viagem.tipo_operacao === 'SVO' && gestorSvo)) && (
             <SecaoDispensasGpsGestor

@@ -50,7 +50,7 @@ export default function UsuariosPage() {
 
 function GestaoUsuarios() {
   const { usuario: usuarioLogado, versaoSessao, geracaoSessao } = useAuth();
-  const { pode } = usePermissao();
+  const { pode, temCapacidade, autorizacao } = usePermissao();
   const podeCriarUsuario = pode('usuarios.criar');
   const podeEditarUsuario = pode('usuarios.editar');
   const podeAlterarAtividade = pode('usuarios.alterarAtividade');
@@ -252,7 +252,11 @@ function GestaoUsuarios() {
         });
         if (!contextoValido(sessaoInicial)) return;
         const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
-        if (motorista && dados.dadosCnh && criado?.id) {
+        const operacaoMotorista = dados.perfil === 'MOTORISTA_SVO' ? 'SVO' : 'ADM';
+        const podeCriarMotorista = autorizacao
+          ? temCapacidade('motoristas.criar', { operacao: operacaoMotorista })
+          : true;
+        if (motorista && dados.dadosCnh && criado?.id && podeCriarMotorista) {
           try {
             await motoristasApi.criar({
               usuario_id: criado.id,

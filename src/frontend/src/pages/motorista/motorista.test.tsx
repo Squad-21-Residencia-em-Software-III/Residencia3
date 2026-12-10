@@ -63,14 +63,18 @@ vi.mock('../../services/api/roteiroSvoApi', () => ({
 }));
 
 const sessao = vi.hoisted(() => ({ perfil: 'MOTORISTA_FROTA', logout: vi.fn() }));
-vi.mock('../../contexts/AuthContext', () => ({
-  useAuth: () => ({
+vi.mock('../../contexts/AuthContext', () => {
+  const obterAuth = () => ({
     usuario: { id: 5, nome: 'João Santos', perfil: sessao.perfil },
     carregando: false,
     logout: sessao.logout,
     temPerfil: (...perfis: string[]) => perfis.includes(sessao.perfil),
-  }),
-}));
+  });
+  return {
+    useAuth: obterAuth,
+    useAuthOpcional: obterAuth,
+  };
+});
 
 const api = vi.mocked(viagensApi);
 const recursosOriginais = { ...RECURSOS_BACKEND };

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Badge, Button, Select } from '../ui';
 import { useAcessibilidade } from '../../contexts/AcessibilidadeContext';
 import {
@@ -54,12 +54,10 @@ export function SecaoAcessibilidade({
   const aparelhoPedeMenosMovimento = usePrefereMenosMovimento();
   const [aviso, setAviso] = useState('');
   const padrao = iguaisAoPadrao(preferencias);
-  const idTitulo = useId();
 
   return (
     <section
-      aria-labelledby={sozinha ? undefined : idTitulo}
-      aria-label={sozinha ? 'Acessibilidade' : undefined}
+      aria-label="Acessibilidade"
       className={cn('divide-y divide-divider', !sozinha && 'rounded-lg border border-border p-3.5')}
     >
       {/* 1. Tamanho do texto: barra segmentada de 5 níveis */}
@@ -83,7 +81,7 @@ export function SecaoAcessibilidade({
             }}
             className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/5)] rounded-lg bg-surface shadow-2xs transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]"
           />
-          {TAMANHOS.map(({ valor, rotulo, detalhe }) => {
+          {TAMANHOS.map(({ valor, rotulo, detalhe }, indice) => {
             const selecionado = preferencias.escalaTexto === valor;
             return (
               <button
@@ -91,8 +89,27 @@ export function SecaoAcessibilidade({
                 type="button"
                 role="radio"
                 aria-checked={selecionado}
+                tabIndex={selecionado ? 0 : -1}
                 title={rotulo}
                 onClick={() => alterar('escalaTexto', valor)}
+                onKeyDown={(e) => {
+                  let proximo = -1;
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    proximo = (indice + 1) % TAMANHOS.length;
+                  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    proximo = (indice - 1 + TAMANHOS.length) % TAMANHOS.length;
+                  } else if (e.key === 'Home') {
+                    proximo = 0;
+                  } else if (e.key === 'End') {
+                    proximo = TAMANHOS.length - 1;
+                  }
+                  if (proximo >= 0) {
+                    e.preventDefault();
+                    alterar('escalaTexto', TAMANHOS[proximo].valor);
+                    const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
+                    radios?.[proximo]?.focus();
+                  }
+                }}
                 className={cn(
                   'relative z-10 flex h-8 cursor-pointer items-center justify-center rounded-lg px-1 text-xs font-semibold whitespace-nowrap transition-colors duration-200',
                   'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',

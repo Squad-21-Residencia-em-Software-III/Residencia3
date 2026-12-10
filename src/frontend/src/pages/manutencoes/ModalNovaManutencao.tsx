@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, FormRow, Input, Modal, ModalFooter, ModalForm, Select, Textarea } from '../../components/ui';
 import { veiculosApi } from '../../services/api/veiculosApi';
@@ -30,6 +30,7 @@ export function ModalNovaManutencao({ onClose, filtrarVeiculo, onSalvo }: ModalN
   const [status, setStatus] = useState<StatusManutencao>('CONCLUIDA');
   const [descricao, setDescricao] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const salvandoRef = useRef(false);
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
@@ -54,10 +55,15 @@ export function ModalNovaManutencao({ onClose, filtrarVeiculo, onSalvo }: ModalN
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (salvandoRef.current) return;
     setErro(null);
     const custoNum = Number(custo.trim().replace(',', '.'));
     if (!veiculoId) {
       setErro('Selecione um veículo.');
+      return;
+    }
+    if (!veiculos.some((v) => String(v.id) === veiculoId)) {
+      setErro('Veículo selecionado não está disponível para esta operação.');
       return;
     }
     if (!Number.isFinite(custoNum) || custoNum < 0) {
@@ -68,6 +74,7 @@ export function ModalNovaManutencao({ onClose, filtrarVeiculo, onSalvo }: ModalN
       setErro('Informe a descrição do serviço.');
       return;
     }
+    salvandoRef.current = true;
     setSalvando(true);
     try {
       const criada = await manutencoesApi.criar({
@@ -77,12 +84,14 @@ export function ModalNovaManutencao({ onClose, filtrarVeiculo, onSalvo }: ModalN
         custo: custoNum,
         status,
         descricao: descricao.trim(),
+        atualizar_status_veiculo: status === 'EM_ANDAMENTO',
       });
       onSalvo?.(criada);
       onClose();
     } catch (error) {
       setErro(mensagemDeErro(error));
     } finally {
+      salvandoRef.current = false;
       setSalvando(false);
     }
   };

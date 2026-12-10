@@ -106,8 +106,8 @@ describe('ModalUsuario', () => {
     fireEvent.click(screen.getByRole('button', { name: /Cadastrar Usuário/i }));
 
     expect(
-      await screen.findByText(/A senha deve ter no máximo 72 bytes/i),
-    ).toBeInTheDocument();
+      (await screen.findAllByText(/A senha deve ter no máximo 72 bytes/i)).length,
+    ).toBeGreaterThan(0);
     expect(onSalvar).not.toHaveBeenCalled();
   });
 });

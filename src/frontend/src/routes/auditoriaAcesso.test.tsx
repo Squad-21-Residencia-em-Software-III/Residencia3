@@ -8,7 +8,10 @@ import { auditoriaApi } from '../services/api/auditoriaApi';
 import { LISTA_PERFIS, PERFIS } from '../types/usuario';
 import type { Perfil, Usuario } from '../types/usuario';
 
-vi.mock('../contexts/AuthContext', () => ({ useAuth: vi.fn() }));
+vi.mock('../contexts/AuthContext', () => ({
+  useAuth: vi.fn(),
+  useAuthOpcional: () => vi.mocked(useAuth)(),
+}));
 vi.mock('../services/api/auditoriaApi', () => ({ auditoriaApi: { listar: vi.fn() } }));
 
 const listarAuditoria = vi.mocked(auditoriaApi.listar);

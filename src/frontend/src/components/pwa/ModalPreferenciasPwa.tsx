@@ -19,6 +19,7 @@ type ModalPreferenciasPwaProps = {
   onClose: () => void;
   /** Motorista no celular: abre presa à parte de baixo da tela. */
   folhaInferior?: boolean;
+  abaInicial?: 'aparencia' | 'dispositivo';
 };
 
 const ROTULO_PERMISSAO: Record<EstadoPermissao, { label: string; tone: BadgeTone }> = {
@@ -32,8 +33,13 @@ const ROTULO_PERMISSAO: Record<EstadoPermissao, { label: string; tone: BadgeTone
  * Central de preferências do aplicativo (PWA): status de rede, instalação
  * e preparação opt-in de permissões de Notificações e Localização.
  */
-export function ModalPreferenciasPwa({ isOpen, onClose, folhaInferior = false }: ModalPreferenciasPwaProps) {
-  const [abaAtiva, setAbaAtiva] = useState<'aparencia' | 'dispositivo'>('aparencia');
+export function ModalPreferenciasPwa({
+  isOpen,
+  onClose,
+  folhaInferior = false,
+  abaInicial = 'aparencia',
+}: ModalPreferenciasPwaProps) {
+  const [abaAtiva, setAbaAtiva] = useState<'aparencia' | 'dispositivo'>(abaInicial);
   const online = useOnlineStatus();
   const { podeInstalar, instalado, mostrarGuiaIos, instalar } = useInstallPrompt();
   const {

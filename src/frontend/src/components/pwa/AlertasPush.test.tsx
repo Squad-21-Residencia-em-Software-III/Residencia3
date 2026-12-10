@@ -106,7 +106,11 @@ const tela = () => (
     <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
   </MemoryRouter>
 );
-const abrir = () => render(tela());
+const abrir = () => {
+  const resultado = render(tela());
+  fireEvent.click(screen.getByRole('tab', { name: 'Dispositivo & Permissões' }));
+  return resultado;
+};
 const ligar = () => screen.findByRole('button', { name: 'Ligar alertas' });
 const desligar = () => screen.findByRole('button', { name: 'Desligar neste aparelho' });
 
@@ -322,7 +326,10 @@ describe('Operações ao mesmo tempo', () => {
 
   const abrirAba = () => {
     const { unmount } = render(tela(), { container: document.body.appendChild(document.createElement('div')) });
-    return { aba: within(screen.getByRole('dialog', { name: 'Preferências do Aplicativo' })), unmount };
+    const dialogs = screen.getAllByRole('dialog', { name: 'Preferências do Aplicativo' });
+    const dialog = dialogs.at(-1)!;
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Dispositivo & Permissões' }));
+    return { aba: within(dialog), unmount };
   };
 
   it('ligar nas duas cria uma assinatura só', async () => {
@@ -490,8 +497,12 @@ describe('Estado do aparelho', () => {
       postMessage() { canais.filter((c) => c !== this).forEach((c) => c.onmessage?.()); }
       close() { canais.splice(canais.indexOf(this), 1); }
     });
+    abrir();
+    const dialogs = screen.getAllByRole('dialog', { name: 'Preferências do Aplicativo' });
     render(tela());
-    render(tela());
+    const todosDialogs = screen.getAllByRole('dialog', { name: 'Preferências do Aplicativo' });
+    const segundo = todosDialogs.find((d) => !dialogs.includes(d))!;
+    fireEvent.click(within(segundo).getByRole('tab', { name: 'Dispositivo & Permissões' }));
     const botoes = await screen.findAllByRole('button', { name: 'Ligar alertas', hidden: true });
     expect(botoes).toHaveLength(2);
     navegador.permissao = 'granted';

@@ -443,23 +443,43 @@ function PainelViagens({
     const viagemParam = searchParams.get('viagem');
     const solicitacaoParam = searchParams.get('solicitacao');
     if (!viagemParam && !solicitacaoParam) return;
-    if (viagens.length === 0) return;
+    if (carregando) return;
 
-    const viagemId = viagemParam ? Number(viagemParam) : null;
-    const solicitacaoId = solicitacaoParam ? Number(solicitacaoParam) : null;
-    const encontrada = viagens.find(
-      (v) =>
-        (viagemId !== null && v.id === viagemId && v.tipo_operacao === 'ADMINISTRATIVA') ||
-        (solicitacaoId !== null && v.solicitacao_id === solicitacaoId),
-    );
-    if (!encontrada) return;
+    const parseIdPositivo = (raw: string | null): number | null => {
+      if (!raw) return null;
+      const n = Number(raw);
+      return Number.isInteger(n) && n > 0 ? n : -1;
+    };
 
-    setChaveDetalhes(chaveViagem(encontrada));
+    const viagemId = parseIdPositivo(viagemParam);
+    const solicitacaoId = parseIdPositivo(solicitacaoParam);
+    if (viagemId === -1 || solicitacaoId === -1) {
+      const proximos = new URLSearchParams(searchParams);
+      proximos.delete('viagem');
+      proximos.delete('solicitacao');
+      setSearchParams(proximos, { replace: true });
+      return;
+    }
+
+    const encontrada = viagens.find((v) => {
+      if (v.tipo_operacao !== 'ADMINISTRATIVA') return false;
+      if (viagemId !== null && solicitacaoId !== null) {
+        return v.id === viagemId && v.solicitacao_id === solicitacaoId;
+      }
+      if (viagemId !== null) return v.id === viagemId;
+      if (solicitacaoId !== null) return v.solicitacao_id === solicitacaoId;
+      return false;
+    });
+
+    if (encontrada) {
+      setChaveDetalhes(chaveViagem(encontrada));
+    }
+
     const proximos = new URLSearchParams(searchParams);
     proximos.delete('viagem');
     proximos.delete('solicitacao');
     setSearchParams(proximos, { replace: true });
-  }, [searchParams, setSearchParams, viagens]);
+  }, [carregando, searchParams, setSearchParams, viagens]);
   const viagemDetalhes = viagens.find((v) => chaveViagem(v) === chaveDetalhes) ?? null;
   useMarcarReferenciaLida(
     viagemDetalhes ? (viagemDetalhes.tipo_operacao === 'SVO' ? 'ORDEM_SVO' : 'VIAGEM_FROTA') : null,
@@ -1234,7 +1254,11 @@ function PainelViagens({
                 direction={direcaoDe('operacao')}
                 onSort={() => alternarOrdenacao('operacao')}
               />
-              <th>Origem / Destino</th>
+              <SortableHeader
+                label="Origem / Destino"
+                direction={direcaoDe('trajeto')}
+                onSort={() => alternarOrdenacao('trajeto')}
+              />
               <SortableHeader
                 label="Horários"
                 direction={direcaoDe('horarios')}
@@ -1247,8 +1271,16 @@ function PainelViagens({
                     direction={direcaoDe('motorista')}
                     onSort={() => alternarOrdenacao('motorista')}
                   />
-                  <th>Veículo</th>
-                  <th>Odômetro / Km</th>
+                  <SortableHeader
+                    label="Veículo"
+                    direction={direcaoDe('veiculo')}
+                    onSort={() => alternarOrdenacao('veiculo')}
+                  />
+                  <SortableHeader
+                    label="Odômetro / Km"
+                    direction={direcaoDe('odometro')}
+                    onSort={() => alternarOrdenacao('odometro')}
+                  />
                 </>
               )}
               <SortableHeader

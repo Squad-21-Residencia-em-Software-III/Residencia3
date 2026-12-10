@@ -655,9 +655,9 @@ describe('ViagensPage: ordenação da tabela', () => {
     await user.click(motorista);
     expect(destinosNaOrdem()).toEqual(['Bravo', 'Charlie', 'Alfa']);
 
-    expect(within(tabela()).getByRole('columnheader', { name: 'Origem / Destino' })).not.toHaveAttribute('aria-sort');
-    expect(within(tabela()).getByRole('columnheader', { name: 'Veículo' })).not.toHaveAttribute('aria-sort');
-    expect(within(tabela()).getByRole('columnheader', { name: 'Odômetro / Km' })).not.toHaveAttribute('aria-sort');
+    expect(within(tabela()).getByRole('columnheader', { name: 'Origem / Destino' })).toHaveAttribute('aria-sort', 'none');
+    expect(within(tabela()).getByRole('columnheader', { name: 'Veículo' })).toHaveAttribute('aria-sort', 'none');
+    expect(within(tabela()).getByRole('columnheader', { name: 'Odômetro / Km' })).toHaveAttribute('aria-sort', 'none');
     expect(within(tabela()).getByRole('columnheader', { name: 'Ações' })).not.toHaveAttribute('aria-sort');
   });
 

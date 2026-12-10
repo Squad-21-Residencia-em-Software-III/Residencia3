@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import { Alert, Button, Input, Modal, Select } from '../../components/ui';
 import { useAuthOpcional } from '../../contexts/AuthContext';
+import { autorizacaoTemCapacidade } from '../../utils/permissoes';
 import { classesAcessoApi } from '../../services/api/classesAcessoApi';
 import { mensagemDeErro } from '../../services/api/http';
 import type { ClasseAcessoResumo } from '../../types/classesAcesso';
@@ -82,6 +83,7 @@ export function ModalUsuario({
       ? autorizacaoPode(authOpcional.autorizacao, 'classes.acessar')
       : perfilPode(authOpcional?.usuario?.perfil, 'classes.acessar');
 
+  const autorizacao = authOpcional?.autorizacao;
   const [nome, setNome] = useState(usuarioEditando?.nome ?? '');
   const [email, setEmail] = useState(usuarioEditando?.email ?? '');
   const [senha, setSenha] = useState('');
@@ -213,8 +215,16 @@ export function ModalUsuario({
     }
 
     let dadosCnh: DadosCnhInicial | undefined;
+    const podeCriarMotoristaNaOperacao =
+      !autorizacao ||
+      (perfilEfetivo === 'MOTORISTA_FROTA' &&
+        autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'ADM' })) ||
+      (perfilEfetivo === 'MOTORISTA_SVO' &&
+        autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'SVO' }));
     const ehMotoristaNovo =
-      !isEdicao && (perfilEfetivo === 'MOTORISTA_FROTA' || perfilEfetivo === 'MOTORISTA_SVO');
+      !isEdicao &&
+      (perfilEfetivo === 'MOTORISTA_FROTA' || perfilEfetivo === 'MOTORISTA_SVO') &&
+      podeCriarMotoristaNaOperacao;
     if (ehMotoristaNovo) {
       const cnhLimpa = normalizarCnh(numeroCnh);
       const categoriaCnh = combinarCategorias(letrasCnh);
@@ -377,7 +387,15 @@ export function ModalUsuario({
 
         {/* Dados da CNH (apenas se Motorista no cadastro, logo abaixo da 1ª fila) */}
         {!isEdicao && (() => {
-          const mostrarCnh = perfilEfetivo === 'MOTORISTA_FROTA' || perfilEfetivo === 'MOTORISTA_SVO';
+          const podeCriarMotoristaNaOperacao =
+            !autorizacao ||
+            (perfilEfetivo === 'MOTORISTA_FROTA' &&
+              autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'ADM' })) ||
+            (perfilEfetivo === 'MOTORISTA_SVO' &&
+              autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'SVO' }));
+          const mostrarCnh =
+            (perfilEfetivo === 'MOTORISTA_FROTA' || perfilEfetivo === 'MOTORISTA_SVO') &&
+            podeCriarMotoristaNaOperacao;
           return (
             <div
               aria-hidden={!mostrarCnh}

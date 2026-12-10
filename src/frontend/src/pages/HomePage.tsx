@@ -91,11 +91,23 @@ export default function HomePage() {
   const navigate = useNavigate();
   const ehDesktop = useMediaQuery('(min-width: 48rem)', true);
   const { usuario, geracaoSessao, versaoSessao } = useAuth();
-  const { pode, podeNaFrota } = usePermissao();
+  const { pode, podeNaFrota, temCapacidade, autorizacao } = usePermissao();
   // Indicadores e filas são do Dashboard gerencial (Admin, Gestor de Frota e Gestor SVO)
   const gerencial = pode('inicio.painelGerencial');
   const podeAnalisar = pode('solicitacoes.analisar');
   const podeAgendar = pode('solicitacoes.agendar');
+  const podeCriarMulta = autorizacao ? temCapacidade('multas.criar') : pode('multas.gerenciar');
+  const podeCriarManutencao = autorizacao
+    ? temCapacidade('manutencoes.criar')
+    : pode('manutencoes.gerenciar');
+  const podeCriarMultaNaFrota = (tipoFrota?: string | null) =>
+    autorizacao
+      ? temCapacidade('multas.criar', { operacao: tipoFrota === 'SVO' ? 'SVO' : 'ADM' })
+      : podeNaFrota('multas.gerenciar', tipoFrota);
+  const podeCriarManutencaoNaFrota = (tipoFrota?: string | null) =>
+    autorizacao
+      ? temCapacidade('manutencoes.criar', { operacao: tipoFrota === 'SVO' ? 'SVO' : 'ADM' })
+      : podeNaFrota('manutencoes.gerenciar', tipoFrota);
   const contextoOperacao = JSON.stringify([
     geracaoSessao,
     versaoSessao,
@@ -104,12 +116,20 @@ export default function HomePage() {
     gerencial,
     podeAnalisar,
     podeAgendar,
+    podeCriarMulta,
+    podeCriarManutencao,
   ]);
   const contextoOperacaoRef = useRef(contextoOperacao);
   const idRecarregamentoRef = useRef(0);
   const idFilaRef = useRef(0);
   const filaEmAndamentoRef = useRef(false);
-  const atalhos = ATALHOS.filter((atalho) => pode(atalho.permissao));
+  const sequenciaSessaoAnaliseRef = useRef(0);
+  const timerFeedbackRef = useRef<number | null>(null);
+  const atalhos = ATALHOS.filter((atalho) => {
+    if (atalho.id === 'multas') return podeCriarMulta;
+    if (atalho.id === 'manutencoes') return podeCriarManutencao;
+    return pode(atalho.permissao);
+  });
   /** Só navega para telas que o perfil pode abrir. */
   const irPara = (rota: string, permissao: Permissao) =>
     pode(permissao) ? () => navigate(rota) : undefined;
@@ -128,17 +148,47 @@ export default function HomePage() {
   const [solicitacaoEmAnalise, setSolicitacaoEmAnalise] = useState<SolicitacaoViagem | null>(null);
   const [mensagemFeedback, setMensagemFeedback] = useState<string | null>(null);
 
+  const exibirFeedback = useCallback((mensagem: string) => {
+    if (timerFeedbackRef.current !== null) {
+      window.clearTimeout(timerFeedbackRef.current);
+    }
+    setMensagemFeedback(mensagem);
+    timerFeedbackRef.current = window.setTimeout(() => {
+      setMensagemFeedback(null);
+      timerFeedbackRef.current = null;
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (timerFeedbackRef.current !== null) {
+        window.clearTimeout(timerFeedbackRef.current);
+      }
+    };
+  }, []);
+
   useLayoutEffect(() => {
     if (contextoOperacaoRef.current === contextoOperacao) return;
     contextoOperacaoRef.current = contextoOperacao;
     idRecarregamentoRef.current += 1;
     idFilaRef.current += 1;
     filaEmAndamentoRef.current = false;
+    sequenciaSessaoAnaliseRef.current += 1;
+    if (timerFeedbackRef.current !== null) {
+      window.clearTimeout(timerFeedbackRef.current);
+      timerFeedbackRef.current = null;
+    }
     setMetricasApi(null);
     setSolicitacoesPendentes([]);
     setAguardandoAgendamento([]);
     setErroMetricas(null);
     setErroSolicitacoes(null);
+    setSolicitacaoEmAnalise(null);
+    setModalNovaSolicitacaoAberto(false);
+    setModalAbastecimentoAberto(false);
+    setModalMultaAberto(false);
+    setModalManutencaoAberto(false);
+    setMensagemFeedback(null);
     setCarregando(gerencial);
     setCarregandoFila(gerencial);
   }, [contextoOperacao, gerencial]);
@@ -999,12 +1049,12 @@ export default function HomePage() {
                   </button>
                 </div>
 
-                {carregando ? (
+                {carregando || carregandoFila ? (
                   <p className="m-0 py-4 text-center text-xs text-text-muted">Carregando solicitações...</p>
                 ) : erroSolicitacoes ? (
                   <div className="flex flex-col items-center gap-2 py-4 text-center text-xs text-text-muted">
                     <span>{erroSolicitacoes}</span>
-                    <Button size="sm" variant="outline" onClick={carregarDados}>
+                    <Button size="sm" variant="outline" onClick={recarregarFila}>
                       Tentar novamente
                     </Button>
                   </div>
@@ -1130,21 +1180,51 @@ export default function HomePage() {
 
       {/* Drawer de Análise e Detalhes da Solicitação */}
       <ModalAnaliseSolicitacao
-        solicitacao={solicitacaoEmAnalise}
-        onClose={() => setSolicitacaoEmAnalise(null)}
+        solicitacao={
+          solicitacaoEmAnalise
+            ? [...solicitacoesPendentes, ...aguardandoAgendamento].find(
+                (s) => s.id === solicitacaoEmAnalise.id,
+              ) ?? null
+            : null
+        }
+        idSessao={sequenciaSessaoAnaliseRef.current}
+        contextoSessao={contextoOperacao}
+        onClose={(idSessao) => {
+          if (idSessao === sequenciaSessaoAnaliseRef.current) {
+            setSolicitacaoEmAnalise(null);
+          }
+        }}
         podeDecidir={podeAnalisar}
         onAprovar={async (id) => {
-          await solicitacoesApi.aprovar(id);
-          setSolicitacaoEmAnalise(null);
-          setMensagemFeedback(`Solicitação #${id} aprovada com sucesso! Liberada para agendamento.`);
-          setTimeout(() => setMensagemFeedback(null), 5000);
+          const contexto = contextoOperacao;
+          const idSessao = sequenciaSessaoAnaliseRef.current;
+          try {
+            await solicitacoesApi.aprovar(id);
+          } catch (err) {
+            if (contextoOperacaoRef.current === contexto) void carregarDados();
+            throw err;
+          }
+          if (contextoOperacaoRef.current !== contexto) return;
+          if (idSessao === sequenciaSessaoAnaliseRef.current) {
+            setSolicitacaoEmAnalise(null);
+          }
+          exibirFeedback(`Solicitação #${id} aprovada com sucesso! Liberada para agendamento.`);
           void carregarDados();
         }}
         onRecusar={async (id, motivo) => {
-          await solicitacoesApi.recusar(id, motivo);
-          setSolicitacaoEmAnalise(null);
-          setMensagemFeedback(`Solicitação #${id} foi recusada.`);
-          setTimeout(() => setMensagemFeedback(null), 5000);
+          const contexto = contextoOperacao;
+          const idSessao = sequenciaSessaoAnaliseRef.current;
+          try {
+            await solicitacoesApi.recusar(id, motivo);
+          } catch (err) {
+            if (contextoOperacaoRef.current === contexto) void carregarDados();
+            throw err;
+          }
+          if (contextoOperacaoRef.current !== contexto) return;
+          if (idSessao === sequenciaSessaoAnaliseRef.current) {
+            setSolicitacaoEmAnalise(null);
+          }
+          exibirFeedback(`Solicitação #${id} foi recusada.`);
           void carregarDados();
         }}
         onAgendar={
@@ -1167,13 +1247,14 @@ export default function HomePage() {
       )}
 
       {/* Modal Reutilizado de Registrar Abastecimento */}
-      {modalAbastecimentoAberto && (
+      {modalAbastecimentoAberto && pode('abastecimentos.registrar') && (
         <ModalAbastecimento
           onClose={() => setModalAbastecimentoAberto(false)}
           filtrarVeiculo={(v) =>
             v.status !== 'INATIVO' && podeNaFrota('abastecimentos.registrar', v.tipo_frota)
           }
           onSalvar={async (novo: NovoAbastecimentoInput) => {
+            const contexto = contextoOperacao;
             const criado = await abastecimentosApi.criar({
               veiculo_id: novo.veiculo_id,
               motorista_id: novo.motorista_id,
@@ -1183,24 +1264,25 @@ export default function HomePage() {
               valor_total: novo.valor_total,
               posto_combustivel: novo.posto_combustivel || 'Posto Credenciado',
             });
-            setMensagemFeedback(
+            if (contextoOperacaoRef.current !== contexto) return;
+            exibirFeedback(
               `Abastecimento ABS-${String(criado.id).padStart(4, '0')} registrado com sucesso!`,
             );
-            setTimeout(() => setMensagemFeedback(null), 5000);
             void carregarDados();
           }}
         />
       )}
 
       {/* Modal Reutilizado de Registrar Multa */}
-      {modalMultaAberto && (
+      {modalMultaAberto && podeCriarMulta && (
         <ModalMulta
           onClose={() => setModalMultaAberto(false)}
-          filtrarVeiculo={(v) => podeNaFrota('multas.gerenciar', v.tipo_frota)}
+          filtrarVeiculo={(v) => podeCriarMultaNaFrota(v.tipo_frota)}
           onSalvar={async (dados: NovaMultaInput) => {
+            const contexto = contextoOperacao;
             const salva = await multasApi.criar(dados);
-            setMensagemFeedback(`Multa #${salva.id} registrada com sucesso!`);
-            setTimeout(() => setMensagemFeedback(null), 5000);
+            if (contextoOperacaoRef.current !== contexto) return salva;
+            exibirFeedback(`Multa #${salva.id} registrada com sucesso!`);
             void carregarDados();
             return salva;
           }}
@@ -1208,13 +1290,12 @@ export default function HomePage() {
       )}
 
       {/* Modal Reutilizado de Nova Manutenção */}
-      {modalManutencaoAberto && (
+      {modalManutencaoAberto && podeCriarManutencao && (
         <ModalNovaManutencao
           onClose={() => setModalManutencaoAberto(false)}
-          filtrarVeiculo={(v) => podeNaFrota('manutencoes.gerenciar', v.tipo_frota)}
+          filtrarVeiculo={(v) => podeCriarManutencaoNaFrota(v.tipo_frota)}
           onSalvo={(criada) => {
-            setMensagemFeedback(`Manutenção #${criada.id} registrada com sucesso!`);
-            setTimeout(() => setMensagemFeedback(null), 5000);
+            exibirFeedback(`Manutenção #${criada.id} registrada com sucesso!`);
             void carregarDados();
           }}
         />
