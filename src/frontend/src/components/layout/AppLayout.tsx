@@ -1,8 +1,10 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { cva } from 'class-variance-authority';
+import { UserRound } from 'lucide-react';
 import {
+  Avatar,
   ChevronLeftIcon,
   CloseIcon,
   LogoutIcon,
@@ -17,6 +19,8 @@ import { cn } from '../../utils/cn';
 import { ID_CONTEUDO, SaltoConteudo } from '../acessibilidade/SaltoConteudo';
 import { useDialogoAcessivel } from '../../hooks/useDialogoAcessivel';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { useAuthOpcional } from '../../contexts/AuthContext';
+import { nomeClasseDoUsuario } from '../../types/usuario';
 
 export type NavItem = {
   path: string;
@@ -56,22 +60,11 @@ const sidebarBadgeVariants = cva(
   }
 );
 
-function initialsOf(name: string) {
-  return name
-    .split(' ')
-    .filter(Boolean)
-    .map((p) => p[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 export function AppLayout({
   navItems,
   title,
   actionLabel,
   onAction,
-  user,
   onLogout,
   notificacoes,
   children,
@@ -79,6 +72,8 @@ export function AppLayout({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [preferenciasOpen, setPreferenciasOpen] = useState(false);
+  const [menuUsuarioAberto, setMenuUsuarioAberto] = useState(false);
+  const menuUsuarioRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
   const menu = useRef<HTMLElement>(null);
   const idMenu = useId();
@@ -89,8 +84,28 @@ export function AppLayout({
   // foco volta ao botão
   useDialogoAcessivel({ aberto: menuSobreposto, dialogo: menu, aoFechar: () => setMobileOpen(false) });
 
+  useEffect(() => {
+    if (!menuUsuarioAberto) return;
+    const aoClicarFora = (e: MouseEvent) => {
+      if (menuUsuarioRef.current && !menuUsuarioRef.current.contains(e.target as Node)) {
+        setMenuUsuarioAberto(false);
+      }
+    };
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuUsuarioAberto(false);
+    };
+    document.addEventListener('mousedown', aoClicarFora);
+    document.addEventListener('keydown', aoTeclar);
+    return () => {
+      document.removeEventListener('mousedown', aoClicarFora);
+      document.removeEventListener('keydown', aoTeclar);
+    };
+  }, [menuUsuarioAberto]);
+
   const isHomePage = location.pathname === '/' || location.pathname === '/inicio';
   const isCompact = collapsed && !mobileOpen;
+  const auth = useAuthOpcional();
+  const usuarioAtual = auth?.usuario;
 
   const handleNavClick = () => {
     setMobileOpen(false);
@@ -260,43 +275,6 @@ export function AppLayout({
             return acc;
           }, [])}
         </nav>
-
-        <div className="mt-auto border-t border-white/6 px-2.5 pt-3 pb-4">
-          {user && (
-            <div
-              className={cn(
-                'mb-1 flex items-center gap-3 rounded-md border border-white/4 bg-white/4 px-2.5 py-2',
-                isCompact && 'md:justify-center md:gap-0 md:px-0'
-              )}
-            >
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/15 bg-gradient-to-br from-action-primary to-action-primary-hover font-display text-xs font-bold text-on-action">
-                {initialsOf(user.name)}
-              </span>
-              {!isCompact && (
-                <div className="flex min-w-0 flex-col">
-                  <strong className="truncate font-display text-xs font-semibold text-slate-100">
-                    {user.name}
-                  </strong>
-                  <span className="truncate text-xs text-slate-400/70">
-                    {user.role}
-                  </span>
-                </div>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            className={cn(
-              'flex w-full cursor-pointer items-center gap-3 rounded-md bg-transparent px-2.5 py-2 text-xs font-semibold whitespace-nowrap text-white/35 transition-colors hover:text-white/70 focus-visible:text-white',
-              isCompact && 'md:justify-center md:gap-0 md:px-0'
-            )}
-            onClick={handleLogout}
-            title={isCompact ? 'Sair da conta' : undefined}
-          >
-            <LogoutIcon size={18} />
-            {!isCompact && <span>Sair da conta</span>}
-          </button>
-        </div>
       </aside>
 
       <div className="flex h-full min-w-0 flex-1 flex-col">
@@ -345,15 +323,68 @@ export function AppLayout({
               </NavLink>
             )}
             <SinoNotificacoes notificacoes={notificacoes} />
-            <button
-              type="button"
-              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-border bg-surface text-text-muted transition-all hover:border-border-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              aria-label="Preferências e permissões do aplicativo"
-              title="Preferências e permissões"
-              onClick={() => setPreferenciasOpen(true)}
-            >
-              <SettingsIcon />
-            </button>
+            <div ref={menuUsuarioRef} className="relative">
+              <button
+                type="button"
+                className="flex h-9 w-9 cursor-pointer items-center justify-center overflow-hidden rounded-full border border-border bg-surface text-text-muted transition-all hover:border-border-strong hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                aria-label="Menu do usuário e preferências"
+                aria-haspopup="menu"
+                aria-expanded={menuUsuarioAberto}
+                title={
+                  usuarioAtual
+                    ? `${usuarioAtual.nome} · ${nomeClasseDoUsuario(usuarioAtual)}`
+                    : 'Menu do usuário e preferências'
+                }
+                onClick={() => setMenuUsuarioAberto((aberto) => !aberto)}
+              >
+                <UserRound size={16} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+
+              {menuUsuarioAberto && (
+                <div
+                  role="menu"
+                  aria-label="Menu do usuário"
+                  className="absolute right-0 z-50 mt-2 w-64 overflow-hidden rounded-xl border border-border bg-surface shadow-lg"
+                >
+                  {usuarioAtual && (
+                    <div className="border-b border-divider px-4 py-3">
+                      <div className="truncate text-sm font-semibold text-text">
+                        {usuarioAtual.nome}
+                      </div>
+                      <div className="truncate text-xs text-text-muted">
+                        {nomeClasseDoUsuario(usuarioAtual)}
+                      </div>
+                    </div>
+                  )}
+                  <div className="p-1.5">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuUsuarioAberto(false);
+                        setPreferenciasOpen(true);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-text-strong transition-colors hover:bg-surface-hover"
+                    >
+                      <SettingsIcon />
+                      <span>Preferências do Aplicativo</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuUsuarioAberto(false);
+                        handleLogout();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-danger transition-colors hover:bg-danger-bg"
+                    >
+                      <LogoutIcon size={16} />
+                      <span>Sair da conta</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
         <main id={ID_CONTEUDO} tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto px-3 py-4 outline-none md:px-6 md:py-6">

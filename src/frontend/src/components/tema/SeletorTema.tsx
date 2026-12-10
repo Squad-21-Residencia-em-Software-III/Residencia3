@@ -25,65 +25,61 @@ const OPCOES_TEMA: OpcaoTema[] = [
 export function SeletorTema({ compacto = false }: { compacto?: boolean }) {
   const { modo, resolvido, alterarModo } = useTema();
   const idTitulo = useId();
-  const nome = useId();
-  const idDescricao = `${nome}-descricao`;
 
   return (
     <section
       aria-labelledby={idTitulo}
-      className={cn('space-y-3', !compacto && 'rounded-lg border border-border p-3.5')}
+      className={cn('space-y-2.5', !compacto && 'rounded-lg border border-border p-3.5')}
     >
-      <div>
-        <h3 id={idTitulo} className="font-display text-base font-semibold text-text">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 id={idTitulo} className="font-display text-sm font-semibold text-text">
           Aparência (tema)
         </h3>
-        <p id={idDescricao} className="mt-0.5 text-xs text-text-muted">
-          A escolha vale na hora e fica salva neste aparelho.
-          {modo === 'sistema' && ` Ativo agora: ${resolvido === 'escuro' ? 'Escuro' : 'Claro'}.`}
-        </p>
+        {modo === 'sistema' && (
+          <span className="text-[0.6875rem] text-text-muted">
+            Ativo: {resolvido === 'escuro' ? 'Escuro' : 'Claro'}
+          </span>
+        )}
       </div>
 
-      <fieldset className="m-0 min-w-0 border-0 p-0" aria-describedby={idDescricao}>
-        <legend className="sr-only">Escolha o tema visual</legend>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          {OPCOES_TEMA.map(({ valor, rotulo, detalhe, Icone }, indice) => {
-            const selecionado = modo === valor;
-            const idRotulo = `${nome}-${indice}`;
-            const idDetalhe = `${nome}-${indice}-detalhe`;
-            return (
-              <label
-                key={valor}
-                className={cn(
-                  'flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm transition-colors',
-                  'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary',
-                  selecionado
-                    ? 'border-primary bg-primary-soft font-semibold text-text'
-                    : 'border-control-border bg-surface text-text-secondary hover:bg-surface-alt',
-                )}
-              >
-                <input
-                  type="radio"
-                  name={nome}
-                  className="mt-0.5 size-4 shrink-0 accent-primary"
-                  checked={selecionado}
-                  onChange={() => alterarModo(valor)}
-                  aria-labelledby={idRotulo}
-                  aria-describedby={idDetalhe}
-                />
-                <span className="min-w-0">
-                  <span id={idRotulo} className="flex items-center gap-1.5">
-                    <Icone size={14} className="shrink-0 text-primary" aria-hidden="true" />
-                    <span>{rotulo}</span>
-                  </span>
-                  <span id={idDetalhe} className="block text-xs font-normal text-text-muted">
-                    {detalhe}
-                  </span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      </fieldset>
+      <div
+        role="radiogroup"
+        aria-labelledby={idTitulo}
+        className="relative grid grid-cols-3 rounded-xl border border-border bg-neutral-bg p-1"
+      >
+        <span
+          aria-hidden="true"
+          className={cn(
+            'pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-lg bg-surface shadow-2xs transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]',
+            modo === 'escuro'
+              ? 'translate-x-full'
+              : modo === 'sistema'
+                ? 'translate-x-[200%]'
+                : 'translate-x-0',
+          )}
+        />
+        {OPCOES_TEMA.map(({ valor, rotulo, detalhe, Icone }) => {
+          const selecionado = modo === valor;
+          return (
+            <button
+              key={valor}
+              type="button"
+              role="radio"
+              aria-checked={selecionado}
+              title={detalhe}
+              onClick={() => alterarModo(valor)}
+              className={cn(
+                'relative z-10 flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold whitespace-nowrap transition-colors duration-200',
+                'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+                selecionado ? 'text-text' : 'text-text-muted hover:text-text',
+              )}
+            >
+              <Icone size={14} className="shrink-0 text-primary" aria-hidden="true" />
+              <span>{rotulo}</span>
+            </button>
+          );
+        })}
+      </div>
     </section>
   );
 }
