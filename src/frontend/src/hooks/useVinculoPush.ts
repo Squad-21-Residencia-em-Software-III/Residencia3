@@ -373,7 +373,7 @@ export function useVinculoPush(usuarioId: number | undefined, versaoSessao = 0) 
 export function encerrarPushAoSair(token: string | null): Promise<void> {
   marcarEncerramento();
   const anterior = lerVinculoParaEncerramento().catch(() => null);
-  const suspensao = suspenderApresentacao(true);
+  const suspensao = suspenderApresentacao(true).then(() => undefined);
   emSequencia(async () => {
     await comLimite(null, () => suspensao).catch(() => undefined);
     const assinatura = await assinaturaDoAparelho();

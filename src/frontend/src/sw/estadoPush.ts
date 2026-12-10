@@ -167,20 +167,28 @@ export async function registrarIntencaoPush(usuarioId: number | null, ativo: boo
   }
   let vinculoAnterior: string | null = null;
   let geracaoAnterior = 'inicial';
-  const salvo = await estado((atual) => {
-    vinculoAnterior = atual.vinculo;
-    geracaoAnterior = atual.geracao;
-    const identidade = proximaIntencao(atual.intencao, usuarioId, ativo);
-    if (ativo) return { ...atual, intencao: identidade };
-    return {
-      ...atual,
-      intencao: identidade,
-      geracao: crypto.randomUUID(),
-      vinculo: null,
-      recuperacao: null,
-      consentimento: { usuarioId, ativo: false },
-    };
-  });
+  let salvo: EstadoPush;
+  try {
+    salvo = await estado((atual) => {
+      vinculoAnterior = atual.vinculo;
+      geracaoAnterior = atual.geracao;
+      const identidade = proximaIntencao(atual.intencao, usuarioId, ativo);
+      if (ativo) return { ...atual, intencao: identidade };
+      return {
+        ...atual,
+        intencao: identidade,
+        geracao: crypto.randomUUID(),
+        vinculo: null,
+        recuperacao: null,
+        consentimento: { usuarioId, ativo: false },
+      };
+    });
+  } catch (erro) {
+    // O opt-out ainda tenta invalidar a barreira independente. A recusa não é
+    // reportada como persistida se o registro autoritativo do IndexedDB falhou.
+    if (!ativo) await suspenderBarreira(novoPedidoSuspensao(false), false, true);
+    throw erro;
+  }
   return { identidade: salvo.intencao!, vinculoAnterior, geracaoAnterior };
 }
 
@@ -332,11 +340,12 @@ export async function registrarVinculo(
       const consentimentoAtual = atual.consentimento?.usuarioId === usuarioId && atual.consentimento.ativo;
       if (!consentimentoAtual && !permitirNovoConsentimento) return atual;
       confirmado = true;
+      const mesmoVinculo = atual.geracao === geracao && atual.vinculo === vinculo && consentimentoAtual;
       return {
         ...atual,
         vinculo,
         consentimento: { usuarioId, ativo: true },
-        recentes: [], badge: undefined, badgeConsultadoEm: undefined,
+        ...(mesmoVinculo ? {} : { recentes: [], badge: undefined, badgeConsultadoEm: undefined }),
       };
     });
     if (!confirmado) return false;
@@ -347,12 +356,13 @@ export async function registrarVinculo(
   })) === true;
 }
 
-export async function suspenderApresentacao(encerramento: boolean, intencaoEsperada?: IdentidadeIntencaoPush) {
+export async function suspenderApresentacao(encerramento: boolean, intencaoEsperada?: IdentidadeIntencaoPush): Promise<boolean> {
   if (!encerramento) {
-    if (!intencaoEsperada) return;
+    if (!intencaoEsperada) return false;
     const pedido = novoPedidoSuspensao(false);
     const suspender = async () => {
       let aplicado = false;
+      let falhaIndexedDb = false;
       try {
         await estado((atual) => {
           if (!mesmaIntencao(atual.intencao, intencaoEsperada)) return atual;
@@ -367,12 +377,14 @@ export async function suspenderApresentacao(encerramento: boolean, intencaoEsper
           };
         });
       } catch {
-        return false;
+        falhaIndexedDb = true;
       }
-      if (!aplicado) return false;
+      if (!aplicado && !falhaIndexedDb) return false;
       // A barreira e o estado local mudam sob a mesma trava usada para preparar
       // ou confirmar um vínculo, para uma suspensão antiga não chegar por último.
-      await suspenderBarreira(pedido);
+      const cacheSuspenso = await suspenderBarreira(pedido, false, falhaIndexedDb);
+      if (!aplicado) return false;
+      if (!cacheSuspenso) return false;
       const atual = await lerEstadoPush();
       if (atual?.vinculo && !atual.encerramento && atual.geracao !== pedido.geracao) return true;
       await sincronizarAppBadge(0);
@@ -397,11 +409,12 @@ export async function suspenderApresentacao(encerramento: boolean, intencaoEsper
             consentimento: atual.consentimento ?? null,
             recuperacao: atual.recuperacao ?? null,
           }).catch(() => undefined);
+        await suspenderBarreira(pedido, false, true);
       }
+      return resultado === true;
     } else {
-      await suspender();
+      return (await suspender()) === true;
     }
-    return;
   }
 
   const pedido = novoPedidoSuspensao(encerramento);
@@ -425,7 +438,10 @@ export async function suspenderApresentacao(encerramento: boolean, intencaoEsper
   } catch {
     // O pedido de logout ainda invalida o cache; falha no IDB nunca autoriza apresentação.
   }
-  if (!aplicado) return;
+  if (!aplicado) {
+    await suspenderBarreira(pedido, false, true);
+    return false;
+  }
   const marcador = suspenderBarreira(pedido);
   const limpar = () => comTravaDeApresentacao(async () => {
     const atual = await lerEstadoPush();
@@ -438,6 +454,7 @@ export async function suspenderApresentacao(encerramento: boolean, intencaoEsper
   });
   // Nenhuma falha de uma persistência impede a outra ou a limpeza visual.
   await Promise.allSettled([marcador, limpar()]);
+  return true;
 }
 
 export async function confirmarEncerramento(): Promise<boolean> {

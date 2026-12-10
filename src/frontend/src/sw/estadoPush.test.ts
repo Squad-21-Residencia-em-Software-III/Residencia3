@@ -8,6 +8,8 @@ interface Registro {
   vinculo: string | null;
   encerramento: boolean;
   recentes: number[];
+  badge?: number;
+  badgeConsultadoEm?: number;
   intencao?: { revisao: number; usuarioId: number | null; ativo: boolean };
   consentimento?: { usuarioId: number | null; ativo: boolean } | null;
   recuperacao?: { usuarioId: number; revisaoIntencao?: number; status: string; atualizadoEm: number; reconciliadoEm?: number; tentarNovamenteEm?: number } | null;
@@ -32,10 +34,12 @@ function prepararArmazenagens() {
     } as Registro,
     marcador: { geracao: A, encerramento: false } as Marcador | null,
     falharIdb: false, falharPutSincrono: false, falharCache: false, falharLeituraCache: false,
+    falharAberturaIdb: false, falharTransacaoIdb: false, falharLeituraIdb: false, semController: false,
   };
   let fila: Promise<void> = Promise.resolve();
   const banco = {
     transaction: () => {
+      if (dados.falharTransacaoIdb) throw new Error('transação IDB indisponível');
       let abortado = false;
       let novo: Registro | undefined;
       const trx = {
@@ -43,10 +47,11 @@ function prepararArmazenagens() {
         abort: () => { abortado = true; },
         objectStore: () => ({
           get: () => {
-            const req = { result: undefined as Registro | undefined, onsuccess: () => {} };
+            const req = { result: undefined as Registro | undefined, onsuccess: () => {}, onerror: () => {} };
             // Serialização e leitura no início da transação, não no momento
             // em que get é agendado. Sem timers nem callbacks de outro caso.
             fila = fila.then(() => {
+              if (dados.falharLeituraIdb) { req.onerror?.(); return; }
               req.result = clone(dados.registro);
               req.onsuccess();
               if (abortado) trx.onabort();
@@ -67,7 +72,7 @@ function prepararArmazenagens() {
   };
   vi.stubGlobal('indexedDB', { open: () => {
     const req = { result: banco, onsuccess: () => {}, onupgradeneeded: () => {}, onerror: () => {}, onblocked: () => {} };
-    void Promise.resolve().then(() => req.onsuccess());
+    void Promise.resolve().then(() => dados.falharAberturaIdb ? req.onerror() : req.onsuccess());
     return req;
   } });
   vi.stubGlobal('Response', RespostaCacheTeste);
@@ -83,7 +88,7 @@ function prepararArmazenagens() {
   }) });
   const avisos = vi.fn();
   vi.stubGlobal('navigator', { locks: { request: async (_name: string, _options: unknown, acao: () => Promise<unknown>) => acao() },
-    serviceWorker: { controller: { postMessage: avisos }, getRegistration: async () => ({ getNotifications: async () => [] }) },
+    serviceWorker: { controller: dados.semController ? undefined : { postMessage: avisos }, getRegistration: async () => ({ getNotifications: async () => [] }) },
   });
   return { dados, avisos };
 }
@@ -251,6 +256,75 @@ describe('estado Push exige duas gerações coerentes', () => {
     expect((await aba.lerEstadoPush())?.vinculo).toBeNull();
     expect((await aba.lerEstadoPush())?.encerramento).toBe(true);
     expect(await aba.registrarVinculo(7, A, vinculo, new AbortController().signal, intencaoInicial)).toBe(false);
+  });
+  it('reconfirmação idempotente preserva deduplicação e badge', async () => {
+    const { dados } = ambiente;
+    dados.registro.recentes = [4, 8, 15];
+    dados.registro.badge = 3;
+    dados.registro.badgeConsultadoEm = 12345;
+    expect(await aba.registrarVinculo(7, A, vinculo, new AbortController().signal, intencaoInicial)).toBe(true);
+    expect(dados.registro).toMatchObject({ recentes: [4, 8, 15], badge: 3, badgeConsultadoEm: 12345 });
+  });
+  it('mudança de conta invalida deduplicação e badge anteriores', async () => {
+    const { dados } = ambiente;
+    dados.registro.recentes = [4]; dados.registro.badge = 1; dados.registro.badgeConsultadoEm = 12345;
+    const intencao = (await aba.registrarIntencaoPush(8, true)).identidade;
+    expect(await aba.registrarVinculo(8, A, vinculo, new AbortController().signal, intencao, true)).toBe(true);
+    expect(dados.registro.recentes).toEqual([]);
+    expect(dados.registro.badge).toBeUndefined();
+    expect(dados.registro.badgeConsultadoEm).toBeUndefined();
+  });
+  it('mudança efetiva de vínculo invalida deduplicação e badge anteriores', async () => {
+    const { dados } = ambiente;
+    dados.registro.recentes = [4]; dados.registro.badge = 1; dados.registro.badgeConsultadoEm = 12345;
+    expect(await aba.registrarVinculo(7, A, 'B'.repeat(43), new AbortController().signal, intencaoInicial)).toBe(true);
+    expect(dados.registro.recentes).toEqual([]);
+    expect(dados.registro.badge).toBeUndefined();
+    expect(dados.registro.badgeConsultadoEm).toBeUndefined();
+  });
+  it.each(['falharAberturaIdb', 'falharTransacaoIdb', 'falharLeituraIdb'] as const)(
+    '%s não impede tentativa independente no CacheStorage e não confirma opt-out', async (falha) => {
+      const { dados } = ambiente;
+      if (falha === 'falharAberturaIdb') {
+        vi.resetModules();
+        aba = await import('./estadoPush');
+        const barreira = await import('./barreiraPush');
+        await barreira.lerBarreira();
+      } else await aba.lerEstadoPush();
+      dados[falha] = true;
+      expect(await aba.suspenderApresentacao(false, intencaoInicial)).toBe(false);
+      expect(dados.marcador?.geracao).not.toBe(A);
+      expect(dados.registro.vinculo).toBe(vinculo);
+    },
+  );
+  it('ausência de controller não impede as barreiras de suspensão', async () => {
+    const { dados, avisos } = ambiente;
+    dados.semController = true;
+    Object.defineProperty(navigator.serviceWorker, 'controller', { value: undefined, configurable: true });
+    expect(await aba.suspenderApresentacao(true)).toBe(true);
+    expect(avisos).not.toHaveBeenCalled();
+    expect(dados.marcador?.encerramento).toBe(true);
+    expect(dados.registro.consentimento).toEqual({ usuarioId: null, ativo: false });
+  });
+  it('opt-out com IndexedDB indisponível suspende a barreira, mas não confirma a recusa', async () => {
+    const { dados } = ambiente;
+    await aba.lerEstadoPush();
+    dados.falharTransacaoIdb = true;
+    await expect(aba.registrarIntencaoPush(7, false)).rejects.toThrow();
+    expect(dados.marcador?.geracao).not.toBe(A);
+    expect(dados.registro.consentimento).toEqual({ usuarioId: 7, ativo: true });
+  });
+  it('uma suspensão com geração anterior não sobrescreve a barreira de ativação nova', async () => {
+    const { novoPedidoSuspensao, suspenderBarreira } = await import('./barreiraPush');
+    await aba.lerEstadoPush();
+    const antiga = novoPedidoSuspensao(false);
+    await suspenderBarreira(novoPedidoSuspensao(false));
+    const nova = await aba.registrarIntencaoPush(7, true);
+    const estadoNovo = await aba.prepararEstadoPush(nova.identidade);
+    expect(estadoNovo).not.toBeNull();
+    const geracaoNova = ambiente.dados.marcador?.geracao;
+    expect(await suspenderBarreira(antiga, false, true)).toBe(false);
+    expect(ambiente.dados.marcador?.geracao).toBe(geracaoNova);
   });
 });
 
