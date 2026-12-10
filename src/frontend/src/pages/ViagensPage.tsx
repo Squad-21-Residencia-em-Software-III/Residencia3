@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { CalendarClock, ChevronRight, Filter, Flag, MapPin, Play, ShieldAlert, X } from 'lucide-react';
 import {
@@ -353,7 +353,8 @@ function PainelViagens({
 }: PainelViagensProps) {
   const location = useLocation();
   const telaLarga = useMediaQuery('(min-width: 48rem)', true);
-  const { pode, podeNaFrota } = usePermissao();
+  const { pode, podeNaFrota, temCapacidade } = usePermissao();
+  const { usuario, geracaoSessao, versaoSessao, autorizacao: autorizacaoEfetiva } = useAuth();
   const isSvo = operacao === 'SVO';
   // Fotos do odômetro (SCRUM-203): cada gestor só na própria operação; o Administrador nas duas
   const podeConsultarOdometro =
@@ -404,7 +405,23 @@ function PainelViagens({
   const textos = TEXTOS_OPERACAO[operacao];
   // Agendar viagem administrativa (Admin e Gestor de Frota); alocar coleta SVO (Admin e Gestor SVO)
   const podeAgendar = !isSvo && !somenteProprias && pode('viagens.agendar');
-  const podeAlocarSvo = isSvo && pode('viagens.alocarSvo');
+  const podeConsultarPendentesSvo = isSvo && (autorizacaoEfetiva !== undefined
+    ? temCapacidade('coletas_svo.consultar_pendentes')
+    : pode('viagens.alocarSvo'));
+  const podeAlocarSvo = isSvo && pode('viagens.alocarSvo') && podeConsultarPendentesSvo;
+  const contextoFilaSvo = JSON.stringify([
+    location.key,
+    geracaoSessao,
+    versaoSessao,
+    usuario?.id,
+    autorizacaoEfetiva?.versao_autorizacao,
+    autorizacaoEfetiva?.classe.versao_permissoes,
+    podeConsultarPendentesSvo,
+    podeAlocarSvo,
+  ]);
+  const contextoFilaSvoRef = useRef(contextoFilaSvo);
+  contextoFilaSvoRef.current = contextoFilaSvo;
+  const idConsultaPendentesRef = useRef(0);
   const podeCancelar = !somenteProprias && pode('viagens.cancelar');
   // Motoristas registram saída e retorno das próprias viagens (a API só lista as deles). Na SVO,
   // só o Motorista SVO executa; gestores e Administrador acompanham sem as ações operacionais.
@@ -427,7 +444,7 @@ function PainelViagens({
 
   // Ordens SVO aguardando agendamento (só para quem aloca coletas)
   const [pendentes, setPendentes] = useState<OrdemPendenteSvo[]>([]);
-  const [carregandoPendentes, setCarregandoPendentes] = useState(podeAlocarSvo);
+  const [carregandoPendentes, setCarregandoPendentes] = useState(podeConsultarPendentesSvo);
   const [erroPendentes, setErroPendentes] = useState<string | null>(null);
   const [ordemAgendar, setOrdemAgendar] = useState<OrdemPendenteSvo | null>(null);
   const [viagemReprogramar, setViagemReprogramar] = useState<Viagem | null>(null);
@@ -632,43 +649,92 @@ function PainelViagens({
   }, [carregarViagens, filaOffline]);
 
   const carregarPendentes = useCallback(async () => {
-    if (!podeAlocarSvo) return;
+    const contexto = contextoFilaSvo;
+    const idConsulta = ++idConsultaPendentesRef.current;
+    const aindaAtual = () =>
+      idConsultaPendentesRef.current === idConsulta &&
+      contextoFilaSvoRef.current === contexto &&
+      autenticacaoPronta;
+    if (!podeConsultarPendentesSvo || !autenticacaoPronta) {
+      setPendentes([]);
+      setErroPendentes(null);
+      setCarregandoPendentes(false);
+      return;
+    }
     setCarregandoPendentes(true);
     try {
-      setPendentes(await viagensApi.listarOrdensPendentesSvo());
+      const resultado = await viagensApi.listarOrdensPendentesSvo();
+      if (!aindaAtual()) return;
+      setPendentes(resultado);
       setErroPendentes(null);
     } catch (error) {
+      if (!aindaAtual()) return;
       setPendentes([]);
       setErroPendentes(mensagemDeErro(error));
     } finally {
-      setCarregandoPendentes(false);
+      if (aindaAtual()) setCarregandoPendentes(false);
     }
-  }, [podeAlocarSvo]);
+  }, [autenticacaoPronta, contextoFilaSvo, podeConsultarPendentesSvo]);
 
   useEffect(() => {
     void carregarPendentes();
+    return () => {
+      idConsultaPendentesRef.current += 1;
+    };
   }, [carregarPendentes]);
 
   // Atalho de Solicitações SVO: abre o agendamento da ordem confirmada
-  const solicitacaoSvoDoAtalho: number | undefined = location.state?.agendarSolicitacaoSvoId;
-  const [atalhoUsado, setAtalhoUsado] = useState(false);
+  const alvoAtalho = location.state?.agendarSolicitacaoSvoId;
+  const solicitacaoSvoDoAtalho =
+    typeof alvoAtalho === 'number' && Number.isSafeInteger(alvoAtalho) && alvoAtalho > 0
+      ? alvoAtalho
+      : null;
+  const chaveAtalho = solicitacaoSvoDoAtalho === null
+    ? null
+    : `${location.key}:${solicitacaoSvoDoAtalho}`;
+  const atalhoProcessadoRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    setOrdemAgendar(null);
+    setDadosAgendarColeta(null);
+  }, [contextoFilaSvo]);
+
   useEffect(() => {
-    if (atalhoUsado || !solicitacaoSvoDoAtalho || carregandoPendentes) return;
+    if (
+      !chaveAtalho ||
+      atalhoProcessadoRef.current === chaveAtalho ||
+      !autenticacaoPronta ||
+      !podeAlocarSvo ||
+      !podeConsultarPendentesSvo ||
+      carregandoPendentes ||
+      erroPendentes
+    ) return;
     const ordem = pendentes.find((p) => p.solicitacao_id === solicitacaoSvoDoAtalho);
+    atalhoProcessadoRef.current = chaveAtalho;
     if (ordem) setOrdemAgendar(ordem);
-    setAtalhoUsado(true);
-  }, [atalhoUsado, solicitacaoSvoDoAtalho, carregandoPendentes, pendentes]);
+    else exibirFeedback('Ordem SVO indisponível para alocação.', true);
+  }, [
+    autenticacaoPronta,
+    carregandoPendentes,
+    chaveAtalho,
+    erroPendentes,
+    podeAlocarSvo,
+    podeConsultarPendentesSvo,
+    pendentes,
+    solicitacaoSvoDoAtalho,
+  ]);
 
   // Veículos e motoristas buscados a cada abertura, para refletir os status atuais
   useEffect(() => {
-    if (!ordemAgendar) {
+    if (!ordemAgendar || !podeAlocarSvo || !podeConsultarPendentesSvo || !autenticacaoPronta) {
       setDadosAgendarColeta(null);
       return;
     }
     let ativo = true;
     Promise.all([veiculosApi.listar(), motoristasApi.listar()])
       .then(([veiculos, motoristas]) => {
-        if (ativo) setDadosAgendarColeta({ ordem: ordemAgendar, veiculos, motoristas });
+        if (ativo && contextoFilaSvoRef.current === contextoFilaSvo) {
+          setDadosAgendarColeta({ ordem: ordemAgendar, veiculos, motoristas });
+        }
       })
       .catch((error) => {
         if (!ativo) return;
@@ -678,7 +744,13 @@ function PainelViagens({
     return () => {
       ativo = false;
     };
-  }, [ordemAgendar]);
+  }, [autenticacaoPronta, contextoFilaSvo, ordemAgendar, podeAlocarSvo, podeConsultarPendentesSvo]);
+
+  useEffect(() => {
+    if (podeAlocarSvo && podeConsultarPendentesSvo && autenticacaoPronta) return;
+    setOrdemAgendar(null);
+    setDadosAgendarColeta(null);
+  }, [autenticacaoPronta, podeAlocarSvo, podeConsultarPendentesSvo]);
 
   // Veículos e motoristas são buscados a cada abertura para refletir os status atuais do backend
   useEffect(() => {
@@ -1105,7 +1177,7 @@ function PainelViagens({
         </Alert>
       )}
 
-      {podeAlocarSvo && (
+      {podeConsultarPendentesSvo && (
         <Card>
           <div className="flex flex-col gap-1 border-b border-divider px-3.5 py-3 md:px-6">
             <h2 className="text-[0.9375rem] font-bold text-text md:text-base">
@@ -1132,7 +1204,12 @@ function PainelViagens({
                     {carregandoPendentes
                       ? 'Carregando ordens...'
                       : erroPendentes
-                        ? `Não foi possível carregar as ordens: ${erroPendentes}`
+                        ? <div className="flex flex-col items-center gap-2">
+                            <span>Não foi possível carregar as ordens SVO.</span>
+                            <Button type="button" variant="outline" size="sm" onClick={() => void carregarPendentes()}>
+                              Tentar novamente
+                            </Button>
+                          </div>
                         : 'Nenhuma ordem aguardando agendamento.'}
                   </td>
                 </tr>
@@ -1154,12 +1231,12 @@ function PainelViagens({
                     </td>
                     <td className="whitespace-nowrap">{formatarDataHora(o.confirmado_em)}</td>
                     <td className="text-right whitespace-nowrap">
-                      <Button
+                      {podeAlocarSvo && <Button
                         size="sm"
                         onClick={() => setOrdemAgendar(o)}
                       >
                         <CalendarClock size={13} className="mr-1" /> Agendar coleta
-                      </Button>
+                      </Button>}
                     </td>
                   </tr>
                 ))
@@ -1655,7 +1732,7 @@ function PainelViagens({
         />
       )}
 
-      {dadosAgendarColeta && (
+      {dadosAgendarColeta && podeAlocarSvo && podeConsultarPendentesSvo && autenticacaoPronta && (
         <ModalAgendarColetaSvo
           ordem={dadosAgendarColeta.ordem}
           viagensSvo={viagens}
