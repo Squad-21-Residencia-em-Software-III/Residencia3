@@ -49,7 +49,7 @@ describe('LoginPage — atalhos públicos SVO', () => {
     renderizar();
 
     const solicitar = screen.getByRole('link', { name: 'Solicitar coleta SVO' });
-    const acompanhar = screen.getByRole('link', { name: 'Acompanhar solicitação SVO' });
+    const acompanhar = screen.getByRole('link', { name: 'Acompanhar coleta SVO' });
     expect(solicitar).toHaveAttribute('href', '/solicitar-svo');
     expect(acompanhar).toHaveAttribute('href', '/acompanhar');
   });
@@ -62,30 +62,25 @@ describe('LoginPage — atalhos públicos SVO', () => {
     expect(screen.queryByRole('navigation', { name: 'Acesso público SVO' })).not.toBeInTheDocument();
   });
 
-  it('abre no tema escuro original por padrão e permite alternar entre claro, escuro e automático sem alterar contas', () => {
+  it('mantém a identidade escura única do login mesmo ao alternar o tema entre claro, escuro e automático sem alterar contas', () => {
     salvarTema(42, 'claro');
     renderizar();
 
     // Sem preferência de visitante: abre na identidade escura original
     expect(document.documentElement.dataset.theme).toBe('dark-graphite-blue');
     expect(screen.getByRole('main')).toHaveClass('bg-[#0b1228]');
-    // Alto contraste só atua no login escuro, por classe e marcador consumidos em acessibilidade.css
+    // Alto contraste atua no login escuro, por classe e marcador consumidos em acessibilidade.css
     expect(screen.getByRole('main')).toHaveClass('login-escuro');
     expect(document.querySelector('[data-login-card]')).not.toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Acessibilidade' }));
-    fireEvent.click(screen.getByRole('radio', { name: /Claro/ }));
-    expect(carregarTema(42)).toBe('claro');
-    expect(carregarTema(null)).toBe('claro');
-
-    fireEvent.click(screen.getByRole('radio', { name: /Automático/ }));
-    expect(carregarTema(null)).toBe('sistema');
-
-    fireEvent.click(screen.getByRole('radio', { name: /Claro/ }));
+    expect(screen.queryByRole('radio', { name: /Claro/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Alto contraste' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
 
-    expect(document.documentElement.dataset.theme).toBeUndefined();
-    expect(screen.getByRole('main')).toHaveClass('bg-page-bg');
+    expect(carregarTema(42)).toBe('claro');
+    // Mesmo com tema claro salvo, a tela de login permanece na identidade escura única
+    expect(screen.getByRole('main')).toHaveClass('login-escuro', 'bg-[#0b1228]');
     expect(screen.getAllByRole('img', { name: /FSPH/ }).length).toBeGreaterThan(0);
   });
 });

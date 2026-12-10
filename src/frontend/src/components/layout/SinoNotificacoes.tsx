@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { AlertCircle, CheckCheck, RefreshCw, WifiOff } from 'lucide-react';
+import { AlertCircle, Bell, CheckCheck, RefreshCw, WifiOff } from 'lucide-react';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 import { recursoAtivo } from '../../config/recursosBackend';
 import { useAuth } from '../../contexts/AuthContext';
@@ -9,7 +9,6 @@ import { cn } from '../../utils/cn';
 import { resolverDestinoNotificacao } from '../../utils/destinoNotificacao';
 import { FaixaAlertasPushSino } from '../notificacoes/FaixaAlertasPushSino';
 import { ItemNotificacao } from '../notificacoes/ItemNotificacao';
-import { BellIcon } from '../ui';
 
 export type NotificacaoItem = {
   id: string;
@@ -189,7 +188,7 @@ export function SinoNotificacoes({
         title="Notificações"
         onClick={() => setAberto((a) => !a)}
       >
-        <BellIcon />
+        <Bell size={16} strokeWidth={1.75} aria-hidden="true" />
         {naoLidas > 0 && (
           <span
             data-testid="badge-notificacoes"

@@ -358,7 +358,7 @@ export function ModalAbastecimento({
           />
 
           <Input
-            label="Hodômetro (KM) *"
+            label="Odômetro (KM) *"
             type="number"
             min="0"
             value={quilometragem}

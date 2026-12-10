@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import { Filter } from 'lucide-react';
 import {
   Alert,
   Badge,
@@ -33,6 +34,8 @@ import { ModalMulta } from './multas/ModalMulta';
 import { VeiculosDisponiveis } from './veiculos/VeiculosDisponiveis';
 import { usePermissao } from '../utils/permissoes';
 import { useAuth } from '../contexts/AuthContext';
+import { useMediaQuery } from '../hooks/useMediaQuery';
+import { cn } from '../utils/cn';
 
 const STATUS_MAP: Record<StatusVeiculo, { label: string; tone: BadgeTone }> = {
   DISPONIVEL: { label: 'Disponível', tone: 'success' },
@@ -129,8 +132,10 @@ function GestaoDeVeiculos() {
   if (!ativa) return null;
 
   return (
-    <div className="grid gap-6">
-      <SeletorOperacao operacoes={abas} ativa={ativa} onChange={mudar} />
+    <div className="grid gap-4 md:gap-6">
+      <div className="flex justify-center md:justify-start">
+        <SeletorOperacao operacoes={abas} ativa={ativa} onChange={mudar} />
+      </div>
       <div key={ativa} className="animate-tab-fade">
         <PainelVeiculos frota={ativa} filtros={filtros} atualizarFiltros={atualizarFiltros} />
       </div>
@@ -139,6 +144,7 @@ function GestaoDeVeiculos() {
 }
 
 function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProps) {
+  const ehDesktop = useMediaQuery('(min-width: 48rem)', true);
   const { podeNaFrota, podeVerDetalhesDaFrota } = usePermissao();
   const textos = TEXTOS_FROTA[frota];
   // Cada gestor só cadastra e edita veículos da própria frota (o Administrador, nas duas)
@@ -316,68 +322,109 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
   };
 
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-4 md:gap-6">
       {/* Feedback de sucesso e erro */}
       {(mensagemSucesso || mensagemErro) && (
         <Alert tone={mensagemErro ? 'danger' : 'success'}>{mensagemErro || mensagemSucesso}</Alert>
       )}
 
-      {/* ── Cards de Resumo (Clicáveis como Filtros Rápidos, 2x2 no mobile) ── */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 lg:gap-4">
-        <MetricCard
-          label="Total na Frota"
-          value={totais.total}
-          tone="neutral"
-          isActive={filtroStatus === 'TODOS'}
-          onClick={() => atualizarFiltros({ status: 'TODOS' })}
-          className="px-5 py-4"
-        />
+      {/* ── Cards de Resumo (Desktop: 5 MetricCards | Mobile: 1 barra unificada estilo Home) ── */}
+      {ehDesktop ? (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 lg:gap-4">
+          <MetricCard
+            label="Total na Frota"
+            value={totais.total}
+            tone="neutral"
+            isActive={filtroStatus === 'TODOS'}
+            onClick={() => atualizarFiltros({ status: 'TODOS' })}
+            className="px-5 py-4"
+          />
 
-        <MetricCard
-          label="Disponíveis"
-          value={totais.disponiveis}
-          tone="success"
-          isActive={filtroStatus === 'DISPONIVEL'}
-          onClick={() => atualizarFiltros({ status: filtroStatus === 'DISPONIVEL' ? 'TODOS' : 'DISPONIVEL' })}
-          className="px-5 py-4"
-        />
+          <MetricCard
+            label="Disponíveis"
+            value={totais.disponiveis}
+            tone="success"
+            isActive={filtroStatus === 'DISPONIVEL'}
+            onClick={() => atualizarFiltros({ status: filtroStatus === 'DISPONIVEL' ? 'TODOS' : 'DISPONIVEL' })}
+            className="px-5 py-4"
+          />
 
-        <MetricCard
-          label="Reservados"
-          value={totais.reservados}
-          tone="warning"
-          isActive={filtroStatus === 'RESERVADO'}
-          onClick={() => atualizarFiltros({ status: filtroStatus === 'RESERVADO' ? 'TODOS' : 'RESERVADO' })}
-          className="px-5 py-4"
-        />
+          <MetricCard
+            label="Em Uso"
+            value={totais.emUso}
+            tone="primary"
+            isActive={filtroStatus === 'EM_USO'}
+            onClick={() => atualizarFiltros({ status: filtroStatus === 'EM_USO' ? 'TODOS' : 'EM_USO' })}
+            className="px-5 py-4"
+          />
 
-        <MetricCard
-          label="Em Uso"
-          value={totais.emUso}
-          tone="primary"
-          isActive={filtroStatus === 'EM_USO'}
-          onClick={() => atualizarFiltros({ status: filtroStatus === 'EM_USO' ? 'TODOS' : 'EM_USO' })}
-          className="px-5 py-4"
-        />
+          <MetricCard
+            label="Reservados"
+            value={totais.reservados}
+            tone="warning"
+            isActive={filtroStatus === 'RESERVADO'}
+            onClick={() => atualizarFiltros({ status: filtroStatus === 'RESERVADO' ? 'TODOS' : 'RESERVADO' })}
+            className="px-5 py-4"
+          />
 
-        <MetricCard
-          label="Em Manutenção"
-          value={totais.manutencao}
-          tone="danger"
-          isActive={filtroStatus === 'MANUTENCAO'}
-          onClick={() => atualizarFiltros({ status: filtroStatus === 'MANUTENCAO' ? 'TODOS' : 'MANUTENCAO' })}
-          className="col-span-2 px-5 py-4 lg:col-span-1"
-        />
-      </div>
+          <MetricCard
+            label="Em Manutenção"
+            value={totais.manutencao}
+            tone="danger"
+            isActive={filtroStatus === 'MANUTENCAO'}
+            onClick={() => atualizarFiltros({ status: filtroStatus === 'MANUTENCAO' ? 'TODOS' : 'MANUTENCAO' })}
+            className="col-span-2 px-5 py-4 lg:col-span-1"
+          />
+        </div>
+      ) : (
+        <Card className="grid grid-cols-5 divide-x divide-divider overflow-hidden p-0">
+          {[
+            { id: 'TODOS', label: 'Total', value: totais.total, cor: 'text-text', ativo: filtroStatus === 'TODOS' },
+            { id: 'DISPONIVEL', label: 'Livres', value: totais.disponiveis, cor: 'text-success', ativo: filtroStatus === 'DISPONIVEL' },
+            { id: 'EM_USO', label: 'Em uso', value: totais.emUso, cor: 'text-primary', ativo: filtroStatus === 'EM_USO' },
+            { id: 'RESERVADO', label: 'Reserv.', value: totais.reservados, cor: 'text-warning', ativo: filtroStatus === 'RESERVADO' },
+            { id: 'MANUTENCAO', label: 'Manut.', value: totais.manutencao, cor: 'text-danger', ativo: filtroStatus === 'MANUTENCAO' },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={item.ativo}
+              onClick={() =>
+                atualizarFiltros({
+                  status: item.id === 'TODOS' ? 'TODOS' : filtroStatus === item.id ? 'TODOS' : item.id,
+                })
+              }
+              className={cn(
+                'relative px-1 py-2.5 text-center transition-colors active:bg-surface-hover',
+                item.ativo && 'bg-primary-soft/50',
+              )}
+            >
+              <div className={cn('font-display text-lg leading-none font-extrabold', item.cor)}>
+                {item.value}
+              </div>
+              <div className="mt-1 truncate text-[0.625rem] leading-tight font-semibold text-text-muted">
+                {item.label}
+              </div>
+              {item.ativo && (
+                <span className="absolute inset-x-0 bottom-0 h-0.5 bg-primary" aria-hidden="true" />
+              )}
+            </button>
+          ))}
+        </Card>
+      )}
 
       {/* ── Tabela de Veículos ── */}
       <Card>
         <TableToolbar
           title={textos.titulo}
-          subtitle={`${veiculosFiltrados.length} de ${veiculos.length} veículos listados${totais.inativos ? ` · ${totais.inativos} inativo(s)` : ''}`}
-          newLabel={podeCadastrar ? 'Novo Veículo' : undefined}
+          subtitle={
+            ehDesktop
+              ? `${veiculosFiltrados.length} de ${veiculos.length} veículos listados${totais.inativos ? ` · ${totais.inativos} inativo(s)` : ''}`
+              : `${veiculosFiltrados.length} ${veiculosFiltrados.length === 1 ? 'veículo' : 'veículos'}`
+          }
+          newLabel={podeCadastrar ? (ehDesktop ? 'Novo Veículo' : 'Novo') : undefined}
           onNew={podeCadastrar ? () => setModalAberto(true) : undefined}
-          onFilter={() => atualizarFiltros({ abertos: !filtrosAbertosMobile })}
+          onFilter={ehDesktop ? () => atualizarFiltros({ abertos: !filtrosAbertosMobile }) : undefined}
           isFilterActive={
             filtroStatus !== 'TODOS' ||
             Boolean(busca) ||
@@ -385,111 +432,280 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
           }
         />
 
-        {/* Barra de Filtros: Busca + Status do Veículo */}
-        <TableFilterCollapse isOpen={filtrosAbertosMobile}>
-          {/* Busca textual na esquerda */}
-          <SearchInput
-            value={busca}
-            onChange={(busca) => atualizarFiltros({ busca })}
-            placeholder="Buscar por placa, modelo ou marca..."
-          />
+        {/* Barra de Filtros: Desktop usa TableFilterCollapse padrão; Mobile deixa Busca sempre visível + ícone de filtro */}
+        {ehDesktop ? (
+          <TableFilterCollapse isOpen={filtrosAbertosMobile}>
+            {/* Busca textual na esquerda */}
+            <SearchInput
+              value={busca}
+              onChange={(busca) => atualizarFiltros({ busca })}
+              placeholder="Buscar por placa, modelo ou marca..."
+            />
 
-          <FilterSelect
-            aria-label="Filtrar por status do veículo"
-            value={filtroStatus}
-            onChange={(status) => atualizarFiltros({ status })}
-            options={[
-              { value: 'TODOS', label: 'Todos os status' },
-              { value: 'DISPONIVEL', label: 'Disponível' },
-              { value: 'RESERVADO', label: 'Reservado' },
-              { value: 'EM_USO', label: 'Em Uso' },
-              { value: 'MANUTENCAO', label: 'Em Manutenção' },
-              { value: 'INATIVO', label: 'Inativo' },
-            ]}
-          />
+            <FilterSelect
+              aria-label="Filtrar por status do veículo"
+              value={filtroStatus}
+              onChange={(status) => atualizarFiltros({ status })}
+              options={[
+                { value: 'TODOS', label: 'Todos os status' },
+                { value: 'DISPONIVEL', label: 'Disponível' },
+                { value: 'RESERVADO', label: 'Reservado' },
+                { value: 'EM_USO', label: 'Em Uso' },
+                { value: 'MANUTENCAO', label: 'Em Manutenção' },
+                { value: 'INATIVO', label: 'Inativo' },
+              ]}
+            />
 
-          {(filtroStatus !== 'TODOS' || busca) && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => atualizarFiltros({ ...FILTROS_INICIAIS, abertos: filtrosAbertosMobile })}
-            >
-              Limpar
-            </Button>
-          )}
-        </TableFilterCollapse>
-
-        <Table>
-          <thead>
-            <tr>
-              <SortableHeader
-                label="Placa"
-                direction={direcaoDe('placa')}
-                onSort={() => alternarOrdenacao('placa')}
-              />
-              <SortableHeader
-                label="Modelo"
-                direction={direcaoDe('modelo')}
-                onSort={() => alternarOrdenacao('modelo')}
-              />
-              <SortableHeader
-                label={textos.capacidade}
-                direction={direcaoDe('capacidade')}
-                onSort={() => alternarOrdenacao('capacidade')}
-              />
-              {mostraCabine && (
-                <SortableHeader
-                  label="Cabine (pessoas)"
-                  direction={direcaoDe('cabine')}
-                  onSort={() => alternarOrdenacao('cabine')}
+            {(filtroStatus !== 'TODOS' || busca) && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => atualizarFiltros({ ...FILTROS_INICIAIS, abertos: filtrosAbertosMobile })}
+              >
+                Limpar
+              </Button>
+            )}
+          </TableFilterCollapse>
+        ) : (
+          <div className="border-b border-divider px-4 py-2.5">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
+                <SearchInput
+                  value={busca}
+                  onChange={(busca) => atualizarFiltros({ busca })}
+                  placeholder="Buscar por placa ou modelo..."
                 />
-              )}
-              {veKm && (
-                <SortableHeader
-                  label="Km Atual"
-                  direction={direcaoDe('km')}
-                  onSort={() => alternarOrdenacao('km')}
-                />
-              )}
-              <SortableHeader
-                label="Status"
-                direction={direcaoDe('status')}
-                onSort={() => alternarOrdenacao('status')}
-              />
-              <th>Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            {veiculosFiltrados.length === 0 ? (
-              <tr>
-                <td colSpan={totalColunas} className="p-9 text-center text-text-muted">
-                  {carregando ? (
-                    <div>Carregando veículos...</div>
-                  ) : erroCarga ? (
-                    <div className="flex flex-col items-center justify-center gap-2 text-danger">
-                      <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
-                      <Button variant="outline" size="sm" onClick={carregarVeiculos}>
-                        Tentar novamente
-                      </Button>
-                    </div>
-                  ) : (
-                    <div>
-                      <div>Nenhum veículo encontrado com os filtros selecionados.</div>
-                      {filtroStatus !== 'TODOS' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            atualizarFiltros({ status: 'TODOS' });
-                          }}
-                          className="mt-2 cursor-pointer border-none bg-transparent text-xs font-semibold text-primary underline hover:text-primary-hover"
-                        >
-                          Remover filtros
-                        </button>
-                      )}
-                    </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Filtrar por status"
+                aria-expanded={filtrosAbertosMobile}
+                onClick={() => atualizarFiltros({ abertos: !filtrosAbertosMobile })}
+                className={cn(
+                  'relative flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors',
+                  filtrosAbertosMobile || filtroStatus !== 'TODOS'
+                    ? 'border-primary bg-primary-soft text-primary'
+                    : 'border-border bg-surface text-text-muted hover:bg-surface-hover hover:text-text',
+                )}
+              >
+                <Filter size={16} aria-hidden="true" />
+                {filtroStatus !== 'TODOS' && (
+                  <span
+                    className="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            </div>
+
+            {filtrosAbertosMobile && (
+              <div className="mt-2.5 flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <FilterSelect
+                    aria-label="Filtrar por status do veículo"
+                    value={filtroStatus}
+                    onChange={(status) => atualizarFiltros({ status })}
+                    options={[
+                      { value: 'TODOS', label: 'Todos os status' },
+                      { value: 'DISPONIVEL', label: 'Disponível' },
+                      { value: 'RESERVADO', label: 'Reservado' },
+                      { value: 'EM_USO', label: 'Em Uso' },
+                      { value: 'MANUTENCAO', label: 'Em Manutenção' },
+                      { value: 'INATIVO', label: 'Inativo' },
+                    ]}
+                  />
+                </div>
+                {(filtroStatus !== 'TODOS' || busca) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => atualizarFiltros({ ...FILTROS_INICIAIS, abertos: filtrosAbertosMobile })}
+                  >
+                    Limpar
+                  </Button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {ehDesktop ? (
+          <>
+            <Table>
+              <thead>
+                <tr>
+                  <SortableHeader
+                    label="Placa"
+                    direction={direcaoDe('placa')}
+                    onSort={() => alternarOrdenacao('placa')}
+                  />
+                  <SortableHeader
+                    label="Modelo"
+                    direction={direcaoDe('modelo')}
+                    onSort={() => alternarOrdenacao('modelo')}
+                  />
+                  <SortableHeader
+                    label={textos.capacidade}
+                    direction={direcaoDe('capacidade')}
+                    onSort={() => alternarOrdenacao('capacidade')}
+                  />
+                  {mostraCabine && (
+                    <SortableHeader
+                      label="Cabine (pessoas)"
+                      direction={direcaoDe('cabine')}
+                      onSort={() => alternarOrdenacao('cabine')}
+                    />
                   )}
-                </td>
-              </tr>
+                  {veKm && (
+                    <SortableHeader
+                      label="Km Atual"
+                      direction={direcaoDe('km')}
+                      onSort={() => alternarOrdenacao('km')}
+                    />
+                  )}
+                  <SortableHeader
+                    label="Status"
+                    direction={direcaoDe('status')}
+                    onSort={() => alternarOrdenacao('status')}
+                  />
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {veiculosFiltrados.length === 0 ? (
+                  <tr>
+                    <td colSpan={totalColunas} className="p-9 text-center text-text-muted">
+                      {carregando ? (
+                        <div>Carregando veículos...</div>
+                      ) : erroCarga ? (
+                        <div className="flex flex-col items-center justify-center gap-2 text-danger">
+                          <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                          <Button variant="outline" size="sm" onClick={carregarVeiculos}>
+                            Tentar novamente
+                          </Button>
+                        </div>
+                      ) : (
+                        <div>
+                          <div>Nenhum veículo encontrado com os filtros selecionados.</div>
+                          {filtroStatus !== 'TODOS' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                atualizarFiltros({ status: 'TODOS' });
+                              }}
+                              className="mt-2 cursor-pointer border-none bg-transparent text-xs font-semibold text-primary underline hover:text-primary-hover"
+                            >
+                              Remover filtros
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ) : (
+                  veiculosOrdenados.map((v) => {
+                    const statusInfo = STATUS_MAP[v.status] || {
+                      label: v.status,
+                      tone: 'neutral',
+                    };
+                    return (
+                      <tr
+                        key={v.id}
+                        onClick={(event) => {
+                          if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
+                          setVeiculoDetalhes(v);
+                        }}
+                        className="group cursor-pointer transition-colors duration-150 hover:!bg-surface-hover"
+                        title="Clique para ver os detalhes do veículo"
+                      >
+                        <td>
+                          <button
+                            type="button"
+                            aria-label={`Ver detalhes do veículo ${v.placa}`}
+                            aria-haspopup="dialog"
+                            aria-expanded={veiculoDetalhes?.id === v.id}
+                            className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setVeiculoDetalhes(v);
+                            }}
+                          >
+                            <PlacaMercosul placa={v.placa} size="sm" />
+                          </button>
+                        </td>
+                        <td>
+                          <strong className="font-semibold text-text">{v.modelo}</strong>
+                        </td>
+                        <td>{v.capacidade_maxima}</td>
+                        {mostraCabine && (
+                          <td>
+                            {v.lotacao_cabine ?? (
+                              <span className="text-xs text-text-subtle" title="Lotação não cadastrada">
+                                Não informada
+                              </span>
+                            )}
+                          </td>
+                        )}
+                        {veKm && <td>{v.km_atual.toLocaleString('pt-BR')} km</td>}
+                        <td>
+                          <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
+                        </td>
+                        <td>
+                          <div className="flex items-center justify-start gap-1.5">
+                            {podeEditar(v) ? (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setVeiculoEditando(v);
+                                }}
+                                title={`Editar dados de ${v.modelo}`}
+                              >
+                                Editar
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-text-subtle">—</span>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </Table>
+
+            <Pagination showing={`1–${veiculosFiltrados.length}`} total={veiculosFiltrados.length} />
+          </>
+        ) : (
+          <div className="divide-y divide-divider">
+            {veiculosFiltrados.length === 0 ? (
+              <div className="px-4 py-8 text-center text-sm text-text-muted">
+                {carregando ? (
+                  <div>Carregando veículos...</div>
+                ) : erroCarga ? (
+                  <div className="flex flex-col items-center justify-center gap-2 text-danger">
+                    <p className="font-medium">Falha na comunicação com o servidor: {erroCarga}</p>
+                    <Button variant="outline" size="sm" onClick={carregarVeiculos}>
+                      Tentar novamente
+                    </Button>
+                  </div>
+                ) : (
+                  <div>
+                    <div>Nenhum veículo encontrado com os filtros selecionados.</div>
+                    {filtroStatus !== 'TODOS' && (
+                      <button
+                        type="button"
+                        onClick={() => atualizarFiltros({ status: 'TODOS' })}
+                        className="mt-2 cursor-pointer border-none bg-transparent text-xs font-semibold text-primary underline hover:text-primary-hover"
+                      >
+                        Remover filtros
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             ) : (
               veiculosOrdenados.map((v) => {
                 const statusInfo = STATUS_MAP[v.status] || {
@@ -497,74 +713,66 @@ function PainelVeiculos({ frota, filtros, atualizarFiltros }: PainelVeiculosProp
                   tone: 'neutral',
                 };
                 return (
-                  <tr
+                  <div
                     key={v.id}
                     onClick={(event) => {
                       if ((event.target as HTMLElement).closest('button, a, input, select, textarea, [role=button]')) return;
                       setVeiculoDetalhes(v);
                     }}
-                    className="group cursor-pointer transition-colors duration-150 hover:!bg-surface-hover"
-                    title="Clique para ver os detalhes do veículo"
+                    className="cursor-pointer px-4 py-3.5 transition-colors active:bg-surface-hover"
                   >
-                    <td>
-                      <button
-                        type="button"
-                        aria-label={`Ver detalhes do veículo ${v.placa}`}
-                        aria-haspopup="dialog"
-                        aria-expanded={veiculoDetalhes?.id === v.id}
-                        className="rounded-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setVeiculoDetalhes(v);
-                        }}
-                      >
-                        <PlacaMercosul placa={v.placa} size="sm" />
-                      </button>
-                    </td>
-                    <td>
-                      <strong className="font-semibold text-text">{v.modelo}</strong>
-                    </td>
-                    <td>{v.capacidade_maxima}</td>
-                    {mostraCabine && (
-                      <td>
-                        {v.lotacao_cabine ?? (
-                          <span className="text-xs text-text-subtle" title="Lotação não cadastrada">
-                            Não informada
-                          </span>
-                        )}
-                      </td>
-                    )}
-                    {veKm && <td>{v.km_atual.toLocaleString('pt-BR')} km</td>}
-                    <td>
-                      <Badge tone={statusInfo.tone}>{statusInfo.label}</Badge>
-                    </td>
-                    <td>
-                      <div className="flex items-center justify-start gap-1.5">
-                        {podeEditar(v) ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setVeiculoEditando(v);
-                            }}
-                            title={`Editar dados de ${v.modelo}`}
-                          >
-                            Editar
-                          </Button>
-                        ) : (
-                          <span className="text-xs text-text-subtle">—</span>
-                        )}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 truncate text-sm font-semibold text-text">
+                        {v.modelo}
                       </div>
-                    </td>
-                  </tr>
+                      <Badge tone={statusInfo.tone} className="shrink-0">
+                        {statusInfo.label}
+                      </Badge>
+                    </div>
+
+                    <div className="mt-2 flex items-end justify-between gap-3">
+                      <div className="min-w-0">
+                        <PlacaMercosul placa={v.placa} size="sm" />
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 text-xs text-text-muted">
+                          <span>
+                            {v.capacidade_maxima} {frota === 'SVO' ? 'corpos' : 'lugares'}
+                          </span>
+                          {mostraCabine && v.lotacao_cabine != null && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>Cabine {v.lotacao_cabine}</span>
+                            </>
+                          )}
+                          {veKm && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{v.km_atual.toLocaleString('pt-BR')} km</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {podeEditar(v) && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="shrink-0"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setVeiculoEditando(v);
+                          }}
+                          title={`Editar dados de ${v.modelo}`}
+                        >
+                          Editar
+                        </Button>
+                      )}
+                    </div>
+                  </div>
                 );
               })
             )}
-          </tbody>
-        </Table>
-
-        <Pagination showing={`1–${veiculosFiltrados.length}`} total={veiculosFiltrados.length} />
+          </div>
+        )}
       </Card>
 
       {/* ── Modal de Cadastro e Edição de Veículo ── */}

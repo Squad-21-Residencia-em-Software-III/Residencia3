@@ -121,7 +121,8 @@ describe('ManutencoesPage: modais de formulário, paginação e filtros no servi
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
     expect(screen.queryByRole('heading', { name: 'Nova Manutenção' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da manutenção #31' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByRole('heading', { name: 'Editar Manutenção #31' })).toBeTruthy();
   });
@@ -173,7 +174,8 @@ describe('ManutencoesPage: modais de formulário, paginação e filtros no servi
     const exclusao = promessaControlada<void>();
     vi.mocked(manutencoesApi.excluir).mockReturnValueOnce(exclusao.promise);
     await abrirPagina();
-    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da manutenção #31' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Excluir' }));
 
     const dialogo = screen.getByRole('alertdialog', { name: 'Excluir Registro de Manutenção' });
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Excluir' }));
@@ -321,13 +323,14 @@ describe('ManutencoesPage: modais de formulário, paginação e filtros no servi
   it('abre os detalhes ao clicar na linha e não abre ao usar os botões da coluna Ações', async () => {
     await abrirPagina();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
-    expect(screen.queryByText('Descrição do serviço')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Ações da manutenção #31' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Editar' }));
+    expect(screen.queryByText(/Descrição do serviço/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Fechar' }));
 
     const linha = screen.getByText('Revisão programada').closest('tr')!;
     fireEvent.click(linha);
-    expect(await screen.findByText('Descrição do serviço')).toBeTruthy();
+    expect(await screen.findByText(/Descrição do serviço/i)).toBeTruthy();
     expect(linha.hasAttribute('data-selecionada')).toBe(true);
 
     const editarNoPainel = screen.getAllByRole('button', { name: 'Editar' }).at(-1)!;

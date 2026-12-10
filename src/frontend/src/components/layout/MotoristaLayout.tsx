@@ -54,7 +54,7 @@ export function MotoristaLayout({ navItems, title, user, onLogout, children }: M
       <SaltoConteudo />
       <header className="flex h-14 shrink-0 items-center justify-between gap-3 bg-sidebar px-4 [@media(max-height:500px)]:h-12">
         <div className="flex min-w-0 items-center gap-2.5">
-          <img src="/assets/icon.png" alt="FSPH" className="h-8 w-8 shrink-0 object-contain" />
+          <img src="/assets/FSPH_PIN.png" alt="FSPH" className="h-8 w-8 shrink-0 object-contain" />
           <h1 className="m-0 truncate font-display text-base font-bold text-white">{title}</h1>
         </div>
         <SinoNotificacoes variante="escuro" className="shrink-0" />

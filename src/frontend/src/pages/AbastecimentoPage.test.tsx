@@ -329,8 +329,7 @@ describe('AbastecimentoPage: paginação, filtros e indicadores no servidor', ()
     });
 
     it.each([
-      [/^Código/, 'codigo'],
-      [/^Veículo/, 'veiculo'],
+      [/^ID/, 'codigo'],
       [/^Condutor/, 'condutor'],
       [/^Volume \(L\)/, 'litros'],
       [/^Posto/, 'posto'],
@@ -353,7 +352,7 @@ describe('AbastecimentoPage: paginação, filtros e indicadores no servidor', ()
       render(<AbastecimentoPage />);
 
       const abrir = await screen.findByRole('button', {
-        name: 'Ver detalhes do abastecimento ABS-0101',
+        name: 'Ver detalhes do abastecimento #101',
       });
       abrir.focus();
       await user.keyboard('{Enter}');
@@ -366,7 +365,7 @@ describe('AbastecimentoPage: paginação, filtros e indicadores no servidor', ()
       fireEvent.click(await screen.findByText('Posto Central'));
 
       const painel = await screen.findByRole('dialog');
-      expect(within(painel).getByText('ABS-0101')).toBeInTheDocument();
+      expect(within(painel).getByText('#101')).toBeInTheDocument();
       expect(within(painel).getByText('Carlos Silva')).toBeInTheDocument();
       expect(within(painel).queryByRole('button', { name: /Editar/ })).not.toBeInTheDocument();
       expect(within(painel).queryByRole('button', { name: /Excluir/ })).not.toBeInTheDocument();
