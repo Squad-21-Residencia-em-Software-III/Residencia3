@@ -77,6 +77,8 @@ export default function HomePage() {
   ]);
   const contextoOperacaoRef = useRef(contextoOperacao);
   const idRecarregamentoRef = useRef(0);
+  const idFilaRef = useRef(0);
+  const filaEmAndamentoRef = useRef(false);
   const atalhos = ATALHOS.filter((atalho) => pode(atalho.permissao));
   /** Só navega para telas que o perfil pode abrir. */
   const irPara = (rota: string, permissao: Permissao) =>
@@ -86,6 +88,7 @@ export default function HomePage() {
   // SCRUM-318: aprovadas que ainda não viraram viagem; sem isso o gestor esquecia de agendar
   const [aguardandoAgendamento, setAguardandoAgendamento] = useState<SolicitacaoViagem[]>([]);
   const [carregando, setCarregando] = useState(true);
+  const [carregandoFila, setCarregandoFila] = useState(true);
   const [erroMetricas, setErroMetricas] = useState<string | null>(null);
   const [erroSolicitacoes, setErroSolicitacoes] = useState<string | null>(null);
   const [modalNovaSolicitacaoAberto, setModalNovaSolicitacaoAberto] = useState(false);
@@ -95,12 +98,15 @@ export default function HomePage() {
     if (contextoOperacaoRef.current === contextoOperacao) return;
     contextoOperacaoRef.current = contextoOperacao;
     idRecarregamentoRef.current += 1;
+    idFilaRef.current += 1;
+    filaEmAndamentoRef.current = false;
     setMetricasApi(null);
     setSolicitacoesPendentes([]);
     setAguardandoAgendamento([]);
     setErroMetricas(null);
     setErroSolicitacoes(null);
     setCarregando(gerencial);
+    setCarregandoFila(gerencial);
   }, [contextoOperacao, gerencial]);
 
   const carregarDados = useCallback(async () => {
@@ -113,9 +119,13 @@ export default function HomePage() {
     // Sem o painel gerencial, não consulta a API (evita 403 para quem não tem acesso)
     if (!gerencial) {
       setCarregando(false);
+      setCarregandoFila(false);
       return;
     }
+    idFilaRef.current += 1;
+    filaEmAndamentoRef.current = true;
     setCarregando(true);
+    setCarregandoFila(true);
     setErroMetricas(null);
     setErroSolicitacoes(null);
 
@@ -144,6 +154,40 @@ export default function HomePage() {
     }
 
     setCarregando(false);
+    setCarregandoFila(false);
+    filaEmAndamentoRef.current = false;
+  }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar]);
+
+  const recarregarFila = useCallback(async () => {
+    const contexto = contextoOperacao;
+    if (!gerencial || contextoOperacaoRef.current !== contexto || filaEmAndamentoRef.current) return;
+    filaEmAndamentoRef.current = true;
+    const idFila = ++idFilaRef.current;
+    const aindaAtual = () => contextoOperacaoRef.current === contexto && idFilaRef.current === idFila;
+    setCarregandoFila(true);
+    setErroSolicitacoes(null);
+
+    try {
+      const [pendentesRes, aprovadasRes] = await Promise.allSettled([
+        podeAnalisar ? solicitacoesApi.listar('PENDENTE_APROVACAO') : Promise.resolve([]),
+        podeAgendar ? solicitacoesApi.listar('APROVADA') : Promise.resolve([]),
+      ]);
+      if (!aindaAtual()) return;
+
+      if (pendentesRes.status === 'fulfilled' && aprovadasRes.status === 'fulfilled') {
+        setSolicitacoesPendentes(pendentesRes.value);
+        setAguardandoAgendamento(aprovadasRes.value);
+      } else {
+        setSolicitacoesPendentes([]);
+        setAguardandoAgendamento([]);
+        setErroSolicitacoes('Não foi possível carregar a fila de solicitações pendentes.');
+      }
+    } finally {
+      if (aindaAtual()) {
+        setCarregandoFila(false);
+        filaEmAndamentoRef.current = false;
+      }
+    }
   }, [contextoOperacao, gerencial, podeAnalisar, podeAgendar]);
 
   useEffect(() => {
@@ -158,12 +202,12 @@ export default function HomePage() {
   };
 
   const totalSolicitacoesPendentes =
-    metricasApi?.solicitacoes_pendentes ?? solicitacoesPendentes.length;
+    metricasApi?.solicitacoes_pendentes ?? (erroSolicitacoes || carregandoFila ? null : solicitacoesPendentes.length);
   const totalAguardandoAgendamento =
-    metricasApi?.solicitacoes_aguardando_agendamento ?? aguardandoAgendamento.length;
+    metricasApi?.solicitacoes_aguardando_agendamento ?? (erroSolicitacoes || carregandoFila ? null : aguardandoAgendamento.length);
   const textoAguardando = (n: number) =>
     n === 1 ? '1 aprovada aguardando agendamento' : `${n} aprovadas aguardando agendamento`;
-  const filaVazia = solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
+  const filaVazia = !carregandoFila && !erroSolicitacoes && solicitacoesPendentes.length === 0 && aguardandoAgendamento.length === 0;
   // SCRUM-400: sem os indicadores (carregando ou erro) o cartão mostra "—", nunca um zero falso
   const semIndicador = carregando ? '…' : '—';
   const exibir = (n: number | null | undefined) => (metricasApi && n != null ? n : semIndicador);
@@ -248,12 +292,13 @@ export default function HomePage() {
             subtitle={
               !metricasApi
                 ? carregando ? 'Carregando…' : 'Indicador indisponível'
-                : podeAgendar && totalAguardandoAgendamento > 0
+                : podeAgendar && totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
                   ? textoAguardando(totalAguardandoAgendamento)
                   : 'Ação de triagem requerida'
             }
             onClick={irPara(
-              podeAgendar && totalSolicitacoesPendentes === 0 && totalAguardandoAgendamento > 0
+              podeAgendar && totalSolicitacoesPendentes === 0 &&
+                totalAguardandoAgendamento != null && totalAguardandoAgendamento > 0
                 ? '/solicitacoes?status=aprovadas'
                 : '/solicitacoes?status=pendentes',
               'solicitacoes.acessar',
@@ -348,8 +393,8 @@ export default function HomePage() {
                     Fila de Aprovação
                   </h2>
                 </div>
-                <Badge tone={carregando || erroSolicitacoes ? 'neutral' : solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
-                  {carregando
+                <Badge tone={carregando || carregandoFila || erroSolicitacoes ? 'neutral' : solicitacoesPendentes.length > 0 ? 'warning' : 'neutral'}>
+                  {carregando || carregandoFila
                     ? '…'
                     : erroSolicitacoes
                       ? 'Indisponível'
@@ -357,7 +402,7 @@ export default function HomePage() {
                 </Badge>
               </div>
 
-              {carregando ? (
+              {carregando || carregandoFila ? (
                 <div className="flex items-center justify-center px-4 py-8 text-center text-text-muted">
                   <span className="text-sm">Carregando solicitações...</span>
                 </div>
@@ -366,7 +411,7 @@ export default function HomePage() {
                   <AlertTriangle size={32} className="mx-auto mb-2 block text-danger" />
                   <p className="m-0 text-sm font-semibold text-text-strong">Falha na comunicação</p>
                   <span className="mb-3 text-xs">{erroSolicitacoes}</span>
-                  <Button size="sm" variant="outline" onClick={carregarDados}>
+                  <Button size="sm" variant="outline" onClick={() => void recarregarFila()}>
                     Tentar novamente
                   </Button>
                 </div>

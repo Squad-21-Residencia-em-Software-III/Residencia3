@@ -98,6 +98,47 @@ describe('SolicitacoesPage por perfil', () => {
     expect(screen.queryByRole('button', { name: 'Analisar' })).not.toBeInTheDocument();
   });
 
+  it('mostra indisponibilidade e indicadores neutros quando a listagem falha, e permite tentar novamente', async () => {
+    sessao.perfil = 'ADMINISTRADOR';
+    api.listar.mockRejectedValueOnce(new Error('Falha temporária')).mockResolvedValueOnce([pendente]);
+    const user = userEvent.setup();
+
+    abrir();
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha temporária');
+    expect(screen.getAllByText('—')).toHaveLength(6);
+    expect(screen.queryByText('Nenhuma solicitação encontrada para os filtros selecionados.')).not.toBeInTheDocument();
+    expect(screen.getByText('Não foi possível carregar as solicitações.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+    expect(await screen.findByText('Hospital Regional')).toBeInTheDocument();
+    expect(api.listar).toHaveBeenCalledTimes(2);
+  });
+
+  it('reapresenta o carregamento na nova tentativa, evita cliques repetidos e mantém o filtro selecionado', async () => {
+    sessao.perfil = 'ADMINISTRADOR';
+    const tentativa = adiavel<SolicitacaoViagem[]>();
+    api.listar
+      .mockRejectedValueOnce(new Error('Falha temporária'))
+      .mockReturnValueOnce(tentativa.promessa);
+    const user = userEvent.setup();
+
+    abrir();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Falha temporária');
+    const filtroPendentes = screen.getByRole('button', { name: /Pendentes de Decisão/ });
+    await user.click(filtroPendentes);
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+
+    expect(screen.getByText('Carregando solicitações...')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+    expect(api.listar).toHaveBeenCalledTimes(2);
+
+    await act(async () => tentativa.resolver([{ ...pendente, id: 10 }]));
+    expect(await screen.findByText('Hospital Regional')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Pendentes de Decisão/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(api.listar).toHaveBeenCalledTimes(2);
+  });
+
   it('descarta o painel de triagem ao trocar de operação', async () => {
     sessao.perfil = 'GESTOR_SVO';
     api.listarMinhas.mockResolvedValue([]);

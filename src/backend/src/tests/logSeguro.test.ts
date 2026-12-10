@@ -8,9 +8,9 @@ import { logRequisicao } from '../middlewares/logRequisicao';
 
 afterEach(() => vi.restoreAllMocks());
 
-function criarApp(erro?: unknown) {
+function criarApp(erro?: unknown, caminho = '/teste/:id') {
   return express().use(logRequisicao).use(express.json({ limit: '100kb' }))
-    .post('/teste/:id', (_req, res, next) => erro === undefined ? res.json({ ok: true }) : next(erro))
+    .post(caminho, (_req, res, next) => erro === undefined ? res.json({ ok: true }) : next(erro))
     .use(rotaNaoEncontrada).use(errorHandler);
 }
 
@@ -70,16 +70,16 @@ describe('rastreabilidade e dados sensíveis', () => {
   });
 
   it.each([
-    [Object.assign(new Error('SQL segredo'), { code: '23505' }), 409],
-    [Object.assign(new Error('SQL segredo'), { code: '57014' }), 503],
-    [Object.assign(new Error('material_sensivel SQL'), { code: '42703' }), 503],
-    [Object.assign(new Error('liberada_em SQL'), { code: '42703' }), 503],
-    [Object.assign(new Error('alertas_atraso_svo SQL'), { code: '42P01' }), 503],
-    [z.string().safeParse(1).error, 400],
-  ])('mantém status de erros conhecidos sem expor detalhes internos', async (erro, status) => {
+    [Object.assign(new Error('SQL segredo'), { code: '23505' }), 409, '/teste/:id'],
+    [Object.assign(new Error('SQL segredo'), { code: '57014' }), 503, '/teste/:id'],
+    [Object.assign(new Error('column "material_sensivel" of relation "solicitacoes_viagem" does not exist'), { code: '42703', table: 'solicitacoes_viagem', column: 'material_sensivel' }), 503, '/api/solicitacoes-viagem'],
+    [Object.assign(new Error('column "liberada_em" of relation "ordens_svo" does not exist'), { code: '42703', table: 'ordens_svo', column: 'liberada_em', routine: 'errorMissingColumn' }), 503, '/api/viagens/ordens-svo/pendentes'],
+    [Object.assign(new Error('relation "alertas_atraso_svo" does not exist'), { code: '42P01', table: 'alertas_atraso_svo' }), 503, '/api/viagens/ordens-svo/alertas'],
+    [z.string().safeParse(1).error, 400, '/teste/:id'],
+  ] as const)('mantém status de erros conhecidos sem expor detalhes internos', async (erro, status, path) => {
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const res = await request(criarApp(erro)).post('/teste/1');
+    const res = await request(criarApp(erro, path)).post(path.replace(/:.+$/, '1'));
     expect(res.status).toBe(status);
     expect(JSON.stringify(res.body)).not.toContain('SQL');
   });

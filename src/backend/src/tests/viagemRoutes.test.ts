@@ -229,7 +229,8 @@ describe('Rotas de viagens', () => {
 
     expect(viagemService.criar).toHaveBeenCalledWith(
       corpo,
-      expect.objectContaining({ id: 3 })
+      expect.objectContaining({ id: 3 }),
+      expect.any(Function),
     );
   });
 
@@ -245,6 +246,7 @@ describe('Rotas de viagens', () => {
     expect(viagemService.criar).toHaveBeenCalledWith(
       { ...agendamentoSvo, capacidade_utilizada: 1 },
       { id: 3, perfil },
+      expect.any(Function),
     );
   });
 
@@ -255,7 +257,11 @@ describe('Rotas de viagens', () => {
     const resposta = await request(app).post('/api/viagens').set('Authorization', token).send(dados);
 
     expect(resposta.status).toBe(200);
-    expect(viagemService.criar).toHaveBeenCalledWith(dados, { id: 3, perfil: PERFIS.GESTOR_SVO });
+    expect(viagemService.criar).toHaveBeenCalledWith(
+      dados,
+      { id: 3, perfil: PERFIS.GESTOR_SVO },
+      expect.any(Function),
+    );
   });
 
   it.each([0, 1.5, 5])('rejeita capacidade utilizada inválida (%s) antes da alocação SVO', async (capacidade) => {
@@ -419,7 +425,9 @@ describe('Rotas de viagens', () => {
       'ADMINISTRATIVA',
       5,
       expect.anything(),
-      false
+      false,
+      undefined,
+      expect.any(Function),
     );
   });
 
@@ -433,7 +441,9 @@ describe('Rotas de viagens', () => {
       'ADMINISTRATIVA',
       5,
       expect.anything(),
-      true
+      true,
+      undefined,
+      expect.any(Function),
     );
   });
 
