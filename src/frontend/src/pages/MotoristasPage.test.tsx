@@ -47,7 +47,6 @@ describe('MotoristasPage (SCRUM-308)', () => {
   it('Administrador cadastra e edita os dois tipos', async () => {
     await renderizar('ADMINISTRADOR');
 
-    expect(screen.getByRole('button', { name: 'Cadastrar motorista' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Editar CNH de Ana Frota' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Editar CNH de Beto SVO' })).toBeTruthy();
   });
@@ -74,13 +73,12 @@ describe('MotoristasPage (SCRUM-308)', () => {
     expect(screen.queryByRole('columnheader', { name: 'Ações' })).toBeNull();
   });
 
-  it('abre o modal de cadastro', async () => {
+  it('abre o modal de edição de CNH', async () => {
     await renderizar('ADMINISTRADOR');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cadastrar motorista' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar CNH de Ana Frota' }));
 
-    expect(await screen.findByRole('dialog', { name: 'Cadastrar Motorista' })).toBeTruthy();
-    expect(motoristasApi.listarUsuariosElegiveis).toHaveBeenCalled();
+    expect(await screen.findByRole('dialog')).toBeTruthy();
   });
   it('confirma a gravação, mantém a tabela e permite retentar uma falha de atualização', async () => {
     const { cnh_final: _final, ...motorista } = lista[0];

@@ -26,7 +26,7 @@ describe('Fila gerencial de autorizações sem foto', () => {
     fireEvent.change(screen.getByLabelText('Justificativa da decisão'), { target: { value: 'A câmera voltou a funcionar.' } });
     fireEvent.click(recusar);
     await waitFor(() => expect(api.decidirExcecao).toHaveBeenCalledWith(pedido, 'RECUSADA', 'A câmera voltou a funcionar.'));
-    expect(await screen.findByText('Nenhum pedido pendente nesta página.')).toBeInTheDocument();
+    expect(await screen.findByText('Nenhuma dispensa de foto pendente')).toBeInTheDocument();
     expect(api.listarExcecoes.mock.calls).toEqual([['SVO', 1], ['SVO', 1]]);
   });
 });

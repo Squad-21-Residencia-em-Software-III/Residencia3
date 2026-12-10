@@ -10,6 +10,7 @@ export interface DrawerProps {
   onClose: () => void;
   title: ReactNode;
   subtitle?: ReactNode;
+  headerActions?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   className?: string;
@@ -24,6 +25,7 @@ export function Drawer({
   onClose,
   title,
   subtitle,
+  headerActions,
   children,
   footer,
   className,
@@ -44,6 +46,7 @@ export function Drawer({
       setMounted(true);
       let segundoFrame: number | undefined;
       const raf = requestAnimationFrame(() => {
+        void painel.current?.offsetWidth;
         segundoFrame = requestAnimationFrame(() => {
           setVisible(true);
         });
@@ -56,7 +59,7 @@ export function Drawer({
       setVisible(false);
       const timer = setTimeout(() => {
         setMounted(false);
-      }, 350);
+      }, 400);
       return () => clearTimeout(timer);
     }
   }, [isOpen]);
@@ -79,9 +82,9 @@ export function Drawer({
       {/* Backdrop com transição fade-in / fade-out suave */}
       <div
         className={cn(
-          'fixed inset-0 transition-opacity duration-300',
+          'fixed inset-0 transition-opacity duration-[400ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
           telaInteira ? 'bg-[#0d1b35]/45 backdrop-blur-[3px]' : 'bg-slate-950/40 backdrop-blur-[2px]',
-          visible ? 'opacity-100 ease-out' : 'opacity-0 ease-in',
+          visible ? 'opacity-100' : 'opacity-0',
           visible && isOpen && 'pointer-events-auto'
         )}
         // SCRUM-324: o fundo não fecha o painel; a saída é o X (ou Escape).
@@ -100,9 +103,9 @@ export function Drawer({
         aria-describedby={subtitle ? idSubtitulo : undefined}
         tabIndex={-1}
         className={cn(
-          'relative z-10 flex h-full w-full flex-col bg-surface sm:w-auto',
+          'relative z-10 flex h-full w-full min-w-0 flex-col bg-surface wrap-anywhere',
           'border-l border-divider shadow-[-16px_0_48px_rgba(0,0,0,0.16)]',
-          'transform-gpu transition-transform duration-350 ease-[cubic-bezier(0.16,1,0.3,1)]',
+          'transform-gpu transition-transform duration-[400ms] ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none',
           visible ? 'translate-x-0' : 'translate-x-full',
           visible && isOpen && 'pointer-events-auto',
           width,
@@ -110,40 +113,45 @@ export function Drawer({
         )}
       >
         {/* Cabeçalho */}
-        <div className="flex shrink-0 items-start justify-between border-b border-divider px-6 py-5">
-          <div className="min-w-0 pr-4">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h2 id={idTitulo} className="font-display text-xl font-bold tracking-tight text-text">
-                {title}
-              </h2>
+        <div className="shrink-0 border-b border-divider px-4 py-4 sm:px-6 sm:py-5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 id={idTitulo} className="font-display text-xl font-bold tracking-tight text-text">
+                  {title}
+                </h2>
+              </div>
             </div>
-            {subtitle && (
-              <p id={idSubtitulo} className="mt-1 text-xs text-text-muted font-sans">
-                {subtitle}
-              </p>
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {headerActions}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Fechar painel"
+                data-fechar-dialogo
+                disabled={bloquearFechamento}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-md border border-border bg-surface text-text-subtle transition-colors hover:border-danger/40 hover:bg-danger-bg hover:text-danger disabled:opacity-60 [[data-layout=motorista]_&]:size-11"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar painel"
-            data-fechar-dialogo
-            disabled={bloquearFechamento}
-            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-surface text-text-subtle transition-colors hover:bg-surface-hover hover:text-text-strong disabled:opacity-60 [[data-layout=motorista]_&]:size-11"
-          >
-            <CloseIcon size={16} />
-          </button>
+          {subtitle && (
+            <p id={idSubtitulo} className="mt-1.5 font-sans text-xs text-text-muted">
+              {subtitle}
+            </p>
+          )}
         </div>
 
         {/* Corpo com rolagem própria */}
         <ContextoDialogo value={contexto}>
-          <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-6">
+          <div className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6 sm:py-6">
             {children}
           </div>
 
           {/* Rodapé fixo (opcional) */}
           {footer && (
-            <div className="shrink-0 border-t border-divider bg-surface px-6 py-4">
+            <div className="shrink-0 border-t border-divider bg-surface px-4 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
               {footer}
             </div>
           )}

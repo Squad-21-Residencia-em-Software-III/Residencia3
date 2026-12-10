@@ -81,6 +81,31 @@ beforeEach(() => {
 });
 
 describe('ModalMulta: só veículos da frota permitida', () => {
+  it('refiltra a seleção quando a autorização muda sem repetir a consulta de veículos', async () => {
+    const view = render(
+      <ModalMulta
+        onClose={vi.fn()}
+        onSalvar={vi.fn()}
+        filtrarVeiculo={(veiculo) => veiculo.tipo_frota === 'ADMINISTRATIVA'}
+      />,
+    );
+    await waitFor(() => expect(opcoesVeiculo()).toEqual(['2']));
+    fireEvent.change(seletorVeiculo(), { target: { value: '2' } });
+    expect(seletorVeiculo()).toHaveValue('2');
+
+    view.rerender(
+      <ModalMulta
+        onClose={vi.fn()}
+        onSalvar={vi.fn()}
+        filtrarVeiculo={(veiculo) => veiculo.tipo_frota === 'SVO'}
+      />,
+    );
+
+    await waitFor(() => expect(opcoesVeiculo()).toEqual(['1']));
+    expect(seletorVeiculo()).toHaveValue('1');
+    expect(veiculosApi.listar).toHaveBeenCalledTimes(1);
+  });
+
   it('Gestor de Frota: pré-seleciona o veículo administrativo e envia para ele', async () => {
     const onSalvar = vi.fn().mockResolvedValue(undefined);
     render(
@@ -136,6 +161,31 @@ describe('ModalMulta: só veículos da frota permitida', () => {
 });
 
 describe('ModalAbastecimento: só veículos da frota permitida', () => {
+  it('refiltra a seleção quando a autorização muda sem repetir a consulta de veículos', async () => {
+    const view = render(
+      <ModalAbastecimento
+        onClose={vi.fn()}
+        onSalvar={vi.fn()}
+        filtrarVeiculo={(veiculo) => veiculo.tipo_frota === 'ADMINISTRATIVA'}
+      />,
+    );
+    await waitFor(() => expect(opcoesVeiculo()).toEqual(['2']));
+    fireEvent.change(seletorVeiculo(), { target: { value: '2' } });
+    expect(seletorVeiculo()).toHaveValue('2');
+
+    view.rerender(
+      <ModalAbastecimento
+        onClose={vi.fn()}
+        onSalvar={vi.fn()}
+        filtrarVeiculo={(veiculo) => veiculo.tipo_frota === 'SVO'}
+      />,
+    );
+
+    await waitFor(() => expect(opcoesVeiculo()).toEqual(['1']));
+    expect(seletorVeiculo()).toHaveValue('1');
+    expect(veiculosApi.listar).toHaveBeenCalledTimes(1);
+  });
+
   it('ação rápida com veículo SVO para o Gestor de Frota: troca pelo administrativo', async () => {
     render(
       <ModalAbastecimento

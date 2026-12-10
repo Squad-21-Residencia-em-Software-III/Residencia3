@@ -17,6 +17,7 @@ vi.mock('../services/api/authApi', () => ({
   authApi: {
     login: vi.fn(),
     refresh: vi.fn(),
+    autorizacao: vi.fn(),
     logout: vi.fn(),
     me: vi.fn(),
     alterarSenha: vi.fn(),
@@ -45,12 +46,28 @@ function ConsumidorTeste() {
   );
 }
 
+function ConsumidorAutorizacao() {
+  const { usuario, autorizacao, carregandoAutorizacao, erroAutorizacao } = useAuth();
+  return (
+    <div>
+      <span data-testid="usuario-auth">{usuario?.nome ?? 'sem usuário'}</span>
+      <span data-testid="estado-autorizacao">{carregandoAutorizacao ? 'carregando' : autorizacao ? 'autorizado' : 'indisponível'}</span>
+      <span data-testid="erro-autorizacao">{erroAutorizacao ?? ''}</span>
+    </div>
+  );
+}
+
 describe('AuthContext: cold start via silent refresh e logout', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     tokenStorage.clear();
     localStorage.clear();
     vi.mocked(authApi.logout).mockResolvedValue(undefined);
+    vi.mocked(authApi.autorizacao).mockResolvedValue({
+      modo: 'EFETIVO', versao_autorizacao: 1,
+      classe: { id: 1, nome: 'Teste', codigo_legado: null, versao_permissoes: 1, protegida: false },
+      operacoes: ['GLOBAL'], associado_svo: false, capacidades: [], condicionadas: [],
+    });
   });
 
   it('restaura a sessão em memória via authApi.refresh no cold start', async () => {
@@ -96,6 +113,19 @@ describe('AuthContext: cold start via silent refresh e logout', () => {
     });
 
     expect(tokenStorage.get()).toBeNull();
+  });
+
+  it('mantém a autorização efetiva negada quando o endpoint falha no AuthProvider real', async () => {
+    vi.mocked(authApi.refresh).mockResolvedValueOnce({
+      token: 'token-efemero', tipo: 'Bearer', expiraEm: '2h', usuario: mockUsuario,
+    });
+    vi.mocked(authApi.autorizacao).mockRejectedValueOnce(new Error('Autorização indisponível'));
+
+    render(<AuthProvider><ConsumidorAutorizacao /></AuthProvider>);
+
+    await waitFor(() => expect(screen.getByTestId('usuario-auth')).toHaveTextContent('Gestor Teste'));
+    await waitFor(() => expect(screen.getByTestId('estado-autorizacao')).toHaveTextContent('indisponível'));
+    expect(screen.getByTestId('erro-autorizacao')).toHaveTextContent('Não foi possível verificar suas permissões');
   });
 
   it('limpa a sessão mesmo quando a suspensão do Push permanece bloqueada', async () => {

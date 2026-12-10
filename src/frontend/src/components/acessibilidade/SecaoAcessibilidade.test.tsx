@@ -18,8 +18,6 @@ function renderizar() {
   );
 }
 
-const grupo = (nome: string) => screen.getByRole('group', { name: nome });
-
 beforeEach(() => {
   sessao.usuario = null;
   sessao.carregando = false;
@@ -37,12 +35,10 @@ describe('SecaoAcessibilidade (SCRUM-305 e SCRUM-307)', () => {
   it('agrupa as opções com rótulos que o leitor de tela anuncia', () => {
     renderizar();
     expect(screen.getByRole('region', { name: 'Acessibilidade' })).toBeInTheDocument();
-    expect(within(grupo('Tamanho do texto')).getAllByRole('radio')).toHaveLength(5);
-    expect(within(grupo('Contraste')).getByRole('radio', { name: 'Alto contraste' })).toHaveAccessibleDescription(
-      'Textos e bordas mais escuros e foco reforçado',
-    );
-    expect(within(grupo('Animações')).getByRole('radio', { name: /Seguir o aparelho/ })).toBeChecked();
-    expect(within(grupo('Cores para daltonismo')).getAllByRole('radio')).toHaveLength(4);
+    expect(within(screen.getByRole('radiogroup', { name: 'Tamanho do texto' })).getAllByRole('radio')).toHaveLength(5);
+    expect(screen.getByRole('switch', { name: 'Alto contraste' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('switch', { name: 'Reduzir animações' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('combobox', { name: 'Cores para daltonismo' })).toBeInTheDocument();
   });
 
   it('aplica na hora e salva para a conta', async () => {
@@ -50,10 +46,10 @@ describe('SecaoAcessibilidade (SCRUM-305 e SCRUM-307)', () => {
     const user = userEvent.setup();
     renderizar();
 
-    await user.click(within(grupo('Tamanho do texto')).getByRole('radio', { name: /Muito grande/ }));
-    await user.click(within(grupo('Contraste')).getByRole('radio', { name: /Alto contraste/ }));
-    await user.click(within(grupo('Animações')).getByRole('radio', { name: /Reduzir animações/ }));
-    await user.click(within(grupo('Cores para daltonismo')).getByRole('radio', { name: /Tritanopia/ }));
+    await user.click(within(screen.getByRole('radiogroup', { name: 'Tamanho do texto' })).getByRole('radio', { name: '150%' }));
+    await user.click(screen.getByRole('switch', { name: 'Alto contraste' }));
+    await user.click(screen.getByRole('switch', { name: 'Reduzir animações' }));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Cores para daltonismo' }), 'tritanopia');
 
     expect(html.style.getPropertyValue('--escala-texto')).toBe('1.5');
     expect(html.dataset).toMatchObject({ contraste: 'alto', movimento: 'reduzido', paleta: 'tritanopia' });
@@ -69,10 +65,16 @@ describe('SecaoAcessibilidade (SCRUM-305 e SCRUM-307)', () => {
   it('funciona só com teclado', async () => {
     const user = userEvent.setup();
     renderizar();
-    const padrao = within(grupo('Contraste')).getByRole('radio', { name: 'Padrão' });
+    const padrao = within(screen.getByRole('radiogroup', { name: 'Tamanho do texto' })).getByRole('radio', { name: '100%' });
     padrao.focus();
-    await user.keyboard('{ArrowDown}');
-    expect(within(grupo('Contraste')).getByRole('radio', { name: /Alto contraste/ })).toBeChecked();
+    await user.keyboard('{ArrowRight}');
+    expect(within(screen.getByRole('radiogroup', { name: 'Tamanho do texto' })).getByRole('radio', { name: '112,5%' })).toHaveAttribute('aria-checked', 'true');
+    expect(html.style.getPropertyValue('--escala-texto')).toBe('1.125');
+
+    const switchContraste = screen.getByRole('switch', { name: 'Alto contraste' });
+    switchContraste.focus();
+    await user.keyboard(' ');
+    expect(switchContraste).toHaveAttribute('aria-checked', 'true');
     expect(html.dataset.contraste).toBe('alto');
   });
 
@@ -123,7 +125,7 @@ describe('SecaoAcessibilidade (SCRUM-305 e SCRUM-307)', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: chaveDe(null) }));
     });
     expect(html.dataset.contraste).toBe('alto');
-    expect(within(grupo('Contraste')).getByRole('radio', { name: /Alto contraste/ })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Alto contraste' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('restaura as preferências quando outra aba limpa o armazenamento', async () => {

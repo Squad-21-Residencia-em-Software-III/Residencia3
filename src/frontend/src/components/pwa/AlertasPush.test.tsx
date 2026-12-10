@@ -111,6 +111,12 @@ function jaAssinado() {
   return (navegador.assinatura = novaAssinatura('https://push.exemplo/atual'));
 }
 
+async function aparelhoAutorizado(usuarioId = sessao.id) {
+  const assinatura = jaAssinado();
+  await autorizarAssinaturaPush(usuarioId);
+  return assinatura;
+}
+
 async function autorizarAssinaturaPush(usuarioId = 1) {
   const intencao = (await registrarIntencaoPush(usuarioId, true)).identidade;
   const estado = await prepararEstadoPush(intencao);
@@ -126,7 +132,11 @@ const tela = () => (
     <TemaProvider><ModalPreferenciasPwa isOpen onClose={vi.fn()} /></TemaProvider>
   </MemoryRouter>
 );
-const abrir = () => render(tela());
+const abrir = () => {
+  const resultado = render(tela());
+  fireEvent.click(screen.getByRole('tab', { name: 'Dispositivo & Permissões' }));
+  return resultado;
+};
 const ligar = () => screen.findByRole('button', { name: 'Ligar alertas' });
 const desligar = () => screen.findByRole('button', { name: 'Desligar neste aparelho' });
 
@@ -419,7 +429,7 @@ describe('Ligar e desligar neste aparelho', () => {
   });
 
   it('desliga no servidor e no navegador', async () => {
-    const assinatura = jaAssinado();
+    const assinatura = await aparelhoAutorizado();
     abrir();
     await userEvent.click(await desligar());
     expect(await ligar()).toBeInTheDocument();
@@ -432,7 +442,7 @@ describe('Ligar e desligar neste aparelho', () => {
   });
 
   it('desliga no aparelho mesmo se o servidor falhar', async () => {
-    const assinatura = jaAssinado();
+    const assinatura = await aparelhoAutorizado();
     api.cancelar.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
     await userEvent.click(await desligar());
@@ -441,7 +451,7 @@ describe('Ligar e desligar neste aparelho', () => {
   });
 
   it('persiste a recusa e explica que a limpeza remota não foi confirmada', async () => {
-    const assinatura = jaAssinado();
+    const assinatura = await aparelhoAutorizado();
     assinatura.unsubscribe.mockRejectedValueOnce(new Error('falhou'));
     api.cancelar.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
@@ -453,7 +463,7 @@ describe('Ligar e desligar neste aparelho', () => {
 
 describe('Navegador que não confirma o encerramento', () => {
   it('suspende a apresentação mesmo se a assinatura continuar no navegador', async () => {
-    const assinatura = jaAssinado();
+    const assinatura = await aparelhoAutorizado();
     assinatura.unsubscribe.mockResolvedValue(false);
     api.cancelar.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
@@ -464,14 +474,14 @@ describe('Navegador que não confirma o encerramento', () => {
   });
 
   it('se o servidor cancelou, fica desligado', async () => {
-    jaAssinado().unsubscribe.mockResolvedValue(false);
+    (await aparelhoAutorizado()).unsubscribe.mockResolvedValue(false);
     abrir();
     await userEvent.click(await desligar());
     expect(await ligar()).toBeInTheDocument();
   });
 
   it('se a assinatura já não existe mais, fica desligado mesmo sem o servidor', async () => {
-    jaAssinado().unsubscribe.mockImplementation(async () => {
+    (await aparelhoAutorizado()).unsubscribe.mockImplementation(async () => {
       navegador.assinatura = null;
       return false;
     });
@@ -502,7 +512,10 @@ describe('Operações ao mesmo tempo', () => {
 
   const abrirAba = () => {
     const { unmount } = render(tela(), { container: document.body.appendChild(document.createElement('div')) });
-    return { aba: within(screen.getByRole('dialog', { name: 'Preferências do Aplicativo' })), unmount };
+    const dialogs = screen.getAllByRole('dialog', { name: 'Preferências do Aplicativo' });
+    const dialog = dialogs.at(-1)!;
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Dispositivo & Permissões' }));
+    return { aba: within(dialog), unmount };
   };
 
   it('ligar nas duas cria uma assinatura só', async () => {
@@ -520,7 +533,7 @@ describe('Operações ao mesmo tempo', () => {
   });
 
   it('desligar em uma não remove a assinatura que a outra acabou de criar', async () => {
-    const antiga = jaAssinado();
+    const antiga = await aparelhoAutorizado();
     const { aba: a } = abrirAba();
     const botaoA = await a.findByRole('button', { name: 'Desligar neste aparelho', hidden: true });
     api.situacao.mockResolvedValueOnce({ ativa: false });
@@ -602,7 +615,7 @@ describe('Navegador sem Web Locks', () => {
 
 describe('Encerramento que ficou marcado ao sair', () => {
   it('é cumprido antes de mostrar a situação, mesmo que o servidor ainda diga que vale', async () => {
-    const antiga = jaAssinado();
+    const antiga = await aparelhoAutorizado();
     marcarEncerramento();
     abrir();
     expect(await ligar()).toBeInTheDocument();
@@ -615,7 +628,7 @@ describe('Encerramento que ficou marcado ao sair', () => {
     ['responde false', async () => false],
     ['dá erro', async () => { throw new Error('texto do navegador'); }],
   ])('se o navegador %s, avisa e deixa tentar de novo', async (_, falha) => {
-    const antiga = jaAssinado();
+    const antiga = await aparelhoAutorizado();
     antiga.unsubscribe.mockImplementationOnce(falha);
     marcarEncerramento();
     abrir();
@@ -670,9 +683,15 @@ describe('Estado do aparelho', () => {
       postMessage() { canais.filter((c) => c !== this).forEach((c) => c.onmessage?.()); }
       close() { canais.splice(canais.indexOf(this), 1); }
     });
+    abrir();
+    const dialogs = screen.getAllByRole('dialog', { name: 'Preferências do Aplicativo' });
     render(tela());
-    render(tela());
+    const todosDialogs = screen.getAllByRole('dialog', { name: 'Preferências do Aplicativo' });
+    const segundo = todosDialogs.find((d) => !dialogs.includes(d))!;
+    fireEvent.click(within(segundo).getByRole('tab', { name: 'Dispositivo & Permissões' }));
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Ligar alertas', hidden: true })).toHaveLength(2));
+    const botoes = screen.getAllByRole('button', { name: 'Ligar alertas', hidden: true });
+    expect(botoes).toHaveLength(2);
     navegador.permissao = 'granted';
     fireEvent(window, new Event('focus'));
     fireEvent.click(screen.getByRole('button', { name: 'Ligar alertas' }));
@@ -716,7 +735,7 @@ describe('Estado do aparelho', () => {
   });
 
   it('não conseguiu conferir: avisa e permite tentar de novo', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     api.situacao.mockRejectedValueOnce(new ApiError('Servidor indisponível.', 503));
     abrir();
     await userEvent.click(await screen.findByRole('button', { name: 'Tentar novamente' }));
@@ -725,7 +744,7 @@ describe('Estado do aparelho', () => {
   });
 
   it('permissão revogada nas configurações: a tela acompanha ao voltar', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     abrir();
     await desligar();
     navegador.permissao = 'denied';
@@ -752,7 +771,7 @@ describe('Estado do aparelho', () => {
   });
 
   it('sem conexão: não consulta nada e volta sozinho quando conectar', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     definir(navigator, 'onLine', false);
     abrir();
     expect(screen.getByText(/Sem conexão. Você pode desligar/)).toBeInTheDocument();
@@ -766,7 +785,7 @@ describe('Estado do aparelho', () => {
   });
 
   it('permite desligar localmente sem rede e bloqueia alterações de categorias', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     abrir();
     const botao = await desligar();
     const categoria = await screen.findByLabelText(/Viagens/);
@@ -778,7 +797,7 @@ describe('Estado do aparelho', () => {
 
 describe('Troca de conta', () => {
   it('confere de novo e não mostra as categorias da conta anterior', async () => {
-    jaAssinado();
+    await aparelhoAutorizado();
     const { rerender } = abrir();
     await desligar();
     await screen.findByLabelText(/Viagens/);

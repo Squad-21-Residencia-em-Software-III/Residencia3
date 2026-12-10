@@ -34,6 +34,7 @@ export interface SolicitacaoViagem {
   data_chegada_desejada?: string | null; // timestamp
   inicio_planejado?: string | null;
   fim_planejado?: string | null;
+  criado_em?: string | null;
   status: StatusSolicitacao; // padrão: PENDENTE_APROVACAO
   motivo_recusa?: string | null; // preenchido apenas quando status = RECUSADA
   unidade_id?: number | null; // nula nas solicitações anteriores à escolha de unidade

@@ -1,14 +1,10 @@
-import { useEffect, useId, useState } from 'react';
-import type { ReactNode } from 'react';
-import { Badge, Button } from '../ui';
+import { useEffect, useState } from 'react';
+import { Badge, Button, Select } from '../ui';
 import { useAcessibilidade } from '../../contexts/AcessibilidadeContext';
 import {
   iguaisAoPadrao,
-  type Contraste,
   type EscalaTexto,
-  type Movimento,
   type Paleta,
-  type PreferenciasAcessibilidade,
 } from '../../utils/preferenciasAcessibilidade';
 import { cn } from '../../utils/cn';
 
@@ -22,91 +18,12 @@ const TAMANHOS: Opcao<EscalaTexto>[] = [
   { valor: 1.5, rotulo: 'Muito grande', detalhe: '150%' },
 ];
 
-const CONTRASTES: Opcao<Contraste>[] = [
-  { valor: 'padrao', rotulo: 'Padrão' },
-  { valor: 'alto', rotulo: 'Alto contraste', detalhe: 'Textos e bordas mais escuros e foco reforçado' },
-];
-
-const MOVIMENTOS: Opcao<Movimento>[] = [
-  { valor: 'sistema', rotulo: 'Seguir o aparelho' },
-  { valor: 'reduzido', rotulo: 'Reduzir animações', detalhe: 'Painéis e avisos aparecem sem deslizar' },
-];
-
 const PALETAS_OPCOES: Opcao<Paleta>[] = [
   { valor: 'padrao', rotulo: 'Padrão' },
   { valor: 'protanopia', rotulo: 'Protanopia', detalhe: 'Dificuldade com o vermelho' },
   { valor: 'deuteranopia', rotulo: 'Deuteranopia', detalhe: 'Dificuldade com o verde' },
   { valor: 'tritanopia', rotulo: 'Tritanopia', detalhe: 'Dificuldade com o azul e o amarelo' },
 ];
-
-function GrupoOpcoes<C extends keyof PreferenciasAcessibilidade>({
-  campo,
-  titulo,
-  descricao,
-  opcoes,
-  colunas = 2,
-  extra,
-}: {
-  campo: C;
-  titulo: string;
-  descricao?: string;
-  opcoes: Opcao<PreferenciasAcessibilidade[C]>[];
-  colunas?: 2 | 3;
-  extra?: ReactNode;
-}) {
-  const { preferencias, alterar } = useAcessibilidade();
-  const nome = useId();
-  const idDescricao = `${nome}-descricao`;
-  return (
-    <fieldset className="m-0 min-w-0 border-0 p-0" aria-describedby={descricao ? idDescricao : undefined}>
-      <legend className="p-0 font-display text-sm font-semibold text-text">{titulo}</legend>
-      {descricao && (
-        <p id={idDescricao} className="mt-0.5 text-xs text-neutral">
-          {descricao}
-        </p>
-      )}
-      <div className={cn('mt-2 grid grid-cols-1 gap-2', colunas === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2')}>
-        {opcoes.map(({ valor, rotulo, detalhe }, indice) => {
-          const selecionado = preferencias[campo] === valor;
-          // Nome só com o rótulo; o detalhe é lido como descrição, depois
-          const idRotulo = `${nome}-${indice}`;
-          const idDetalhe = detalhe ? `${nome}-${indice}-detalhe` : undefined;
-          return (
-            <label
-              key={String(valor)}
-              className={cn(
-                'flex min-h-11 cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm',
-                'has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-primary',
-                selecionado ? 'border-primary bg-primary-soft font-semibold text-text' : 'border-border bg-surface text-text-secondary',
-              )}
-            >
-              <input
-                type="radio"
-                name={nome}
-                className="mt-0.5 size-4 shrink-0 accent-primary"
-                checked={selecionado}
-                onChange={() => alterar(campo, valor)}
-                aria-labelledby={idRotulo}
-                aria-describedby={idDetalhe}
-              />
-              <span className="min-w-0">
-                <span id={idRotulo} className="block">
-                  {rotulo}
-                </span>
-                {detalhe && (
-                  <span id={idDetalhe} className="block text-xs font-normal text-neutral">
-                    {detalhe}
-                  </span>
-                )}
-              </span>
-            </label>
-          );
-        })}
-      </div>
-      {extra}
-    </fieldset>
-  );
-}
 
 function usePrefereMenosMovimento() {
   const consulta = '(prefers-reduced-motion: reduce)';
@@ -133,69 +50,178 @@ export function SecaoAcessibilidade({
   /** Única coisa dentro de um diálogo já chamado Acessibilidade: sem título e sem moldura repetidos. */
   sozinha?: boolean;
 }) {
-  const { preferencias, restaurar } = useAcessibilidade();
+  const { preferencias, alterar, restaurar } = useAcessibilidade();
   const aparelhoPedeMenosMovimento = usePrefereMenosMovimento();
   const [aviso, setAviso] = useState('');
   const padrao = iguaisAoPadrao(preferencias);
-  const idTitulo = useId();
 
   return (
     <section
-      aria-labelledby={sozinha ? undefined : idTitulo}
-      aria-label={sozinha ? 'Acessibilidade' : undefined}
-      className={cn('space-y-4', !sozinha && 'rounded-lg border border-border p-3.5')}
+      aria-label="Acessibilidade"
+      className={cn('divide-y divide-divider', !sozinha && 'rounded-lg border border-border p-3.5')}
     >
-      <div>
-        {!sozinha && (
-          <h3 id={idTitulo} className="font-display text-base font-semibold text-text">
-            Acessibilidade
-          </h3>
-        )}
-        <p className="mt-0.5 text-xs text-neutral">
-          As mudanças valem na hora e ficam salvas neste aparelho para esta conta.
-        </p>
+      {/* 1. Tamanho do texto: barra segmentada de 5 níveis */}
+      <div className="space-y-2 pb-3.5">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="font-display text-sm font-semibold text-text">Tamanho do texto</span>
+          <span className="text-[0.6875rem] text-text-muted">Padrão: 100%</span>
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Tamanho do texto"
+          className="relative grid grid-cols-5 rounded-xl border border-border bg-neutral-bg p-1"
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${Math.max(
+                0,
+                TAMANHOS.findIndex((t) => t.valor === preferencias.escalaTexto),
+              ) * 100}%)`,
+            }}
+            className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/5)] rounded-lg bg-surface shadow-2xs transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]"
+          />
+          {TAMANHOS.map(({ valor, rotulo, detalhe }, indice) => {
+            const selecionado = preferencias.escalaTexto === valor;
+            return (
+              <button
+                key={String(valor)}
+                type="button"
+                role="radio"
+                aria-checked={selecionado}
+                tabIndex={selecionado ? 0 : -1}
+                title={rotulo}
+                onClick={() => alterar('escalaTexto', valor)}
+                onKeyDown={(e) => {
+                  let proximo = -1;
+                  if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    proximo = (indice + 1) % TAMANHOS.length;
+                  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    proximo = (indice - 1 + TAMANHOS.length) % TAMANHOS.length;
+                  } else if (e.key === 'Home') {
+                    proximo = 0;
+                  } else if (e.key === 'End') {
+                    proximo = TAMANHOS.length - 1;
+                  }
+                  if (proximo >= 0) {
+                    e.preventDefault();
+                    alterar('escalaTexto', TAMANHOS[proximo].valor);
+                    const radios = e.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]');
+                    radios?.[proximo]?.focus();
+                  }
+                }}
+                className={cn(
+                  'relative z-10 flex h-8 cursor-pointer items-center justify-center rounded-lg px-1 text-xs font-semibold whitespace-nowrap transition-colors duration-200',
+                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary',
+                  selecionado ? 'text-text' : 'text-text-muted hover:text-text',
+                )}
+              >
+                {detalhe}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
-      <GrupoOpcoes
-        campo="escalaTexto"
-        titulo="Tamanho do texto"
-        descricao="O zoom do navegador continua funcionando junto."
-        opcoes={TAMANHOS}
-        colunas={3}
-      />
-      <GrupoOpcoes campo="contraste" titulo="Contraste" opcoes={CONTRASTES} />
-      <GrupoOpcoes
-        campo="movimento"
-        titulo="Animações"
-        opcoes={MOVIMENTOS}
-        extra={
-          aparelhoPedeMenosMovimento && preferencias.movimento === 'sistema' ? (
-            <p className="mt-2 text-xs text-neutral">Este aparelho já pede menos animação, e o sistema segue.</p>
-          ) : null
-        }
-      />
-      <GrupoOpcoes
-        campo="paleta"
-        titulo="Cores para daltonismo"
-        descricao="Troca as cores de status. Fotos, documentos e mapas mantêm as cores reais."
-        opcoes={PALETAS_OPCOES}
-        extra={
-          <div role="group" className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Exemplo de status com as cores escolhidas">
-            <Badge tone="success">Aprovada</Badge>
-            <Badge tone="danger">Recusada</Badge>
-            <Badge tone="warning">Pendente</Badge>
-            <Badge tone="info">Em andamento</Badge>
-            <Badge tone="purple">Agendada</Badge>
+      {/* 2. Alto contraste (Switch) */}
+      <div className="flex items-center justify-between gap-3 py-3">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-text">Alto contraste</div>
+          <div className="text-[0.6875rem] text-text-muted">
+            Textos e bordas mais escuros e foco reforçado
           </div>
-        }
-      />
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-label="Alto contraste"
+          aria-checked={preferencias.contraste === 'alto'}
+          onClick={() =>
+            alterar('contraste', preferencias.contraste === 'alto' ? 'padrao' : 'alto')
+          }
+          className={cn(
+            'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
+            preferencias.contraste === 'alto'
+              ? 'border-primary bg-primary'
+              : 'border-border-strong bg-neutral-bg',
+          )}
+        >
+          <span
+            className={cn(
+              'inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform',
+              preferencias.contraste === 'alto' ? 'translate-x-6' : 'translate-x-1',
+            )}
+          />
+        </button>
+      </div>
 
-      <div className="flex flex-wrap items-center gap-3 border-t border-divider pt-3">
+      {/* 3. Reduzir animações (Switch) */}
+      <div className="flex items-center justify-between gap-3 py-3">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-text">Reduzir animações</div>
+          <div className="text-[0.6875rem] text-text-muted">
+            {aparelhoPedeMenosMovimento && preferencias.movimento === 'sistema'
+              ? 'Este aparelho já pede menos animação, e o sistema segue'
+              : 'Painéis e avisos aparecem sem deslizar'}
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-label="Reduzir animações"
+          aria-checked={preferencias.movimento === 'reduzido'}
+          onClick={() =>
+            alterar('movimento', preferencias.movimento === 'reduzido' ? 'sistema' : 'reduzido')
+          }
+          className={cn(
+            'relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors',
+            preferencias.movimento === 'reduzido'
+              ? 'border-primary bg-primary'
+              : 'border-border-strong bg-neutral-bg',
+          )}
+        >
+          <span
+            className={cn(
+              'inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform',
+              preferencias.movimento === 'reduzido' ? 'translate-x-6' : 'translate-x-1',
+            )}
+          />
+        </button>
+      </div>
+
+      {/* 4. Cores para daltonismo: Select compacto + Preview em 1 linha */}
+      <div className="space-y-2.5 py-3">
+        <Select
+          label="Cores para daltonismo"
+          value={preferencias.paleta}
+          onChange={(e) => alterar('paleta', e.target.value as Paleta)}
+        >
+          {PALETAS_OPCOES.map((op) => (
+            <option key={op.valor} value={op.valor}>
+              {op.detalhe ? `${op.rotulo} (${op.detalhe})` : op.rotulo}
+            </option>
+          ))}
+        </Select>
+        <div
+          role="group"
+          className="flex flex-wrap items-center gap-1.5"
+          aria-label="Exemplo de status com as cores escolhidas"
+        >
+          <Badge tone="success">Aprovada</Badge>
+          <Badge tone="danger">Recusada</Badge>
+          <Badge tone="warning">Pendente</Badge>
+          <Badge tone="info">Em andamento</Badge>
+          <Badge tone="purple">Agendada</Badge>
+        </div>
+      </div>
+
+      {/* 5. Restaurar padrões */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-3">
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
           size="sm"
-          className={toqueGrande ? 'min-h-11' : undefined}
+          className={cn('px-2 text-xs text-text-muted hover:text-text', toqueGrande && 'min-h-11')}
           disabled={padrao}
           onClick={() => {
             restaurar();

@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,6 +12,7 @@ import { notificacoesPushApi } from '../services/api/notificacoesPushApi';
 import { PERFIS } from '../types/usuario';
 import { AuthProvider, useAuth } from './AuthContext';
 import { instalarArmazenamentoPushTeste, criarTravasPushTeste, VINCULO_TESTE } from '../sw/fixturesPush';
+import { prepararEstadoPush, registrarIntencaoPush, registrarVinculo } from '../sw/estadoPush';
 
 vi.mock('../services/api/authApi', () => ({ authApi: { login: vi.fn(), refresh: vi.fn(), logout: vi.fn() } }));
 vi.mock('../services/api/notificacoesPushApi', () => ({
@@ -73,18 +74,29 @@ function Sistema() {
   return (
     <>
       <p>{usuario.nome}</p>
-      <ModalPreferenciasPwa isOpen onClose={() => undefined} />
+      <ModalPreferenciasPwa isOpen abaInicial="dispositivo" onClose={() => undefined} />
     </>
   );
 }
 
-const abrir = () => render(
-  <MemoryRouter><AuthProvider><TemaProvider><Sistema /></TemaProvider></AuthProvider></MemoryRouter>,
-);
+const abrir = () => {
+  const resultado = render(
+    <MemoryRouter><AuthProvider><TemaProvider><Sistema /></TemaProvider></AuthProvider></MemoryRouter>,
+  );
+  const abaDispositivo = screen.queryByRole('tab', { name: 'Dispositivo & Permissões' });
+  if (abaDispositivo) fireEvent.click(abaDispositivo);
+  return resultado;
+};
 const clicar = async (nome: string) => {
   // A preferência é modal. Simula o comando de sessão externo enquanto ela está aberta.
   if (nome === 'Sair') await act(async () => { solicitarLogout(); });
-  else await userEvent.click(await screen.findByRole('button', { name: nome }));
+  else {
+    const abaDispositivo = screen.queryByRole('tab', { name: 'Dispositivo & Permissões' });
+    if (abaDispositivo && abaDispositivo.getAttribute('aria-selected') !== 'true') {
+      await userEvent.click(abaDispositivo);
+    }
+    await userEvent.click(await screen.findByRole('button', { name: nome }));
+  }
 };
 
 beforeEach(() => {
@@ -132,8 +144,17 @@ afterEach(() => {
 async function abrirLigado() {
   permissao = 'granted';
   assinatura = novaAssinatura('https://push.exemplo/atual');
+  await autorizarAssinaturaPush();
   abrir();
   await screen.findByRole('button', { name: 'Desligar neste aparelho' });
+}
+
+async function autorizarAssinaturaPush(usuarioId = 1) {
+  const intencao = (await registrarIntencaoPush(usuarioId, true)).identidade;
+  const estado = await prepararEstadoPush(intencao);
+  if (!(await registrarVinculo(
+    usuarioId, estado?.geracao, VINCULO_TESTE, new AbortController().signal, intencao, true,
+  ))) throw new Error('Fixture de consentimento Push não foi confirmada.');
 }
 
 const fimDaSessao = {
@@ -257,6 +278,7 @@ describe('Navegador que falha ao sair', () => {
     let resistir = true;
     permissao = 'granted';
     assinatura = novaAssinatura('https://push.exemplo/atual');
+    await autorizarAssinaturaPush();
     const encerrar = assinatura.unsubscribe;
     assinatura.unsubscribe = () => (resistir ? falha() : encerrar());
     const tela = abrir();
@@ -327,6 +349,7 @@ describe('Sem sair da conta', () => {
   it('fechar o aplicativo mantém os alertas', async () => {
     permissao = 'granted';
     assinatura = novaAssinatura('https://push.exemplo/atual');
+    await autorizarAssinaturaPush();
     const { unmount } = abrir();
     await screen.findByRole('button', { name: 'Desligar neste aparelho' });
     unmount();

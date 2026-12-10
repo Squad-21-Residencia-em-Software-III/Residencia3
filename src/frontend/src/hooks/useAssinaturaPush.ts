@@ -109,6 +109,7 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
     };
 
     let intencaoVerificacao: IdentidadeIntencaoPush | undefined;
+    let autorizadaParaConferir = usuarioId === undefined;
     try {
       if (usuarioId !== undefined) {
         const [consentimento, recuperacao, intencao] = await Promise.all([
@@ -120,17 +121,13 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
           intencao.ativo && intencao.usuarioId === usuarioId;
         const tentativaManualVigente = intencao.ativo && intencao.usuarioId === usuarioId &&
           recuperacao?.status === 'recuperando';
+        autorizadaParaConferir = autorizado || tentativaManualVigente;
         setConsentiu(autorizado);
         const recusou = consentimento?.ativo === false &&
           (consentimento.usuarioId === null || consentimento.usuarioId === usuarioId);
         if (recusou && recuperacao?.status !== 'recuperando') {
           concluir('inativa');
           // O encerramento global continua na fila mesmo se esta tela for fechada.
-          finalizarVerificacao();
-          return;
-        }
-        if (!autorizado && !tentativaManualVigente) {
-          concluir('inativa');
           finalizarVerificacao();
           return;
         }
@@ -160,6 +157,11 @@ export function useAssinaturaPush({ usuarioId, versaoSessao = 0, online, permiss
     }
     if (permissaoAtual.current === 'denied' || Notification.permission === 'denied') {
       concluir('bloqueada');
+      finalizarVerificacao();
+      return;
+    }
+    if (usuarioId !== undefined && !autorizadaParaConferir) {
+      concluir('inativa');
       finalizarVerificacao();
       return;
     }

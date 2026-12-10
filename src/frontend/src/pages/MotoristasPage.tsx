@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, ShieldCheck } from 'lucide-react';
 import {
   Alert,
   Avatar,
@@ -29,6 +30,7 @@ import { ModalMotorista } from './motoristas/ModalMotorista';
 import { ModalConferenciasCnh } from './motoristas/ModalConferenciasCnh';
 import { DrawerDetalhesMotorista, type ItemEquipe } from './motoristas/DrawerDetalhesMotorista';
 import { IndicadorConferenciaCnh } from '../components/IndicadorConferenciaCnh';
+import { MenuAcoesViagem, type ItemMenuAcao } from './viagens/MenuAcoesViagem';
 
 type FiltroTipo = 'TODOS' | TipoMotorista;
 type FiltroStatus = 'TODOS' | StatusMotorista;
@@ -392,13 +394,6 @@ function ListagemMotoristas() {
           title="Motoristas"
           subtitle={`${filtrados.length} de ${totais.total} motoristas listados`}
           onFilter={() => setFiltrosAbertosMobile((f) => !f)}
-          actions={
-            escritaAtiva ? (
-              <Button size="sm" onClick={() => setModal({ modo: 'criar' })}>
-                Cadastrar motorista
-              </Button>
-            ) : undefined
-          }
           isFilterActive={
             filtroTipo !== 'TODOS' ||
             filtroStatus !== 'TODOS' ||
@@ -601,28 +596,47 @@ function ListagemMotoristas() {
                     </td>
                     {comAcoes && (
                       <td onClick={(e) => e.stopPropagation()}>
-                        <span className="flex flex-wrap gap-1">
-                          {escritaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Editar CNH de ${m.nome}`}
-                              onClick={() => setModal({ modo: 'editar', motoristaId: m.id })}
-                            >
-                              Editar
-                            </Button>
-                          )}
-                          {conferenciaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && m.conferencia_cnh && (
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              aria-label={`Conferências da CNH de ${m.nome}`}
-                              onClick={() => setConferindo(m.id)}
-                            >
-                              Conferências
-                            </Button>
-                          )}
-                        </span>
+                        {(() => {
+                          const itensMenu: ItemMenuAcao[] = [
+                            {
+                              id: 'detalhes',
+                              label: 'Ver detalhes',
+                              icon: <Eye size={14} />,
+                              onClick: () => setDetalhesChave(`m:${m.id}`),
+                            },
+                          ];
+                          if (
+                            conferenciaAtiva &&
+                            m.usuario_id != null &&
+                            podeGerenciarMotorista(m.tipo_motorista) &&
+                            m.conferencia_cnh
+                          ) {
+                            itensMenu.push({
+                              id: 'conferencias',
+                              label: 'Conferências',
+                              icon: <ShieldCheck size={14} />,
+                              onClick: () => setConferindo(m.id),
+                            });
+                          }
+                          return (
+                            <span className="inline-flex items-center gap-1.5">
+                              {escritaAtiva && m.usuario_id != null && podeGerenciarMotorista(m.tipo_motorista) && (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`Editar CNH de ${m.nome}`}
+                                  onClick={() => setModal({ modo: 'editar', motoristaId: m.id })}
+                                >
+                                  Editar
+                                </Button>
+                              )}
+                              <MenuAcoesViagem
+                                ariaLabel={`Ações do motorista ${m.nome}`}
+                                itens={itensMenu}
+                              />
+                            </span>
+                          );
+                        })()}
                       </td>
                     )}
                   </tr>
