@@ -20,6 +20,7 @@ import type { Viagem } from '../../types/viagem';
 import {
   camadasDoHistorico,
   juntarEvidencias,
+  juntarReconstrucoesRodoviarias,
   juntarSegmentos,
   linhasDeExecucao,
   planejamentoExibido,
@@ -100,8 +101,13 @@ export function aplicarPagina(anterior: Pronto | null, pagina: HistoricoGeografi
   if (!continuacao || !anterior) return nova;
   if (retencaoMudou(anterior.historico, pagina)) return null;
   if (pagina.estadoEvidencias !== 'DISPONIVEL') return nova;
+  const reconstrucaoRodoviaria = juntarReconstrucoesRodoviarias(
+    anterior.historico.reconstrucaoRodoviaria,
+    pagina.reconstrucaoRodoviaria,
+  );
   return {
     ...nova,
+    historico: { ...pagina, reconstrucaoRodoviaria },
     evidencias: juntarEvidencias(anterior.evidencias, pagina.evidencias),
     segmentos: juntarSegmentos(anterior.segmentos, pagina.segmentos),
   };
@@ -418,7 +424,7 @@ function ConteudoHistorico({
         titulo={exibido && !exibido.executada ? 'Planejamento disponível e registrado' : 'Planejado e registrado'}
         pontos={planejados.length > 0 ? planejados : pontosDaViagem(viagem)}
         rotaPlanejada={rotaDoHistorico(historico)}
-        historico={disponivel ? camadasDoHistorico(evidencias, segmentos) : null}
+        historico={disponivel ? camadasDoHistorico(evidencias, segmentos, historico.reconstrucaoRodoviaria) : null}
         // No SVO, a quilometragem é do deslocamento físico, compartilhado por várias ordens: não vai em cada coleta
         odometro={viagem.tipo_operacao === 'ADMINISTRATIVA' ? { kmInicial: viagem.km_inicial, kmFinal: viagem.km_final ?? null } : null}
         exibicaoMapa="aberto"

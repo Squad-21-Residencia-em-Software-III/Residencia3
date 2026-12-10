@@ -220,6 +220,9 @@ export function EditorRoteiroSvo({
 
       <div className="rounded-lg border border-border bg-surface-alt p-3 text-sm text-text" data-testid="previa-roteiro-svo" role="status" aria-atomic="true">
         {textoPreviaRota(previa)}
+        {previa.tipo === 'indisponivel' && <Button type="button" size="sm" variant="outline" className="mt-2" onClick={previa.tentarNovamente}>
+          Tentar novamente
+        </Button>}
       </div>
 
       {previa.tipo !== 'mapas-desativados' && (

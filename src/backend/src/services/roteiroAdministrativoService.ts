@@ -45,6 +45,7 @@ interface SolicitacaoRoteiroRow {
   distancia_estimada_metros: number | null;
   metodo_calculo_distancia: 'OSRM' | 'HAVERSINE_APROXIMADO' | 'INDISPONIVEL' | null;
   geometria_roteiro: string | null;
+  duracao_estimada_segundos: number | null;
   retornar_origem: boolean;
   versao_roteiro: number | null;
   data_saida_desejada: Date | string;
@@ -106,19 +107,21 @@ export async function estimarRoteiroAdministrativo(
 
 function camposEstimativa(resultado: ResultadoCalculoRoteiroAdministrativo): Pick<
   PlanejamentoAdministrativo,
-  'distancia_estimada_metros' | 'metodo_calculo_distancia' | 'geometria_roteiro'
+  'distancia_estimada_metros' | 'metodo_calculo_distancia' | 'geometria_roteiro' | 'duracao_estimada_segundos'
 > {
   if (resultado.metodo === 'INDISPONIVEL') {
     return {
       distancia_estimada_metros: null,
       metodo_calculo_distancia: 'INDISPONIVEL',
       geometria_roteiro: null,
+      duracao_estimada_segundos: null,
     };
   }
   return {
     distancia_estimada_metros: resultado.distanciaMetros,
     metodo_calculo_distancia: resultado.metodo,
     geometria_roteiro: resultado.geometria ?? null,
+    duracao_estimada_segundos: resultado.metodo === 'OSRM' ? resultado.duracaoSegundos ?? null : null,
   };
 }
 
@@ -287,6 +290,7 @@ export async function persistirRevisaoRoteiroAdministrativoNaTransacao(
       distancia_estimada_metros: planejamento.distancia_estimada_metros,
       metodo_calculo_distancia: planejamento.metodo_calculo_distancia,
       geometria_roteiro: planejamento.geometria_roteiro,
+      duracao_estimada_segundos: planejamento.duracao_estimada_segundos,
       retornar_origem: planejamento.retornar_origem,
     });
 
@@ -336,6 +340,7 @@ function formatarRoteiroDto(
     distanciaEstimadaMetros: solicitacao.distancia_estimada_metros ?? null,
     metodoCalculoDistancia: solicitacao.metodo_calculo_distancia ?? null,
     geometriaRoteiro: solicitacao.geometria_roteiro ?? null,
+    duracaoEstimadaSegundos: solicitacao.duracao_estimada_segundos ?? null,
     paradas: paradas.map((p) => ({
       id: p.id,
       ordem: p.ordem,
@@ -471,7 +476,6 @@ export const roteiroAdministrativoService = {
       return {
         ...formatarRoteiroDto(atualizada!, paradas, viagem),
         versaoPublicada: versao,
-        duracaoEstimadaSegundos: estimativa.metodo === 'OSRM' ? (estimativa.duracaoSegundos ?? null) : null,
       };
     });
   },

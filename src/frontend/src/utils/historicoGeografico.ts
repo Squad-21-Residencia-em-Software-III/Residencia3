@@ -1,6 +1,5 @@
 import type {
   CheckpointGpsMapa,
-  CoordenadaMapa,
   HistoricoGeograficoMapa,
   LacunaGpsMapa,
   PontoRotaMapa,
@@ -14,29 +13,30 @@ import type {
   MarcoEvidencia,
   MetodoRoteiro,
   OrigemCheckpoint,
+  ReconstrucaoRodoviariaHistorica,
   RevisaoRoteiro,
   SegmentoHistorico,
+  TrechoRodoviarioHistorico,
   TipoPontoPlanejado,
 } from '../services/api/historicoGeograficoApi';
+import { LIMITE_PRECISAO_CIRCULO_METROS, coordenadaMapaValida, decodificarPolyline5 } from './geometriaRota';
 
-// Converte o histórico da SCRUM-293 nas camadas do VisualizadorRotaMapa (SCRUM-292). Regras (Q55–Q60, D08):
-// linha só sai de segmento classificado pelo servidor; lacuna nunca é ligada; nenhum ponto é inventado;
-// o trecho ESTIMADO aparece como estimado, nunca como percorrido.
+// Evidências permanecem nos pontos originais; só traçados rodoviários retornados pelo backend viram linhas.
 
 export const ROTULO_MARCO: Record<MarcoEvidencia, string> = {
   SAIDA: 'Saída',
   PARADA: 'Parada',
   CHEGADA: 'Chegada ao local',
-  ENTREGA: 'Entrega',
-  FINAL: 'Finalização',
+  ENTREGA: 'Entrega vinculada à ordem',
+  FINAL: 'Finalização do deslocamento',
 };
 
 const TIPO_CHECKPOINT: Record<MarcoEvidencia, CheckpointGpsMapa['tipo']> = {
   SAIDA: 'SAIDA',
   PARADA: 'PARADA',
   CHEGADA: 'CHEGADA',
-  ENTREGA: 'CHEGADA',
-  FINAL: 'CHEGADA',
+  ENTREGA: 'ENTREGA',
+  FINAL: 'FINAL',
 };
 
 export const ROTULO_METODO: Record<MetodoRoteiro, string> = {
@@ -103,90 +103,131 @@ export const ROTULO_MOTIVO_LACUNA: Record<string, string> = {
   CONTINUIDADE_INDETERMINADA: 'continuidade não confirmada',
 };
 
-const mesmaCoordenada = (a: CoordenadaMapa, b: CoordenadaMapa) => a.latitude === b.latitude && a.longitude === b.longitude;
-
-/**
- * Camadas do mapa a partir do que o servidor autorizou (Q55–Q60, contrato da 293):
- * - Linha só sai de segmento do servidor: LIGACAO_VISUAL (liga dois pontos registrados, sem provar o
- *   trajeto) e ESTIMADO (reconstrução aproximada). Nada é ligado pelo cliente: nem checkpoints entre si,
- *   nem pontos de lados opostos de uma lacuna, nem a última posição de uma página com a primeira da seguinte.
- * - LACUNA nunca vira linha. Início, fim e motivo vêm do servidor; sem eles, o horário fica em branco.
- * - Checkpoints com GPS são marcadores. Ponto periódico que nenhum segmento usa (isolado) também vira
- *   marcador, com horário e precisão, para não sumir do mapa.
- */
-export function camadasDoHistorico(evidencias: EvidenciaGeografica[], segmentos: SegmentoHistorico[] = []): HistoricoGeograficoMapa {
+/** As ligações visuais entre coordenadas são descartadas; o mapa só recebe geometria rodoviária do backend. */
+export function camadasDoHistorico(
+  evidencias: EvidenciaGeografica[],
+  segmentos: SegmentoHistorico[] = [],
+  reconstrucaoRodoviaria?: ReconstrucaoRodoviariaHistorica,
+): HistoricoGeograficoMapa {
   const checkpoints: CheckpointGpsMapa[] = [];
   const trechos: TrechoHistoricoMapa[] = [];
   const lacunas: LacunaGpsMapa[] = [];
-  const lacunasVistas = new Set<string>();
+  const lacunasVistas = new Map<string, number>();
+  let geometriaRodoviariaInvalida = false;
 
-  const incluirLacuna = (inicioEm: string | null, fimEm: string | null, motivo: string | null, id: string) => {
+  const incluirLacuna = (
+    inicioEm: string | null,
+    fimEm: string | null,
+    motivo: string | null,
+    id: string,
+    origem: 'REGISTRADA' | 'INFERIDA',
+  ) => {
     const chave = inicioEm && fimEm ? `${inicioEm}|${fimEm}` : id;
-    if (lacunasVistas.has(chave)) return;
-    lacunasVistas.add(chave);
+    const existente = lacunasVistas.get(chave);
+    if (existente !== undefined) {
+      if (origem === 'REGISTRADA') {
+        lacunas[existente] = {
+          ...lacunas[existente]!,
+          motivo: motivo ? (ROTULO_MOTIVO_LACUNA[motivo] ?? null) : lacunas[existente]!.motivo,
+          origem,
+        };
+      }
+      return;
+    }
+    lacunasVistas.set(chave, lacunas.length);
     lacunas.push({
       id: `lacuna-${lacunas.length + 1}`,
       inicioEm: inicioEm ?? '',
       fimEm: fimEm ?? '',
       motivo: motivo ? (ROTULO_MOTIVO_LACUNA[motivo] ?? null) : null,
+      origem,
     });
   };
 
-  // Ligações visuais consecutivas (o fim de uma é o começo da outra) formam uma só linha
-  let corrente: { pontos: CoordenadaMapa[]; fimEm: string } | null = null;
-  const fecharCorrente = () => {
-    if (corrente) trechos.push({ id: `ligacao-${trechos.length + 1}`, tipo: 'OBSERVADO', pontos: corrente.pontos });
-    corrente = null;
-  };
-  const usadas: CoordenadaMapa[] = [];
   for (const s of segmentos) {
-    if (s.classificacao === 'LIGACAO_VISUAL') {
-      usadas.push(s.origem, s.destino);
-      const atual = corrente as { pontos: CoordenadaMapa[]; fimEm: string } | null;
-      if (atual && atual.fimEm === s.inicioEm && mesmaCoordenada(atual.pontos[atual.pontos.length - 1]!, s.origem)) {
-        atual.pontos.push(s.destino);
-        atual.fimEm = s.fimEm;
-      } else {
-        fecharCorrente();
-        corrente = { pontos: [s.origem, s.destino], fimEm: s.fimEm };
-      }
+    if (s.classificacao !== 'LACUNA') continue;
+    const origem = s.motivo === 'INTERVALO_EXCEDIDO' || s.motivo === 'CONTINUIDADE_INDETERMINADA'
+      ? 'INFERIDA'
+      : 'REGISTRADA';
+    incluirLacuna(s.inicioEm, s.fimEm, s.motivo, `segmento-${s.inicioEm}`, origem);
+  }
+
+  for (const trecho of reconstrucaoRodoviaria?.trechos ?? []) {
+    const decode = decodificarPolyline5(trecho.geometria);
+    const pontos = decode.pontos.filter(coordenadaMapaValida);
+    if (decode.invalida || pontos.length < 2) {
+      geometriaRodoviariaInvalida = true;
       continue;
     }
-    fecharCorrente();
-    if (s.classificacao === 'LACUNA') incluirLacuna(s.inicioEm, s.fimEm, s.motivo, `segmento-${s.inicioEm}`);
-    else trechos.push({ id: `estimado-${trechos.length + 1}`, tipo: 'ESTIMADO', pontos: [s.origem, s.destino] });
+    trechos.push({
+      id: trecho.id,
+      tipo: trecho.classificacao,
+      origemEstimativa: trecho.origemEstimativa,
+      metodo: trecho.metodo,
+      inicioEm: trecho.inicioEm,
+      fimEm: trecho.fimEm,
+      distanciaMetros: trecho.distanciaMetros,
+      confianca: trecho.confianca,
+      pontos,
+    });
   }
-  fecharCorrente();
 
+  let numeroParada = 0;
   for (const evidencia of evidencias) {
     if (evidencia.tipo === 'LACUNA') {
-      incluirLacuna(evidencia.lacunaInicioEm, evidencia.lacunaFimEm, evidencia.lacunaMotivo, evidencia.id);
+      incluirLacuna(evidencia.lacunaInicioEm, evidencia.lacunaFimEm, evidencia.lacunaMotivo, evidencia.id, 'REGISTRADA');
       continue;
     }
-    // Marco registrado sem GPS (dispensa, registro administrativo, emergência): sem posição, fica na lista
-    if (!evidencia.coordenadas) continue;
     if (evidencia.tipo === 'CHECKPOINT') {
-      const rotulo = evidencia.marco ? ROTULO_MARCO[evidencia.marco] : 'Registro';
+      if (evidencia.marco === 'PARADA') numeroParada += 1;
+      if (evidencia.origem !== 'GPS' || !coordenadaMapaValida(evidencia.coordenadas)) continue;
+      const tipo = evidencia.marco ? TIPO_CHECKPOINT[evidencia.marco] : 'INTERMEDIARIO';
+      const baixaPrecisao = evidencia.baixaPrecisao || (evidencia.precisaoMetros ?? 0) > LIMITE_PRECISAO_CIRCULO_METROS;
+      const rotulo = evidencia.marco === 'PARADA'
+        ? `Parada ${numeroParada}`
+        : evidencia.marco ? ROTULO_MARCO[evidencia.marco] : 'Checkpoint GPS';
       checkpoints.push({
         id: `checkpoint-${evidencia.id}`,
-        rotulo: evidencia.baixaPrecisao ? `${rotulo} (baixa precisão)` : rotulo,
+        rotulo: baixaPrecisao ? `${rotulo} (baixa precisão)` : rotulo,
+        simbolo: evidencia.marco === 'SAIDA' ? 'S'
+          : evidencia.marco === 'PARADA' ? String(numeroParada)
+            : evidencia.marco === 'CHEGADA' ? 'C'
+              : evidencia.marco === 'ENTREGA' ? 'E'
+                : evidencia.marco === 'FINAL' ? 'F' : '•',
         horario: horario(evidencia) ?? '',
         coordenadas: evidencia.coordenadas,
         precisaoMetros: evidencia.precisaoMetros,
-        tipo: evidencia.marco ? TIPO_CHECKPOINT[evidencia.marco] : 'INTERMEDIARIO',
+        baixaPrecisao,
+        categoria: 'CHECKPOINT',
+        paradaId: evidencia.paradaId,
+        ordemSvoId: evidencia.ordemSvoId,
+        tipo,
       });
-    } else if (!usadas.some((c) => mesmaCoordenada(c, evidencia.coordenadas!))) {
+    } else if (evidencia.tipo === 'PONTO_PERIODICO' && coordenadaMapaValida(evidencia.coordenadas)) {
+      const baixaPrecisao = evidencia.baixaPrecisao || (evidencia.precisaoMetros ?? 0) > LIMITE_PRECISAO_CIRCULO_METROS;
       checkpoints.push({
         id: `ponto-${evidencia.id}`,
-        rotulo: evidencia.baixaPrecisao ? 'Ponto isolado (baixa precisão)' : 'Ponto isolado',
+        rotulo: baixaPrecisao ? 'Ponto periódico (baixa precisão)' : 'Ponto periódico',
+        simbolo: '•',
         horario: horario(evidencia) ?? '',
         coordenadas: evidencia.coordenadas,
         precisaoMetros: evidencia.precisaoMetros,
-        tipo: 'INTERMEDIARIO',
+        baixaPrecisao,
+        categoria: 'PONTO_PERIODICO',
+        tipo: 'PONTO_PERIODICO',
       });
     }
   }
-  return { checkpoints, trechos, lacunas };
+
+  const estadoReconstrucao = reconstrucaoRodoviaria?.estado ?? 'DESATIVADO';
+  return {
+    checkpoints,
+    trechos,
+    lacunas,
+    estadoReconstrucao: geometriaRodoviariaInvalida && estadoReconstrucao === 'DISPONIVEL'
+      ? (trechos.length ? 'PARCIAL' : 'SEM_CORRESPONDENCIA')
+      : estadoReconstrucao,
+  };
 }
 
 export const ROTULO_ORIGEM_SEM_GPS: Record<Exclude<OrigemCheckpoint, 'GPS'>, string> = {
@@ -212,7 +253,27 @@ export function registrosSemPosicao(evidencias: EvidenciaGeografica[]): Registro
     }));
 }
 
-/** Juntar páginas sem repetir evidência pelo id persistido, inclusive repetida dentro da mesma página. */
+function horarioOrdenacaoEvidencia(evidencia: EvidenciaGeografica): number {
+  const valor = evidencia.tipo === 'LACUNA'
+    ? evidencia.lacunaInicioEm ?? evidencia.capturadoEm ?? evidencia.recebidoEm
+    : evidencia.capturadoEm ?? evidencia.ocorridoEm ?? evidencia.recebidoEm;
+  const instante = valor ? Date.parse(valor) : Number.NaN;
+  return Number.isFinite(instante) ? instante : Number.MAX_SAFE_INTEGER;
+}
+
+function compararEvidencias(a: EvidenciaGeografica, b: EvidenciaGeografica): number {
+  const diferencaTempo = horarioOrdenacaoEvidencia(a) - horarioOrdenacaoEvidencia(b);
+  if (diferencaTempo) return diferencaTempo;
+  const prioridadeFonte = (e: EvidenciaGeografica) => e.tipo === 'CHECKPOINT' ? 0 : 1;
+  const diferencaFonte = prioridadeFonte(a) - prioridadeFonte(b);
+  if (diferencaFonte) return diferencaFonte;
+  const idA = /^(?:checkpoint|percurso):(\d+)$/.exec(a.id)?.[1];
+  const idB = /^(?:checkpoint|percurso):(\d+)$/.exec(b.id)?.[1];
+  if (idA && idB && Number(idA) !== Number(idB)) return Number(idA) - Number(idB);
+  return a.id.localeCompare(b.id);
+}
+
+/** Junta páginas sem repetir evidência pelo id persistido e mantém a ordem temporal estável. */
 export function juntarEvidencias(atuais: EvidenciaGeografica[], novas: EvidenciaGeografica[]): EvidenciaGeografica[] {
   const vistas = new Set(atuais.map((e) => e.id));
   const resultado = [...atuais];
@@ -221,7 +282,7 @@ export function juntarEvidencias(atuais: EvidenciaGeografica[], novas: Evidencia
     vistas.add(e.id);
     resultado.push(e);
   }
-  return resultado;
+  return resultado.sort(compararEvidencias);
 }
 
 const chaveSegmento = (s: SegmentoHistorico) =>
@@ -239,7 +300,55 @@ export function juntarSegmentos(atuais: SegmentoHistorico[], novos: SegmentoHist
     vistos.add(chave);
     resultado.push(s);
   }
-  return resultado;
+  return resultado.sort((a, b) => {
+    const inicio = Date.parse(a.inicioEm) - Date.parse(b.inicioEm);
+    if (inicio) return inicio;
+    const fim = Date.parse(a.fimEm) - Date.parse(b.fimEm);
+    if (fim) return fim;
+    return a.classificacao.localeCompare(b.classificacao);
+  });
+}
+
+/** Junta geometrias derivadas de páginas sem reter rotas após desativação ou mudança de retenção. */
+export function juntarReconstrucoesRodoviarias(
+  anterior: ReconstrucaoRodoviariaHistorica,
+  pagina: ReconstrucaoRodoviariaHistorica,
+): ReconstrucaoRodoviariaHistorica {
+  const estados = [anterior.estado, pagina.estado];
+  if (estados.includes('DESATIVADO')) return { estado: 'DESATIVADO', trechos: [] };
+  if (estados.includes('RETENCAO')) return { estado: 'RETENCAO', trechos: [] };
+  if (pagina.estado === 'CONTINUIDADE_INDETERMINADA' ||
+      (anterior.estado === 'CONTINUIDADE_INDETERMINADA' && pagina.trechos.length === 0)) {
+    return { estado: 'CONTINUIDADE_INDETERMINADA', trechos: [] };
+  }
+
+  const porId = new Map<string, TrechoRodoviarioHistorico>();
+  for (const trecho of [...anterior.trechos, ...pagina.trechos]) {
+    const mesmoId = porId.get(trecho.id);
+    if (!mesmoId || trecho === pagina.trechos.find((atual) => atual.id === trecho.id)) {
+      porId.set(trecho.id, trecho);
+    }
+  }
+
+  const trechos = [...porId.values()].sort((a, b) => {
+    const inicio = Date.parse(a.inicioEm) - Date.parse(b.inicioEm);
+    if (inicio) return inicio;
+    const fim = Date.parse(a.fimEm) - Date.parse(b.fimEm);
+    if (fim) return fim;
+    return a.id.localeCompare(b.id);
+  });
+  if (anterior.estado === 'CONTINUIDADE_INDETERMINADA' && trechos.length) {
+    return { estado: 'PARCIAL', trechos: pagina.trechos };
+  }
+  if (trechos.length) {
+    return { estado: estados.every((estado) => estado === 'DISPONIVEL') ? 'DISPONIVEL' : 'PARCIAL', trechos };
+  }
+  return {
+    estado: estados.includes('SEM_CORRESPONDENCIA') || estados.includes('PARCIAL')
+      ? 'SEM_CORRESPONDENCIA'
+      : 'SEM_EVIDENCIAS',
+    trechos: [],
+  };
 }
 
 /** A retenção mudou entre duas páginas: o que foi acumulado antes já não vale. */

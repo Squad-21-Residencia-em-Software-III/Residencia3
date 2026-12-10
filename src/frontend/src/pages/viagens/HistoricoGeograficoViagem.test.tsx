@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError, CODIGO_CANCELADO, tokenStorage } from '../../services/api/http';
-import type { EvidenciaGeografica, HistoricoGeografico } from '../../services/api/historicoGeograficoApi';
+import type { EvidenciaGeografica, HistoricoGeografico, TrechoRodoviarioHistorico } from '../../services/api/historicoGeograficoApi';
 import { PERFIS, type Perfil } from '../../types/usuario';
 import type { Viagem } from '../../types/viagem';
 
@@ -14,7 +14,7 @@ vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => ({ usuario: { id: 
 vi.mock('../../config/recursosBackend', () => ({ recursoAtivo: (chave: string) => estado.flags[chave] ?? false }));
 vi.mock('../../services/api/historicoGeograficoApi', () => ({ historicoGeograficoApi: api, salvarExportacaoHistorico: salvar, LIMITE_PAGINA_HISTORICO: 100 }));
 
-import { HistoricoGeograficoViagem, podeVerHistorico, viagemTemHistorico } from './HistoricoGeograficoViagem';
+import { aplicarPagina, HistoricoGeograficoViagem, podeVerHistorico, viagemTemHistorico } from './HistoricoGeograficoViagem';
 
 const viagem = (parcial: Partial<Viagem> = {}) =>
   ({
@@ -54,6 +54,7 @@ function resposta(parcial: Partial<HistoricoGeografico> = {}): HistoricoGeografi
       },
     ],
     segmentos: [],
+    reconstrucaoRodoviaria: { estado: 'DESATIVADO', trechos: [] },
     proximoCursor: null,
     ...parcial,
   };
@@ -291,6 +292,37 @@ describe('HistoricoGeograficoViagem', () => {
     expect(await screen.findByText(/A retenção das evidências mudou/)).toBeInTheDocument();
     expect(screen.getByText(/removidas ao fim do prazo de retenção/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Exportar/ })).not.toBeInTheDocument();
+  });
+
+  it('mantém reconstruções de páginas anteriores e marca o acumulado como parcial se outra página não traçar', () => {
+    const trecho = (id: string): TrechoRodoviarioHistorico => ({
+      id, classificacao: 'RECONSTRUIDO', origemEstimativa: 'AMOSTRAS_DENSAS', metodo: 'OSRM_MATCH',
+      inicioEm: '2026-11-28T08:00:00Z', fimEm: '2026-11-28T08:02:00Z', distanciaMetros: 1200,
+      confianca: 0.9, geometria: '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+    });
+    const primeira = aplicarPagina(null, resposta({
+      reconstrucaoRodoviaria: { estado: 'DISPONIVEL', trechos: [trecho('t1')] },
+      proximoCursor: 'cursor-2',
+    }), false)!;
+    const segunda = aplicarPagina(primeira, resposta({
+      reconstrucaoRodoviaria: { estado: 'SEM_EVIDENCIAS', trechos: [] },
+    }), true)!;
+    expect(segunda.historico.reconstrucaoRodoviaria).toEqual({ estado: 'PARCIAL', trechos: [trecho('t1')] });
+  });
+
+  it('descarta reconstruções acumuladas se a autorização do provedor mudar entre páginas', () => {
+    const trecho: TrechoRodoviarioHistorico = {
+      id: 't1', classificacao: 'ESTIMADO', origemEstimativa: 'EVIDENCIAS_ESPARSAS', metodo: 'OSRM_ROUTE',
+      inicioEm: '2026-11-28T08:00:00Z', fimEm: '2026-11-28T08:02:00Z', distanciaMetros: 1200,
+      confianca: null, geometria: '_p~iF~ps|U_ulLnnqC_mqNvxq`@',
+    };
+    const primeira = aplicarPagina(null, resposta({
+      reconstrucaoRodoviaria: { estado: 'DISPONIVEL', trechos: [trecho] }, proximoCursor: 'cursor-2',
+    }), false)!;
+    const segunda = aplicarPagina(primeira, resposta({
+      reconstrucaoRodoviaria: { estado: 'DESATIVADO', trechos: [] },
+    }), true)!;
+    expect(segunda.historico.reconstrucaoRodoviaria).toEqual({ estado: 'DESATIVADO', trechos: [] });
   });
 
   it('exportação: duplo clique pede uma vez só', async () => {

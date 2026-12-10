@@ -73,23 +73,34 @@ export interface RotaPlanejadaMapa {
   aproximada?: boolean;
 }
 
-export type TipoCheckpointGps = 'SAIDA' | 'PARADA' | 'CHEGADA' | 'INTERMEDIARIO';
+export type TipoCheckpointGps = 'SAIDA' | 'PARADA' | 'CHEGADA' | 'ENTREGA' | 'FINAL' | 'INTERMEDIARIO' | 'PONTO_PERIODICO';
 
 export interface CheckpointGpsMapa {
   id: string;
   rotulo: string;
+  simbolo?: string;
   horario: string;
   coordenadas: CoordenadaMapa;
   precisaoMetros?: number | null;
+  baixaPrecisao?: boolean;
+  categoria?: 'CHECKPOINT' | 'PONTO_PERIODICO';
+  paradaId?: number | null;
+  ordemSvoId?: number | null;
   tipo?: TipoCheckpointGps;
 }
 
-export type TipoTrechoHistorico = 'OBSERVADO' | 'ESTIMADO';
+export type TipoTrechoHistorico = 'RECONSTRUIDO' | 'ESTIMADO';
 
 export interface TrechoHistoricoMapa {
   id: string;
   tipo: TipoTrechoHistorico;
   pontos: CoordenadaMapa[];
+  origemEstimativa: 'AMOSTRAS_DENSAS' | 'EVIDENCIAS_ESPARSAS' | 'LACUNA';
+  metodo: 'OSRM_MATCH' | 'OSRM_ROUTE';
+  inicioEm: string;
+  fimEm: string;
+  distanciaMetros: number;
+  confianca: number | null;
 }
 
 export interface LacunaGpsMapa {
@@ -97,12 +108,14 @@ export interface LacunaGpsMapa {
   inicioEm: string;
   fimEm: string;
   motivo?: string | null;
+  origem?: 'REGISTRADA' | 'INFERIDA';
 }
 
 export interface HistoricoGeograficoMapa {
   checkpoints?: CheckpointGpsMapa[];
   trechos?: TrechoHistoricoMapa[];
   lacunas?: LacunaGpsMapa[];
+  estadoReconstrucao?: 'DESATIVADO' | 'RETENCAO' | 'CONTINUIDADE_INDETERMINADA' | 'SEM_EVIDENCIAS' | 'SEM_CORRESPONDENCIA' | 'PARCIAL' | 'DISPONIVEL';
 }
 
 export interface OdometroRotaMapa {

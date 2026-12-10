@@ -1345,14 +1345,18 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
     };
 
     const continuidadeAnterior = process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+    const homologacaoAnterior = process.env.CAPTURA_PERIODICA_GPS_PARAMETROS_HOMOLOGADOS;
     try {
       // 1. Continuidade configurada em 60s
       process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = '60';
       const completo = await request(app).get(`${urlPag}?limite=100`).set('Authorization', gestorA.token);
       expect(completo.status).toBe(200);
       expect(completo.body.evidencias).toHaveLength(10);
-      expect(completo.body.segmentos).toHaveLength(6);
+      expect(completo.body.segmentos).toHaveLength(8);
       expect(completo.body.segmentos.map((s: { classificacao: string; motivo?: string }) => s.motivo ?? s.classificacao)).toEqual([
+        // Checkpoints GPS entram na continuidade antes e depois das amostras periódicas.
+        'LIGACAO_VISUAL',
+        'LIGACAO_VISUAL',
         'LIGACAO_VISUAL',
         'LIGACAO_VISUAL',
         'LIGACAO_VISUAL',
@@ -1373,8 +1377,9 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       expect(pag2.evidencias).toEqual(completo.body.evidencias);
       expect(pag2.segmentos).toEqual(completo.body.segmentos);
 
-      // 2. Continuidade NÃO configurada: nunca inventa LIGACAO_VISUAL (classifica como CONTINUIDADE_INDETERMINADA)
+      // 2. Parâmetros sem homologação: a continuidade é indeterminada.
       delete process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+      process.env.CAPTURA_PERIODICA_GPS_PARAMETROS_HOMOLOGADOS = 'false';
       const semContCompleto = await request(app).get(`${urlPag}?limite=100`).set('Authorization', gestorA.token);
       expect(semContCompleto.status).toBe(200);
       expect(
@@ -1386,6 +1391,8 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
       expect(
         semContCompleto.body.segmentos.map((s: { motivo: string }) => s.motivo),
       ).toEqual([
+        'CONTINUIDADE_INDETERMINADA',
+        'CONTINUIDADE_INDETERMINADA',
         'CONTINUIDADE_INDETERMINADA',
         'CONTINUIDADE_INDETERMINADA',
         'CONTINUIDADE_INDETERMINADA',
@@ -1421,6 +1428,11 @@ describe.skipIf(!habilitado)('Histórico geográfico (SCRUM-293) HTTP + PostgreS
         delete process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
       } else {
         process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = continuidadeAnterior;
+      }
+      if (homologacaoAnterior === undefined) {
+        delete process.env.CAPTURA_PERIODICA_GPS_PARAMETROS_HOMOLOGADOS;
+      } else {
+        process.env.CAPTURA_PERIODICA_GPS_PARAMETROS_HOMOLOGADOS = homologacaoAnterior;
       }
     }
   });

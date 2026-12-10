@@ -1,22 +1,14 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Layer, Marker, Source } from 'react-map-gl/maplibre';
 import { X } from 'lucide-react';
 import { PIN_FSPH_URL } from '../../config/mapas';
 import type { CheckpointGpsMapa, PontoRotaMapa } from '../../types/mapa';
 import {
   LIMITE_PRECISAO_CIRCULO_METROS,
-  formatarHorarioCheckpoint,
+  formatarDataHoraCheckpoint,
   type GeoJsonFeatureCollectionLinhas,
   type GeoJsonFeatureCollectionPoligonos,
 } from '../../utils/geometriaRota';
-
-const LARGURA_OBSERVADO = 4.5;
-const LARGURA_HALO_OBSERVADO = 7.5;
-const TRACEJADO_OBSERVADO = [4, 4, 1, 4];
-// MapLibre mede o tracejado em unidades da largura de cada linha.
-const TRACEJADO_HALO_OBSERVADO = TRACEJADO_OBSERVADO.map(
-  (parte) => parte * LARGURA_OBSERVADO / LARGURA_HALO_OBSERVADO,
-);
 
 export interface PontoRotaNormalizado extends PontoRotaMapa {
   chave: string;
@@ -30,11 +22,17 @@ export interface ItemSelecionadoMapa {
 
 export interface CamadasRotaMapaProps {
   pontosComCoordenadas: PontoRotaNormalizado[];
+  exibirPontosRoteiro: boolean;
+  exibirRotaPlanejada: boolean;
+  exibirReconstruido: boolean;
+  exibirEstimado: boolean;
+  exibirCheckpoints: boolean;
+  exibirPontosPeriodicos: boolean;
   rotaPlanejadaGeoJson: GeoJsonFeatureCollectionLinhas | null;
-  ligacaoAproximadaGeoJson: GeoJsonFeatureCollectionLinhas | null;
-  observadoGeoJson: GeoJsonFeatureCollectionLinhas | null;
+  reconstruidoGeoJson: GeoJsonFeatureCollectionLinhas | null;
   estimadoGeoJson: GeoJsonFeatureCollectionLinhas | null;
-  circulosIncertezaGeoJson: GeoJsonFeatureCollectionPoligonos | null;
+  circulosCheckpointsGeoJson: GeoJsonFeatureCollectionPoligonos | null;
+  circulosPeriodicosGeoJson: GeoJsonFeatureCollectionPoligonos | null;
   checkpoints: CheckpointGpsMapa[];
   selecionado: ItemSelecionadoMapa | null;
   onSelecionar: (item: ItemSelecionadoMapa | null, botao?: HTMLButtonElement) => void;
@@ -56,82 +54,80 @@ function pontosCoincidentes(
   a: { latitude: number; longitude: number },
   b: { latitude: number; longitude: number },
 ): boolean {
-  // ~25 metros: unifica checkpoint GPS no mesmo local do pin FSPH para evitar 2 marcadores empilhados
+  // ~25 metros: identifica marcadores próximos para deslocá-los apenas na tela.
   return (
     Math.abs(a.latitude - b.latitude) < 0.00025 && Math.abs(a.longitude - b.longitude) < 0.00025
   );
 }
 
-function resolverPontoAssociado(
-  cp: CheckpointGpsMapa,
+function deslocamentoVisualCheckpoint(
+  checkpoint: CheckpointGpsMapa,
+  checkpoints: CheckpointGpsMapa[],
   pontos: PontoRotaNormalizado[],
-): PontoRotaNormalizado | undefined {
-  const coincidentes = pontos.filter(
-    (ponto) => ponto.coordenadas && pontosCoincidentes(ponto.coordenadas, cp.coordenadas),
+): { x: number; y: number } {
+  const grupo = checkpoints.filter((outro) => pontosCoincidentes(checkpoint.coordenadas, outro.coordenadas));
+  const colideComRoteiro = pontos.some((ponto) =>
+    ponto.coordenadas && pontosCoincidentes(ponto.coordenadas, checkpoint.coordenadas),
   );
-  if (coincidentes.length === 0) return undefined;
-  if (coincidentes.length === 1) return coincidentes[0];
-
-  if (cp.tipo === 'CHEGADA') {
-    const retornoOuDestino = [...coincidentes]
-      .reverse()
-      .find((p) => p.tipo === 'RETORNO' || p.tipo === 'DESTINO');
-    return retornoOuDestino ?? coincidentes[coincidentes.length - 1];
-  }
-  if (cp.tipo === 'SAIDA') {
-    return coincidentes.find((p) => p.tipo === 'ORIGEM') ?? coincidentes[0];
-  }
-  return coincidentes[0];
+  if (grupo.length === 1 && !colideComRoteiro) return { x: 0, y: 0 };
+  const indice = Math.max(0, grupo.findIndex((outro) => outro.id === checkpoint.id));
+  const total = Math.max(grupo.length, colideComRoteiro ? 2 : 1);
+  const angulo = (indice / total) * Math.PI * 2 - Math.PI / 2;
+  const raio = Math.min(34, 24 + Math.max(0, grupo.length - 2) * 3);
+  return { x: Math.round(Math.cos(angulo) * raio), y: Math.round(Math.sin(angulo) * raio) };
 }
 
 export default function CamadasRotaMapa({
   pontosComCoordenadas,
+  exibirPontosRoteiro,
+  exibirRotaPlanejada,
+  exibirReconstruido,
+  exibirEstimado,
+  exibirCheckpoints,
+  exibirPontosPeriodicos,
   rotaPlanejadaGeoJson,
-  ligacaoAproximadaGeoJson,
-  observadoGeoJson,
+  reconstruidoGeoJson,
   estimadoGeoJson,
-  circulosIncertezaGeoJson,
+  circulosCheckpointsGeoJson,
+  circulosPeriodicosGeoJson,
   checkpoints,
   selecionado,
   onSelecionar,
   cores,
 }: CamadasRotaMapaProps) {
   const dialogoAtivoRef = useRef<HTMLDivElement | null>(null);
+  const [popupAbaixoDoMarcador, setPopupAbaixoDoMarcador] = useState(false);
   useEffect(() => {
     const card = dialogoAtivoRef.current;
     if (selecionado && card?.isConnected && !card.closest('[inert], [hidden], [aria-hidden="true"]')) {
       card.focus({ preventScroll: true });
+      const mapa = card.closest('.maplibregl-map')?.getBoundingClientRect();
+      const marcador = card.closest('.maplibregl-marker')?.getBoundingClientRect();
+      setPopupAbaixoDoMarcador(Boolean(mapa && marcador && marcador.top - card.offsetHeight - 8 < mapa.top));
+    } else {
+      setPopupAbaixoDoMarcador(false);
     }
   }, [selecionado]);
 
   const temHistorico = Boolean(
-    (observadoGeoJson && observadoGeoJson.features.length > 0) ||
+    (reconstruidoGeoJson && reconstruidoGeoJson.features.length > 0) ||
     (estimadoGeoJson && estimadoGeoJson.features.length > 0) ||
     checkpoints.length > 0,
   );
 
-  // Associa checkpoints coincidentes ao respectivo pin FSPH (considerando tipo SAIDA/CHEGADA em ida e volta)
-  const checkpointsPorPonto = new Map<string, CheckpointGpsMapa[]>();
-  const checkpointsIndependentes: CheckpointGpsMapa[] = [];
-
-  for (const cp of checkpoints) {
-    const pontoAssociado = resolverPontoAssociado(cp, pontosComCoordenadas);
-    if (pontoAssociado) {
-      const lista = checkpointsPorPonto.get(pontoAssociado.chave) ?? [];
-      lista.push(cp);
-      checkpointsPorPonto.set(pontoAssociado.chave, lista);
-    } else {
-      checkpointsIndependentes.push(cp);
-    }
-  }
+  const checkpointsVisiveis = checkpoints.filter((cp) =>
+    cp.categoria === 'PONTO_PERIODICO' || cp.tipo === 'PONTO_PERIODICO'
+      ? exibirPontosPeriodicos
+      : exibirCheckpoints,
+  );
 
   return (
     <>
-      {/* Círculos de incerteza (> 150m) abaixo das linhas */}
-      {circulosIncertezaGeoJson && circulosIncertezaGeoJson.features.length > 0 && (
-        <Source id="rota-incerteza" type="geojson" data={circulosIncertezaGeoJson}>
+      {/* Cada raio de precisão acompanha a camada do seu próprio registro. */}
+      {exibirCheckpoints && circulosCheckpointsGeoJson && circulosCheckpointsGeoJson.features.length > 0 && (
+        <Source id="rota-incerteza-checkpoints" type="geojson" data={circulosCheckpointsGeoJson}>
           <Layer
-            id="rota-incerteza-fill"
+            id="rota-incerteza-checkpoints-fill"
             type="fill"
             paint={{
               'fill-color': cores.estimada,
@@ -139,7 +135,7 @@ export default function CamadasRotaMapa({
             }}
           />
           <Layer
-            id="rota-incerteza-borda"
+            id="rota-incerteza-checkpoints-borda"
             type="line"
             paint={{
               'line-color': cores.estimada,
@@ -149,112 +145,82 @@ export default function CamadasRotaMapa({
           />
         </Source>
       )}
+      {exibirPontosPeriodicos && circulosPeriodicosGeoJson && circulosPeriodicosGeoJson.features.length > 0 && (
+        <Source id="rota-incerteza-periodicos" type="geojson" data={circulosPeriodicosGeoJson}>
+          <Layer id="rota-incerteza-periodicos-fill" type="fill" paint={{ 'fill-color': cores.estimada, 'fill-opacity': 0.16 }} />
+          <Layer id="rota-incerteza-periodicos-borda" type="line" paint={{
+            'line-color': cores.estimada, 'line-width': 1.5, 'line-dasharray': [4, 3],
+          }} />
+        </Source>
+      )}
 
-      {/* Rota planejada OSRM (linha sólida com halo de contraste) */}
-      {rotaPlanejadaGeoJson && rotaPlanejadaGeoJson.features.length > 0 && (
+      {exibirRotaPlanejada && rotaPlanejadaGeoJson && rotaPlanejadaGeoJson.features.length > 0 && (
         <Source id="rota-planejada" type="geojson" data={rotaPlanejadaGeoJson}>
-          <Layer
-            id="rota-planejada-halo"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': '#ffffff',
-              'line-width': 7.5,
-              'line-opacity': temHistorico ? 0.55 : 0.9,
-            }}
-          />
-          <Layer
-            id="rota-planejada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.planejada,
-              'line-width': 4.5,
-              'line-opacity': temHistorico ? 0.45 : 1,
-            }}
-          />
+          <Layer id="rota-planejada-halo" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': '#ffffff', 'line-width': 7.5, 'line-opacity': temHistorico ? 0.55 : 0.9,
+          }} />
+          <Layer id="rota-planejada-linha" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': cores.planejada, 'line-width': 4.5, 'line-opacity': temHistorico ? 0.45 : 1,
+          }} />
+          <Layer id="rota-planejada-direcao" type="symbol" layout={{
+            'symbol-placement': 'line',
+            'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 9, 120, 18, 190],
+            'text-field': '▶',
+            'text-font': ['Open Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9, 18, 14],
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': false,
+          }} paint={{ 'text-color': cores.planejada, 'text-halo-color': '#ffffff', 'text-halo-width': 2 }} />
         </Source>
       )}
 
-      {/* Ligação aproximada (sem polyline5 — linha tracejada longa) */}
-      {ligacaoAproximadaGeoJson && ligacaoAproximadaGeoJson.features.length > 0 && (
-        <Source id="rota-aproximada" type="geojson" data={ligacaoAproximadaGeoJson}>
-          <Layer
-            id="rota-aproximada-halo"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': '#ffffff',
-              'line-width': 6,
-              'line-opacity': 0.75,
-            }}
-          />
-          <Layer
-            id="rota-aproximada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.aproximada,
-              'line-width': 3.5,
-              'line-dasharray': [4, 3],
-            }}
-          />
+      {exibirReconstruido && reconstruidoGeoJson && reconstruidoGeoJson.features.length > 0 && (
+        <Source id="rota-reconstruida" type="geojson" data={reconstruidoGeoJson}>
+          <Layer id="rota-reconstruida-linha" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': cores.observada, 'line-width': 4, 'line-dasharray': [3, 2], 'line-opacity': 0.95,
+          }} />
+          <Layer id="rota-reconstruida-direcao" type="symbol" layout={{
+            'symbol-placement': 'line',
+            'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 9, 120, 18, 190],
+            'text-field': '▶',
+            'text-font': ['Open Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9, 18, 14],
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': false,
+          }} paint={{ 'text-color': cores.observada, 'text-halo-color': '#ffffff', 'text-halo-width': 2 }} />
         </Source>
       )}
 
-      {/* Trechos estimados do histórico (linha pontilhada) */}
-      {estimadoGeoJson && estimadoGeoJson.features.length > 0 && (
+      {exibirEstimado && estimadoGeoJson && estimadoGeoJson.features.length > 0 && (
         <Source id="rota-estimada" type="geojson" data={estimadoGeoJson}>
-          <Layer
-            id="rota-estimada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.estimada,
-              'line-width': 3.5,
-              'line-dasharray': [1, 2.5],
-            }}
-          />
+          <Layer id="rota-estimada-linha" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': cores.estimada, 'line-width': 3.5, 'line-dasharray': [1, 2.5],
+          }} />
+          <Layer id="rota-estimada-direcao" type="symbol" layout={{
+            'symbol-placement': 'line',
+            'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 9, 120, 18, 190],
+            'text-field': '▶',
+            'text-font': ['Open Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9, 18, 14],
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': false,
+          }} paint={{ 'text-color': cores.estimada, 'text-halo-color': '#ffffff', 'text-halo-width': 2 }} />
         </Source>
       )}
 
-      {/* Traço e ponto: os intervalos mantêm o planejado visível quando ambos coincidem. */}
-      {observadoGeoJson && observadoGeoJson.features.length > 0 && (
-        <Source id="rota-observada" type="geojson" data={observadoGeoJson}>
-          <Layer
-            id="rota-observada-halo"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': '#ffffff',
-              'line-width': LARGURA_HALO_OBSERVADO,
-              'line-opacity': 0.88,
-              'line-dasharray': TRACEJADO_HALO_OBSERVADO,
-            }}
-          />
-          <Layer
-            id="rota-observada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.observada,
-              'line-width': LARGURA_OBSERVADO,
-              'line-dasharray': TRACEJADO_OBSERVADO,
-            }}
-          />
-        </Source>
-      )}
-
-      {/* Checkpoints GPS independentes (os coincidentes com pins FSPH são unificados no card do pin) */}
-      {checkpointsIndependentes.map((cp) => {
-        const baixaPrecisao =
+      {/* Evidências GPS permanecem independentes dos pins planejados. */}
+      {checkpointsVisiveis.map((cp) => {
+        const baixaPrecisao = Boolean(cp.baixaPrecisao || (
           typeof cp.precisaoMetros === 'number' &&
-          cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS;
-        const horario = formatarHorarioCheckpoint(cp.horario);
+          cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS
+        ));
         const precisaoTexto =
           typeof cp.precisaoMetros === 'number' ? `±${Math.round(cp.precisaoMetros)}m` : null;
         const chave = `cp-${cp.id}`;
         const ativo = selecionado?.tipo === 'checkpoint' && selecionado.chave === chave;
+
+        const deslocamento = deslocamentoVisualCheckpoint(cp, checkpointsVisiveis, pontosComCoordenadas);
+        const periodico = cp.categoria === 'PONTO_PERIODICO' || cp.tipo === 'PONTO_PERIODICO';
 
         return (
           <Marker
@@ -262,16 +228,16 @@ export default function CamadasRotaMapa({
             latitude={cp.coordenadas.latitude}
             longitude={cp.coordenadas.longitude}
             anchor="center"
-            style={{ zIndex: ativo ? 30 : 10 }}
+            style={{ zIndex: ativo ? 50 : 25 }}
           >
-            <div className="relative flex items-center justify-center">
+            <div className="relative flex items-center justify-center" style={{ transform: `translate(${deslocamento.x}px, ${deslocamento.y}px)` }}>
               {ativo && (
                 <div
                   ref={dialogoAtivoRef}
                   tabIndex={-1}
                   role="dialog"
-                  aria-label={`Detalhes do checkpoint ${cp.rotulo}`}
-                  className="absolute bottom-full left-1/2 z-40 mb-2 w-56 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg focus:outline-none"
+                  aria-label={`Detalhes do registro GPS ${cp.rotulo}`}
+                  className={`absolute left-1/2 z-40 mb-2 w-56 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg focus:outline-none ${popupAbaixoDoMarcador ? 'top-full mt-2' : 'bottom-full'}`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="font-display leading-snug font-bold text-text">{cp.rotulo}</p>
@@ -288,9 +254,11 @@ export default function CamadasRotaMapa({
                     </button>
                   </div>
                   <p className="mt-1 text-[0.6875rem] text-text-secondary">
-                    Horário: <strong>{horario}</strong>
+                    Horário: <strong>{formatarDataHoraCheckpoint(cp.horario)}</strong>
                     {precisaoTexto ? ` · Precisão: ${precisaoTexto}` : ''}
                   </p>
+                  {cp.paradaId != null && <p className="mt-0.5 text-[0.6875rem] text-text-secondary">Parada vinculada a este histórico</p>}
+                  {cp.ordemSvoId != null && <p className="mt-0.5 text-[0.6875rem] text-text-secondary">Ordem vinculada a este histórico</p>}
                   {baixaPrecisao && (
                     <p className="mt-0.5 text-[0.6875rem] font-medium text-amber-800">
                       Círculo de incerteza exibido (&gt; {LIMITE_PRECISAO_CIRCULO_METROS}m)
@@ -305,26 +273,29 @@ export default function CamadasRotaMapa({
                   e.stopPropagation();
                   onSelecionar(ativo ? null : { tipo: 'checkpoint', chave }, e.currentTarget);
                 }}
-                title={`${cp.rotulo} (${horario}${precisaoTexto ? `, ${precisaoTexto}` : ''})`}
-                aria-label={`Checkpoint ${cp.rotulo}, ${horario}${precisaoTexto ? `, precisão ${precisaoTexto}` : ''}`}
+                title={`${cp.rotulo} (${formatarDataHoraCheckpoint(cp.horario)}${precisaoTexto ? `, ${precisaoTexto}` : ''})`}
+                aria-label={`${periodico ? 'Ponto periódico' : 'Checkpoint'} ${cp.rotulo}, ${formatarDataHoraCheckpoint(cp.horario)}${precisaoTexto ? `, precisão ${precisaoTexto}` : ''}`}
                 aria-expanded={ativo}
-                className={`h-4 w-4 cursor-pointer rounded-full border-2 border-white shadow-sm transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:outline-none ${ativo ? 'scale-125 ring-2 ring-primary' : ''}`}
+                data-baixa-precisao={baixaPrecisao || undefined}
+                className={`${periodico ? 'h-2.5 w-2.5' : 'inline-flex h-7 min-w-7 items-center justify-center px-1 text-[0.625rem] font-bold'} cursor-pointer rounded-full border-2 border-white shadow-sm transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:outline-none ${ativo ? 'scale-125 ring-2 ring-primary' : ''}`}
                 style={{
-                  backgroundColor: baixaPrecisao ? cores.estimada : cores.observada,
+                  backgroundColor: '#ffffff',
+                  color: cores.observada,
+                  borderColor: baixaPrecisao ? cores.estimada : cores.observada,
+                  borderStyle: baixaPrecisao ? 'dashed' : 'solid',
                 }}
-              />
+              >{periodico ? null : cp.simbolo ?? 'G'}</button>
             </div>
           </Marker>
         );
       })}
 
       {/* Pins FSPH oficiais (Origem, Paradas numeradas 1..N, Destino/Retorno) */}
-      {pontosComCoordenadas.map((ponto) => {
+      {exibirPontosRoteiro && pontosComCoordenadas.map((ponto) => {
         if (!ponto.coordenadas) return null;
         const corBadge = corBadgePonto(ponto, cores.planejada);
         const { chave, sigla } = ponto;
         const ativo = selecionado?.tipo === 'ponto' && selecionado.chave === chave;
-        const checkpointsAssociados = checkpointsPorPonto.get(chave) ?? [];
 
         return (
           <Marker
@@ -341,7 +312,7 @@ export default function CamadasRotaMapa({
                   tabIndex={-1}
                   role="dialog"
                   aria-label={`Detalhes do ponto ${ponto.rotulo}`}
-                  className="absolute bottom-full left-1/2 z-40 mb-2 w-64 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg focus:outline-none"
+                  className={`absolute left-1/2 z-40 mb-2 w-64 -translate-x-1/2 rounded-lg border border-border bg-surface p-2.5 text-left text-xs text-text shadow-lg focus:outline-none ${popupAbaixoDoMarcador ? 'top-full mt-2' : 'bottom-full'}`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <p className="font-display leading-snug font-bold text-text">{ponto.rotulo}</p>
@@ -367,34 +338,6 @@ export default function CamadasRotaMapa({
                     {ponto.coordenadas.longitude.toFixed(5)}
                   </p>
 
-                  {checkpointsAssociados.length > 0 && (
-                    <div className="mt-2 border-t border-border pt-2">
-                      {checkpointsAssociados.map((cp) => {
-                        const horario = formatarHorarioCheckpoint(cp.horario);
-                        const precisaoTexto =
-                          typeof cp.precisaoMetros === 'number'
-                            ? ` · ±${Math.round(cp.precisaoMetros)}m`
-                            : '';
-                        const baixaPrecisao =
-                          typeof cp.precisaoMetros === 'number' &&
-                          cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS;
-                        return (
-                          <div key={`unificado-${cp.id}`} className="mt-1 first:mt-0">
-                            <p className="text-[0.6875rem] font-semibold text-text">
-                              GPS: {cp.rotulo} ({horario}
-                              {precisaoTexto})
-                            </p>
-                            {baixaPrecisao && (
-                              <p className="text-[0.6875rem] font-medium text-amber-800">
-                                Círculo de incerteza exibido (&gt; {LIMITE_PRECISAO_CIRCULO_METROS}
-                                m)
-                              </p>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
               )}
 

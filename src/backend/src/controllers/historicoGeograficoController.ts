@@ -23,10 +23,21 @@ function criarHandlers(operacao: TipoOperacao) {
     async consultar(req: Request, res: Response): Promise<void> {
       const { id } = referenciaHistoricoSchema.parse({ operacao, id: req.params.id });
       const { cursor, limite } = queryHistoricoSchema.parse(req.query);
-      const resultado = await historicoGeograficoService.consultar(
-        { operacao, id, ...(cursor !== undefined ? { cursor } : {}), limite },
-        autorDaRequisicao(req),
-      );
+      const controle = new AbortController();
+      const cancelar = () => { if (!res.writableEnded) controle.abort(); };
+      req.once('aborted', cancelar);
+      res.once('close', cancelar);
+      let resultado;
+      try {
+        resultado = await historicoGeograficoService.consultar(
+          { operacao, id, ...(cursor !== undefined ? { cursor } : {}), limite },
+          autorDaRequisicao(req),
+          controle.signal,
+        );
+      } finally {
+        req.off('aborted', cancelar);
+        res.off('close', cancelar);
+      }
       aplicarCabecalhosPrivados(res);
       res.json(resultado);
     },
