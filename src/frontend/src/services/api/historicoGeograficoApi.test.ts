@@ -59,7 +59,25 @@ describe('historicoGeograficoApi (contrato da SCRUM-293)', () => {
     expect(h.execucaoEtapas).toEqual([]);
     expect(h.evidencias[1]).toMatchObject({ tipo: 'LACUNA', lacunaMotivo: 'PWA_SUSPENSO', lacunaFimEm: '2026-11-28T08:25:00.000Z' });
     expect(h.segmentos).toHaveLength(1);
+    expect(h.reconstrucaoRodoviaria).toEqual({ estado: 'DESATIVADO', trechos: [] });
     expect(h.proximoCursor).toBe('eyJ2IjoxfQ');
+  });
+
+  it('lê metadados do trecho rodoviário e rejeita confiança inválida', () => {
+    const trecho = {
+      id: 'reconstrucao-1', classificacao: 'RECONSTRUIDO', origemEstimativa: 'AMOSTRAS_DENSAS',
+      metodo: 'OSRM_MATCH', inicioEm: '2026-11-28T08:00:00.000Z', fimEm: '2026-11-28T08:10:00.000Z',
+      distanciaMetros: 2345, confianca: 0.92, geometria: '}_p~iF~ps|U_ulLnnqC_mqNvxq`',
+    };
+    const h = normalizarHistorico({
+      ...RESPOSTA,
+      reconstrucaoRodoviaria: { estado: 'DISPONIVEL', trechos: [trecho] },
+    });
+    expect(h.reconstrucaoRodoviaria).toEqual({ estado: 'DISPONIVEL', trechos: [trecho] });
+    expect(() => normalizarHistorico({
+      ...RESPOSTA,
+      reconstrucaoRodoviaria: { estado: 'DISPONIVEL', trechos: [{ ...trecho, confianca: 1.1 }] },
+    })).toThrow('Resposta inesperada');
   });
 
   it('execução das etapas: versão só com vínculo comprovado; identificadores e estados validados', () => {

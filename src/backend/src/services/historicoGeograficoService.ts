@@ -1,6 +1,7 @@
 import type { Knex } from 'knex';
 import type { z } from 'zod';
 import { parametrosCapturaPeriodica } from '../config/capturaPeriodicaGps';
+import { env } from '../config/env';
 import { AppError } from '../errors/AppError';
 import {
   carregarAutorizacaoTravada,
@@ -25,12 +26,15 @@ import {
 } from '../validators/historicoGeograficoSchemas';
 import type { TipoOperacao } from '../validators/viagemSchemas';
 import { classificarSegmentosPercurso } from './capturaPeriodicaGpsService';
+import { criarRoteadorHistoricoGps } from './historicoGpsRoteamento';
 import { consultarHistoricoGeografico } from './consultaHistoricoGeografico';
 import { consultarEstadoHistoricoGps } from './estadoHistoricoGps';
 import {
   exportarEvidenciasGeograficas,
   type ResultadoLeituraExportacao,
 } from './exportacaoHistoricoGeografico';
+
+const roteadorHistoricoGps = criarRoteadorHistoricoGps(env.historicoGpsRoteamento);
 
 type RevisaoInput = z.input<typeof revisaoHistoricoSchema>;
 type PontoSnapshotInput = z.input<typeof pontoSnapshotHistoricoSchema>;
@@ -1352,13 +1356,7 @@ async function avaliarRetencaoEBuscarEvidencias(
   // Recupera sob a mesma transação/autorização/retenção a última amostra de percurso <= cursor
   // para classificar exatamente uma vez o segmento de fronteira entre páginas consecutivas.
   let pontoAnterior: PontoAnteriorPagina | null = null;
-  if (
-    buscarContextoAnterior &&
-    cursor &&
-    rows.length > 0 &&
-    incluirPontos &&
-    estadoRetencao.permiteEstimativaDeLacuna
-  ) {
+  if (buscarContextoAnterior && cursor && rows.length > 0 && incluirPontos) {
     const { rows: [anterior] } = await trx.raw<{
       rows: Array<{
         tipo: 'PONTO' | 'LACUNA';
@@ -1450,11 +1448,10 @@ async function avaliarRetencaoEBuscarEvidencias(
 
 export function classificarSegmentosDaPagina(
   evidencias: EvidenciaInput[],
-  permiteEstimativaDeLacuna: boolean,
   pontoAnterior: PontoAnteriorPagina | null = null,
 ) {
   const amostras: AmostraPercursoGps[] = [];
-  if (pontoAnterior && permiteEstimativaDeLacuna) {
+  if (pontoAnterior) {
     amostras.push({
       tipo: 'PONTO',
       sequencia: 0,
@@ -1510,8 +1507,6 @@ export function classificarSegmentosDaPagina(
   }
   return classificarSegmentosPercurso(amostras, {
     intervaloMaximoSegundos: continuidadeConfigurada(),
-    permiteEstimativaDeLacuna,
-    incluirEstimativaLacuna: false,
   });
 }
 
@@ -1580,7 +1575,6 @@ export async function lerDetalheHistoricoAutorizadoSql(
     evidencias,
     segmentos: classificarSegmentosDaPagina(
       evidencias,
-      estadoRetencao.permiteEstimativaDeLacuna,
       pontoAnterior,
     ),
     proximoCursor,
@@ -1607,8 +1601,15 @@ export async function lerEvidenciasExportaveisSql(
 }
 
 export const historicoGeograficoService = {
-  consultar(entrada: unknown, autor: AutorHistorico) {
-    return consultarHistoricoGeografico(entrada, autor, lerDetalheHistoricoAutorizadoSql);
+  async consultar(entrada: unknown, autor: AutorHistorico, signal?: AbortSignal) {
+    const resultado = await consultarHistoricoGeografico(entrada, autor, lerDetalheHistoricoAutorizadoSql);
+    if (resultado.estadoEvidencias !== 'DISPONIVEL') return resultado;
+    const reconstrucaoRodoviaria = await roteadorHistoricoGps.reconstruir(resultado.evidencias, {
+      permiteEstimativaDeLacuna: resultado.estadoRetencao?.permiteEstimativaDeLacuna === true,
+      intervaloMaximoMs: env.historicoGpsRoteamento.intervaloMaximoMs,
+      signal,
+    });
+    return { ...resultado, reconstrucaoRodoviaria };
   },
 
   exportar(entrada: unknown, autor: AutorHistorico) {

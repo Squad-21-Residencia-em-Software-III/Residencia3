@@ -69,6 +69,23 @@ export type SegmentoHistorico =
   | { classificacao: 'LACUNA'; motivo: string; inicioEm: string; fimEm: string }
   | { classificacao: 'ESTIMADO'; inicioEm: string; fimEm: string; origem: CoordenadaMapa; destino: CoordenadaMapa };
 
+export type EstadoReconstrucaoHistorica = 'DESATIVADO' | 'RETENCAO' | 'SEM_EVIDENCIAS' | 'SEM_CORRESPONDENCIA' | 'PARCIAL' | 'DISPONIVEL';
+export interface TrechoRodoviarioHistorico {
+  id: string;
+  classificacao: 'RECONSTRUIDO' | 'ESTIMADO';
+  origemEstimativa: 'AMOSTRAS_DENSAS' | 'EVIDENCIAS_ESPARSAS' | 'LACUNA';
+  metodo: 'OSRM_MATCH' | 'OSRM_ROUTE';
+  inicioEm: string;
+  fimEm: string;
+  distanciaMetros: number;
+  confianca: number | null;
+  geometria: string;
+}
+export interface ReconstrucaoRodoviariaHistorica {
+  estado: EstadoReconstrucaoHistorica;
+  trechos: TrechoRodoviarioHistorico[];
+}
+
 export type EstadoRetencaoItem = 'DISPONIVEL' | 'NAO_REGISTRADO' | 'DESCARTADO_RETENCAO';
 
 export interface EstadoRetencao {
@@ -112,6 +129,7 @@ export interface HistoricoGeografico {
   /** Uma página (até `limite`), na ordem do servidor. Fora de `DISPONIVEL`, vem vazia. */
   evidencias: EvidenciaGeografica[];
   segmentos: SegmentoHistorico[];
+  reconstrucaoRodoviaria: ReconstrucaoRodoviariaHistorica;
   proximoCursor: string | null;
 }
 
@@ -187,6 +205,7 @@ const ORIGENS = ['GPS', 'DISPENSA', 'REGISTRO_ADMINISTRATIVO', 'EMERGENCIA'] as 
 const MOTIVOS = ['GPS_INDISPONIVEL', 'PWA_SUSPENSO', 'SEM_PERMISSAO_GPS', 'SINAL_PERDIDO'] as const;
 const ESTADOS_EVIDENCIAS = ['DISPONIVEL', 'SEM_DADOS', 'INDISPONIVEL', 'DESCARTADO'] as const;
 const ESTADOS_RETENCAO = ['DISPONIVEL', 'NAO_REGISTRADO', 'DESCARTADO_RETENCAO'] as const;
+const ESTADOS_RECONSTRUCAO = ['DESATIVADO', 'RETENCAO', 'SEM_EVIDENCIAS', 'SEM_CORRESPONDENCIA', 'PARCIAL', 'DISPONIVEL'] as const;
 
 function revisao(v: unknown): RevisaoRoteiro {
   const r = obj(v);
@@ -272,6 +291,33 @@ function execucaoEtapa(v: unknown): ExecucaoEtapa {
   };
 }
 
+function reconstruirRodoviaria(v: unknown): ReconstrucaoRodoviariaHistorica {
+  const r = obj(v);
+  return {
+    estado: umDe(r.estado, ESTADOS_RECONSTRUCAO),
+    trechos: lista(r.trechos).map((bruto) => {
+      const t = obj(bruto);
+      if (typeof t.id !== 'string' || !t.id || typeof t.geometria !== 'string' || t.geometria.length < 4 ||
+          t.geometria.length > 256 * 1024 || typeof t.distanciaMetros !== 'number' ||
+          !Number.isSafeInteger(t.distanciaMetros) || t.distanciaMetros < 0 ||
+          (t.confianca !== null && (typeof t.confianca !== 'number' || !Number.isFinite(t.confianca) || t.confianca < 0 || t.confianca > 1))) {
+        throw inesperada();
+      }
+      return {
+        id: t.id,
+        classificacao: umDe(t.classificacao, ['RECONSTRUIDO', 'ESTIMADO'] as const),
+        origemEstimativa: umDe(t.origemEstimativa, ['AMOSTRAS_DENSAS', 'EVIDENCIAS_ESPARSAS', 'LACUNA'] as const),
+        metodo: umDe(t.metodo, ['OSRM_MATCH', 'OSRM_ROUTE'] as const),
+        inicioEm: iso(t.inicioEm),
+        fimEm: iso(t.fimEm),
+        distanciaMetros: t.distanciaMetros,
+        confianca: t.confianca as number | null,
+        geometria: t.geometria,
+      };
+    }),
+  };
+}
+
 export function normalizarHistorico(dados: unknown): HistoricoGeografico {
   const d = obj(dados);
   const estadoEvidencias = umDe(d.estadoEvidencias, ESTADOS_EVIDENCIAS);
@@ -294,6 +340,9 @@ export function normalizarHistorico(dados: unknown): HistoricoGeografico {
     },
     evidencias: disponivel ? lista(d.evidencias).map(evidencia) : [],
     segmentos: disponivel ? lista(d.segmentos).map(segmento) : [],
+    reconstrucaoRodoviaria: disponivel
+      ? (d.reconstrucaoRodoviaria === undefined ? { estado: 'DESATIVADO', trechos: [] } : reconstruirRodoviaria(d.reconstrucaoRodoviaria))
+      : { estado: 'SEM_EVIDENCIAS', trechos: [] },
     proximoCursor: disponivel && typeof cursor === 'string' ? cursor : null,
   };
 }

@@ -226,6 +226,22 @@ export const execucaoEtapaHistoricoSchema = z.object({
 
 export type ExecucaoEtapaHistorico = z.infer<typeof execucaoEtapaHistoricoSchema>;
 
+const reconstrucaoRodoviariaSchema = z.object({
+  estado: z.enum(['DESATIVADO', 'RETENCAO', 'SEM_EVIDENCIAS', 'SEM_CORRESPONDENCIA', 'PARCIAL', 'DISPONIVEL'])
+    .default('DESATIVADO'),
+  trechos: z.array(z.object({
+    id: z.string().min(1).max(96),
+    classificacao: z.enum(['RECONSTRUIDO', 'ESTIMADO']),
+    origemEstimativa: z.enum(['AMOSTRAS_DENSAS', 'EVIDENCIAS_ESPARSAS', 'LACUNA']),
+    metodo: z.enum(['OSRM_MATCH', 'OSRM_ROUTE']),
+    inicioEm: z.iso.datetime({ offset: true }),
+    fimEm: z.iso.datetime({ offset: true }),
+    distanciaMetros: z.number().int().nonnegative(),
+    confianca: z.number().min(0).max(1).nullable(),
+    geometria: z.string().min(4).max(256 * 1024),
+  })).max(100).default([]),
+});
+
 export const detalheHistoricoSchema = z
   .object({
     deslocamentoId: z.number().int().positive().nullable().optional(),
@@ -237,12 +253,13 @@ export const detalheHistoricoSchema = z
     estadoRetencao: estadoRetencaoHistoricoSchema.optional(),
     evidencias: z.array(evidenciaGeograficaSchema).max(100),
     segmentos: z.array(segmentoHistoricoSchema).default([]),
+    reconstrucaoRodoviaria: reconstrucaoRodoviariaSchema.default({ estado: 'DESATIVADO', trechos: [] }),
     proximoCursor: cursorHistoricoSchema.nullable(),
   })
   .transform((dado) =>
     dado.estadoEvidencias === 'DISPONIVEL'
       ? dado
-      : { ...dado, evidencias: [], segmentos: [], proximoCursor: null },
+      : { ...dado, evidencias: [], segmentos: [], reconstrucaoRodoviaria: { estado: 'SEM_EVIDENCIAS', trechos: [] }, proximoCursor: null },
   );
 
 export type DetalheHistorico = z.infer<typeof detalheHistoricoSchema>;

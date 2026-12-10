@@ -57,11 +57,11 @@ describe('Contrato de amostras SCRUM-291', () => {
 });
 
 describe('Representações históricas SCRUM-291', () => {
-  it('separa ligação visual, lacuna e estimativa, sem inferir permanência', () => {
+  it('separa ligação visual e lacuna sem produzir estimativa geométrica local', () => {
     const segmentos = classificarSegmentosPercurso([distante, seguinte, ponto], {
-      intervaloMaximoSegundos: 120, incluirEstimativaLacuna: true,
+      intervaloMaximoSegundos: 120,
     });
-    expect(segmentos.map((item) => item.classificacao)).toEqual(['LIGACAO_VISUAL', 'LACUNA', 'ESTIMADO']);
+    expect(segmentos.map((item) => item.classificacao)).toEqual(['LIGACAO_VISUAL', 'LACUNA']);
     expect(segmentos.every((item) => item.provaDePresenca === false)).toBe(true);
   });
 
@@ -69,9 +69,12 @@ describe('Representações históricas SCRUM-291', () => {
     expect(classificarSegmentosPercurso([ponto, lacuna, distante], { intervaloMaximoSegundos: 1000 }))
       .toEqual([{ classificacao: 'LACUNA', provaDePresenca: false, motivo: lacuna.motivo,
         inicioEm: lacuna.inicioEm, fimEm: lacuna.fimEm }]);
-    expect(classificarSegmentosPercurso([ponto, lacuna, seguinte, distante], {
-      intervaloMaximoSegundos: 1000, incluirEstimativaLacuna: true, permiteEstimativaDeLacuna: false,
-    })).toEqual([expect.objectContaining({ classificacao: 'LACUNA', motivo: lacuna.motivo })]);
+    const aposSuspensao = classificarSegmentosPercurso([ponto, lacuna, seguinte, distante], {
+      intervaloMaximoSegundos: 1000,
+    });
+    expect(aposSuspensao[0]).toMatchObject({ classificacao: 'LACUNA', motivo: lacuna.motivo });
+    expect(aposSuspensao).toHaveLength(2);
+    expect(aposSuspensao[1]).toMatchObject({ classificacao: 'LIGACAO_VISUAL', inicioEm: seguinte.capturadoEm });
 
     expect(classificarSegmentosPercurso([ponto, seguinte])[0])
       .toMatchObject({ classificacao: 'LACUNA', motivo: 'CONTINUIDADE_INDETERMINADA' });
@@ -102,6 +105,32 @@ describe('Representações históricas SCRUM-291', () => {
     });
   });
 
+  it('omite somente a linha de comprimento zero entre coordenadas iguais em intervalo curto', () => {
+    const mesmaCoordenada = { ...seguinte, coordenadas: ponto.coordenadas, capturadoEm: '2026-11-29T10:00:30.000Z' };
+    expect(classificarSegmentosPercurso([ponto, mesmaCoordenada], { intervaloMaximoSegundos: 120 })).toEqual([]);
+  });
+
+  it('preserva lacuna longa mesmo quando as coordenadas permanecem iguais', () => {
+    const mesmaCoordenada = { ...seguinte, coordenadas: ponto.coordenadas, capturadoEm: '2026-11-29T11:00:00.000Z' };
+    const segmentos = classificarSegmentosPercurso([ponto, mesmaCoordenada], { intervaloMaximoSegundos: 120 });
+    expect(segmentos).toEqual([expect.objectContaining({
+      classificacao: 'LACUNA', motivo: 'INTERVALO_EXCEDIDO', inicioEm: ponto.capturadoEm, fimEm: mesmaCoordenada.capturadoEm,
+    })]);
+  });
+
+  it('marca continuidade indeterminada entre coordenadas iguais sem limite configurado', () => {
+    const mesmaCoordenada = { ...seguinte, coordenadas: ponto.coordenadas };
+    expect(classificarSegmentosPercurso([ponto, mesmaCoordenada])).toEqual([expect.objectContaining({
+      classificacao: 'LACUNA', motivo: 'CONTINUIDADE_INDETERMINADA',
+    })]);
+  });
+
+  it('mantém uma suspensão registrada entre posições iguais', () => {
+    const mesmaCoordenada = { ...seguinte, coordenadas: ponto.coordenadas, capturadoEm: '2026-11-29T10:01:00.000Z' };
+    const segmentos = classificarSegmentosPercurso([ponto, lacuna, mesmaCoordenada], { intervaloMaximoSegundos: 120 });
+    expect(segmentos).toEqual([expect.objectContaining({ classificacao: 'LACUNA', motivo: 'PWA_SUSPENSO' })]);
+  });
+
   it('considera checkpoints GPS para classificar ligações ao início e ao fim da captura periódica', () => {
     const recursosOriginais = env.recursosOperacionais;
     env.recursosOperacionais = carregarRecursosOperacionais({ CAPTURA_PERIODICA_GPS_ATIVA: 'true' });
@@ -130,15 +159,39 @@ describe('Representações históricas SCRUM-291', () => {
     const doCheckpoint = classificarSegmentosDaPagina([
       checkpoint('saida', 'SAIDA', '2026-11-29T10:00:00.000Z', 0),
       periodic,
-    ], true);
+    ]);
     const aoCheckpoint = classificarSegmentosDaPagina([
       periodic,
       checkpoint('final', 'FINAL', '2026-11-29T10:02:00.000Z', 0.002),
-    ], true);
+    ]);
 
     expect(doCheckpoint).toEqual([expect.objectContaining({ classificacao: 'LIGACAO_VISUAL', origem: { latitude: 0, longitude: 0 } })]);
     expect(aoCheckpoint).toEqual([expect.objectContaining({ classificacao: 'LIGACAO_VISUAL', destino: { latitude: 0, longitude: 0.002 } })]);
     env.recursosOperacionais = recursosOriginais;
+  });
+
+  it('classifica a fronteira entre páginas com posições repetidas', () => {
+    const anterior = { capturadoEm: ponto.capturadoEm, coordenadas: ponto.coordenadas, precisaoMetros: 10 };
+    const atual = evidenciaGeograficaSchema.parse({
+      id: 'pagina-seguinte', tipo: 'PONTO_PERIODICO', marco: null, origem: null,
+      versaoRoteiro: null, paradaId: null, ordemSvoId: null, baixaPrecisao: false, ocorridoEm: null,
+      capturadoEm: '2026-11-29T10:10:00.000Z', recebidoEm: '2026-11-29T10:10:01.000Z',
+      lacunaInicioEm: null, lacunaFimEm: null, lacunaMotivo: null,
+      coordenadas: ponto.coordenadas, precisaoMetros: 10,
+    });
+    const recursosOriginais = env.recursosOperacionais;
+    const continuidadeOriginal = process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+    env.recursosOperacionais = carregarRecursosOperacionais({ CAPTURA_PERIODICA_GPS_ATIVA: 'true' });
+    process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = '120';
+    try {
+      expect(classificarSegmentosDaPagina([atual], anterior)).toEqual([expect.objectContaining({
+        classificacao: 'LACUNA', motivo: 'INTERVALO_EXCEDIDO', inicioEm: ponto.capturadoEm, fimEm: atual.capturadoEm,
+      })]);
+    } finally {
+      env.recursosOperacionais = recursosOriginais;
+      if (continuidadeOriginal === undefined) delete process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS;
+      else process.env.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS = continuidadeOriginal;
+    }
   });
 });
 

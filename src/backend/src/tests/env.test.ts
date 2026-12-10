@@ -142,6 +142,35 @@ describe('Configuração de CORS, proxy e cookie (env)', () => {
   });
 });
 
+describe('Configuração segura do roteamento histórico GPS', () => {
+  const base = {
+    HISTORICO_GPS_ROTEAMENTO_AUTORIZADO: 'true',
+    HISTORICO_GPS_ROTEAMENTO_URL: 'https://osrm.institucional.example/osrm',
+  };
+
+  it('fica desativado por padrão e exige URL institucional ao habilitar', () => {
+    expect(carregar().historicoGpsRoteamento).toMatchObject({ ativo: false, baseUrl: null, timeoutMs: 3500 });
+    expect(() => carregar({ HISTORICO_GPS_ROTEAMENTO_AUTORIZADO: 'true' })).toThrow('HISTORICO_GPS_ROTEAMENTO_URL');
+    expect(() => carregar({ HISTORICO_GPS_ROTEAMENTO_AUTORIZADO: 'yes' })).toThrow('HISTORICO_GPS_ROTEAMENTO_AUTORIZADO');
+  });
+
+  it('aceita apenas endpoint institucional HTTPS, bloqueia instâncias públicas e respeita timeout', () => {
+    expect(carregar(base).historicoGpsRoteamento).toMatchObject({
+      ativo: true, baseUrl: 'https://osrm.institucional.example/osrm', timeoutMs: 3500,
+    });
+    for (const url of [
+      'http://osrm.institucional.example',
+      'https://router.project-osrm.org',
+      'https://routing.openstreetmap.de/routed-car',
+      'https://usuario:senha@osrm.institucional.example',
+      'https://osrm.institucional.example?token=segredo',
+    ]) {
+      expect(() => carregar({ ...base, HISTORICO_GPS_ROTEAMENTO_URL: url })).toThrow('HISTORICO_GPS_ROTEAMENTO_URL');
+    }
+    expect(carregar({ ...base, REQUEST_TIMEOUT_MS: '2000' }).historicoGpsRoteamento.timeoutMs).toBe(1500);
+  });
+});
+
 describe('Limites de requisição e tempo (env)', () => {
   it('aplica os padrões e desliga os limites gerais apenas nos testes automatizados', () => {
     expect(carregar()).toMatchObject({

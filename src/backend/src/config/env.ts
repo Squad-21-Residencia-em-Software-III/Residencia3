@@ -173,6 +173,42 @@ function limitesAtivos(valor: string | undefined, nodeEnv: string, producao: boo
   return valor === 'on';
 }
 
+function configuracaoRoteamentoHistoricoGps(origem: Origem, limiteMs: number) {
+  const habilitado = (origem.HISTORICO_GPS_ROTEAMENTO_AUTORIZADO ?? '').trim() || 'false';
+  if (habilitado !== 'true' && habilitado !== 'false') {
+    throw new Error('HISTORICO_GPS_ROTEAMENTO_AUTORIZADO deve ser true ou false');
+  }
+  const endereco = (origem.HISTORICO_GPS_ROTEAMENTO_URL ?? '').trim();
+  let baseUrl: string | null = null;
+  if (endereco) {
+    let url: URL | undefined;
+    try { url = new URL(endereco); } catch { url = undefined; }
+    const provedoresPublicos = new Set([
+      'routing.openstreetmap.de', 'router.project-osrm.org', 'router.openstreetmap.org', 'router.osrm.fr',
+    ]);
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash ||
+        provedoresPublicos.has(url.hostname.toLowerCase())) {
+      throw new Error('HISTORICO_GPS_ROTEAMENTO_URL deve ser uma instância OSRM institucional/self-hosted em HTTPS');
+    }
+    baseUrl = url.toString().replace(/\/$/, '');
+  }
+  if (habilitado === 'true' && !baseUrl) {
+    throw new Error('HISTORICO_GPS_ROTEAMENTO_URL é obrigatória quando o roteamento de histórico está autorizado');
+  }
+  return {
+    ativo: habilitado === 'true',
+    baseUrl,
+    timeoutMs: Math.min(3500, limiteMs),
+    intervaloMaximoMs: inteiroNaFaixa(
+      'CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS',
+      origem.CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS,
+      120,
+      1,
+      86400,
+    ) * 1000,
+  };
+}
+
 // Fotos do odômetro (SCRUM-208/209, docs/evidencias-odometro.md).
 // desativado: as rotas de foto respondem 503 e iniciar/finalizar funcionam como antes.
 // local: arquivos numa pasta do servidor (desenvolvimento, testes ou disco persistente montado).
@@ -488,6 +524,7 @@ export function carregarEnv(origem: Origem = process.env) {
         'MAPAS_ORCAMENTO_MS', origem.MAPAS_ORCAMENTO_MS, Math.min(10500, maximoMapasMs), 200, maximoMapasMs,
       ),
     },
+    historicoGpsRoteamento: configuracaoRoteamentoHistoricoGps(origem, maximoMapasMs),
     ...configuracaoEvidenciasOdometro(origem, nodeEnv),
     ...configuracaoWebPush(origem),
     recursosOperacionais,

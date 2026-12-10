@@ -81,7 +81,7 @@ const photonSchema = z.object({
   })).max(5),
 });
 
-function polyline5Valida(geometria: string): boolean {
+export function polyline5Valida(geometria: string): boolean {
   let valor = 0;
   let shift = 0;
   const acumuladas = [0, 0] as [number, number];

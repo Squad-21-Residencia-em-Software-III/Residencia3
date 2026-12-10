@@ -59,6 +59,7 @@ function historico(parcial: Partial<HistoricoGeografico> = {}): HistoricoGeograf
     estadoRetencao: null,
     evidencias: [],
     segmentos: [],
+    reconstrucaoRodoviaria: { estado: 'DESATIVADO', trechos: [] },
     proximoCursor: null,
     ...parcial,
   };
@@ -99,7 +100,7 @@ describe('camadas do histórico', () => {
       expect.objectContaining({ rotulo: 'Ponto periódico', tipo: 'PONTO_PERIODICO', horario: h(40) }),
       expect.objectContaining({ rotulo: 'Finalização do deslocamento (baixa precisão)', simbolo: 'F', tipo: 'FINAL', precisaoMetros: 200, baixaPrecisao: true }),
     ]);
-    expect(camadas.rotaEstimada).toBeNull();
+    expect(camadas.trechos).toEqual([]);
   });
 
   it('dois pontos separados por intervalo excedido (lacuna só no segmento) não ganham linha', () => {
@@ -114,7 +115,7 @@ describe('camadas do histórico', () => {
     expect(camadas.checkpoints).toHaveLength(2);
   });
 
-  it('ligações visuais consecutivas formam uma linha; a lacuna quebra a sequência', () => {
+  it('ignora ligações visuais históricas e não fabrica linhas a partir de coordenadas', () => {
     const [a, b, d, e, f] = [c(1, 1), c(1, 2), c(1, 3), c(1, 4), c(1, 5)];
     const camadas = camadasDoHistorico(
       [ponto('PONTO_PERIODICO', h(0), a), ponto('PONTO_PERIODICO', h(1), b), ponto('PONTO_PERIODICO', h(2), d),
@@ -126,16 +127,13 @@ describe('camadas do histórico', () => {
         ligacao(20, 21, e, f),
       ],
     );
-    expect(camadas.trechos).toEqual([
-      { id: 'ligacao-1', tipo: 'OBSERVADO', pontos: [a, b, d] },
-      { id: 'ligacao-2', tipo: 'OBSERVADO', pontos: [e, f] },
-    ]);
-    // Amostras usadas na linha continuam acessíveis como marcadores próprios.
+    expect(camadas.trechos).toEqual([]);
+    // Cada amostra segue acessível como marcador próprio, sem linha geométrica local.
     expect(camadas.checkpoints).toHaveLength(5);
     expect(camadas.lacunas).toEqual([{ id: 'lacuna-1', inicioEm: h(2), fimEm: h(20), motivo: 'continuidade não confirmada', origem: 'INFERIDA' }]);
   });
 
-  it('trecho estimado aparece como estimado; lacuna repetida (evidência e segmento) entra uma vez', () => {
+  it('ignora segmento estimado legado; lacuna repetida (evidência e segmento) entra uma vez', () => {
     const camadas = camadasDoHistorico(
       [ponto('LACUNA', null, null, { lacunaInicioEm: h(1), lacunaFimEm: h(9), lacunaMotivo: 'SINAL_PERDIDO' })],
       [
@@ -143,7 +141,7 @@ describe('camadas do histórico', () => {
         { classificacao: 'ESTIMADO', inicioEm: h(1), fimEm: h(9), origem: c(1, 2), destino: c(1, 3) },
       ],
     );
-    expect(camadas.trechos).toEqual([{ id: 'estimado-1', tipo: 'ESTIMADO', pontos: [c(1, 2), c(1, 3)] }]);
+    expect(camadas.trechos).toEqual([]);
     expect(camadas.lacunas).toEqual([{ id: 'lacuna-1', inicioEm: h(1), fimEm: h(9), motivo: 'sinal perdido', origem: 'REGISTRADA' }]);
   });
 
@@ -170,7 +168,7 @@ describe('camadas do histórico', () => {
     ]);
   });
 
-  it('reconstrói linhas locais só com permissão de retenção e mantém a lacuna visível', () => {
+  it('mantém lacunas e checkpoints sem gerar uma reconstrução geométrica local', () => {
     const a = c(-10.9, -37.0);
     const b = c(-10.91, -37.01);
     const evidencias = [
@@ -179,21 +177,41 @@ describe('camadas do histórico', () => {
       ponto('PONTO_PERIODICO', h(4), b),
     ];
 
-    expect(camadasDoHistorico(evidencias).rotaEstimada).toBeNull();
-    const comPermissao = camadasDoHistorico(evidencias, [], true);
-    expect(comPermissao.rotaEstimada).toEqual([[a, b]]);
-    expect(comPermissao.lacunas).toEqual([
+    const camadas = camadasDoHistorico(evidencias);
+    expect(camadas.trechos).toEqual([]);
+    expect(camadas.checkpoints).toHaveLength(2);
+    expect(camadas.lacunas).toEqual([
       { id: 'lacuna-1', inicioEm: h(1), fimEm: h(3), motivo: 'sinal perdido', origem: 'REGISTRADA' },
     ]);
   });
 
-  it('não cria linha estimada com amostra única ou coordenada inválida', () => {
-    expect(camadasDoHistorico([ponto('PONTO_PERIODICO', h(0), c(1, 1))], [], true).rotaEstimada).toEqual([]);
-    expect(camadasDoHistorico([
-      ponto('PONTO_PERIODICO', h(0), c(91, 1)),
-      ponto('PONTO_PERIODICO', h(1), c(1, 1)),
-      ponto('PONTO_PERIODICO', h(2), c(1, 2)),
-    ], [], true).rotaEstimada).toEqual([[c(1, 1), c(1, 2)]]);
+  it('decodifica apenas geometrias rodoviárias recebidas do servidor', () => {
+    const geometria = '_p~iF~ps|U_ulLnnqC_mqNvxq`@';
+    const camadas = camadasDoHistorico([], [], {
+      estado: 'DISPONIVEL',
+      trechos: [{
+        id: 'rota-sintetica', classificacao: 'RECONSTRUIDO', origemEstimativa: 'AMOSTRAS_DENSAS',
+        metodo: 'OSRM_MATCH', inicioEm: h(0), fimEm: h(2), distanciaMetros: 12000,
+        confianca: 0.93, geometria,
+      }],
+    });
+    expect(camadas.trechos).toEqual([expect.objectContaining({
+      id: 'rota-sintetica', tipo: 'RECONSTRUIDO', metodo: 'OSRM_MATCH', confianca: 0.93,
+      pontos: [c(38.5, -120.2), c(40.7, -120.95), c(43.252, -126.453)],
+    })]);
+    expect(camadas.estadoReconstrucao).toBe('DISPONIVEL');
+  });
+
+  it('rebaixa estado quando a geometria recebida não pode ser decodificada', () => {
+    const camadas = camadasDoHistorico([], [], {
+      estado: 'DISPONIVEL', trechos: [{
+        id: 'rota-invalida', classificacao: 'ESTIMADO', origemEstimativa: 'EVIDENCIAS_ESPARSAS',
+        metodo: 'OSRM_ROUTE', inicioEm: h(0), fimEm: h(1), distanciaMetros: 1000, confianca: null,
+        geometria: 'inválida',
+      }],
+    });
+    expect(camadas.trechos).toEqual([]);
+    expect(camadas.estadoReconstrucao).toBe('SEM_CORRESPONDENCIA');
   });
 });
 

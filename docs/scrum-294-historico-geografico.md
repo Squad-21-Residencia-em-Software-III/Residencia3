@@ -15,7 +15,7 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
   - rota da versão usada na execução, salva, sem nova consulta ao provedor;
   - checkpoints com o marco (saída, parada, chegada, entrega, finalização), horário e círculo de precisão acima de 150 m;
   - marcadores próprios para cada checkpoint e ponto periódico, mesmo quando coincidem com pins planejados ou participam de uma linha; a linha do tempo permite selecionar cada ponto e centralizar o mapa;
-  - linhas observadas classificadas pelo servidor e reconstrução geométrica local somente quando `estadoRetencao.permiteEstimativaDeLacuna` permite;
+  - geometrias rodoviárias de histórico calculadas exclusivamente no backend, se houver autorização institucional, provedor disponível e retenção compatível;
   - lacunas registradas e inferidas exibidas separadamente; nunca são apresentadas como deslocamentos confirmados.
 - **Versão desconhecida:** sem `versaoUtilizada` (ou com uma versão que não está na lista), o mapa mostra o último planejamento como "planejamento disponível", sem o estado das paradas e sem o selo "Usada na execução".
 - **Execução das etapas:** cada parada (ADM) ou coleta e entrega (SVO), com estado, horário e versão em que foi executada. A versão e o endereço só aparecem com vínculo comprovado pelo servidor (`CHECKPOINT` ou `SNAPSHOT`); sem isso, "versão da execução não identificada". Assim, uma parada feita na v1 e revisada na v2 mostra o endereço da v1. Uma parada pendente que saiu do roteiro numa revisão (está numa versão e não está na última) aparece como "Parada removida do roteiro", com a versão em que saiu, sem número: o número é a posição no roteiro executado. Pendente que continuou no roteiro segue numerada, como "pendente · sem execução".
@@ -24,14 +24,16 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 - **Estados do servidor:** sem dados (viagem antiga), indisponível e descartado pela retenção (12 meses), cada um com explicação. Nos três, a exportação não é oferecida.
 - **Exportar CSV:** só Administrador e gestor da operação (Q56). O servidor audita.
 
-## Linhas do mapa (contrato da 293)
+## Geometrias do histórico GPS
 
-- **Ligação observada:** só `LIGACAO_VISUAL` classificada pelo servidor vira linha verde tracejada; ligações contíguas são agrupadas. A legenda diz "Ligação entre pontos registrados (não comprova o trajeto)", pois `provaDePresenca` é falso.
-- **`ESTIMADO` recebido do servidor:** continua rotulado como estimativa e nunca como percurso observado.
-- **Reconstrução geométrica local:** quando o servidor permite, o cliente conecta posições GPS ainda disponíveis em segmentos retos locais. Não consulta OSRM nem outro provedor, não tenta recuperar coordenadas descartadas, não altera o banco e não representa o traçado rodoviário. A legenda e o aviso identificam a linha como aproximada e não probatória.
-- **Lacunas:** evidência `LACUNA`, `LACUNA` classificada pelo servidor, `INTERVALO_EXCEDIDO` e `CONTINUIDADE_INDETERMINADA` permanecem na linha do tempo com origem registrada/inferida. A reconstrução visual não apaga esses períodos. Sem início ou fim, o horário permanece ausente; nada é calculado a partir dos vizinhos.
-- **Amostras:** todos os pontos periódicos permanecem como marcadores com horário e precisão, mesmo quando usados em linhas observadas ou estimadas. Checkpoints GPS também são marcadores próprios. A separação visual de pontos próximos é apenas um deslocamento em pixels; as coordenadas originais continuam no popup.
-- **Controles de camada:** o mapa permite ocultar/mostrar de forma independente pins do roteiro, linha planejada, ligações observadas, estimativas, checkpoints e pontos periódicos. A linha do tempo continua completa.
+- **Modo seguro padrão:** `HISTORICO_GPS_ROTEAMENTO_AUTORIZADO=false`. Evidências originais e lacunas aparecem normalmente; o sistema não inventa uma linha reta nem envia coordenadas históricas ao OSRM público.
+- **Autorização específica:** o proxy de mapas de planejamento não concede autorização para transferir histórico GPS. Só habilite após autorização institucional para esse tratamento e configure uma instância OSRM institucional/self-hosted HTTPS em `HISTORICO_GPS_ROTEAMENTO_URL`. A URL pública do FOSSGIS/OSRM é rejeitada. A consulta não envia nomes ou identificadores da viagem, não grava cache e não registra coordenadas em logs.
+- **Percurso reconstruído:** grupos contínuos com amostras periódicas densas usam OSRM Match, em ordem cronológica e com os timestamps e raios reais das amostras. Correspondências sem associação, descontínuas ou abaixo da confiança mínima de 0,70 são descartadas ou marcadas como parciais.
+- **Trecho estimado:** grupos esparsos usam OSRM Route na ordem das evidências elegíveis. Intervalos excedidos e lacunas registradas podem receber um trecho separado apenas quando `estadoRetencao.permiteEstimativaDeLacuna` permite. Route não prova qual caminho foi percorrido.
+- **Sem fallback local:** `LIGACAO_VISUAL` e segmentos `ESTIMADO` legados não são desenhados. Geometrias históricas só são linhas quando retornadas pelo adaptador rodoviário autorizado; indisponibilidade deixa pontos, sequência e avisos visíveis, sem linha substituta.
+- **Lacunas:** evidência `LACUNA`, `INTERVALO_EXCEDIDO` e `CONTINUIDADE_INDETERMINADA` permanecem na linha do tempo, mesmo quando existe uma estimativa separada. Sem início ou fim, o horário permanece ausente; nada é calculado a partir dos vizinhos.
+- **Amostras:** todos os pontos GPS disponíveis permanecem como marcadores próprios com horário e precisão, mesmo se usados no Route/Match. A separação visual de pontos próximos é apenas um deslocamento em pixels; coordenadas originais e vínculos autorizados não são substituídos pela geometria.
+- **Controles de camada:** pins do roteiro, rota planejada salva, percurso reconstruído, trechos estimados, checkpoints e pontos periódicos são independentes. Círculos de incerteza acompanham a camada do registro correspondente. A timeline continua completa e pode reativar a camada ao selecionar um ponto.
 
 ## Paginação e retenção
 
@@ -61,7 +63,8 @@ O cliente (`historicoGeograficoApi.ts`) confere a resposta do `detalheHistoricoS
 - pontos planejados com `paradaId`, `ordemSvoId` e `estadoLocal`;
 - evidências com `versaoRoteiro`, `paradaId` e `ordemSvoId`;
 - `execucaoEtapas` (`estadoOperacional`, `realizadaEm`, `versaoExecucao`, `vinculoExecucao`, `estadoLocal`); versão com vínculo `INDETERMINADO` ou `NAO_APLICAVEL` é descartada;
-- `estadoRetencao.permiteEstimativaDeLacuna`.
+- `estadoRetencao.permiteEstimativaDeLacuna`;
+- `reconstrucaoRodoviaria` (`estado`, trechos codificados em polyline5, método Route/Match, intervalo, distância e confiança), presente somente na consulta autorizada pelo backend.
 
 ## Validação com HTTP real
 

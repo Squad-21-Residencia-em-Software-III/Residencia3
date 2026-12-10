@@ -89,12 +89,18 @@ export interface CheckpointGpsMapa {
   tipo?: TipoCheckpointGps;
 }
 
-export type TipoTrechoHistorico = 'OBSERVADO' | 'ESTIMADO';
+export type TipoTrechoHistorico = 'RECONSTRUIDO' | 'ESTIMADO';
 
 export interface TrechoHistoricoMapa {
   id: string;
   tipo: TipoTrechoHistorico;
   pontos: CoordenadaMapa[];
+  origemEstimativa: 'AMOSTRAS_DENSAS' | 'EVIDENCIAS_ESPARSAS' | 'LACUNA';
+  metodo: 'OSRM_MATCH' | 'OSRM_ROUTE';
+  inicioEm: string;
+  fimEm: string;
+  distanciaMetros: number;
+  confianca: number | null;
 }
 
 export interface LacunaGpsMapa {
@@ -109,9 +115,7 @@ export interface HistoricoGeograficoMapa {
   checkpoints?: CheckpointGpsMapa[];
   trechos?: TrechoHistoricoMapa[];
   lacunas?: LacunaGpsMapa[];
-  /** Linhas geométricas locais, derivadas apenas de evidências GPS válidas. */
-  rotaEstimada?: CoordenadaMapa[][] | null;
-  permiteEstimativaDeLacuna?: boolean;
+  estadoReconstrucao?: 'DESATIVADO' | 'RETENCAO' | 'SEM_EVIDENCIAS' | 'SEM_CORRESPONDENCIA' | 'PARCIAL' | 'DISPONIVEL';
 }
 
 export interface OdometroRotaMapa {

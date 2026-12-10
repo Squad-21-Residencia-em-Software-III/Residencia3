@@ -10,14 +10,6 @@ import {
   type GeoJsonFeatureCollectionPoligonos,
 } from '../../utils/geometriaRota';
 
-const LARGURA_OBSERVADO = 4.5;
-const LARGURA_HALO_OBSERVADO = 7.5;
-const TRACEJADO_OBSERVADO = [4, 4, 1, 4];
-// MapLibre mede o tracejado em unidades da largura de cada linha.
-const TRACEJADO_HALO_OBSERVADO = TRACEJADO_OBSERVADO.map(
-  (parte) => parte * LARGURA_OBSERVADO / LARGURA_HALO_OBSERVADO,
-);
-
 export interface PontoRotaNormalizado extends PontoRotaMapa {
   chave: string;
   sigla: string;
@@ -32,16 +24,15 @@ export interface CamadasRotaMapaProps {
   pontosComCoordenadas: PontoRotaNormalizado[];
   exibirPontosRoteiro: boolean;
   exibirRotaPlanejada: boolean;
-  exibirObservado: boolean;
+  exibirReconstruido: boolean;
   exibirEstimado: boolean;
   exibirCheckpoints: boolean;
   exibirPontosPeriodicos: boolean;
   rotaPlanejadaGeoJson: GeoJsonFeatureCollectionLinhas | null;
-  ligacaoAproximadaGeoJson: GeoJsonFeatureCollectionLinhas | null;
-  observadoGeoJson: GeoJsonFeatureCollectionLinhas | null;
+  reconstruidoGeoJson: GeoJsonFeatureCollectionLinhas | null;
   estimadoGeoJson: GeoJsonFeatureCollectionLinhas | null;
-  rotaEstimadaGeoJson: GeoJsonFeatureCollectionLinhas | null;
-  circulosIncertezaGeoJson: GeoJsonFeatureCollectionPoligonos | null;
+  circulosCheckpointsGeoJson: GeoJsonFeatureCollectionPoligonos | null;
+  circulosPeriodicosGeoJson: GeoJsonFeatureCollectionPoligonos | null;
   checkpoints: CheckpointGpsMapa[];
   selecionado: ItemSelecionadoMapa | null;
   onSelecionar: (item: ItemSelecionadoMapa | null, botao?: HTMLButtonElement) => void;
@@ -90,16 +81,15 @@ export default function CamadasRotaMapa({
   pontosComCoordenadas,
   exibirPontosRoteiro,
   exibirRotaPlanejada,
-  exibirObservado,
+  exibirReconstruido,
   exibirEstimado,
   exibirCheckpoints,
   exibirPontosPeriodicos,
   rotaPlanejadaGeoJson,
-  ligacaoAproximadaGeoJson,
-  observadoGeoJson,
+  reconstruidoGeoJson,
   estimadoGeoJson,
-  rotaEstimadaGeoJson,
-  circulosIncertezaGeoJson,
+  circulosCheckpointsGeoJson,
+  circulosPeriodicosGeoJson,
   checkpoints,
   selecionado,
   onSelecionar,
@@ -120,9 +110,8 @@ export default function CamadasRotaMapa({
   }, [selecionado]);
 
   const temHistorico = Boolean(
-    (observadoGeoJson && observadoGeoJson.features.length > 0) ||
+    (reconstruidoGeoJson && reconstruidoGeoJson.features.length > 0) ||
     (estimadoGeoJson && estimadoGeoJson.features.length > 0) ||
-    (rotaEstimadaGeoJson && rotaEstimadaGeoJson.features.length > 0) ||
     checkpoints.length > 0,
   );
 
@@ -134,11 +123,11 @@ export default function CamadasRotaMapa({
 
   return (
     <>
-      {/* Círculos de incerteza (> 150m) abaixo das linhas */}
-      {(exibirCheckpoints || exibirPontosPeriodicos) && circulosIncertezaGeoJson && circulosIncertezaGeoJson.features.length > 0 && (
-        <Source id="rota-incerteza" type="geojson" data={circulosIncertezaGeoJson}>
+      {/* Cada raio de precisão acompanha a camada do seu próprio registro. */}
+      {exibirCheckpoints && circulosCheckpointsGeoJson && circulosCheckpointsGeoJson.features.length > 0 && (
+        <Source id="rota-incerteza-checkpoints" type="geojson" data={circulosCheckpointsGeoJson}>
           <Layer
-            id="rota-incerteza-fill"
+            id="rota-incerteza-checkpoints-fill"
             type="fill"
             paint={{
               'fill-color': cores.estimada,
@@ -146,7 +135,7 @@ export default function CamadasRotaMapa({
             }}
           />
           <Layer
-            id="rota-incerteza-borda"
+            id="rota-incerteza-checkpoints-borda"
             type="line"
             paint={{
               'line-color': cores.estimada,
@@ -156,114 +145,66 @@ export default function CamadasRotaMapa({
           />
         </Source>
       )}
+      {exibirPontosPeriodicos && circulosPeriodicosGeoJson && circulosPeriodicosGeoJson.features.length > 0 && (
+        <Source id="rota-incerteza-periodicos" type="geojson" data={circulosPeriodicosGeoJson}>
+          <Layer id="rota-incerteza-periodicos-fill" type="fill" paint={{ 'fill-color': cores.estimada, 'fill-opacity': 0.16 }} />
+          <Layer id="rota-incerteza-periodicos-borda" type="line" paint={{
+            'line-color': cores.estimada, 'line-width': 1.5, 'line-dasharray': [4, 3],
+          }} />
+        </Source>
+      )}
 
-      {/* Rota planejada OSRM (linha sólida com halo de contraste) */}
       {exibirRotaPlanejada && rotaPlanejadaGeoJson && rotaPlanejadaGeoJson.features.length > 0 && (
         <Source id="rota-planejada" type="geojson" data={rotaPlanejadaGeoJson}>
-          <Layer
-            id="rota-planejada-halo"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': '#ffffff',
-              'line-width': 7.5,
-              'line-opacity': temHistorico ? 0.55 : 0.9,
-            }}
-          />
-          <Layer
-            id="rota-planejada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.planejada,
-              'line-width': 4.5,
-              'line-opacity': temHistorico ? 0.45 : 1,
-            }}
-          />
+          <Layer id="rota-planejada-halo" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': '#ffffff', 'line-width': 7.5, 'line-opacity': temHistorico ? 0.55 : 0.9,
+          }} />
+          <Layer id="rota-planejada-linha" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': cores.planejada, 'line-width': 4.5, 'line-opacity': temHistorico ? 0.45 : 1,
+          }} />
+          <Layer id="rota-planejada-direcao" type="symbol" layout={{
+            'symbol-placement': 'line',
+            'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 9, 120, 18, 190],
+            'text-field': '▶',
+            'text-font': ['Open Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9, 18, 14],
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': false,
+          }} paint={{ 'text-color': cores.planejada, 'text-halo-color': '#ffffff', 'text-halo-width': 2 }} />
         </Source>
       )}
 
-      {/* Ligação aproximada (sem polyline5 — linha tracejada longa) */}
-      {exibirRotaPlanejada && ligacaoAproximadaGeoJson && ligacaoAproximadaGeoJson.features.length > 0 && (
-        <Source id="rota-aproximada" type="geojson" data={ligacaoAproximadaGeoJson}>
-          <Layer
-            id="rota-aproximada-halo"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': '#ffffff',
-              'line-width': 6,
-              'line-opacity': 0.75,
-            }}
-          />
-          <Layer
-            id="rota-aproximada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.aproximada,
-              'line-width': 3.5,
-              'line-dasharray': [4, 3],
-            }}
-          />
+      {exibirReconstruido && reconstruidoGeoJson && reconstruidoGeoJson.features.length > 0 && (
+        <Source id="rota-reconstruida" type="geojson" data={reconstruidoGeoJson}>
+          <Layer id="rota-reconstruida-linha" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': cores.observada, 'line-width': 4, 'line-dasharray': [3, 2], 'line-opacity': 0.95,
+          }} />
+          <Layer id="rota-reconstruida-direcao" type="symbol" layout={{
+            'symbol-placement': 'line',
+            'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 9, 120, 18, 190],
+            'text-field': '▶',
+            'text-font': ['Open Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9, 18, 14],
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': false,
+          }} paint={{ 'text-color': cores.observada, 'text-halo-color': '#ffffff', 'text-halo-width': 2 }} />
         </Source>
       )}
 
-      {/* Trechos estimados do histórico (linha pontilhada) */}
       {exibirEstimado && estimadoGeoJson && estimadoGeoJson.features.length > 0 && (
         <Source id="rota-estimada" type="geojson" data={estimadoGeoJson}>
-          <Layer
-            id="rota-estimada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.estimada,
-              'line-width': 3.5,
-              'line-dasharray': [1, 2.5],
-            }}
-          />
-        </Source>
-      )}
-
-      {exibirEstimado && rotaEstimadaGeoJson && rotaEstimadaGeoJson.features.length > 0 && (
-        <Source id="rota-estimada-local" type="geojson" data={rotaEstimadaGeoJson}>
-          <Layer
-            id="rota-estimada-local-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.estimada,
-              'line-width': 3.5,
-              'line-dasharray': [2, 2],
-            }}
-          />
-        </Source>
-      )}
-
-      {/* Traço e ponto: os intervalos mantêm o planejado visível quando ambos coincidem. */}
-      {exibirObservado && observadoGeoJson && observadoGeoJson.features.length > 0 && (
-        <Source id="rota-observada" type="geojson" data={observadoGeoJson}>
-          <Layer
-            id="rota-observada-halo"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': '#ffffff',
-              'line-width': LARGURA_HALO_OBSERVADO,
-              'line-opacity': 0.88,
-              'line-dasharray': TRACEJADO_HALO_OBSERVADO,
-            }}
-          />
-          <Layer
-            id="rota-observada-linha"
-            type="line"
-            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            paint={{
-              'line-color': cores.observada,
-              'line-width': LARGURA_OBSERVADO,
-              'line-dasharray': TRACEJADO_OBSERVADO,
-            }}
-          />
+          <Layer id="rota-estimada-linha" type="line" layout={{ 'line-cap': 'round', 'line-join': 'round' }} paint={{
+            'line-color': cores.estimada, 'line-width': 3.5, 'line-dasharray': [1, 2.5],
+          }} />
+          <Layer id="rota-estimada-direcao" type="symbol" layout={{
+            'symbol-placement': 'line',
+            'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 9, 120, 18, 190],
+            'text-field': '▶',
+            'text-font': ['Open Sans Regular'],
+            'text-size': ['interpolate', ['linear'], ['zoom'], 9, 9, 18, 14],
+            'text-rotation-alignment': 'map',
+            'text-keep-upright': false,
+          }} paint={{ 'text-color': cores.estimada, 'text-halo-color': '#ffffff', 'text-halo-width': 2 }} />
         </Source>
       )}
 
@@ -335,11 +276,13 @@ export default function CamadasRotaMapa({
                 title={`${cp.rotulo} (${formatarDataHoraCheckpoint(cp.horario)}${precisaoTexto ? `, ${precisaoTexto}` : ''})`}
                 aria-label={`${periodico ? 'Ponto periódico' : 'Checkpoint'} ${cp.rotulo}, ${formatarDataHoraCheckpoint(cp.horario)}${precisaoTexto ? `, precisão ${precisaoTexto}` : ''}`}
                 aria-expanded={ativo}
+                data-baixa-precisao={baixaPrecisao || undefined}
                 className={`${periodico ? 'h-2.5 w-2.5' : 'inline-flex h-7 min-w-7 items-center justify-center px-1 text-[0.625rem] font-bold'} cursor-pointer rounded-full border-2 border-white shadow-sm transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:outline-none ${ativo ? 'scale-125 ring-2 ring-primary' : ''}`}
                 style={{
-                  backgroundColor: baixaPrecisao ? cores.estimada : '#ffffff',
-                  color: baixaPrecisao ? cores.estimada : cores.observada,
+                  backgroundColor: '#ffffff',
+                  color: cores.observada,
                   borderColor: baixaPrecisao ? cores.estimada : cores.observada,
+                  borderStyle: baixaPrecisao ? 'dashed' : 'solid',
                 }}
               >{periodico ? null : cp.simbolo ?? 'G'}</button>
             </div>
