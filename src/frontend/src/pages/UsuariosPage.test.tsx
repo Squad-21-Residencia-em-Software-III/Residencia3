@@ -188,7 +188,7 @@ describe('UsuariosPage', () => {
     fireEvent.change(screen.getByLabelText(/Confirmar Senha Inicial/), { target: { value: longa } });
     fireEvent.click(screen.getByRole('button', { name: 'Cadastrar Usuário' }));
 
-    expect(await screen.findByText('A senha deve ter no máximo 72 caracteres.')).toBeInTheDocument();
+    expect((await screen.findAllByText('A senha deve ter no máximo 72 caracteres.')).length).toBeGreaterThan(0);
     expect(usuariosApi.criar).not.toHaveBeenCalled();
   });
 
@@ -222,12 +222,14 @@ describe('UsuariosPage', () => {
       expect(screen.getByText('Maria Souza')).toBeInTheDocument();
     });
 
-    // Botão Remover na linha da Maria Souza (próprio admin fica desabilitado)
-    const botoesRemover = screen.getAllByRole('button', { name: 'Remover' });
-    expect(botoesRemover[0]).toBeDisabled();
-    expect(botoesRemover[1]).not.toBeDisabled();
+    // Menu de ações da Maria Souza (próprio admin fica desabilitado no menu)
+    await user.click(screen.getByRole('button', { name: 'Ações do usuário Carlos Silva' }));
+    expect(screen.getByRole('menuitem', { name: 'Remover' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Ações do usuário Maria Souza' }));
+    const itemRemover = screen.getByRole('menuitem', { name: 'Remover' });
+    expect(itemRemover).not.toBeDisabled();
 
-    await user.click(botoesRemover[1]!);
+    await user.click(itemRemover);
     const modal = await screen.findByRole('dialog');
     expect(await within(modal).findByText(/3 registro\(s\) de auditoria/)).toBeInTheDocument();
 
@@ -264,8 +266,8 @@ describe('UsuariosPage', () => {
     const user = userEvent.setup();
     render(<MemoryRouter><UsuariosPage /></MemoryRouter>);
 
-    const botoes = await screen.findAllByRole('button', { name: 'Remover' });
-    await user.click(botoes[1]!);
+    await user.click(await screen.findByRole('button', { name: 'Ações do usuário Maria Souza' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Remover' }));
     const modal = await screen.findByRole('dialog');
     await user.click(await within(modal).findByRole('button', { name: 'Use a desativação reversível' }));
 
@@ -364,8 +366,8 @@ describe('UsuariosPage', () => {
     await screen.findByText('Maria Souza');
 
     // Dispara alteração de status na sessão g_1 (em voo)
-    const botoesDesativar = screen.getAllByRole('button', { name: 'Desativar' });
-    fireEvent.click(botoesDesativar[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Ações do usuário Maria Souza' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Desativar' }));
 
     // Troca para nova sessão/conta (g_2) antes da resposta da sessão anterior
     vi.mocked(useAuth).mockReturnValue({
