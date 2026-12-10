@@ -1473,15 +1473,9 @@ export function classificarSegmentosDaPagina(
       precisaoMetros: contextoAnterior.precisaoMetros ?? 0,
       capturadoEm: horarioAnterior,
     });
-  } else if (contextoAnterior?.tipo === 'LACUNA' && contextoAnterior.lacunaInicioEm && contextoAnterior.lacunaFimEm && contextoAnterior.lacunaMotivo) {
-    amostras.push({
-      tipo: 'LACUNA',
-      sequencia: 0,
-      motivo: contextoAnterior.lacunaMotivo,
-      inicioEm: contextoAnterior.lacunaInicioEm,
-      fimEm: contextoAnterior.lacunaFimEm,
-    });
   }
+  // Uma lacuna anterior deixa o estado sem ponto; não a reaplique como evidência,
+  // pois ela já foi incluída na página anterior.
   let sequencia = 0;
   for (const item of evidencias) {
     const capturadoEm = item.capturadoEm ?? item.ocorridoEm ?? item.recebidoEm;
