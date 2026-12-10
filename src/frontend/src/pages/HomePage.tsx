@@ -100,14 +100,25 @@ export default function HomePage() {
   const podeCriarManutencao = autorizacao
     ? temCapacidade('manutencoes.criar')
     : pode('manutencoes.gerenciar');
-  const podeCriarMultaNaFrota = (tipoFrota?: string | null) =>
-    autorizacao
-      ? temCapacidade('multas.criar', { operacao: tipoFrota === 'SVO' ? 'SVO' : 'ADM' })
-      : podeNaFrota('multas.gerenciar', tipoFrota);
-  const podeCriarManutencaoNaFrota = (tipoFrota?: string | null) =>
-    autorizacao
-      ? temCapacidade('manutencoes.criar', { operacao: tipoFrota === 'SVO' ? 'SVO' : 'ADM' })
-      : podeNaFrota('manutencoes.gerenciar', tipoFrota);
+  const filtrarVeiculoAbastecimento = useCallback(
+    (v: { status?: string | null; tipo_frota?: string | null }) =>
+      v.status !== 'INATIVO' && podeNaFrota('abastecimentos.registrar', v.tipo_frota),
+    [podeNaFrota],
+  );
+  const filtrarVeiculoMulta = useCallback(
+    (v: { tipo_frota?: string | null }) =>
+      autorizacao
+        ? temCapacidade('multas.criar', { operacao: v.tipo_frota === 'SVO' ? 'SVO' : 'ADM' })
+        : podeNaFrota('multas.gerenciar', v.tipo_frota),
+    [autorizacao, podeNaFrota, temCapacidade],
+  );
+  const filtrarVeiculoManutencao = useCallback(
+    (v: { tipo_frota?: string | null }) =>
+      autorizacao
+        ? temCapacidade('manutencoes.criar', { operacao: v.tipo_frota === 'SVO' ? 'SVO' : 'ADM' })
+        : podeNaFrota('manutencoes.gerenciar', v.tipo_frota),
+    [autorizacao, podeNaFrota, temCapacidade],
+  );
   const contextoOperacao = JSON.stringify([
     geracaoSessao,
     versaoSessao,
@@ -280,7 +291,7 @@ export default function HomePage() {
 
   const abrirAnalise = useCallback((s: SolicitacaoViagem) => {
     sequenciaSessaoAnaliseRef.current += 1;
-    abrirAnalise(s);
+    setSolicitacaoEmAnalise(s);
   }, []);
 
   const handleSalvarNovaSolicitacao = async (nova: NovaSolicitacaoApiInput) => {
@@ -1261,9 +1272,7 @@ export default function HomePage() {
       {modalAbastecimentoAberto && pode('abastecimentos.registrar') && (
         <ModalAbastecimento
           onClose={() => setModalAbastecimentoAberto(false)}
-          filtrarVeiculo={(v) =>
-            v.status !== 'INATIVO' && podeNaFrota('abastecimentos.registrar', v.tipo_frota)
-          }
+          filtrarVeiculo={filtrarVeiculoAbastecimento}
           onSalvar={async (novo: NovoAbastecimentoInput) => {
             const contexto = contextoOperacao;
             const criado = await abastecimentosApi.criar({
@@ -1288,7 +1297,7 @@ export default function HomePage() {
       {modalMultaAberto && podeCriarMulta && (
         <ModalMulta
           onClose={() => setModalMultaAberto(false)}
-          filtrarVeiculo={(v) => podeCriarMultaNaFrota(v.tipo_frota)}
+          filtrarVeiculo={filtrarVeiculoMulta}
           onSalvar={async (dados: NovaMultaInput) => {
             const contexto = contextoOperacao;
             const salva = await multasApi.criar(dados);
@@ -1304,7 +1313,7 @@ export default function HomePage() {
       {modalManutencaoAberto && podeCriarManutencao && (
         <ModalNovaManutencao
           onClose={() => setModalManutencaoAberto(false)}
-          filtrarVeiculo={(v) => podeCriarManutencaoNaFrota(v.tipo_frota)}
+          filtrarVeiculo={filtrarVeiculoManutencao}
           onSalvo={(criada) => {
             if (contextoOperacaoRef.current !== contextoOperacao) return;
             exibirFeedback(`Manutenção #${criada.id} registrada com sucesso!`);

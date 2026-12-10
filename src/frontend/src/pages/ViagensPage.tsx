@@ -440,6 +440,7 @@ function PainelViagens({
   const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
+    if (operacao !== 'ADMINISTRATIVA') return;
     const viagemParam = searchParams.get('viagem');
     const solicitacaoParam = searchParams.get('solicitacao');
     if (!viagemParam && !solicitacaoParam) return;
@@ -479,7 +480,7 @@ function PainelViagens({
     proximos.delete('viagem');
     proximos.delete('solicitacao');
     setSearchParams(proximos, { replace: true });
-  }, [carregando, searchParams, setSearchParams, viagens]);
+  }, [carregando, erroCarga, operacao, searchParams, setSearchParams, viagens]);
   const viagemDetalhes = viagens.find((v) => chaveViagem(v) === chaveDetalhes) ?? null;
   useMarcarReferenciaLida(
     viagemDetalhes ? (viagemDetalhes.tipo_operacao === 'SVO' ? 'ORDEM_SVO' : 'VIAGEM_FROTA') : null,
@@ -1336,7 +1337,12 @@ function PainelViagens({
                       </div>
                     </td>
                     <td>
-                      <div className="flex flex-col gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setChaveDetalhes(chave)}
+                        aria-label={`Ver detalhes da viagem ${v.origem || ''} para ${v.destino || ''}`.trim()}
+                        className="flex w-full cursor-pointer flex-col gap-0.5 rounded-sm text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      >
                         <div className="flex items-center gap-1.5">
                           <MapPin size={13} className="shrink-0 text-primary" />
                           <span
@@ -1360,7 +1366,7 @@ function PainelViagens({
                             )}
                           </span>
                         </div>
-                      </div>
+                      </button>
                     </td>
                     <td>
                       <div className="flex flex-col gap-0.5 text-xs whitespace-nowrap">
@@ -1502,12 +1508,15 @@ function PainelViagens({
                   className="flex cursor-pointer flex-col gap-1.5 px-3.5 py-3 transition-colors active:bg-surface-hover"
                 >
                   {/* Linha 1: Trajeto ocupando 100% da largura */}
-                  <p
-                    className="w-full truncate text-sm leading-snug font-bold text-text"
+                  <button
+                    type="button"
+                    onClick={() => setChaveDetalhes(chave)}
+                    aria-label={`Ver detalhes da viagem ${v.origem || ''} para ${v.destino || ''}`.trim()}
+                    className="w-full cursor-pointer truncate rounded-sm text-left text-sm leading-snug font-bold text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                     title={`${v.origem ?? '—'} → ${v.destino ?? '—'}`}
                   >
                     {v.origem || '—'} → {v.destino || '—'}
-                  </p>
+                  </button>
 
                   {/* Linha 2: Data/Hora • Placa • Motorista (placa nunca cortada) */}
                   {subtitulo && (

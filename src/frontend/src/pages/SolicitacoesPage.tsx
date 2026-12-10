@@ -834,8 +834,8 @@ function SolicitacoesAdministrativas() {
                                   onClick: () =>
                                     navigate(
                                       s.viagem_id
-                                        ? `/viagens?viagem=${s.viagem_id}&solicitacao=${s.id}`
-                                        : `/viagens?solicitacao=${s.id}`,
+                                        ? `/viagens?aba=administrativo&viagem=${s.viagem_id}&solicitacao=${s.id}`
+                                        : `/viagens?aba=administrativo&solicitacao=${s.id}`,
                                     ),
                                 },
                               ]
@@ -910,8 +910,8 @@ function SolicitacoesAdministrativas() {
                                   onClick: () =>
                                     navigate(
                                       s.viagem_id
-                                        ? `/viagens?viagem=${s.viagem_id}&solicitacao=${s.id}`
-                                        : `/viagens?solicitacao=${s.id}`,
+                                        ? `/viagens?aba=administrativo&viagem=${s.viagem_id}&solicitacao=${s.id}`
+                                        : `/viagens?aba=administrativo&solicitacao=${s.id}`,
                                     ),
                                 },
                               ]

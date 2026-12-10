@@ -253,9 +253,10 @@ function GestaoUsuarios() {
         if (!contextoValido(sessaoInicial)) return;
         const motorista = dados.perfil === 'MOTORISTA_FROTA' || dados.perfil === 'MOTORISTA_SVO';
         const operacaoMotorista = dados.perfil === 'MOTORISTA_SVO' ? 'SVO' : 'ADM';
-        const podeCriarMotorista = autorizacao
-          ? temCapacidade('motoristas.criar', { operacao: operacaoMotorista })
-          : true;
+        const podeCriarMotorista =
+          autorizacao === undefined
+            ? true
+            : temCapacidade('motoristas.criar', { operacao: operacaoMotorista });
         if (motorista && dados.dadosCnh && criado?.id && podeCriarMotorista) {
           try {
             await motoristasApi.criar({

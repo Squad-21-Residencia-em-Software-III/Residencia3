@@ -28,7 +28,9 @@ export function useAbaOperacao(permitidas: TipoFrota[]) {
   useEffect(() => {
     // Só corrige uma aba inválida; sem `?aba=` a URL fica como está
     if (abaUrl !== null && ativa && ABA_DA_OPERACAO[ativa] !== abaUrl) {
-      setSearchParams({ aba: ABA_DA_OPERACAO[ativa] }, { replace: true });
+      const proximos = new URLSearchParams(searchParams);
+      proximos.set('aba', ABA_DA_OPERACAO[ativa]);
+      setSearchParams(proximos, { replace: true });
     }
   }, [abaUrl, ativa, setSearchParams]);
 

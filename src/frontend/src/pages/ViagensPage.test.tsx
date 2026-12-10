@@ -659,6 +659,20 @@ describe('ViagensPage: ordenação da tabela', () => {
     expect(within(tabela()).getByRole('columnheader', { name: 'Veículo' })).toHaveAttribute('aria-sort', 'none');
     expect(within(tabela()).getByRole('columnheader', { name: 'Odômetro / Km' })).toHaveAttribute('aria-sort', 'none');
     expect(within(tabela()).getByRole('columnheader', { name: 'Ações' })).not.toHaveAttribute('aria-sort');
+
+    const trajeto = within(tabela()).getByRole('button', { name: /Origem \/ Destino/ });
+    await user.click(trajeto);
+    expect(within(tabela()).getByRole('columnheader', { name: 'Origem / Destino' })).toHaveAttribute('aria-sort', 'ascending');
+    await user.click(trajeto);
+    expect(within(tabela()).getByRole('columnheader', { name: 'Origem / Destino' })).toHaveAttribute('aria-sort', 'descending');
+
+    const veiculo = within(tabela()).getByRole('button', { name: /Veículo/ });
+    await user.click(veiculo);
+    expect(within(tabela()).getByRole('columnheader', { name: 'Veículo' })).toHaveAttribute('aria-sort', 'ascending');
+
+    const odometro = within(tabela()).getByRole('button', { name: /Odômetro \/ Km/ });
+    await user.click(odometro);
+    expect(within(tabela()).getByRole('columnheader', { name: 'Odômetro / Km' })).toHaveAttribute('aria-sort', 'ascending');
   });
 
   it('o clique no cabeçalho não abre o painel da viagem', async () => {

@@ -611,8 +611,8 @@ export function ModalAnaliseSolicitacao({
           <Link
             to={
               solicitacao.viagem_id
-                ? `/viagens?viagem=${solicitacao.viagem_id}&solicitacao=${solicitacao.id}`
-                : `/viagens?solicitacao=${solicitacao.id}`
+                ? `/viagens?aba=administrativo&viagem=${solicitacao.viagem_id}&solicitacao=${solicitacao.id}`
+                : `/viagens?aba=administrativo&solicitacao=${solicitacao.id}`
             }
             onClick={() => fecharPainel(idSessao, contextoSessao)}
             className="group flex items-center justify-between gap-3 rounded-xl border border-primary/20 bg-primary-soft/45 px-3.5 py-3 transition-colors hover:border-primary/45 hover:bg-primary-soft/75 focus-visible:outline-2 focus-visible:outline-primary"

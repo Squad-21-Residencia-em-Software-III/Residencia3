@@ -216,11 +216,11 @@ export function ModalUsuario({
 
     let dadosCnh: DadosCnhInicial | undefined;
     const podeCriarMotoristaNaOperacao =
-      !autorizacao ||
+      authOpcional === null ||
       (perfilEfetivo === 'MOTORISTA_FROTA' &&
-        autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'ADM' })) ||
+        autorizacaoTemCapacidade(autorizacao ?? null, 'motoristas.criar', { operacao: 'ADM' })) ||
       (perfilEfetivo === 'MOTORISTA_SVO' &&
-        autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'SVO' }));
+        autorizacaoTemCapacidade(autorizacao ?? null, 'motoristas.criar', { operacao: 'SVO' }));
     const ehMotoristaNovo =
       !isEdicao &&
       (perfilEfetivo === 'MOTORISTA_FROTA' || perfilEfetivo === 'MOTORISTA_SVO') &&
@@ -388,11 +388,11 @@ export function ModalUsuario({
         {/* Dados da CNH (apenas se Motorista no cadastro, logo abaixo da 1ª fila) */}
         {!isEdicao && (() => {
           const podeCriarMotoristaNaOperacao =
-            !autorizacao ||
+            authOpcional === null ||
             (perfilEfetivo === 'MOTORISTA_FROTA' &&
-              autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'ADM' })) ||
+              autorizacaoTemCapacidade(autorizacao ?? null, 'motoristas.criar', { operacao: 'ADM' })) ||
             (perfilEfetivo === 'MOTORISTA_SVO' &&
-              autorizacaoTemCapacidade(autorizacao, 'motoristas.criar', { operacao: 'SVO' }));
+              autorizacaoTemCapacidade(autorizacao ?? null, 'motoristas.criar', { operacao: 'SVO' }));
           const mostrarCnh =
             (perfilEfetivo === 'MOTORISTA_FROTA' || perfilEfetivo === 'MOTORISTA_SVO') &&
             podeCriarMotoristaNaOperacao;
