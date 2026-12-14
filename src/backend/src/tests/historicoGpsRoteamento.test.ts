@@ -291,4 +291,19 @@ describe('roteamento rodoviário de histórico GPS', () => {
     })).rejects.toThrow();
     expect(http).not.toHaveBeenCalled();
   });
+
+  it('ignora lacuna estimável entre dois pontos com coordenadas idênticas sem chamar OSRM Route', async () => {
+    const { roteador, urls } = roteadorComResposta({
+      code: 'Ok',
+      routes: [{ distance: 0, geometry: GEOMETRIA_OUTRA_REGIAO }],
+    });
+
+    const resultado = await roteador.reconstruir(
+      [pontoPeriodico('p1', 0), pontoPeriodico('p2', 20, 0)],
+      opcoes,
+    );
+
+    expect(urls).toHaveLength(0);
+    expect(resultado).toEqual({ estado: 'SEM_EVIDENCIAS', trechos: [] });
+  });
 });

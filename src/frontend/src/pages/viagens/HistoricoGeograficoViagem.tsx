@@ -421,6 +421,7 @@ function ConteudoHistorico({
       )}
 
       <VisualizadorRotaMapa
+        identidadeContexto={`${viagem.tipo_operacao}:${viagem.id}`}
         titulo={exibido && !exibido.executada ? 'Planejamento disponível e registrado' : 'Planejado e registrado'}
         pontos={planejados.length > 0 ? planejados : pontosDaViagem(viagem)}
         rotaPlanejada={rotaDoHistorico(historico)}

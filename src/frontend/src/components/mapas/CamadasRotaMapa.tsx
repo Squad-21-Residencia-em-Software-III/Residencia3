@@ -260,7 +260,7 @@ export default function CamadasRotaMapa({
                   {cp.paradaId != null && <p className="mt-0.5 text-[0.6875rem] text-text-secondary">Parada vinculada a este histórico</p>}
                   {cp.ordemSvoId != null && <p className="mt-0.5 text-[0.6875rem] text-text-secondary">Ordem vinculada a este histórico</p>}
                   {baixaPrecisao && (
-                    <p className="mt-0.5 text-[0.6875rem] font-medium text-amber-800">
+                    <p className="mt-0.5 text-[0.6875rem] font-medium text-warning">
                       Círculo de incerteza exibido (&gt; {LIMITE_PRECISAO_CIRCULO_METROS}m)
                     </p>
                   )}
@@ -277,7 +277,7 @@ export default function CamadasRotaMapa({
                 aria-label={`${periodico ? 'Ponto periódico' : 'Checkpoint'} ${cp.rotulo}, ${formatarDataHoraCheckpoint(cp.horario)}${precisaoTexto ? `, precisão ${precisaoTexto}` : ''}`}
                 aria-expanded={ativo}
                 data-baixa-precisao={baixaPrecisao || undefined}
-                className={`${periodico ? 'h-2.5 w-2.5' : 'inline-flex h-7 min-w-7 items-center justify-center px-1 text-[0.625rem] font-bold'} cursor-pointer rounded-full border-2 border-white shadow-sm transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:outline-none ${ativo ? 'scale-125 ring-2 ring-primary' : ''}`}
+                className={`${periodico ? 'h-2.5 w-2.5' : 'inline-flex h-7 min-w-7 items-center justify-center px-1 text-[0.625rem] font-bold'} cursor-pointer rounded-full border-2 shadow-sm transition-transform hover:scale-125 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:outline-none ${ativo ? 'scale-125 ring-2 ring-primary' : ''}`}
                 style={{
                   backgroundColor: '#ffffff',
                   color: cores.observada,

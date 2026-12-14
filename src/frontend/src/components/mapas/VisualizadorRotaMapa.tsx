@@ -61,6 +61,8 @@ export interface VisualizadorRotaMapaProps {
   historico?: HistoricoGeograficoMapa | null;
   /** Odômetro real informado na viagem (exibido de forma estritamente informativa, sem alerta por divergência). */
   odometro?: OdometroRotaMapa | null;
+  /** Identidade estável da viagem/contexto para preservar toggles de camadas durante paginação. */
+  identidadeContexto?: string;
   /** `aberto` para detalhes; `expansivel` para modais/formulários e cards mobile. */
   exibicaoMapa?: ExibicaoVisualizadorMapa;
   alturaMapa?: string;
@@ -84,7 +86,7 @@ const CORES_PADRAO = {
 const CORES_DALTONISMO = {
   planejada: '#1d4ed8',
   aproximada: '#475569',
-  observada: '#0284c7',
+  observada: '#0369a1',
   estimada: '#c2410c',
 };
 
@@ -137,6 +139,7 @@ export function VisualizadorRotaMapa({
   rotaPlanejada = null,
   historico = null,
   odometro = null,
+  identidadeContexto,
   exibicaoMapa = 'aberto',
   alturaMapa = '290px',
   mensagemFallback = 'O mapa interativo não pôde ser carregado neste dispositivo. Todos os pontos, horários e distâncias permanecem disponíveis no resumo abaixo.',
@@ -253,10 +256,12 @@ export function VisualizadorRotaMapa({
     return `${assinaturaPontos}::${assinaturaHistorico}`;
   }, [pontos, historico]);
 
+  const chaveContexto = identidadeContexto ?? assinaturaDados;
+
   useEffect(() => {
     fecharCard(false);
     setCamadasVisiveis(CAMADAS_INICIAIS);
-  }, [assinaturaDados]);
+  }, [chaveContexto]);
 
   // Permite fechar o card flutuante pela tecla Escape sem fechar um Modal pai (fase de captura)
   useEffect(() => {
@@ -749,6 +754,7 @@ export function VisualizadorRotaMapa({
                                     fecharCard(true);
                                   } else {
                                     acionador.current = evento.currentTarget;
+                                    setCamadasVisiveis((atuais) => ({ ...atuais, pontosRoteiro: true }));
                                     setSelecionado({ tipo: 'ponto', chave });
                                     setFocoManual((anterior) => ({
                                       coordenada: ponto.coordenadas!,
@@ -860,7 +866,7 @@ export function VisualizadorRotaMapa({
                               }}
                               className="flex min-h-11 w-full items-start gap-2.5 rounded-lg p-1.5 text-left text-xs text-text-secondary transition-colors hover:bg-primary-soft/60 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
                             >
-                              <span aria-hidden="true" className={cn('mt-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border bg-surface text-[0.625rem] font-bold', periodico ? 'h-2.5 min-w-2.5 border-2' : 'px-1')}
+                              <span aria-hidden="true" className={cn('mt-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border bg-white text-[0.625rem] font-bold', periodico ? 'h-2.5 min-w-2.5 border-2' : 'px-1')}
                                 style={{ borderColor: baixaPrecisao ? cores.estimada : cores.observada, color: baixaPrecisao ? cores.estimada : cores.observada }}>
                                 {periodico ? '' : cp.simbolo ?? 'G'}
                               </span>

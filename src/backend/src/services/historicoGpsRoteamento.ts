@@ -153,7 +153,11 @@ function sequenciasContinuas(
       }
     }
     if (haLacuna) {
-      if (permiteEstimativaDeLacuna && origemLacuna && origemLacuna.id !== atual.id) {
+      const mesmaCoordenada =
+        origemLacuna !== null &&
+        origemLacuna.coordenadas.latitude === atual.coordenadas.latitude &&
+        origemLacuna.coordenadas.longitude === atual.coordenadas.longitude;
+      if (permiteEstimativaDeLacuna && origemLacuna && origemLacuna.id !== atual.id && !mesmaCoordenada) {
         lacunasEstimaveis.push([origemLacuna, atual]);
       }
       grupo = [atual];

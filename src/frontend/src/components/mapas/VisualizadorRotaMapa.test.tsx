@@ -1,6 +1,6 @@
 import { Modal } from '../ui/Modal';
 import { useState } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VisualizadorRotaMapa } from './VisualizadorRotaMapa';
 import type { HistoricoGeograficoMapa, PontoRotaMapa, RotaPlanejadaMapa } from '../../types/mapa';
@@ -714,4 +714,89 @@ it('reinicia camadasVisiveis ao trocar de viagem ou histórico com o componente 
     expect(screen.getByRole('button', { name: 'Checkpoints GPS' })).toHaveAttribute('aria-pressed', 'true');
     expect(document.querySelector('[data-source-id="rota-reconstruida"]')).toBeInTheDocument();
   });
+});
+
+it('reativa pontosRoteiro ao clicar na lista textual quando a camada está oculta', async () => {
+  render(<VisualizadorRotaMapa pontos={PONTOS_FIXTURE} rotaPlanejada={ROTA_PLANEJADA_OSRM} />);
+
+  expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/Camadas do mapa/));
+  const botaoPontos = screen.getByRole('button', { name: 'Pontos do roteiro' });
+  fireEvent.click(botaoPontos);
+  expect(botaoPontos).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: /Ver detalhes de Parada 1/i })).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: /Parada 1 — Unidade Sintética A Rua Capucho/i }));
+
+  expect(botaoPontos).toHaveAttribute('aria-pressed', 'true');
+  expect(await screen.findByRole('dialog', { name: /Detalhes do ponto Parada 1/i })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Ver detalhes de Parada 1/i })).toBeInTheDocument();
+});
+
+it('preserva camadasVisiveis ao paginar historico com a mesma identidadeContexto', async () => {
+  const { rerender } = render(
+    <VisualizadorRotaMapa
+      identidadeContexto="ADMINISTRATIVA:10"
+      pontos={PONTOS_FIXTURE}
+      rotaPlanejada={ROTA_PLANEJADA_OSRM}
+      historico={HISTORICO_FIXTURE}
+    />,
+  );
+
+  expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/Camadas do mapa/));
+  const botaoReconstruida = screen.getByRole('button', { name: 'Percurso reconstruído' });
+  fireEvent.click(botaoReconstruida);
+  expect(botaoReconstruida).toHaveAttribute('aria-pressed', 'false');
+
+  const historicoPaginado: HistoricoGeograficoMapa = {
+    ...HISTORICO_FIXTURE,
+    checkpoints: [
+      ...(HISTORICO_FIXTURE.checkpoints ?? []),
+      {
+        id: 'cp-extra',
+        rotulo: 'Ponto paginado',
+        horario: '2026-11-28T09:05:00-03:00',
+        coordenadas: { latitude: -10.915, longitude: -37.05 },
+        precisaoMetros: 12,
+        tipo: 'INTERMEDIARIO',
+      },
+    ],
+  };
+
+  rerender(
+    <VisualizadorRotaMapa
+      identidadeContexto="ADMINISTRATIVA:10"
+      pontos={PONTOS_FIXTURE}
+      rotaPlanejada={ROTA_PLANEJADA_OSRM}
+      historico={historicoPaginado}
+    />,
+  );
+
+  expect(screen.getByRole('button', { name: 'Percurso reconstruído' })).toHaveAttribute('aria-pressed', 'false');
+  expect(document.querySelector('[data-source-id="rota-reconstruida"]')).not.toBeInTheDocument();
+});
+
+it('usa token text-warning no aviso de baixa precisão e cor acessível na paleta protanopia', async () => {
+  document.documentElement.setAttribute('data-paleta', 'protanopia');
+  try {
+    render(
+      <VisualizadorRotaMapa
+        pontos={PONTOS_FIXTURE}
+        historico={HISTORICO_FIXTURE}
+      />,
+    );
+
+    const marcador = await screen.findByRole('button', { name: /Checkpoint Retomada do sinal/i });
+    expect(marcador.className).not.toContain('border-white');
+    expect(marcador).toHaveStyle({ color: 'rgb(3, 105, 161)', backgroundColor: 'rgb(255, 255, 255)' });
+
+    fireEvent.click(marcador);
+    const dialogo = screen.getByRole('dialog', { name: /Detalhes do registro GPS Retomada do sinal/i });
+    const aviso = within(dialogo).getByText(/Círculo de incerteza exibido/i);
+    expect(aviso).toHaveClass('text-warning');
+    expect(aviso).not.toHaveClass('text-amber-800');
+  } finally {
+    document.documentElement.removeAttribute('data-paleta');
+  }
 });
