@@ -81,7 +81,7 @@ const photonSchema = z.object({
   })).max(5),
 });
 
-function polyline5Valida(geometria: string): boolean {
+export function polyline5Valida(geometria: string): boolean {
   let valor = 0;
   let shift = 0;
   const acumuladas = [0, 0] as [number, number];
@@ -104,6 +104,111 @@ function polyline5Valida(geometria: string): boolean {
   return shift === 0 && componentes >= 4 && componentes % 2 === 0;
 }
 
+function decodificarPolyline5(geometria: string): CoordenadasMapa[] | null {
+  if (!polyline5Valida(geometria)) return null;
+  const pontos: CoordenadasMapa[] = [];
+  let indice = 0;
+  let latitude = 0;
+  let longitude = 0;
+  const lerDelta = () => {
+    let valor = 0;
+    let shift = 0;
+    let byte = 0;
+    do {
+      byte = geometria.charCodeAt(indice++) - 63;
+      valor += (byte & 0x1f) * 2 ** shift;
+      shift += 5;
+    } while (byte >= 0x20);
+    return valor % 2 ? -Math.floor(valor / 2) - 1 : valor / 2;
+  };
+  while (indice < geometria.length) {
+    latitude += lerDelta();
+    longitude += lerDelta();
+    pontos.push({ latitude: latitude / 1e5, longitude: longitude / 1e5 });
+  }
+  return pontos;
+}
+
+const radianos = (graus: number) => graus * Math.PI / 180;
+
+function distanciaHaversine(a: CoordenadasMapa, b: CoordenadasMapa): number {
+  const deltaLatitude = radianos(b.latitude - a.latitude);
+  const deltaLongitude = radianos(b.longitude - a.longitude);
+  const seno = Math.sin(deltaLatitude / 2) ** 2 +
+    Math.cos(radianos(a.latitude)) * Math.cos(radianos(b.latitude)) * Math.sin(deltaLongitude / 2) ** 2;
+  return 2 * 6_371_000 * Math.asin(Math.sqrt(Math.min(1, Math.max(0, seno))));
+}
+
+function distanciaAoSegmento(ponto: CoordenadasMapa, inicio: CoordenadasMapa, fim: CoordenadasMapa, minimo: number) {
+  const escalaX = Math.cos(radianos(ponto.latitude)) * 6_371_000 * Math.PI / 180;
+  const escalaY = 6_371_000 * Math.PI / 180;
+  const ax = (inicio.longitude - ponto.longitude) * escalaX;
+  const ay = (inicio.latitude - ponto.latitude) * escalaY;
+  const bx = (fim.longitude - ponto.longitude) * escalaX;
+  const by = (fim.latitude - ponto.latitude) * escalaY;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const comprimento = dx * dx + dy * dy;
+  const projetado = comprimento === 0 ? minimo : -(ax * dx + ay * dy) / comprimento;
+  const fracao = Math.max(minimo, Math.min(1, projetado));
+  return { fracao, distanciaMetros: Math.hypot(ax + dx * fracao, ay + dy * fracao) };
+}
+
+/** Confere que o traçado passa perto dos pontos, na ordem enviada, e combina com a distância OSRM. */
+export function geometriaPolyline5Compativel(
+  geometria: string,
+  pontosSolicitados: readonly CoordenadasMapa[],
+  distanciaInformada?: number,
+  precisoesMetros: readonly (number | null)[] = [],
+): boolean {
+  const geometriaDecodificada = decodificarPolyline5(geometria);
+  if (!geometriaDecodificada || geometriaDecodificada.some((p) =>
+    !Number.isFinite(p.latitude) || Math.abs(p.latitude) > 90 ||
+    !Number.isFinite(p.longitude) || Math.abs(p.longitude) > 180) ||
+      pontosSolicitados.length < 2 ||
+      pontosSolicitados.some((p) => !Number.isFinite(p.latitude) || Math.abs(p.latitude) > 90 ||
+        !Number.isFinite(p.longitude) || Math.abs(p.longitude) > 180)) return false;
+
+  let comprimentoGeometria = 0;
+  for (let i = 1; i < geometriaDecodificada.length; i++) {
+    comprimentoGeometria += distanciaHaversine(geometriaDecodificada[i - 1]!, geometriaDecodificada[i]!);
+  }
+  if (distanciaInformada !== undefined && Number.isFinite(distanciaInformada) &&
+      Math.abs(comprimentoGeometria - distanciaInformada) > Math.max(100, distanciaInformada * 0.2)) return false;
+
+  let progressoMinimo = 0;
+  const ultimoIndiceSegmento = geometriaDecodificada.length - 2;
+  for (let indicePonto = 0; indicePonto < pontosSolicitados.length; indicePonto++) {
+    const ponto = pontosSolicitados[indicePonto]!;
+    const limiteMetros = Math.min(200, Math.max(50, (precisoesMetros[indicePonto] ?? 75) + 25));
+    let correspondente: { distanciaMetros: number; indice: number; fracao: number } | null = null;
+    const primeiroSegmento = Math.min(Math.floor(progressoMinimo), ultimoIndiceSegmento);
+    for (let indiceSegmento = primeiroSegmento; indiceSegmento <= ultimoIndiceSegmento; indiceSegmento++) {
+      const minimo = indiceSegmento === primeiroSegmento
+        ? Math.min(1, progressoMinimo - indiceSegmento)
+        : 0;
+      const candidato = distanciaAoSegmento(
+        ponto,
+        geometriaDecodificada[indiceSegmento]!,
+        geometriaDecodificada[indiceSegmento + 1]!,
+        minimo,
+      );
+      if (candidato.distanciaMetros <= limiteMetros) {
+        correspondente = { ...candidato, indice: indiceSegmento };
+        break;
+      }
+    }
+    if (!correspondente) return false;
+    progressoMinimo = correspondente.indice + correspondente.fracao;
+  }
+
+  let distanciaDireta = 0;
+  for (let i = 1; i < pontosSolicitados.length; i++) {
+    distanciaDireta += distanciaHaversine(pontosSolicitados[i - 1]!, pontosSolicitados[i]!);
+  }
+  return comprimentoGeometria + Math.max(100, distanciaDireta * 0.05) >= distanciaDireta;
+}
+
 const osrmSemRotaSchema = z.object({ code: z.enum(['NoRoute', 'NoSegment', 'TooBig']) });
 const osrmSchema = z.discriminatedUnion('code', [
   z.object({ code: z.literal('Ok'), routes: z.array(z.object({
@@ -117,7 +222,7 @@ const osrmSchema = z.discriminatedUnion('code', [
 type EnderecoViaCep = z.infer<typeof cepViaCep>;
 export type RecursosProvedoresMapa = ReturnType<typeof criarProvedoresMapa>;
 
-export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetricaMapa) {
+export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetricaMapa, osrmBaseUrl?: string) {
   const ultimasChamadas: Record<Provedor, number[]> = { osrm: [], photon: [], viacep: [] };
   const consultasPorMinuto = { osrm: 30, photon: 60, viacep: 30 };
   const bloqueadoAte: Partial<Record<Provedor, number>> = {};
@@ -137,8 +242,8 @@ export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetr
         throw new FalhaProvedor('limite_local');
       }
       ultimasChamadas[provedor] = [...ultimas, inicio];
-      const url = new URL(PROVEDORES[provedor]);
-      url.pathname = caminho;
+      const url = new URL(provedor === 'osrm' && osrmBaseUrl ? osrmBaseUrl : PROVEDORES[provedor]);
+      url.pathname = url.pathname.replace(/\/$/, '') + caminho;
       url.search = new URLSearchParams(params).toString();
       resposta = await http(url, {
         signal, redirect: 'error',
@@ -181,7 +286,7 @@ export function criarProvedoresMapa(http: typeof fetch, registrar: RegistrarMetr
     reverso: ({ latitude, longitude }: CoordenadasMapa, sinal: AbortSignal) => consultar('photon', '/reverse',
       { lat: String(latitude), lon: String(longitude), limit: '1' }, photonSchema, sinal),
     rota: (pontos: readonly CoordenadasMapa[], sinal: AbortSignal) => consultar('osrm',
-      '/routed-car/route/v1/driving/' + pontos.map(({ longitude, latitude }) => longitude + ',' + latitude).join(';'),
+      (osrmBaseUrl ? '/route/v1/driving/' : '/routed-car/route/v1/driving/') + pontos.map(({ longitude, latitude }) => longitude + ',' + latitude).join(';'),
       { overview: 'full', geometries: 'polyline', generate_hints: 'false', skip_waypoints: 'true' }, osrmSchema, sinal),
   };
 }

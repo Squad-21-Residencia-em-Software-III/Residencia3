@@ -6,7 +6,7 @@ import {
   unidadeMapaSchema, type CoordenadasMapa, type UnidadeMapa,
 } from '../validators/mapasSchemas';
 import { CacheMapas } from './mapasCache';
-import { criarProvedoresMapa, FalhaProvedor, type RegistrarMetricaMapa, type RecursosProvedoresMapa } from './mapasProvedores';
+import { criarProvedoresMapa, FalhaProvedor, geometriaPolyline5Compativel, type RegistrarMetricaMapa, type RecursosProvedoresMapa } from './mapasProvedores';
 
 type Operacao = 'buscar' | 'reverso' | 'rota';
 type Photon = Awaited<ReturnType<RecursosProvedoresMapa['texto']>>;
@@ -39,6 +39,7 @@ type ConsultaEmCurso = { controle: AbortController; clientes: number; tarefa: Pr
 interface ConfiguracaoMapa {
   entradas: number;
   orcamentoMs: number;
+  osrmBaseUrl?: string;
   http?: typeof fetch;
   agora?: () => number;
   registrar?: RegistrarMetricaMapa;
@@ -99,7 +100,7 @@ export function criarMapasService(config: ConfiguracaoMapa) {
   const registrar = config.registrar ?? ((metrica) => console.log(JSON.stringify({
     timestamp: new Date().toISOString(), level: 'INFO', ...metrica,
   })));
-  const provedores = criarProvedoresMapa(config.http ?? ((...args) => fetch(...args)), registrar);
+  const provedores = criarProvedoresMapa(config.http ?? ((...args) => fetch(...args)), registrar, config.osrmBaseUrl);
   const cache = new CacheMapas<Resposta>(config.entradas, agora);
   const emCurso = new Map<string, ConsultaEmCurso>();
   let ativas = 0;
@@ -262,6 +263,15 @@ export function criarMapasService(config: ConfiguracaoMapa) {
         throw new AppError('Não foi encontrada rota rodoviária para os pontos informados.', 422, 'ROTA_INDISPONIVEL', { metodo: 'INDISPONIVEL' });
       }
       const rota = resposta.routes[0]!;
+      if (!geometriaPolyline5Compativel(rota.geometry, pontos, rota.distance)) {
+        return {
+          aproximada: true,
+          metodo: 'HAVERSINE_APROXIMADO',
+          distanciaMetros: distanciaAproximada(pontos),
+          geometria: null,
+          formatoGeometria: null,
+        };
+      }
       return {
         aproximada: false, metodo: 'OSRM', distanciaMetros: Math.round(rota.distance),
         ...(rota.duration === undefined ? {} : { duracaoSegundos: Math.round(rota.duration) }),

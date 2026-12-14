@@ -160,6 +160,7 @@ export interface EstimativaRoteiroSvo {
   metodo_calculo_distancia: string;
   distancia_estimada_metros: number | null;
   geometria_roteiro: string | null;
+  duracao_estimada_segundos: number | null;
 }
 
 export async function estimarRoteiroSvo(roteiro: RoteiroSvoInput): Promise<EstimativaRoteiroSvo> {
@@ -168,13 +169,19 @@ export async function estimarRoteiroSvo(roteiro: RoteiroSvoInput): Promise<Estim
     metodo_calculo_distancia: 'INDISPONIVEL',
     distancia_estimada_metros: null,
     geometria_roteiro: null,
+    duracao_estimada_segundos: null,
   };
   if (pontos.some((coordenadas) => !coordenadas)) return indisponivel;
   try {
     const rota = await mapas.rota({ operacao: 'SVO', pontos, retornarOrigem: roteiro.retornarOrigem ?? false }, {
       sinal: new AbortController().signal, prazoMs: Math.min(env.mapas.orcamentoMs, 3500),
     });
-    return { metodo_calculo_distancia: rota.metodo, distancia_estimada_metros: rota.distanciaMetros, geometria_roteiro: rota.geometria };
+    return {
+      metodo_calculo_distancia: rota.metodo,
+      distancia_estimada_metros: rota.distanciaMetros,
+      geometria_roteiro: rota.geometria,
+      duracao_estimada_segundos: rota.metodo === 'OSRM' ? rota.duracaoSegundos ?? null : null,
+    };
   } catch (erro) {
     if (erro instanceof AppError && [422, 503, 504].includes(erro.statusCode)) return indisponivel;
     throw erro;
@@ -287,6 +294,7 @@ async function publicar(
     distanciaMetros: dados.distancia_estimada_metros,
     metodo: dados.metodo_calculo_distancia,
     geometria: dados.geometria_roteiro,
+    duracaoEstimadaSegundos: dados.duracao_estimada_segundos,
   };
   await trx(VERSOES).insert({
     ...filtro, versao, autor_id: autorId, justificativa,
@@ -454,6 +462,7 @@ export const roteiroSvoService = {
           retornarOrigem: rota.retornar_origem, etapas: etapas.map(dto),
         },
         distanciaMetros: rota.distancia_estimada_metros, metodo: rota.metodo_calculo_distancia, geometria: rota.geometria_roteiro,
+        duracaoEstimadaSegundos: rota.duracao_estimada_segundos ?? null,
         origemDados: 'PLANEJAMENTO',
         estadoLocal: rota.local_descartado_em ? 'DESCARTADO_RETENCAO'
           : etapas.some((etapa) => etapa.endereco === 'Local descartado conforme retenção') ? 'DESCARTADO_PARCIAL' : 'DISPONIVEL',

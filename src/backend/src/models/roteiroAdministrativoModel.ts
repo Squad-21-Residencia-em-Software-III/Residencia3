@@ -33,6 +33,7 @@ export interface VersaoRoteiroAdministrativo {
   destino_lat: number | null;
   destino_lng: number | null;
   distancia_estimada_metros: number | null;
+  duracao_estimada_segundos: number | null;
   metodo_calculo_distancia: 'OSRM' | 'HAVERSINE_APROXIMADO' | 'INDISPONIVEL' | null;
   geometria_roteiro: string | null;
   viagem_frota_id: number | null;
@@ -75,6 +76,7 @@ const COLUNAS_VERSAO = [
   'destino_lat',
   'destino_lng',
   'distancia_estimada_metros',
+  'duracao_estimada_segundos',
   'metodo_calculo_distancia',
   'geometria_roteiro',
   'viagem_frota_id',

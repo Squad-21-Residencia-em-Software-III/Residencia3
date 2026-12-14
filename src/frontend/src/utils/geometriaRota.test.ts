@@ -6,6 +6,7 @@ import {
   decodificarPolyline5,
   formatarDistanciaKm,
   formatarHorarioCheckpoint,
+  formatarDataHoraCheckpoint,
   gerarCirculoGeoJson,
   movimentoReduzidoAtivo,
   ordenarLinhaDoTempoGps,
@@ -122,6 +123,7 @@ describe('geometriaRota', () => {
     expect(formatarHorarioCheckpoint('08:22')).toBe('08:22');
     // Horário UTC convertido para o fuso oficial de Sergipe (America/Maceio, UTC-3)
     expect(formatarHorarioCheckpoint('2026-11-28T11:05:00Z')).toBe('08:05');
+    expect(formatarDataHoraCheckpoint('2026-11-28T11:05:00Z')).toBe('28/11/2026, 08:05');
     expect(calcularDistanciaOdometroKm({ kmInicial: 42110, kmFinal: 42126 })).toBe(16);
     expect(calcularDistanciaOdometroKm({ kmInicial: 42126, kmFinal: 42110 })).toBeNull();
     expect(calcularDistanciaOdometroKm({ kmInicial: 42110, kmFinal: null })).toBeNull();
@@ -151,5 +153,26 @@ describe('geometriaRota', () => {
     );
 
     expect(linha.map((e) => e.tipo)).toEqual(['checkpoint', 'lacuna', 'checkpoint']);
+
+    const atravessaMeiaNoite = ordenarLinhaDoTempoGps([
+      { id: 'tarde', rotulo: 'Antes da meia-noite', horario: '2026-11-29T02:30:00Z', coordenadas: { latitude: 0, longitude: 0 } },
+      { id: 'manha', rotulo: 'Depois da meia-noite', horario: '2026-11-29T03:10:00Z', coordenadas: { latitude: 0, longitude: 0.001 } },
+    ], []);
+    expect(atravessaMeiaNoite.map((evento) => evento.tipo === 'checkpoint' ? evento.checkpoint.id : '')).toEqual(['tarde', 'manha']);
+
+    const mesmoMinutoComSegundos = ordenarLinhaDoTempoGps(
+      [
+        { id: 'cp-tarde', rotulo: 'Checkpoint posterior', horario: '2026-11-28T08:05:40-03:00', coordenadas: { latitude: -10.94, longitude: -37.07 } },
+        { id: 'pt-cedo', rotulo: 'Ponto anterior', horario: '2026-11-28T08:05:10-03:00', coordenadas: { latitude: -10.93, longitude: -37.06 } },
+      ],
+      [
+        { id: 'lac-cedo', inicioEm: '2026-11-28T08:05:05-03:00', fimEm: '2026-11-28T08:05:08-03:00' },
+      ],
+    );
+    expect(
+      mesmoMinutoComSegundos.map((evento) =>
+        evento.tipo === 'checkpoint' ? evento.checkpoint.id : evento.lacuna.id,
+      ),
+    ).toEqual(['lac-cedo', 'pt-cedo', 'cp-tarde']);
   });
 });

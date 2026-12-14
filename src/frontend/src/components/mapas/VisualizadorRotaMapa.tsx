@@ -17,8 +17,8 @@ import {
   coordenadaMapaValida,
   criarFeatureCollectionLinhas,
   decodificarPolyline5,
+  formatarDataHoraCheckpoint,
   formatarDistanciaKm,
-  formatarHorarioCheckpoint,
   gerarCirculoGeoJson,
   movimentoReduzidoAtivo,
   ordenarLinhaDoTempoGps,
@@ -32,6 +32,24 @@ const CamadasRotaMapaLazy = lazy(() => import('./CamadasRotaMapa'));
 
 export type ExibicaoVisualizadorMapa = 'aberto' | 'expansivel';
 
+type CamadasVisiveis = {
+  pontosRoteiro: boolean;
+  rotaPlanejada: boolean;
+  reconstruidos: boolean;
+  estimados: boolean;
+  checkpoints: boolean;
+  periodicos: boolean;
+};
+
+const CAMADAS_INICIAIS: CamadasVisiveis = {
+  pontosRoteiro: true,
+  rotaPlanejada: true,
+  reconstruidos: true,
+  estimados: true,
+  checkpoints: true,
+  periodicos: true,
+};
+
 export interface VisualizadorRotaMapaProps {
   titulo?: string;
   subtitulo?: string;
@@ -43,6 +61,8 @@ export interface VisualizadorRotaMapaProps {
   historico?: HistoricoGeograficoMapa | null;
   /** Odômetro real informado na viagem (exibido de forma estritamente informativa, sem alerta por divergência). */
   odometro?: OdometroRotaMapa | null;
+  /** Identidade estável da viagem/contexto para preservar toggles de camadas durante paginação. */
+  identidadeContexto?: string;
   /** `aberto` para detalhes; `expansivel` para modais/formulários e cards mobile. */
   exibicaoMapa?: ExibicaoVisualizadorMapa;
   alturaMapa?: string;
@@ -66,7 +86,7 @@ const CORES_PADRAO = {
 const CORES_DALTONISMO = {
   planejada: '#1d4ed8',
   aproximada: '#475569',
-  observada: '#0284c7',
+  observada: '#0369a1',
   estimada: '#c2410c',
 };
 
@@ -76,6 +96,16 @@ const CORES_TRITANOPIA = {
   observada: '#0f766e',
   estimada: '#dc2626',
 };
+
+const MENSAGENS_RECONSTRUCAO = {
+  DESATIVADO: ['Traçado histórico indisponível', 'O roteamento do histórico está desativado até a autorização institucional de um provedor. As posições registradas e lacunas permanecem no mapa.'],
+  RETENCAO: ['Reconstrução limitada pela retenção', 'Não reconstruímos posições descartadas. O mapa mantém apenas evidências armazenadas e lacunas.'],
+  CONTINUIDADE_INDETERMINADA: ['Continuidade GPS indeterminada', 'Os parâmetros homologados da captura GPS não estão disponíveis. As amostras não foram conectadas e permanecem visíveis com suas lacunas.'],
+  SEM_EVIDENCIAS: ['Sem amostras suficientes', 'As evidências registradas permanecem disponíveis; não há pontos suficientes para traçar um percurso rodoviário.'],
+  SEM_CORRESPONDENCIA: ['Sem correspondência rodoviária', 'Não foi possível associar as amostras à malha viária. As posições originais e lacunas permanecem disponíveis.'],
+  PARCIAL: ['Reconstrução parcial', 'Cada trecho rodoviário permanece separado. As lacunas e amostras sem correspondência não são conectadas.'],
+  DISPONIVEL: ['Percurso rodoviário reconstruído', 'Estimativa baseada em amostras GPS; não comprova todas as vias percorridas.'],
+} as const;
 
 function obterCoresPorPaletaAtiva() {
   if (typeof document === 'undefined') return CORES_PADRAO;
@@ -109,6 +139,7 @@ export function VisualizadorRotaMapa({
   rotaPlanejada = null,
   historico = null,
   odometro = null,
+  identidadeContexto,
   exibicaoMapa = 'aberto',
   alturaMapa = '290px',
   mensagemFallback = 'O mapa interativo não pôde ser carregado neste dispositivo. Todos os pontos, horários e distâncias permanecem disponíveis no resumo abaixo.',
@@ -118,6 +149,7 @@ export function VisualizadorRotaMapa({
   const [conteudoMontado, setConteudoMontado] = useState(exibicaoMapa === 'aberto');
   const [animacaoAberta, setAnimacaoAberta] = useState(exibicaoMapa === 'aberto');
   const [cores, setCores] = useState(obterCoresPorPaletaAtiva);
+  const [camadasVisiveis, setCamadasVisiveis] = useState(CAMADAS_INICIAIS);
   const [selecionado, setSelecionado] = useState<ItemSelecionadoMapa | null>(null);
   const [focoManual, setFocoManual] = useState<{
     coordenada: CoordenadaMapa;
@@ -199,21 +231,37 @@ export function VisualizadorRotaMapa({
     return () => observer.disconnect();
   }, []);
 
-  // Limpa seleção/foco manual ao trocar de viagem/registro reutilizando o mesmo componente
-  const assinaturaPontos = useMemo(
-    () =>
-      pontos
-        .map(
-          (p) =>
-            `${p.id ?? ''}:${p.tipo}:${p.coordenadas?.latitude ?? ''},${p.coordenadas?.longitude ?? ''}`,
-        )
-        .join('|'),
-    [pontos],
-  );
+  // Limpa seleção/foco manual e reinicia camadas visíveis ao trocar de viagem/histórico reutilizando o mesmo componente
+  const assinaturaDados = useMemo(() => {
+    const assinaturaPontos = pontos
+      .map(
+        (p) =>
+          `${p.id ?? ''}:${p.tipo}:${p.coordenadas?.latitude ?? ''},${p.coordenadas?.longitude ?? ''}`,
+      )
+      .join('|');
+    const assinaturaHistorico = historico
+      ? [
+          historico.estadoReconstrucao ?? '',
+          (historico.checkpoints ?? [])
+            .map((cp) => `${cp.id}:${cp.horario}:${cp.coordenadas.latitude},${cp.coordenadas.longitude}`)
+            .join('|'),
+          (historico.trechos ?? [])
+            .map((t) => `${t.id}:${t.tipo}:${t.inicioEm}:${t.fimEm}`)
+            .join('|'),
+          (historico.lacunas ?? [])
+            .map((l) => `${l.id}:${l.inicioEm}:${l.fimEm}`)
+            .join('|'),
+        ].join('::')
+      : '';
+    return `${assinaturaPontos}::${assinaturaHistorico}`;
+  }, [pontos, historico]);
+
+  const chaveContexto = identidadeContexto ?? assinaturaDados;
 
   useEffect(() => {
     fecharCard(false);
-  }, [assinaturaPontos]);
+    setCamadasVisiveis(CAMADAS_INICIAIS);
+  }, [chaveContexto]);
 
   // Permite fechar o card flutuante pela tecla Escape sem fechar um Modal pai (fase de captura)
   useEffect(() => {
@@ -258,8 +306,7 @@ export function VisualizadorRotaMapa({
   }, [rotaPlanejada?.geometria, rotaPlanejada?.formatoGeometria]);
 
   const roteiroIncompleto = pontosComCoordenadas.length < pontosNormalizados.length;
-  const temPolylineValida = !roteiroIncompleto && decode.pontos.length >= 2;
-  const usarLigacaoAproximada = !roteiroIncompleto && !temPolylineValida && pontosComCoordenadas.length >= 2;
+  const temPolylineValida = !roteiroIncompleto && !decode.invalida && decode.pontos.length >= 2;
   const distanciaPlanejada = !roteiroIncompleto && Number.isFinite(rotaPlanejada?.distanciaMetros)
     ? rotaPlanejada?.distanciaMetros
     : null;
@@ -269,25 +316,9 @@ export function VisualizadorRotaMapa({
     [temPolylineValida, decode.pontos],
   );
 
-  const ligacaoAproximadaGeoJson = useMemo(() => {
-    if (!usarLigacaoAproximada) return null;
-    const coords = pontosComCoordenadas
-      .map((p) => p.coordenadas)
-      .filter((c): c is CoordenadaMapa => coordenadaMapaValida(c));
-    return criarFeatureCollectionLinhas([coords]);
-  }, [usarLigacaoAproximada, pontosComCoordenadas]);
-
   const checkpointsValidos = useMemo(
     () => (historico?.checkpoints ?? []).filter((cp) => coordenadaMapaValida(cp.coordenadas)),
     [historico?.checkpoints],
-  );
-
-  const trechosObservados = useMemo(
-    () =>
-      (historico?.trechos ?? [])
-        .filter((t) => t.tipo === 'OBSERVADO')
-        .flatMap((t) => separarTrechoPorCoordenadasInvalidas(t.pontos)),
-    [historico?.trechos],
   );
 
   const trechosEstimados = useMemo(
@@ -298,9 +329,16 @@ export function VisualizadorRotaMapa({
     [historico?.trechos],
   );
 
-  const observadoGeoJson = useMemo(
-    () => (trechosObservados.length > 0 ? criarFeatureCollectionLinhas(trechosObservados) : null),
-    [trechosObservados],
+  const trechosReconstruidos = useMemo(
+    () => (historico?.trechos ?? [])
+      .filter((t) => t.tipo === 'RECONSTRUIDO')
+      .flatMap((t) => separarTrechoPorCoordenadasInvalidas(t.pontos)),
+    [historico?.trechos],
+  );
+
+  const reconstruidoGeoJson = useMemo(
+    () => trechosReconstruidos.length > 0 ? criarFeatureCollectionLinhas(trechosReconstruidos) : null,
+    [trechosReconstruidos],
   );
 
   const estimadoGeoJson = useMemo(
@@ -308,8 +346,9 @@ export function VisualizadorRotaMapa({
     [trechosEstimados],
   );
 
-  const circulosIncertezaGeoJson = useMemo(() => {
+  const circulosPrecisao = (categoria: 'CHECKPOINT' | 'PONTO_PERIODICO') => {
     const features = checkpointsValidos
+      .filter((cp) => (cp.categoria === 'PONTO_PERIODICO' || cp.tipo === 'PONTO_PERIODICO') === (categoria === 'PONTO_PERIODICO'))
       .filter(
         (cp) =>
           typeof cp.precisaoMetros === 'number' &&
@@ -317,9 +356,10 @@ export function VisualizadorRotaMapa({
           cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS,
       )
       .map((cp) => gerarCirculoGeoJson(cp.coordenadas, cp.precisaoMetros!));
-    if (features.length === 0) return null;
-    return { type: 'FeatureCollection' as const, features };
-  }, [checkpointsValidos]);
+    return features.length ? { type: 'FeatureCollection' as const, features } : null;
+  };
+  const circulosCheckpointsGeoJson = useMemo(() => circulosPrecisao('CHECKPOINT'), [checkpointsValidos]);
+  const circulosPeriodicosGeoJson = useMemo(() => circulosPrecisao('PONTO_PERIODICO'), [checkpointsValidos]);
 
   const lacunas = historico?.lacunas ?? [];
 
@@ -329,7 +369,7 @@ export function VisualizadorRotaMapa({
         .map((p) => p.coordenadas)
         .filter((c): c is CoordenadaMapa => coordenadaMapaValida(c)),
       ...(temPolylineValida ? decode.pontos : []),
-      ...trechosObservados.flat(),
+      ...trechosReconstruidos.flat(),
       ...trechosEstimados.flat(),
       ...checkpointsValidos.map((cp) => cp.coordenadas),
     ];
@@ -338,7 +378,7 @@ export function VisualizadorRotaMapa({
     pontosComCoordenadas,
     decode.pontos,
     temPolylineValida,
-    trechosObservados,
+    trechosReconstruidos,
     trechosEstimados,
     checkpointsValidos,
   ]);
@@ -370,6 +410,17 @@ export function VisualizadorRotaMapa({
     () => ordenarLinhaDoTempoGps(checkpointsValidos, lacunas),
     [checkpointsValidos, lacunas],
   );
+
+  const temPontosPeriodicos = checkpointsValidos.some((cp) => cp.categoria === 'PONTO_PERIODICO' || cp.tipo === 'PONTO_PERIODICO');
+  const temCheckpoints = checkpointsValidos.some((cp) => cp.categoria !== 'PONTO_PERIODICO' && cp.tipo !== 'PONTO_PERIODICO');
+  const controlesCamada = [
+    { chave: 'pontosRoteiro' as const, rotulo: 'Pontos do roteiro', disponivel: pontosComCoordenadas.length > 0 },
+    { chave: 'rotaPlanejada' as const, rotulo: 'Rota planejada', disponivel: Boolean(rotaPlanejadaGeoJson) },
+    { chave: 'reconstruidos' as const, rotulo: 'Percurso reconstruído', disponivel: trechosReconstruidos.length > 0 },
+    { chave: 'estimados' as const, rotulo: 'Trechos estimados', disponivel: trechosEstimados.length > 0 },
+    { chave: 'checkpoints' as const, rotulo: 'Checkpoints GPS', disponivel: temCheckpoints },
+    { chave: 'periodicos' as const, rotulo: 'Pontos periódicos', disponivel: temPontosPeriodicos },
+  ].filter((camada) => camada.disponivel);
 
   return (
     <section
@@ -468,12 +519,19 @@ export function VisualizadorRotaMapa({
                 </div>
               )}
 
-              {/* Avisos de lacuna GPS, geometria inválida, ligação aproximada ou ausência de coordenadas */}
+              {/* Mensagens compactas preservam lacunas, retenção e a natureza estimada do traçado. */}
               {lacunas.length > 0 && (
-                <Alert tone="warning" title="Interrupção de sinal GPS registrada">
-                  {lacunas.length === 1
-                    ? `Houve 1 período sem captura de localização durante o percurso (${formatarHorarioCheckpoint(lacunas[0]!.inicioEm)}–${formatarHorarioCheckpoint(lacunas[0]!.fimEm)}). Esse intervalo não foi ligado no mapa para evitar indicar um trajeto não confirmado.`
-                    : `Houve ${lacunas.length} períodos sem captura de localização durante o percurso. Esses intervalos não foram ligados no mapa para evitar indicar trajetos não confirmados.`}
+                <Alert tone="warning" title="Lacunas no histórico GPS">
+                  {`${lacunas.filter((lacuna) => lacuna.origem === 'REGISTRADA').length} registrada(s) e ${lacunas.filter((lacuna) => lacuna.origem === 'INFERIDA').length} inferida(s). Os intervalos permanecem visíveis na linha do tempo e não representam deslocamentos confirmados.`}
+                </Alert>
+              )}
+
+              {historico?.estadoReconstrucao && (
+                <Alert
+                  tone={historico.estadoReconstrucao === 'RETENCAO' ? 'warning' : 'info'}
+                  title={MENSAGENS_RECONSTRUCAO[historico.estadoReconstrucao][0]}
+                >
+                  {MENSAGENS_RECONSTRUCAO[historico.estadoReconstrucao][1]}
                 </Alert>
               )}
 
@@ -486,16 +544,13 @@ export function VisualizadorRotaMapa({
               {decode.invalida && (
                 <Alert tone="info">
                   A geometria salva da rota está inválida e foi ignorada.{' '}
-                  {usarLigacaoAproximada
-                    ? 'Exibindo apenas ligação aproximada entre os pontos com coordenadas.'
-                    : 'Os pontos do roteiro seguem disponíveis em texto abaixo.'}
+                  Os pontos e a sequência do roteiro permanecem disponíveis, sem uma linha substituta.
                 </Alert>
               )}
 
-              {!decode.invalida && usarLigacaoAproximada && (
+              {!roteiroIncompleto && pontosComCoordenadas.length >= 2 && !temPolylineValida && (
                 <Alert tone="info">
-                  Traçado rodoviário indisponível. A linha tracejada indica apenas uma{' '}
-                  <strong>ligação aproximada</strong> entre os pontos com coordenadas.
+                  Traçado rodoviário indisponível. Os pontos e a sequência são exibidos sem uma linha de substituição.
                 </Alert>
               )}
 
@@ -543,11 +598,17 @@ export function VisualizadorRotaMapa({
                   <Suspense fallback={null}>
                     <CamadasRotaMapaLazy
                       pontosComCoordenadas={pontosComCoordenadas}
+                      exibirPontosRoteiro={camadasVisiveis.pontosRoteiro}
+                      exibirRotaPlanejada={camadasVisiveis.rotaPlanejada}
+                      exibirReconstruido={camadasVisiveis.reconstruidos}
+                      exibirEstimado={camadasVisiveis.estimados}
+                      exibirCheckpoints={camadasVisiveis.checkpoints}
+                      exibirPontosPeriodicos={camadasVisiveis.periodicos}
                       rotaPlanejadaGeoJson={rotaPlanejadaGeoJson}
-                      ligacaoAproximadaGeoJson={ligacaoAproximadaGeoJson}
-                      observadoGeoJson={observadoGeoJson}
+                      reconstruidoGeoJson={reconstruidoGeoJson}
                       estimadoGeoJson={estimadoGeoJson}
-                      circulosIncertezaGeoJson={circulosIncertezaGeoJson}
+                      circulosCheckpointsGeoJson={circulosCheckpointsGeoJson}
+                      circulosPeriodicosGeoJson={circulosPeriodicosGeoJson}
                       checkpoints={checkpointsValidos}
                       selecionado={selecionado}
                       onSelecionar={(item, botao) => {
@@ -563,6 +624,43 @@ export function VisualizadorRotaMapa({
                     />
                   </Suspense>
                 </MapaBase>
+              )}
+
+              {temCoordenadasParaMapa && controlesCamada.length > 0 && (
+                <details className="rounded-lg border border-border bg-surface px-3 py-2">
+                  <summary className="cursor-pointer text-xs font-semibold text-text focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none">
+                    Camadas do mapa · {controlesCamada.filter((camada) => camadasVisiveis[camada.chave]).length} ativas
+                  </summary>
+                  <div role="group" aria-label="Controles de camadas do mapa" className="mt-2 flex flex-wrap gap-2">
+                    {controlesCamada.map((camada) => (
+                      <button
+                        key={camada.chave}
+                        type="button"
+                        aria-pressed={camadasVisiveis[camada.chave]}
+                        onClick={() => {
+                          const tornarVisivel = !camadasVisiveis[camada.chave];
+                          const checkpointSelecionado = selecionado?.tipo === 'checkpoint'
+                            ? checkpointsValidos.find((cp) => `cp-${cp.id}` === selecionado.chave)
+                            : undefined;
+                          const selecionadoNaCamada =
+                            (camada.chave === 'pontosRoteiro' && selecionado?.tipo === 'ponto') ||
+                            (camada.chave === 'checkpoints' && checkpointSelecionado && checkpointSelecionado.categoria !== 'PONTO_PERIODICO' && checkpointSelecionado.tipo !== 'PONTO_PERIODICO') ||
+                            (camada.chave === 'periodicos' && checkpointSelecionado && (checkpointSelecionado.categoria === 'PONTO_PERIODICO' || checkpointSelecionado.tipo === 'PONTO_PERIODICO'));
+                          if (!tornarVisivel && selecionadoNaCamada) fecharCard(true);
+                          setCamadasVisiveis((atuais) => ({ ...atuais, [camada.chave]: tornarVisivel }));
+                        }}
+                        className={cn(
+                          'min-h-9 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 focus-visible:outline-none',
+                          camadasVisiveis[camada.chave]
+                            ? 'border-primary bg-primary-soft text-primary'
+                            : 'border-border bg-surface text-text-muted hover:bg-surface-alt',
+                        )}
+                      >
+                        {camada.rotulo}
+                      </button>
+                    ))}
+                  </div>
+                </details>
               )}
 
               {/* Legenda semântica (padrões visuais + texto, independente apenas de cor) */}
@@ -594,25 +692,14 @@ export function VisualizadorRotaMapa({
                     </span>
                   )}
 
-                  {usarLigacaoAproximada && (
+                  {trechosReconstruidos.length > 0 && (
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <span
                         aria-hidden="true"
                         className="inline-block w-5 border-t-[3px] border-dashed"
-                        style={{ borderTopColor: cores.aproximada }}
+                        style={{ borderTopColor: cores.observada }}
                       />
-                      Ligação aproximada
-                    </span>
-                  )}
-
-                  {trechosObservados.length > 0 && (
-                    <span className="inline-flex items-center gap-1.5 font-medium">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block h-1 w-5"
-                        style={{ background: `repeating-linear-gradient(90deg, ${cores.observada} 0 7px, transparent 7px 11px, ${cores.observada} 11px 13px, transparent 13px 17px)` }}
-                      />
-                      Ligação entre pontos registrados (não comprova o trajeto)
+                      Reconstrução por amostras GPS (não comprova o percurso)
                     </span>
                   )}
 
@@ -623,11 +710,11 @@ export function VisualizadorRotaMapa({
                         className="inline-block w-5 border-t-[3px] border-dotted"
                         style={{ borderTopColor: cores.estimada }}
                       />
-                      Trecho estimado
+                      Trecho rodoviário estimado (não comprova o percurso)
                     </span>
                   )}
 
-                  {circulosIncertezaGeoJson && (
+                  {(circulosCheckpointsGeoJson || circulosPeriodicosGeoJson) && (
                     <span className="inline-flex items-center gap-1.5 font-medium">
                       <span
                         aria-hidden="true"
@@ -667,6 +754,7 @@ export function VisualizadorRotaMapa({
                                     fecharCard(true);
                                   } else {
                                     acionador.current = evento.currentTarget;
+                                    setCamadasVisiveis((atuais) => ({ ...atuais, pontosRoteiro: true }));
                                     setSelecionado({ tipo: 'ponto', chave });
                                     setFocoManual((anterior) => ({
                                       coordenada: ponto.coordenadas!,
@@ -725,7 +813,7 @@ export function VisualizadorRotaMapa({
                 {linhaDoTempoGps.length > 0 && (
                   <div className="rounded-lg border border-border bg-surface px-3.5 py-3">
                     <h4 className="mb-2 font-display text-xs font-bold text-text">
-                      Linha do tempo GPS (checkpoints)
+                      Linha do tempo GPS
                     </h4>
                     <ol className="flex flex-col gap-2">
                       {linhaDoTempoGps.map((evento) => {
@@ -739,9 +827,9 @@ export function VisualizadorRotaMapa({
                               <WifiOff size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
                               <span>
                                 <strong>
-                                  Sinal GPS interrompido (
-                                  {formatarHorarioCheckpoint(lacuna.inicioEm)}–
-                                  {formatarHorarioCheckpoint(lacuna.fimEm)})
+                                  {lacuna.origem === 'INFERIDA' ? 'Intervalo inferido' : 'Lacuna registrada'} (
+                                  {formatarDataHoraCheckpoint(lacuna.inicioEm)}–
+                                  {formatarDataHoraCheckpoint(lacuna.fimEm)})
                                 </strong>
                                 {' · '}
                                 {lacuna.motivo ??
@@ -752,35 +840,49 @@ export function VisualizadorRotaMapa({
                         }
 
                         const cp = evento.checkpoint;
-                        const baixaPrecisao =
+                        const baixaPrecisao = Boolean(cp.baixaPrecisao || (
                           typeof cp.precisaoMetros === 'number' &&
-                          cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS;
+                          cp.precisaoMetros > LIMITE_PRECISAO_CIRCULO_METROS
+                        ));
+                        const periodico = cp.categoria === 'PONTO_PERIODICO' || cp.tipo === 'PONTO_PERIODICO';
+                        const camadaCheckpoint = periodico ? 'periodicos' : 'checkpoints';
                         return (
                           <li
                             key={`lista-cp-${cp.id}`}
                             className="flex items-start gap-2.5 text-xs text-text-secondary"
                           >
-                            <span
-                              aria-hidden="true"
-                              className="mt-1 inline-block h-3 w-3 shrink-0 rounded-full border-2 border-white shadow-xs"
-                              style={{
-                                backgroundColor: baixaPrecisao ? cores.estimada : cores.observada,
+                            <button
+                              type="button"
+                              aria-pressed={selecionado?.tipo === 'checkpoint' && selecionado.chave === `cp-${cp.id}`}
+                              onClick={(evento) => {
+                                if (selecionado?.tipo === 'checkpoint' && selecionado.chave === `cp-${cp.id}`) {
+                                  fecharCard(true);
+                                  return;
+                                }
+                                acionador.current = evento.currentTarget;
+                                setCamadasVisiveis((atuais) => ({ ...atuais, [camadaCheckpoint]: true }));
+                                setSelecionado({ tipo: 'checkpoint', chave: `cp-${cp.id}` });
+                                setFocoManual((anterior) => ({ coordenada: cp.coordenadas, revisao: (anterior?.revisao ?? 0) + 1 }));
                               }}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="font-semibold text-text">
-                                {cp.rotulo} às {formatarHorarioCheckpoint(cp.horario)}
-                              </p>
-                              <p className="text-[0.75rem] text-text-muted">
-                                {typeof cp.precisaoMetros === 'number'
-                                  ? `Precisão: ±${Math.round(cp.precisaoMetros)}m${
-                                      baixaPrecisao
-                                        ? ` · Círculo de incerteza exibido (> ${LIMITE_PRECISAO_CIRCULO_METROS}m)`
-                                        : ' · Ponto real confirmado'
-                                    }`
-                                  : 'Precisão não informada'}
-                              </p>
-                            </div>
+                              className="flex min-h-11 w-full items-start gap-2.5 rounded-lg p-1.5 text-left text-xs text-text-secondary transition-colors hover:bg-primary-soft/60 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
+                            >
+                              <span aria-hidden="true" className={cn('mt-1 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border bg-white text-[0.625rem] font-bold', periodico ? 'h-2.5 min-w-2.5 border-2' : 'px-1')}
+                                style={{ borderColor: baixaPrecisao ? cores.estimada : cores.observada, color: baixaPrecisao ? cores.estimada : cores.observada }}>
+                                {periodico ? '' : cp.simbolo ?? 'G'}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-semibold text-text">
+                                  {cp.rotulo} · {formatarDataHoraCheckpoint(cp.horario)}
+                                </span>
+                                <span className="block text-[0.75rem] text-text-muted">
+                                  {typeof cp.precisaoMetros === 'number'
+                                    ? `Precisão: ±${Math.round(cp.precisaoMetros)}m${baixaPrecisao ? ` · Círculo de incerteza exibido (> ${LIMITE_PRECISAO_CIRCULO_METROS}m)` : ''}`
+                                    : 'Precisão não informada'}
+                                  {cp.paradaId != null ? ' · Parada vinculada a este histórico' : ''}
+                                  {cp.ordemSvoId != null ? ' · Ordem vinculada a este histórico' : ''}
+                                </span>
+                              </span>
+                            </button>
                           </li>
                         );
                       })}
