@@ -228,21 +228,35 @@ export function VisualizadorRotaMapa({
     return () => observer.disconnect();
   }, []);
 
-  // Limpa seleção/foco manual ao trocar de viagem/registro reutilizando o mesmo componente
-  const assinaturaPontos = useMemo(
-    () =>
-      pontos
-        .map(
-          (p) =>
-            `${p.id ?? ''}:${p.tipo}:${p.coordenadas?.latitude ?? ''},${p.coordenadas?.longitude ?? ''}`,
-        )
-        .join('|'),
-    [pontos],
-  );
+  // Limpa seleção/foco manual e reinicia camadas visíveis ao trocar de viagem/histórico reutilizando o mesmo componente
+  const assinaturaDados = useMemo(() => {
+    const assinaturaPontos = pontos
+      .map(
+        (p) =>
+          `${p.id ?? ''}:${p.tipo}:${p.coordenadas?.latitude ?? ''},${p.coordenadas?.longitude ?? ''}`,
+      )
+      .join('|');
+    const assinaturaHistorico = historico
+      ? [
+          historico.estadoReconstrucao ?? '',
+          (historico.checkpoints ?? [])
+            .map((cp) => `${cp.id}:${cp.horario}:${cp.coordenadas.latitude},${cp.coordenadas.longitude}`)
+            .join('|'),
+          (historico.trechos ?? [])
+            .map((t) => `${t.id}:${t.tipo}:${t.inicioEm}:${t.fimEm}`)
+            .join('|'),
+          (historico.lacunas ?? [])
+            .map((l) => `${l.id}:${l.inicioEm}:${l.fimEm}`)
+            .join('|'),
+        ].join('::')
+      : '';
+    return `${assinaturaPontos}::${assinaturaHistorico}`;
+  }, [pontos, historico]);
 
   useEffect(() => {
     fecharCard(false);
-  }, [assinaturaPontos]);
+    setCamadasVisiveis(CAMADAS_INICIAIS);
+  }, [assinaturaDados]);
 
   // Permite fechar o card flutuante pela tecla Escape sem fechar um Modal pai (fase de captura)
   useEffect(() => {

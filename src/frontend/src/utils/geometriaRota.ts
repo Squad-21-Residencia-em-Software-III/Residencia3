@@ -295,36 +295,38 @@ export type EventoLinhaDoTempoGps =
   { tipo: 'checkpoint'; checkpoint: CheckpointGpsMapa } | { tipo: 'lacuna'; lacuna: LacunaGpsMapa };
 
 interface ChaveCronologicaGps {
-  dia: number | null;
-  minuto: number | null;
+  instanteMs: number | null;
+  segundoDoDia: number | null;
 }
 
 function chaveCronologicaGps(valor: string): ChaveCronologicaGps {
-  const data = new Date(valor);
-  if (valor.trim() && Number.isFinite(data.getTime())) {
+  const limpo = valor.trim();
+  const data = new Date(limpo);
+  const instanteMs = limpo ? data.getTime() : Number.NaN;
+  if (Number.isFinite(instanteMs)) {
     const partes = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/Maceio',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
+      second: '2-digit',
       hourCycle: 'h23',
     }).formatToParts(data);
     const parte = (tipo: Intl.DateTimeFormatPartTypes) => Number(partes.find((item) => item.type === tipo)?.value);
-    const ano = parte('year');
-    const mes = parte('month');
-    const dia = parte('day');
     const hora = parte('hour');
     const minuto = parte('minute');
-    if ([ano, mes, dia, hora, minuto].every(Number.isFinite)) {
-      return { dia: ano * 10000 + mes * 100 + dia, minuto: hora * 60 + minuto };
-    }
+    const segundo = parte('second');
+    const segundoDoDia = [hora, minuto, segundo].every(Number.isFinite)
+      ? hora * 3600 + minuto * 60 + segundo
+      : null;
+    return { instanteMs, segundoDoDia };
   }
-  const match = /^(\d{2}):(\d{2})(?::\d{2})?$/.exec(valor.trim());
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(limpo);
   return match
-    ? { dia: null, minuto: Number(match[1]) * 60 + Number(match[2]) }
-    : { dia: null, minuto: null };
+    ? {
+        instanteMs: null,
+        segundoDoDia: Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3] ?? '0'),
+      }
+    : { instanteMs: null, segundoDoDia: null };
 }
 
 /**
@@ -356,14 +358,22 @@ export function ordenarLinhaDoTempoGps(
   ];
 
   itens.sort((a, b) => {
-    if (a.chaveTempo.dia !== null && b.chaveTempo.dia !== null && a.chaveTempo.dia !== b.chaveTempo.dia) {
-      return a.chaveTempo.dia - b.chaveTempo.dia;
+    if (
+      a.chaveTempo.instanteMs !== null &&
+      b.chaveTempo.instanteMs !== null &&
+      a.chaveTempo.instanteMs !== b.chaveTempo.instanteMs
+    ) {
+      return a.chaveTempo.instanteMs - b.chaveTempo.instanteMs;
     }
-    if (a.chaveTempo.minuto !== null && b.chaveTempo.minuto !== null && a.chaveTempo.minuto !== b.chaveTempo.minuto) {
-      return a.chaveTempo.minuto - b.chaveTempo.minuto;
+    if (
+      a.chaveTempo.segundoDoDia !== null &&
+      b.chaveTempo.segundoDoDia !== null &&
+      a.chaveTempo.segundoDoDia !== b.chaveTempo.segundoDoDia
+    ) {
+      return a.chaveTempo.segundoDoDia - b.chaveTempo.segundoDoDia;
     }
-    if (a.chaveTempo.minuto !== null && b.chaveTempo.minuto === null) return -1;
-    if (a.chaveTempo.minuto === null && b.chaveTempo.minuto !== null) return 1;
+    if (a.chaveTempo.segundoDoDia !== null && b.chaveTempo.segundoDoDia === null) return -1;
+    if (a.chaveTempo.segundoDoDia === null && b.chaveTempo.segundoDoDia !== null) return 1;
     if (a.prioridade !== b.prioridade) return a.prioridade - b.prioridade;
     return a.indice - b.indice;
   });

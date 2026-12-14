@@ -664,3 +664,54 @@ it('deixa Escape fechar primeiro o diálogo superior e só então o card do mapa
   expect(card).not.toBeInTheDocument();
   expect(pin).toHaveFocus();
 });
+
+it('reinicia camadasVisiveis ao trocar de viagem ou histórico com o componente montado', async () => {
+  const { rerender } = render(
+    <VisualizadorRotaMapa
+      pontos={PONTOS_FIXTURE}
+      rotaPlanejada={ROTA_PLANEJADA_OSRM}
+      historico={HISTORICO_FIXTURE}
+    />,
+  );
+
+  expect(await screen.findByTestId('mock-maplibre')).toBeInTheDocument();
+  await waitFor(() => {
+    expect(document.querySelector('[data-source-id="rota-reconstruida"]')).toBeInTheDocument();
+  });
+
+  fireEvent.click(screen.getByText(/Camadas do mapa/));
+  const botaoReconstruida = screen.getByRole('button', { name: 'Percurso reconstruído' });
+  const botaoCheckpoints = screen.getByRole('button', { name: 'Checkpoints GPS' });
+
+  fireEvent.click(botaoReconstruida);
+  fireEvent.click(botaoCheckpoints);
+  expect(botaoReconstruida).toHaveAttribute('aria-pressed', 'false');
+  expect(botaoCheckpoints).toHaveAttribute('aria-pressed', 'false');
+  expect(document.querySelector('[data-source-id="rota-reconstruida"]')).not.toBeInTheDocument();
+
+  const outroHistorico: HistoricoGeograficoMapa = {
+    ...HISTORICO_FIXTURE,
+    checkpoints: HISTORICO_FIXTURE.checkpoints?.map((cp) => ({
+      ...cp,
+      id: `v2-${cp.id}`,
+    })),
+    trechos: HISTORICO_FIXTURE.trechos?.map((t) => ({
+      ...t,
+      id: `v2-${t.id}`,
+    })),
+  };
+
+  rerender(
+    <VisualizadorRotaMapa
+      pontos={PONTOS_FIXTURE}
+      rotaPlanejada={ROTA_PLANEJADA_OSRM}
+      historico={outroHistorico}
+    />,
+  );
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Percurso reconstruído' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Checkpoints GPS' })).toHaveAttribute('aria-pressed', 'true');
+    expect(document.querySelector('[data-source-id="rota-reconstruida"]')).toBeInTheDocument();
+  });
+});
