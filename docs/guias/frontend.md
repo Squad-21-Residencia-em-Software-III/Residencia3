@@ -11,7 +11,8 @@ Documento único e canônico do front-end da plataforma de Gestão de Frotas e T
 - **Padronização e Qualidade de Código**: `prettier` + `prettier-plugin-tailwindcss` para ordenação automática e determinística das classes utilitárias no salvamento.
 - **Roteamento & RBAC**: `react-router-dom` v6 com guardas hierárquicos para autenticação e perfis de acesso.
 - **Ícones Oficiais**: `lucide-react` para iconografia vetorial corporativa (proibido o uso de emojis).
-- **Testes Automatizados**: **Vitest + React Testing Library** para testes unitários e de integração de componentes, páginas e contratos de API.
+- **Mapas, GPS & PWA**: integração cartográfica com suporte a rotas, checkpoints, seletor de local no mapa, modo offline (fila de sincronização) e instalação como PWA.
+- **Testes Automatizados**: **Vitest + React Testing Library** para testes unitários, de integração e acessibilidade (`axe`).
 
 ---
 
