@@ -1,54 +1,114 @@
-# FSPH em Movimento
+﻿<div align="center">
+  <img src="src/frontend/public/assets/logo.png" alt="FSPH em Movimento" width="110" />
+  <h1>FSPH em Movimento</h1>
+  <p>
+    Sistema de Gestão de Frota e Transportes da <strong>Fundação de Saúde Parreiras Horta (FSPH)</strong>, desenvolvido pelo Squad 21 no âmbito da Residência em Software III.
+  </p>
+  <p>
+    O projeto reúne em uma única plataforma os processos da frota administrativa e do Serviço de Verificação de Óbito (SVO), substituindo controles dispersos por registros centralizados e rastreabilidade completa.
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Frontend-React%20%C2%B7%20Vite%20%C2%B7%20PWA-0969da?style=flat-square" alt="Frontend" />
+    <img src="https://img.shields.io/badge/Backend-Node.js%20%C2%B7%20Express-1a7f37?style=flat-square" alt="Backend" />
+    <img src="https://img.shields.io/badge/Banco-PostgreSQL-336791?style=flat-square" alt="PostgreSQL" />
+    <a href="https://squad21.atlassian.net/browse/SCRUM"><img src="https://img.shields.io/badge/Gest%C3%A3o-Jira%20%C2%B7%20Squad%2021-0052cc?style=flat-square" alt="Jira" /></a>
+  </p>
+  <p>
+    <strong>Acesse:</strong> <a href="https://fsph-web.vercel.app/">fsph-web.vercel.app</a>
+  </p>
+  <p>
+    <strong>Documentação:</strong>
+    <a href="docs/guias/manual-fluxos-operacionais.md">Manual de operação</a> ·
+    <a href="docs/guias/guia-de-execucao.md">Guia de execução</a> ·
+    <a href="docs/arquitetura/Documentacao_do_Squad_21.md">Requisitos do projeto</a> ·
+    <a href="https://squad21.atlassian.net/browse/SCRUM">Jira</a>
+  </p>
+</div>
 
-Sistema de Gestão de Frota e Transportes da Fundação de Saúde Parreiras Horta (FSPH), desenvolvido pelo Squad 21 no âmbito da Residência em Software III.
+---
 
-O projeto reúne em uma única plataforma os processos da frota administrativa e do Serviço de Verificação de Óbito (SVO). A proposta é substituir controles dispersos por registros centralizados, facilitar o planejamento das operações e manter a rastreabilidade de veículos, equipes, viagens e atendimentos.
-
-**Documentação:** [Manual de operação](docs/manual-fluxos-operacionais.md) · [Guia de execução](docs/guia-de-execucao.md) · [Requisitos do projeto](docs/Documentacao_do_Squad_21.md) · [Jira](https://squad21.atlassian.net/browse/SCRUM)
-
-## Sumário
-
-- [Visão geral](#visão-geral)
-- [Funcionalidades](#funcionalidades)
-- [Usuários e permissões](#usuários-e-permissões)
-- [Arquitetura e tecnologias](#arquitetura-e-tecnologias)
-- [Estrutura do repositório](#estrutura-do-repositório)
-- [Execução local](#execução-local)
-- [Variáveis de ambiente](#variáveis-de-ambiente)
-- [Implantação](#implantação)
-- [Testes e qualidade](#testes-e-qualidade)
-- [Segurança, privacidade e dados](#segurança-privacidade-e-dados)
-- [Uso de inteligência artificial](#uso-de-inteligência-artificial)
-- [Limitações e cuidados operacionais](#limitações-e-cuidados-operacionais)
-- [Documentação complementar](#documentação-complementar)
-- [Desenvolvimento e manutenção](#desenvolvimento-e-manutenção)
+<p align="center">
+  <strong>Navegação:</strong>
+  <a href="#visão-geral">Visão geral</a> ·
+  <a href="#equipe">Equipe</a> ·
+  <a href="#funcionalidades">Funcionalidades</a> ·
+  <a href="#usuários-e-permissões">Usuários e permissões</a> ·
+  <a href="#arquitetura-e-tecnologias">Arquitetura e tecnologias</a> ·
+  <a href="#estrutura-do-repositório">Estrutura</a> ·
+  <a href="#execução-local">Execução local</a> ·
+  <a href="#variáveis-de-ambiente">Variáveis de ambiente</a> ·
+  <a href="#implantação">Implantação</a> ·
+  <a href="#testes-e-qualidade">Testes e qualidade</a> ·
+  <a href="#segurança-privacidade-e-dados">Segurança e dados</a> ·
+  <a href="#uso-de-inteligência-artificial">Uso de IA</a> ·
+  <a href="#limitações-e-cuidados-operacionais">Limitações</a> ·
+  <a href="#documentação-complementar">Docs</a> ·
+  <a href="#desenvolvimento-e-manutenção">Manutenção</a>
+</p>
 
 ## Visão geral
 
-A FSPH atua na rede pública de saúde de Sergipe, com unidades como o HEMOSE, o LACEN e o SVO. A gestão dos deslocamentos exige conciliar disponibilidade de veículos, motoristas, equipes, horários, documentação e necessidades distintas de atendimento.
+A FSPH atua na rede pública de saúde de Sergipe (como HEMOSE, LACEN e SVO), onde a gestão dos deslocamentos exige conciliar veículos, motoristas, equipes, horários e documentação. Na frota administrativa, o sistema organiza o ciclo completo da viagem; no SVO, cobre triagem, ordens de coleta e alocação de recursos — compartilhando a mesma infraestrutura, mas preservando regras, permissões e históricos próprios.
 
-Na frota administrativa, o sistema organiza o processo desde a solicitação de uma viagem até seu encerramento. No SVO, contempla a triagem dos atendimentos, a geração das ordens de coleta, a alocação de recursos e o acompanhamento da operação. Os dois fluxos compartilham a infraestrutura de gestão, mas preservam suas regras de negócio, permissões e históricos.
+A plataforma atende gestores, solicitantes institucionais, motoristas, equipes SVO e cidadãos que precisam de atendimento externo, com acesso às informações definido pela responsabilidade e pelo vínculo de cada usuário com a operação.
 
-A plataforma foi desenvolvida para atender gestores, solicitantes institucionais, motoristas, integrantes das equipes SVO e cidadãos que necessitam solicitar atendimento externo. O acesso às informações depende da responsabilidade de cada usuário e do seu vínculo com a operação.
+## Equipe
+
+Projeto desenvolvido pelo **Squad 21 da Residência em Software III**, para a Fundação de Saúde Parreiras Horta ([documentação do Squad](docs/arquitetura/Documentacao_do_Squad_21.md) · [Jira](https://squad21.atlassian.net/browse/SCRUM)).
+
+<table>
+  <tr>
+    <td align="center" width="11%"><a href="https://github.com/Theseus04" title="Matheus Andrade"><img src="https://github.com/Theseus04.png?size=64" width="40" height="40" alt="Matheus Andrade" /><br /><sub>Matheus</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/Yarllei01" title="Yarllei Alves Lima"><img src="https://github.com/Yarllei01.png?size=64" width="40" height="40" alt="Yarllei Alves Lima" /><br /><sub>Yarllei</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/GArrudaC" title="Gabriel de Arruda Cordeiro"><img src="https://github.com/GArrudaC.png?size=64" width="40" height="40" alt="Gabriel de Arruda Cordeiro" /><br /><sub>Gabriel A.</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/Loboock" title="Vinícius Loboock"><img src="https://github.com/Loboock.png?size=64" width="40" height="40" alt="Vinícius Loboock" /><br /><sub>Vinícius</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/bieldb" title="Gabriel de Oliveira Alves"><img src="https://github.com/bieldb.png?size=64" width="40" height="40" alt="Gabriel de Oliveira Alves" /><br /><sub>Gabriel O.</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/kaylan-sx" title="Arthur Kaylan"><img src="https://github.com/kaylan-sx.png?size=64" width="40" height="40" alt="Arthur Kaylan" /><br /><sub>Arthur K.</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/JGui133" title="João Guilherme Rocha"><img src="https://github.com/JGui133.png?size=64" width="40" height="40" alt="João Guilherme Rocha" /><br /><sub>João G.</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/Cerolazkto" title="Leonardo H."><img src="https://github.com/Cerolazkto.png?size=64" width="40" height="40" alt="Leonardo H." /><br /><sub>Leonardo</sub></a></td>
+    <td align="center" width="11%"><a href="https://github.com/Lorena2423" title="Lorena Mariah Oliveira Lima"><img src="https://github.com/Lorena2423.png?size=64" width="40" height="40" alt="Lorena Mariah Oliveira Lima" /><br /><sub>Lorena</sub></a></td>
+  </tr>
+</table>
+
+<details>
+<summary>Ver contribuições por integrante</summary>
+
+- **Matheus Andrade** ([@Theseus04](https://github.com/Theseus04)) — **Liderança Geral e QA**; controle de acesso por perfis e permissões, fila offline e rastreamento GPS, exceções de odômetro, expiração automática, segurança de sessões e suíte de testes. *(Atuação: Full-stack)*
+- **Yarllei Alves Lima** ([@Yarllei01](https://github.com/Yarllei01)) — **Liderança de Frontend, Identidade Visual e Design System**; arquitetura da implementação de mapas e GPS em todo o sistema e temas, padronização visual desktop e mobile, acessibilidade, app instalável (PWA) e modo offline, seletor de local no mapa, portal público SVO, Agenda, Abastecimentos, Manutenções, Multas, Veículos e Equipe. *(Atuação: Frontend, com ajustes no Backend)*
+- **Gabriel de Arruda Cordeiro** ([@GArrudaC](https://github.com/GArrudaC)) — **Liderança de Banco de Dados**; modelagem e evolução do banco PostgreSQL (datas com fuso, integridade, retenção e dados iniciais), backend do portal público SVO e proteção contra abuso, roteirização/checkpoints GPS, exclusão lógica e histórico geográfico. *(Atuação: Banco de Dados e Backend)*
+- **Vinícius Loboock** ([@Loboock](https://github.com/Loboock)) — Experiência móvel do motorista, integração de solicitações e viagens com a API, navegação externa e paradas, histórico geográfico na interface, motoristas/CNH e inativação de veículos. *(Atuação: Full-stack)*
+- **Gabriel de Oliveira Alves** ([@bieldb](https://github.com/bieldb)) — **Liderança de Backend**; estruturação inicial do banco de dados, integridade de usuários, ordenação de tabelas, cadastro e conferência auditável de CNH e infraestrutura/proxy. *(Atuação: Backend e Banco de Dados, com ajustes no Frontend)*
+- **Arthur Kaylan** ([@kaylan-sx](https://github.com/kaylan-sx)) — Triagem externa SVO, localização de unidades, autenticação e retenção de notificações. *(Atuação: Full-stack)*
+- **João Guilherme Rocha** ([@JGui133](https://github.com/JGui133)) — Viagens do motorista, proteção de veículos/manutenção, registro estruturado de eventos e avisos SVO. *(Atuação: Backend)*
+- **Leonardo H.** ([@Cerolazkto](https://github.com/Cerolazkto)) — Apoio em viagens, agenda, solicitações, portal SVO, banco de dados e odômetro. *(Atuação: Backend)*
+- **Lorena Mariah Oliveira Lima** ([@Lorena2423](https://github.com/Lorena2423)) — Vínculo e conferência de multas por órgão, relatórios e exportação. *(Atuação: Full-stack, com foco em Backend)*
+
+</details>
 
 ## Funcionalidades
 
-| Área | Recursos disponíveis |
-| --- | --- |
-| Central de Operações | Indicadores, informações operacionais, atalhos e visão da frota conforme as permissões do usuário. |
-| Solicitações administrativas | Registro, análise, aprovação, recusa justificada e acompanhamento de solicitações. |
-| Viagens e agenda | Agendamento, reprogramação, controle de disponibilidade, múltiplas paradas, execução e encerramento de viagens. |
-| Atendimento SVO | Registro interno e externo, triagem, ordens de coleta, alocação de veículos, motoristas e integrantes, agenda temporal e acompanhamento do atendimento. |
-| Portal público SVO | Solicitação de coleta, acompanhamento por credencial, correção de dados e pedido de cancelamento nas condições permitidas, além de recuperação assistida de acesso. |
-| Veículos e equipes | Cadastros, vínculos, documentos, vencimentos, situação da CNH, conferências, escalas e designações. |
-| Manutenções | Registros preventivos e corretivos, acompanhamento de custos e bloqueio de operações incompatíveis com o estado do veículo. |
-| Abastecimentos | Registro de quilometragem, litros, valores, consumo, autoria e histórico por veículo. |
-| Infrações | Registro de multas, vínculo com o motorista responsável, conferências e acompanhamento das ocorrências. |
-| Mapas e GPS | Planejamento de trajetos, geocodificação, checkpoints operacionais, captura periódica em primeiro plano e histórico geográfico de viagens encerradas. |
-| Odômetro | Quilometragem inicial e final, evidências fotográficas conforme a política do ambiente e solicitações justificadas de exceção. |
-| Notificações | Central de avisos e alertas no aparelho via Web Push, quando configurado e autorizado pelo usuário. |
-| Relatórios e auditoria | Exportação de informações autorizadas em PDF, CSV e XLSX, histórico operacional e registro de ações relevantes. |
-| Interface e mobilidade | Layout responsivo, área do motorista, PWA instalável, temas claro e escuro, preferências de acessibilidade e fila offline para operações compatíveis. |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>🚗 Frota Administrativa</strong><br />
+      Central de Operações, solicitações (registro, análise, aprovação e recusa justificada), viagens e agenda (múltiplas paradas, reprogramação e odômetro com evidências).
+    </td>
+    <td width="50%" valign="top">
+      <strong>🏥 Serviço de Verificação de Óbito (SVO)</strong><br />
+      Portal público de solicitação e acompanhamento por credencial, triagem, ordens de coleta (até 4 óbitos por veículo), alocação de equipes e agenda temporal.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>🔧 Gestão de Frota e Equipes</strong><br />
+      Veículos, motoristas (CNH e conferências), escalas, abastecimentos, manutenções preventivas/corretivas, infrações/multas e relatórios (PDF, CSV, XLSX).
+    </td>
+    <td width="50%" valign="top">
+      <strong>📱 Mapas, Offline e Segurança</strong><br />
+      Rotas, checkpoints e histórico geográfico GPS, app instalável (PWA), fila offline, notificações Web Push, temas claro/escuro, acessibilidade e auditoria.
+    </td>
+  </tr>
+</table>
 
 ### Fluxo administrativo
 
@@ -97,7 +157,7 @@ A gestão de classes permite configurar permissões adicionais ou restritas sem 
 
 O frontend utiliza as permissões para apresentar as telas e ações disponíveis. O backend é responsável por validar o acesso efetivo a cada operação e registro. Ocultar um botão ou uma rota não substitui a autorização no servidor.
 
-Referências: [matriz de acesso](docs/matriz-de-acesso.md) e [RBAC dinâmico](docs/scrum-417-api-classes-rbac.md).
+Referências: [matriz de acesso](docs/arquitetura/matriz-de-acesso.md) e [RBAC dinâmico](docs/archive/scrum-417-api-classes-rbac.md).
 
 ## Arquitetura e tecnologias
 
@@ -131,6 +191,11 @@ flowchart TB
 As versões exatas das dependências estão nos arquivos `package.json` e `package-lock.json` de cada aplicação. O ambiente de referência para desenvolvimento utiliza Node.js 24, a mesma versão configurada nos workflows de CI. O repositório não fixa a versão de Node da Vercel.
 
 ## Estrutura do repositório
+
+O projeto segue uma organização em monorepo dividida entre `src/frontend` (interface React + Vite + PWA), `src/backend` (API Express + TypeScript, regras de negócio e migrations), `docs/` (manuais e decisões do Squad 21) e `.github/` (workflows de CI/CD).
+
+<details>
+<summary>Ver árvore completa de diretórios</summary>
 
 ```text
 Residencia3/
@@ -172,7 +237,23 @@ Residencia3/
 └── README.md
 ```
 
+</details>
 ## Execução local
+
+1. **Instale as dependências** do backend e do frontend.
+2. **Configure o ambiente** copiando `.env.example` (raiz/backend) e `src/frontend/.env.example`.
+3. **Prepare o banco** aplicando as migrations e seeds.
+4. **Inicie os servidores** (API na porta 3000 e Frontend na porta 5173):
+
+```bash
+npm --prefix src/backend install && npm --prefix src/frontend install
+npm --prefix src/backend run migrate && npm --prefix src/backend run seed
+npm --prefix src/backend run dev
+npm --prefix src/frontend run dev
+```
+
+<details>
+<summary>Ver documentação completa de execução local (pré-requisitos, PostgreSQL, URLs e build)</summary>
 
 ### 1. Pré-requisitos
 
@@ -243,7 +324,7 @@ npm run dev
 
 As migrations criam ou atualizam a estrutura do banco. O provisionamento configura e valida os privilégios da role de execução da aplicação. O processo normal do servidor deve usar essa role restrita, e não as credenciais administrativas de migrations.
 
-Em ambientes compartilhados, siga a ordem de backup, verificação e aplicação descrita em [implantação do schema de solicitações administrativas](docs/solicitacoes-administrativas-migration.md). O `npm start` inicia a API e não aplica migrations.
+Em ambientes compartilhados, siga a ordem de backup, verificação e aplicação descrita em [implantação do schema de solicitações administrativas](docs/arquitetura/solicitacoes-administrativas-migration.md). O `npm start` inicia a API e não aplica migrations.
 
 Os seeds adicionam dados sintéticos em sequência e não são idempotentes; eles não limpam previamente o banco. Execute `npm run seed` somente em um banco local descartável, após as migrations e antes de iniciar a API. Se for preciso preparar novamente a demonstração, descarte ou recrie apenas esse banco local: essa operação apaga todo o conteúdo armazenado nele. Nunca execute seeds no Neon de produção, em um banco compartilhado ou em um ambiente com registros que precisam ser preservados.
 
@@ -288,9 +369,27 @@ Esse comando preserva o volume do banco. Não utilize `docker compose down --vol
 
 Para retomar, suba novamente o Docker Compose e inicie os dois servidores. Repita as migrations e o provisionamento quando houver alterações no schema ou nos privilégios.
 
+</details>
 ## Variáveis de ambiente
 
 Os arquivos [`.env.example`](.env.example) e [`src/frontend/.env.example`](src/frontend/.env.example) são as referências de configuração. Os valores reais devem ser definidos no ambiente de execução e jamais publicados no repositório.
+
+Configuração mínima para subir o ambiente local:
+
+```dotenv
+PORT=3000
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5433
+POSTGRES_DB=frotas_svo
+POSTGRES_APP_USER=frotas_app
+POSTGRES_APP_PASSWORD=troque_pela_senha_do_usuario_da_aplicacao
+POSTGRES_MIGRATION_USER=postgres
+POSTGRES_MIGRATION_PASSWORD=troque_pela_senha_do_usuario_de_migrations
+JWT_SECRET=troque_por_um_segredo_longo_e_aleatorio
+```
+
+<details>
+<summary>Ver todas as variáveis de ambiente (Backend, Frontend e Recursos operacionais)</summary>
 
 ### Backend e banco de dados
 
@@ -321,7 +420,8 @@ Os arquivos [`.env.example`](.env.example) e [`src/frontend/.env.example`](src/f
 | `VITE_WEB_PUSH_ATIVO` | Disponibilidade da interface de notificações no aparelho. A entrega também depende do backend. |
 | Chaves `VITE_*_ATIVO` e `VITE_*_ATIVAS` do modelo | Visibilidade dos recursos operacionais, em alinhamento com o backend. |
 
-Variáveis `VITE_*` são incorporadas ao build e podem ser lidas no navegador. Nunca armazene senhas, chaves privadas ou segredos nessas variáveis.
+> [!WARNING]
+> Variáveis `VITE_*` são incorporadas ao build e podem ser lidas no navegador. Nunca armazene senhas, chaves privadas ou segredos nessas variáveis.
 
 ### Recursos operacionais
 
@@ -339,9 +439,20 @@ CAPTURA_PERIODICA_GPS_CONTINUIDADE_SEGUNDOS=120
 
 O limite explícito de continuidade é importante para a classificação dos segmentos do histórico. Os valores acima não garantem uma posição a cada 30 segundos e não devem ser tratados como homologação de captura física em segundo plano.
 
-Consulte a [matriz completa de configuração](docs/configuracao-recursos-operacionais.md) antes de alterar flags, parâmetros ou políticas de retenção.
+Consulte a [matriz completa de configuração](docs/guias/configuracao-recursos-operacionais.md) antes de alterar flags, parâmetros ou políticas de retenção.
+
+</details>
 
 ## Implantação
+
+| Camada | Provedor / Ambiente | Observação |
+| --- | --- | --- |
+| **Frontend (PWA)** | Vercel | Deploy contínuo a partir de `src/frontend` com proxy `/api` |
+| **Backend (API)** | Node.js / Cloud | Build TypeScript (`npm run build`); `npm start` não executa migrations no boot (aplicar via `npm run migrate` com a role administrativa) |
+| **Banco de Dados** | PostgreSQL (Neon) | Conexão segura via SSL com usuários distintos para app e migrations |
+
+<details>
+<summary>Ver detalhes completos de implantação e checklist de produção</summary>
 
 A infraestrutura hospedada utiliza Vercel para a interface, Render para a API e Neon para o PostgreSQL. A configuração deve ser realizada pela equipe responsável, mantendo as credenciais e os dados operacionais fora do código-fonte.
 
@@ -386,6 +497,7 @@ Após alterações de variáveis `VITE_*`, gere um novo build do frontend. Mudan
 
 Uma publicação concluída não substitui a homologação funcional. Utilize a matriz de QA e registre os resultados por ambiente.
 
+</details>
 ## Testes e qualidade
 
 Cada aplicação possui sua própria instalação de dependências e seus comandos de verificação.
@@ -402,7 +514,7 @@ Cada aplicação possui sua própria instalação de dependências e seus comand
 
 A [pipeline de CI](.github/workflows/ci-cd.yml) executa instalação com lockfile, auditoria de dependências, testes e builds. O backend também possui verificações em PostgreSQL descartável com role de mínimo privilégio, migrations, regras de autorização, integridade operacional, concorrência e retenção. As condições das suítes de integração estão definidas no workflow; um `npm test` local não necessariamente executa todos os mesmos cenários.
 
-A equipe utiliza revisão de pull requests, análise das regras de negócio e validação independente de QA. Os testes automatizados são complementados por ensaios manuais de interface e, quando aplicável, por testes em dispositivos físicos. Os resultados e as limitações são registrados nas matrizes de homologação da [Fase 2](docs/scrum-243-homologacao-fase2.md) e da [Fase 3](docs/scrum-262-homologacao-fase3.md).
+A equipe utiliza revisão de pull requests, análise das regras de negócio e validação independente de QA. Os testes automatizados são complementados por ensaios manuais de interface e, quando aplicável, por testes em dispositivos físicos. Os resultados e as limitações são registrados nas matrizes de homologação da [Fase 2](docs/archive/scrum-243-homologacao-fase2.md) e da [Fase 3](docs/archive/scrum-262-homologacao-fase3.md).
 
 ## Segurança, privacidade e dados
 
@@ -414,7 +526,7 @@ O portal externo utiliza credenciais de acompanhamento e restringe os dados apre
 
 Nunca publique arquivos `.env`, credenciais de demonstração de ambientes hospedados, backups, imagens de documentos, coordenadas reais de atendimentos ou informações de usuários em issues, logs, prompts de IA ou pull requests.
 
-Referências: [segurança HTTP](docs/seguranca-http.md), [política de sessões](docs/seguranca-sessoes.md), [backup e recuperação](docs/politica-backup-e-recuperacao-db.md) e [configuração operacional](docs/configuracao-recursos-operacionais.md).
+Referências: [segurança HTTP](docs/arquitetura/seguranca-http.md), [política de sessões](docs/arquitetura/seguranca-sessoes.md), [backup e recuperação](docs/arquitetura/politica-backup-e-recuperacao-db.md) e [configuração operacional](docs/guias/configuracao-recursos-operacionais.md).
 
 ## Uso de inteligência artificial
 
@@ -431,25 +543,25 @@ Os serviços de mapas, roteamento e notificações são integrações técnicas 
 - **Serviços externos:** mapas, roteamento, notificações e hospedagem dependem da disponibilidade e das condições dos respectivos provedores. Para geolocalização, utilize um contexto seguro (HTTPS ou localhost) e conceda a permissão no navegador.
 - **Configuração e homologação:** recursos habilitados no código podem exigir parâmetros, consentimento, privilégios de banco ou aprovação institucional. A validação automatizada não substitui testes físicos e de acessibilidade assistiva.
 
-Para investigar o GPS, consulte o [contrato de captura periódica](docs/captura-periodica-percurso-gps.md), a [fila offline](docs/scrum-290-fila-offline-sincronizacao.md) e o [histórico geográfico](docs/scrum-294-historico-geografico.md). A eventual adoção de uma integração nativa para captura em segundo plano constitui evolução de escopo, não uma capacidade garantida do PWA atual.
+Para investigar o GPS, consulte o [contrato de captura periódica](docs/arquitetura/captura-periodica-percurso-gps.md), a [fila offline](docs/archive/scrum-290-fila-offline-sincronizacao.md) e o [histórico geográfico](docs/archive/scrum-294-historico-geografico.md). A eventual adoção de uma integração nativa para captura em segundo plano constitui evolução de escopo, não uma capacidade garantida do PWA atual.
 
 ## Documentação complementar
 
 | Documento | Conteúdo |
 | --- | --- |
-| [Documentação do Squad 21](docs/Documentacao_do_Squad_21.md) | Contexto, objetivos, requisitos e regras de negócio. |
-| [Guia de execução](docs/guia-de-execucao.md) | Configuração local e informações complementares de execução. |
-| [Manual de operação](docs/manual-fluxos-operacionais.md) | Uso dos fluxos administrativos e SVO, com roteiro de demonstração. |
-| [Configuração dos recursos operacionais](docs/configuracao-recursos-operacionais.md) | Flags, parâmetros, dependências e transição entre ambientes. |
-| [Dicionário de dados](docs/dicionario-de-dados.md) | Estrutura e significado dos dados persistidos. |
-| [Matriz de acesso](docs/matriz-de-acesso.md) e [RBAC dinâmico](docs/scrum-417-api-classes-rbac.md) | Permissões, escopos, classes e segurança das operações. |
-| [Odômetro e agenda SVO](docs/operacao-odometro-e-agenda-svo.md) | Implantação dos fluxos, evidências e rotinas de retenção. |
-| [Notificações](docs/notificacoes-fase2.md) | Eventos, preferências, Web Push e implantação. |
-| [Relatórios](docs/relatorios-exportacao.md) | Formatos, filtros, regras de autorização e limites. |
-| [Histórico geográfico](docs/scrum-294-historico-geografico.md) | Evidências GPS, visualização, segurança e exportação. |
-| [Homologação da Fase 2](docs/scrum-243-homologacao-fase2.md) | Critérios e evidências de QA da segunda fase. |
-| [Homologação da Fase 3](docs/scrum-262-homologacao-fase3.md) | Critérios, resultados e pendências de validação da terceira fase. |
-| [Política de backup e recuperação](docs/politica-backup-e-recuperacao-db.md) | Proteção dos dados e procedimentos de recuperação. |
+| [Documentação do Squad 21](docs/arquitetura/Documentacao_do_Squad_21.md) | Contexto, objetivos, requisitos e regras de negócio. |
+| [Guia de execução](docs/guias/guia-de-execucao.md) | Configuração local e informações complementares de execução. |
+| [Manual de operação](docs/guias/manual-fluxos-operacionais.md) | Uso dos fluxos administrativos e SVO, com roteiro de demonstração. |
+| [Configuração dos recursos operacionais](docs/guias/configuracao-recursos-operacionais.md) | Flags, parâmetros, dependências e transição entre ambientes. |
+| [Dicionário de dados](docs/arquitetura/dicionario-de-dados.md) | Estrutura e significado dos dados persistidos. |
+| [Matriz de acesso](docs/arquitetura/matriz-de-acesso.md) e [RBAC dinâmico](docs/archive/scrum-417-api-classes-rbac.md) | Permissões, escopos, classes e segurança das operações. |
+| [Odômetro e agenda SVO](docs/guias/operacao-odometro-e-agenda-svo.md) | Implantação dos fluxos, evidências e rotinas de retenção. |
+| [Notificações](docs/arquitetura/notificacoes-fase2.md) | Eventos, preferências, Web Push e implantação. |
+| [Relatórios](docs/arquitetura/relatorios-exportacao.md) | Formatos, filtros, regras de autorização e limites. |
+| [Histórico geográfico](docs/archive/scrum-294-historico-geografico.md) | Evidências GPS, visualização, segurança e exportação. |
+| [Homologação da Fase 2](docs/archive/scrum-243-homologacao-fase2.md) | Critérios e evidências de QA da segunda fase. |
+| [Homologação da Fase 3](docs/archive/scrum-262-homologacao-fase3.md) | Critérios, resultados e pendências de validação da terceira fase. |
+| [Política de backup e recuperação](docs/arquitetura/politica-backup-e-recuperacao-db.md) | Proteção dos dados e procedimentos de recuperação. |
 
 Os documentos de implementação e homologação registram o contexto da revisão em que foram produzidos. Para configurações atuais, confira também os arquivos de ambiente e o código correspondente à versão utilizada.
 
@@ -465,9 +577,6 @@ Antes de abrir um pull request:
 4. Atualize a documentação afetada e confira que não há segredos, arquivos temporários ou mudanças não relacionadas no diff.
 5. Vincule a tarefa correspondente quando houver e descreva o impacto da entrega.
 
-Migrations já aplicadas não devem ser editadas. Alterações estruturais devem ser feitas por novas migrations, com atenção à compatibilidade e à preservação de dados.
-
-## Equipe
-
-Projeto desenvolvido pelo **Squad 21 da Residência em Software III**, para a Fundação de Saúde Parreiras Horta. A organização do trabalho, os requisitos e os registros das entregas estão na [documentação do Squad](docs/Documentacao_do_Squad_21.md), no [Jira](https://squad21.atlassian.net/browse/SCRUM) e no histórico deste repositório.
+> [!CAUTION]
+> Migrations já aplicadas não devem ser editadas. Alterações estruturais devem ser feitas por novas migrations, com atenção à compatibilidade e à preservação de dados.
 
