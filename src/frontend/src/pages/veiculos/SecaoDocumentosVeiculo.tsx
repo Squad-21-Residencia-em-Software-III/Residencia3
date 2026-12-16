@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { FileText, Plus, RefreshCw } from 'lucide-react';
 import { Alert, Badge, Button, Input, type BadgeTone } from '../../components/ui';
+import { useAuthOpcional } from '../../contexts/AuthContext';
 import { documentosApi, type DocumentoVeiculo } from '../../services/api/documentosApi';
 import { mensagemDeErro } from '../../services/api/http';
+import { autorizacaoTemCapacidade, perfilPode } from '../../utils/permissoes';
 
 // SCRUM-402: documentos do veículo (cadastro, consulta e renovação do vencimento).
 // Sem exclusão: a renovação troca o vencimento e o servidor guarda o anterior na auditoria.
@@ -30,6 +32,18 @@ interface Props {
 }
 
 export function SecaoDocumentosVeiculo({ veiculoId, onAlterado }: Props) {
+  const auth = useAuthOpcional();
+  const autorizacao = auth?.autorizacao;
+  const podeCriarDoc = autorizacao
+    ? autorizacaoTemCapacidade(autorizacao, 'documentos.criar_veiculo')
+    : auth?.usuario
+      ? perfilPode(auth.usuario.perfil, 'documentos.gerenciar')
+      : true;
+  const podeRenovarDoc = autorizacao
+    ? autorizacaoTemCapacidade(autorizacao, 'documentos.renovar_veiculo')
+    : auth?.usuario
+      ? perfilPode(auth.usuario.perfil, 'documentos.gerenciar')
+      : true;
   const [documentos, setDocumentos] = useState<DocumentoVeiculo[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState<string | null>(null);
@@ -112,7 +126,7 @@ export function SecaoDocumentosVeiculo({ veiculoId, onAlterado }: Props) {
         >
           <FileText size={13} aria-hidden="true" /> Documentos
         </h3>
-        {!novoAberto && !erroCarga && (
+        {podeCriarDoc && !novoAberto && !erroCarga && (
           <Button
             variant="outline"
             size="sm"
@@ -130,7 +144,7 @@ export function SecaoDocumentosVeiculo({ veiculoId, onAlterado }: Props) {
 
       {mensagem && <Alert tone="success">{mensagem}</Alert>}
 
-      {novoAberto && (
+      {podeCriarDoc && novoAberto && (
         <form onSubmit={cadastrar} className="mb-3 rounded-lg border border-border bg-surface-alt p-3" aria-label="Novo documento">
           <Input
             label="Tipo do documento"
@@ -195,7 +209,7 @@ export function SecaoDocumentosVeiculo({ veiculoId, onAlterado }: Props) {
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-1.5">
                     <Badge tone={situacao.tom}>{situacao.rotulo}</Badge>
-                    {renovandoId !== doc.id && (
+                    {podeRenovarDoc && renovandoId !== doc.id && (
                       <button
                         type="button"
                         className="cursor-pointer text-xs font-semibold text-primary hover:underline"
@@ -213,7 +227,7 @@ export function SecaoDocumentosVeiculo({ veiculoId, onAlterado }: Props) {
                     )}
                   </div>
                 </div>
-                {renovandoId === doc.id && (
+                {podeRenovarDoc && renovandoId === doc.id && (
                   <form onSubmit={(e) => void renovar(e, doc)} className="mt-2.5" aria-label={`Renovar ${doc.tipo}`}>
                     <Input
                       label="Novo vencimento"
