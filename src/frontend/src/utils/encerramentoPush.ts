@@ -43,7 +43,7 @@ function desmarcar(): void {
 export async function cumprirEncerramento(): Promise<boolean> {
   if (!marcado() && !(await lerEstadoPush())?.encerramento) return true;
   const assinatura = await assinaturaDoAparelho();
-  if (assinatura && !(await encerrarAssinatura(assinatura.endpoint).catch(() => false))) return false;
+  if (assinatura && !(await encerrarAssinatura(assinatura).catch(() => false))) return false;
   if (!(await confirmarEncerramento())) return false;
   desmarcar();
   return true;

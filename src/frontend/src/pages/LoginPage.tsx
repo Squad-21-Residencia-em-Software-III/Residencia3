@@ -274,7 +274,7 @@ export default function LoginPage() {
                 className="mt-7 border-t border-white/10 pt-6 text-center"
               >
                 <p className="mb-3 font-sans text-xs font-semibold tracking-wide text-[#cbd5e1] uppercase">
-                  Atendimento ao público — SVO
+                  Atendimento ao público (SVO)
                 </p>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {recursoAtivo('portalSvo') && (

@@ -16,7 +16,10 @@ import {
 } from './sw/cacheMapasSw';
 import {
   extrairPayloadPush,
+  atrasoRetryAfter,
+  interpretarDisponibilidadePush,
   lerReferenciaPush,
+  processarPushComDisponibilidade,
   tratarCliqueNotificacao,
   tratarEventoPush,
   tratarMensagemSw,
@@ -113,13 +116,28 @@ self.addEventListener('message', (event) => {
     // A própria aba pode fechar antes da gravação. O SW mantém sua própria
     // barreira em memória e tenta persistir o mesmo pedido, sem depender dela.
     event.waitUntil((async () => {
-      const aplicada = await suspenderBarreira(suspensao, true);
-      const atual = await lerEstadoPush();
-      if (aplicada || !atual?.vinculo || atual.encerramento) await limparApresentacao();
+      await suspenderBarreira(suspensao, true);
+      await comTravaDeApresentacao(async () => {
+        const atual = await lerEstadoPush();
+        if (!atual?.vinculo || atual.encerramento) await limparApresentacao();
+      });
     })().catch(() => undefined));
     return;
   }
   tratarMensagemSw(event.data, () => event.waitUntil(self.skipWaiting()));
+});
+
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    const abas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const aba of abas) {
+      try {
+        if (new URL(aba.url).origin === self.location.origin) {
+          aba.postMessage({ type: 'PUSH_SUBSCRIPTION_CHANGED' });
+        }
+      } catch { /* A reconciliação ao abrir/retomar a aplicação continua disponível. */ }
+    }
+  })().catch(() => undefined));
 });
 
 const flagPushNoBuild = import.meta.env.VITE_WEB_PUSH_ATIVO;
@@ -136,16 +154,20 @@ self.addEventListener('activate', (event) => {
   if (!PUSH_NO_BUILD) event.waitUntil(comTravaDeApresentacao(limparApresentacao));
 });
 
-async function pushDisponivel() {
-  if (!PUSH_NO_BUILD) return false;
+async function pushDisponivel(timeoutMs: number): Promise<{ status: 'ativo' | 'desativado' | 'desconhecido'; tentarNovamenteEmMs?: number }> {
+  if (!PUSH_NO_BUILD) return { status: interpretarDisponibilidadePush(false) };
   try {
     const api = import.meta.env.VITE_API_URL ?? '/api';
     const resposta = await fetch(new URL(api + '/notificacoes/push-disponivel', self.location.origin), {
-      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(5000),
+      cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(timeoutMs),
     });
-    return resposta.ok && (await resposta.json())?.ativo === true;
+    if (resposta.status === 429) {
+      return { status: 'desconhecido', tentarNovamenteEmMs: atrasoRetryAfter(resposta.headers.get('Retry-After')) };
+    }
+    if (!resposta.ok) return { status: interpretarDisponibilidadePush(true, { ok: false }) };
+    return { status: interpretarDisponibilidadePush(true, { ok: true, corpo: await resposta.json() }) };
   } catch {
-    return false;
+    return { status: interpretarDisponibilidadePush(true) };
   }
 }
 
@@ -153,14 +175,9 @@ self.addEventListener('push', (event) => {
   const payload = extrairPayloadPush(event.data?.text());
   event.waitUntil((async () => {
     if (!payload.vinculo) return;
-    const disponivel = await pushDisponivel();
-    await comTravaDeApresentacao(async () => {
+    await processarPushComDisponibilidade(pushDisponivel, async () => comTravaDeApresentacao(async () => {
       const atual = await lerEstadoPush();
       if (!atual || atual.encerramento || atual.vinculo !== payload.vinculo) return;
-      if (!disponivel) {
-        await limparApresentacao();
-        return;
-      }
       const id = payload.notificacao_id;
       if (id !== null && atual.recentes.includes(id)) return;
       const nav = self.navigator as WorkerNavigator & { setAppBadge?: () => Promise<void> };
@@ -197,6 +214,8 @@ self.addEventListener('push', (event) => {
           : undefined,
       });
       if (id !== null) await registrarRecebimento(atual.geracao, id);
+    }).then(() => undefined), async () => {
+      await comTravaDeApresentacao(limparApresentacao);
     });
   })());
 });

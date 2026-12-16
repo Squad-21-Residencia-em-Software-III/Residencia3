@@ -173,6 +173,37 @@ function limitesAtivos(valor: string | undefined, nodeEnv: string, producao: boo
   return valor === 'on';
 }
 
+function configuracaoRoteamentoHistoricoGps(origem: Origem, limiteMs: number, producao: boolean) {
+  const habilitado = (origem.HISTORICO_GPS_ROTEAMENTO_AUTORIZADO ?? '').trim() || 'false';
+  if (habilitado !== 'true' && habilitado !== 'false') {
+    throw new Error('HISTORICO_GPS_ROTEAMENTO_AUTORIZADO deve ser true ou false');
+  }
+  const endereco = (origem.HISTORICO_GPS_ROTEAMENTO_URL ?? '').trim();
+  let baseUrl: string | null = null;
+  if (endereco) {
+    let url: URL | undefined;
+    try { url = new URL(endereco); } catch { url = undefined; }
+    const provedoresPublicos = new Set([
+      'routing.openstreetmap.de', 'router.project-osrm.org', 'router.openstreetmap.org', 'router.osrm.fr',
+    ]);
+    const loopbackHttpPermitido = !producao && url?.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname.toLowerCase());
+    if (!url || (url.protocol !== 'https:' && !loopbackHttpPermitido) || url.username || url.password || url.search || url.hash ||
+        provedoresPublicos.has(url.hostname.toLowerCase())) {
+      throw new Error('HISTORICO_GPS_ROTEAMENTO_URL deve ser uma instância institucional HTTPS ou loopback HTTP apenas em desenvolvimento');
+    }
+    baseUrl = url.toString().replace(/\/$/, '');
+  }
+  if (habilitado === 'true' && !baseUrl) {
+    throw new Error('HISTORICO_GPS_ROTEAMENTO_URL é obrigatória quando o roteamento de histórico está autorizado');
+  }
+  return {
+    ativo: habilitado === 'true',
+    baseUrl,
+    timeoutMs: Math.min(3500, limiteMs),
+  };
+}
+
 // Fotos do odômetro (SCRUM-208/209, docs/evidencias-odometro.md).
 // desativado: as rotas de foto respondem 503 e iniciar/finalizar funcionam como antes.
 // local: arquivos numa pasta do servidor (desenvolvimento, testes ou disco persistente montado).
@@ -460,6 +491,7 @@ export function carregarEnv(origem: Origem = process.env) {
     throw new Error('AVISO_PRIVACIDADE_SVO_VERSOES é obrigatória quando o cadastro público está ativo em produção');
   }
 
+  const historicoGpsRoteamento = configuracaoRoteamentoHistoricoGps(origem, maximoMapasMs, producao);
   return {
     nodeEnv,
     producao,
@@ -483,11 +515,13 @@ export function carregarEnv(origem: Origem = process.env) {
     maxRequisicoesSimultaneas: inteiroNaFaixa('MAX_REQUISICOES_SIMULTANEAS', origem.MAX_REQUISICOES_SIMULTANEAS, 50, 1, 1000),
     requestTimeoutMs,
     mapas: {
+      osrmBaseUrl: historicoGpsRoteamento.ativo ? historicoGpsRoteamento.baseUrl ?? undefined : undefined,
       entradas: inteiroNaFaixa('MAPAS_CACHE_ENTRADAS', origem.MAPAS_CACHE_ENTRADAS, 750, 500, 1000),
       orcamentoMs: inteiroNaFaixa(
         'MAPAS_ORCAMENTO_MS', origem.MAPAS_ORCAMENTO_MS, Math.min(10500, maximoMapasMs), 200, maximoMapasMs,
       ),
     },
+    historicoGpsRoteamento,
     ...configuracaoEvidenciasOdometro(origem, nodeEnv),
     ...configuracaoWebPush(origem),
     recursosOperacionais,

@@ -15,16 +15,7 @@ export type SegmentoPercurso =
       motivo: MotivoLacunaGps | 'INTERVALO_EXCEDIDO' | 'CONTINUIDADE_INDETERMINADA';
       inicioEm: string;
       fimEm: string;
-    }
-  | {
-      classificacao: 'ESTIMADO';
-      provaDePresenca: false;
-      metodologia: 'RECONSTRUCAO_APROXIMADA_NAO_PROBATORIA';
-      inicioEm: string;
-      fimEm: string;
-      origem: { latitude: number; longitude: number };
-      destino: { latitude: number; longitude: number };
-    };
+  };
 
 function instanteAmostra(amostra: AmostraPercursoGps): number {
   return Date.parse(amostra.tipo === 'PONTO' ? amostra.capturadoEm : amostra.inicioEm);
@@ -35,8 +26,6 @@ export function classificarSegmentosPercurso(
   amostras: readonly AmostraPercursoGps[],
   opcoes?: {
     intervaloMaximoSegundos?: number;
-    incluirEstimativaLacuna?: boolean;
-    permiteEstimativaDeLacuna?: boolean;
   }
 ): SegmentoPercurso[] {
   const limite = opcoes?.intervaloMaximoSegundos;
@@ -61,10 +50,15 @@ export function classificarSegmentosPercurso(
       continue;
     }
 
-    // Após descarte parcial, as amostras remanescentes não demonstram continuidade.
-    if (ultimoPonto && opcoes?.permiteEstimativaDeLacuna !== false) {
+    if (ultimoPonto) {
       const deltaMs = Date.parse(item.capturadoEm) - Date.parse(ultimoPonto.capturadoEm);
-      if (limiteMs !== null && deltaMs <= limiteMs) {
+      if (limiteMs !== null && Number.isFinite(deltaMs) && deltaMs >= 0 && deltaMs <= limiteMs) {
+        // A amostra continua na sequência; só não há linha útil quando as posições coincidem.
+        if (item.coordenadas.latitude === ultimoPonto.coordenadas.latitude &&
+            item.coordenadas.longitude === ultimoPonto.coordenadas.longitude) {
+          ultimoPonto = item;
+          continue;
+        }
         segmentos.push({
           classificacao: 'LIGACAO_VISUAL',
           provaDePresenca: false,
@@ -81,17 +75,6 @@ export function classificarSegmentosPercurso(
           inicioEm: ultimoPonto.capturadoEm,
           fimEm: item.capturadoEm,
         });
-        if (opcoes?.incluirEstimativaLacuna) {
-          segmentos.push({
-            classificacao: 'ESTIMADO',
-            provaDePresenca: false,
-            metodologia: 'RECONSTRUCAO_APROXIMADA_NAO_PROBATORIA',
-            inicioEm: ultimoPonto.capturadoEm,
-            fimEm: item.capturadoEm,
-            origem: ultimoPonto.coordenadas,
-            destino: item.coordenadas,
-          });
-        }
       }
     }
     ultimoPonto = item;

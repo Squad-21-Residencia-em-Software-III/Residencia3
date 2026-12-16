@@ -37,19 +37,28 @@ export function comLimite<T>(
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const controle = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limpar = () => {
+      clearTimeout(timer);
+      sinal?.removeEventListener('abort', aoEncerrar);
+    };
     const parar = (mensagem: string) => {
+      limpar();
       reject(new Error(mensagem));
       controle.abort();
     };
     const aoEncerrar = () => parar('A sessão foi encerrada.');
     if (sinal?.aborted) return aoEncerrar();
-    const timer = setTimeout(() => parar('O servidor demorou a responder. Tente de novo.'), LIMITE_RESPOSTA_MS);
+    timer = setTimeout(() => parar('O servidor demorou a responder. Tente de novo.'), LIMITE_RESPOSTA_MS);
     sinal?.addEventListener('abort', aoEncerrar);
-    chamada(controle.signal)
-      .then(resolve, reject)
-      .finally(() => {
-        clearTimeout(timer);
-        sinal?.removeEventListener('abort', aoEncerrar);
-      });
+    try {
+      chamada(controle.signal).then(
+        (valor) => { limpar(); resolve(valor); },
+        (erro) => { limpar(); reject(erro); },
+      );
+    } catch (erro) {
+      limpar();
+      reject(erro);
+    }
   });
 }

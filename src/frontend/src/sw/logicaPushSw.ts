@@ -6,6 +6,99 @@ export const TIPO_MSG_NAVEGAR_NOTIFICACAO = 'NAVEGAR_NOTIFICACAO';
 export const ICONE_NOTIFICACAO_PADRAO = '/assets/pwa-192x192.png';
 export const BADGE_NOTIFICACAO_PADRAO = '/assets/pwa-badge-72x72.png';
 
+export type DisponibilidadePush = 'ativo' | 'desativado' | 'desconhecido';
+
+export interface ResultadoConsultaDisponibilidadePush {
+  status: DisponibilidadePush;
+  tentarNovamenteEmMs?: number;
+}
+
+export interface OpcoesRetentativaDisponibilidadePush {
+  limiteTotalMs?: number;
+  timeoutTentativaMs?: number;
+  esperaPadraoMs?: number;
+  agora?: () => number;
+  aguardar?: (ms: number) => Promise<void>;
+}
+
+const MAX_TENTATIVAS_DISPONIBILIDADE = 2;
+const LIMITE_TOTAL_DISPONIBILIDADE_MS = 25_000;
+const TIMEOUT_TENTATIVA_DISPONIBILIDADE_MS = 12_000;
+const ESPERA_DISPONIBILIDADE_MS = 500;
+
+/** Uma tentativa adicional limitada; desconhecido nunca autoriza apresentar notificações. */
+export async function consultarDisponibilidadeComRetentativa(
+  consultar: (timeoutMs: number) => Promise<ResultadoConsultaDisponibilidadePush>,
+  opcoes: OpcoesRetentativaDisponibilidadePush = {},
+): Promise<DisponibilidadePush> {
+  const limiteTotalMs = opcoes.limiteTotalMs ?? LIMITE_TOTAL_DISPONIBILIDADE_MS;
+  const timeoutTentativaMs = opcoes.timeoutTentativaMs ?? TIMEOUT_TENTATIVA_DISPONIBILIDADE_MS;
+  const agora = opcoes.agora ?? Date.now;
+  const aguardar = opcoes.aguardar ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const inicio = agora();
+  let esperarMs = opcoes.esperaPadraoMs ?? ESPERA_DISPONIBILIDADE_MS;
+
+  for (let tentativa = 0; tentativa < MAX_TENTATIVAS_DISPONIBILIDADE; tentativa += 1) {
+    if (tentativa > 0) {
+      const restante = limiteTotalMs - (agora() - inicio);
+      if (restante <= 0 || esperarMs >= restante) break;
+      await aguardar(esperarMs);
+    }
+    const restante = limiteTotalMs - (agora() - inicio);
+    if (restante <= 0) break;
+    const timeoutMs = Math.min(timeoutTentativaMs, restante);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const prazo = new Promise<ResultadoConsultaDisponibilidadePush>((resolve) => {
+      timer = setTimeout(() => resolve({ status: 'desconhecido' }), timeoutMs);
+    });
+    let resultado: ResultadoConsultaDisponibilidadePush;
+    try {
+      resultado = await Promise.race([consultar(timeoutMs), prazo]);
+    } catch {
+      resultado = { status: 'desconhecido' };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (resultado.status !== 'desconhecido') return resultado.status;
+    esperarMs = resultado.tentarNovamenteEmMs ?? opcoes.esperaPadraoMs ?? ESPERA_DISPONIBILIDADE_MS;
+  }
+  return 'desconhecido';
+}
+
+/** Orquestra a decisão usada pelo evento Push: indisponibilidade nunca chama os callbacks de apresentação. */
+export async function processarPushComDisponibilidade(
+  consultar: (timeoutMs: number) => Promise<ResultadoConsultaDisponibilidadePush>,
+  quandoAtivo: () => Promise<void>,
+  quandoDesativado: () => Promise<void>,
+  opcoes?: OpcoesRetentativaDisponibilidadePush,
+): Promise<DisponibilidadePush> {
+  const status = await consultarDisponibilidadeComRetentativa(consultar, opcoes);
+  if (status === 'ativo') await quandoAtivo();
+  else if (status === 'desativado') await quandoDesativado();
+  return status;
+}
+
+export function atrasoRetryAfter(valor: string | null, agora = Date.now()): number | undefined {
+  if (!valor) return undefined;
+  const segundos = Number(valor);
+  if (Number.isFinite(segundos) && segundos >= 0) return segundos * 1000;
+  const data = Date.parse(valor);
+  return Number.isFinite(data) ? Math.max(0, data - agora) : undefined;
+}
+
+/** Só uma resposta válida e explícita pode autorizar ou desativar a apresentação no Service Worker. */
+export function interpretarDisponibilidadePush(
+  permitidoNoBuild: boolean,
+  resposta?: { ok: boolean; corpo?: unknown },
+): DisponibilidadePush {
+  if (!permitidoNoBuild) return 'desativado';
+  if (!resposta?.ok || !resposta.corpo || typeof resposta.corpo !== 'object' || Array.isArray(resposta.corpo)) {
+    return 'desconhecido';
+  }
+  const ativo = (resposta.corpo as { ativo?: unknown }).ativo;
+  return ativo === true ? 'ativo' : ativo === false ? 'desativado' : 'desconhecido';
+}
+
 const TITULO_PADRAO = 'Frota FSPH';
 const CORPO_PADRAO = 'Você recebeu uma nova notificação.';
 
@@ -158,3 +251,4 @@ export function tratarMensagemSw(data: unknown, skipWaiting: () => void): boolea
   skipWaiting();
   return true;
 }
+

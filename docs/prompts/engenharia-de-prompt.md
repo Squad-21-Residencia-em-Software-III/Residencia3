@@ -66,6 +66,4 @@ Os links identificam as entregas técnicas associadas aos registros. Não repres
 ## 7. Limites e continuidade
 
 A utilização de IA auxiliou na investigação, implementação e revisão das funcionalidades, mas a qualidade das respostas dependia das instruções fornecidas e da verificação posterior. A manutenção do produto não exige a disponibilidade dessas ferramentas. Em caso de indisponibilidade, a equipe pode consultar a documentação, executar os testes e investigar o código diretamente, recorrendo a outras ferramentas de apoio quando disponíveis.
-
-A seleção de prompts e exemplos exclui dados pessoais, credenciais e informações desnecessárias à avaliação acadêmica. Os registros foram consolidados retrospectivamente e preservam a distinção entre trechos originais, descrições de contexto e reformulações documentais.
-
+p

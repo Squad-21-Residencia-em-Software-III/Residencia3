@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { recursoAtivo } from '../config/recursosBackend';
 import { coordenadaMapaValida } from '../utils/geometriaRota';
 import { mapasApi } from '../services/api/mapasApi';
@@ -12,7 +12,7 @@ export type EstadoPreviaRota =
   | { tipo: 'limite-tecnico' }
   | { tipo: 'calculando' }
   | { tipo: 'pronto'; rota: RespostaRotaMapa }
-  | { tipo: 'indisponivel' };
+  | { tipo: 'indisponivel'; tentarNovamente?: () => void };
 
 /**
  * Prévia da distância de um roteiro. Recalcula depois de uma pausa na edição e cancela a consulta
@@ -28,6 +28,7 @@ export function usePreviaRota(
   },
 ): EstadoPreviaRota {
   const [resultado, setResultado] = useState<{ chave: string; previa: EstadoPreviaRota } | null>(null);
+  const [tentativa, setTentativa] = useState(0);
   const chave = JSON.stringify([pontos, retornarOrigem, operacao, identidade]);
   const mapasAtivos = recursoAtivo(operacao === 'SVO' ? 'mapasSvo' : 'mapasInternos');
   const completos = pontos.length >= 2 && pontos.every(coordenadaMapaValida);
@@ -35,6 +36,7 @@ export function usePreviaRota(
   const excedeuLimite = pontos.length + Number(retornarOrigem) > 50 ||
     (operacao === 'ADM' && pontos.length > 10);
   const podeCalcular = mapasAtivos && completos && !excedeuLimite;
+  const tentarNovamente = useCallback(() => setTentativa((atual) => atual + 1), []);
 
   useLayoutEffect(() => {
     setResultado(null);
@@ -58,12 +60,13 @@ export function usePreviaRota(
       clearTimeout(espera);
       controle.abort();
     };
-  }, [chave, podeCalcular]);
+  }, [chave, podeCalcular, tentativa]);
 
   if (!mapasAtivos) return { tipo: 'mapas-desativados' };
   if (!completos) return { tipo: 'incompleto' };
   if (excedeuLimite) return { tipo: 'limite-tecnico' };
-  return resultado?.chave === chave ? resultado.previa : { tipo: 'calculando' };
+  const previa = resultado?.chave === chave ? resultado.previa : { tipo: 'calculando' as const };
+  return previa.tipo === 'indisponivel' ? { ...previa, tentarNovamente } : previa;
 }
 
 export const formatarDistancia = (metros: number) =>

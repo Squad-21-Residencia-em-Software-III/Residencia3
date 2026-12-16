@@ -200,6 +200,27 @@ describe.skipIf(!habilitado)('Alertas no aparelho (SCRUM-237) em PostgreSQL desc
       expect(recriado).not.toBe(reativado);
     });
 
+    it('o endpoint renovado resiste a subscribe e cancelamento atrasados de outra geração', async () => {
+      const p = await pessoa();
+      const dispositivo = aparelho();
+      expect((await assinar(p, dispositivo)).status).toBe(201);
+      const status = (keys = dispositivo.keys) => request(app).post(`${BASE}/subscribe/status`)
+        .set(com(p)).send({ endpoint: dispositivo.endpoint, keys }).expect(200);
+      const anterior = (await status()).body.vinculo;
+      const novas = { ...dispositivo.keys, auth: 'YWx0ZXJhZGEtYXV0aA' };
+      expect((await status(novas)).body.chavesCorrespondem).toBe(false);
+      const renovar = (keys: typeof novas) => request(app).post(`${BASE}/subscribe`)
+        .set(com(p)).send({ ...dispositivo, keys, vinculoEsperado: anterior });
+      await renovar(novas).expect(204);
+      const atual = (await status(novas)).body;
+      expect(atual).toMatchObject({ ativa: true, chavesCorrespondem: true });
+      expect(atual.vinculo).not.toBe(anterior);
+      await renovar(dispositivo.keys).expect(409);
+      await request(app).delete(`${BASE}/unsubscribe`).set(com(p))
+        .send({ endpoint: dispositivo.endpoint, vinculo: anterior }).expect(204);
+      expect((await status(novas)).body).toEqual(atual);
+    });
+
     it('cancelar apaga só o aparelho do próprio usuário; repetir responde 204', async () => {
       const [a, b] = [await pessoa(), await pessoa()];
       const [d1, d2] = [aparelho(), aparelho()];

@@ -20,6 +20,7 @@ import { formatarDataHora, toneStatusSolicitacao } from './triagemSvo/formatacao
 import { SeloCanalSvo } from './triagemSvo/SeloCanalSvo';
 import { ModalNovaSolicitacaoSvo } from './triagemSvo/ModalNovaSolicitacaoSvo';
 import { useMarcarReferenciaLida } from '../contexts/NotificacoesContext';
+import { usePermissao } from '../utils/permissoes';
 
 const ITENS_POR_PAGINA = 20;
 
@@ -42,6 +43,9 @@ function mensagemDeFalha(error: unknown): string {
 
 /** Triagem das solicitações SVO e confirmação do atendimento (BL27). */
 export default function TriagemSvoPage() {
+  const { pode, autorizacao, temCapacidade } = usePermissao();
+  const podeAnalisar = pode('triagemSvo.analisar');
+  const podeCriar = autorizacao ? temCapacidade('solicitacoes_svo.criar') : podeAnalisar;
   const [solicitacoes, setSolicitacoes] = useState<SolicitacaoSvo[]>([]);
   const [total, setTotal] = useState(0);
   const [pagina, setPagina] = useState(1);
@@ -148,9 +152,11 @@ export default function TriagemSvoPage() {
             </p>
           </div>
           <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setNovaAberta(true)}>
-              Nova solicitação SVO
-            </Button>
+            {podeCriar && (
+              <Button size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setNovaAberta(true)}>
+                Nova solicitação SVO
+              </Button>
+            )}
             <FilterSelect
               aria-label="Filtrar por status"
               value={status}
@@ -220,9 +226,13 @@ export default function TriagemSvoPage() {
                         variant="ghost"
                         size="sm"
                         onClick={() => setSelecionada(s.id)}
-                        aria-label={`Analisar solicitação ${s.id}`}
+                        aria-label={
+                          podeAnalisar
+                            ? `Analisar solicitação ${s.id}`
+                            : `Detalhes da solicitação ${s.id}`
+                        }
                       >
-                        {s.status === 'EM_TRIAGEM' ? 'Analisar' : 'Detalhes'}
+                        {s.status === 'EM_TRIAGEM' && podeAnalisar ? 'Analisar' : 'Detalhes'}
                       </Button>
                     </td>
                   </tr>
@@ -252,7 +262,7 @@ export default function TriagemSvoPage() {
           setExcluidaId(id);
         }}
       />
-      {novaAberta && (
+      {podeCriar && novaAberta && (
         <ModalNovaSolicitacaoSvo
           onClose={() => setNovaAberta(false)}
           onCriada={(id) => {

@@ -76,6 +76,7 @@ function formatarCoordenadas(lat: number | null, lng: number | null): string | n
 export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExcluida }: DrawerTriagemSvoProps) {
   const { pode } = usePermissao();
   const { usuario: usuarioAtual, versaoSessao } = useAuth();
+  const podeConsultar = pode('triagemSvo.acessar');
   const podeAnalisar = pode('triagemSvo.analisar');
   const podeExcluirPermissao = pode('triagemSvo.excluir');
   // Recusa SVO depende do endpoint da SCRUM-178
@@ -234,12 +235,12 @@ export function DrawerTriagemSvo({ solicitacaoId, onClose, onAtualizada, onExclu
     setMotivoExclusao('');
     setErroMotivoExclusao(null);
     setErroExclusao(null);
-    if (solicitacaoId !== null && podeAnalisar) void carregar(solicitacaoId);
+    if (solicitacaoId !== null && podeConsultar) void carregar(solicitacaoId);
     return () => {
       ++ultimaConsulta.current;
       ++ultimaAcao.current;
     };
-  }, [solicitacaoId, carregar, limparDadosExternos, podeAnalisar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
+  }, [solicitacaoId, carregar, limparDadosExternos, podeConsultar, usuarioAtual?.id, usuarioAtual?.perfil, versaoSessao]);
 
   async function confirmar() {
     if (!detalhe || detalhe.id !== solicitacaoId || !podeConfirmar || acaoAtiva.current) return;

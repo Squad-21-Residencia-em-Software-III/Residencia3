@@ -111,9 +111,19 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
       });
     const e1 = etapas(a.ordemId, 'A');
     const e2 = etapas(b.ordemId, 'B');
+    const usarOsrmLocal = env.mapas.osrmBaseUrl === 'http://127.0.0.1:5000';
+    const planejamentoInicial = usarOsrmLocal ? {
+      retornarOrigem: true,
+      origem: { ...base.origem, coordenadas: { latitude: -10.947211, longitude: -37.073093 } },
+      destinoFinal: { ...base.destinoFinal, coordenadas: { latitude: -10.9167, longitude: -37.0512 } },
+      etapas: [
+        { ...e1[0], coordenadas: { latitude: -10.930928, longitude: -37.064983 } },
+        { ...e1[1], coordenadas: { latitude: -10.925003, longitude: -37.059677 } },
+      ],
+    } : { ...base, etapas: e1 };
     const primeira = await alocar(a.solicitacaoId, {
       equipe_id: equipe.id, integrantes_ids: [integrante.id],
-      roteiro_svo: { versao: 0, justificativa: 'Planejamento inicial', roteiro: { ...base, etapas: e1 } },
+      roteiro_svo: { versao: 0, justificativa: 'Planejamento inicial', roteiro: planejamentoInicial },
     });
     expect(primeira.status, JSON.stringify(primeira.body)).toBe(200);
 
@@ -123,6 +133,22 @@ describe.skipIf(!habilitado)('Roteiro SVO HTTP e PostgreSQL descartável', () =>
     expect(inicial.status, JSON.stringify(inicial.body)).toBe(200);
     const id = inicial.body.deslocamentoId as number;
     const url = '/api/viagens/deslocamentos-svo/' + id;
+    if (usarOsrmLocal) {
+      const salvo = await request(app).get(url + '/roteiro').set('Authorization', gestor.token).expect(200);
+      expect(salvo.body).toMatchObject({
+        versao: 1, metodo: 'OSRM', geometria: expect.any(String),
+        distanciaMetros: expect.any(Number), duracaoEstimadaSegundos: expect.any(Number),
+      });
+      const registro = await db('deslocamentos_svo_roteiros').where({ deslocamento_id: id }).first();
+      expect(registro).toMatchObject({
+        geometria_roteiro: salvo.body.geometria, distancia_estimada_metros: salvo.body.distanciaMetros,
+        duracao_estimada_segundos: salvo.body.duracaoEstimadaSegundos,
+      });
+      const versao = await db('deslocamentos_svo_roteiro_versoes').where({ deslocamento_id: id, versao: 1 }).first();
+      expect(versao.snapshot).toMatchObject({
+        geometria: salvo.body.geometria, duracaoEstimadaSegundos: salvo.body.duracaoEstimadaSegundos,
+      });
+    }
     const alterar = (versao: number, roteiro: object, token = gestor.token) => request(app)
       .put(url + '/roteiro').set('Authorization', token).send({ versao, justificativa: 'Revisão autorizada', roteiro });
     const associar = (sequencia: object[]) => alocar(b.solicitacaoId, {

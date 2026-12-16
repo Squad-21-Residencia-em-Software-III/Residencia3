@@ -194,6 +194,22 @@ describe('POST /subscribe', () => {
 });
 
 describe('POST /subscribe/status e DELETE /unsubscribe', () => {
+  it('compara as chaves sem devolvê-las e recusa um cancelamento de geração antiga', async () => {
+    const inscricao = { id: 1, geracao_vinculo: 2, p256dh: 'chave-publica-atual', auth: 'chave-auth-atual' };
+    vi.mocked(pushAssinaturaModel.chavesDaAssinaturaAtiva).mockResolvedValue(inscricao);
+    const resposta = await request(app).post(`${BASE}/subscribe/status`).set('Authorization', 'Bearer x').send({
+      endpoint: ENDPOINT, keys: { p256dh: inscricao.p256dh, auth: 'chave-auth-antiga' },
+    });
+    expect(resposta.body).toEqual({ ativa: true, vinculo: expect.any(String), chavesCorrespondem: false });
+    await request(app).delete(`${BASE}/unsubscribe`).set('Authorization', 'Bearer x')
+      .send({ endpoint: ENDPOINT, vinculo: 'A'.repeat(43) }).expect(204);
+    expect(pushAssinaturaModel.cancelar).not.toHaveBeenCalled();
+    await request(app).delete(`${BASE}/unsubscribe`).set('Authorization', 'Bearer x')
+      .send({ endpoint: ENDPOINT, vinculo: resposta.body.vinculo }).expect(204);
+    expect(pushAssinaturaModel.cancelar).toHaveBeenCalledExactlyOnceWith(7, ENDPOINT, trx, inscricao);
+    vi.mocked(pushAssinaturaModel.chavesDaAssinaturaAtiva).mockResolvedValue(undefined);
+  });
+
   it('situação: true só para a assinatura ativa do próprio usuário', async () => {
     vi.mocked(pushAssinaturaModel.chavesDaAssinaturaAtiva).mockResolvedValueOnce({
       id: 1, geracao_vinculo: 1, p256dh: 'teste-publica', auth: 'teste-auth',

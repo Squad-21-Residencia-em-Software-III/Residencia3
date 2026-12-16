@@ -22,16 +22,16 @@ export const notificacoesPushApi = {
     request<{ publicKey: string }>('GET', '/notificacoes/vapid-public-key', { signal }),
 
   /** Idempotente: repetir a mesma assinatura do mesmo usuário não cria outra. */
-  assinar: ({ endpoint, keys }: AssinaturaPush, signal?: AbortSignal) =>
-    request<void>('POST', '/notificacoes/subscribe', { body: { endpoint, keys }, signal }),
+  assinar: ({ endpoint, keys }: AssinaturaPush, signal?: AbortSignal, vinculoEsperado?: string | null) =>
+    request<void>('POST', '/notificacoes/subscribe', { body: { endpoint, keys, vinculoEsperado }, signal }),
 
   /** `token`: da sessão que está acabando, quando o token já foi limpo da memória. */
-  cancelar: (endpoint: string, opcoes: { token?: string; signal?: AbortSignal } = {}) =>
-    request<void>('DELETE', '/notificacoes/unsubscribe', { body: { endpoint }, ...opcoes }),
+  cancelar: (endpoint: string, { vinculo, ...opcoes }: { token?: string; signal?: AbortSignal; vinculo?: string } = {}) =>
+    request<void>('DELETE', '/notificacoes/unsubscribe', { body: { endpoint, vinculo }, ...opcoes }),
 
   /** Informa a assinatura ativa da sessão e seu vínculo opaco. O endereço vai no corpo da requisição. */
-  situacao: (endpoint: string, signal?: AbortSignal) =>
-    request<{ ativa: boolean; vinculo?: string }>('POST', '/notificacoes/subscribe/status', { body: { endpoint }, signal }),
+  situacao: (endpoint: string, signal?: AbortSignal, keys?: AssinaturaPush['keys']) =>
+    request<{ ativa: boolean; vinculo?: string; chavesCorrespondem?: boolean }>('POST', '/notificacoes/subscribe/status', { body: { endpoint, keys }, signal }),
 
   preferencias: () =>
     request<{ categorias: CategoriaNotificacao[] }>('GET', '/notificacoes/preferencias'),

@@ -179,11 +179,13 @@ vi.mock('react-map-gl/maplibre', async () => {
         },
         children,
       ),
-    Layer: ({ id, type, paint }: { id?: string; type?: string; paint?: Record<string, unknown> }) =>
+    Layer: ({ id, type, layout, paint }: { id?: string; type?: string; layout?: Record<string, unknown>; paint?: Record<string, unknown> }) =>
       React.createElement('div', {
         'data-testid': 'mock-maplibre-layer',
         'data-layer-id': id ?? '',
         'data-layer-type': type ?? '',
+        'data-placement': layout?.['symbol-placement'] ?? '',
+        'data-keep-upright': layout?.['text-keep-upright'] === false ? 'false' : 'true',
         'data-dasharray': Array.isArray(paint?.['line-dasharray'])
           ? (paint['line-dasharray'] as number[]).join(',')
           : '',
