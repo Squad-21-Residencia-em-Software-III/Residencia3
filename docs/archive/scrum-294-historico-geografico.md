@@ -14,8 +14,9 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 - **Mapa** (`VisualizadorRotaMapa`, SCRUM-292):
   - rota da versão usada na execução, salva, sem nova consulta ao provedor;
   - checkpoints com o marco (saída, parada, chegada, entrega, finalização), horário e círculo de precisão acima de 150 m;
-  - linhas só dos segmentos que o servidor classificou (ver abaixo);
-  - lacunas, que nunca são ligadas.
+  - marcadores próprios para cada checkpoint e ponto periódico, mesmo quando coincidem com pins planejados ou participam de uma linha; a linha do tempo permite selecionar cada ponto e centralizar o mapa;
+  - geometrias rodoviárias de histórico calculadas exclusivamente no backend, se houver autorização institucional, provedor disponível e retenção compatível;
+  - lacunas registradas e inferidas exibidas separadamente; nunca são apresentadas como deslocamentos confirmados.
 - **Versão desconhecida:** sem `versaoUtilizada` (ou com uma versão que não está na lista), o mapa mostra o último planejamento como "planejamento disponível", sem o estado das paradas e sem o selo "Usada na execução".
 - **Execução das etapas:** cada parada (ADM) ou coleta e entrega (SVO), com estado, horário e versão em que foi executada. A versão e o endereço só aparecem com vínculo comprovado pelo servidor (`CHECKPOINT` ou `SNAPSHOT`); sem isso, "versão da execução não identificada". Assim, uma parada feita na v1 e revisada na v2 mostra o endereço da v1. Uma parada pendente que saiu do roteiro numa revisão (está numa versão e não está na última) aparece como "Parada removida do roteiro", com a versão em que saiu, sem número: o número é a posição no roteiro executado. Pendente que continuou no roteiro segue numerada, como "pendente · sem execução".
 - **Versões do roteiro:** original e alterações, com método e distância, marcando a usada na execução (Q57).
@@ -23,17 +24,23 @@ Seção "Histórico geográfico" na gaveta de detalhes (`DrawerDetalhesViagem`),
 - **Estados do servidor:** sem dados (viagem antiga), indisponível e descartado pela retenção (12 meses), cada um com explicação. Nos três, a exportação não é oferecida.
 - **Exportar CSV:** só Administrador e gestor da operação (Q56). O servidor audita.
 
-## Linhas do mapa (contrato da 293)
+## Geometrias do histórico GPS
 
-- **Só o servidor liga pontos.** `LIGACAO_VISUAL` vira linha; ligações seguidas (o fim de uma é o começo da outra) formam uma linha só. A legenda diz "Ligação entre pontos registrados (não comprova o trajeto)", porque o servidor marca `provaDePresenca: false`.
-- **`ESTIMADO`** aparece tracejado como estimado, nunca como percorrido.
-- **Nada é ligado pelo cliente:** nem checkpoints entre si, nem pontos dos dois lados de uma lacuna, nem a última posição de uma página com a primeira da seguinte. Sem segmento, não há linha.
-- **Ponto isolado:** ponto periódico que nenhum segmento usa vira marcador, com horário e precisão.
-- **Lacuna:** início, fim e motivo vêm do servidor (evidência `LACUNA` ou segmento `LACUNA`, inclusive `INTERVALO_EXCEDIDO` e `CONTINUIDADE_INDETERMINADA`), sem repetir. Sem início ou fim, o horário fica em branco: nada é deduzido dos pontos vizinhos.
+- **Modo seguro padrão:** `HISTORICO_GPS_ROTEAMENTO_AUTORIZADO=false`. Evidências originais e lacunas aparecem normalmente; o sistema não inventa uma linha reta nem envia coordenadas históricas ao OSRM público.
+- **Autorização específica:** o proxy de mapas de planejamento não concede autorização para transferir histórico GPS. Só habilite após autorização institucional para esse tratamento e configure uma instância OSRM institucional/self-hosted HTTPS em `HISTORICO_GPS_ROTEAMENTO_URL`. A URL pública do FOSSGIS/OSRM é rejeitada. A consulta não envia nomes ou identificadores da viagem, não grava cache e não registra coordenadas em logs.
+- **Continuidade:** o limite entre amostras vem de `parametrosCapturaPeriodica()`, a mesma fonte oficial usada pela captura periódica. Se a captura estiver desligada, os parâmetros forem inválidos ou não estiverem homologados, a resposta é `CONTINUIDADE_INDETERMINADA` e não há chamada ao roteador.
+- **Geometria compatível:** Route/Match só são aceitos quando a polyline passa perto das coordenadas solicitadas na mesma ordem e seu comprimento é compatível com a distância informada. Resposta fora da região, inválida ou incompatível não vira linha no mapa; a tela também descarta polyline que não decodifica.
+- **Percurso reconstruído:** grupos contínuos com amostras periódicas densas usam OSRM Match, em ordem cronológica e com os timestamps e raios reais das amostras. Correspondências sem associação, descontínuas ou abaixo da confiança mínima de 0,70 são descartadas ou marcadas como parciais.
+- **Trecho estimado:** grupos esparsos usam OSRM Route na ordem das evidências elegíveis. Intervalos excedidos e lacunas registradas podem receber um trecho separado apenas quando `estadoRetencao.permiteEstimativaDeLacuna` permite. Route não prova qual caminho foi percorrido.
+- **Sem fallback local:** `LIGACAO_VISUAL` e segmentos `ESTIMADO` legados não são desenhados. Geometrias históricas só são linhas quando retornadas pelo adaptador rodoviário autorizado; indisponibilidade deixa pontos, sequência e avisos visíveis, sem linha substituta.
+- **Lacunas:** evidência `LACUNA`, `INTERVALO_EXCEDIDO` e `CONTINUIDADE_INDETERMINADA` permanecem na linha do tempo, mesmo quando existe uma estimativa separada. Sem início ou fim, o horário permanece ausente; nada é calculado a partir dos vizinhos.
+- **Amostras:** todos os pontos GPS disponíveis permanecem como marcadores próprios com horário e precisão, mesmo se usados no Route/Match. A separação visual de pontos próximos é apenas um deslocamento em pixels; coordenadas originais e vínculos autorizados não são substituídos pela geometria.
+- **Controles de camada:** pins do roteiro, rota planejada salva, percurso reconstruído, trechos estimados, checkpoints e pontos periódicos são independentes. Círculos de incerteza acompanham a camada do registro correspondente. A timeline continua completa e pode reativar a camada ao selecionar um ponto.
 
 ## Paginação e retenção
 
 - **Juntar páginas:** evidências pelo `id` persistido (inclusive repetidas na mesma página) e segmentos pelo conteúdo completo (classificação, intervalo, coordenadas e motivo).
+- **Limite da página:** para reconstruir o primeiro trecho sem perder a evidência imediatamente anterior, o servidor busca uma única evidência anterior usando o mesmo registro, operação física, cursor, escopo, autorização e filtros de retenção. Ela é contexto interno não serializado, com tipo, identidade, origem, horário, coordenadas, precisão ou intervalo/motivo da lacuna; o cliente recebe apenas os segmentos calculados.
 - **Página fora de `DISPONIVEL`:** substitui tudo; nada da página anterior fica guardado.
 - **Retenção mudou entre páginas** (`checkpoints`, `pontosIntermediarios`, `permiteEstimativaDeLacuna` ou `descartadoEm`): o acumulado é descartado, a consulta recomeça do início e a tela avisa. Só aparece o que o servidor devolve no estado atual.
 - **Avisos de retenção:** um para pontos intermediários removidos e outro para marcos removidos.
@@ -59,7 +66,8 @@ O cliente (`historicoGeograficoApi.ts`) confere a resposta do `detalheHistoricoS
 - pontos planejados com `paradaId`, `ordemSvoId` e `estadoLocal`;
 - evidências com `versaoRoteiro`, `paradaId` e `ordemSvoId`;
 - `execucaoEtapas` (`estadoOperacional`, `realizadaEm`, `versaoExecucao`, `vinculoExecucao`, `estadoLocal`); versão com vínculo `INDETERMINADO` ou `NAO_APLICAVEL` é descartada;
-- `estadoRetencao.permiteEstimativaDeLacuna`.
+- `estadoRetencao.permiteEstimativaDeLacuna`;
+- `reconstrucaoRodoviaria` (`estado`, trechos codificados em polyline5, método Route/Match, intervalo, distância e confiança), presente somente na consulta autorizada pelo backend.
 
 ## Validação com HTTP real
 
@@ -83,6 +91,8 @@ Resultado no front, com a resposta real:
 - Exportação: administrador recebe o CSV (11 linhas); motorista recebe 403 e ainda consulta o histórico; solicitante recebe 403 na consulta.
 
 **Não executado:** retenção real mudando entre páginas (depende do job de retenção) e SVO com várias ordens; os dois estão cobertos nos testes de unidade. Também não executados: aparelho físico, leitor de tela real e mapa sem WebGL fora do jsdom.
+
+**Limite desta alteração:** testes usam respostas OSRM sintéticas para validar contrato, ordem, região e compatibilidade espacial. Não foi feita homologação de ruas, mão única, rotatórias, carga ou política operacional contra um OSRM institucional; a configuração continua desligada por padrão.
 
 ## Limites
 

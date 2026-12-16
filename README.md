@@ -379,11 +379,13 @@ Configuração mínima para subir o ambiente local:
 ```dotenv
 PORT=3000
 POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_DB=fsph_movimento
-POSTGRES_APP_USER=postgres
-POSTGRES_APP_PASSWORD=postgres
-JWT_SECRET=sua_chave_secreta_local
+POSTGRES_PORT=5433
+POSTGRES_DB=frotas_svo
+POSTGRES_APP_USER=frotas_app
+POSTGRES_APP_PASSWORD=troque_pela_senha_do_usuario_da_aplicacao
+POSTGRES_MIGRATION_USER=postgres
+POSTGRES_MIGRATION_PASSWORD=troque_pela_senha_do_usuario_de_migrations
+JWT_SECRET=troque_por_um_segredo_longo_e_aleatorio
 ```
 
 <details>
@@ -446,7 +448,7 @@ Consulte a [matriz completa de configuração](docs/guias/configuracao-recursos-
 | Camada | Provedor / Ambiente | Observação |
 | --- | --- | --- |
 | **Frontend (PWA)** | Vercel | Deploy contínuo a partir de `src/frontend` com proxy `/api` |
-| **Backend (API)** | Node.js / Cloud | Build TypeScript (`npm run build`) e execução de migrations no boot |
+| **Backend (API)** | Node.js / Cloud | Build TypeScript (`npm run build`); `npm start` não executa migrations no boot (aplicar via `npm run migrate` com a role administrativa) |
 | **Banco de Dados** | PostgreSQL (Neon) | Conexão segura via SSL com usuários distintos para app e migrations |
 
 <details>
@@ -541,7 +543,7 @@ Os serviços de mapas, roteamento e notificações são integrações técnicas 
 - **Serviços externos:** mapas, roteamento, notificações e hospedagem dependem da disponibilidade e das condições dos respectivos provedores. Para geolocalização, utilize um contexto seguro (HTTPS ou localhost) e conceda a permissão no navegador.
 - **Configuração e homologação:** recursos habilitados no código podem exigir parâmetros, consentimento, privilégios de banco ou aprovação institucional. A validação automatizada não substitui testes físicos e de acessibilidade assistiva.
 
-Para investigar o GPS, consulte o [contrato de captura periódica](docs/arquitetura/captura-periodica-percurso-gps.md), a [fila offline](docs/arquitetura/scrum-290-fila-offline-sincronizacao.md) e o [histórico geográfico](docs/arquitetura/scrum-294-historico-geografico.md). A eventual adoção de uma integração nativa para captura em segundo plano constitui evolução de escopo, não uma capacidade garantida do PWA atual.
+Para investigar o GPS, consulte o [contrato de captura periódica](docs/arquitetura/captura-periodica-percurso-gps.md), a [fila offline](docs/arquitetura/scrum-290-fila-offline-sincronizacao.md) e o [histórico geográfico](docs/archive/scrum-294-historico-geografico.md). A eventual adoção de uma integração nativa para captura em segundo plano constitui evolução de escopo, não uma capacidade garantida do PWA atual.
 
 ## Documentação complementar
 
@@ -556,7 +558,7 @@ Para investigar o GPS, consulte o [contrato de captura periódica](docs/arquitet
 | [Odômetro e agenda SVO](docs/guias/operacao-odometro-e-agenda-svo.md) | Implantação dos fluxos, evidências e rotinas de retenção. |
 | [Notificações](docs/arquitetura/notificacoes-fase2.md) | Eventos, preferências, Web Push e implantação. |
 | [Relatórios](docs/arquitetura/relatorios-exportacao.md) | Formatos, filtros, regras de autorização e limites. |
-| [Histórico geográfico](docs/arquitetura/scrum-294-historico-geografico.md) | Evidências GPS, visualização, segurança e exportação. |
+| [Histórico geográfico](docs/archive/scrum-294-historico-geografico.md) | Evidências GPS, visualização, segurança e exportação. |
 | [Homologação da Fase 2](docs/arquitetura/scrum-243-homologacao-fase2.md) | Critérios e evidências de QA da segunda fase. |
 | [Homologação da Fase 3](docs/arquitetura/scrum-262-homologacao-fase3.md) | Critérios, resultados e pendências de validação da terceira fase. |
 | [Política de backup e recuperação](docs/arquitetura/politica-backup-e-recuperacao-db.md) | Proteção dos dados e procedimentos de recuperação. |
