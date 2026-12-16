@@ -157,7 +157,7 @@ A gestão de classes permite configurar permissões adicionais ou restritas sem 
 
 O frontend utiliza as permissões para apresentar as telas e ações disponíveis. O backend é responsável por validar o acesso efetivo a cada operação e registro. Ocultar um botão ou uma rota não substitui a autorização no servidor.
 
-Referências: [matriz de acesso](docs/arquitetura/matriz-de-acesso.md) e [RBAC dinâmico](docs/arquitetura/scrum-417-api-classes-rbac.md).
+Referências: [matriz de acesso](docs/arquitetura/matriz-de-acesso.md) e [RBAC dinâmico](docs/archive/scrum-417-api-classes-rbac.md).
 
 ## Arquitetura e tecnologias
 
@@ -514,7 +514,7 @@ Cada aplicação possui sua própria instalação de dependências e seus comand
 
 A [pipeline de CI](.github/workflows/ci-cd.yml) executa instalação com lockfile, auditoria de dependências, testes e builds. O backend também possui verificações em PostgreSQL descartável com role de mínimo privilégio, migrations, regras de autorização, integridade operacional, concorrência e retenção. As condições das suítes de integração estão definidas no workflow; um `npm test` local não necessariamente executa todos os mesmos cenários.
 
-A equipe utiliza revisão de pull requests, análise das regras de negócio e validação independente de QA. Os testes automatizados são complementados por ensaios manuais de interface e, quando aplicável, por testes em dispositivos físicos. Os resultados e as limitações são registrados nas matrizes de homologação da [Fase 2](docs/arquitetura/scrum-243-homologacao-fase2.md) e da [Fase 3](docs/arquitetura/scrum-262-homologacao-fase3.md).
+A equipe utiliza revisão de pull requests, análise das regras de negócio e validação independente de QA. Os testes automatizados são complementados por ensaios manuais de interface e, quando aplicável, por testes em dispositivos físicos. Os resultados e as limitações são registrados nas matrizes de homologação da [Fase 2](docs/archive/scrum-243-homologacao-fase2.md) e da [Fase 3](docs/archive/scrum-262-homologacao-fase3.md).
 
 ## Segurança, privacidade e dados
 
@@ -543,7 +543,7 @@ Os serviços de mapas, roteamento e notificações são integrações técnicas 
 - **Serviços externos:** mapas, roteamento, notificações e hospedagem dependem da disponibilidade e das condições dos respectivos provedores. Para geolocalização, utilize um contexto seguro (HTTPS ou localhost) e conceda a permissão no navegador.
 - **Configuração e homologação:** recursos habilitados no código podem exigir parâmetros, consentimento, privilégios de banco ou aprovação institucional. A validação automatizada não substitui testes físicos e de acessibilidade assistiva.
 
-Para investigar o GPS, consulte o [contrato de captura periódica](docs/arquitetura/captura-periodica-percurso-gps.md), a [fila offline](docs/arquitetura/scrum-290-fila-offline-sincronizacao.md) e o [histórico geográfico](docs/archive/scrum-294-historico-geografico.md). A eventual adoção de uma integração nativa para captura em segundo plano constitui evolução de escopo, não uma capacidade garantida do PWA atual.
+Para investigar o GPS, consulte o [contrato de captura periódica](docs/arquitetura/captura-periodica-percurso-gps.md), a [fila offline](docs/archive/scrum-290-fila-offline-sincronizacao.md) e o [histórico geográfico](docs/archive/scrum-294-historico-geografico.md). A eventual adoção de uma integração nativa para captura em segundo plano constitui evolução de escopo, não uma capacidade garantida do PWA atual.
 
 ## Documentação complementar
 
@@ -554,13 +554,13 @@ Para investigar o GPS, consulte o [contrato de captura periódica](docs/arquitet
 | [Manual de operação](docs/guias/manual-fluxos-operacionais.md) | Uso dos fluxos administrativos e SVO, com roteiro de demonstração. |
 | [Configuração dos recursos operacionais](docs/guias/configuracao-recursos-operacionais.md) | Flags, parâmetros, dependências e transição entre ambientes. |
 | [Dicionário de dados](docs/arquitetura/dicionario-de-dados.md) | Estrutura e significado dos dados persistidos. |
-| [Matriz de acesso](docs/arquitetura/matriz-de-acesso.md) e [RBAC dinâmico](docs/arquitetura/scrum-417-api-classes-rbac.md) | Permissões, escopos, classes e segurança das operações. |
+| [Matriz de acesso](docs/arquitetura/matriz-de-acesso.md) e [RBAC dinâmico](docs/archive/scrum-417-api-classes-rbac.md) | Permissões, escopos, classes e segurança das operações. |
 | [Odômetro e agenda SVO](docs/guias/operacao-odometro-e-agenda-svo.md) | Implantação dos fluxos, evidências e rotinas de retenção. |
 | [Notificações](docs/arquitetura/notificacoes-fase2.md) | Eventos, preferências, Web Push e implantação. |
 | [Relatórios](docs/arquitetura/relatorios-exportacao.md) | Formatos, filtros, regras de autorização e limites. |
 | [Histórico geográfico](docs/archive/scrum-294-historico-geografico.md) | Evidências GPS, visualização, segurança e exportação. |
-| [Homologação da Fase 2](docs/arquitetura/scrum-243-homologacao-fase2.md) | Critérios e evidências de QA da segunda fase. |
-| [Homologação da Fase 3](docs/arquitetura/scrum-262-homologacao-fase3.md) | Critérios, resultados e pendências de validação da terceira fase. |
+| [Homologação da Fase 2](docs/archive/scrum-243-homologacao-fase2.md) | Critérios e evidências de QA da segunda fase. |
+| [Homologação da Fase 3](docs/archive/scrum-262-homologacao-fase3.md) | Critérios, resultados e pendências de validação da terceira fase. |
 | [Política de backup e recuperação](docs/arquitetura/politica-backup-e-recuperacao-db.md) | Proteção dos dados e procedimentos de recuperação. |
 
 Os documentos de implementação e homologação registram o contexto da revisão em que foram produzidos. Para configurações atuais, confira também os arquivos de ambiente e o código correspondente à versão utilizada.
