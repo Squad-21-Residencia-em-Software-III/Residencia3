@@ -48,6 +48,9 @@ describe('LoginPage — atalhos públicos SVO', () => {
   it('exibe os atalhos públicos para solicitar e acompanhar SVO sem exigir autenticação', () => {
     renderizar();
 
+    expect(screen.getByText('Atendimento ao público (SVO)')).toBeInTheDocument();
+    expect(screen.queryByText('Atendimento ao público — SVO')).not.toBeInTheDocument();
+
     const solicitar = screen.getByRole('link', { name: 'Solicitar coleta SVO' });
     const acompanhar = screen.getByRole('link', { name: 'Acompanhar coleta SVO' });
     expect(solicitar).toHaveAttribute('href', '/solicitar-svo');

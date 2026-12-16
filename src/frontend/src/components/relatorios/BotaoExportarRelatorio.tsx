@@ -24,6 +24,13 @@ interface BotaoExportarRelatorioProps {
 
 type EstadoDownload = 'ocioso' | 'exportando' | 'sucesso' | 'erro';
 
+const CAPACIDADE_EXPORTACAO: Record<TipoRelatorio, string> = {
+  viagens: 'relatorios.exportar_viagens',
+  abastecimentos: 'relatorios.exportar_abastecimentos',
+  manutencoes: 'relatorios.exportar_manutencoes',
+  multas: 'relatorios.exportar_multas',
+};
+
 const TITULOS_RELATORIO: Record<TipoRelatorio, string> = {
   viagens: 'Viagens',
   abastecimentos: 'Abastecimentos',
@@ -76,7 +83,7 @@ function obterUltimos30Dias(): string {
 }
 
 export function BotaoExportarRelatorio({ tipo, apenasIcone = false }: BotaoExportarRelatorioProps) {
-  const { pode, podeNaFrota } = usePermissao();
+  const { pode, podeNaFrota, autorizacao, temCapacidade } = usePermissao();
   const [aberto, setAberto] = useState(false);
   const [formato, setFormato] = useState<FormatoExportacao>('xlsx');
   const [inicio, setInicio] = useState<string>(() => obterInicioMesAtual());
@@ -86,7 +93,11 @@ export function BotaoExportarRelatorio({ tipo, apenasIcone = false }: BotaoExpor
   const [erroLimitePdf, setErroLimitePdf] = useState(false);
   const [arquivoBaixado, setArquivoBaixado] = useState<string | null>(null);
 
-  if (!pode('relatorios.exportar')) {
+  const podeExportarTipo = autorizacao
+    ? temCapacidade(CAPACIDADE_EXPORTACAO[tipo])
+    : pode('relatorios.exportar');
+
+  if (!podeExportarTipo) {
     return null;
   }
 
