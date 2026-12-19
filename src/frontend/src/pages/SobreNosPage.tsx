@@ -9,6 +9,11 @@ interface ItemEntrega {
   detalhe: string
 }
 
+interface BadgeExtra {
+  rotulo: string
+  tone: BadgeTone
+}
+
 interface MembroEquipe {
   id: string
   nome: string
@@ -16,6 +21,7 @@ interface MembroEquipe {
   githubUrl: string
   area: AreaId
   areaRotulo: string
+  badgesExtras?: BadgeExtra[]
   descricao: string
   entregas: ItemEntrega[]
 }
@@ -28,7 +34,8 @@ const MEMBROS: MembroEquipe[] = [
     githubUrl: 'https://github.com/Theseus04',
     area: 'DEVOPS',
     areaRotulo: 'Liderança, QA & DevOps',
-    descricao: 'Liderança geral, planejamento, documentação, QA, DevOps, revisão e desenvolvimento Full Stack.',
+    badgesExtras: [{ rotulo: 'Full Stack', tone: 'info' }],
+    descricao: 'Liderança geral, planejamento, documentação, QA, DevOps, revisão e correção de PRs e desenvolvimento Full Stack.',
     entregas: [
       {
         titulo: 'Coordenação do Squad 21 & Documentação',
@@ -39,8 +46,8 @@ const MEMBROS: MembroEquipe[] = [
         detalhe: 'Automação contínua com GitHub Actions para compilação, análise de segurança, validação em banco descartável e gestão de deploys e releases.',
       },
       {
-        titulo: 'Revisão Técnica, QA & Testes Automatizados',
-        detalhe: 'Revisão de Pull Requests, homologação funcional das entregas e ampliação das suítes de testes automatizados de unidade e integração no backend e no frontend.',
+        titulo: 'Revisão, Correção de PRs & QA',
+        detalhe: 'Revisão técnica e correção de Pull Requests, resolução de conflitos e regressões, homologação funcional e ampliação dos testes automatizados no backend e no frontend.',
       },
       {
         titulo: 'Desenvolvimento Full Stack & Controle de Acesso',
@@ -55,6 +62,7 @@ const MEMBROS: MembroEquipe[] = [
     githubUrl: 'https://github.com/Yarllei01',
     area: 'FRONTEND',
     areaRotulo: 'Frontend & Design',
+    badgesExtras: [{ rotulo: 'Full Stack', tone: 'info' }],
     descricao: 'Liderança de frontend, identidade visual, Design System, interfaces operacionais e desenvolvimento Full Stack.',
     entregas: [
       {
@@ -82,6 +90,7 @@ const MEMBROS: MembroEquipe[] = [
     githubUrl: 'https://github.com/GArrudaC',
     area: 'BANCO',
     areaRotulo: 'Banco & Infra',
+    badgesExtras: [{ rotulo: 'Full Stack', tone: 'info' }],
     descricao: 'Liderança de banco de dados, modelagem, migrations, integridade, infraestrutura e desenvolvimento Full Stack.',
     entregas: [
       {
@@ -217,19 +226,15 @@ const MEMBROS: MembroEquipe[] = [
     githubUrl: 'https://github.com/Cerolazkto',
     area: 'BACKEND',
     areaRotulo: 'Backend',
-    descricao: 'Desenvolvimento backend, documentação veicular, infrações e operações SVO.',
+    descricao: 'Apoio no backend em alertas de documentação, infrações e rotinas SVO.',
     entregas: [
       {
-        titulo: 'Documentação Veicular & Alertas de Vencimento',
-        detalhe: 'Serviços para monitoramento de validade de documentos obrigatórios dos veículos e habilitação (CNH) dos motoristas, classificando prazos e alertas de vencimento.',
+        titulo: 'Alertas de Documentos & Multas',
+        detalhe: 'Endpoints iniciais de vencimento de documentos/CNH e vínculo de multas ao motorista.',
       },
       {
-        titulo: 'Cadastro de Infrações & Vinculação de Condutores',
-        detalhe: 'Implementação das rotas, validações e registro transacional auditado de multas de trânsito associadas aos veículos e aos motoristas responsáveis.',
-      },
-      {
-        titulo: 'Operações SVO, Canal Externo & Notificações',
-        detalhe: 'Consulta de ocupação de viaturas e atualização de status de coletas SVO, fluxos de correção e cancelamento no acompanhamento externo e eventos de notificação.',
+        titulo: 'Rotinas SVO & Notificações',
+        detalhe: 'Consultas de ocupação/status SVO, ajustes no canal externo e eventos de notificação.',
       },
     ],
   },
@@ -240,19 +245,15 @@ const MEMBROS: MembroEquipe[] = [
     githubUrl: 'https://github.com/Lorena2423',
     area: 'FRONTEND',
     areaRotulo: 'Full Stack',
-    descricao: 'Relatórios, exportações e desenvolvimento Full Stack.',
+    descricao: 'Exportação de relatórios e entregas pontuais em multas e SVO.',
     entregas: [
       {
-        titulo: 'Exportação de Relatórios Operacionais',
-        detalhe: 'Geração e exportação auditada de relatórios de viagens, abastecimentos, manutenções e multas em PDF, Excel (XLSX) e CSV, respeitando o escopo de cada perfil e frota.',
+        titulo: 'Exportação de Relatórios',
+        detalhe: 'Geração de relatórios operacionais em CSV, XLSX e PDF.',
       },
       {
-        titulo: 'Sugestão & Histórico de Vínculo em Multas',
-        detalhe: 'Desenvolvimento Full Stack da sugestão de condutores com base nas viagens realizadas pelo veículo e registro auditado de decisões de vínculo em infrações.',
-      },
-      {
-        titulo: 'Geração de Ordens & Elegibilidade no SVO',
-        detalhe: 'Confirmação transacional de solicitações SVO com geração automática de ordem de coleta e validação de disponibilidade e capacidade máxima de até 4 óbitos por viatura.',
+        titulo: 'Ajustes em Multas & SVO',
+        detalhe: 'Sugestão de condutor em multas e validação pontual na alocação SVO.',
       },
     ],
   },
@@ -292,8 +293,8 @@ export default function SobreNosPage() {
         }}
       >
         <div>
-          {/* Linha 1: Nome + Badge */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '8px' }}>
+          {/* Linha 1: Nome + Badge(s) */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '6px 8px', marginBottom: '8px' }}>
             <h3
               style={{
                 fontSize: '0.9375rem',
@@ -305,7 +306,14 @@ export default function SobreNosPage() {
             >
               {membro.nome}
             </h3>
-            <Badge tone={toneBadge}>{membro.areaRotulo}</Badge>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+              <Badge tone={toneBadge}>{membro.areaRotulo}</Badge>
+              {membro.badgesExtras?.map((badge) => (
+                <Badge key={badge.rotulo} tone={badge.tone}>
+                  {badge.rotulo}
+                </Badge>
+              ))}
+            </div>
           </div>
 
           {/* Linha 2: Síntese de atuação */}
@@ -498,15 +506,8 @@ export default function SobreNosPage() {
           Integrantes
         </div>
 
-        {/* Grade de Integrantes em fluxo único */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-            gap: '20px',
-            alignItems: 'start',
-          }}
-        >
+        {/* Grade de Integrantes em fluxo único (3 colunas no desktop) */}
+        <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2 lg:grid-cols-3">
           {MEMBROS.map((membro) => renderCard(membro))}
         </div>
       </div>
