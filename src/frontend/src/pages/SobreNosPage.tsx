@@ -9,6 +9,11 @@ interface ItemEntrega {
   detalhe: string
 }
 
+interface BadgeExtra {
+  rotulo: string
+  tone: BadgeTone
+}
+
 interface MembroEquipe {
   id: string
   nome: string
@@ -16,36 +21,93 @@ interface MembroEquipe {
   githubUrl: string
   area: AreaId
   areaRotulo: string
+  badgesExtras?: BadgeExtra[]
   descricao: string
   entregas: ItemEntrega[]
 }
 
 const MEMBROS: MembroEquipe[] = [
-  // ── Frontend (3) ──
+  {
+    id: 'matheus',
+    nome: 'Matheus Andrade',
+    usuarioGit: 'Theseus04',
+    githubUrl: 'https://github.com/Theseus04',
+    area: 'DEVOPS',
+    areaRotulo: 'Liderança, QA & DevOps',
+    badgesExtras: [{ rotulo: 'Full Stack', tone: 'info' }],
+    descricao: 'Liderança geral, planejamento, documentação, QA, DevOps, revisão e correção de PRs e desenvolvimento Full Stack.',
+    entregas: [
+      {
+        titulo: 'Coordenação do Squad 21 & Documentação',
+        detalhe: 'Planejamento das entregas, organização do backlog, consolidação das regras de negócio e manutenção da documentação técnica e operacional do projeto.',
+      },
+      {
+        titulo: 'Esteira de CI/CD & Publicação',
+        detalhe: 'Automação contínua com GitHub Actions para compilação, análise de segurança, validação em banco descartável e gestão de deploys e releases.',
+      },
+      {
+        titulo: 'Revisão, Correção de PRs & QA',
+        detalhe: 'Revisão técnica e correção de Pull Requests, resolução de conflitos e regressões, homologação funcional e ampliação dos testes automatizados no backend e no frontend.',
+      },
+      {
+        titulo: 'Desenvolvimento Full Stack & Controle de Acesso',
+        detalhe: 'Implementação do controle de acesso dinâmico por classes e capacidades, modo somente leitura, fluxos de odômetro, Web Push e histórico geográfico GPS.',
+      },
+    ],
+  },
   {
     id: 'yarllei',
     nome: 'Yarllei Lima',
     usuarioGit: 'Yarllei01',
     githubUrl: 'https://github.com/Yarllei01',
     area: 'FRONTEND',
-    areaRotulo: 'Frontend',
-    descricao: 'Liderança de frontend e responsável pela identidade visual do projeto e arquitetura global da interface.',
+    areaRotulo: 'Frontend & Design',
+    badgesExtras: [{ rotulo: 'Full Stack', tone: 'info' }],
+    descricao: 'Liderança de frontend, identidade visual, Design System, interfaces operacionais e desenvolvimento Full Stack.',
     entregas: [
       {
-        titulo: 'Design de Interface, Layout & Componentes',
-        detalhe: 'Criação da identidade visual, layout geral do sistema e biblioteca de componentes reutilizáveis, incluindo botões, modais, tabelas e filtros dinâmicos.',
+        titulo: 'Identidade Visual & Design System',
+        detalhe: 'Criação da identidade visual, tokens semânticos, temas claro e escuro, acessibilidade e biblioteca de componentes reutilizáveis com tabelas, modais, drawers e filtros.',
       },
       {
-        titulo: 'Desenvolvimento de Telas do Sistema',
-        detalhe: 'Construção da Tela Inicial de Operações, Agenda da Frota (visualizações por dia, semana e mês), Gestão de Solicitações, Viagens com Ticket de Operação, Controle de Abastecimento e Painel de Indicadores.',
+        titulo: 'Interfaces Operacionais & Indicadores',
+        detalhe: 'Construção e padronização da Central de Operações, Agenda da Frota, Solicitações, Viagens, Veículos, Abastecimento, Manutenções, Infrações, Equipe e Painel de Indicadores.',
       },
       {
-        titulo: 'Arquitetura & Gestão',
-        detalhe: 'Estruturação inicial base do frontend da aplicação e coordenação do ritmo das entregas do grupo de frontend',
+        titulo: 'Responsividade Mobile, PWA & Fila Offline',
+        detalhe: 'Adaptação completa das telas para celulares e tablets, experiência dedicada ao motorista em campo e fila offline com sincronização segura de operações.',
       },
       {
-        titulo: 'Responsividade & Uso no Celular',
-        detalhe: 'Adaptação em andamento de telas e formulários para celulares e tablets, permitindo que motoristas e gestores usem o sistema com facilidade na rotina de trânsito.',
+        titulo: 'Integração Full Stack & Qualidade de Interface',
+        detalhe: 'Contribuições em consultas da API, tratamento de sessão e permissões na interface, testes automatizados de frontend e organização da documentação técnica.',
+      },
+    ],
+  },
+  {
+    id: 'gabriel-arruda',
+    nome: 'Gabriel Arruda',
+    usuarioGit: 'GArrudaC',
+    githubUrl: 'https://github.com/GArrudaC',
+    area: 'BANCO',
+    areaRotulo: 'Banco & Infra',
+    badgesExtras: [{ rotulo: 'Full Stack', tone: 'info' }],
+    descricao: 'Liderança de banco de dados, modelagem, migrations, integridade, infraestrutura e desenvolvimento Full Stack.',
+    entregas: [
+      {
+        titulo: 'Modelagem PostgreSQL & Migrations',
+        detalhe: 'Planejamento relacional das tabelas, evolução controlada por migrations, triggers de consistência, privilégios mínimos por role e manutenção do dicionário de dados.',
+      },
+      {
+        titulo: 'Integridade Referencial & Segurança de Dados',
+        detalhe: 'Implementação de travas transacionais, exclusão lógica auditada, remoção segura de usuários e proteção de credenciais e dados sensíveis no banco.',
+      },
+      {
+        titulo: 'Infraestrutura em Nuvem & Scripts Operacionais',
+        detalhe: 'Configuração e administração do banco em nuvem (Neon) integrado à API (Render), além de scripts operacionais de provisionamento, carga sintética e retenção.',
+      },
+      {
+        titulo: 'Desenvolvimento Full Stack & Fluxos Críticos',
+        detalhe: 'Atuação de ponta a ponta em rotas, serviços e telas de triagem e portal SVO, gestão de usuários, histórico geográfico e testes de integração em PostgreSQL.',
       },
     ],
   },
@@ -55,24 +117,51 @@ const MEMBROS: MembroEquipe[] = [
     usuarioGit: 'Loboock',
     githubUrl: 'https://github.com/Loboock',
     area: 'FRONTEND',
-    areaRotulo: 'Frontend',
-    descricao: 'Integração de serviços, gestão de manutenções mecânicas e status da frota.',
+    areaRotulo: 'Full Stack',
+    descricao: 'Desenvolvimento Full Stack, integração de módulos operacionais, manutenção, abastecimentos e apoio ao QA.',
     entregas: [
       {
-        titulo: 'Integração de Telas com Serviços',
-        detalhe: 'Conexão e consumo em tempo real dos serviços de Solicitações, Viagens, Veículos e Motoristas com a base de dados do sistema.',
+        titulo: 'Integração de Telas & Serviços Operacionais',
+        detalhe: 'Conexão entre interface e API nos fluxos de solicitações, viagens, múltiplas paradas, histórico geográfico em mapa e exportação individual de ficha de viagem em PDF.',
       },
       {
-        titulo: 'Formulários Operacionais & Cadastros',
-        detalhe: 'Desenvolvimento e validação de todos os modais e formulários: cadastros de veículos e condutores, ordens de manutenção mecânica e fluxo de início e término de viagens.',
+        titulo: 'Manutenções, Abastecimentos & Frota',
+        detalhe: 'Desenvolvimento de ordens de manutenção preventiva e corretiva, serialização concorrente de abastecimentos, inativação auditada de veículos e controle documental.',
       },
       {
-        titulo: 'Gestão de Manutenções da Frota',
-        detalhe: 'Painel para acompanhamento de ordens de serviço mecânicas preventivas e corretivas, monitorando a disponibilidade e conservação dos veículos.',
+        titulo: 'Cadastros Operacionais & Usabilidade',
+        detalhe: 'Construção e refinamento de modais e formulários de veículos, condutores, CNH e geocodificação assistida, garantindo validação consistente entre cliente e servidor.',
       },
       {
-        titulo: 'Persistência & Agilidade de Dados',
-        detalhe: 'Estruturação de retenção segura de dados no navegador para garantir continuidade e rapidez no preenchimento dos formulários.',
+        titulo: 'Validação Funcional & Apoio ao QA',
+        detalhe: 'Correção de regressões entre perfis, testes automatizados de concorrência e interface, checklists de sincronização de releases e consolidação de homologação.',
+      },
+    ],
+  },
+  {
+    id: 'gabriel-alves',
+    nome: 'Gabriel Alves',
+    usuarioGit: 'bieldb',
+    githubUrl: 'https://github.com/bieldb',
+    area: 'BACKEND',
+    areaRotulo: 'Backend',
+    descricao: 'Liderança de backend, arquitetura de serviços, autenticação, APIs e regras de negócio.',
+    entregas: [
+      {
+        titulo: 'Arquitetura da API REST & Segurança HTTP',
+        detalhe: 'Estruturação em camadas dos serviços do servidor, cabeçalhos de segurança, política de CORS e proxies, limites de requisição e controle de tempo no PostgreSQL.',
+      },
+      {
+        titulo: 'Autenticação, Sessões & Controle de Acesso',
+        detalhe: 'Implementação de autenticação com renovação via cookie HttpOnly, proteção CSRF, invalidação de sessão e validação da matriz de permissões por rota e perfil.',
+      },
+      {
+        titulo: 'Isolamento por Unidade & Indicadores',
+        detalhe: 'Regras de negócio para segregação operacional entre unidades (Hemose, Lacen e SVO), serviços analíticos de indicadores da frota e envio de alertas via Web Push.',
+      },
+      {
+        titulo: 'Gestão de Condutores, CNH & Listagens',
+        detalhe: 'Serviços e interfaces para cadastro, situação e conferência manual de CNH com histórico, além de padronização de ordenação e painéis de detalhes nas tabelas.',
       },
     ],
   },
@@ -82,49 +171,24 @@ const MEMBROS: MembroEquipe[] = [
     usuarioGit: 'kaylan-sx',
     githubUrl: 'https://github.com/kaylan-sx',
     area: 'FRONTEND',
-    areaRotulo: 'Frontend',
-    descricao: 'Desenvolvimento do módulo de infrações de trânsito, painel de gestores e autenticação.',
+    areaRotulo: 'Full Stack',
+    descricao: 'Desenvolvimento Full Stack, interfaces de autenticação, infrações e operações SVO.',
     entregas: [
       {
-        titulo: 'Módulo de Multas & Autuações',
-        detalhe: 'Telas de consulta e formulário assistido para lançamento de autuações vinculadas aos veículos e condutores, incluindo controle de pontuação na CNH e órgãos emissores.',
+        titulo: 'Tela de Login & Fluxos de Acesso',
+        detalhe: 'Construção da interface de entrada e autenticação do sistema, além dos controles de notificações e preferências do usuário no cabeçalho da aplicação.',
       },
       {
-        titulo: 'Painel de Gestores por Unidade',
-        detalhe: 'Interface dedicada para visualização e distribuição de gestores responsáveis pelos setores de Hemose, Lacen e SVO.',
+        titulo: 'Módulo de Infrações & Painel de Gestores',
+        detalhe: 'Telas de consulta e lançamento de multas vinculadas a veículos e condutores, visão de gestores por unidade e interface administrativa de endereços e coordenadas.',
       },
       {
-        titulo: 'Acesso & Autenticação',
-        detalhe: 'Construção da tela de entrada do sistema e padronização visual das janelas de acesso e login dos usuários.',
-      },
-    ],
-  },
-
-  // ── Backend (3) ──
-  {
-    id: 'gabriel-alves',
-    nome: 'Gabriel Alves',
-    usuarioGit: 'bieldb',
-    githubUrl: 'https://github.com/bieldb',
-    area: 'BACKEND',
-    areaRotulo: 'Backend',
-    descricao: 'Liderança de backend, atuando em serviços do sistema, apoio à modelagem de dados e infraestrutura.',
-    entregas: [
-      {
-        titulo: 'Painel de Indicadores & Métricas',
-        detalhe: 'Construção dos serviços analíticos que consolidam os indicadores da frota em tempo real: pedidos pendentes, viagens ativas, disponibilidade por setor e alertas preventivos.',
+        titulo: 'Alocação & Execução de Operações SVO',
+        detalhe: 'Interfaces para consulta de ocupação e alocação de veículos e equipes nas ordens de coleta SVO, acompanhamento de status em campo e reflexo na agenda.',
       },
       {
-        titulo: 'Isolamento Operacional por Unidade',
-        detalhe: 'Regras de negócio que asseguram a privacidade de dados, permitindo que cada gestor visualize e aprove apenas as viagens da sua respectiva unidade (Hemose, Lacen e SVO).',
-      },
-      {
-        titulo: 'Controle de Acesso & Gestão de Usuários',
-        detalhe: 'Mecanismos seguros de autenticação e endpoints para gerenciamento de servidores, administradores e motoristas conforme seus papéis no sistema.',
-      },
-      {
-        titulo: 'Arquitetura de Serviços do Sistema',
-        detalhe: 'Estruturação inicial da plataforma, definição de padrões de comunicação entre as regras de negócio e apoio à infraestrutura em nuvem.',
+        titulo: 'Canal Externo & Triagem SVO',
+        detalhe: 'Desenvolvimento Full Stack do endpoint público de solicitação externa com emissão transacional de protocolo, tela de acompanhamento por credencial e triagem.',
       },
     ],
   },
@@ -135,90 +199,61 @@ const MEMBROS: MembroEquipe[] = [
     githubUrl: 'https://github.com/JGui133',
     area: 'BACKEND',
     areaRotulo: 'Backend',
-    descricao: 'Regras de negócio de transporte, motor de conflito e gestão de combustível.',
+    descricao: 'Desenvolvimento backend, solicitações, viagens, abastecimentos, auditoria e regras operacionais.',
     entregas: [
       {
-        titulo: 'Gestão de Solicitações & Conflito de Agenda',
-        detalhe: 'Serviços para tramitação, aprovação e recusa justificada de pedidos, com validação inteligente que impede a sobreposição de horários entre veículos e motoristas.',
+        titulo: 'Solicitações, Viagens & Conflitos de Agenda',
+        detalhe: 'Serviços para cadastro, aprovação e recusa justificada de solicitações, validação de disponibilidade sem sobreposição de horários e registro de quilometragem.',
       },
       {
-        titulo: 'Controle de Abastecimentos',
-        detalhe: 'Regras de negócio para registro de abastecimentos com cálculo automático de preço médio por litro e histórico de consumo de combustível.',
+        titulo: 'Controle de Abastecimentos & Proteção de Frota',
+        detalhe: 'Regras de negócio para lançamento e histórico de abastecimentos com cálculo de preço por litro, além de travas contra alterações em veículos com compromissos ativos.',
       },
       {
-        titulo: 'Tipos de Frota & Atendimento SVO',
-        detalhe: 'Segregação entre a frota administrativa e os veículos operacionais do Serviço de Verificação de Óbito, aplicando prioridade para atendimentos emergenciais.',
+        titulo: 'Segregação ADM/SVO & Disponibilidade Operacional',
+        detalhe: 'Isolamento de dados e gestão de veículos por tipo de frota, validação de lotação de cabine, recusa justificada na triagem e consulta de equipes e viaturas SVO.',
+      },
+      {
+        titulo: 'Auditoria, Localização de Unidades & Logs',
+        detalhe: 'Endpoints paginados para consulta de registros de auditoria, atualização auditada de localização das unidades e padronização de logs estruturados e erros da API.',
       },
     ],
   },
   {
     id: 'leonardo',
-    nome: 'Leonardo H.',
+    nome: 'Leonardo Oliveira',
     usuarioGit: 'Cerolazkto',
     githubUrl: 'https://github.com/Cerolazkto',
     area: 'BACKEND',
     areaRotulo: 'Backend',
-    descricao: 'Conformidade regulatória da frota, controle de habilitação e autuações.',
+    descricao: 'Apoio no backend em alertas de documentação, infrações e rotinas SVO.',
     entregas: [
       {
-        titulo: 'Alertas de Regularidade da Frota',
-        detalhe: 'Monitoramento contínuo de prazos de documentação e bloqueio preventivo de condutores com habilitação vencida no agendamento de transportes.',
+        titulo: 'Alertas de Documentos & Multas',
+        detalhe: 'Endpoints iniciais de vencimento de documentos/CNH e vínculo de multas ao motorista.',
       },
       {
-        titulo: 'Vinculação de Multas & Pontuação Legal',
-        detalhe: 'Associação direta entre infrações de trânsito, condutores responsáveis e prontuário do veículo, com controle preventivo de pontos acumulados na CNH.',
-      },
-    ],
-  },
-
-  // ── Dados & Infraestrutura (Resto - 2) ──
-  {
-    id: 'gabriel-arruda',
-    nome: 'Gabriel Arruda Cordeiro',
-    usuarioGit: 'GArrudaC',
-    githubUrl: 'https://github.com/GArrudaC',
-    area: 'BANCO',
-    areaRotulo: 'Banco de Dados',
-    descricao: 'Responsável pelo banco de dados e infraestrutura, atuando também no suporte ao backend.',
-    entregas: [
-      {
-        titulo: 'Modelagem de Banco de Dados',
-        detalhe: 'Planejamento e estruturação de tabelas, chaves de relacionamento e organização de entidades para suportar todas as operações do sistema.',
-      },
-      {
-        titulo: 'Regras de Integridade & Dicionário de Dados',
-        detalhe: 'Implementação de travas estruturais no banco para assegurar a consistência dos registros de toda a frota, além da criação e manutenção contínua do dicionário de dados da fundação.',
-      },
-      {
-        titulo: 'Infraestrutura & Banco em Nuvem',
-        detalhe: 'Automação para implantação do banco, carga inicial de dados institucionais e configuração segura para operação em nuvem.',
-      },
-      {
-        titulo: 'Suporte ao Backend & Validações',
-        detalhe: 'Desenvolvimento de regras operacionais no servidor, validação rigorosa de dados de entrada e histórico de auditoria das ações do sistema.',
+        titulo: 'Rotinas SVO & Notificações',
+        detalhe: 'Consultas de ocupação/status SVO, ajustes no canal externo e eventos de notificação.',
       },
     ],
   },
   {
-    id: 'matheus',
-    nome: 'Matheus Andrade',
-    usuarioGit: 'Theseus04',
-    githubUrl: 'https://github.com/Theseus04',
-    area: 'DEVOPS',
-    areaRotulo: 'DevOps & QA',
-    descricao: 'Líder e responsável por DevOps & QA, automação de deploys e testes de integração.',
+    id: 'lorena',
+    nome: 'Lorena Mariah',
+    usuarioGit: 'Lorena2423',
+    githubUrl: 'https://github.com/Lorena2423',
+    area: 'FRONTEND',
+    areaRotulo: 'Full Stack',
+    descricao: 'Exportação de relatórios e entregas pontuais em multas e SVO.',
     entregas: [
       {
-        titulo: 'Esteira de Automação & Publicação',
-        detalhe: 'Automação contínua para compilação, validação de integridade do código e publicação automática do sistema em ambiente de homologação.',
+        titulo: 'Exportação de Relatórios',
+        detalhe: 'Geração de relatórios operacionais em CSV, XLSX e PDF.',
       },
       {
-        titulo: 'Suíte de Testes Automatizados',
-        detalhe: 'Mais de 130 testes automatizados cobrindo rotas, controladores e serviços para garantir que as operações ocorram sem falhas.',
-      },
-      {
-        titulo: 'Prevenção de Falhas & Qualidade',
-        detalhe: 'Políticas rigorosas de homologação exigindo 100% de sucesso nos testes antes de liberar novas versões para a equipe.',
+        titulo: 'Ajustes em Multas & SVO',
+        detalhe: 'Sugestão de condutor em multas e validação pontual na alocação SVO.',
       },
     ],
   },
@@ -258,8 +293,8 @@ export default function SobreNosPage() {
         }}
       >
         <div>
-          {/* Linha 1: Nome + Badge */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '8px' }}>
+          {/* Linha 1: Nome + Badge(s) */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '6px 8px', marginBottom: '8px' }}>
             <h3
               style={{
                 fontSize: '0.9375rem',
@@ -271,7 +306,14 @@ export default function SobreNosPage() {
             >
               {membro.nome}
             </h3>
-            <Badge tone={toneBadge}>{membro.areaRotulo}</Badge>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' }}>
+              <Badge tone={toneBadge}>{membro.areaRotulo}</Badge>
+              {membro.badgesExtras?.map((badge) => (
+                <Badge key={badge.rotulo} tone={badge.tone}>
+                  {badge.rotulo}
+                </Badge>
+              ))}
+            </div>
           </div>
 
           {/* Linha 2: Síntese de atuação */}
@@ -445,7 +487,7 @@ export default function SobreNosPage() {
             textWrap: 'pretty',
           }}
         >
-          Equipe responsável pelo planejamento, design de interface, modelagem de banco de dados, arquitetura, desenvolvimento e controle de qualidade da solução desenvolvida para a Fundação de Saúde Parreiras Horta (FSPH). Última atualização dessa aba: 07/11/2026.
+          Equipe responsável pelo planejamento, design de interface, modelagem de banco de dados, arquitetura, desenvolvimento e controle de qualidade da solução desenvolvida para a Fundação de Saúde Parreiras Horta (FSPH). Última atualização dessa aba: 19/12/2026.
         </p>
       </div>
 
@@ -464,29 +506,9 @@ export default function SobreNosPage() {
           Integrantes
         </div>
 
-        {/* ── Visualização em 3 Colunas Verticais por Especialidade ── */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-            gap: '20px',
-            alignItems: 'start',
-          }}
-        >
-          {/* Coluna 1: Só Frontend */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {MEMBROS.filter((m) => m.area === 'FRONTEND').map((membro) => renderCard(membro))}
-          </div>
-
-          {/* Coluna 2: Só Backend */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {MEMBROS.filter((m) => m.area === 'BACKEND').map((membro) => renderCard(membro))}
-          </div>
-
-          {/* Coluna 3: Banco de Dados & Infra (Resto) */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {MEMBROS.filter((m) => m.area === 'BANCO' || m.area === 'DEVOPS').map((membro) => renderCard(membro))}
-          </div>
+        {/* Grade de Integrantes em fluxo único (3 colunas no desktop) */}
+        <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2 lg:grid-cols-3">
+          {MEMBROS.map((membro) => renderCard(membro))}
         </div>
       </div>
     </div>
